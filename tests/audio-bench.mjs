@@ -4,9 +4,11 @@ import { strict as assert } from "node:assert";
 
 const { chromium } = createRequire(import.meta.url)("playwright");
 const base = new URL(process.argv[2] || "http://127.0.0.1:8787").origin;
-const browser = await chromium.launch({ channel: "chrome", args: ["--mute-audio"] });
+// A temporary disk profile exercises normal model caching. An incognito page
+// may discard large Cache Storage entries on every navigation.
+const browser = await chromium.launchPersistentContext("", { channel: "chrome", args: ["--mute-audio"] });
 try {
-  const page = await browser.newPage();
+  const page = browser.pages()[0] || await browser.newPage();
   if (process.env.CPU) {
     await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: null }));
   }

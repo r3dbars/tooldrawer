@@ -632,6 +632,7 @@ export default {
       const mcpUrl = new URL("/mcp", request.url).toString();
       const payload = JSON.stringify({
         ok: true,
+        release: env?.RELEASE_SHA || "local",
         name: SERVER_INFO.name,
         version: SERVER_INFO.version,
         brand: typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer",

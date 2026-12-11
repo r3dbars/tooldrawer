@@ -1,0 +1,41 @@
+// No cloud build, remote bindings or deployment. Test the actual Worker and its assets.
+import { execFileSync, spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { once } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
+
+const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
+run("npm", "test");
+run("npm", "run", "build:ui");
+run("wrangler", "deploy", "--dry-run");
+
+const socket = createServer().listen(0, "127.0.0.1");
+await once(socket, "listening");
+const host = "127.0.0.1:" + socket.address().port;
+socket.close();
+await once(socket, "close");
+const server = spawn("wrangler", [
+  "dev", "--local", "--ip", "127.0.0.1", "--port", host.split(":")[1],
+  "--inspector-port", "0", "--local-upstream", host, "--show-interactive-dev-session=false",
+], { stdio: ["ignore", "ignore", "inherit"], detached: true });
+const stop = () => {
+  try { process.kill(-server.pid, "SIGTERM"); } catch (err) {
+    if (err.code !== "ESRCH") throw err;
+  }
+};
+process.once("exit", stop);
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
+try {
+  const base = "http://" + host;
+  const deadline = Date.now() + 30000;
+  while (true) {
+    if (server.exitCode !== null || Date.now() > deadline) throw new Error("Local Worker failed to start");
+    const response = await fetch(base + "/health", { signal: AbortSignal.timeout(1500) }).catch(() => null);
+    if (response?.ok && (await response.json()).name === "tooldrawer") break;
+    await delay(200);
+  }
+  run("node", "tests/mcp-smoke.mjs", base);
+} finally {
+  process.off("exit", stop);
+  stop();
+}

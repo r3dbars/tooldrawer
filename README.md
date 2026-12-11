@@ -71,8 +71,8 @@ CPU=1 node tests/audio-bench.mjs http://127.0.0.1:8787
 ## Development
 
 ```bash
-npm install
-npm run build:ui
+git switch dev
+npm ci
 npm run dev
 ```
 
@@ -83,11 +83,16 @@ node tests/mcp-smoke.mjs http://127.0.0.1:8787
 node tests/mcp-smoke.mjs https://tooldrawer.app
 ```
 
-Deploy to Cloudflare Workers:
+## Release workflow
 
-```bash
-npm run deploy
-```
+Work on `dev` with Node, Bun, and Wrangler installed. Push as often as useful. The local preview uses Wrangler. This repository has no hosted build on push. Keep Cloudflare Git builds disconnected unless intentionally changing the release flow.
+
+1. Run `npm run check` to run the offline tests, build the UI, dry-run the Worker bundle and smoke-test a temporary local Worker.
+2. Commit and push the reviewed work to `origin/dev`. Run `npm run release` for a preflight. The legacy `npm run deploy` command also defaults to a check. Neither command publishes without a commit argument.
+3. After Justin approves going live, run the printed `npm run release -- --publish <full-commit-sha>` command. It verifies a clean, synced dev branch, repeats the checks, fast-forwards remote main, deploys once, verifies the SHA on `/health` and runs the production smoke suite. A successful release gets a `live-YYYYMMDD-<short-sha>` tag. The checkout stays on dev.
+4. Verify the changed user flow on the live site. For audio changes, try playback and a real transcription.
+
+The release script is a local safeguard. Direct Git and Cloudflare access still work. Keep the checkout idle while publishing. Remote main is the release candidate until verification finishes. If a release stops, compare the live health response, Cloudflare deployment history, remote main and latest live tag before retrying. For a broken production version, use Cloudflare's rollback to the last verified Worker version, verify the site, then revert or fix the change on dev. Never rewrite main history.
 
 ## License
 
