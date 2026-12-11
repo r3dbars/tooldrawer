@@ -1,4 +1,5 @@
 // Optional browser benchmark. Run separately from the offline unit tests.
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { strict as assert } from "node:assert";
 
@@ -19,7 +20,7 @@ try {
   let parts = 0, remoteModels = 0;
   browser.on("request", request => {
     const url = new URL(request.url());
-    if (url.origin === base && url.pathname.startsWith("/models/")) parts++;
+    if (url.hostname === "models.tooldrawer.app") parts++;
     if (url.hostname === "huggingface.co" && url.pathname.startsWith("/onnx-community/")) remoteModels++;
   });
   page.on("pageerror", error => errors.push(error.message));
@@ -53,8 +54,23 @@ try {
       }), { start, end: await completed.jsonValue() });
       console.log(tool, i === 0 ? "first" : "reload", { ...metrics, parts, remoteModels });
       if (i > 0) assert.equal(parts + remoteModels, 0, "Model fetched again on reload");
-      if (process.env.MIRROR) assert.equal(remoteModels, 0, "Static model mirror was bypassed");
+      if (process.env.MIRROR) {
+        if (i === 0) assert.ok(parts > 0, "Expected R2 requests");
+        assert.equal(remoteModels, 0, "R2 was bypassed");
+      }
       assert.ifError(metrics.error);
+      if (voice && i === 0) {
+        const [download] = await Promise.all([
+          page.waitForEvent("download"),
+          page.locator("#v-wavBtn").click(),
+        ]);
+        const wav = await readFile(await download.path());
+        assert.equal(wav.toString("ascii", 0, 4), "RIFF");
+        assert.equal(wav.toString("ascii", 8, 12), "WAVE");
+        let peak = 0;
+        for (let j = 44; j + 1 < wav.length; j += 2) peak = Math.max(peak, Math.abs(wav.readInt16LE(j)));
+        assert.ok(wav.length > 48000 && peak > 32, "Empty or silent speech");
+      }
       if (voice && process.env.GPU) assert.match(metrics.runtime, /WebGPU/);
       if (!voice) assert.match(await page.innerText("#tx-output"), /my fellow Americans/i);
     }

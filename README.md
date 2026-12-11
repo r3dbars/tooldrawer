@@ -70,7 +70,7 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 - **Zero data collection:** ToolDrawer does not collect, store, log, sell, or share your text, audio files, microphone recordings, or transcripts.
 - **100% on-device execution:** `Kokoro-82M` and `Moonshine-Tiny` run locally inside your browser or your AI client's sandboxed iframe. User text and audio never leave your device for ToolDrawer's servers.
 - **Zero accounts or tracking:** No login, no API keys, no analytics trackers, and no third-party advertising cookies.
-- **Model downloads** come from the site’s Cloudflare static assets with Hugging Face as the fallback. jsDelivr supplies the runtime modules. The optional sample clip comes from Hugging Face. Browser settings and free space determine whether cached models survive between visits.
+- **Model downloads** come from Cloudflare R2 at `models.tooldrawer.app`. Hugging Face and jsDelivr provide backup downloads. jsDelivr also supplies the runtime modules. The optional sample clip comes from Hugging Face. Browser settings and free space determine whether cached models survive between visits.
 - **Local-only microphone usage:** Microphone permission is requested only when you click Record inside Audio Transcriber. Audio stays strictly in local memory and is never uploaded.
 - **Contact:** Reach out at `hello@tooldrawer.app` or open an issue at [github.com/r3dbars/tooldrawer/issues](https://github.com/r3dbars/tooldrawer/issues).
 
@@ -90,10 +90,15 @@ MIRROR=1 GPU=1 node tests/audio-bench.mjs http://127.0.0.1:8787
 
 ## Serving model files
 
-Run `npm run models` once on a fresh checkout to prepare about 454 MB of public static assets. This command checks existing files, downloads missing model sources from pinned Hugging Face revisions and verifies each 4 MiB part against `src/tools/model-files.json`. The generated `public/models/` folder stays out of Git. Use `TOOLDRAWER_MODEL_SOURCE` to point at a local mirror containing the two model directories instead. `npm run release` verifies the assets before allowing publication.
+The public R2 Standard bucket `tooldrawer-models` serves one object per file. The website deployment excludes the previous `public/models/` folder. Only public model data and license files belong in this bucket. Keep user data on device.
 
-Only the selected model and voice are requested. The dedicated worker checks the libraries’ existing browser caches before fetching content-addressed parts from Cloudflare. For an unavailable mirror it falls back to Hugging Face. A restricted chat frame without workers can use the original provider directly. Returning desktop users can start loading cached weights on tool activation. Background loading skips missing weights, mobile devices and Data Saver. Browsers can evict cached files. Private windows may download them again.
+- `node scripts/models.mjs --verify` checks all object sizes, CORS and cache headers. The release preflight runs this check.
+- `npm run models` downloads the full set (about 544 MB) and checks SHA-256 for each file and each 4 MiB block against `src/tools/model-files.json`.
+- To update a model, verify its source revision and redistribution rights, then upload the licensed files under new content-addressed keys before changing the manifest. Keep old objects available for existing tabs. Use `v1/<lowercase SHA-256 hex>.bin` for model files and `v1/<hash>/eng.traineddata.gz` for English OCR. Use multipart upload above the Wrangler CLI limit. Set `Cache-Control: public, max-age=31536000, immutable` and allow anonymous cross-origin GET and HEAD requests. The production domain uses HTTPS. Keep the development r2.dev URL disabled.
 
+The app downloads only the selected model and voice. Inference workers retain existing browser cache keys and verify the response as it streams. If R2 cannot start a download, they try the pinned source. A restricted chat frame without workers can use the original provider directly. Returning desktop users can start loading cached weights on tool activation. Background loading skips missing weights, mobile devices and Data Saver. Browsers can evict cached files. Private windows may download them again.
+
+- [Whisper Tiny](https://huggingface.co/Xenova/whisper-tiny.en/tree/79fb389fc764e7c395bd330e9531d9d32ada7049), [OR-MBG](https://huggingface.co/onnx-community/ormbg-ONNX/tree/034e2d884afbab897e10e78fc5bb566b29533fd6) and [English OCR data](https://www.npmjs.com/package/@tesseract.js-data/eng/v/1.0.0)
 - [Kokoro source](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231) and [Apache 2.0 license](public/licenses/kokoro.txt)
 - [Moonshine Tiny source](https://huggingface.co/onnx-community/moonshine-tiny-ONNX/tree/a6da1241cd305dcd64eab1edbd615f2bb9aabb95) and [MIT license](public/licenses/moonshine.txt)
 

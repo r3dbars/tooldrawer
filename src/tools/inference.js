@@ -1,3 +1,6 @@
+import { installDelivery } from "./delivery.js";
+import models from "./model-files.json" with { type: "json" };
+
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
 async function inference() {
   self.onmessage = async ({ data: { type, input } }) => {
@@ -59,9 +62,9 @@ async function inference() {
 }
 export function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
-  const source = URL.createObjectURL(
-    new Blob(["(" + inference.toString() + ")()"], { type: "text/javascript" }),
-  );
+  const script = `(${installDelivery.toString()})(${JSON.stringify(models)}, self);
+    (${inference.toString()})();`;
+  const source = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
   let worker;
   try {
     worker = new Worker(source, { type: "module" });

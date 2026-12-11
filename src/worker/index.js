@@ -17,6 +17,7 @@ const SERVER_INFO = {
 
 const CSP_CONFIG = {
   connectDomains: [
+    "https://models.tooldrawer.app",
     "https://huggingface.co",
     "https://*.huggingface.co",
     "https://*.hf.co",
@@ -24,6 +25,7 @@ const CSP_CONFIG = {
     "https://cdn.jsdelivr.net",
   ],
   resourceDomains: [
+    "https://models.tooldrawer.app",
     "https://cdn.jsdelivr.net",
     "https://huggingface.co",
     "https://*.huggingface.co",

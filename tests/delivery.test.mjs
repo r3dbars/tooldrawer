@@ -4,62 +4,77 @@ import { createHash } from "node:crypto";
 import { installDelivery } from "../src/tools/delivery.js";
 
 const url = "https://huggingface.co/onnx-community/test/resolve/main/weights";
-function fixture(rate, pieces, fetch, size = pieces.join("").length) {
-  const parts = pieces.map(data => createHash("sha256").update(data).digest("base64"));
-  const scope = {
-    navigator: { connection: { downlink: rate } }, location: { origin: "https://tooldrawer.app" },
-    fetch: (path, options) => {
-      const index = parts.findIndex(hash => path.endsWith(Buffer.from(hash, "base64").toString("hex") + ".bin"));
-      if (index >= 0) assert.equal(options.integrity, "sha256-" + parts[index]);
-      return fetch(index, path, options);
-    },
-  };
-  installDelivery({ test: { revision: "pinned", files: { weights: { parts, bytes: size } } } }, scope);
+const sha = data => createHash("sha256").update(data).digest();
+function fixture(data, fetch) {
+  const parts = [];
+  for (let i = 0; i < data.length; i += 4194304) {
+    parts.push(sha(data.subarray(i, i + 4194304)).toString("base64"));
+  }
+  const weights = { bytes: data.length, parts, sha256: sha(data).toString("hex") };
+  const scope = { fetch };
+  installDelivery({ test: { revision: "pinned", files: { weights } } }, scope);
   return scope;
 }
 
-for (const rate of [1, 10]) {
-  test("download is ordered and complete at " + rate + " Mbps", async () => {
-    const parts = ["a", "bc", "def", "gh", "i"];
-    const seen = [];
-    const scope = fixture(rate, parts, async i => {
-      seen.push(i);
-      if (i === 0) await new Promise(resolve => setTimeout(resolve, 5));
-      return new Response(parts[i]);
-    });
-    const res = await scope.fetch(url);
-    assert.equal(res.headers.get("content-length"), "9");
-    assert.equal(await res.text(), parts.join(""));
-    assert.deepEqual(seen, [0,1,2,3,4]);
+test("one R2 GET streams multiple verified blocks with arbitrary network boundaries", async () => {
+  const data = Buffer.alloc(4194304 + 37, 42);
+  let requests = 0;
+  const scope = fixture(data, (path, opts) => {
+    assert.equal(path, "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin");
+    assert.equal(opts.credentials, "omit");
+    requests++;
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(data.subarray(0, 119));
+        controller.enqueue(data.subarray(119));
+        controller.close();
+      },
+    }));
   });
-}
+  const res = await scope.fetch(url);
+  assert.equal(res.headers.get("content-length"), String(data.length));
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), data);
+  assert.equal(requests, 1);
+});
 
 test("probe and warm-up never download model bytes", async () => {
-  const scope = fixture(10, ["a", "bc"], () => assert.fail("unexpected network request"));
+  const scope = fixture(Buffer.of(1), () => assert.fail("unexpected network request"));
   const response = await scope.fetch(url, { headers: { Range: "bytes=0-0" } });
-  assert.equal(response.headers.get("content-length"), "3");
+  assert.equal(response.headers.get("content-length"), "1");
   scope.onlyCachedModels = true;
   await assert.rejects(scope.fetch(url), /uncached/);
 });
 
-test("retry a single failed piece and reject a truncated response", async () => {
-  let count = 0;
-  const scope = fixture(10, ["a", "b"], async (i, path, options) => {
-    if (i === 1 && !count++) return new Response(null, { status: 503 });
-    if (i === 1) assert.equal(options.cache, "reload");
-    return new Response(i ? "b" : "a");
+for (const status of [404, 503, 200]) {
+  test("R2 status " + status + " with invalid data uses the verified, pinned source", async () => {
+    const calls = [];
+    const scope = fixture(Buffer.from("voice"), path => {
+      calls.push(path);
+      return calls.length === 1 ? new Response("error", { status }) : new Response("voice");
+    });
+    assert.equal(await (await scope.fetch(url)).text(), "voice");
+    assert.deepEqual(calls.slice(1), [url.replace("/main/", "/pinned/")]);
   });
-  assert.equal(await (await scope.fetch(url)).text(), "ab");
-  assert.equal(count, 2);
-  const short = fixture(1, ["a", "b"], async () => new Response("a"), 3);
-  await assert.rejects((await short.fetch(url)).text(), /Incomplete/);
+}
+
+test("a corrupt backup cannot poison the voice cache", async () => {
+  const scope = fixture(Buffer.from("voice"), () => new Response("error"));
+  await assert.rejects(scope.fetch(url), /Corrupt model download/);
 });
 
-test("a bad origin voice pack cannot poison the cache", async () => {
-  const scope = fixture(10, ["voice"], async (i, path) => {
-    if (i >= 0) return new Response(null, { status: 404 });
-    assert.match(path, /resolve\/pinned\//);
-    return new Response("error");
-  });
-  await assert.rejects(scope.fetch(url), /Corrupt/);
+test("reject incomplete, altered or oversized streams without starting a second large download", async () => {
+  const original = Buffer.alloc(4194305, 2);
+  for (const body of [original.subarray(0, -1), Buffer.alloc(4194305, 1), Buffer.alloc(4194306)]) {
+    let calls = 0;
+    const scope = fixture(original, () => { calls++; return new Response(body); });
+    await assert.rejects((await scope.fetch(url)).arrayBuffer(), /model download/);
+    assert.equal(calls, 1);
+  }
+});
+
+test("unrelated, authenticated and signalled requests are never sent to R2", async () => {
+  const scope = fixture(Buffer.of(1), path => path);
+  assert.equal(await scope.fetch(url, { headers: { authorization: "test" } }), url);
+  assert.equal(await scope.fetch(url, { signal: new AbortController().signal }), url);
+  assert.equal(await scope.fetch(url + "?different"), url + "?different");
 });

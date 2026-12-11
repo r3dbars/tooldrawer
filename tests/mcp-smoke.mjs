@@ -117,20 +117,27 @@ for (const asset of ["/art/drawer.webp", "/art/voice.webp", "/art/transcribe.web
 }
 console.log("Homepage artwork and font OK");
 
-// Check the published mirror on releases and locally when assets are prepared.
-const { existsSync } = await import("node:fs");
-if ((health.release && health.release !== "local") ||
-    (health.release === "local" && existsSync(new URL("../public/models", import.meta.url)))) {
+// Exclude previously prepared model chunks from the website deployment.
+if (health.release === "local") {
+  const { default: lock } = await import("../src/tools/model-files.json", { with: { type: "json" } });
+  const oldKey = lock["Kokoro-82M-v1.0-ONNX"].files["config.json"].sha256;
+  const old = await fetch(BASE + "/models/" + oldKey + ".bin");
+  assert(old.status === 404, "Old model chunks must not ship as site assets");
+}
+
+// Release preflight checks every R2 object. Exercise real cross-origin GETs here.
+if (health.release && health.release !== "local") {
   const { default: models } = await import("../src/tools/model-files.json", { with: { type: "json" } });
   for (const model of Object.values(models)) {
-    const hash = model.files["config.json"].parts[0];
-    const name = Buffer.from(hash, "base64").toString("hex");
-    const response = await fetch(BASE + "/models/" + name + ".bin", { integrity: "sha256-" + hash });
-    assert(response.ok && (await response.arrayBuffer()).byteLength > 0, "Missing model config");
+    const file = model.files["config.json"];
+    if (!file) continue;
+    const url = "https://models.tooldrawer.app/v1/" + file.sha256 + ".bin";
+    const response = await fetch(url, { headers: { Origin: ORIGIN }, integrity: "sha256-" + file.parts[0] });
+    assert(response.ok && (await response.arrayBuffer()).byteLength === file.bytes, "Missing R2 config");
     assert(response.headers.get("cache-control")?.includes("immutable"), "Model cache policy missing");
     assert(response.headers.get("access-control-allow-origin") === "*", "Chat model access missing");
   }
-  console.log("Static model delivery OK");
+  console.log("R2 model delivery OK");
 }
 
 // 3b. App routes & SEO/OG tags
@@ -243,6 +250,7 @@ const uiUri = resItem.uri;
 assert(uiUri.startsWith("ui://tooldrawer/"), `Expected ui://tooldrawer/ URI, got ${uiUri}`);
 const uiMeta = resItem._meta?.ui;
 assert(uiMeta?.domain?.endsWith(".claudemcpcontent.com"), "Missing pinned Claude domain");
+assert(uiMeta.csp.connectDomains.includes("https://models.tooldrawer.app"), "R2 missing from widget CSP");
 assertNoUnpkg(uiMeta.csp.connectDomains, "ui.csp.connectDomains");
 assertNoUnpkg(uiMeta.csp.resourceDomains, "ui.csp.resourceDomains");
 console.log("Claude resource meta OK:", uiUri, "domain:", uiMeta.domain);

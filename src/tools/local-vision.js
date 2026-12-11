@@ -1,3 +1,4 @@
+import models from "./model-files.json" with { type: "json" };
 import { el, line, button, save } from "./controls.js";
 import { infer } from "./inference.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
@@ -83,16 +84,27 @@ export async function scanFiles(ctx, files, visit) {
     };
     if (!worker) {
       ctx.status("Loading English text recognition…");
-      worker = await timed(
-        ocr.createWorker("eng", 1, {
-          langPath: cdn + "@tesseract.js-data/eng@1.0.0/4.0.0_best_int",
-          cacheMethod: "none",
-          logger: (e) => {
-            if (!ctx.signal.aborted && e.status === "recognizing text")
-              ctx.status("Scanning " + name, e.progress);
-          },
-        }),
-      );
+      const file = models.tesseract.files["eng.traineddata.gz"];
+      // Tesseract 6 expects a language name and fetches its own gzip file.
+      // It reports language failures through errorHandler during initialization.
+      function loadLanguage(langPath) {
+        return new Promise((resolve, reject) => {
+          ocr.createWorker("eng", 1, {
+            langPath,
+            cacheMethod: "none",
+            errorHandler: reject,
+            logger: (e) => {
+              if (!ctx.signal.aborted && e.status === "recognizing text")
+                ctx.status("Scanning " + name, e.progress);
+            },
+          }).then(resolve, reject);
+        });
+      }
+      const primary = "https://models.tooldrawer.app/v1/" + file.sha256;
+      worker = await timed(loadLanguage(primary).catch(() => {
+        ctx.signal.throwIfAborted();
+        return loadLanguage(models.tesseract.base);
+      }));
       await worker.setParameters({ preserve_interword_spaces: "1" });
     }
     ctx.signal.throwIfAborted();
