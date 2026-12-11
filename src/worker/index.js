@@ -119,7 +119,7 @@ const TOOLS = [
         },
         text: {
           type: "string",
-          description: "Optional text input (for voice).",
+          description: "Optional text already in chat for Voice, Audiobook, or Redact. Pick private files in the local panel.",
         },
         voice: {
           type: "string",
@@ -596,7 +596,7 @@ export default {
       return htmlResponse(request.method, renderLandingPage(url.origin), "public, max-age=300");
     }
 
-    if ((url.pathname === "/voice" || url.pathname === "/transcribe") && isReadMethod) {
+    if (liveCatalogTools().some(tool => tool.path === url.pathname) && isReadMethod) {
       return htmlResponse(
         request.method,
         injectAppRouteMeta(STANDALONE_HTML, url.pathname, url.origin),

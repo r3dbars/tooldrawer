@@ -38,6 +38,9 @@ function upcomingTools() {
 }
 
 const APP_ROUTE_META = {
+  ...Object.fromEntries(liveTools().map(tool => [tool.path, {
+    path: tool.path, title: tool.name + " | ToolDrawer", description: tool.tagline,
+  }])),
   "/": {
     path: "/",
     title: "ToolDrawer | Free Local AI Tools in Your Browser and AI Chat",
@@ -445,13 +448,14 @@ export function renderPrivacyPage(origin) {
     <h2>2. 100% on-device processing</h2>
     <p>Every ready tool${liveNames ? ` (currently ${liveNames})` : ""} runs locally inside your browser or your AI client's sandboxed iframe via WebAssembly and WebGPU. The flagship MCP tools <code>read_aloud</code> (Kokoro-82M) and <code>transcribe_audio</code> (Moonshine-Tiny), and any tool opened with <code>open_tool</code>, never upload your drafts, audio clips, or transcripts to ToolDrawer's servers.</p>
 
+    <p>Open sensitive files directly in the local tool. A file or message you put in the chat itself is already shared with that chat provider. Redact suggests masks and can miss details. Review every page and black out anything else before saving or sharing.</p>
     <h2>3. Catalog search</h2>
     <p>The <code>find_tool</code> MCP tool only searches ToolDrawer's built-in list of tools and returns static descriptions. The search words your assistant sends are used to answer that one request and are not stored.</p>
 
     <h2>4. Model and library downloads</h2>
     <p>Cloudflare serves public model files for ToolDrawer. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
 
-    <p>Model licenses cover <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>.</p>
+    <p>Model information and licenses include <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://huggingface.co/Xenova/whisper-tiny.en">Whisper Tiny</a>, <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>.</p>
     <h2>5. Browser cache storage</h2>
     <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
@@ -459,7 +463,7 @@ export function renderPrivacyPage(origin) {
     <p>Microphone access is only requested if you explicitly press Record inside the Audio Transcriber. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
 
     <h2>7. MCP chat host handoff</h2>
-    <p>When you use ToolDrawer inside an MCP host such as Claude or ChatGPT, the host sends tool arguments (such as text you asked it to read aloud, or a tool_id to open) to launch the local widget. If you click <strong>Send to Chat</strong> after transcribing audio, the resulting text is handed back to your active chat session through the host's MCP App bridge and is then governed by that chat host's privacy policy.</p>
+    <p>When you use ToolDrawer inside an MCP host such as Claude or ChatGPT, the host sends tool arguments (such as text you asked it to read aloud, or a tool_id to open) to launch the local widget. If you click <strong>Send to Chat</strong> in Transcribe, Extract or Redact, the displayed result text is handed back to your active chat session through the host's MCP App bridge and is then governed by that chat host's privacy policy.</p>
 
     <h2>8. Infrastructure</h2>
     <p>The static web shell and stateless MCP metadata endpoint (<code>${escapeHtml(origin)}/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>

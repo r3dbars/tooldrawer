@@ -78,9 +78,13 @@ const TOOL_ICONS = {
   transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
   cutout:
     '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="10" r="2.6"/><path d="M7.6 17.2a4.6 4.6 0 0 1 8.8 0"/>',
-  ocr: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8.5 9.5h7M8.5 12.5h7M8.5 15.5h4"/>',
-  scrub: '<path d="M4 6.5h16M4 17.5h11"/><rect x="4" y="10" width="13" height="4" rx="1.2" fill="currentColor" stroke="none"/>',
-  denoise: '<path d="M3 12h3.2l2.1-5.5 3.4 11 3-8 1.9 2.5H21"/>',
+  extract: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8.5 9.5h7M8.5 12.5h7M8.5 15.5h4"/>',
+  redact: '<path d="M4 6.5h16M4 17.5h11"/><rect x="4" y="10" width="13" height="4" rx="1.2" fill="currentColor" stroke="none"/>',
+  "clean-audio": '<path d="M3 12h3.2l2.1-5.5 3.4 11 3-8 1.9 2.5H21"/>',
+  clip: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8 8l13 13M8 16L21 3"/>',
+  caption: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 12h4m3 0h5M6 15h12"/>',
+  audiobook: '<path d="M3 5q4-2 9 1 5-3 9-1v14q-4-2-9 1-5-3-9-1zM12 6v14"/>',
+  spreadsheet: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/>',
   upscale: '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
   cluster:
     '<circle cx="7" cy="8" r="2.6"/><circle cx="17" cy="8" r="2.6"/><circle cx="12" cy="16.5" r="2.6"/><path d="M9.1 9.9l1.6 4.1M14.9 9.9l-1.6 4.1"/>',
@@ -246,6 +250,12 @@ function mountAllTools() {
       onCacheChanged: refreshCacheInfo,
       onSendToHost: sendSilentContext,
       onResult: nudge,
+      openLocal(id, payload) {
+        setActiveTab(id, true);
+        const target = state.mountedTools.get(id);
+        if (payload instanceof File) target.transcribeFile(payload);
+        else target.applyInput(payload);
+      },
       onOpenInVoice: (text) => {
         setActiveTab("voice", false);
         state.mountedTools.get("voice")?.applyInput?.({ text });
@@ -261,7 +271,7 @@ function mountAllTools() {
   state.mountedTools.get(state.activeTab)?.onActivate?.();
 }
 
-// read_aloud, transcribe_audio, and open_tool all return { tab: "voice" | "transcribe", ... }.
+// The tab in an MCP result is a registered tool ID.
 function applyToolPayload(payload) {
   if (!payload || typeof payload !== "object") return;
   const hint = payload.tab || payload.tool_id;
@@ -895,6 +905,8 @@ function setupPageDrop() {
     if (!hasFiles(e) || state.modalOpen) return;
     e.preventDefault();
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+    const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : "Transcribe";
+    dropzoneEl.querySelector("h3").textContent = "Drop to open in " + label;
     depth++;
     dropzoneEl.classList.add("show");
   });
@@ -917,6 +929,8 @@ function setupPageDrop() {
     if (handledByHero) return;
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
+    const active = state.mountedTools.get(state.activeTab);
+    if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files]);
     if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
     state.mountedTools.get("transcribe")?.transcribeFile?.(file);
   });
@@ -1034,6 +1048,12 @@ export async function boot(host) {
   const route = initialTab();
   state.activeTab = route.id;
   mountAllTools();
+  window.addEventListener("paste", event => {
+    const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
+    if (state.modalOpen || state.drawerOpen || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
+    event.preventDefault();
+    state.mountedTools.get(state.activeTab)?.acceptFiles(files);
+  });
   setupDrawer();
   setupResizeObservers();
   applyQueryPrefill(route);

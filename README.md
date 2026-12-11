@@ -14,10 +14,29 @@ Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-
 
 ## Supported Tools
 
-Both MCP tools are declared read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`) and process all user data strictly on-device.
+The two direct MCP tools are declared read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`) and process all user data strictly on-device.
 
 - **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and silent context handoff back to chat (`updateModelContext`).
+
+### File tools
+
+Use `find_tool` to discover a tool and `open_tool` with its ID to open the local panel. Each ID also has a standalone route at `/<id>`. Choose files **inside the tool**. Files attached to a chat are subject to the chat provider's own policies. In hosts that restrict downloads, workers, or recording, open the standalone route instead.
+
+| ID | Input and output |
+| --- | --- |
+| `redact` | Review suggested masks on a screenshot or PDF, tap words or drag to add masks, and save a flattened PNG or multi-page PDF. Pasted text exports as TXT. Check every page manually. |
+| `clean-audio` | Compare the original and RNNoise speech cleanup at the same position. Save a mono WAV or open Transcribe. |
+| `cutout` | Preview an OR-MBG cutout against three backgrounds and save a transparent PNG. |
+| `extract` | Open a PDF or image, edit the extracted text, save TXT, read aloud or redact. |
+| `spreadsheet` | Check receipt fields or photographed table cells and export CSV. Amounts and column boundaries are estimates. |
+| `caption` | Review English Whisper captions, save SRT/VTT, or render a captioned MP4/WebM in real time on supported browsers. Keep the tab visible. |
+| `audiobook` | Review PDF or pasted text, choose a Kokoro narrator, and generate chapter WAVs or one full WAV. Select up to 30,000 characters per part. |
+| `clip` | Find English speech by phrase, preview and refine the selection, then save a mono WAV. |
+
+Printed-text recognition uses English Tesseract. PDF text is extracted directly when available. Redact renders each PDF page before OCR to avoid retaining the original text layer. The tools run in browser memory. Large media, long recordings and complex scans can exceed phone memory. The sample audio and video use locally synthesized Kokoro narration. The noise sample adds synthetic pink noise.
+
+Run `node tests/studio-browser.mjs http://127.0.0.1:8787` with Chrome and the optional Playwright install described below. It exercises all eight samples with real model downloads and checks for page errors, unexpected writes over HTTP and panel overflow.
 
 ## Connect ToolDrawer
 

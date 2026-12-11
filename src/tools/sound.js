@@ -1,0 +1,382 @@
+import { transport } from "./transport.js";
+import { createEngine } from "./engine.js";
+import { encodeWav, splitSentences } from "./voice.js";
+import { el, line, button, select, editor, playFile, save } from "./controls.js";
+import { phrases, subtitles, timestamp } from "./formats.js";
+import { infer } from "./inference.js";
+import { recordCaptions } from "./video.js";
+
+function wav(samples, rate) {
+  const out = new Int16Array(samples.length);
+  for (let i = 0; i < samples.length; i++) out[i] = Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
+  return encodeWav([out], rate);
+}
+async function mono(file, rate) {
+  const decoder = new OfflineAudioContext(1, 1, rate);
+  let buffer;
+  try {
+    buffer = await decoder.decodeAudioData(await file.arrayBuffer());
+  } catch {
+    throw new Error("No readable audio track. Try WAV, MP3 or a video with AAC audio.");
+  }
+  const mix = buffer.getChannelData(0);
+  if (buffer.numberOfChannels === 1) return mix;
+  const other = buffer.getChannelData(1);
+  for (let i = 0; i < mix.length; i++) mix[i] = (mix[i] + other[i]) / 2;
+  return mix;
+}
+function waveform(data) {
+  const canvas = el("canvas", "signal");
+  canvas.width = 1200;
+  canvas.height = 160;
+  const g = canvas.getContext("2d"),
+    step = data.length / 240;
+  g.fillStyle = "#ff7745";
+  for (let i = 0; i < 240; i++) {
+    let max = 0;
+    for (let j = Math.floor(i * step); j < (i + 1) * step; j += Math.max(1, Math.floor(step / 160)))
+      max = Math.max(max, Math.abs(data[j]));
+    const y = Math.max(1, Math.sqrt(max) * 78);
+    g.fillRect(i * 5, 80 - y, 3, 2 * y);
+  }
+  return canvas;
+}
+async function denoise(ctx, pcm) {
+  const url = "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js";
+  const { Rnnoise } = await import(url);
+  const model = await Rnnoise.load();
+  const state = model.createDenoiseState(),
+    size = model.frameSize;
+  const frame = new Float32Array(size),
+    out = new Float32Array(pcm.length);
+  try {
+    // Flush one frame of latency at EOF.
+    for (let i = 0; i < pcm.length + size; i += size) {
+      for (let j = 0; j < size; j++) frame[j] = (pcm[i + j] || 0) * 32768;
+      state.processFrame(frame);
+      if (i) for (let j = 0; j < size && i + j - size < out.length; j++) out[i + j - size] = frame[j] / 32768;
+      if (i % (size * 300) === 0) {
+        ctx.status("Quieting background noise…", i / pcm.length);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+    }
+  } finally {
+    state.destroy();
+  }
+  const clean = wav(out, 48000),
+    original = wav(pcm, 48000),
+    player = playFile(ctx, clean);
+  const sources = [ctx.url(original), player.src],
+    display = line(waveform(out));
+  const choices = ["Original", "Cleaned"].map((label, i) =>
+    button(label, () => {
+      const time = player.currentTime,
+        playing = !player.paused;
+      player.src = sources[i];
+      player.currentTime = time;
+      if (playing) player.play().catch(() => {});
+      display.replaceChildren(waveform(i ? out : pcm));
+      choices.forEach((b, n) => b.setAttribute("aria-pressed", n === i));
+    }),
+  );
+  choices[1].setAttribute("aria-pressed", "true");
+  choices[0].setAttribute("aria-pressed", "false");
+  const plot = el("div", "plot");
+  plot.append(display);
+  ctx.show(
+    line(...choices),
+    transport(player, plot),
+    line(
+      button("Save clean WAV", () => save(clean, "clean.wav"), true),
+      button("Transcribe", () =>
+        ctx.openLocal("transcribe", new File([clean], "clean.wav", { type: "audio/wav" })),
+      ),
+    ),
+  );
+}
+export async function soundTool(ctx, file) {
+  const clean = ctx.tool.id === "clean-audio";
+  const pcm = await mono(file, clean ? 48000 : 16000);
+  ctx.signal.throwIfAborted();
+  if (clean) return denoise(ctx, pcm);
+  const words = await infer(ctx, "speech", pcm.slice());
+  if (!words.length) throw new Error("No English speech found. Try a clearer recording.");
+  if (ctx.tool.id === "caption") captions(ctx, file, phrases(words));
+  else clip(ctx, pcm, words);
+}
+function clip(ctx, pcm, words) {
+  const player = playFile(ctx, wav(pcm, 16000));
+  const search = el("input");
+  search.type = "search";
+  search.placeholder = "Find a word or phrase…";
+  search.setAttribute("aria-label", "Search transcript");
+  const list = el("div", "quotes"),
+    duration = pcm.length / 16000;
+  const start = el("input"),
+    end = el("input"),
+    plot = el("div", "plot"),
+    band = el("div", "band");
+  plot.append(waveform(pcm), band);
+  for (const [field, label] of [
+    [start, "Start in seconds"],
+    [end, "End in seconds"],
+  ]) {
+    field.type = "number";
+    field.min = 0;
+    field.max = duration;
+    field.step = "0.01";
+    field.setAttribute("aria-label", label);
+    field.oninput = () => {
+      player.pause();
+      sync();
+    };
+  }
+  const preview = button("Play clip", () => {
+    player.currentTime = +start.value;
+    player.play().catch(() => {});
+  });
+  const download = button(
+    "Save clip WAV",
+    () =>
+      save(
+        wav(pcm.subarray(Math.floor(+start.value * 16000), Math.ceil(+end.value * 16000)), 16000),
+        "clip.wav",
+      ),
+    true,
+  );
+  function sync() {
+    const a = start.valueAsNumber,
+      b = end.valueAsNumber;
+    preview.disabled = download.disabled = !(a >= 0 && b > a && b <= duration + 0.001);
+    band.hidden = preview.disabled;
+    band.style.left = (a / duration) * 100 + "%";
+    band.style.width = ((b - a) / duration) * 100 + "%";
+  }
+  function choose(a, b) {
+    player.pause();
+    start.value = Math.max(0, a - 0.12).toFixed(2);
+    end.value = (Math.floor(Math.min(b + 0.16, duration) * 100) / 100).toFixed(2);
+    player.currentTime = +start.value;
+    sync();
+  }
+  let stopAtEnd = false;
+  preview.addEventListener("click", () => (stopAtEnd = true));
+  player.addEventListener("pause", () => (stopAtEnd = false));
+  player.ontimeupdate = () => {
+    if (stopAtEnd && player.currentTime >= +end.value) player.pause();
+  };
+  const norm = (s) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9' ]/g, "")
+      .trim();
+  const groups = phrases(words);
+  function render() {
+    const q = norm(search.value),
+      n = q.split(/\s+/).length;
+    const hits = q
+      ? words.flatMap((word, i) => {
+          const slice = words.slice(i, i + n);
+          if (!norm(slice.map((w) => w.text).join(" ")).includes(q)) return [];
+          return [
+            {
+              start: word.start,
+              end: slice.at(-1).end,
+              text: words
+                .slice(Math.max(0, i - 3), i + n + 3)
+                .map((w) => w.text)
+                .join(" "),
+            },
+          ];
+        })
+      : groups;
+    list.replaceChildren();
+    if (!hits.length) {
+      list.append(el("p", "note", "No match. Try a shorter phrase."));
+      player.pause();
+      preview.disabled = download.disabled = band.hidden = true;
+    }
+    for (const h of hits) {
+      const row = button("", () => {
+        choose(h.start, h.end);
+        list.querySelector("[aria-pressed=true]")?.removeAttribute("aria-pressed");
+        row.setAttribute("aria-pressed", "true");
+      });
+      row.append(el("small", "", timestamp(h.start).slice(0, 8)), el("span", "", h.text));
+      list.append(row);
+    }
+    if (hits.length) list.firstChild.click();
+  }
+  search.oninput = render;
+  render();
+  const trim = el("div", "trim");
+  for (const [label, field] of [
+    ["Start", start],
+    ["End", end],
+  ]) {
+    const set = button("Set " + label.toLowerCase(), () => {
+      field.value = player.currentTime.toFixed(2);
+      sync();
+    });
+    set.title = "Use the playhead position";
+    const control = el("div", "point");
+    control.append(el("small", "", label + " · seconds"), field, set);
+    trim.append(control);
+  }
+  ctx.show(search, list, transport(player, plot), trim, line(preview, download));
+}
+function captions(ctx, file, rows) {
+  const video = file.type.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(file.name);
+  const player = playFile(ctx, file, video);
+  const list = el("div", "quotes"),
+    track = player.addTextTrack("captions", "English", "en");
+  track.mode = "showing";
+  for (const row of rows) {
+    const cue = new VTTCue(row.start, row.end, row.text);
+    track.addCue(cue);
+    const input = el("textarea", "cue");
+    input.rows = 2;
+    input.spellcheck = false;
+    input.value = row.text;
+    input.setAttribute("aria-label", "Caption at " + timestamp(row.start));
+    input.oninput = () => {
+      cue.text = row.text = input.value.replace(/\s+/g, " ");
+      result.replaceChildren();
+    };
+    const seek = button(timestamp(row.start).slice(0, 8), () => {
+      player.currentTime = row.start;
+      player.play().catch(() => {});
+    });
+    const entry = line(seek, input);
+    list.append(entry);
+    cue.onenter = () => entry.classList.add("current");
+    cue.onexit = () => entry.classList.remove("current");
+  }
+  const bar = line(
+    ...["srt", "vtt"].map((ext) =>
+      button("Save " + ext.toUpperCase(), () =>
+        save(new Blob([subtitles(rows, ext === "vtt")], { type: "text/plain" }), "captions." + ext),
+      ),
+    ),
+  );
+  const result = el("div");
+  if (video && window.MediaRecorder && HTMLCanvasElement.prototype.captureStream) {
+    bar.prepend(
+      button(
+        "Create video",
+        () =>
+          ctx.run(async (job) => {
+            player.pause();
+            result.replaceChildren();
+            const blob = await recordCaptions(job, player.src, rows);
+            job.signal.throwIfAborted();
+            const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+            result.append(
+              playFile(job, blob, true),
+              button("Save " + ext.toUpperCase(), () => save(blob, "captioned." + ext), true),
+            );
+          }),
+        true,
+      ),
+    );
+  } else if (video)
+    result.append(el("p", "note", "Video rendering is unavailable here. Use Chrome or save the subtitles."));
+  ctx.show(
+    player,
+    el("div", "note", "Tap a time to listen. Edit each caption before export."),
+    list,
+    bar,
+    result,
+  );
+}
+export function narrate(ctx, text) {
+  const area = editor(text, "Book text"),
+    voice = select("Narrator", {
+      af_heart: "Heart",
+      af_bella: "Bella",
+      am_michael: "Michael",
+      bf_emma: "Emma",
+      bm_george: "George",
+    });
+  const output = el("div", "chapters"),
+    count = el("div", "note");
+  const engine = createEngine("voice");
+  engine.setSmallModel(true);
+  ctx.cleanup(() => engine.clear());
+  let chapters;
+  const generate = button(
+    "Make audiobook",
+    () =>
+      ctx.run(async (job) => {
+        output.querySelectorAll("audio").forEach((m) => m.pause());
+        output.replaceChildren();
+        job.signal.addEventListener("abort", () => engine.cancel(), { once: true });
+        const book = [],
+          players = [];
+        let rate;
+        for (let i = 0; i < chapters.length; i++) {
+          const audio = [];
+          for (const [j, sentence] of chapters[i].entries()) {
+            job.status(
+              "Chapter " + (i + 1) + " of " + chapters.length + " · " + (j + 1) + " / " + chapters[i].length,
+              (i + j / chapters[i].length) / chapters.length,
+            );
+            const part = await engine.run({ text: sentence, voice: voice.value }, (e) => {
+              if (e.mb && !job.signal.aborted) job.status("Loading narrator · " + Math.round(e.mb) + " MB");
+            });
+            job.signal.throwIfAborted();
+            rate = part.sampling_rate;
+            audio.push(part.audio, new Uint8Array(Math.round(rate * 0.18) * 2));
+          }
+          const blob = encodeWav(audio, rate);
+          book.push(...audio);
+          const media = playFile(job, blob);
+          players.push(media);
+          media.onended = () => players[i + 1]?.play().catch(() => {});
+          media.onplay = () =>
+            players.forEach((other) => {
+              if (media !== other) other.pause();
+            });
+          output.append(
+            line(
+              el("b", "", "Chapter " + (i + 1)),
+              button("Save WAV", () => save(blob, "chapter-" + (i + 1) + ".wav")),
+            ),
+            transport(media, undefined, true),
+          );
+        }
+        if (players.length > 1)
+          output.prepend(
+            button("Save full audiobook", () => save(encodeWav(book, rate), "audiobook.wav"), true),
+          );
+        engine.deactivate();
+      }),
+    true,
+  );
+  const update = () => {
+    chapters = [];
+    let length = 0;
+    for (const s of splitSentences(area.value)) {
+      if (!chapters.length || length + s.length > 2400 || /^chapter\s/i.test(s)) {
+        chapters.push([]);
+        length = 0;
+      }
+      chapters.at(-1).push(s);
+      length += s.length;
+    }
+    generate.disabled = !chapters.length || area.value.length > 30000;
+    count.textContent =
+      area.value.length > 30000
+        ? "Select up to 30,000 characters per book part."
+        : chapters.length +
+          (chapters.length === 1 ? " chapter" : " chapters") +
+          " · about " +
+          Math.ceil(area.value.split(/\s+/).length / 150) +
+          " min";
+    output.querySelectorAll("audio").forEach((m) => m.pause());
+    output.replaceChildren();
+  };
+  area.oninput = voice.onchange = update;
+  update();
+  ctx.show(count, area, line(voice, generate), output);
+}

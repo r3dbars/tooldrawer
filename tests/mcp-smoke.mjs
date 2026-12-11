@@ -135,7 +135,9 @@ if ((health.release && health.release !== "local") ||
 
 // 3b. App routes & SEO/OG tags
 const appRoutePages = {};
-for (const route of ["/voice", "/transcribe"]) {
+const additions = ["redact","clean-audio","cutout","extract","spreadsheet","caption","audiobook","clip"];
+for (const route of ["/voice", "/transcribe", ...additions.map(id=>"/"+id)]) {
+  assert(landing.text.includes('href="'+route+'"'), "Missing card for "+route);
   const page = await getRoute(route);
   assert(page.status === 200, `${route} returned ${page.status}`);
   assert(page.text.includes("<title>"), `${route} missing <title>`);
@@ -326,10 +328,10 @@ console.log("tools/call find_tool(transcribe) OK:", findTxPayload.readyNow.map((
 const findBg = await rpc("tools/call", { name: "find_tool", arguments: { query: "background" } }, 10);
 const findBgPayload = parseToolText(findBg, "find_tool(background)");
 assert(
-  Array.isArray(findBgPayload.comingSoon) && findBgPayload.comingSoon.some((t) => t.id === "cutout"),
-  `find_tool(background) comingSoon missing cutout: ${JSON.stringify(findBgPayload.comingSoon)}`
+  Array.isArray(findBgPayload.readyNow) && findBgPayload.readyNow.some((t) => t.id === "cutout"),
+  `find_tool(background) readyNow missing cutout: ${JSON.stringify(findBgPayload.readyNow)}`
 );
-console.log("tools/call find_tool(background) OK:", findBgPayload.comingSoon.map((t) => t.id).join(", "));
+console.log("tools/call find_tool(background) OK:", findBgPayload.readyNow.map((t) => t.id).join(", "));
 
 const findAll = await rpc("tools/call", { name: "find_tool", arguments: {} }, 11);
 const findAllPayload = parseToolText(findAll, "find_tool()");
@@ -361,16 +363,23 @@ assert(openTxPayload.tab === "transcribe", `open_tool(transcribe) tab expected t
 assertUiMeta(openTx, "open_tool(transcribe)");
 console.log("tools/call open_tool(transcribe) OK:", openTxPayload.webUrl);
 
-const openSoon = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "cutout" } }, 14);
-const openSoonPayload = parseToolText(openSoon, "open_tool(cutout)");
-assert(openSoonPayload.status === "soon", `open_tool(cutout) status expected soon, got ${openSoonPayload.status}`);
-assert(openSoonPayload.tab === undefined, "open_tool(cutout) must not target a UI tab");
+for(const id of additions) {
+  assert(findAllPayload.readyNow.some(t=>t.id===id), "Missing live tool "+id);
+  const opened=await rpc("tools/call",{name:"open_tool",arguments:{tool_id:id}},14);
+  const result=parseToolText(opened,"open_tool("+id+")");
+  assert(result.tab===id && result.webUrl===ORIGIN+"/"+id, "Bad launch "+id);
+  assertUiMeta(opened,id);
+}
+const openSoon = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "upscale" } }, 14);
+const openSoonPayload = parseToolText(openSoon, "open_tool(upscale)");
+assert(openSoonPayload.status === "soon", `open_tool(upscale) status expected soon, got ${openSoonPayload.status}`);
+assert(openSoonPayload.tab === undefined, "open_tool(upscale) must not target a UI tab");
 assert(
   Array.isArray(openSoonPayload.liveTools) && openSoonPayload.liveTools.some((t) => t.id === "voice"),
-  "open_tool(cutout) should list currently live tools"
+  "open_tool(upscale) should list currently live tools"
 );
-assert(openSoonPayload.drawerUrl === `${ORIGIN}/#drawer`, `open_tool(cutout) drawerUrl expected ${ORIGIN}/#drawer`);
-console.log("tools/call open_tool(cutout) OK: status soon");
+assert(openSoonPayload.drawerUrl === `${ORIGIN}/#drawer`, `open_tool(upscale) drawerUrl expected ${ORIGIN}/#drawer`);
+console.log("tools/call open_tool(upscale) OK: status soon");
 
 const openMissing = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "no-such-tool-xyz" } }, 15);
 const openMissingPayload = parseToolText(openMissing, "open_tool(no-such-tool-xyz)");

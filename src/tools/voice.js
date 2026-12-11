@@ -91,7 +91,7 @@ export function splitSentences(text) {
   });
 }
 
-function encodeWav(chunks, sampleRate) {
+export function encodeWav(chunks, sampleRate) {
   const bytes = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
   const buffer = new ArrayBuffer(44);
   const view = new DataView(buffer);

@@ -1,3 +1,4 @@
+import { DRAWERS } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
@@ -49,70 +50,7 @@ export const TOOLS_CATALOG = Object.freeze([
     tags: ["speech to text", "stt", "speech", "audio", "transcribe", "transcript", "voice", "memo", "mic", "mp3", "m4a", "wav", "moonshine"],
     examplePrompt: "Open ToolDrawer so I can transcribe this voice memo privately",
   }),
-  tool({
-    id: "cutout",
-    mcpToolName: null,
-    name: "Cutout",
-    fullName: "Background Cutout",
-    category: "Images",
-    status: "soon",
-    path: null,
-    model: "RMBG / MODNet",
-    size: "~35 MB",
-    tagline: "Snips the background off any photo. Clean PNG, no upload.",
-    description:
-      "A tiny segmentation model lifts the subject out of a photo and hands you a transparent PNG, all on your device.",
-    tags: ["background", "remove", "cutout", "png", "transparent", "image", "photo"],
-    examplePrompt: "Cut the background out of this product photo",
-  }),
-  tool({
-    id: "ocr",
-    mcpToolName: null,
-    name: "OCR",
-    fullName: "Screenshot OCR",
-    category: "Text",
-    status: "soon",
-    path: null,
-    model: "Local OCR",
-    size: "~25 MB",
-    tagline: "Pulls the words out of screenshots, receipts, and scans.",
-    description:
-      "Point it at a screenshot, receipt, or scanned page and get plain, copyable text back without sending the image anywhere.",
-    tags: ["ocr", "screenshot", "text", "pdf", "receipt", "image", "extract", "scan"],
-    examplePrompt: "Grab the text from this screenshot",
-  }),
-  tool({
-    id: "scrub",
-    mcpToolName: null,
-    name: "Scrub",
-    fullName: "Privacy Scrubber",
-    category: "Privacy",
-    status: "soon",
-    path: null,
-    model: "Tiny NER",
-    size: "~30 MB",
-    tagline: "Blacks out names, emails, and phone numbers before you share.",
-    description:
-      "A small entity model finds personal details in your text and redacts them locally, so you can paste the clean version anywhere.",
-    tags: ["pii", "redact", "scrub", "privacy", "email", "phone", "ssn", "anonymize", "clean"],
-    examplePrompt: "Scrub the personal details out of this email thread",
-  }),
-  tool({
-    id: "denoise",
-    mcpToolName: null,
-    name: "Clean",
-    fullName: "Voice Cleaner",
-    category: "Audio",
-    status: "soon",
-    path: null,
-    model: "Audio Denoiser",
-    size: "~20 MB",
-    tagline: "Hushes the hum, the fans, and the street noise in a recording.",
-    description:
-      "Cleans background noise out of voice recordings and podcasts so the voice sits up front, all processed on your device.",
-    tags: ["clean", "denoise", "noise", "audio", "podcast", "voice", "mic", "isolate"],
-    examplePrompt: "Clean up the background noise in this recording",
-  }),
+  ...DRAWERS.map(tool),
   tool({
     id: "upscale",
     mcpToolName: null,

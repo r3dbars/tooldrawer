@@ -1,0 +1,87 @@
+// Samples use the same file-processing path as user selections.
+import { png } from "./local-vision.js";
+export const assetBase = globalThis.self === globalThis.top ? "" : "https://tooldrawer.app";
+const story =
+  "A red kite flew across the sky. I could hear the ocean. From the top of the dunes, the boats looked like paper folded into the blue.";
+async function imageFile(name, content) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1000;
+  canvas.height = 620;
+  const g = canvas.getContext("2d");
+  g.fillStyle = "#fcf9ef";
+  g.fillRect(0, 0, 1000, 620);
+  g.fillStyle = "#191817";
+  g.font = "bold 50px Arial";
+  g.fillText(content[0], 56, 94);
+  g.fillStyle = "#f2542d";
+  g.fillRect(56, 131, 120, 6);
+  g.fillStyle = "#191817";
+  g.font = "36px monospace";
+  content.slice(1).forEach((text, i) => g.fillText(text, 56, 220 + i * 76));
+  return new File([await png(canvas)], name + ".png", { type: "image/png" });
+}
+export async function examples(id, ctx) {
+  if (id === "audiobook") return [new File([story], "The dunes.txt", { type: "text/plain" })];
+  if (id === "redact")
+    return [
+      await imageFile("Reservation", [
+        "Table for two",
+        "Friday at 7 pm",
+        "Name: Riley Brooks",
+        "riley@example.com",
+        "312-555-0144",
+        "Window seat requested",
+      ]),
+    ];
+  if (id === "extract")
+    return [
+      await imageFile("Recipe", [
+        "Lemon dressing",
+        "3 tbsp olive oil",
+        "1 tbsp lemon juice",
+        "1 tsp Dijon mustard",
+        "A pinch of sea salt",
+        "Whisk until smooth.",
+      ]),
+    ];
+  if (id === "spreadsheet") {
+    if (ctx.mode === "table")
+      return [
+        await imageFile("Inventory", [
+          "Inventory",
+          "Item          Units        Price",
+          "Pens          12           3.50",
+          "Paper         24           8.25",
+        ]),
+      ];
+    return Promise.all(
+      ["River Market", "Lake Books"].map((name, i) =>
+        imageFile(name, [
+          name,
+          "12/11/2026",
+          "Invoice " + (101 + i),
+          i ? "Total $18.50" : "Total $32.95",
+          "Thank you",
+        ]),
+      ),
+    );
+  }
+  const path =
+    id === "cutout" ? "art/drawer.webp" : id === "clean-audio" ? "examples/street.m4a" : "examples/story.mp4";
+  const res = await fetch(assetBase + "/" + path, { signal: ctx.signal });
+  if (!res.ok) throw new Error("Sample unavailable. Choose a file instead.");
+  let blob = await res.blob();
+  if (id === "cutout") {
+    const pic = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = pic.width;
+    canvas.height = pic.height;
+    const g = canvas.getContext("2d");
+    g.fillStyle = "#c8dce7";
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    g.drawImage(pic, 0, 0);
+    pic.close();
+    blob = await png(canvas);
+  }
+  return [new File([blob], id === "cutout" ? "Drawer.png" : path.split("/").pop(), { type: blob.type })];
+}

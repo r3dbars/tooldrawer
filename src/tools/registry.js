@@ -1,3 +1,5 @@
+import { DRAWERS } from "./drawers.js";
+import { mountDrawer } from "./studio.js";
 import { createVoiceTool } from "./voice.js";
 import { createTranscribeTool } from "./transcribe.js";
 
@@ -64,6 +66,11 @@ export const TOOL_REGISTRY = [
     icon: "transcribe",
     mount: createTranscribeTool,
   },
+  ...DRAWERS.map(tool => ({
+    ...tool, label: tool.name, title: tool.name, category: tool.category.toLowerCase(),
+    icon: tool.id, blurb: tool.tagline.slice(0,-1), shortDesc: tool.description,
+    mount: options => mountDrawer(tool, options),
+  })),
 ];
 
 /**
@@ -72,38 +79,6 @@ export const TOOL_REGISTRY = [
  * into TOOL_REGISTRY with a path, model, size, and mount.
  */
 export const UPCOMING_TOOLS = [
-  {
-    id: "cutout",
-    label: "Background Cutout",
-    category: "images",
-    blurb: "Lift the subject out of any photo as a clean PNG",
-    tags: ["remove background", "background remover", "transparent", "png", "photo", "segment"],
-    icon: "cutout",
-  },
-  {
-    id: "ocr",
-    label: "Screenshot OCR",
-    category: "images",
-    blurb: "Pull copyable text out of screenshots and scans",
-    tags: ["ocr", "extract text", "scan", "screenshot", "read image", "text"],
-    icon: "ocr",
-  },
-  {
-    id: "scrub",
-    label: "Privacy Scrubber",
-    category: "privacy",
-    blurb: "Redact names, emails, and numbers before you share",
-    tags: ["redact", "pii", "anonymize", "blur", "sensitive", "text"],
-    icon: "scrub",
-  },
-  {
-    id: "denoise",
-    label: "Voice Cleaner",
-    category: "audio",
-    blurb: "Strip hum, hiss, and room noise from recordings",
-    tags: ["denoise", "noise removal", "clean audio", "podcast", "enhance", "voice"],
-    icon: "denoise",
-  },
   {
     id: "upscale",
     label: "Photo Upscaler",
