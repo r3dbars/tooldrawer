@@ -148,7 +148,7 @@ async function handleRpc(msg, request) {
         },
         serverInfo: {
           name: "pocketgpu",
-          version: "0.1.0",
+          version: "0.3.0",
         },
       });
 
@@ -266,7 +266,10 @@ export default {
     if (url.pathname === "/" && request.method === "GET") {
       return new Response(UI_HTML, {
         status: 200,
-        headers: { "content-type": "text/html; charset=utf-8" },
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+        },
       });
     }
 

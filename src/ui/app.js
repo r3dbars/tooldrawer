@@ -1,161 +1,131 @@
 import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
 import { TOOL_REGISTRY } from "../tools/registry.js";
+import { tick } from "./sfx.js";
 
-const app = new App({ name: "pocketgpu", version: "0.2.0" }, {});
+const app = new App({ name: "pocketgpu", version: "0.3.0" }, {});
+
+const appEl = document.getElementById("app");
+const tabsEl = document.getElementById("tabs");
+const panelsEl = document.getElementById("tool-panels");
+const statusTextEl = document.getElementById("statusText");
+const standaloneBar = document.getElementById("standaloneBar");
+const mcpUrlText = document.getElementById("mcpUrlText");
+const copyMcpBtn = document.getElementById("copyMcpBtn");
+const cacheInfoEl = document.getElementById("cacheInfo");
+const clearCacheBtn = document.getElementById("clearCacheBtn");
 
 const state = {
   connected: false,
   activeTab: "voice",
   mountedTools: new Map(),
-  sfxEnabled: true,
 };
 
-let tickCtx = null;
-
-function playTick(freq = 560) {
-  if (!state.sfxEnabled) return;
-  try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    if (!tickCtx) tickCtx = new AudioCtx();
-    if (tickCtx.state === "suspended") tickCtx.resume().catch(() => {});
-    const now = tickCtx.currentTime;
-    const osc = tickCtx.createOscillator();
-    const gain = tickCtx.createGain();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(freq, now);
-    osc.frequency.exponentialRampToValueAtTime(freq * 0.65, now + 0.022);
-    gain.gain.setValueAtTime(0.032, now);
-    gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.024);
-    osc.connect(gain);
-    gain.connect(tickCtx.destination);
-    osc.start(now);
-    osc.stop(now + 0.026);
-  } catch {
-    // ignore audio block before gesture
+function moveThumb(seg, noAnim = false) {
+  if (!seg) return;
+  const active = seg.querySelector('[aria-selected="true"],[aria-checked="true"]');
+  const thumb = seg.querySelector(".thumb");
+  if (!active || !thumb || !active.offsetWidth) return;
+  if (noAnim) thumb.style.transition = "none";
+  thumb.style.width = active.offsetWidth + "px";
+  thumb.style.transform = `translateX(${active.offsetLeft - 2}px)`;
+  if (noAnim) {
+    void thumb.offsetWidth;
+    thumb.style.transition = "";
   }
 }
 
-const $ = (id) => document.getElementById(id);
-
-function setStatus(msg) {
-  $("status-line").textContent = msg;
+function setStatusHtml(html) {
+  statusTextEl.innerHTML = html;
 }
 
-function setHostPill(ok, text) {
-  $("host-pill").innerHTML = `<span class="dot ${ok ? "ok" : ""}"></span><span>${text}</span>`;
+function setBusy(on) {
+  appEl.classList.toggle("busy", Boolean(on));
 }
 
 async function refreshCacheInfo() {
+  if (!cacheInfoEl) return;
   try {
     const est = await navigator.storage.estimate();
-    const usedMB = ((est.usage || 0) / 1e6).toFixed(1);
-    const quotaGB = ((est.quota || 0) / 1e9).toFixed(1);
-    const cacheNames = await caches.keys();
-    let files = 0;
-    for (const name of cacheNames) {
-      const c = await caches.open(name);
-      files += (await c.keys()).length;
-    }
-    $("cache-info").textContent = `Local cache: ${usedMB} MB (${files} files · ${quotaGB} GB free)`;
+    const usedMB = ((est.usage || 0) / 1e6).toFixed(0);
+    cacheInfoEl.textContent = `Cache: ${usedMB} MB local`;
   } catch {
-    $("cache-info").textContent = "100% local in browser";
+    cacheInfoEl.textContent = "100% local";
   }
 }
 
-async function clearModelCache() {
-  const btn = $("clear-cache-btn");
-  btn.disabled = true;
-  btn.textContent = "Clearing...";
-  try {
-    const names = await caches.keys();
-    await Promise.all(names.map((n) => caches.delete(n)));
-    playTick(400);
-    setStatus("Model cache cleared");
-    await refreshCacheInfo();
-  } finally {
-    btn.textContent = "Clear Cache";
-    btn.disabled = false;
-  }
-}
-
-function setActiveTab(tabId) {
-  if (!state.mountedTools.has(tabId)) return;
-  state.activeTab = tabId;
-  $("tabs")
-    .querySelectorAll(".tab-btn")
-    .forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
-  $("tool-panels")
-    .querySelectorAll(".panel")
-    .forEach((p) => (p.style.display = p.dataset.panel === tabId ? "block" : "none"));
-}
-
-async function sendSilentContext({ tool, filename, transcript }) {
+async function sendSilentContext({ summary, structured }) {
   if (!state.connected) return false;
   try {
     await app.updateModelContext({
-      content: [
-        {
-          type: "text",
-          text: `Local transcript from Pocket GPU (${filename}, transcribed 100% on-device):\n\n${transcript}`,
-        },
-      ],
-      structuredContent: {
-        source: "pocketgpu",
-        tool,
-        filename,
-        transcript,
-      },
+      content: [{ type: "text", text: summary }],
+      structuredContent: structured,
     });
-    playTick(680);
-    setStatus("Transcript sent silently to chat context");
     return true;
-  } catch (err) {
-    setStatus(`Context update failed: ${err?.message || err}`);
+  } catch {
     return false;
   }
 }
 
+function setActiveTab(tabId, playSound = false) {
+  if (!state.mountedTools.has(tabId)) return;
+  const prevId = state.activeTab;
+  if (prevId !== tabId) {
+    state.mountedTools.get(prevId)?.onDeactivate?.();
+  }
+  state.activeTab = tabId;
+  if (playSound) tick(true);
+
+  tabsEl.querySelectorAll("button[data-tab]").forEach((b) => {
+    b.setAttribute("aria-selected", b.dataset.tab === tabId ? "true" : "false");
+  });
+  moveThumb(tabsEl, false);
+
+  panelsEl.querySelectorAll("main[data-panel]").forEach((p) => {
+    p.hidden = p.dataset.panel !== tabId;
+  });
+
+  state.mountedTools.get(tabId)?.onActivate?.();
+}
+
 function mountAllTools() {
-  const tabsEl = $("tabs");
-  const panelsEl = $("tool-panels");
-
-  tabsEl.innerHTML = TOOL_REGISTRY.map(
-    (t) => `<button type="button" class="tab-btn" data-tab="${t.id}">${t.label}</button>`
-  ).join("");
-
   tabsEl.addEventListener("click", (e) => {
     const btn = e.target.closest("button[data-tab]");
-    if (btn) {
-      playTick(540);
-      setActiveTab(btn.dataset.tab);
-    }
+    if (!btn || btn.dataset.tab === state.activeTab) return;
+    setActiveTab(btn.dataset.tab, true);
   });
 
   for (const def of TOOL_REGISTRY) {
-    const panel = document.createElement("div");
-    panel.className = "panel";
+    const panel = document.createElement("main");
     panel.dataset.panel = def.id;
+    panel.hidden = def.id !== state.activeTab;
     panelsEl.appendChild(panel);
 
     const instance = def.mount({
       container: panel,
-      onStatus: setStatus,
+      appEl,
+      onStatusHtml: (html) => {
+        if (state.activeTab === def.id) setStatusHtml(html);
+      },
+      onBusyChange: setBusy,
       onCacheChanged: refreshCacheInfo,
       onSendToHost: sendSilentContext,
+      onOpenInVoice: (text) => {
+        setActiveTab("voice", false);
+        state.mountedTools.get("voice")?.applyInput?.({ text });
+      },
       isConnected: () => state.connected,
-      playTick,
+      moveThumb,
     });
     state.mountedTools.set(def.id, instance);
   }
 
-  setActiveTab(TOOL_REGISTRY[0].id);
+  moveThumb(tabsEl, true);
 }
 
 function applyToolPayload(payload) {
   if (!payload) return;
   if (payload.tab && state.mountedTools.has(payload.tab)) {
-    setActiveTab(payload.tab);
+    setActiveTab(payload.tab, false);
   }
   const active = state.mountedTools.get(payload.tab || state.activeTab);
   active?.applyInput?.(payload);
@@ -179,52 +149,87 @@ app.ontoolresult = (result) => {
   }
 };
 
-$("clear-cache-btn").addEventListener("click", clearModelCache);
-
-$("sfx-toggle").addEventListener("click", () => {
-  state.sfxEnabled = !state.sfxEnabled;
-  $("sfx-toggle").textContent = state.sfxEnabled ? "UI Sound: On" : "UI Sound: Off";
-  if (state.sfxEnabled) playTick(620);
-});
-
-function setupStandaloneBanner() {
-  if (state.connected) return;
+function setupStandalone() {
+  document.body.classList.add("standalone");
   const mcpUrl = `${window.location.origin}/mcp`;
-  $("mcp-url-text").textContent = mcpUrl;
-  $("connect-banner").style.display = "flex";
-  $("copy-mcp-btn").addEventListener("click", async () => {
-    playTick(640);
+  mcpUrlText.textContent = mcpUrl;
+  standaloneBar.hidden = false;
+
+  copyMcpBtn.addEventListener("click", async () => {
+    tick(true);
     try {
       await navigator.clipboard.writeText(mcpUrl);
-      $("copy-mcp-btn").textContent = "Copied!";
-      setTimeout(() => ($("copy-mcp-btn").textContent = "Copy MCP URL"), 1400);
+      copyMcpBtn.textContent = "Copied";
+      setTimeout(() => (copyMcpBtn.textContent = "Copy URL"), 1400);
     } catch {
-      $("copy-mcp-btn").textContent = "Select URL";
+      copyMcpBtn.textContent = "Select URL";
+    }
+  });
+
+  clearCacheBtn.addEventListener("click", async () => {
+    tick(true);
+    clearCacheBtn.disabled = true;
+    clearCacheBtn.textContent = "Clearing...";
+    try {
+      const names = await caches.keys();
+      await Promise.all(names.map((n) => caches.delete(n)));
+      await refreshCacheInfo();
+    } finally {
+      clearCacheBtn.textContent = "Clear cache";
+      clearCacheBtn.disabled = false;
     }
   });
 }
 
+function setupResizeObservers() {
+  const onResize = () => {
+    moveThumb(tabsEl, true);
+    state.mountedTools.get(state.activeTab)?.onResize?.();
+  };
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(onResize).observe(appEl);
+  } else {
+    window.addEventListener("resize", onResize);
+  }
+  if (document.fonts?.ready) {
+    document.fonts.ready.then(onResize);
+  }
+}
+
 async function boot() {
   mountAllTools();
+  setupResizeObservers();
 
   const urlTab = new URLSearchParams(window.location.search).get("tab");
   if (urlTab && state.mountedTools.has(urlTab)) {
-    setActiveTab(urlTab);
+    setActiveTab(urlTab, false);
   }
 
-  try {
-    await app.connect();
-    state.connected = true;
-    const hostInfo = app.getHostVersion?.() || {};
-    const label = hostInfo.name ? `${hostInfo.name}` : "MCP Connected";
-    setHostPill(true, label);
-    for (const tool of state.mountedTools.values()) {
-      tool.onHostConnected?.();
+  const inIframe = (() => {
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
     }
-  } catch {
+  })();
+
+  if (!inIframe) {
     state.connected = false;
-    setHostPill(true, "Web Studio");
-    setupStandaloneBanner();
+    setupStandalone();
+  } else {
+    try {
+      await Promise.race([
+        app.connect(),
+        new Promise((_, rej) => setTimeout(() => rej(new Error("connect timeout")), 2500)),
+      ]);
+      state.connected = true;
+      for (const tool of state.mountedTools.values()) {
+        tool.onHostConnected?.();
+      }
+    } catch {
+      state.connected = false;
+      setupStandalone();
+    }
   }
 
   await refreshCacheInfo();

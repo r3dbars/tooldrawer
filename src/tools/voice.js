@@ -1,47 +1,56 @@
+import { tick, chime } from "../ui/sfx.js";
+
 const KOKORO_CDN = "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
 const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
+const SILENT_WAV_URI =
+  "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+
+const DEFAULT_TEXT =
+  "Hey Justin, this is Pocket GPU reading aloud, right on your device. " +
+  "Paste any text you want to hear, pick a voice, and hit play. " +
+  "Nothing gets uploaded to a server, and once the voice model is cached, it starts in under a second.";
 
 export const KOKORO_VOICES = [
-  { id: "af_heart", label: "Heart", region: "US", vibe: "Warm", swatch: "#f59e0b", sample: "Hi, I'm Heart. Warm and natural for everyday reading." },
-  { id: "af_bella", label: "Bella", region: "US", vibe: "Clear", swatch: "#38bdf8", sample: "Hi, I'm Bella. Crisp, steady, and easy to scan by ear." },
-  { id: "af_nova", label: "Nova", region: "US", vibe: "Bright", swatch: "#34d399", sample: "Hey, I'm Nova. Upbeat and energetic for pitches." },
-  { id: "af_sky", label: "Sky", region: "US", vibe: "Airy", swatch: "#a78bfa", sample: "Hi, I'm Sky. Light, relaxed, and conversational." },
-  { id: "am_michael", label: "Michael", region: "US", vibe: "Deep", swatch: "#60a5fa", sample: "Hello, I'm Michael. Grounded and clear for long reads." },
-  { id: "am_adam", label: "Adam", region: "US", vibe: "Studio", swatch: "#fb7185", sample: "Hey, I'm Adam. Clean studio narration with crisp pacing." },
-  { id: "bf_emma", label: "Emma", region: "UK", vibe: "Crisp", swatch: "#2dd4bf", sample: "Hello, I'm Emma. Clean British delivery for essays and notes." },
-  { id: "bm_george", label: "George", region: "UK", vibe: "Calm", swatch: "#fbbf24", sample: "Hello, I'm George. Calm, measured, and great for stories." },
+  { id: "af_heart", name: "Heart", reg: "US", tone: "Warm", seed: 11, base: 0.84, varr: 0.16, rough: 0.1, fall: 0.22, syl: 0.3, rate: 1.0, hz: 523.25 },
+  { id: "af_bella", name: "Bella", reg: "US", tone: "Soft", seed: 23, base: 0.66, varr: 0.12, rough: 0.05, fall: 0.16, syl: 0.2, rate: 0.97, hz: 587.33 },
+  { id: "af_nova", name: "Nova", reg: "US", tone: "Bright", seed: 37, base: 0.92, varr: 0.26, rough: 0.22, fall: 0.1, syl: 0.46, rate: 1.05, hz: 783.99 },
+  { id: "af_sky", name: "Sky", reg: "US", tone: "Airy", seed: 41, base: 0.6, varr: 0.22, rough: 0.28, fall: 0.08, syl: 0.38, rate: 1.03, hz: 880.0 },
+  { id: "am_michael", name: "Michael", reg: "US", tone: "Deep", seed: 53, base: 0.95, varr: 0.1, rough: 0.04, fall: 0.3, syl: 0.16, rate: 0.93, hz: 329.63 },
+  { id: "am_adam", name: "Adam", reg: "US", tone: "Crisp", seed: 67, base: 0.88, varr: 0.24, rough: 0.16, fall: 0.2, syl: 0.42, rate: 1.02, hz: 392.0 },
+  { id: "bf_emma", name: "Emma", reg: "UK", tone: "Clear", seed: 71, base: 0.8, varr: 0.18, rough: 0.11, fall: 0.24, syl: 0.34, rate: 0.99, hz: 659.25 },
+  { id: "bm_george", name: "George", reg: "UK", tone: "Classic", seed: 89, base: 0.9, varr: 0.14, rough: 0.07, fall: 0.32, syl: 0.26, rate: 0.95, hz: 440.0 },
 ];
 
-const PRESETS = [
-  {
-    label: "Draft check",
-    text: "Good writing shows its flaws the second you hear it out loud. If a sentence makes you run out of breath, cut it in half. Everything you are hearing right now was generated on your own device for free.",
-  },
-  {
-    label: "Pitch",
-    text: "Most AI tools force you to upload your files and pay twenty dollars a month. Pocket GPU runs open-weight models directly inside Claude, ChatGPT, and your browser on your own hardware. Zero uploads, zero installs, zero cloud cost.",
-  },
-  {
-    label: "Story",
-    text: "At six in the morning, the house was quiet except for the coffee maker and a dog waiting by the back door. She opened her laptop, pressed one key, and the whole page came to life.",
-  },
-];
+const CPS = 17.8;
 
 let ttsInstance = null;
 let loadingPromise = null;
 
-function splitSentences(text) {
-  return (text.match(/[^.!?\n]+[.!?]*/g) || [])
-    .map((s) => s.trim())
-    .filter((s) => /[\p{L}\p{N}]/u.test(s));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+function fmt(s) {
+  s = Math.max(0, Math.floor((Number.isFinite(s) ? s : 0) + 1e-6));
+  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 }
 
-function formatTimecode(sec) {
-  if (!Number.isFinite(sec) || sec < 0) sec = 0;
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  const tenths = Math.floor((sec - Math.floor(sec)) * 10);
-  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${tenths}`;
+function mulberry32(a) {
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function noise(i, s) {
+  const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+function splitSentences(text) {
+  const m = text.replace(/\s+/g, " ").trim().match(/[^.!?]+(?:[.!?]+["'\u201d\u2019)\]]*|$)/g) || [];
+  return m.map((s) => s.trim()).filter((s) => /[A-Za-z0-9]/.test(s));
 }
 
 function concatFloat32(chunks) {
@@ -53,29 +62,6 @@ function concatFloat32(chunks) {
     offset += c.length;
   }
   return out;
-}
-
-function computePeaks(pcm, barCount = 72) {
-  const peaks = new Float32Array(barCount);
-  if (!pcm.length) return peaks;
-  const step = Math.max(1, Math.floor(pcm.length / barCount));
-  let maxVal = 0.001;
-  for (let i = 0; i < barCount; i++) {
-    const start = i * step;
-    const end = Math.min(pcm.length, start + step);
-    let sumSq = 0;
-    for (let j = start; j < end; j++) {
-      const v = pcm[j];
-      sumSq += v * v;
-    }
-    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
-    peaks[i] = rms;
-    if (rms > maxVal) maxVal = rms;
-  }
-  for (let i = 0; i < barCount; i++) {
-    peaks[i] = Math.max(0.08, Math.pow(peaks[i] / maxVal, 0.72));
-  }
-  return peaks;
 }
 
 function encodeWav(pcm, sampleRate) {
@@ -98,245 +84,573 @@ function encodeWav(pcm, sampleRate) {
   view.setUint32(40, pcm.length * 2, true);
   let offset = 44;
   for (let i = 0; i < pcm.length; i++, offset += 2) {
-    const clamped = Math.max(-1, Math.min(1, pcm[i]));
-    view.setInt16(offset, clamped * 0x7fff, true);
+    const c = Math.max(-1, Math.min(1, pcm[i]));
+    view.setInt16(offset, c * 0x7fff, true);
   }
   return new Blob([buffer], { type: "audio/wav" });
 }
 
-function escapeHtml(s) {
-  return String(s)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+function computePcmPeaks(pcm, barCount) {
+  const peaks = new Float32Array(barCount);
+  if (!pcm || !pcm.length) return peaks;
+  const samplesPerBar = pcm.length / barCount;
+  let maxVal = 0.001;
+  for (let i = 0; i < barCount; i++) {
+    const start = Math.floor(i * samplesPerBar);
+    const end = Math.min(pcm.length, Math.max(start + 1, Math.floor((i + 1) * samplesPerBar)));
+    let sumSq = 0;
+    for (let j = start; j < end; j++) {
+      const v = pcm[j];
+      sumSq += v * v;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+    peaks[i] = rms;
+    if (rms > maxVal) maxVal = rms;
+  }
+  for (let i = 0; i < barCount; i++) {
+    const norm = peaks[i] / maxVal;
+    peaks[i] = norm < 0.02 ? 0.03 : clamp(Math.pow(norm, 0.72), 0.04, 1);
+  }
+  return peaks;
 }
 
-export function createVoiceTool({ container, onStatus, onCacheChanged, playTick }) {
-  let selectedVoice = "af_heart";
-  let playbackRate = 1.0;
-  let currentUrl = null;
-  let previewUrl = null;
-  let busy = false;
-  let peaks = new Float32Array(72);
-  let durationSec = 0;
-  let timeline = []; // [{ text, start, end }]
-  let rafId = null;
-  let hoveringRatio = null;
-  let dragging = false;
-  let lastActiveSentence = -1;
+export function createVoiceTool({
+  container,
+  appEl,
+  onStatusHtml,
+  onBusyChange,
+  onCacheChanged,
+  onSendToHost,
+  isConnected,
+  moveThumb,
+}) {
+  const takeCache = new Map(); // key -> { url, pcm, sampleRate, total, segs }
+  const MAX_TAKES = 6;
+
+  const state = {
+    voice: KOKORO_VOICES[0],
+    text: DEFAULT_TEXT,
+    segs: [],
+    total: 0,
+    t: 0,
+    playing: false,
+    synthesizing: false,
+    speed: 1,
+    editing: false,
+    hoverX: null,
+    dragging: false,
+    activeTakeKey: null,
+    activeTake: null,
+    audioUnlocked: false,
+  };
 
   const audio = new Audio();
   audio.preload = "auto";
   audio.preservesPitch = true;
 
-  const previewAudio = new Audio();
-  previewAudio.preload = "auto";
-
   container.innerHTML = `
-    <div class="studio-head">
-      <div>
-        <div class="tool-title">Kokoro Voice Studio</div>
-        <div class="tool-sub">Kokoro-82M (~92 MB, cached once) · Runs privately on your device</div>
+    <section class="stage">
+      <div class="row">
+        <div class="label"><h2>Follow along</h2><span class="meta" id="v-meta">3 sentences · 0:18</span></div>
+        <button type="button" class="ghost edit" id="v-editBtn">Edit text</button>
       </div>
-      <div class="studio-pills">
-        <span id="voice-engine-pill" class="badge subtle-badge">Ready on tap</span>
-        <span class="badge ok">Zero Upload</span>
+      <p class="reader preview-only" id="v-reader" aria-live="off"></p>
+      <textarea class="editor" id="v-editor" rows="3" spellcheck="false" placeholder="Paste any text you want to hear." hidden></textarea>
+    </section>
+
+    <section class="deck" aria-label="Waveform">
+      <div class="deck-top">
+        <span class="l"><i class="lamp"></i><span id="v-deckLeft">af_heart · 24 kHz</span></span>
+        <span id="v-deckRight">0 bytes uploaded</span>
       </div>
-    </div>
-
-    <div class="editor-shell">
-      <div class="editor-bar">
-        <div class="preset-row" id="voice-presets"></div>
-        <div class="editor-stats" id="voice-stats">0 words · ~0s</div>
+      <div class="wave" id="v-waveBox">
+        <canvas id="v-wave" aria-label="Scrub through audio" role="slider" aria-valuemin="0"></canvas>
+        <div class="tip" id="v-tip">0:00</div>
       </div>
-      <textarea id="voice-text" class="studio-textarea" placeholder="Paste any draft, email, or article to hear it read aloud in a natural studio voice..."></textarea>
-    </div>
+      <div class="deck-prog" id="v-prog"><i id="v-progFill"></i></div>
+    </section>
 
-    <div class="casting-label">
-      <span>Voice Casting</span>
-      <span class="casting-hint">Click a voice to select · tap speaker to audition</span>
-    </div>
-    <div class="voice-grid" id="voice-grid"></div>
-
-    <div class="action-bar">
-      <button id="voice-speak-btn" class="btn primary lg">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6,4 20,12 6,20"></polygon></svg>
-        <span id="voice-speak-label">Generate & Play</span>
+    <section class="transport">
+      <button type="button" class="play" id="v-playBtn" aria-label="Play">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.2 5.3v13.4a1 1 0 0 0 1.52.85l10.9-6.7a1 1 0 0 0 0-1.7L9.72 4.45A1 1 0 0 0 8.2 5.3z"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.3" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.7" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>
+        <svg class="i-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="34 20"/></svg>
       </button>
-      <div class="speed-group" id="voice-speed-group" title="Playback speed">
-        <button type="button" class="speed-btn" data-rate="0.85">0.85x</button>
-        <button type="button" class="speed-btn active" data-rate="1">1.0x</button>
-        <button type="button" class="speed-btn" data-rate="1.15">1.15x</button>
-        <button type="button" class="speed-btn" data-rate="1.35">1.35x</button>
-        <button type="button" class="speed-btn" data-rate="1.6">1.6x</button>
+      <button type="button" class="skip" id="v-backBtn" aria-label="Back 5 seconds">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.6a7.4 7.4 0 1 1-7.4 7.4"/><path d="M14.3 2.4 12 4.6l2.3 2.3"/></g><text x="12" y="14.7" text-anchor="middle">5</text></svg>
+      </button>
+      <button type="button" class="skip" id="v-fwdBtn" aria-label="Forward 5 seconds">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" transform="matrix(-1 0 0 1 24 0)"><path d="M12 4.6a7.4 7.4 0 1 1-7.4 7.4"/><path d="M14.3 2.4 12 4.6l2.3 2.3"/></g><text x="12" y="14.7" text-anchor="middle">5</text></svg>
+      </button>
+      <div class="time"><span id="v-cur">0:00</span><span class="sep">/</span><span class="tot" id="v-tot">0:18</span></div>
+      <div class="spacer"></div>
+      <div class="tbreak"></div>
+
+      <div class="seg speed" id="v-speedSeg" role="radiogroup" aria-label="Playback speed">
+        <i class="thumb"></i>
+        <button type="button" role="radio" aria-checked="false" data-s="0.8">0.8×</button>
+        <button type="button" role="radio" aria-checked="true" data-s="1">1.0×</button>
+        <button type="button" role="radio" aria-checked="false" data-s="1.25">1.25×</button>
+        <button type="button" role="radio" aria-checked="false" data-s="1.5">1.5×</button>
       </div>
-      <button id="voice-clear-btn" class="btn ghost" type="button">Clear</button>
-    </div>
+      <div class="divider"></div>
+      <button type="button" class="act wav" id="v-wavBtn" aria-label="Export WAV">
+        <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10m0 0-3.8-3.8M12 14.5l3.8-3.8M5 16v2.2c0 .9.7 1.6 1.6 1.6h10.8c.9 0 1.6-.7 1.6-1.6V16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="l-idle">WAV</span><span class="l-done">Saved</span>
+      </button>
+      <button type="button" class="act send" id="v-sendBtn" aria-label="Send to chat">
+        <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2a2.6 2.6 0 0 1 2.6-2.6h9.8a2.6 2.6 0 0 1 2.6 2.6v6.3a2.6 2.6 0 0 1-2.6 2.6h-6L7 19.3v-3.2a2.6 2.6 0 0 1-2.5-2.6z"/><path d="M12 13V7.9M9.8 10 12 7.8l2.2 2.2"/></g></svg>
+        <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="l-idle" id="v-sendIdle">Send<span class="long"> to chat</span></span><span class="l-done" id="v-sendDone">Sent</span>
+      </button>
+    </section>
 
-    <div id="voice-progress" class="progress-shell" style="display:none;">
-      <div class="progress-top">
-        <span id="voice-progress-label" class="progress-label">Preparing Kokoro-82M...</span>
-        <span id="voice-progress-pct" class="progress-pct">0%</span>
+    <section class="voices">
+      <div class="row">
+        <div class="label"><h2>Voice</h2><span class="meta" id="v-voiceMeta">Heart · US · Warm</span></div>
+        <span class="label"><span class="meta">8 presets<span class="vmeta-long"> · English</span></span></span>
       </div>
-      <div class="progress-track"><div id="voice-progress-fill" class="progress-fill"></div></div>
-    </div>
+      <div class="keys" id="v-keys" role="radiogroup" aria-label="Voice"></div>
+    </section>
 
-    <div id="voice-studio-player" class="player-shell" style="display:none;">
-      <div class="player-top">
-        <button id="vp-play-btn" class="transport-play" type="button" aria-label="Play or pause">
-          <svg id="vp-icon-play" width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="7,4 20,12 7,20"></polygon></svg>
-          <svg id="vp-icon-pause" width="16" height="16" viewBox="0 0 24 24" fill="currentColor" style="display:none;"><rect x="6" y="4" width="4.5" height="16" rx="1"></rect><rect x="13.5" y="4" width="4.5" height="16" rx="1"></rect></svg>
-        </button>
-
-        <div class="transport-skips">
-          <button id="vp-back-btn" class="icon-btn" type="button" title="Back 5s">-5s</button>
-          <button id="vp-fwd-btn" class="icon-btn" type="button" title="Forward 5s">+5s</button>
-        </div>
-
-        <div class="wave-wrap">
-          <canvas id="vp-wave" class="wave-canvas"></canvas>
-          <div id="vp-hover-tip" class="wave-tip" style="display:none;">00:00.0</div>
-        </div>
-
-        <div class="transport-right">
-          <div id="vp-time" class="timecode">00:00.0 / 00:00.0</div>
-          <a id="voice-download" class="icon-btn" download="pocketgpu-voice.wav" title="Download WAV">WAV</a>
-        </div>
-      </div>
-
-      <div class="follow-shell">
-        <div class="follow-head">
-          <span>Follow Along · Click any sentence to jump</span>
-          <span id="voice-meta" class="meta-inline"></span>
-        </div>
-        <div id="vp-sentences" class="follow-sentences"></div>
-      </div>
-    </div>
-
-    <div id="voice-error" class="error-box" style="display:none;"></div>
+    <div class="err" id="v-err" hidden></div>
   `;
 
-  const textEl = container.querySelector("#voice-text");
-  const presetsEl = container.querySelector("#voice-presets");
-  const statsEl = container.querySelector("#voice-stats");
-  const gridEl = container.querySelector("#voice-grid");
-  const speakBtn = container.querySelector("#voice-speak-btn");
-  const speakLabel = container.querySelector("#voice-speak-label");
-  const clearBtn = container.querySelector("#voice-clear-btn");
-  const speedGroup = container.querySelector("#voice-speed-group");
-  const enginePill = container.querySelector("#voice-engine-pill");
-  const progWrap = container.querySelector("#voice-progress");
-  const progFill = container.querySelector("#voice-progress-fill");
-  const progLabel = container.querySelector("#voice-progress-label");
-  const progPct = container.querySelector("#voice-progress-pct");
-  const playerShell = container.querySelector("#voice-studio-player");
-  const playBtn = container.querySelector("#vp-play-btn");
-  const iconPlay = container.querySelector("#vp-icon-play");
-  const iconPause = container.querySelector("#vp-icon-pause");
-  const backBtn = container.querySelector("#vp-back-btn");
-  const fwdBtn = container.querySelector("#vp-fwd-btn");
-  const waveCanvas = container.querySelector("#vp-wave");
-  const hoverTip = container.querySelector("#vp-hover-tip");
-  const timeEl = container.querySelector("#vp-time");
-  const dlLink = container.querySelector("#voice-download");
-  const metaEl = container.querySelector("#voice-meta");
-  const sentencesEl = container.querySelector("#vp-sentences");
-  const errEl = container.querySelector("#voice-error");
+  const $ = (s) => container.querySelector(s);
+  const reader = $("#v-reader");
+  const editor = $("#v-editor");
+  const editBtn = $("#v-editBtn");
+  const metaEl = $("#v-meta");
+  const deckLeft = $("#v-deckLeft");
+  const deckRight = $("#v-deckRight");
+  const progEl = $("#v-prog");
+  const progFill = $("#v-progFill");
+  const curEl = $("#v-cur");
+  const totEl = $("#v-tot");
+  const playBtn = $("#v-playBtn");
+  const backBtn = $("#v-backBtn");
+  const fwdBtn = $("#v-fwdBtn");
+  const speedSeg = $("#v-speedSeg");
+  const wavBtn = $("#v-wavBtn");
+  const sendBtn = $("#v-sendBtn");
+  const sendIdle = $("#v-sendIdle");
+  const sendDone = $("#v-sendDone");
+  const voiceMeta = $("#v-voiceMeta");
+  const keysEl = $("#v-keys");
+  const canvas = $("#v-wave");
+  const ctx = canvas.getContext("2d");
+  const waveBox = $("#v-waveBox");
+  const tip = $("#v-tip");
+  const errEl = $("#v-err");
 
-  textEl.value = PRESETS[0].text;
-
-  function updateStats() {
-    const words = textEl.value.trim().split(/\s+/).filter(Boolean).length;
-    const estSec = Math.round(words / 2.6);
-    statsEl.textContent = `${words} word${words === 1 ? "" : "s"} · ~${estSec}s`;
+  function takeKeyFor(voiceId, text) {
+    return `${voiceId}::${text.replace(/\s+/g, " ").trim()}`;
   }
-  updateStats();
 
-  presetsEl.innerHTML = PRESETS.map(
-    (p, idx) => `<button type="button" class="preset-chip" data-preset="${idx}">${p.label}</button>`
-  ).join("");
-
-  presetsEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-preset]");
-    if (!btn) return;
-    playTick?.(520);
-    textEl.value = PRESETS[Number(btn.dataset.preset)].text;
-    updateStats();
-  });
-
-  textEl.addEventListener("input", updateStats);
-  textEl.addEventListener("keydown", (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      e.preventDefault();
-      runSpeak();
+  function showError(msg) {
+    if (!msg) {
+      errEl.hidden = true;
+      errEl.textContent = "";
+    } else {
+      errEl.textContent = msg;
+      errEl.hidden = false;
     }
-  });
-
-  clearBtn.addEventListener("click", () => {
-    playTick?.(380);
-    textEl.value = "";
-    textEl.focus();
-    updateStats();
-  });
-
-  function renderVoices() {
-    gridEl.innerHTML = KOKORO_VOICES.map((v) => {
-      const active = v.id === selectedVoice;
-      return `
-      <div class="voice-card ${active ? "active" : ""}" data-voice="${v.id}" role="button" tabindex="0">
-        <div class="voice-card-top">
-          <span class="voice-avatar" style="--swatch:${v.swatch};">${v.label[0]}</span>
-          <div class="voice-info">
-            <div class="voice-name">${v.label}</div>
-            <div class="voice-detail">${v.region} · ${v.vibe}</div>
-          </div>
-          <button type="button" class="audition-btn" data-audition="${v.id}" title="Audition ${v.label}" aria-label="Audition ${v.label}">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
-          </button>
-        </div>
-      </div>`;
-    }).join("");
   }
-  renderVoices();
-
-  gridEl.addEventListener("click", (e) => {
-    const audBtn = e.target.closest("button[data-audition]");
-    if (audBtn) {
-      e.stopPropagation();
-      auditionVoice(audBtn.dataset.audition, audBtn);
-      return;
-    }
-    const card = e.target.closest(".voice-card[data-voice]");
-    if (!card || busy) return;
-    selectedVoice = card.dataset.voice;
-    playTick?.(640);
-    renderVoices();
-  });
-
-  speedGroup.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-rate]");
-    if (!btn) return;
-    playbackRate = Number(btn.dataset.rate) || 1.0;
-    audio.playbackRate = playbackRate;
-    playTick?.(580);
-    speedGroup.querySelectorAll(".speed-btn").forEach((b) => b.classList.toggle("active", b === btn));
-  });
 
   function setProgress(pct, label) {
-    progWrap.style.display = "block";
-    const clamped = Math.max(0, Math.min(100, pct));
-    progFill.style.width = `${clamped.toFixed(1)}%`;
-    progPct.textContent = `${Math.round(clamped)}%`;
-    progLabel.textContent = label;
+    if (pct === null) {
+      progEl.classList.remove("show");
+      return;
+    }
+    progEl.classList.add("show");
+    progFill.style.width = `${clamp(pct, 0, 100).toFixed(1)}%`;
+    if (label) deckLeft.textContent = label;
   }
 
+  function syncSendLabel() {
+    if (isConnected?.()) {
+      sendIdle.innerHTML = 'Send<span class="long"> to chat</span>';
+      sendDone.textContent = "Sent";
+    } else {
+      sendIdle.textContent = "Copy";
+      sendDone.textContent = "Copied";
+    }
+  }
+
+  // ---------- Preview timeline (before synthesis) ----------
+  function buildPreviewTimeline() {
+    const v = state.voice;
+    const sents = splitSentences(state.text);
+    const segs = [];
+    let t = 0.14;
+    sents.forEach((s, i) => {
+      const words = s.split(" ");
+      const start = t;
+      const ws = [];
+      words.forEach((w, j) => {
+        const len = Math.max(1, w.replace(/[^A-Za-z0-9']/g, "").length);
+        const d = (len + 2.4) / (CPS * v.rate);
+        const r = mulberry32(v.seed * 7919 + i * 131 + j * 17 + len)();
+        const amp = clamp(v.base * (1 - v.varr + 2 * v.varr * r) * (0.86 + Math.min(len, 9) * 0.02), 0.16, 1);
+        ws.push({ start: t, end: t + d, amp, syl: Math.max(1, Math.round(len / 3)), text: w });
+        t += d + (/[,;:]$/.test(w) ? 0.16 : 0);
+      });
+      segs.push({ start, end: t, words: ws, text: s });
+      t += i < sents.length - 1 ? 0.42 : 0.2;
+    });
+    state.segs = segs;
+    state.total = segs.length ? t : 0;
+  }
+
+  function previewAmpAt(t, i) {
+    const v = state.voice;
+    const n = noise(i, v.seed);
+    let seg = null;
+    for (const s of state.segs) {
+      if (t < s.start) break;
+      if (t < s.end) {
+        seg = s;
+        break;
+      }
+    }
+    if (!seg) return 0.02 + n * 0.02;
+    let w = null;
+    for (const x of seg.words) {
+      if (t >= x.start && t < x.end) {
+        w = x;
+        break;
+      }
+    }
+    if (!w) return 0.035 + n * 0.03;
+    const p = (t - w.start) / Math.max(0.01, w.end - w.start);
+    const q = p / 0.86;
+    if (q >= 1) return 0.04 + n * 0.03;
+    const body = Math.pow(Math.sin(Math.PI * q), 0.6);
+    const syl = 1 - v.syl + v.syl * Math.abs(Math.sin(Math.PI * q * w.syl));
+    const prog = (t - seg.start) / Math.max(0.01, seg.end - seg.start);
+    const contour = 1 - v.fall * prog + 0.08 * Math.sin(prog * Math.PI);
+    const jitter = 1 - v.rough + v.rough * 2 * n;
+    return clamp(w.amp * body * syl * contour * jitter, 0.035, 1);
+  }
+
+  function buildRealSegments(segMeta) {
+    return segMeta.map((seg) => {
+      const words = seg.text.split(/\s+/).filter(Boolean);
+      const weights = words.map((w) => Math.max(1, w.replace(/[^A-Za-z0-9']/g, "").length) + 1.8);
+      const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+      const dur = Math.max(0.05, seg.end - seg.start);
+      let cursor = seg.start;
+      const ws = words.map((w, idx) => {
+        const wd = (weights[idx] / totalWeight) * dur;
+        const item = { start: cursor, end: cursor + wd, text: w };
+        cursor += wd;
+        return item;
+      });
+      return { start: seg.start, end: seg.end, text: seg.text, words: ws };
+    });
+  }
+
+  // ---------- Reader ----------
+  let lastIdx = -1;
+  let lastOn = -1;
+
+  function buildReader() {
+    reader.textContent = "";
+    const hasAudio = Boolean(state.activeTake);
+    reader.classList.toggle("preview-only", !hasAudio);
+    if (!state.segs.length) {
+      const e = document.createElement("span");
+      e.className = "empty";
+      e.textContent = "Paste any text you want to hear.";
+      reader.appendChild(e);
+      return;
+    }
+    state.segs.forEach((seg, i) => {
+      const s = document.createElement("span");
+      s.className = "sent";
+      s.dataset.i = String(i);
+      s.tabIndex = 0;
+      s.setAttribute("role", "button");
+      s.setAttribute("aria-label", "Jump to sentence " + (i + 1));
+      seg.words.forEach((w, j) => {
+        if (j) s.appendChild(document.createTextNode(" "));
+        const e = document.createElement("span");
+        e.className = "w";
+        e.textContent = w.text;
+        s.appendChild(e);
+      });
+      seg.el = s;
+      seg.wEls = Array.from(s.children);
+      reader.appendChild(s);
+      if (i < state.segs.length - 1) reader.appendChild(document.createTextNode(" "));
+    });
+    lastIdx = -1;
+    lastOn = -1;
+    updateReader();
+  }
+
+  function currentPos() {
+    const segs = state.segs;
+    const t = state.t + 1e-4;
+    let idx = 0;
+    for (let i = 0; i < segs.length; i++) if (segs[i].start <= t) idx = i;
+    let on = 0;
+    const seg = segs[idx];
+    if (seg) for (const w of seg.words) if (w.start <= t) on++;
+    return { idx, on };
+  }
+
+  function updateReader() {
+    if (state.editing || !state.segs.length || !state.segs[0].el) return;
+    if (!state.activeTake) {
+      state.segs.forEach((s) => {
+        s.el.classList.remove("past", "active");
+        s.wEls.forEach((w) => w.classList.remove("on"));
+      });
+      lastIdx = -1;
+      lastOn = -1;
+      return;
+    }
+    const pos = currentPos();
+    if (pos.idx !== lastIdx) {
+      state.segs.forEach((s, i) => {
+        s.el.classList.toggle("past", i < pos.idx);
+        s.el.classList.toggle("active", i === pos.idx);
+        if (i !== pos.idx) s.wEls.forEach((w) => w.classList.remove("on"));
+      });
+      lastIdx = pos.idx;
+      lastOn = -1;
+    }
+    if (pos.on !== lastOn) {
+      state.segs[pos.idx].wEls.forEach((w, j) => w.classList.toggle("on", j < pos.on));
+      lastOn = pos.on;
+    }
+  }
+
+  function updateMeta() {
+    const n = state.segs.length;
+    const prefix = state.activeTake ? "" : "~";
+    metaEl.textContent = `${n} ${n === 1 ? "sentence" : "sentences"} · ${prefix}${fmt(state.total)}`;
+  }
+
+  function updateTime() {
+    curEl.textContent = fmt(state.t);
+    totEl.textContent = fmt(state.total);
+    canvas.setAttribute("aria-valuemax", String(Math.round(state.total)));
+    canvas.setAttribute("aria-valuenow", String(Math.round(state.t)));
+    playBtn.disabled = !state.segs.length || state.synthesizing;
+    backBtn.disabled = !state.activeTake || state.synthesizing;
+    fwdBtn.disabled = !state.activeTake || state.synthesizing;
+  }
+
+  function syncDeckHeader() {
+    if (state.synthesizing) return;
+    const srKhz = state.activeTake ? Math.round((state.activeTake.sampleRate || 24000) / 1000) : 24;
+    deckLeft.textContent = `${state.voice.id} · ${srKhz} kHz`;
+    deckRight.textContent = state.activeTake?.speedLabel || "0 bytes uploaded";
+  }
+
+  function syncUI() {
+    updateTime();
+    updateReader();
+  }
+
+  // ---------- Waveform canvas ----------
+  const STEP = 3;
+  const BW = 1.6;
+  const MORPH = 360;
+  let cw = 0;
+  let ch = 0;
+  let target = new Float32Array(0);
+  let disp = new Float32Array(0);
+  let from = null;
+  let morphStart = 0;
+  const hasRR = typeof Path2D !== "undefined" && "roundRect" in Path2D.prototype;
+  const rr = (p, x, y, w, h, r) => {
+    if (hasRR) p.roundRect(x, y, w, h, Math.min(r, h / 2));
+    else p.rect(x, y, w, h);
+  };
+
+  function computeTargets(morph) {
+    const n = Math.max(1, Math.floor(cw / STEP));
+    let next;
+    if (state.activeTake?.pcm?.length) {
+      next = computePcmPeaks(state.activeTake.pcm, n);
+    } else {
+      next = new Float32Array(n);
+      const T = state.total;
+      for (let i = 0; i < n; i++) {
+        next[i] = T ? previewAmpAt(((i + 0.5) / n) * T, i) : 0.02 + noise(i, 3) * 0.015;
+      }
+    }
+    if (morph && disp.length === n) {
+      from = disp.slice();
+      morphStart = performance.now();
+    } else {
+      from = null;
+      disp = next.slice();
+    }
+    target = next;
+    requestFrame();
+  }
+
+  function resize() {
+    const r = waveBox.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    cw = Math.max(1, r.width);
+    ch = Math.max(1, r.height);
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    computeTargets(false);
+    draw(performance.now());
+  }
+
+  function draw(now) {
+    const W = cw;
+    const H = ch;
+    const n = disp.length;
+    ctx.clearRect(0, 0, W, H);
+    if (!n) return;
+    const T = state.total || 1;
+    const mid = H / 2;
+    const maxH = H - 10;
+    const px = state.total ? (state.t / T) * W : 0;
+    const hx = state.hoverX;
+    const unplayed = new Path2D();
+    const preview = new Path2D();
+    const played = new Path2D();
+
+    for (let i = 0; i < n; i++) {
+      const x = i * STEP + (STEP - BW) / 2;
+      const cx = x + BW / 2;
+      let a = disp[i];
+      if (state.playing) {
+        const d = Math.abs(cx - px);
+        if (d < 48) {
+          const f = 1 - d / 48;
+          a = Math.min(1, a * (1 + 0.28 * f * f * (0.5 + 0.5 * Math.sin(now / 68 + i * 1.9))));
+        }
+      } else if (state.synthesizing) {
+        const sweep = ((now / 900) % 1) * W;
+        const d = Math.abs(cx - sweep);
+        if (d < 70) {
+          const f = 1 - d / 70;
+          a = Math.min(1, a * (1 + 0.35 * f * f));
+        }
+      }
+      const h = Math.max(1.6, a * maxH);
+      const p = state.activeTake && cx <= px ? played : hx != null && cx <= hx ? preview : unplayed;
+      rr(p, x, mid - h / 2, BW, h, BW / 2);
+    }
+    ctx.fillStyle = state.activeTake ? "rgba(243,241,236,0.17)" : "rgba(243,241,236,0.28)";
+    ctx.fill(unplayed);
+    ctx.fillStyle = "rgba(243,241,236,0.44)";
+    ctx.fill(preview);
+    ctx.fillStyle = "rgba(243,241,236,0.94)";
+    ctx.fill(played);
+
+    // Sentence boundary ticks
+    ctx.fillStyle = "rgba(243,241,236,0.16)";
+    state.segs.forEach((s, i) => {
+      if (!i) return;
+      const x = Math.round((s.start / T) * W) - 0.5;
+      ctx.fillRect(x, 0, 1, 3);
+      ctx.fillRect(x, H - 3, 1, 3);
+    });
+
+    // Hover cursor
+    if (hx != null && !state.dragging) {
+      ctx.fillStyle = "rgba(243,241,236,0.45)";
+      ctx.fillRect(Math.round(hx) - 0.5, 3, 1, H - 6);
+    }
+
+    // Playhead
+    if (state.total && (state.activeTake || state.t > 0)) {
+      const x = clamp(px, 1, W - 1);
+      ctx.save();
+      ctx.shadowColor = "rgba(242,84,45,0.6)";
+      ctx.shadowBlur = 8;
+      ctx.fillStyle = "#f2542d";
+      ctx.fillRect(x - 0.75, 0, 1.5, H);
+      ctx.beginPath();
+      ctx.moveTo(x - 3.5, 0);
+      ctx.lineTo(x + 3.5, 0);
+      ctx.lineTo(x, 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // ---------- Frame loop ----------
+  let raf = 0;
+  function requestFrame() {
+    if (!raf) raf = requestAnimationFrame(frame);
+  }
+  function frame(now) {
+    raf = 0;
+    let again = false;
+    if (state.playing && state.activeTake) {
+      state.t = clamp(audio.currentTime || 0, 0, state.total);
+      syncUI();
+      again = true;
+    } else if (state.synthesizing) {
+      again = true;
+    }
+    if (from) {
+      const k = clamp((now - morphStart) / MORPH, 0, 1);
+      const e = 1 - Math.pow(1 - k, 3);
+      for (let i = 0; i < disp.length; i++) disp[i] = from[i] + (target[i] - from[i]) * e;
+      if (k >= 1) from = null;
+      else again = true;
+    }
+    draw(now);
+    if (again) requestFrame();
+  }
+
+  function setPlayingVisual(on) {
+    state.playing = on;
+    playBtn.classList.toggle("is-playing", on);
+    playBtn.setAttribute("aria-label", on ? "Pause" : "Play");
+    appEl.classList.toggle("playing", on);
+    requestFrame();
+  }
+
+  function setSynthesizingVisual(on) {
+    state.synthesizing = on;
+    playBtn.classList.toggle("is-loading", on);
+    appEl.classList.toggle("synthesizing", on);
+    onBusyChange?.(on);
+    updateTime();
+    requestFrame();
+  }
+
+  function unlockAudioGesture() {
+    if (state.audioUnlocked) return;
+    try {
+      audio.src = SILENT_WAV_URI;
+      const p = audio.play();
+      if (p && typeof p.then === "function") {
+        p.then(() => {
+          audio.pause();
+          state.audioUnlocked = true;
+        }).catch(() => {});
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  // ---------- Real Kokoro-82M Engine ----------
   async function ensureModel() {
     if (ttsInstance) return ttsInstance;
     if (!loadingPromise) {
       loadingPromise = (async () => {
-        setProgress(6, "Loading Kokoro studio engine...");
-        enginePill.textContent = "Loading...";
+        setProgress(6, "Loading Kokoro 82M engine...");
+        onStatusHtml?.("<b>Kokoro 82M</b> · Loading");
         const mod = await import(/* @vite-ignore */ KOKORO_CDN);
         const { KokoroTTS } = mod;
         const files = new Map();
@@ -357,9 +671,10 @@ export function createVoiceTool({ container, onStatus, onCacheChanged, playTick 
               setProgress(
                 pct,
                 total
-                  ? `Downloading Kokoro-82M once: ${(loaded / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB`
+                  ? `Caching Kokoro once · ${(loaded / 1e6).toFixed(0)}/${(total / 1e6).toFixed(0)} MB`
                   : `Preparing ${p.file}...`
               );
+              onStatusHtml?.(`<b>Kokoro 82M</b> · ${Math.round(pct)}%`);
             } else if (p.status === "done" && p.file && files.has(p.file)) {
               const f = files.get(p.file);
               f.loaded = f.total;
@@ -367,250 +682,65 @@ export function createVoiceTool({ container, onStatus, onCacheChanged, playTick 
           },
         });
         const sec = ((performance.now() - t0) / 1000).toFixed(1);
-        setProgress(100, `Kokoro-82M loaded in ${sec}s (cached on your device).`);
-        enginePill.textContent = `Warm (${sec}s)`;
-        enginePill.className = "badge ok";
+        onStatusHtml?.(`<b>Kokoro 82M</b> · Ready (${sec}s)`);
         onCacheChanged?.();
         return ttsInstance;
       })().catch((err) => {
         loadingPromise = null;
-        enginePill.textContent = "Load failed";
+        onStatusHtml?.("<b>Kokoro 82M</b> · Error");
         throw err;
       });
     }
     return loadingPromise;
   }
 
-  async function auditionVoice(voiceId, btnEl) {
-    if (busy) return;
-    const v = KOKORO_VOICES.find((x) => x.id === voiceId);
-    if (!v) return;
-    selectedVoice = voiceId;
-    renderVoices();
-    busy = true;
-    speakBtn.disabled = true;
-    errEl.style.display = "none";
-    try {
-      const tts = await ensureModel();
-      setProgress(55, `Auditioning ${v.label}...`);
-      const out = await tts.generate(v.sample, { voice: v.id });
-      const wav = encodeWav(out.audio, out.sampling_rate || 24000);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      previewUrl = URL.createObjectURL(wav);
-      audio.pause();
-      previewAudio.src = previewUrl;
-      previewAudio.playbackRate = playbackRate;
-      await previewAudio.play();
-      setProgress(100, `Auditioning ${v.label} (${v.region} · ${v.vibe})`);
-      setTimeout(() => {
-        if (!busy) progWrap.style.display = "none";
-      }, 1800);
-    } catch (err) {
-      errEl.textContent = String(err?.message || err);
-      errEl.style.display = "block";
-    } finally {
-      busy = false;
-      speakBtn.disabled = false;
-      if (btnEl) btnEl.blur();
-    }
+  function applyTake(key, take, morphWave = true) {
+    state.activeTakeKey = key;
+    state.activeTake = take;
+    state.segs = take.segs;
+    state.total = take.total;
+    state.t = 0;
+    audio.src = take.url;
+    audio.playbackRate = state.speed;
+    audio.currentTime = 0;
+    if (!state.editing) buildReader();
+    updateMeta();
+    syncDeckHeader();
+    syncUI();
+    computeTargets(morphWave);
   }
 
-  function drawWaveform() {
-    const rect = waveCanvas.getBoundingClientRect();
-    if (!rect.width || !rect.height) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.round(rect.width * dpr);
-    const h = Math.round(rect.height * dpr);
-    if (waveCanvas.width !== w || waveCanvas.height !== h) {
-      waveCanvas.width = w;
-      waveCanvas.height = h;
+  function storeTake(key, take) {
+    if (takeCache.size >= MAX_TAKES) {
+      const oldestKey = takeCache.keys().next().value;
+      const old = takeCache.get(oldestKey);
+      if (old?.url && oldestKey !== state.activeTakeKey) URL.revokeObjectURL(old.url);
+      takeCache.delete(oldestKey);
     }
-    const ctx = waveCanvas.getContext("2d");
-    ctx.clearRect(0, 0, w, h);
+    takeCache.set(key, take);
+  }
 
-    const n = peaks.length;
-    const gap = Math.max(1.5 * dpr, w / (n * 3.2));
-    const barW = Math.max(2 * dpr, (w - gap * (n - 1)) / n);
-    const progressRatio = durationSec > 0 ? Math.min(1, audio.currentTime / durationSec) : 0;
-    const voiceObj = KOKORO_VOICES.find((x) => x.id === selectedVoice) || KOKORO_VOICES[0];
+  async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
+    const raw = state.text.trim();
+    if (!raw || state.synthesizing) return null;
 
-    for (let i = 0; i < n; i++) {
-      const x = i * (barW + gap);
-      const barRatio = (i + 0.5) / n;
-      const barH = Math.max(4 * dpr, peaks[i] * (h * 0.82));
-      const y = (h - barH) / 2;
-
-      if (barRatio <= progressRatio) {
-        ctx.fillStyle = voiceObj.swatch;
-      } else if (hoveringRatio !== null && barRatio <= hoveringRatio) {
-        ctx.fillStyle = "rgba(148, 163, 184, 0.52)";
-      } else {
-        ctx.fillStyle = "rgba(100, 116, 139, 0.34)";
+    const key = takeKeyFor(state.voice.id, raw);
+    const cached = takeCache.get(key);
+    if (cached) {
+      if (state.activeTakeKey !== key) applyTake(key, cached, true);
+      if (jumpToSentence !== null && state.segs[jumpToSentence]) {
+        seek(state.segs[jumpToSentence].start);
       }
-
-      ctx.beginPath();
-      ctx.roundRect(x, y, barW, barH, Math.min(barW / 2, 3 * dpr));
-      ctx.fill();
-    }
-
-    // Playhead indicator
-    const px = progressRatio * w;
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(Math.max(0, px - dpr), 2 * dpr, 2 * dpr, h - 4 * dpr);
-  }
-
-  function renderFollowSentences() {
-    sentencesEl.innerHTML = timeline
-      .map(
-        (seg, idx) =>
-          `<span class="follow-seg" data-seg="${idx}" title="Jump to ${formatTimecode(seg.start)}">${escapeHtml(seg.text)}</span>`
-      )
-      .join(" ");
-  }
-
-  sentencesEl.addEventListener("click", (e) => {
-    const span = e.target.closest(".follow-seg[data-seg]");
-    if (!span) return;
-    const seg = timeline[Number(span.dataset.seg)];
-    if (!seg) return;
-    playTick?.(600);
-    audio.currentTime = seg.start;
-    if (audio.paused) audio.play().catch(() => {});
-    syncPlaybackFrame();
-  });
-
-  function syncPlaybackFrame() {
-    const t = audio.currentTime || 0;
-    timeEl.textContent = `${formatTimecode(t)} / ${formatTimecode(durationSec)}`;
-    drawWaveform();
-
-    let activeIdx = -1;
-    for (let i = 0; i < timeline.length; i++) {
-      if (t >= timeline[i].start - 0.04 && t < timeline[i].end + 0.04) {
-        activeIdx = i;
-        break;
+      if (autoPlay) {
+        audio.play().catch(() => {});
       }
-    }
-    if (activeIdx !== lastActiveSentence) {
-      lastActiveSentence = activeIdx;
-      sentencesEl.querySelectorAll(".follow-seg").forEach((el, idx) => {
-        el.classList.toggle("active", idx === activeIdx);
-        el.classList.toggle("spoken", activeIdx >= 0 && idx < activeIdx);
-      });
+      return cached;
     }
 
-    if (!audio.paused && !audio.ended) {
-      rafId = requestAnimationFrame(syncPlaybackFrame);
-    }
-  }
-
-  function updatePlayIcons() {
-    const playing = !audio.paused && !audio.ended;
-    iconPlay.style.display = playing ? "none" : "block";
-    iconPause.style.display = playing ? "block" : "none";
-    playBtn.classList.toggle("playing", playing);
-  }
-
-  audio.addEventListener("play", () => {
-    previewAudio.pause();
-    updatePlayIcons();
-    cancelAnimationFrame(rafId);
-    rafId = requestAnimationFrame(syncPlaybackFrame);
-  });
-  audio.addEventListener("pause", () => {
-    updatePlayIcons();
-    cancelAnimationFrame(rafId);
-    syncPlaybackFrame();
-  });
-  audio.addEventListener("ended", () => {
-    updatePlayIcons();
-    cancelAnimationFrame(rafId);
-    lastActiveSentence = -1;
-    sentencesEl.querySelectorAll(".follow-seg").forEach((el) => {
-      el.classList.remove("active");
-      el.classList.add("spoken");
-    });
-    drawWaveform();
-  });
-
-  playBtn.addEventListener("click", () => {
-    playTick?.(520);
-    if (audio.paused) audio.play().catch(() => {});
-    else audio.pause();
-  });
-
-  backBtn.addEventListener("click", () => {
-    playTick?.(440);
-    audio.currentTime = Math.max(0, audio.currentTime - 5);
-    syncPlaybackFrame();
-  });
-
-  fwdBtn.addEventListener("click", () => {
-    playTick?.(580);
-    audio.currentTime = Math.min(durationSec, audio.currentTime + 5);
-    syncPlaybackFrame();
-  });
-
-  function ratioFromClientX(clientX) {
-    const rect = waveCanvas.getBoundingClientRect();
-    return Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-  }
-
-  function scrubTo(clientX) {
-    if (!durationSec) return;
-    const r = ratioFromClientX(clientX);
-    audio.currentTime = r * durationSec;
-    syncPlaybackFrame();
-  }
-
-  waveCanvas.addEventListener("pointerdown", (e) => {
-    dragging = true;
-    waveCanvas.setPointerCapture(e.pointerId);
-    scrubTo(e.clientX);
-  });
-  waveCanvas.addEventListener("pointermove", (e) => {
-    const r = ratioFromClientX(e.clientX);
-    hoveringRatio = r;
-    if (durationSec > 0) {
-      hoverTip.style.display = "block";
-      hoverTip.style.left = `${(r * 100).toFixed(1)}%`;
-      hoverTip.textContent = formatTimecode(r * durationSec);
-    }
-    if (dragging) scrubTo(e.clientX);
-    else drawWaveform();
-  });
-  waveCanvas.addEventListener("pointerup", () => {
-    dragging = false;
-  });
-  waveCanvas.addEventListener("pointerleave", () => {
-    hoveringRatio = null;
-    hoverTip.style.display = "none";
-    if (!dragging) drawWaveform();
-  });
-
-  window.addEventListener("resize", () => {
-    if (playerShell.style.display !== "none") drawWaveform();
-  });
-
-  document.addEventListener("keydown", (e) => {
-    if (e.code !== "Space") return;
-    const tag = document.activeElement?.tagName;
-    if (tag === "TEXTAREA" || tag === "INPUT" || tag === "BUTTON") return;
-    if (playerShell.style.display === "none" || !currentUrl) return;
-    e.preventDefault();
-    if (audio.paused) audio.play().catch(() => {});
-    else audio.pause();
-  });
-
-  async function runSpeak() {
-    const raw = textEl.value.trim();
-    if (!raw || busy) return;
-    busy = true;
-    speakBtn.disabled = true;
-    speakLabel.textContent = "Synthesizing...";
-    errEl.style.display = "none";
+    showError("");
     audio.pause();
-    previewAudio.pause();
+    setPlayingVisual(false);
+    setSynthesizingVisual(true);
 
     try {
       const tts = await ensureModel();
@@ -624,10 +754,10 @@ export function createVoiceTool({ container, onStatus, onCacheChanged, playTick 
       const t0 = performance.now();
 
       for (let i = 0; i < sentences.length; i++) {
-        const pct = ((i + 0.35) / sentences.length) * 100;
-        setProgress(pct, `Speaking sentence ${i + 1} of ${sentences.length}...`);
-        onStatus?.(`Synthesizing ${i + 1}/${sentences.length}`);
-        const out = await tts.generate(sentences[i], { voice: selectedVoice });
+        const pct = ((i + 0.3) / sentences.length) * 100;
+        setProgress(pct, `Synthesizing ${i + 1}/${sentences.length} · ${state.voice.name}`);
+        onStatusHtml?.(`<b>Kokoro 82M</b> · ${i + 1}/${sentences.length}`);
+        const out = await tts.generate(sentences[i], { voice: state.voice.id });
         sampleRate = out.sampling_rate || 24000;
         const segDur = out.audio.length / sampleRate;
         chunks.push(out.audio);
@@ -636,62 +766,428 @@ export function createVoiceTool({ container, onStatus, onCacheChanged, playTick 
       }
 
       const pcm = concatFloat32(chunks);
-      const elapsedSec = (performance.now() - t0) / 1000;
-      durationSec = pcm.length / sampleRate;
-      peaks = computePeaks(pcm, 72);
-      timeline = segMeta;
-      lastActiveSentence = -1;
+      const elapsedSec = Math.max(0.05, (performance.now() - t0) / 1000);
+      const total = pcm.length / sampleRate;
+      const wavBlob = encodeWav(pcm, sampleRate);
+      const url = URL.createObjectURL(wavBlob);
+      const segs = buildRealSegments(segMeta);
+      const rtf = (total / elapsedSec).toFixed(1);
 
-      const wav = encodeWav(pcm, sampleRate);
-      if (currentUrl) URL.revokeObjectURL(currentUrl);
-      currentUrl = URL.createObjectURL(wav);
-      audio.src = currentUrl;
-      audio.playbackRate = playbackRate;
-      dlLink.href = currentUrl;
-      dlLink.download = `pocketgpu-${selectedVoice}.wav`;
+      const take = {
+        url,
+        wavBlob,
+        pcm,
+        sampleRate,
+        total,
+        segs,
+        speedLabel: `${rtf}× live · 0 bytes uploaded`,
+      };
+      storeTake(key, take);
+      setSynthesizingVisual(false);
+      setProgress(100);
+      setTimeout(() => setProgress(null), 420);
 
-      const voiceObj = KOKORO_VOICES.find((x) => x.id === selectedVoice) || KOKORO_VOICES[0];
-      metaEl.textContent = `${voiceObj.label} · ${(durationSec / Math.max(elapsedSec, 0.1)).toFixed(1)}x real-time · $0.00`;
-      renderFollowSentences();
-      playerShell.style.display = "block";
-      setProgress(100, `Ready · ${durationSec.toFixed(1)}s studio audio generated in ${elapsedSec.toFixed(1)}s`);
-      setTimeout(() => {
-        if (!busy) progWrap.style.display = "none";
-      }, 2200);
+      applyTake(key, take, true);
+      onStatusHtml?.("<b>Kokoro 82M</b> · Local");
 
-      requestAnimationFrame(() => {
-        drawWaveform();
-        syncPlaybackFrame();
-      });
-
-      onStatus?.(`${durationSec.toFixed(1)}s audio ready on-device`);
-      audio.play().catch(() => {});
+      if (jumpToSentence !== null && state.segs[jumpToSentence]) {
+        seek(state.segs[jumpToSentence].start);
+      }
+      if (autoPlay) {
+        try {
+          await audio.play();
+        } catch {
+          deckRight.textContent = "Ready · tap play";
+        }
+      }
+      return take;
     } catch (err) {
-      errEl.textContent = String(err?.message || err);
-      errEl.style.display = "block";
-      onStatus?.("Voice error");
-    } finally {
-      busy = false;
-      speakBtn.disabled = false;
-      speakLabel.textContent = "Generate & Play";
+      setSynthesizingVisual(false);
+      setProgress(null);
+      syncDeckHeader();
+      showError(String(err?.message || err));
+      return null;
     }
   }
 
-  speakBtn.addEventListener("click", () => {
-    playTick?.(620);
-    runSpeak();
+  function invalidateTake(morphWave = true) {
+    if (!audio.paused) audio.pause();
+    setPlayingVisual(false);
+    const key = takeKeyFor(state.voice.id, state.text);
+    const cached = takeCache.get(key);
+    if (cached) {
+      applyTake(key, cached, morphWave);
+      return;
+    }
+    state.activeTakeKey = null;
+    state.activeTake = null;
+    state.t = 0;
+    buildPreviewTimeline();
+    if (!state.editing) buildReader();
+    updateMeta();
+    syncDeckHeader();
+    syncUI();
+    computeTargets(morphWave);
+  }
+
+  function seek(t) {
+    state.t = clamp(t, 0, state.total);
+    if (state.activeTake && Number.isFinite(audio.duration)) {
+      audio.currentTime = clamp(state.t, 0, audio.duration);
+    }
+    syncUI();
+    requestFrame();
+  }
+
+  async function togglePlay() {
+    if (state.editing) exitEdit();
+    if (state.synthesizing) return;
+    tick(false);
+    unlockAudioGesture();
+
+    if (!state.activeTake) {
+      await synthesizeCurrent({ autoPlay: true });
+      return;
+    }
+    if (audio.paused || audio.ended) {
+      if (state.t >= state.total - 0.06) seek(0);
+      audio.playbackRate = state.speed;
+      audio.play().catch(() => {});
+    } else {
+      audio.pause();
+    }
+  }
+
+  audio.addEventListener("play", () => setPlayingVisual(true));
+  audio.addEventListener("pause", () => {
+    setPlayingVisual(false);
+    state.t = clamp(audio.currentTime || 0, 0, state.total);
+    syncUI();
+  });
+  audio.addEventListener("ended", () => {
+    setPlayingVisual(false);
+    state.t = state.total;
+    syncUI();
+  });
+
+  // ---------- Voices ----------
+  const keyEls = KOKORO_VOICES.map((v) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "key";
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", v === state.voice ? "true" : "false");
+    b.setAttribute("aria-label", `${v.name}, ${v.reg}, ${v.tone}`);
+    b.tabIndex = v === state.voice ? 0 : -1;
+    b.innerHTML =
+      `<span class="krow"><i class="kled"></i><span class="kreg">${v.reg}</span></span>` +
+      `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
+    b.addEventListener("click", () => selectVoice(v, true));
+    keysEl.appendChild(b);
+    return b;
+  });
+
+  function selectVoice(v, playSound) {
+    if (playSound) chime(v.hz);
+    if (v === state.voice) return;
+    state.voice = v;
+    keyEls.forEach((k, i) => {
+      const on = KOKORO_VOICES[i] === v;
+      k.setAttribute("aria-checked", on ? "true" : "false");
+      k.tabIndex = on ? 0 : -1;
+    });
+    voiceMeta.textContent = `${v.name} · ${v.reg} · ${v.tone}`;
+    invalidateTake(true);
+  }
+
+  keysEl.addEventListener("keydown", (e) => {
+    const i = KOKORO_VOICES.indexOf(state.voice);
+    let j = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % KOKORO_VOICES.length;
+    if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + KOKORO_VOICES.length) % KOKORO_VOICES.length;
+    if (j < 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    selectVoice(KOKORO_VOICES[j], true);
+    keyEls[j].focus();
+  });
+
+  // ---------- Speed ----------
+  const speedBtns = Array.from(speedSeg.querySelectorAll("button"));
+  speedBtns.forEach((b) =>
+    b.addEventListener("click", () => {
+      speedBtns.forEach((x) => x.setAttribute("aria-checked", x === b ? "true" : "false"));
+      state.speed = parseFloat(b.dataset.s) || 1;
+      audio.playbackRate = state.speed;
+      moveThumb?.(speedSeg);
+      tick(true);
+    })
+  );
+
+  // ---------- Transport & Actions ----------
+  playBtn.addEventListener("click", togglePlay);
+  backBtn.addEventListener("click", () => {
+    tick(true);
+    seek(state.t - 5);
+  });
+  fwdBtn.addEventListener("click", () => {
+    tick(true);
+    seek(state.t + 5);
+  });
+
+  function flashDone(btn) {
+    tick(true);
+    clearTimeout(btn._t);
+    btn.classList.remove("done");
+    void btn.offsetWidth;
+    btn.classList.add("done");
+    btn._t = setTimeout(() => btn.classList.remove("done"), 1800);
+  }
+
+  wavBtn.addEventListener("click", async () => {
+    unlockAudioGesture();
+    let take = state.activeTake;
+    if (!take) {
+      take = await synthesizeCurrent({ autoPlay: false });
+    }
+    if (!take) return;
+    const a = document.createElement("a");
+    a.href = take.url;
+    a.download = `pocketgpu-${state.voice.id}.wav`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    flashDone(wavBtn);
+  });
+
+  sendBtn.addEventListener("click", async () => {
+    const raw = state.text.trim();
+    if (!raw) return;
+    if (isConnected?.()) {
+      const ok = await onSendToHost?.({
+        tool: "read_aloud",
+        summary: `Pocket GPU Kokoro voice (${state.voice.name}, ${state.voice.id}) script (${fmt(state.total)}):\n\n${raw}`,
+        structured: {
+          source: "pocketgpu",
+          tool: "read_aloud",
+          voice: state.voice.id,
+          durationSec: Math.round(state.total * 10) / 10,
+          text: raw,
+        },
+      });
+      if (ok) flashDone(sendBtn);
+    } else {
+      try {
+        await navigator.clipboard.writeText(raw);
+        flashDone(sendBtn);
+      } catch {
+        showError("Clipboard copy blocked by browser.");
+      }
+    }
+  });
+
+  // ---------- Sentence jump ----------
+  async function jumpSentence(idx) {
+    tick(true);
+    unlockAudioGesture();
+    if (!state.activeTake) {
+      await synthesizeCurrent({ autoPlay: true, jumpToSentence: idx });
+      return;
+    }
+    if (state.segs[idx]) {
+      seek(state.segs[idx].start);
+      if (audio.paused) audio.play().catch(() => {});
+    }
+  }
+
+  reader.addEventListener("click", (e) => {
+    const s = e.target.closest(".sent");
+    if (!s) return;
+    jumpSentence(Number(s.dataset.i));
+  });
+  reader.addEventListener("keydown", (e) => {
+    const s = e.target.closest && e.target.closest(".sent");
+    if (!s || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    jumpSentence(Number(s.dataset.i));
+  });
+
+  // ---------- Edit mode ----------
+  function autosize() {
+    editor.style.height = "auto";
+    editor.style.height = editor.scrollHeight + "px";
+  }
+
+  function enterEdit() {
+    audio.pause();
+    const h = reader.offsetHeight;
+    state.editing = true;
+    editor.value = state.text;
+    editor.style.minHeight = Math.max(54, h) + "px";
+    reader.hidden = true;
+    editor.hidden = false;
+    autosize();
+    editor.focus();
+    editor.setSelectionRange(editor.value.length, editor.value.length);
+    editBtn.textContent = "Done";
+    appEl.classList.add("editing");
+  }
+
+  function exitEdit() {
+    if (!state.editing) return;
+    state.editing = false;
+    editor.hidden = true;
+    reader.hidden = false;
+    editBtn.textContent = "Edit text";
+    appEl.classList.remove("editing");
+    buildReader();
+    syncUI();
+  }
+
+  editBtn.addEventListener("click", () => {
+    tick(true);
+    if (state.editing) exitEdit();
+    else enterEdit();
+  });
+
+  editor.addEventListener("input", () => {
+    state.text = editor.value;
+    invalidateTake(true);
+    autosize();
+  });
+
+  // ---------- Scrubbing ----------
+  const xOf = (e) => clamp(e.clientX - canvas.getBoundingClientRect().left, 0, cw);
+  const tOf = (x) => (cw ? (x / cw) * state.total : 0);
+
+  function showTip(x) {
+    tip.textContent = fmt(tOf(x));
+    tip.style.left = clamp(x, 16, Math.max(16, cw - 16)) + "px";
+    tip.classList.add("show");
+  }
+  function hideTip() {
+    tip.classList.remove("show");
+  }
+
+  canvas.addEventListener("pointerdown", (e) => {
+    if (!state.total) return;
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    state.dragging = true;
+    const x = xOf(e);
+    state.hoverX = x;
+    if (state.activeTake) {
+      seek(tOf(x));
+    }
+    showTip(x);
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (!state.total) return;
+    const x = xOf(e);
+    if (e.pointerType === "mouse" || state.dragging) {
+      state.hoverX = x;
+      showTip(x);
+    }
+    if (state.dragging && state.activeTake) seek(tOf(x));
+    requestFrame();
+  });
+  function endDrag(e) {
+    if (!state.dragging) return;
+    state.dragging = false;
+    if (e.pointerType !== "mouse") {
+      state.hoverX = null;
+      hideTip();
+    }
+    requestFrame();
+  }
+  canvas.addEventListener("pointerup", endDrag);
+  canvas.addEventListener("pointercancel", endDrag);
+  canvas.addEventListener("pointerleave", () => {
+    if (state.dragging) return;
+    state.hoverX = null;
+    hideTip();
+    requestFrame();
+  });
+
+  // ---------- Keyboard ----------
+  document.addEventListener("keydown", (e) => {
+    if (container.hidden) return;
+    const tg = e.target || {};
+    if (tg.tagName === "TEXTAREA" || tg.tagName === "INPUT") {
+      if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
+        e.preventDefault();
+        exitEdit();
+      }
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === " " && tg.tagName !== "BUTTON") {
+      e.preventDefault();
+      togglePlay();
+    } else if (e.key === "ArrowLeft" && state.activeTake) {
+      e.preventDefault();
+      seek(state.t - 5);
+    } else if (e.key === "ArrowRight" && state.activeTake) {
+      e.preventDefault();
+      seek(state.t + 5);
+    }
+  });
+
+  // Boot voice view
+  syncSendLabel();
+  invalidateTake(false);
+  requestAnimationFrame(() => {
+    resize();
+    moveThumb?.(speedSeg, true);
   });
 
   return {
     id: "voice",
+    onActivate() {
+      onStatusHtml?.(ttsInstance ? "<b>Kokoro 82M</b> · Ready" : "<b>Kokoro 82M</b> · Local");
+      requestAnimationFrame(() => {
+        resize();
+        moveThumb?.(speedSeg, true);
+      });
+    },
+    onDeactivate() {
+      audio.pause();
+      if (state.editing) exitEdit();
+    },
+    onResize() {
+      resize();
+      moveThumb?.(speedSeg, true);
+    },
+    onHostConnected() {
+      syncSendLabel();
+    },
     applyInput(args) {
-      if (args?.text) {
-        textEl.value = String(args.text);
-        updateStats();
+      let changed = false;
+      if (typeof args?.text === "string" && args.text.trim()) {
+        state.text = args.text.trim();
+        editor.value = state.text;
+        changed = true;
       }
-      if (args?.voice && KOKORO_VOICES.some((v) => v.id === args.voice)) {
-        selectedVoice = args.voice;
-        renderVoices();
+      if (args?.voice) {
+        const found = KOKORO_VOICES.find((v) => v.id === args.voice);
+        if (found && found !== state.voice) {
+          state.voice = found;
+          keyEls.forEach((k, i) => {
+            const on = KOKORO_VOICES[i] === found;
+            k.setAttribute("aria-checked", on ? "true" : "false");
+            k.tabIndex = on ? 0 : -1;
+          });
+          voiceMeta.textContent = `${found.name} · ${found.reg} · ${found.tone}`;
+          changed = true;
+        }
+      }
+      if (changed) {
+        if (state.editing) exitEdit();
+        invalidateTake(true);
       }
     },
   };

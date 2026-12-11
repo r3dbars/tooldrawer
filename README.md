@@ -12,8 +12,8 @@ Read the full product thesis and live-verified MCP App / WebGPU findings in [`do
 
 ## V1 Tools
 
-- **Kokoro Voice (`read_aloud`):** Natural text-to-speech powered by `Kokoro-82M` (~92 MB, cached once on-device). 8 voices, interactive waveform, sentence follow-along, speed controls, and WAV export.
-- **Audio Transcriber (`transcribe_audio`):** Private audio file transcription powered by `Moonshine-Tiny` (~50 MB, cached once on-device). Supports MP3, M4A, WAV, OGG, WebM, and MP4 with chunked timestamps and silent context handoff back to Claude/ChatGPT (`updateModelContext`).
+- **Kokoro Voice (`read_aloud`):** Tactile voice studio powered by `Kokoro-82M` (~92 MB, cached once on-device). 8 voices (`Heart`, `Bella`, `Nova`, `Sky`, `Michael`, `Adam`, `Emma`, `George`), word-by-word follow-along reader, real PCM waveform scrubber, speed controls, in-memory take caching, WAV export, and silent context handoff.
+- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once on-device). Record straight from your mic or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and silent context handoff back to Claude/ChatGPT (`updateModelContext`).
 
 ## Connect to Claude or ChatGPT
 

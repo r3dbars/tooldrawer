@@ -1,3 +1,5 @@
+import { tick } from "../ui/sfx.js";
+
 const TRANSFORMERS_CDN = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
 const MOONSHINE_MODEL = "onnx-community/moonshine-tiny-ONNX";
 const SAMPLE_CLIP_URL = "https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav";
@@ -7,10 +9,25 @@ const CHUNK_SECONDS = 25;
 let asrPipeline = null;
 let loadingPromise = null;
 
-function formatTime(sec) {
+function fmt(sec) {
+  sec = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
+  return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
+}
+
+function fmtPad(sec) {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+function mulberry32(a) {
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
 }
 
 async function decodeTo16kMono(arrayBuffer) {
@@ -18,7 +35,7 @@ async function decodeTo16kMono(arrayBuffer) {
   const ctx = new AudioCtx();
   try {
     const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
-    const frameCount = Math.ceil(decoded.duration * TARGET_SR);
+    const frameCount = Math.max(1, Math.ceil(decoded.duration * TARGET_SR));
     const offline = new OfflineAudioContext(1, frameCount, TARGET_SR);
     const src = offline.createBufferSource();
     src.buffer = decoded;
@@ -34,75 +51,156 @@ async function decodeTo16kMono(arrayBuffer) {
   }
 }
 
-export function createTranscribeTool({ container, onStatus, onCacheChanged, onSendToHost, isConnected }) {
+export function createTranscribeTool({
+  container,
+  appEl,
+  onStatusHtml,
+  onBusyChange,
+  onCacheChanged,
+  onSendToHost,
+  onOpenInVoice,
+  isConnected,
+}) {
   let busy = false;
   let lastTranscript = "";
   let lastFilename = "";
+  let recorder = null;
+  let recStream = null;
+  let recChunks = [];
+  let recTimer = 0;
+  let recStart = 0;
 
   container.innerHTML = `
-    <div class="tool-head">
-      <div>
-        <div class="tool-title">Private Audio Transcriber</div>
-        <div class="tool-sub">Moonshine-Tiny (~50 MB, cached once) · Transcribe files 100% on your device</div>
-      </div>
-      <span class="badge ok">Zero Upload</span>
-    </div>
-
-    <div id="tx-drop" class="dropzone" tabindex="0">
-      <input id="tx-file" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.flac,.webm" style="display:none;" />
-      <div class="drop-title">Drop an audio file here, or click to choose</div>
-      <div class="drop-sub">Supports MP3, M4A, WAV, OGG, WebM, MP4 · Processed completely locally</div>
-      <div class="controls-row" style="justify-content:center; margin-top:10px;">
-        <button type="button" id="tx-pick-btn" class="btn primary">Choose Audio File</button>
-        <button type="button" id="tx-sample-btn" class="btn">Try 11s Sample Clip</button>
-      </div>
-    </div>
-
-    <div id="tx-progress" class="progress-wrap" style="display:none;">
-      <div class="progress-track"><div id="tx-progress-fill" class="progress-fill"></div></div>
-      <div id="tx-progress-label" class="progress-label">Preparing Moonshine-Tiny...</div>
-    </div>
-
-    <div id="tx-result" class="result-card" style="display:none;">
-      <div class="result-head">
-        <span id="tx-meta" class="meta-line"></span>
-        <div class="controls-row" style="margin:0;">
-          <button type="button" id="tx-copy-btn" class="btn">Copy Text</button>
-          <button type="button" id="tx-send-btn" class="btn primary" style="display:none;">Send to Chat (Silent)</button>
+    <div class="tx">
+      <div class="tx-hero" id="tx-drop">
+        <input id="tx-file" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.flac,.webm" hidden />
+        <button type="button" class="rec" id="tx-recBtn" aria-label="Start recording"><i></i></button>
+        <h3>Transcribe on device</h3>
+        <p>Record a voice note or drop an audio file. Moonshine runs locally and nothing leaves this device.</p>
+        <div class="meter" id="tx-meter" aria-hidden="true"></div>
+        <div class="tx-sub"><span id="tx-recTime">0:00</span> · 0 bytes uploaded</div>
+        <div class="tx-actions">
+          <button type="button" class="hw-btn primary" id="tx-pickBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>
+            Choose audio file
+          </button>
+          <button type="button" class="hw-btn" id="tx-sampleBtn">Try 11s sample</button>
         </div>
       </div>
-      <div id="tx-output" class="transcript-box"></div>
-    </div>
 
-    <div id="tx-error" class="error-box" style="display:none;"></div>
+      <div class="tx-status-deck" id="tx-progDeck" hidden>
+        <span id="tx-progLabel">Preparing Moonshine Tiny...</span>
+        <span id="tx-progPct">0%</span>
+        <div class="deck-prog show"><i id="tx-progFill"></i></div>
+      </div>
+
+      <div class="tx-deck" id="tx-result" hidden>
+        <div class="tx-deck-bar">
+          <span class="tx-deck-meta" id="tx-meta"></span>
+          <div class="tx-deck-acts">
+            <button type="button" class="act" id="tx-readBtn" title="Read transcript aloud in Kokoro Voice">
+              <svg class="i-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+              <span class="l-idle">Read</span>
+            </button>
+            <button type="button" class="act" id="tx-copyBtn">
+              <svg class="i-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="i-done" viewBox="0 0 24 24"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="l-idle">Copy</span><span class="l-done">Copied</span>
+            </button>
+            <button type="button" class="act" id="tx-sendBtn" hidden>
+              <svg class="i-idle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2a2.6 2.6 0 0 1 2.6-2.6h9.8a2.6 2.6 0 0 1 2.6 2.6v6.3a2.6 2.6 0 0 1-2.6 2.6h-6L7 19.3v-3.2a2.6 2.6 0 0 1-2.5-2.6z"/><path d="M12 13V7.9M9.8 10 12 7.8l2.2 2.2"/></g></svg>
+              <svg class="i-done" viewBox="0 0 24 24"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="l-idle">Send<span class="long"> to chat</span></span><span class="l-done">Sent</span>
+            </button>
+          </div>
+        </div>
+        <div class="tx-out" id="tx-output"></div>
+      </div>
+
+      <div class="err" id="tx-err" hidden></div>
+    </div>
   `;
 
-  const dropEl = container.querySelector("#tx-drop");
-  const fileInput = container.querySelector("#tx-file");
-  const pickBtn = container.querySelector("#tx-pick-btn");
-  const sampleBtn = container.querySelector("#tx-sample-btn");
-  const progWrap = container.querySelector("#tx-progress");
-  const progFill = container.querySelector("#tx-progress-fill");
-  const progLabel = container.querySelector("#tx-progress-label");
-  const resultWrap = container.querySelector("#tx-result");
-  const metaEl = container.querySelector("#tx-meta");
-  const outputEl = container.querySelector("#tx-output");
-  const copyBtn = container.querySelector("#tx-copy-btn");
-  const sendBtn = container.querySelector("#tx-send-btn");
-  const errEl = container.querySelector("#tx-error");
+  const $ = (s) => container.querySelector(s);
+  const dropEl = $("#tx-drop");
+  const fileInput = $("#tx-file");
+  const recBtn = $("#tx-recBtn");
+  const recTimeEl = $("#tx-recTime");
+  const meterEl = $("#tx-meter");
+  const pickBtn = $("#tx-pickBtn");
+  const sampleBtn = $("#tx-sampleBtn");
+  const progDeck = $("#tx-progDeck");
+  const progLabel = $("#tx-progLabel");
+  const progPct = $("#tx-progPct");
+  const progFill = $("#tx-progFill");
+  const resultWrap = $("#tx-result");
+  const metaEl = $("#tx-meta");
+  const outputEl = $("#tx-output");
+  const readBtn = $("#tx-readBtn");
+  const copyBtn = $("#tx-copyBtn");
+  const sendBtn = $("#tx-sendBtn");
+  const errEl = $("#tx-err");
+
+  for (let i = 0; i < 31; i++) {
+    const s = document.createElement("span");
+    const r = mulberry32(i * 97 + 5);
+    const center = 1 - Math.abs(i - 15) / 17;
+    s.style.setProperty("--h", Math.round(6 + 18 * center * (0.5 + 0.5 * r())) + "px");
+    s.style.setProperty("--d", (0.28 + r() * 0.4).toFixed(2) + "s");
+    s.style.setProperty("--dl", (-r()).toFixed(2) + "s");
+    meterEl.appendChild(s);
+  }
+
+  function showError(msg) {
+    if (!msg) {
+      errEl.hidden = true;
+      errEl.textContent = "";
+    } else {
+      errEl.textContent = msg;
+      errEl.hidden = false;
+    }
+  }
+
+  function setProgress(pct, label) {
+    if (pct === null) {
+      progDeck.hidden = true;
+      return;
+    }
+    progDeck.hidden = false;
+    const c = Math.max(0, Math.min(100, pct));
+    progFill.style.width = `${c.toFixed(1)}%`;
+    progPct.textContent = `${Math.round(c)}%`;
+    if (label) progLabel.textContent = label;
+  }
+
+  function flashDone(btn) {
+    tick(true);
+    clearTimeout(btn._t);
+    btn.classList.remove("done");
+    void btn.offsetWidth;
+    btn.classList.add("done");
+    btn._t = setTimeout(() => btn.classList.remove("done"), 1800);
+  }
 
   function syncHostButton() {
-    sendBtn.style.display = isConnected?.() ? "inline-flex" : "none";
+    sendBtn.hidden = !isConnected?.();
   }
   syncHostButton();
+
+  function setBusy(on) {
+    busy = on;
+    pickBtn.disabled = on;
+    sampleBtn.disabled = on;
+    recBtn.disabled = on;
+    onBusyChange?.(on);
+  }
 
   async function ensureModel() {
     if (asrPipeline) return asrPipeline;
     if (!loadingPromise) {
       loadingPromise = (async () => {
-        progWrap.style.display = "block";
-        progFill.style.width = "8%";
-        progLabel.textContent = "Loading Transformers.js & Moonshine-Tiny...";
+        setProgress(8, "Loading Moonshine Tiny engine...");
+        onStatusHtml?.("<b>Moonshine</b> · Loading");
         const mod = await import(/* @vite-ignore */ TRANSFORMERS_CDN);
         const { pipeline, env } = mod;
         if (env?.backends?.onnx?.wasm) {
@@ -122,11 +220,14 @@ export function createTranscribeTool({ container, onStatus, onCacheChanged, onSe
                 loaded += f.loaded;
                 total += f.total;
               }
-              const pct = total ? Math.min(100, (loaded / total) * 100) : 15;
-              progFill.style.width = `${pct.toFixed(1)}%`;
-              progLabel.textContent = total
-                ? `Downloading Moonshine-Tiny once: ${(loaded / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB`
-                : `Preparing ${p.file}...`;
+              const pct = total ? Math.min(99, (loaded / total) * 100) : 15;
+              setProgress(
+                pct,
+                total
+                  ? `Caching Moonshine once · ${(loaded / 1e6).toFixed(0)}/${(total / 1e6).toFixed(0)} MB`
+                  : `Preparing ${p.file}...`
+              );
+              onStatusHtml?.(`<b>Moonshine</b> · ${Math.round(pct)}%`);
             } else if (p.status === "done" && p.file && files.has(p.file)) {
               const f = files.get(p.file);
               f.loaded = f.total;
@@ -134,12 +235,12 @@ export function createTranscribeTool({ container, onStatus, onCacheChanged, onSe
           },
         });
         const sec = ((performance.now() - t0) / 1000).toFixed(1);
-        progFill.style.width = "100%";
-        progLabel.textContent = `Moonshine ready in ${sec}s (cached on your device).`;
+        onStatusHtml?.(`<b>Moonshine</b> · Ready (${sec}s)`);
         onCacheChanged?.();
         return asrPipeline;
       })().catch((err) => {
         loadingPromise = null;
+        onStatusHtml?.("<b>Moonshine</b> · Error");
         throw err;
       });
     }
@@ -148,17 +249,13 @@ export function createTranscribeTool({ container, onStatus, onCacheChanged, onSe
 
   async function transcribeArrayBuffer(arrayBuffer, filename) {
     if (busy) return;
-    busy = true;
-    pickBtn.disabled = true;
-    sampleBtn.disabled = true;
-    errEl.style.display = "none";
+    setBusy(true);
+    showError("");
 
     try {
       const asr = await ensureModel();
-      progWrap.style.display = "block";
-      progFill.style.width = "10%";
-      progLabel.textContent = `Decoding "${filename}" to 16 kHz mono...`;
-      onStatus?.(`Decoding ${filename}`);
+      setProgress(12, `Decoding ${filename} to 16 kHz mono...`);
+      onStatusHtml?.("<b>Moonshine</b> · Decoding");
 
       const { pcm, durationSec } = await decodeTo16kMono(arrayBuffer);
       const chunkLen = CHUNK_SECONDS * TARGET_SR;
@@ -169,41 +266,43 @@ export function createTranscribeTool({ container, onStatus, onCacheChanged, onSe
       for (let i = 0; i < totalChunks; i++) {
         const startSample = i * chunkLen;
         const slice = pcm.subarray(startSample, Math.min(pcm.length, startSample + chunkLen));
-        const pct = Math.round(((i + 0.4) / totalChunks) * 100);
-        progFill.style.width = `${pct}%`;
-        progLabel.textContent =
+        const pct = ((i + 0.4) / totalChunks) * 100;
+        setProgress(
+          pct,
           totalChunks > 1
-            ? `Transcribing chunk ${i + 1} of ${totalChunks} (${formatTime(i * CHUNK_SECONDS)})...`
-            : `Transcribing ${durationSec.toFixed(1)}s clip locally...`;
-        onStatus?.(`Transcribing ${i + 1}/${totalChunks}`);
-
+            ? `Transcribing chunk ${i + 1}/${totalChunks} (${fmtPad(i * CHUNK_SECONDS)})...`
+            : `Transcribing ${durationSec.toFixed(1)}s clip locally...`
+        );
+        onStatusHtml?.(`<b>Moonshine</b> · ${i + 1}/${totalChunks}`);
         const res = await asr(slice);
         const text = (res?.text || "").trim();
         if (text) {
-          segments.push(totalChunks > 1 ? `[${formatTime(i * CHUNK_SECONDS)}] ${text}` : text);
+          segments.push(totalChunks > 1 ? `[${fmtPad(i * CHUNK_SECONDS)}] ${text}` : text);
         }
       }
 
-      const elapsedSec = (performance.now() - t0) / 1000;
+      const elapsedSec = Math.max(0.05, (performance.now() - t0) / 1000);
       lastFilename = filename;
       lastTranscript = segments.join("\n\n") || "(No speech detected)";
       const words = lastTranscript.trim().split(/\s+/).filter(Boolean).length;
+      const rtf = (durationSec / elapsedSec).toFixed(1);
 
-      progFill.style.width = "100%";
-      progLabel.textContent = `Transcribed ${durationSec.toFixed(1)}s in ${elapsedSec.toFixed(1)}s on your device.`;
-      metaEl.textContent = `${filename} · ${words} words · ${(durationSec / Math.max(elapsedSec, 0.1)).toFixed(1)}x real-time · $0.00`;
+      setProgress(100, `Done · ${durationSec.toFixed(1)}s in ${elapsedSec.toFixed(1)}s`);
+      setTimeout(() => {
+        if (!busy) setProgress(null);
+      }, 900);
+
+      metaEl.textContent = `${filename} · ${words} words · ${rtf}× live`;
       outputEl.textContent = lastTranscript;
-      resultWrap.style.display = "block";
+      resultWrap.hidden = false;
       syncHostButton();
-      onStatus?.(`Transcribed ${words} words locally`);
+      onStatusHtml?.("<b>Moonshine</b> · Local");
     } catch (err) {
-      errEl.textContent = String(err?.message || err);
-      errEl.style.display = "block";
-      onStatus?.("Transcription error");
+      setProgress(null);
+      showError(String(err?.message || err));
+      onStatusHtml?.("<b>Moonshine</b> · Local");
     } finally {
-      busy = false;
-      pickBtn.disabled = false;
-      sampleBtn.disabled = false;
+      setBusy(false);
     }
   }
 
@@ -213,13 +312,70 @@ export function createTranscribeTool({ container, onStatus, onCacheChanged, onSe
     await transcribeArrayBuffer(buf, file.name);
   }
 
+  // ---------- Live Mic Recording ----------
+  function stopRecording(transcribeAfter = true) {
+    clearInterval(recTimer);
+    recTimer = 0;
+    appEl.classList.remove("recording");
+    recBtn.setAttribute("aria-label", "Start recording");
+    if (recorder && recorder.state !== "inactive") {
+      recorder._shouldTranscribe = transcribeAfter;
+      recorder.stop();
+    }
+    if (recStream) {
+      recStream.getTracks().forEach((t) => t.stop());
+      recStream = null;
+    }
+  }
+
+  async function toggleRecording() {
+    if (busy) return;
+    tick(false);
+    if (recorder && recorder.state === "recording") {
+      stopRecording(true);
+      return;
+    }
+    showError("");
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      showError("Microphone recording is unavailable in this host. Use Choose audio file instead.");
+      return;
+    }
+    try {
+      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recChunks = [];
+      recorder = new MediaRecorder(recStream);
+      recorder._shouldTranscribe = true;
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) recChunks.push(e.data);
+      };
+      recorder.onstop = async () => {
+        const shouldRun = recorder?._shouldTranscribe;
+        const mime = recorder?.mimeType || "audio/webm";
+        recorder = null;
+        if (!shouldRun || !recChunks.length) return;
+        const blob = new Blob(recChunks, { type: mime });
+        const buf = await blob.arrayBuffer();
+        await transcribeArrayBuffer(buf, "voice-note.webm");
+      };
+      recorder.start();
+      appEl.classList.add("recording");
+      recBtn.setAttribute("aria-label", "Stop recording");
+      recStart = performance.now();
+      recTimeEl.textContent = "0:00";
+      recTimer = setInterval(() => {
+        recTimeEl.textContent = fmt((performance.now() - recStart) / 1000);
+      }, 250);
+    } catch (err) {
+      stopRecording(false);
+      showError("Mic access blocked or unavailable here. Drop or choose an audio file below.");
+    }
+  }
+
+  recBtn.addEventListener("click", toggleRecording);
+
   pickBtn.addEventListener("click", (e) => {
     e.stopPropagation();
-    fileInput.click();
-  });
-
-  dropEl.addEventListener("click", (e) => {
-    if (e.target.closest("button")) return;
+    tick(true);
     fileInput.click();
   });
 
@@ -244,27 +400,34 @@ export function createTranscribeTool({ container, onStatus, onCacheChanged, onSe
   sampleBtn.addEventListener("click", async (e) => {
     e.stopPropagation();
     if (busy) return;
+    tick(true);
+    showError("");
     try {
-      progWrap.style.display = "block";
-      progLabel.textContent = "Fetching 11s public sample clip...";
+      setProgress(5, "Fetching 11s sample clip...");
       const res = await fetch(SAMPLE_CLIP_URL);
       if (!res.ok) throw new Error(`Sample fetch failed (HTTP ${res.status})`);
       const buf = await res.arrayBuffer();
       await transcribeArrayBuffer(buf, "jfk-sample.wav");
     } catch (err) {
-      errEl.textContent = String(err?.message || err);
-      errEl.style.display = "block";
+      setProgress(null);
+      showError(String(err?.message || err));
     }
+  });
+
+  readBtn.addEventListener("click", () => {
+    if (!lastTranscript) return;
+    tick(true);
+    const clean = lastTranscript.replace(/\[\d{2}:\d{2}\]\s*/g, "");
+    onOpenInVoice?.(clean);
   });
 
   copyBtn.addEventListener("click", async () => {
     if (!lastTranscript) return;
     try {
       await navigator.clipboard.writeText(lastTranscript);
-      copyBtn.textContent = "Copied!";
-      setTimeout(() => (copyBtn.textContent = "Copy Text"), 1400);
+      flashDone(copyBtn);
     } catch {
-      copyBtn.textContent = "Select & Copy";
+      showError("Clipboard copy blocked by browser.");
     }
   });
 
@@ -273,18 +436,27 @@ export function createTranscribeTool({ container, onStatus, onCacheChanged, onSe
     sendBtn.disabled = true;
     const ok = await onSendToHost?.({
       tool: "transcribe_audio",
-      filename: lastFilename,
-      transcript: lastTranscript,
+      summary: `Local transcript from Pocket GPU (${lastFilename}, transcribed 100% on-device):\n\n${lastTranscript}`,
+      structured: {
+        source: "pocketgpu",
+        tool: "transcribe_audio",
+        filename: lastFilename,
+        transcript: lastTranscript,
+      },
     });
-    sendBtn.textContent = ok ? "Sent to Chat!" : "Send Failed";
-    setTimeout(() => {
-      sendBtn.textContent = "Send to Chat (Silent)";
-      sendBtn.disabled = false;
-    }, 1800);
+    sendBtn.disabled = false;
+    if (ok) flashDone(sendBtn);
   });
 
   return {
     id: "transcribe",
+    onActivate() {
+      onStatusHtml?.(asrPipeline ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
+      syncHostButton();
+    },
+    onDeactivate() {
+      stopRecording(false);
+    },
     onHostConnected: syncHostButton,
     applyInput() {
       syncHostButton();
