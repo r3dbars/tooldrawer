@@ -108,6 +108,31 @@ async function supportsFastVoice() {
   }
 }
 
+// Preserve an explicit choice. Otherwise reuse downloaded weights before
+// trusting a browser's rough bandwidth estimate. Inspect keys, never model data.
+export async function preferSmallVoice(saved, storage) {
+  if (saved === "small" || saved === "fast") return saved === "small";
+  const rate = navigator.connection?.downlink;
+  const slow = rate > 0 && rate < 5;
+  let timer;
+  try {
+    storage ??= globalThis.caches;
+    if (!storage) return slow;
+    const keys = await Promise.race([
+      storage.open("transformers-cache").then(cache => cache.keys()),
+      new Promise(resolve => { timer = setTimeout(() => resolve([]), 250); }),
+    ]);
+    const prefix = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/";
+    if (keys.some(key => key.url === prefix + "model.onnx")) return false;
+    if (keys.some(key => key.url === prefix + "model_quantized.onnx")) return true;
+  } catch {
+    // Storage can be inaccessible in private tabs and chat frames.
+  } finally {
+    clearTimeout(timer);
+  }
+  return slow;
+}
+
 // One request at a time per tool. A timeout destroys its worker, including
 // hung imports, downloads or synchronous ONNX work. Late replies are ignored.
 export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}) {

@@ -1,6 +1,6 @@
 import { tick, chime } from "../ui/sfx.js";
 
-import { createEngine, modelError } from "./engine.js";
+import { createEngine, modelError, preferSmallVoice } from "./engine.js";
 
 const SILENT_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -268,12 +268,18 @@ export function createVoiceTool({
   const deckLeft = $("#v-deckLeft");
   const deckRight = $("#v-deckRight");
   const modelSelect = $("#v-model");
-  try {
-    if (localStorage.getItem("tooldrawer:voice-model") === "small") {
+  let choice;
+  async function prepareChoice() {
+    let saved;
+    try { saved = localStorage.getItem("tooldrawer:voice-model"); } catch {}
+    const [available, small] = await Promise.all([engine.canAccelerate(), preferSmallVoice(saved)]);
+    if (!available || small) {
       modelSelect.value = "small";
       engine.setSmallModel(true);
     }
-  } catch { /* Storage may be disabled inside a chat host. */ }
+    $("#v-presets").hidden = available;
+    modelSelect.hidden = !available;
+  }
   modelSelect.addEventListener("change", () => {
     cancelSynthesis();
     engine.setSmallModel(modelSelect.value === "small");
@@ -791,6 +797,8 @@ export function createVoiceTool({
     const job = ++revision;
 
     try {
+      await (choice ??= prepareChoice());
+      if (job !== revision) return null;
       const voice = state.voice;
       clearTimeout(progressTimer);
       const sentences = splitSentences(raw);
@@ -1285,10 +1293,7 @@ export function createVoiceTool({
   return {
     id: "voice",
     onActivate() {
-      engine.canAccelerate().then(available => {
-        $("#v-presets").hidden = available;
-        modelSelect.hidden = !available;
-      });
+      choice ??= prepareChoice();
       onStatusHtml?.(engine.ready ? `<b>Kokoro</b> · ${engine.backend}` : "<b>Kokoro 82M</b> · Local");
       requestAnimationFrame(() => {
         resize();

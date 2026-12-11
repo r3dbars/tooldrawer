@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createEngine } from "../src/tools/engine.js";
+import { createEngine, preferSmallVoice } from "../src/tools/engine.js";
 import { splitSentences } from "../src/tools/voice.js";
 
 const voice = { text: "Hello.", voice: "af_heart" };
@@ -98,4 +98,22 @@ test("split long text without truncating words or splitting surrogate pairs", ()
   assert.equal(splitSentences(token).join(""), token);
   assert.ok(splitSentences(token).every(s => s.isWellFormed()));
   assert.deepEqual(splitSentences("One. Two! Three?"), ["One.", "Two!", "Three?"]);
+});
+
+test("prefer cached weights or a smaller initial download unless explicitly overridden", async t => {
+  harness(t, () => {}, { connection: { downlink: 2 } });
+  const cache = (...files) => ({
+    open: async () => ({ keys: async () => files.map(file => ({
+      url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/" + file,
+    })) }),
+  });
+  assert.equal(await preferSmallVoice(null, cache()), true);
+  assert.equal(await preferSmallVoice(null, cache("model.onnx")), false);
+  assert.equal(await preferSmallVoice("small", cache("model.onnx")), true);
+  assert.equal(await preferSmallVoice("fast", cache()), false);
+  navigator.connection.downlink = 10;
+  assert.equal(await preferSmallVoice(null, cache()), false);
+  assert.equal(await preferSmallVoice(null, cache("model_quantized.onnx")), true);
+  assert.equal(await preferSmallVoice(null, cache("model_fp16.onnx")), false);
+  assert.equal(await preferSmallVoice(null, { open() { throw new Error("blocked"); } }), false);
 });

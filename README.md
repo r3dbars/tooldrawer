@@ -57,7 +57,7 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 
 ## Audio performance
 
-Voice uses full-precision WebGPU on capable desktops. Choose CPU in the voice menu to use the smaller model. Phones, low-memory devices, Data Saver, slower connection types and browsers without hardware WebGPU use the smaller model automatically. Both half-precision variants produced invalid output in testing on Apple Metal. Moonshine uses quantized WebAssembly because it was faster in the sample transcription test.
+Voice uses full-precision WebGPU on capable desktops. Choose CPU in the voice menu to use the smaller model. On supported desktops, Voice respects a saved choice, then favors cached weights. With neither, a bandwidth estimate below 5 Mbps selects CPU for a smaller first download. You can switch to WebGPU at any time on those devices. Phones, low-memory devices, Data Saver, slower connection types and browsers without hardware WebGPU use the smaller model automatically. Both half-precision variants produced invalid output in testing on Apple Metal. Moonshine uses quantized WebAssembly because it was faster in the sample transcription test.
 
 The standalone pages enable cross-origin isolation for threaded WebAssembly. Chat clients control their own isolation and worker policies. If a host blocks workers, inference can run on the page thread and may affect responsiveness. Downloads stop after 60 seconds without progress. Each inference step has a 90-second limit. Cancellation terminates the worker, and a failed GPU computation can retry once on the CPU. A chat host running inference on the page thread cannot interrupt a synchronous calculation.
 
