@@ -130,6 +130,9 @@ for (const route of ["/voice", "/transcribe"]) {
   assert(page.text.includes('property="og:type"'), `${route} missing og:type`);
   assert(!page.text.includes("/*__INLINE_APP_JS__*/"), `${route} still has unbuilt JS placeholder`);
   assert(page.text.includes(`${route}"`), `${route} canonical/og:url should point at ${route}`);
+  assert(Buffer.byteLength(page.text) < 200_000, route + " should omit the chat SDK");
+  assert(page.headers.get("cross-origin-opener-policy") === "same-origin", route + " missing COOP");
+  assert(page.headers.get("cross-origin-embedder-policy") === "require-corp", route + " missing COEP");
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);
 }

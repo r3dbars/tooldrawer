@@ -25,7 +25,7 @@ export const TOOLS_CATALOG = Object.freeze([
     status: "live",
     path: "/voice",
     model: "Kokoro-82M",
-    size: "~92 MB",
+    size: "92 / 326 MB",
     tagline: "Turn text into natural speech.",
     description:
       "Kokoro-82M reads drafts, emails, and articles aloud in natural voices, right on your device. Handy for catching clunky sentences before you hit send.",

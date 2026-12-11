@@ -16,7 +16,7 @@ Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-
 
 Both MCP tools are declared read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`) and process all user data strictly on-device.
 
-- **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export.
+- **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and silent context handoff back to chat (`updateModelContext`).
 
 ## Connect ToolDrawer
@@ -54,6 +54,19 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 - **One-time static model downloads:** On first use, your browser fetches open-weight model files directly from Hugging Face (`huggingface.co`, `*.hf.co`, `*.xethub.hf.co`) and JavaScript runtime modules from jsDelivr (`cdn.jsdelivr.net`), then caches them locally in browser storage so future sessions load in seconds.
 - **Local-only microphone usage:** Microphone permission is requested only when you click Record inside Audio Transcriber. Audio stays strictly in local memory and is never uploaded.
 - **Contact:** Reach out at `hello@tooldrawer.app` or open an issue at [github.com/r3dbars/tooldrawer/issues](https://github.com/r3dbars/tooldrawer/issues).
+
+## Audio performance
+
+Voice uses full-precision WebGPU on capable desktops. Choose CPU in the voice menu to use the smaller model. Phones, low-memory devices, Data Saver, slower connection types and browsers without hardware WebGPU use the smaller model automatically. Both half-precision variants produced invalid output in testing on Apple Metal. Moonshine uses quantized WebAssembly because it was faster in the sample transcription test.
+
+The standalone pages enable cross-origin isolation for threaded WebAssembly. Chat clients control their own isolation and worker policies. If a host blocks workers, inference can run on the page thread and may affect responsiveness. Downloads stop after 60 seconds without progress. Each inference step has a 90-second limit. Cancellation terminates the worker, and a failed GPU computation can retry once on the CPU. A chat host running inference on the page thread cannot interrupt a synchronous calculation.
+
+Run `npm test` for the offline engine checks. For the optional browser benchmark, use an installed copy of Chrome and install Playwright locally with `npm install --no-save --package-lock=false playwright`. Start the site, then run the following in another terminal. The benchmark downloads real models into a fresh browser context and measures the default Voice text and 11-second Transcribe sample, followed by two reloads each. A longest task of zero means Chrome saw no main-thread task of 50 ms or longer during that interval.
+
+```bash
+node tests/audio-bench.mjs http://127.0.0.1:8787
+CPU=1 node tests/audio-bench.mjs http://127.0.0.1:8787
+```
 
 ## Development
 

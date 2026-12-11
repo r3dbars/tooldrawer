@@ -586,7 +586,7 @@ const CLIENT_JS = String.raw`(function () {
 
   /* Drop an audio file anywhere to jump into Transcribe.
      The file is parked in this browser (IndexedDB "tooldrawer-handoff", store "files", key "audio")
-     and /transcribe#handoff picks it up. Nothing is uploaded. */
+     and a matching one-time token lets Transcribe pick it up. Nothing is uploaded. */
   var AUDIO_EXT = /\.(mp3|m4a|wav|ogg|oga|opus|webm|mp4|aac|flac|mov|caf|aiff?)$/i;
   function hasFiles(e) {
     var dt = e.dataTransfer;
@@ -598,17 +598,25 @@ const CLIENT_JS = String.raw`(function () {
   function stash(file) {
     return new Promise(function (resolve, reject) {
       if (!window.indexedDB) { reject(new Error("no idb")); return; }
+      var token = crypto.randomUUID();
+      var expired = false, tx;
+      var timer = setTimeout(function () {
+        expired = true;
+        try { if (tx) tx.abort(); } catch (err) {}
+        reject(new Error("Storage timed out"));
+      }, 30000);
       var req = indexedDB.open("tooldrawer-handoff", 1);
       req.onupgradeneeded = function () { req.result.createObjectStore("files"); };
-      req.onerror = function () { reject(req.error); };
+      req.onerror = function () { clearTimeout(timer); reject(req.error); };
       req.onsuccess = function () {
         var db = req.result;
         try {
-          var tx = db.transaction("files", "readwrite");
-          tx.objectStore("files").put({ file: file, name: file.name, type: file.type, savedAt: Date.now() }, "audio");
-          tx.oncomplete = function () { db.close(); resolve(); };
-          tx.onerror = function () { db.close(); reject(tx.error); };
-        } catch (err) { db.close(); reject(err); }
+          if (expired) { db.close(); return; }
+          tx = db.transaction("files", "readwrite");
+          tx.objectStore("files").put({ token: token, file: file, name: file.name, type: file.type, savedAt: Date.now() }, "audio");
+          tx.oncomplete = function () { clearTimeout(timer); db.close(); resolve(token); };
+          tx.onabort = function () { clearTimeout(timer); db.close(); reject(tx.error); };
+        } catch (err) { clearTimeout(timer); db.close(); reject(err); }
       };
     });
   }
@@ -637,9 +645,11 @@ const CLIENT_JS = String.raw`(function () {
     var file = files.filter(isAudio)[0];
     if (!file) { toast("That one is not audio. Try an MP3, M4A, WAV, or a video clip."); return; }
     toast("Opening Transcribe with " + file.name);
-    var go = function () { location.href = "/transcribe#handoff"; };
-    var timer = setTimeout(go, 1500);
-    stash(file).then(function () { clearTimeout(timer); go(); }, function () { clearTimeout(timer); go(); });
+    stash(file).then(function (token) {
+      location.href = "/transcribe#handoff=" + token;
+    }, function () {
+      toast("Could not open that file here. Open Transcribe and choose the file directly.");
+    });
   });
   window.addEventListener("blur", endDrag);
 
@@ -783,7 +793,7 @@ export function renderLandingPage(origin) {
   <h3>Pick a tool</h3>
   <p>Paste a draft into <a href="/voice">Voice</a> to hear it aloud. Drop a recording anywhere on this page to open <a href="/transcribe">Transcribe</a>.</p>
   <h3>Your device does the work</h3>
-  <p>On first use, your browser downloads a small AI model. Voice needs about 92 MB and Transcribe about 50 MB. Your browser can save the model for next time. Files you open here stay on your device.</p>
+  <p>On first use, your browser downloads a small AI model. Voice needs about 92 MB on CPU or 326 MB on WebGPU and Transcribe about 50 MB. Your browser can save the model for next time. Files you open here stay on your device.</p>
   <h3>Bring your tools into chat</h3>
   <p>Connect ToolDrawer to Claude or ChatGPT and ask it to read a draft aloud. Your chat app handles anything you share in the conversation. <a href="/privacy">Read our privacy policy</a>.</p>
   <button class="btn btn-ink" data-open-add>${PLUS}Add to chat</button>

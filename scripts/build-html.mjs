@@ -8,15 +8,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 
 const tpl = fs.readFileSync(path.join(root, "src/ui/template.html"), "utf8");
-const bundle = fs.readFileSync(path.join(root, "dist/app.bundle.js"), "utf8");
-const html = tpl
-  .replace("<!--BRAND_MARK-->", () => BRAND.iconSvg)
-  .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg))
-  .replace("/*__INLINE_APP_JS__*/", () => bundle);
+function render(entry) {
+  const bundle = fs.readFileSync(path.join(root, "dist", entry), "utf8");
+  return tpl
+    .replace("<!--BRAND_MARK-->", () => BRAND.iconSvg)
+    .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg))
+    .replace("/*__INLINE_APP_JS__*/", () => bundle);
+}
+
+const html = render("embedded.js");
+const standalone = render("standalone.js");
 const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
-  `export const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\n`
+  `export const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
 );
 console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
+console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

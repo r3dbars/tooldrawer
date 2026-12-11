@@ -1,4 +1,4 @@
-import { UI_HTML, UI_HASH } from "./html.generated.js";
+import { UI_HTML, UI_HASH, STANDALONE_HTML } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -524,7 +524,7 @@ function buildLlmsTxt(origin) {
 - ${origin}/mcp
 
 ## MCP Tools
-- read_aloud: Natural voice reader powered by Kokoro-82M (~92 MB, cached once in browser). Read-only, 100% on-device.
+- read_aloud: Natural voice reader powered by Kokoro-82M (~92 MB on CPU or 326 MB on WebGPU, cached once in browser). Read-only, 100% on-device.
 - transcribe_audio: Private audio file and microphone transcriber powered by Moonshine-Tiny (~50 MB, cached once in browser). Supports MP3, M4A, WAV, OGG, WebM, MP4. Read-only, 100% on-device.
 - find_tool: Searches the ToolDrawer catalog so an assistant can answer "Does ToolDrawer have a tool for X?". Returns ready tools and tools coming soon. Pure text, no UI.
 - open_tool: Opens any ready ToolDrawer tool inside chat by tool_id (for example voice or transcribe), with a one-click webUrl fallback.
@@ -545,12 +545,13 @@ ${upcomingLines}
 `;
 }
 
-function htmlResponse(method, html, cacheControl = "no-store") {
+function htmlResponse(method, html, cacheControl = "no-store", headers = {}) {
   return new Response(method === "HEAD" ? null : html, {
     status: 200,
     headers: {
       "content-type": "text/html; charset=utf-8",
       "cache-control": cacheControl,
+      ...headers,
     },
   });
 }
@@ -598,8 +599,13 @@ export default {
     if ((url.pathname === "/voice" || url.pathname === "/transcribe") && isReadMethod) {
       return htmlResponse(
         request.method,
-        injectAppRouteMeta(UI_HTML, url.pathname, url.origin),
-        "no-store"
+        injectAppRouteMeta(STANDALONE_HTML, url.pathname, url.origin),
+        "no-store",
+        // Enable threaded WASM on the site. MCP HTML inherits host isolation.
+        {
+          "cross-origin-opener-policy": "same-origin",
+          "cross-origin-embedder-policy": "require-corp",
+        }
       );
     }
 

@@ -276,6 +276,9 @@ body.standalone .reader.preview-only,body.standalone .reader.preview-only .sent{
 /* ---------- Voice presets ---------- */
 .voices{padding:16px 14px 14px}
 .voices>.row{padding:0 8px}
+#v-model{font:500 11px/1.3 var(--mono);color:var(--soft);background:#222220;border:1px solid #ffffff26;border-radius:6px;padding:4px;cursor:pointer}
+#v-cancel{color:var(--text);padding-block:1px}
+@media(max-width:400px){.voices>.row:has(#v-model:not([hidden])) #v-voiceMeta{display:none}}
 .keys{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin-top:11px}
 .key{
   appearance:none;border:0;cursor:pointer;text-align:left;min-width:0;

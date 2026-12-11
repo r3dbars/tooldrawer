@@ -1,4 +1,3 @@
-import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
 import {
   TOOL_REGISTRY,
   UPCOMING_TOOLS,
@@ -24,7 +23,7 @@ const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
 // Used only when the page is opened from a non-web origin (file://, about:srcdoc).
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 
-const app = new App({ name: "tooldrawer", version: "0.4.0" }, {});
+let app;
 
 const appEl = document.getElementById("app");
 const switchBtn = document.getElementById("toolSwitch");
@@ -292,7 +291,7 @@ function applyQueryPrefill(route) {
   state.mountedTools.get("voice")?.applyInput?.(args);
 }
 
-app.ontoolinput = (params) => {
+const handleToolInput = (params) => {
   const args = params?.arguments || {};
   // open_tool streams { tool_id, text?, voice? }; switch drawers as soon as the id arrives.
   const target = resolveTool(args.tool_id || args.tab);
@@ -643,7 +642,7 @@ function setupDrawer() {
   );
 }
 
-app.ontoolresult = (result) => {
+const handleToolResult = (result) => {
   try {
     const raw = result?.content?.[0]?.text;
     if (!raw) return;
@@ -954,49 +953,56 @@ function setupStandalone() {
   if (toolByPath(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
     syncTitle(state.activeTab);
   }
-async function pickupAudioHandoff() {
-  if (window.location.hash !== "#handoff" || typeof indexedDB === "undefined") return;
-  try {
-    const db = await new Promise((resolve, reject) => {
-      const req = indexedDB.open("tooldrawer-handoff", 1);
-      req.onupgradeneeded = () => {
-        if (!req.result.objectStoreNames.contains("files")) {
-          req.result.createObjectStore("files");
-        }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    const record = await new Promise((resolve, reject) => {
-      const tx = db.transaction("files", "readwrite");
-      const store = tx.objectStore("files");
-      const getReq = store.get("audio");
-      getReq.onsuccess = () => {
-        const val = getReq.result;
-        if (val) store.delete("audio");
-        resolve(val || null);
-      };
-      getReq.onerror = () => reject(getReq.error);
-    });
-    db.close();
-    if (window.location.protocol.startsWith("http")) {
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  async function pickupAudioHandoff(token) {
+    const tool = state.mountedTools.get("transcribe");
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    let expired = false;
+    const fail = () => {
+      expired = true;
+      tool?.handoffFailed();
+    };
+    const timer = setTimeout(fail, 15000);
+    try {
+      const record = await new Promise((resolve, reject) => {
+        const req = indexedDB.open("tooldrawer-handoff", 1);
+        req.onupgradeneeded = () => req.result.createObjectStore("files");
+        req.onerror = () => reject(req.error);
+        req.onsuccess = () => {
+          const db = req.result;
+          try {
+            const tx = db.transaction("files", "readwrite");
+            const store = tx.objectStore("files");
+            const read = store.get("audio");
+            let match;
+            read.onsuccess = () => {
+              if (read.result?.token !== token) return;
+              match = read.result;
+              store.delete("audio");
+            };
+            tx.oncomplete = () => resolve(match);
+            tx.onabort = () => reject(tx.error);
+          } catch (error) {
+            reject(error);
+          } finally {
+            db.close();
+          }
+        };
+      });
+      if (expired || state.activeTab !== "transcribe") return;
+      if (!record?.file || Date.now() - record.savedAt > 120000) return fail();
+      const file = record.file instanceof File ? record.file :
+        new File([record.file], record.name || "audio", { type: record.type || "audio/mpeg" });
+      tool?.transcribeFile(file);
+    } catch {
+      if (!expired) fail();
+    } finally {
+      clearTimeout(timer);
     }
-    if (record?.file) {
-      setActiveTab("transcribe", false);
-      const file =
-        record.file instanceof File
-          ? record.file
-          : new File([record.file], record.name || "audio", { type: record.type || "audio/mpeg" });
-      state.mountedTools.get("transcribe")?.transcribeFile?.(file);
-    }
-  } catch {
-    // ignore handoff errors; user can still pick or drop a file directly
   }
-}
 
   if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
-  if (window.location.hash === "#handoff") void pickupAudioHandoff();
+  const token = new URLSearchParams(window.location.hash.slice(1)).get("handoff");
+  if (token !== null && state.activeTab === "transcribe") void pickupAudioHandoff(token);
   // Header layout shifts once the standalone chrome appears.
   requestAnimationFrame(() => {
     state.mountedTools.get(state.activeTab)?.onResize?.();
@@ -1018,7 +1024,12 @@ function setupResizeObservers() {
   }
 }
 
-async function boot() {
+export async function boot(host) {
+  app = host;
+  if (app) {
+    app.ontoolinput = handleToolInput;
+    app.ontoolresult = handleToolResult;
+  }
   const route = initialTab();
   state.activeTab = route.id;
   mountAllTools();
@@ -1034,7 +1045,7 @@ async function boot() {
     }
   })();
 
-  if (!inIframe) {
+  if (!app || !inIframe) {
     state.connected = false;
     setupStandalone();
   } else {
@@ -1055,5 +1066,3 @@ async function boot() {
 
   await refreshCacheInfo();
 }
-
-boot();

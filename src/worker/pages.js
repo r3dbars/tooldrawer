@@ -317,7 +317,7 @@ export function renderDocsPage(origin) {
     <div class="grid">
       <div class="card">
         <span class="tag">read_aloud</span>
-        <p><strong>Kokoro Voice Reader</strong> uses <code>Kokoro-82M</code> (~92 MB) to read drafts, emails, or articles aloud with 8 natural voices, word-by-word follow-along, waveform scrubbing, speed controls, and WAV export.</p>
+        <p><strong>Kokoro Voice Reader</strong> uses <code>Kokoro-82M</code> (~92 MB on CPU or 326 MB on WebGPU) to read drafts, emails, or articles aloud with 8 natural voices, word-by-word follow-along, waveform scrubbing, speed controls, and WAV export.</p>
       </div>
       <div class="card">
         <span class="tag">transcribe_audio</span>
@@ -342,7 +342,7 @@ export function renderDocsPage(origin) {
     <h2>How local model caching works</h2>
     <p>The first time you run a tool, your browser downloads its open-weight ONNX model directly from Hugging Face and stores it in local browser cache storage. Nothing passes through ToolDrawer's servers.</p>
     <ul>
-      <li><strong>Cold start:</strong> Downloads once (~92 MB for Kokoro Voice, ~50 MB for Moonshine Transcriber).</li>
+      <li><strong>Cold start:</strong> Downloads once (~92 MB on CPU or 326 MB on WebGPU for Kokoro Voice, ~50 MB for Moonshine Transcriber).</li>
       <li><strong>Warm runs:</strong> Later runs load directly from your device cache in about 1 to 2 seconds across chats and visits.</li>
       <li><strong>Full control:</strong> Your text, audio files, and microphone recordings stay on your device. You can clear cached models at any time from the app footer or your browser settings.</li>
     </ul>

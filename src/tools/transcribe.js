@@ -1,7 +1,7 @@
 import { tick } from "../ui/sfx.js";
 
-const TRANSFORMERS_CDN = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
-const MOONSHINE_MODEL = "onnx-community/moonshine-tiny-ONNX";
+import { createEngine, modelError } from "./engine.js";
+
 const SAMPLE_CLIP_URL = "https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav";
 const TARGET_SR = 16000;
 const CHUNK_SECONDS = 25;
@@ -19,9 +19,6 @@ function safeBase(name) {
     .slice(0, 60);
   return base || "transcript";
 }
-
-let asrPipeline = null;
-let loadingPromise = null;
 
 function fmt(sec) {
   sec = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
@@ -45,24 +42,18 @@ function mulberry32(a) {
 }
 
 async function decodeTo16kMono(arrayBuffer) {
-  const AudioCtx = window.AudioContext || window.webkitAudioContext;
-  const ctx = new AudioCtx();
-  try {
-    const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
-    const frameCount = Math.max(1, Math.ceil(decoded.duration * TARGET_SR));
-    const offline = new OfflineAudioContext(1, frameCount, TARGET_SR);
-    const src = offline.createBufferSource();
-    src.buffer = decoded;
-    src.connect(offline.destination);
-    src.start(0);
-    const rendered = await offline.startRendering();
-    return {
-      pcm: rendered.getChannelData(0),
-      durationSec: decoded.duration,
-    };
-  } finally {
-    ctx.close?.();
+  // Decode at the model rate, avoiding the extra device-rate buffer and
+  // full-length offline render. Keep the input private and discard it here.
+  const offline = new OfflineAudioContext(1, 1, TARGET_SR);
+  const decoded = await offline.decodeAudioData(arrayBuffer);
+  if (!decoded.length || !decoded.numberOfChannels) throw new Error("No audio");
+  if (decoded.numberOfChannels === 1) return decoded.getChannelData(0);
+  const mono = new Float32Array(decoded.length);
+  for (let c = 0; c < decoded.numberOfChannels; c++) {
+    const channel = decoded.getChannelData(c);
+    for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / decoded.numberOfChannels;
   }
+  return mono;
 }
 
 export function createTranscribeTool({
@@ -81,7 +72,9 @@ export function createTranscribeTool({
   let lastFilename = "";
   let recorder = null;
   let recStream = null;
-  let recChunks = [];
+  const engine = createEngine("transcribe");
+  let job, progressTimer, micTimer;
+  let micRevision = 0;
   let recTimer = 0;
   let recStart = 0;
 
@@ -111,6 +104,7 @@ export function createTranscribeTool({
       <div class="tx-status-deck" id="tx-progDeck" hidden>
         <span id="tx-progLabel">Preparing Moonshine Tiny...</span>
         <span id="tx-progPct">0%</span>
+        <button type="button" class="ghost" id="tx-cancel">Cancel</button>
         <div class="deck-prog show"><i id="tx-progFill"></i></div>
       </div>
 
@@ -142,7 +136,7 @@ export function createTranscribeTool({
         <div class="tx-out" id="tx-output"></div>
       </div>
 
-      <div class="err" id="tx-err" hidden></div>
+      <div class="err" role="alert" id="tx-err" hidden></div>
     </div>
   `;
 
@@ -194,6 +188,7 @@ export function createTranscribeTool({
       return;
     }
     progDeck.hidden = false;
+    $("#tx-cancel").hidden = false;
     const c = Math.max(0, Math.min(100, pct));
     progFill.style.width = `${c.toFixed(1)}%`;
     progPct.textContent = `${Math.round(c)}%`;
@@ -225,148 +220,131 @@ export function createTranscribeTool({
     onBusyChange?.(on);
   }
 
-  async function ensureModel() {
-    if (asrPipeline) return asrPipeline;
-    if (!loadingPromise) {
-      loadingPromise = (async () => {
-        setProgress(8, "Loading Moonshine Tiny engine...");
-        onStatusHtml?.("<b>Moonshine</b> · Loading");
-        const mod = await import(/* @vite-ignore */ TRANSFORMERS_CDN);
-        const { pipeline, env } = mod;
-        if (env?.backends?.onnx?.wasm) {
-          env.backends.onnx.wasm.numThreads = 1;
-        }
-        const files = new Map();
-        const t0 = performance.now();
-        asrPipeline = await pipeline("automatic-speech-recognition", MOONSHINE_MODEL, {
-          device: "wasm",
-          dtype: "q8",
-          progress_callback: (p) => {
-            if (p.status === "progress" && p.file) {
-              files.set(p.file, { loaded: p.loaded ?? 0, total: p.total ?? 0 });
-              let loaded = 0;
-              let total = 0;
-              for (const f of files.values()) {
-                loaded += f.loaded;
-                total += f.total;
-              }
-              const pct = total ? Math.min(99, (loaded / total) * 100) : 15;
-              setProgress(
-                pct,
-                total
-                  ? `Caching Moonshine once · ${(loaded / 1e6).toFixed(0)}/${(total / 1e6).toFixed(0)} MB`
-                  : `Preparing ${p.file}...`
-              );
-              onStatusHtml?.(`<b>Moonshine</b> · ${Math.round(pct)}%`);
-            } else if (p.status === "done" && p.file && files.has(p.file)) {
-              const f = files.get(p.file);
-              f.loaded = f.total;
-            }
-          },
-        });
-        const sec = ((performance.now() - t0) / 1000).toFixed(1);
-        onStatusHtml?.(`<b>Moonshine</b> · Ready (${sec}s)`);
-        onCacheChanged?.();
-        return asrPipeline;
-      })().catch((err) => {
-        loadingPromise = null;
-        onStatusHtml?.("<b>Moonshine</b> · Error");
-        throw err;
-      });
-    }
-    return loadingPromise;
+  function cancelJob() {
+    if (!job) return;
+    job.abort();
+    job = null;
+    engine.cancel();
+    setBusy(false);
+    setProgress(null);
+    onStatusHtml?.("<b>Moonshine</b> · Local");
   }
+  $("#tx-cancel").addEventListener("click", () => job ? cancelJob() : stopRecording(false));
 
-  async function transcribeArrayBuffer(arrayBuffer, filename) {
-    if (busy) return;
+  async function transcribe(source, filename) {
+    if (busy || recorder) return;
+    const current = job = new AbortController();
+    clearTimeout(progressTimer);
     setBusy(true);
     showError("");
-
+    resultWrap.hidden = true;
+    let failure = source ? "Could not read the file. Try choosing it again." :
+      "Could not load the sample. Check your connection or choose a file.";
+    const timeout = setTimeout(() => {
+      if (job !== current) return;
+      cancelJob();
+      showError(failure);
+    }, 45000);
     try {
-      const asr = await ensureModel();
-      setProgress(12, `Decoding ${filename} to 16 kHz mono...`);
-      onStatusHtml?.("<b>Moonshine</b> · Decoding");
-
-      let decoded;
-      try {
-        decoded = await decodeTo16kMono(arrayBuffer);
-      } catch {
-        throw new Error("Could not read that file as audio. Try MP3, WAV, M4A, or WebM.");
+      setProgress(3, source ? "Reading audio…" : "Fetching sample…");
+      if (!source) {
+        const res = await fetch(SAMPLE_CLIP_URL, { signal: current.signal });
+        if (!res.ok) throw new Error("Sample unavailable");
+        source = res;
       }
-      const { pcm, durationSec } = decoded;
+      const buffer = await source.arrayBuffer();
+      if (job !== current) return;
+      failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
+      setProgress(6, "Decoding audio…");
+      const pcm = await decodeTo16kMono(buffer);
+      clearTimeout(timeout);
+      if (job !== current) return;
+      failure = null;
+      const durationSec = pcm.length / TARGET_SR;
       const chunkLen = CHUNK_SECONDS * TARGET_SR;
-      const totalChunks = Math.max(1, Math.ceil(pcm.length / chunkLen));
+      const totalChunks = Math.ceil(pcm.length / chunkLen);
       const segments = [];
-      const t0 = performance.now();
-
+      let started = performance.now();
       for (let i = 0; i < totalChunks; i++) {
-        const startSample = i * chunkLen;
-        const slice = pcm.subarray(startSample, Math.min(pcm.length, startSample + chunkLen));
-        const pct = ((i + 0.4) / totalChunks) * 100;
-        setProgress(
-          pct,
-          totalChunks > 1
-            ? `Transcribing chunk ${i + 1}/${totalChunks} (${fmtPad(i * CHUNK_SECONDS)})...`
-            : `Transcribing ${durationSec.toFixed(1)}s clip locally...`
-        );
-        onStatusHtml?.(`<b>Moonshine</b> · ${i + 1}/${totalChunks}`);
-        const res = await asr(slice);
-        const text = (res?.text || "").trim();
-        if (text) {
-          segments.push(totalChunks > 1 ? `[${fmtPad(i * CHUNK_SECONDS)}] ${text}` : text);
-        }
+        const processing = () => {
+          setProgress(45 + 55 * i / totalChunks, totalChunks > 1
+            ? `Transcribing ${i + 1}/${totalChunks} (${fmtPad(i * CHUNK_SECONDS)})…`
+            : `Transcribing ${durationSec.toFixed(1)}s locally…`);
+          onStatusHtml?.(`<b>Moonshine</b> · ${i + 1}/${totalChunks}`);
+        };
+        if (engine.ready) processing();
+        // Transfer only the current chunk. Never detach the source of later chunks.
+        const slice = pcm.slice(i * chunkLen, (i + 1) * chunkLen);
+        const res = await engine.run(slice, event => {
+          if (job !== current) return;
+          if (event.phase === "ready") {
+            started = performance.now();
+            onCacheChanged?.();
+            processing();
+          } else {
+            const mb = Math.round(event.mb || 0);
+            setProgress(8 + Math.min(35, mb), mb ? `Loading Moonshine · ${mb} MB` : "Preparing Moonshine…");
+            onStatusHtml?.("<b>Moonshine</b> · Loading");
+          }
+        });
+        if (job !== current) return;
+        const text = res.text.trim();
+        if (text) segments.push(totalChunks > 1 ? `[${fmtPad(i * CHUNK_SECONDS)}] ${text}` : text);
       }
-
-      const elapsedSec = Math.max(0.05, (performance.now() - t0) / 1000);
+      const elapsed = Math.max(.05, (performance.now() - started) / 1000);
       lastFilename = filename;
       lastTranscript = segments.join("\n\n") || "(No speech detected)";
-      const words = lastTranscript.trim().split(/\s+/).filter(Boolean).length;
-      const rtf = (durationSec / elapsedSec).toFixed(1);
-
-      setProgress(100, `Done · ${durationSec.toFixed(1)}s in ${elapsedSec.toFixed(1)}s`);
-      setTimeout(() => {
-        if (!busy) setProgress(null);
-      }, 900);
-
-      metaEl.textContent = `${filename} · ${words} words · ${rtf}× live`;
+      const words = segments.join(" ").replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
+      metaEl.textContent = `${filename} · ${words} words · ${(durationSec / elapsed).toFixed(1)}× live`;
       outputEl.textContent = lastTranscript;
       resultWrap.hidden = false;
       syncHostButton();
-      onStatusHtml?.("<b>Moonshine</b> · Local");
+      setProgress(100, `Done · ${durationSec.toFixed(1)}s in ${elapsed.toFixed(1)}s`);
+      $("#tx-cancel").hidden = true;
+      progressTimer = setTimeout(() => setProgress(null), 900);
       onResult?.({ tool: "transcribe" });
     } catch (err) {
+      if (job !== current) return;
       setProgress(null);
-      showError(String(err?.message || err));
-      onStatusHtml?.("<b>Moonshine</b> · Local");
+      showError(failure || modelError(err));
     } finally {
-      setBusy(false);
+      clearTimeout(timeout);
+      if (job === current) {
+        job = null;
+        setBusy(false);
+        onStatusHtml?.("<b>Moonshine</b> · Local");
+      }
     }
   }
 
-  async function handleFile(file) {
+  function handleFile(file) {
     if (!file) return;
-    if (busy) {
-      showError("Still working on the last clip. Try again in a moment.");
+    if (busy || recorder) {
+      showError("Finish the current recording or transcription first.");
       return;
     }
     if (!looksLikeMedia(file)) {
-      showError(`"${file.name}" does not look like audio. Try MP3, WAV, M4A, or WebM.`);
+      showError("Choose an audio file such as MP3, WAV, M4A or WebM.");
       return;
     }
-    if (recorder && recorder.state === "recording") stopRecording(false);
-    const buf = await file.arrayBuffer();
-    await transcribeArrayBuffer(buf, file.name);
+    return transcribe(file, file.name);
   }
 
   // ---------- Live Mic Recording ----------
   function stopRecording(transcribeAfter = true) {
+    micRevision++;
+    clearTimeout(micTimer);
     clearInterval(recTimer);
     recTimer = 0;
     appEl.classList.remove("recording");
     recBtn.setAttribute("aria-label", "Start recording");
-    if (recorder && recorder.state !== "inactive") {
+    if (recorder) {
       recorder._shouldTranscribe = transcribeAfter;
-      recorder.stop();
+      if (recorder.state !== "inactive") recorder.stop();
+    }
+    if (!job) {
+      setBusy(false);
+      setProgress(null);
     }
     if (recStream) {
       recStream.getTracks().forEach((t) => t.stop());
@@ -386,22 +364,42 @@ export function createTranscribeTool({
       showError("Microphone recording is unavailable in this host. Use Choose audio instead.");
       return;
     }
+    clearTimeout(progressTimer);
+    const request = ++micRevision;
+    micTimer = setTimeout(() => {
+      if (request !== micRevision) return;
+      stopRecording(false);
+      showError("Microphone permission timed out. Try again or choose a file.");
+    }, 45000);
+    setBusy(true);
+    setProgress(0, "Waiting for microphone…");
     try {
-      recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      recChunks = [];
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (micRevision !== request) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
+      recStream = stream;
+      const recChunks = [];
       recorder = new MediaRecorder(recStream);
-      recorder._shouldTranscribe = true;
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) recChunks.push(e.data);
+      const recording = recorder;
+      recording._shouldTranscribe = true;
+      recording.ondataavailable = e => {
+        if (e.data?.size) recChunks.push(e.data);
       };
-      recorder.onstop = async () => {
-        const shouldRun = recorder?._shouldTranscribe;
-        const mime = recorder?.mimeType || "audio/webm";
+      recording.onerror = () => {
+        if (recorder !== recording) return;
         recorder = null;
-        if (!shouldRun || !recChunks.length) return;
-        const blob = new Blob(recChunks, { type: mime });
-        const buf = await blob.arrayBuffer();
-        await transcribeArrayBuffer(buf, "voice-note.webm");
+        stopRecording(false);
+        showError("Recording stopped unexpectedly. Try again or choose a file.");
+      };
+      recording.onstop = () => {
+        if (recorder !== recording) return;
+        recorder = null;
+        stopRecording(false);
+        if (!recording._shouldTranscribe || !recChunks.length) return;
+        const blob = new Blob(recChunks, { type: recording.mimeType || "audio/webm" });
+        void transcribe(blob, "voice-note.webm");
       };
       recorder.start();
       appEl.classList.add("recording");
@@ -411,9 +409,18 @@ export function createTranscribeTool({
       recTimer = setInterval(() => {
         recTimeEl.textContent = fmt((performance.now() - recStart) / 1000);
       }, 250);
-    } catch (err) {
+    } catch {
+      if (request !== micRevision) return;
+      recorder = null;
       stopRecording(false);
-      showError("Mic access blocked or unavailable here. Drop or choose an audio file below.");
+      showError("Microphone unavailable. Choose an audio file or check permissions.");
+    } finally {
+      if (request === micRevision) {
+        clearTimeout(micTimer);
+        setProgress(null);
+        setBusy(false);
+        if (recorder) browseBtn.disabled = pickBtn.disabled = sampleBtn.disabled = true;
+      }
     }
   }
 
@@ -448,21 +455,10 @@ export function createTranscribeTool({
     if (file) handleFile(file);
   });
 
-  sampleBtn.addEventListener("click", async (e) => {
-    e.stopPropagation();
-    if (busy) return;
+  sampleBtn.addEventListener("click", () => {
+    if (busy || recorder) return;
     tick(true);
-    showError("");
-    try {
-      setProgress(5, "Fetching 11s sample clip...");
-      const res = await fetch(SAMPLE_CLIP_URL);
-      if (!res.ok) throw new Error(`Sample fetch failed (HTTP ${res.status})`);
-      const buf = await res.arrayBuffer();
-      await transcribeArrayBuffer(buf, "jfk-sample.wav");
-    } catch (err) {
-      setProgress(null);
-      showError(String(err?.message || err));
-    }
+    void transcribe(null, "jfk-sample.wav");
   });
 
   readBtn.addEventListener("click", () => {
@@ -520,15 +516,20 @@ export function createTranscribeTool({
   return {
     id: "transcribe",
     onActivate() {
-      onStatusHtml?.(asrPipeline ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
+      onStatusHtml?.(engine.ready ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
       syncHostButton();
     },
     onDeactivate() {
+      cancelJob();
+      engine.deactivate();
       stopRecording(false);
     },
     onHostConnected: syncHostButton,
     applyInput() {
       syncHostButton();
+    },
+    handoffFailed() {
+      if (!busy && !recorder) showError("Could not open the dropped audio. Choose the file again here.");
     },
     transcribeFile(file) {
       return handleFile(file);

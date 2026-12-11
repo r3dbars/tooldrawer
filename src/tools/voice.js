@@ -1,7 +1,7 @@
 import { tick, chime } from "../ui/sfx.js";
 
-const KOKORO_CDN = "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js";
-const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
+import { createEngine, modelError } from "./engine.js";
+
 const SILENT_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
@@ -52,9 +52,6 @@ export const KOKORO_VOICES = [
 
 const CPS = 17.8;
 
-let ttsInstance = null;
-let loadingPromise = null;
-
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
 function fmt(s) {
@@ -77,30 +74,32 @@ function noise(i, s) {
   return x - Math.floor(x);
 }
 
-function splitSentences(text) {
-  const m = text.replace(/\s+/g, " ").trim().match(/[^.!?]+(?:[.!?]+["'\u201d\u2019)\]]*|$)/g) || [];
-  return m.map((s) => s.trim()).filter((s) => /[A-Za-z0-9]/.test(s));
+// Bound long unpunctuated text before Kokoro's tokenizer truncates it.
+// Prefer word boundaries and keep Unicode code points intact.
+export function splitSentences(text) {
+  const groups = text.replace(/\s+/g, " ").trim().match(/[^.!?]+(?:[.!?]+["'”’)\]]*|$)/g) || [];
+  return groups.flatMap(group => {
+    const parts = [];
+    let rest = group.trim();
+    while (rest.length > 220) {
+      let cut = rest.lastIndexOf(" ", 220);
+      if (cut < 90) cut = /[\uD800-\uDBFF]/.test(rest[219]) ? 219 : 220;
+      parts.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trimStart();
+    }
+    return [...parts, rest].filter(s => /[\p{L}\p{N}]/u.test(s));
+  });
 }
 
-function concatFloat32(chunks) {
-  const total = chunks.reduce((sum, c) => sum + c.length, 0);
-  const out = new Float32Array(total);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.length;
-  }
-  return out;
-}
-
-function encodeWav(pcm, sampleRate) {
-  const buffer = new ArrayBuffer(44 + pcm.length * 2);
+function encodeWav(chunks, sampleRate) {
+  const bytes = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
+  const buffer = new ArrayBuffer(44);
   const view = new DataView(buffer);
   const writeStr = (offset, str) => {
     for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
   };
   writeStr(0, "RIFF");
-  view.setUint32(4, 36 + pcm.length * 2, true);
+  view.setUint32(4, 36 + bytes, true);
   writeStr(8, "WAVEfmt ");
   view.setUint32(16, 16, true);
   view.setUint16(20, 1, true);
@@ -110,13 +109,8 @@ function encodeWav(pcm, sampleRate) {
   view.setUint16(32, 2, true);
   view.setUint16(34, 16, true);
   writeStr(36, "data");
-  view.setUint32(40, pcm.length * 2, true);
-  let offset = 44;
-  for (let i = 0; i < pcm.length; i++, offset += 2) {
-    const c = Math.max(-1, Math.min(1, pcm[i]));
-    view.setInt16(offset, c * 0x7fff, true);
-  }
-  return new Blob([buffer], { type: "audio/wav" });
+  view.setUint32(40, bytes, true);
+  return new Blob([buffer, ...chunks], { type: "audio/wav" });
 }
 
 function computePcmPeaks(pcm, barCount) {
@@ -155,7 +149,10 @@ export function createVoiceTool({
   isStandalone,
   moveThumb,
 }) {
-  const takeCache = new Map(); // key -> { url, pcm, sampleRate, total, segs }
+  const engine = createEngine("voice");
+  const takeCache = new Map();
+  let revision = 0;
+  let progressTimer;
   const MAX_TAKES = 6;
 
   const state = {
@@ -203,6 +200,7 @@ export function createVoiceTool({
       <div class="deck-top">
         <span class="l"><i class="lamp"></i><span id="v-deckLeft">af_heart · 24 kHz</span></span>
         <span id="v-deckRight">0 bytes uploaded</span>
+        <button id="v-cancel" type="button" class="ghost" hidden>Cancel</button>
       </div>
       <div class="wave" id="v-waveBox">
         <canvas id="v-wave" aria-label="Scrub through audio" role="slider" aria-valuemin="0"></canvas>
@@ -250,12 +248,16 @@ export function createVoiceTool({
     <section class="voices">
       <div class="row">
         <div class="label"><h2>Voice</h2><span class="meta" id="v-voiceMeta">Heart · US · Warm</span></div>
-        <span class="label"><span class="meta">8 presets<span class="vmeta-long"> · English</span></span></span>
+        <span class="label" id="v-presets"><span class="meta">8 presets<span class="vmeta-long"> · English</span></span></span>
+        <select id="v-model" aria-label="Voice model and download size" hidden>
+          <option value="fast">WebGPU · 326 MB</option>
+          <option value="small">CPU · 92 MB</option>
+        </select>
       </div>
       <div class="keys" id="v-keys" role="radiogroup" aria-label="Voice"></div>
     </section>
 
-    <div class="err" id="v-err" hidden></div>
+    <div class="err" role="alert" id="v-err" hidden></div>
   `;
 
   const $ = (s) => container.querySelector(s);
@@ -265,6 +267,20 @@ export function createVoiceTool({
   const metaEl = $("#v-meta");
   const deckLeft = $("#v-deckLeft");
   const deckRight = $("#v-deckRight");
+  const modelSelect = $("#v-model");
+  try {
+    if (localStorage.getItem("tooldrawer:voice-model") === "small") {
+      modelSelect.value = "small";
+      engine.setSmallModel(true);
+    }
+  } catch { /* Storage may be disabled inside a chat host. */ }
+  modelSelect.addEventListener("change", () => {
+    cancelSynthesis();
+    engine.setSmallModel(modelSelect.value === "small");
+    try { localStorage.setItem("tooldrawer:voice-model", modelSelect.value); } catch {}
+    invalidateTake();
+    onStatusHtml?.("<b>Kokoro 82M</b> · Local");
+  });
   const progEl = $("#v-prog");
   const progFill = $("#v-progFill");
   const curEl = $("#v-cur");
@@ -295,7 +311,7 @@ export function createVoiceTool({
   }
 
   function takeKeyFor(voiceId, text) {
-    return `${voiceId}::${text.replace(/\s+/g, " ").trim()}`;
+    return `${modelSelect.value}::${voiceId}::${text.replace(/\s+/g, " ").trim()}`;
   }
 
   function showError(msg) {
@@ -445,8 +461,12 @@ export function createVoiceTool({
   function currentPos() {
     const segs = state.segs;
     const t = state.t + 1e-4;
-    let idx = 0;
-    for (let i = 0; i < segs.length; i++) if (segs[i].start <= t) idx = i;
+    let idx = 0, end = segs.length;
+    while (idx + 1 < end) {
+      const mid = (idx + end) >>> 1;
+      if (segs[mid].start <= t) idx = mid;
+      else end = mid;
+    }
     let on = 0;
     const seg = segs[idx];
     if (seg) for (const w of seg.words) if (w.start <= t) on++;
@@ -466,11 +486,12 @@ export function createVoiceTool({
     }
     const pos = currentPos();
     if (pos.idx !== lastIdx) {
-      state.segs.forEach((s, i) => {
-        s.el.classList.toggle("past", i < pos.idx);
-        s.el.classList.toggle("active", i === pos.idx);
-        if (i !== pos.idx) s.wEls.forEach((w) => w.classList.remove("on"));
-      });
+      if (lastIdx >= 0) state.segs[lastIdx].wEls.forEach(w => w.classList.remove("on"));
+      for (let i = Math.max(0, Math.min(lastIdx, pos.idx)); i <= Math.max(lastIdx, pos.idx); i++) {
+        const el = state.segs[i].el;
+        el.classList.toggle("past", i < pos.idx);
+        el.classList.toggle("active", i === pos.idx);
+      }
       lastIdx = pos.idx;
       lastOn = -1;
     }
@@ -487,11 +508,13 @@ export function createVoiceTool({
   }
 
   function updateTime() {
-    curEl.textContent = fmt(state.t);
-    totEl.textContent = fmt(state.total);
+    const current = fmt(state.t), total = fmt(state.total);
+    if (curEl.textContent !== current) curEl.textContent = current;
+    if (totEl.textContent !== total) totEl.textContent = total;
     canvas.setAttribute("aria-valuemax", String(Math.round(state.total)));
     canvas.setAttribute("aria-valuenow", String(Math.round(state.t)));
-    playBtn.disabled = !state.segs.length || state.synthesizing;
+    playBtn.disabled = !state.segs.length && !state.synthesizing;
+    wavBtn.disabled = state.synthesizing || !state.segs.length;
     backBtn.disabled = !state.activeTake || state.synthesizing;
     fwdBtn.disabled = !state.activeTake || state.synthesizing;
   }
@@ -527,8 +550,8 @@ export function createVoiceTool({
   function computeTargets(morph) {
     const n = Math.max(1, Math.floor(cw / STEP));
     let next;
-    if (state.activeTake?.pcm?.length) {
-      next = computePcmPeaks(state.activeTake.pcm, n);
+    if (state.activeTake) {
+      next = computePcmPeaks(state.activeTake.peaks, n);
     } else {
       next = new Float32Array(n);
       const T = state.total;
@@ -551,6 +574,7 @@ export function createVoiceTool({
     const r = waveBox.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const dpr = Math.min(3, window.devicePixelRatio || 1);
+    if (cw === r.width && ch === r.height && canvas.width === Math.round(cw * dpr)) return;
     cw = Math.max(1, r.width);
     ch = Math.max(1, r.height);
     canvas.width = Math.round(cw * dpr);
@@ -664,6 +688,7 @@ export function createVoiceTool({
   }
 
   function setPlayingVisual(on) {
+    if (state.synthesizing || audio.src === SILENT_WAV_URI) return;
     state.playing = on;
     playBtn.classList.toggle("is-playing", on);
     playBtn.setAttribute("aria-label", on ? "Pause" : "Play");
@@ -673,7 +698,11 @@ export function createVoiceTool({
 
   function setSynthesizingVisual(on) {
     state.synthesizing = on;
+    deckRight.hidden = on;
+    $("#v-cancel").hidden = !on;
     playBtn.classList.toggle("is-loading", on);
+    playBtn.setAttribute("aria-label", on ? "Cancel generation" : "Play");
+    playBtn.title = on ? "Cancel generation" : "Play or pause (Space)";
     appEl.classList.toggle("synthesizing", on);
     chipEls.forEach((c) => (c.disabled = on));
     onBusyChange?.(on);
@@ -697,57 +726,16 @@ export function createVoiceTool({
     }
   }
 
-  // ---------- Real Kokoro-82M Engine ----------
-  async function ensureModel() {
-    if (ttsInstance) return ttsInstance;
-    if (!loadingPromise) {
-      loadingPromise = (async () => {
-        setProgress(6, "Loading Kokoro 82M engine...");
-        onStatusHtml?.("<b>Kokoro 82M</b> · Loading");
-        const mod = await import(/* @vite-ignore */ KOKORO_CDN);
-        const { KokoroTTS } = mod;
-        // SharedArrayBuffer is unavailable in MCP iframes and iOS: stay single-threaded.
-        const wasmEnv = mod?.env?.backends?.onnx?.wasm;
-        if (wasmEnv) wasmEnv.numThreads = 1;
-        const files = new Map();
-        const t0 = performance.now();
-        ttsInstance = await KokoroTTS.from_pretrained(KOKORO_MODEL, {
-          dtype: "q8",
-          device: "wasm",
-          progress_callback: (p) => {
-            if (p.status === "progress" && p.file) {
-              files.set(p.file, { loaded: p.loaded ?? 0, total: p.total ?? 0 });
-              let loaded = 0;
-              let total = 0;
-              for (const f of files.values()) {
-                loaded += f.loaded;
-                total += f.total;
-              }
-              const pct = total ? Math.min(99, (loaded / total) * 100) : 14;
-              setProgress(
-                pct,
-                total
-                  ? `Caching Kokoro once · ${(loaded / 1e6).toFixed(0)}/${(total / 1e6).toFixed(0)} MB`
-                  : `Preparing ${p.file}...`
-              );
-              onStatusHtml?.(`<b>Kokoro 82M</b> · ${Math.round(pct)}%`);
-            } else if (p.status === "done" && p.file && files.has(p.file)) {
-              const f = files.get(p.file);
-              f.loaded = f.total;
-            }
-          },
-        });
-        const sec = ((performance.now() - t0) / 1000).toFixed(1);
-        onStatusHtml?.(`<b>Kokoro 82M</b> · Ready (${sec}s)`);
-        onCacheChanged?.();
-        return ttsInstance;
-      })().catch((err) => {
-        loadingPromise = null;
-        onStatusHtml?.("<b>Kokoro 82M</b> · Error");
-        throw err;
-      });
-    }
-    return loadingPromise;
+  $("#v-cancel").addEventListener("click", cancelSynthesis);
+
+  function cancelSynthesis() {
+    if (!state.synthesizing) return;
+    revision++;
+    engine.cancel();
+    setSynthesizingVisual(false);
+    setProgress(null);
+    syncDeckHeader();
+    onStatusHtml?.("<b>Kokoro 82M</b> · Local");
   }
 
   function applyTake(key, take, morphWave = true) {
@@ -767,10 +755,13 @@ export function createVoiceTool({
   }
 
   function storeTake(key, take) {
-    if (takeCache.size >= MAX_TAKES) {
+    let bytes = take.bytes;
+    for (const item of takeCache.values()) bytes += item.bytes;
+    while (takeCache.size && (takeCache.size >= MAX_TAKES || bytes > 32 * 1024 * 1024)) {
       const oldestKey = takeCache.keys().next().value;
       const old = takeCache.get(oldestKey);
-      if (old?.url && oldestKey !== state.activeTakeKey) URL.revokeObjectURL(old.url);
+      bytes -= old.bytes;
+      URL.revokeObjectURL(old.url);
       takeCache.delete(oldestKey);
     }
     takeCache.set(key, take);
@@ -788,7 +779,7 @@ export function createVoiceTool({
         seek(state.segs[jumpToSentence].start);
       }
       if (autoPlay) {
-        audio.play().catch(() => {});
+        audio.play().catch(() => { deckRight.textContent = "Ready · tap play"; });
       }
       return cached;
     }
@@ -797,54 +788,80 @@ export function createVoiceTool({
     audio.pause();
     setPlayingVisual(false);
     setSynthesizingVisual(true);
+    const job = ++revision;
 
     try {
-      const tts = await ensureModel();
+      const voice = state.voice;
+      clearTimeout(progressTimer);
       const sentences = splitSentences(raw);
       if (!sentences.length) throw new Error("Add some words first.");
 
-      const chunks = [];
+      const chunks = [], waveforms = [];
       const segMeta = [];
       let sampleRate = 24000;
       let cursorSec = 0;
-      const t0 = performance.now();
-
+      let t0 = performance.now();
       for (let i = 0; i < sentences.length; i++) {
-        const pct = ((i + 0.3) / sentences.length) * 100;
-        setProgress(pct, `Synthesizing ${i + 1}/${sentences.length} · ${state.voice.name}`);
-        onStatusHtml?.(`<b>Kokoro 82M</b> · ${i + 1}/${sentences.length}`);
-        const out = await tts.generate(sentences[i], { voice: state.voice.id });
+        const generating = () => {
+          setProgress(45 + 55 * i / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
+          onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
+        };
+        if (engine.ready) generating();
+        const out = await engine.run({ text: sentences[i], voice: voice.id }, event => {
+          if (job !== revision) return;
+          if (event.phase === "ready") {
+            if (!i) t0 = performance.now();
+            onCacheChanged?.();
+            generating();
+          } else {
+            if (event.phase === "fallback") modelSelect.value = "small";
+            const size = event.gpu ? 326 : 92;
+            const mb = Math.round(event.mb || 0);
+            setProgress(3 + Math.min(40, mb / size * 40), event.phase === "fallback"
+              ? "Switching to CPU…" : mb ? `Loading · ${mb}/~${size} MB` : `Preparing Kokoro · ~${size} MB`);
+            onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
+          }
+        });
+        if (job !== revision) return null;
         sampleRate = out.sampling_rate || 24000;
-        const segDur = out.audio.length / sampleRate;
+        const segDur = out.audio.byteLength / 2 / sampleRate;
         chunks.push(out.audio);
+        waveforms.push(out.peaks);
         segMeta.push({ text: sentences[i], start: cursorSec, end: cursorSec + segDur });
         cursorSec += segDur;
       }
 
-      const pcm = concatFloat32(chunks);
+      // Keep a compact waveform, not a full copy of the audio per cached take.
+      const peaks = new Float32Array(waveforms.reduce((n, bins) => n + bins.length, 0));
+      let pos = 0;
+      for (const bins of waveforms) {
+        peaks.set(bins, pos);
+        pos += bins.length;
+      }
       const elapsedSec = Math.max(0.05, (performance.now() - t0) / 1000);
-      const total = pcm.length / sampleRate;
-      const wavBlob = encodeWav(pcm, sampleRate);
+      const total = cursorSec;
+      const wavBlob = encodeWav(chunks, sampleRate);
       const url = URL.createObjectURL(wavBlob);
       const segs = buildRealSegments(segMeta);
       const rtf = (total / elapsedSec).toFixed(1);
 
       const take = {
         url,
-        wavBlob,
-        pcm,
+        bytes: wavBlob.size + peaks.byteLength,
+        peaks,
         sampleRate,
         total,
         segs,
         speedLabel: `${rtf}× live · 0 bytes uploaded`,
       };
-      storeTake(key, take);
+      const finalKey = takeKeyFor(voice.id, raw);
+      storeTake(finalKey, take);
       setSynthesizingVisual(false);
       setProgress(100);
-      setTimeout(() => setProgress(null), 420);
+      progressTimer = setTimeout(() => setProgress(null), 420);
 
-      applyTake(key, take, true);
-      onStatusHtml?.("<b>Kokoro 82M</b> · Local");
+      applyTake(finalKey, take, true);
+      onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
       onResult?.({ tool: "voice" });
 
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
@@ -859,15 +876,19 @@ export function createVoiceTool({
       }
       return take;
     } catch (err) {
+      if (job !== revision) return null;
       setSynthesizingVisual(false);
       setProgress(null);
       syncDeckHeader();
-      showError(String(err?.message || err));
+      onStatusHtml?.("<b>Kokoro 82M</b> · Local");
+      showError(modelError(err));
       return null;
     }
   }
 
   function invalidateTake(morphWave = true) {
+    cancelSynthesis();
+    showError("");
     syncChips();
     if (!audio.paused) audio.pause();
     setPlayingVisual(false);
@@ -898,8 +919,8 @@ export function createVoiceTool({
   }
 
   async function togglePlay() {
+    if (state.synthesizing) return cancelSynthesis();
     if (state.editing) exitEdit();
-    if (state.synthesizing) return;
     tick(false);
     unlockAudioGesture();
 
@@ -910,7 +931,7 @@ export function createVoiceTool({
     if (audio.paused || audio.ended) {
       if (state.t >= state.total - 0.06) seek(0);
       audio.playbackRate = state.speed;
-      audio.play().catch(() => {});
+      audio.play().catch(() => { deckRight.textContent = "Ready · tap play"; });
     } else {
       audio.pause();
     }
@@ -1109,6 +1130,7 @@ export function createVoiceTool({
   }
 
   function enterEdit() {
+    cancelSynthesis();
     audio.pause();
     const h = reader.offsetHeight;
     state.editing = true;
@@ -1263,13 +1285,19 @@ export function createVoiceTool({
   return {
     id: "voice",
     onActivate() {
-      onStatusHtml?.(ttsInstance ? "<b>Kokoro 82M</b> · Ready" : "<b>Kokoro 82M</b> · Local");
+      engine.canAccelerate().then(available => {
+        $("#v-presets").hidden = available;
+        modelSelect.hidden = !available;
+      });
+      onStatusHtml?.(engine.ready ? `<b>Kokoro</b> · ${engine.backend}` : "<b>Kokoro 82M</b> · Local");
       requestAnimationFrame(() => {
         resize();
         moveThumb?.(speedSeg, true);
       });
     },
     onDeactivate() {
+      cancelSynthesis();
+      engine.deactivate();
       audio.pause();
       if (state.editing) exitEdit();
     },
