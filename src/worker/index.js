@@ -80,12 +80,16 @@ async function computeClaudeDomain(mcpUrl) {
 }
 
 async function buildUiMeta(request) {
+  const origin = new URL(request.url).origin;
   const mcpUrl = new URL("/mcp", request.url).toString();
   const ua = (request.headers.get("user-agent") || "").toLowerCase();
   const isOpenAI = ua.includes("openai") || ua.includes("chatgpt");
   const meta = {
     prefersBorder: true,
-    csp: CSP_CONFIG,
+    csp: {
+      connectDomains: [...CSP_CONFIG.connectDomains, origin],
+      resourceDomains: [...CSP_CONFIG.resourceDomains, origin],
+    },
     permissions: {
       microphone: {},
       clipboardWrite: {},
@@ -138,8 +142,8 @@ async function handleRpc(msg, request) {
       return jsonRpcOk(id, {
         protocolVersion: params?.protocolVersion || "2025-06-18",
         capabilities: {
-          tools: { listChanged: false },
-          resources: { listChanged: false },
+          tools: { listChanged: true },
+          resources: { listChanged: true },
           extensions: {
             "io.modelcontextprotocol/ui": {
               mimeTypes: [RESOURCE_MIME_TYPE],
@@ -218,7 +222,7 @@ async function handleRpc(msg, request) {
       });
 
     case "resources/read": {
-      if (params?.uri !== UI_RESOURCE_URI && params?.uri !== LEGACY_UI_URI) {
+      if (!params?.uri || !String(params.uri).startsWith("ui://pocketgpu/")) {
         return jsonRpcError(id, -32602, `Unknown resource: ${params?.uri}`);
       }
       return jsonRpcOk(id, {
@@ -263,8 +267,8 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
 
-    if (url.pathname === "/" && request.method === "GET") {
-      return new Response(UI_HTML, {
+    if (url.pathname === "/" && (request.method === "GET" || request.method === "HEAD")) {
+      return new Response(request.method === "HEAD" ? null : UI_HTML, {
         status: 200,
         headers: {
           "content-type": "text/html; charset=utf-8",
