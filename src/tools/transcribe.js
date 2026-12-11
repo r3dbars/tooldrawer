@@ -89,18 +89,23 @@ export function createTranscribeTool({
     <div class="tx">
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.flac,.webm" hidden />
-        <button type="button" class="rec" id="tx-recBtn" aria-label="Start recording"><i></i></button>
-        <h3>Transcribe on device</h3>
-        <p>Record a voice note or drop an audio file. Moonshine runs locally and nothing leaves this device.</p>
+        <button type="button" class="tx-input" id="tx-browse">
+          <svg class="tx-wave" viewBox="0 0 52 52" aria-hidden="true" stroke="currentColor" stroke-width="5" stroke-linecap="round">
+            <path d="M6 23v6m10-15v24M26 5v42M36 14v24m10-15v6"/>
+          </svg>
+          <strong>Drop an audio file here</strong>
+          <span>MP3, WAV, M4A, OGG, FLAC, WebM or MP4</span>
+        </button>
         <div class="meter" id="tx-meter" aria-hidden="true"></div>
         <div class="tx-sub"><span id="tx-recTime">0:00</span> · 0 bytes uploaded</div>
         <div class="tx-actions">
-          <button type="button" class="hw-btn primary" id="tx-pickBtn">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/></svg>
-            Choose audio file
+          <button type="button" class="hw-btn" id="tx-pickBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="M2 10h20"/></svg>
+            Choose audio
           </button>
-          <button type="button" class="hw-btn" id="tx-sampleBtn">Try 11s sample</button>
+          <button type="button" class="hw-btn rec" id="tx-recBtn" aria-label="Start recording"><i></i><span class="start">Record</span><span class="stop">Stop</span></button>
         </div>
+        <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
       </div>
 
       <div class="tx-status-deck" id="tx-progDeck" hidden>
@@ -147,6 +152,7 @@ export function createTranscribeTool({
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
   const meterEl = $("#tx-meter");
+  const browseBtn = $("#tx-browse");
   const pickBtn = $("#tx-pickBtn");
   const sampleBtn = $("#tx-sampleBtn");
   const progDeck = $("#tx-progDeck");
@@ -213,7 +219,7 @@ export function createTranscribeTool({
 
   function setBusy(on) {
     busy = on;
-    pickBtn.disabled = on;
+    browseBtn.disabled = pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
     onBusyChange?.(on);
@@ -377,7 +383,7 @@ export function createTranscribeTool({
     }
     showError("");
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      showError("Microphone recording is unavailable in this host. Use Choose audio file instead.");
+      showError("Microphone recording is unavailable in this host. Use Choose audio instead.");
       return;
     }
     try {
@@ -413,6 +419,7 @@ export function createTranscribeTool({
 
   recBtn.addEventListener("click", toggleRecording);
 
+  browseBtn.addEventListener("click", () => pickBtn.click());
   pickBtn.addEventListener("click", (e) => {
     e.stopPropagation();
     tick(true);

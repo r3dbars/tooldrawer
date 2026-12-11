@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ToolDrawer · Free local AI tools</title>
 <meta name="description" content="Free local AI tools that run 100% on your device. Read text aloud and transcribe audio with zero uploads and zero sign-up.">
-<meta name="theme-color" content="#090908">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3.6' y='2.8' width='16.8' height='13.4' rx='2.3' fill='%23151514' stroke='%23f3f1ec' stroke-width='1.4'/%3E%3Cpath d='M9.8 5.7h4.4' stroke='%23f3f1ec' stroke-width='1.4' stroke-linecap='round'/%3E%3Ccircle cx='17.1' cy='5.7' r='1.2' fill='%23f2542d'/%3E%3Crect x='2' y='11.6' width='20' height='9.6' rx='2.4' fill='%23f3f1ec' stroke='%23151514' stroke-width='1.1'/%3E%3Crect x='8.4' y='15.5' width='7.2' height='1.9' rx='.95' fill='%23151514'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#f9f8f5">
+<link rel="icon" href="data:image/svg+xml,__FAVICON__">
 <style>
 :root{
   --obsidian:#0d0d0c;
@@ -24,9 +24,9 @@
 }
 html,body{margin:0;padding:0;background:transparent;}
 body.standalone{
-  background:#090908;
+  background:#f9f8f5;
   min-height:100dvh;
-  padding:24px 14px 36px;
+  padding:0 5% 32px;
 }
 *,*::before,*::after{box-sizing:border-box}
 button{font:inherit;color:inherit}
@@ -46,10 +46,10 @@ button{font:inherit;color:inherit}
   -webkit-tap-highlight-color:transparent;
 }
 body.standalone .app{
-  box-shadow:
-    inset 0 0 0 1px rgba(255,255,255,.06),
-    inset 0 1px 0 rgba(255,255,255,.07),
-    0 24px 70px rgba(0,0,0,.65);
+  --mute:#c0bfb9;--dim:#acaba6;
+  background:linear-gradient(165deg,#30302f,#20201f 77%);
+  border-radius:22px;
+  box-shadow:inset 0 0 0 1px #ffffff1f,0 2px 4px #271a111f,0 14px 32px -12px #271a1140;
 }
 .app::before{
   content:"";position:absolute;inset:0;pointer-events:none;z-index:0;opacity:.06;mix-blend-mode:overlay;
@@ -68,15 +68,9 @@ body.standalone .app{
 .brand svg{width:22px;height:22px;flex:none;display:block}
 .wm{font-size:14px;font-weight:600;letter-spacing:-.012em;white-space:nowrap}
 .wm span{font-weight:500;color:#a9a59c}
-.plate{
-  display:none;align-items:center;gap:7px;min-width:0;
-  font:400 10.5px/1 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--dim);white-space:nowrap;
-}
-.plate i{width:5px;height:5px;border-radius:50%;background:#252522;box-shadow:inset 0 .5px 1px rgba(0,0,0,.8),0 .5px 0 rgba(255,255,255,.06);flex:none}
-.plate b{font-weight:500;color:var(--soft)}
 body.standalone .hd .brand{display:none}
-body.standalone .hd .plate{display:flex}
-
+body.standalone .hd{grid-template-columns:auto minmax(0,1fr);padding:15px 18px}
+body.standalone .switcher{justify-self:start}
 .seg{
   position:relative;display:inline-flex;padding:2px;border-radius:9px;background:#0d0d0c;
   box-shadow:inset 0 1px 2px rgba(0,0,0,.65),inset 0 0 0 1px rgba(0,0,0,.4),0 1px 0 rgba(255,255,255,.04);
@@ -166,6 +160,7 @@ body.standalone .hd .plate{display:flex}
 }
 .reader{margin:12px 0 0;color:rgba(243,241,236,.27);min-height:3em;text-wrap:pretty}
 .reader.preview-only{color:rgba(243,241,236,.78)}
+body.standalone .reader.preview-only,body.standalone .reader.preview-only .sent{cursor:text}
 .reader.preview-only .sent{color:rgba(243,241,236,.78)}
 .reader.preview-only .sent:hover{color:var(--text)}
 .sent{cursor:pointer;transition:color .4s ease;border-radius:3px}
@@ -342,8 +337,8 @@ body.standalone .hd .plate{display:flex}
   transition:border-radius .25s var(--ease),width .25s var(--ease),height .25s var(--ease);
 }
 .app.recording .rec i{width:16px;height:16px;border-radius:3.5px}
-.tx-hero h3{margin:16px 0 0;font:600 16px/1.2 var(--sans);letter-spacing:-.015em}
-.tx-hero p{margin:6px 0 0;max-width:390px;font:400 13px/1.5 var(--sans);color:var(--mute)}
+.tx-input strong{display:block;margin:16px 0 0;font:600 16px/1.2 var(--sans);letter-spacing:-.015em}
+.tx-input span{display:block;margin:6px 0 0;max-width:390px;font:400 13px/1.5 var(--sans);color:var(--mute)}
 .meter{display:flex;align-items:center;gap:3px;height:24px;margin-top:16px}
 .meter span{width:2px;height:3px;border-radius:1px;background:rgba(243,241,236,.18);transition:height .09s linear}
 .app.recording .meter span{background:rgba(243,241,236,.85);animation:lvl var(--d) ease-in-out var(--dl) infinite alternate}
@@ -392,75 +387,63 @@ body.standalone .hd .plate{display:flex}
   font:400 11px/1.3 var(--mono);color:var(--soft);
 }
 
-/* ---------- Standalone minimal footer (outside chassis) ---------- */
-.standalone-bar{
-  width:100%;max-width:728px;margin:12px auto 0;padding:0 6px;
-  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
-  font:400 11px/1.3 var(--mono);color:var(--dim);
-}
-.standalone-bar .sb-left,.standalone-bar .sb-right{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.standalone-bar code{
-  color:var(--mute);background:rgba(255,255,255,.035);padding:3px 7px;border-radius:6px;
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);
-  -webkit-user-select:all;user-select:all;
-}
-.sb-link{
-  appearance:none;border:0;background:none;cursor:pointer;padding:4px 6px;border-radius:5px;
-  font:400 11px/1 var(--mono);color:var(--mute);transition:color .15s,background .15s;
-}
-.sb-link:hover{color:var(--text);background:rgba(255,255,255,.05)}
-
+/* ---------- Standalone website frame ---------- */
+@font-face{font-family:InterLocal;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 a{color:inherit}
-
-/* ---------- Standalone top bar (outside chassis) ---------- */
-.topbar,.intro,.standalone-bar{font-family:var(--sans);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
-.topbar{
-  width:100%;max-width:728px;margin:0 auto 18px;padding:0 4px;
-  display:flex;align-items:center;justify-content:space-between;gap:12px;color:var(--text);
+body.standalone{--sans:InterLocal,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif}
+.topbar,.intro,.standalone-bar{
+  margin:0 auto;width:100%;max-width:728px;font-family:var(--sans);color:#141413;
+  -webkit-font-smoothing:antialiased;
 }
-.tb-left{display:flex;align-items:center;gap:6px;min-width:0}
-.tb-brand{display:flex;align-items:center;gap:10px;min-width:0;text-decoration:none;color:inherit;border-radius:8px}
-.tb-back{
-  display:inline-flex;align-items:center;gap:6px;flex:none;margin-left:6px;padding:8px 10px 8px 8px;border-radius:8px;
-  font:500 12.5px/1 var(--sans);letter-spacing:-.004em;color:var(--mute);text-decoration:none;white-space:nowrap;
-  box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);transition:color .15s,background .15s;
-}
-.tb-back:hover{color:var(--text);background:rgba(255,255,255,.045)}
-.tb-back svg{width:14px;height:14px;flex:none;transition:transform .2s var(--ease)}
-.tb-back:hover svg{transform:translateX(-2px)}
-.tb-brand svg{width:28px;height:28px;flex:none;display:block;filter:drop-shadow(0 2px 6px rgba(0,0,0,.55))}
-.tb-brand .wm{font-size:16px;letter-spacing:-.018em}
-.tb-right{display:flex;align-items:center;gap:2px;min-width:0}
-.tb-link{
-  font:500 12.5px/1 var(--sans);color:var(--mute);text-decoration:none;
-  padding:9px 10px;border-radius:8px;transition:color .15s,background .15s;
-}
-.tb-link:hover{color:var(--text);background:rgba(255,255,255,.045)}
-.add-btn{
-  appearance:none;border:0;cursor:pointer;display:inline-flex;align-items:center;gap:9px;flex:none;
-  margin-left:8px;padding:10px 14px 10px 12px;border-radius:10px;
-  font:600 12.5px/1 var(--sans);letter-spacing:-.006em;color:var(--text);white-space:nowrap;
-  background:linear-gradient(180deg,#272725 0%,#1d1d1b 100%);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.09),inset 0 0 0 1px rgba(255,255,255,.05),
-             0 1px 0 rgba(0,0,0,.8),0 4px 14px rgba(0,0,0,.5);
-  transition:background .15s,box-shadow .12s,transform .07s ease;
-}
-.add-btn:hover{background:linear-gradient(180deg,#2d2d2a 0%,#21211f 100%)}
-.add-btn:active{
-  transform:translateY(1px);
-  background:linear-gradient(180deg,#181817,#1c1c1a);
-  box-shadow:inset 0 1px 2.5px rgba(0,0,0,.75),inset 0 0 0 1px rgba(255,255,255,.04),0 1px 0 rgba(255,255,255,.04);
-}
-.sig{
-  width:6px;height:6px;border-radius:50%;flex:none;background:var(--signal);
-  box-shadow:0 0 0 1.5px #0a0a09,0 0 0 2.5px rgba(255,255,255,.06),0 0 8px rgba(242,84,45,.7);
-}
-.al-short{display:none}
-.intro{
-  max-width:728px;margin:0 auto 16px;padding:0 6px;
-  font:400 14.5px/1.45 var(--sans);letter-spacing:-.008em;color:var(--mute);text-wrap:balance;
-}
-.intro b{font-weight:500;color:var(--text)}
+.topbar{height:80px;max-width:1140px;border-bottom:1px solid #d6d3cd}
+.topbar,.tb-brand,.tb-right,.tb-back,.standalone-bar,.sb-left,.sb-right,.add-btn{display:flex;align-items:center}
+.topbar,.standalone-bar{justify-content:space-between}
+.tb-brand{gap:10px;text-decoration:none;font-size:26px;font-weight:810;letter-spacing:-.064em}
+.tb-brand svg{width:35px;height:35px}
+.tb-back,.tb-link{font-size:15px;font-weight:500;letter-spacing:-.025em;text-decoration:none}
+.tb-back{float:right;gap:7px;margin-top:16px}
+.tb-back svg{width:17px;transform:rotate(180deg);order:1}
+.tb-right{gap:32px}
+.tb-back:hover,.tb-link:hover,.sb-link:hover{color:#bd3b0e}
+.add-btn{height:42px;border:0;background:#141413;color:white;cursor:pointer;padding:0 17px;border-radius:11px;font:550 15px var(--sans);letter-spacing:-.01em;gap:6px;box-shadow:0 6px 16px -10px #16151388}
+.add-btn:hover{background:#302f2c}
+.add-btn svg{width:18px;height:18px}
+.intro{padding:clamp(24px,4vh,42px) 1px 22px}
+.intro h1{font-size:clamp(36px,5.6vw,52px);line-height:1.05;font-weight:790;letter-spacing:-.058em;margin:0}
+.intro p{margin:8px 0 0;color:#504e4a;font-size:17px;letter-spacing:-.025em;line-height:1.4}
+.standalone-bar{margin-top:18px;color:#595852;font-size:12px;gap:10px;flex-wrap:wrap}
+.sb-left,.sb-right{gap:14px;flex-wrap:wrap}
+.sb-link{border:none;background:none;padding:6px 0;font:500 12px var(--sans);cursor:pointer;color:#343432;text-decoration:none}
+#clearCacheBtn{text-decoration:underline;text-underline-offset:3px}
+.standalone-bar :focus-visible,.topbar :focus-visible,.intro :focus-visible{outline:2px solid var(--signal);outline-offset:4px}
+body.standalone .play{background:linear-gradient(#ff682a,#ef4206);color:white;width:60px;height:42px;border-radius:12px;box-shadow:inset 0 1px 1px #ffffff70,0 2px 5px #0005}
+body.standalone .key[aria-checked=true]{background:linear-gradient(155deg,#533122,#2d2421);box-shadow:inset 0 0 0 1.5px #fb5c20,0 2px 3px #0005}
+body.standalone .kname{color:#f0efeb}
+body.standalone .stage{padding-inline:16px}
+body.standalone .reader,body.standalone .editor{padding:13px 15px;border-radius:12px;background:#171716;box-shadow:inset 0 1px 3px #0006,0 1px 1px #ffffff26;font-size:17px;min-height:85px}
+body.standalone .editor:focus{box-shadow:inset 0 0 0 1px #fc7549}
+body.standalone .ghost.edit{color:#fff;text-decoration:underline;text-underline-offset:3px}
+body.standalone .deck{background:#171716}
+body.standalone .tx{padding:10px 18px 23px}
+.tx-input{font:inherit;cursor:pointer;background:none;border:none;padding:12px 0}
+.tx-input:hover:not(:disabled){background:#ffffff06}
+.tx-input:disabled{cursor:wait}
+body.standalone .tx-input{width:100%;padding:56px 12px;border-radius:16px;border:1.5px dashed #999893}
+body.standalone .tx-hero{padding:0}
+body.standalone .tx-input strong{display:block;font-size:23px;letter-spacing:-.035em}
+body.standalone .tx-input span{display:block;margin:9px auto 0;font:400 12px/1.6 var(--mono)}
+.tx-wave{width:52px;height:52px;color:#ff6026}
+.tx-actions .rec i{width:15px;height:15px}
+.tx-actions .rec{width:auto;display:flex;height:auto}
+.tx-actions .stop,.recording .tx-actions .start,.app:not(.recording) .tx-sub,.app:not(.recording) .meter,.recording .tx-input{display:none}
+.recording .tx-actions .stop{display:inline}
+.tx-actions .hw-btn{min-height:42px;justify-content:center;font-size:14px;flex:1}
+.tx-actions{width:100%}
+body.standalone .tx-actions{margin:20px 0 12px;gap:12px}
+body.standalone .tx-actions .hw-btn{min-height:52px;border-radius:12px;font-size:16px;color:white}
+.tx-sample{cursor:pointer;font-size:14px;background:none;border:none;text-decoration:underline;text-underline-offset:4px;padding:10px 8px}
+.tx-sample:disabled{opacity:.55}
+.tx-sample:hover{color:#ff8956}
 
 /* ---------- Voice: quick-try chips + shortcut hint ---------- */
 .chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:14px}
@@ -612,20 +595,8 @@ body.standalone .dropzone{display:grid}
 .dropzone h3{margin:18px 0 0;font:600 18px/1.2 var(--sans);letter-spacing:-.016em}
 .dropzone p{margin:7px 0 0;font:400 11.5px/1.3 var(--mono);color:var(--mute)}
 
-/* ---------- Footer (standalone) extras ---------- */
-.standalone-bar a.sb-link{text-decoration:none;display:inline-block}
-.sb-cache{display:inline-flex;align-items:center;gap:7px}
-.pill{
-  display:inline-flex;align-items:center;gap:7px;padding:5px 9px 5px 8px;border-radius:999px;color:var(--soft);
-  background:rgba(127,212,154,.06);box-shadow:inset 0 0 0 1px rgba(127,212,154,.18);white-space:nowrap;
-}
-.pill .led{width:5px;height:5px}
-.sb-add{display:inline-flex;align-items:center;gap:7px;color:var(--soft)}
-.sb-add .sig{width:5px;height:5px;box-shadow:0 0 0 1px #0a0a09;opacity:.55;transition:opacity .3s,box-shadow .3s}
-.nudge-tx{display:none;color:var(--soft)}
-.standalone-bar.nudged .nudge-tx{display:inline;animation:fadeUp .5s var(--ease)}
-.standalone-bar.nudged .sb-add{color:var(--text);background:rgba(242,84,45,.08);box-shadow:inset 0 0 0 1px rgba(242,84,45,.28)}
-.standalone-bar.nudged .sb-add .sig{opacity:1;box-shadow:0 0 0 1px #0a0a09,0 0 8px rgba(242,84,45,.75);animation:pulseFast 1.6s ease-in-out 3}
+.standalone-bar .sb-add{display:none}
+.standalone-bar.nudged .sb-add{display:inline;color:#af350c;animation:fadeUp .3s var(--ease)}
 @keyframes fadeUp{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 
 /* ---------- Tool Drawer sheet (command palette / bottom sheet) ---------- */
@@ -762,11 +733,27 @@ button.dr-item:hover,.dr-item.kb{
 
 /* ---------- Narrow: 360 to 560 ---------- */
 @media (max-width:560px){
-  body.standalone{padding:10px 8px 24px}
+  body.standalone{padding:0 12px 24px}
+  body.standalone .hd{padding:12px}
+  body.standalone .stage{padding:14px 11px}
+  body.standalone .reader,body.standalone .editor{font-size:16px;padding:11px 12px}
+  body.standalone .tx{padding:4px 12px 14px}
+  body.standalone .tx-input{padding:42px 8px}
+  body.standalone .tx-input strong{display:block;font-size:20px}
+  body.standalone .tx-actions .hw-btn{font-size:14px;padding-inline:6px}
+  .topbar{height:68px;padding:0 5px}
+  .tb-brand{font-size:21px;gap:6px}
+  .tb-brand svg{width:28px;height:28px}
+  .tb-link{display:none}
+  .add-btn{height:38px;padding:0 12px;font-size:14px}
+  .intro{padding:22px 5px 16px}
+  .intro p{font-size:15px}
+  .tb-back{margin-top:12px;font-size:14px}
+  .standalone-bar{padding-inline:4px}
+  .key{padding-inline:6px}
+  .kname{font-size:12px}
   .hd{grid-template-columns:auto minmax(0,1fr) auto;gap:10px;padding:10px 12px 10px 14px}
-  body.standalone .hd .plate{display:none}
   .switcher{justify-self:start;height:36px}
-  .tb-back{margin-left:2px}
   .drawer,body.standalone .drawer{align-items:flex-end;padding:0}
   .dr-sheet,body.standalone .dr-sheet{max-width:none;max-height:88dvh;border-radius:18px 18px 0 0;transform:translateY(28px)}
   .dr-grip{display:block;width:36px;height:4px;margin:8px auto 0;border-radius:2px;background:rgba(255,255,255,.12);flex:none}
@@ -794,11 +781,6 @@ button.dr-item:hover,.dr-item.kb{
   .vmeta-long{display:none}
   .tx{padding:18px 10px 12px}
   .tx-deck-acts{flex-wrap:wrap;gap:2px}
-  .topbar{margin-bottom:14px;padding:0 2px}
-  .tb-brand svg{width:26px;height:26px}
-  .tb-link{display:none}
-  .add-btn{margin-left:0;padding:10px 12px 10px 11px}
-  .intro{font-size:13.5px;margin-bottom:12px;padding:0 4px}
   .chips{margin-top:12px}
   .modal{place-items:end center;padding:0}
   .sheet{max-width:none;max-height:92dvh;border-radius:18px 18px 0 0;transform:translateY(24px)}
@@ -812,19 +794,30 @@ button.dr-item:hover,.dr-item.kb{
   .cli-name{width:100%}
   .apps{gap:5px}
   .app-key{padding:9px 9px 10px}
-  .standalone-bar{flex-direction:column;align-items:flex-start;padding:0 4px}
 }
 @media (max-width:460px){
-  .tb-brand .wm{display:none}
   body:not(.standalone) .hd .brand .wm{display:none}
 }
 @media (max-width:380px){
-  .al-full{display:none}
-  .al-short{display:inline}
-  .tb-brand .wm{font-size:15px}
+  .tb-brand{font-size:18px}
+  .add-btn{font-size:13px;padding-inline:9px}
+  .tb-back{font-size:12px}
+  .kname{font-size:11px}
+  .chips-l,.label .meta,.sw-ico,.switcher .sw-led{display:none}
+  .transport{column-gap:4px}
+  .transport .act{padding:7px 4px;gap:3px;min-height:34px}
+  .speed button{padding-inline:4px;min-width:32px}
+  .transport .act svg{display:none}
+  .transport .act.done .i-done{display:none}
+}
+@media(min-width:561px) and (max-width:780px){
+  .keys{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .transport{flex-wrap:wrap}
+  .tbreak{display:block}
+  .wav{margin-left:auto}
 }
 @media (prefers-reduced-motion:reduce){
-  .led,.dz-ring i,.standalone-bar.nudged .sb-add .sig{animation:none}
+  .led,.dz-ring i{animation:none}
   .thumb,.sent,.sent .w,.sheet,.modal,.dropzone,.drawer,.dr-sheet,.sw-chev{transition:none}
 }
 </style>
@@ -845,25 +838,21 @@ button.dr-item:hover,.dr-item.kb{
 </svg>
 
 <nav class="topbar" id="topbar" aria-label="ToolDrawer" hidden>
-  <div class="tb-left">
-    <a class="tb-brand" href="/" aria-label="ToolDrawer home">
-      <svg aria-hidden="true"><use href="#td-mark"/></svg>
-      <span class="wm">Tool<span>Drawer</span></span>
-    </a>
-    <a class="tb-back" href="/" id="allToolsLink">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
-      All tools
-    </a>
-  </div>
+  <a class="tb-brand" href="/" aria-label="ToolDrawer home"><!--BRAND_MARK-->ToolDrawer</a>
   <div class="tb-right">
     <a class="tb-link" href="/docs">Docs</a>
-    <a class="tb-link" href="/privacy">Privacy</a>
     <button type="button" class="add-btn" data-open-add aria-haspopup="dialog">
-      <i class="sig"></i><span class="al-full">Add to Claude / ChatGPT</span><span class="al-short">Add to chat</span>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add to chat
     </button>
   </div>
 </nav>
-<p class="intro" id="intro" hidden><b>Free local AI tools that run 100% on your device.</b> Zero uploads, zero sign-up.</p>
+<div class="intro" id="intro" hidden>
+  <a class="tb-back" href="/#drawer" id="allToolsLink">All tools
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+  </a>
+  <h1></h1>
+  <p></p>
+</div>
 
 <div class="app" id="app">
 
@@ -872,8 +861,6 @@ button.dr-item:hover,.dr-item.kb{
       <svg aria-hidden="true"><use href="#td-mark"/></svg>
       <div class="wm">Tool<span>Drawer</span></div>
     </div>
-    <div class="plate" aria-hidden="true"><i></i><span><b id="plateCount">2</b> tools · on device</span></div>
-
     <button type="button" class="switcher" id="toolSwitch" aria-haspopup="dialog" aria-controls="toolDrawer" aria-expanded="false" aria-label="Switch tool. Voice is open.">
       <i class="sw-led" aria-hidden="true"></i>
       <span class="sw-ico" id="toolSwitchIcon" aria-hidden="true"></span>
@@ -898,9 +885,8 @@ button.dr-item:hover,.dr-item.kb{
     <button type="button" class="sb-link" id="clearCacheBtn">Clear cache</button>
   </div>
   <div class="sb-right">
-    <span class="pill" title="Models run in this browser tab. Nothing is uploaded."><i class="led"></i>Local: Free (on-device)</span>
-    <span class="nudge-tx" id="nudgeText">Like that? Use it right inside your chat.</span>
-    <button type="button" class="sb-link sb-add" data-open-add aria-haspopup="dialog"><i class="sig"></i>Add to Claude / ChatGPT</button>
+    <button type="button" class="sb-link sb-add" data-open-add aria-haspopup="dialog">Add to chat</button>
+    <a class="sb-link" href="/terms">Terms</a>
     <a class="sb-link" href="/docs">Docs</a>
     <a class="sb-link" href="/privacy">Privacy</a>
   </div>

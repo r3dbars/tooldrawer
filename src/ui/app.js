@@ -45,7 +45,6 @@ const introEl = document.getElementById("intro");
 const standaloneBar = document.getElementById("standaloneBar");
 const cacheInfoEl = document.getElementById("cacheInfo");
 const clearCacheBtn = document.getElementById("clearCacheBtn");
-const plateCountEl = document.getElementById("plateCount");
 const dropzoneEl = document.getElementById("dropzone");
 const modalEl = document.getElementById("addModal");
 const mcpUrlText = document.getElementById("mcpUrlText");
@@ -312,6 +311,8 @@ function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
   switchNameEl.textContent = def.label;
+  introEl.querySelector("h1").textContent = def.label;
+  introEl.querySelector("p").textContent = def.blurb + ".";
   switchIconEl.innerHTML = iconSvg(def.icon);
   const ready = TOOL_REGISTRY.length;
   switchBtn.setAttribute(
@@ -926,10 +927,10 @@ function setupPageDrop() {
 function setupStandalone() {
   state.standalone = true;
   document.body.classList.add("standalone");
+  for (const tool of state.mountedTools.values()) tool.onStandaloneReady?.();
   topbarEl.hidden = false;
   introEl.hidden = false;
   standaloneBar.hidden = false;
-  if (plateCountEl) plateCountEl.textContent = String(TOOL_REGISTRY.length);
 
   clearCacheBtn.addEventListener("click", async () => {
     tick(true);

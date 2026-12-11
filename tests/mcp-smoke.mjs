@@ -106,6 +106,17 @@ assert(
 );
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
+// Guard against deploying the shell without its first-party assets.
+assert(landing.text.includes('id="toolSearch"') && landing.text.includes('id="soonGroup"'), "Missing catalog controls");
+for (const asset of ["/art/drawer.webp", "/art/voice.webp", "/art/transcribe.webp", "/fonts/inter.woff2"]) {
+  assert(landing.text.includes(asset), `Missing homepage reference to ${asset}`);
+  const response = await fetch(BASE + asset);
+  const mime = asset.endsWith(".woff2") ? "font/woff2" : "image/webp";
+  assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
+  assert((await response.arrayBuffer()).byteLength > 0, `Empty asset ${asset}`);
+}
+console.log("Homepage artwork and font OK");
+
 // 3b. App routes & SEO/OG tags
 const appRoutePages = {};
 for (const route of ["/voice", "/transcribe"]) {

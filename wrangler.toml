@@ -8,3 +8,7 @@ routes = [
   { pattern = "tooldrawer.app", custom_domain = true },
   { pattern = "www.tooldrawer.app", custom_domain = true }
 ]
+
+[assets]
+directory = "./public"
+html_handling = "none"

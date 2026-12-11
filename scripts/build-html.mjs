@@ -1,3 +1,4 @@
+import { BRAND } from "../src/worker/catalog.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -8,7 +9,10 @@ const root = path.resolve(__dirname, "..");
 
 const tpl = fs.readFileSync(path.join(root, "src/ui/template.html"), "utf8");
 const bundle = fs.readFileSync(path.join(root, "dist/app.bundle.js"), "utf8");
-const html = tpl.replace("/*__INLINE_APP_JS__*/", () => bundle);
+const html = tpl
+  .replace("<!--BRAND_MARK-->", () => BRAND.iconSvg)
+  .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg))
+  .replace("/*__INLINE_APP_JS__*/", () => bundle);
 const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(

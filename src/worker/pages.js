@@ -114,21 +114,23 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
 <meta name="twitter:card" content="summary">
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(description)}">
+<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(BRAND_ICON)}">
 <style>
+@font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{
   --paper:#faf8f4;
   --card:#ffffff;
   --well:#f3f0e9;
   --ink:#161513;
   --soft:#45423d;
-  --mute:#76726b;
+  --mute:#615e58;
   --signal:#f2542d;
   --signal-soft:rgba(242,84,45,.08);
   --local:#1c8552;
   --local-soft:rgba(28,133,82,.09);
   --line:rgba(22,21,19,.10);
   --line-strong:rgba(22,21,19,.16);
-  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Helvetica Neue",sans-serif;
+  --sans:Inter,-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
 }
 *,*::before,*::after{box-sizing:border-box}
@@ -147,10 +149,10 @@ a:hover{color:var(--signal);text-decoration-color:var(--signal)}
 }
 .brand{
   display:inline-flex;align-items:center;gap:9px;
-  font-size:15px;font-weight:650;letter-spacing:-.015em;text-decoration:none;color:var(--ink);
+  font-size:22px;font-weight:810;letter-spacing:-.064em;text-decoration:none;color:var(--ink);
 }
 .brand:hover{color:var(--ink)}
-.brand svg{width:22px;height:22px;flex:none}
+.brand svg{width:29px;height:29px;flex:none}
 .nav{display:flex;flex-wrap:wrap;align-items:center;gap:2px}
 .nav a{
   font-size:13px;font-weight:500;color:var(--mute);text-decoration:none;
@@ -164,7 +166,7 @@ a:hover{color:var(--signal);text-decoration-color:var(--signal)}
   font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--signal);
 }
 .eyebrow::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--signal)}
-h1{margin:0 0 14px;font-size:34px;line-height:1.12;letter-spacing:-.03em;font-weight:700;color:var(--ink)}
+h1{margin:0 0 14px;font-size:46px;line-height:1.08;letter-spacing:-.06em;font-weight:790;color:var(--ink)}
 .lead{margin:0 0 24px;font-size:17px;line-height:1.6;color:var(--soft);max-width:640px}
 h2{
   margin:36px 0 12px;padding-top:22px;border-top:1px solid var(--line);
@@ -241,7 +243,7 @@ code{
 .local-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--local);margin-right:2px}
 @media (max-width:640px){
   .content{padding:30px 16px 28px}
-  h1{font-size:27px}
+  h1{font-size:35px}
   .lead{font-size:16px}
   .grid{grid-template-columns:1fr}
   .topbar-inner,.foot-inner{padding-left:16px;padding-right:16px}

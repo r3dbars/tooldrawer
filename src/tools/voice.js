@@ -5,10 +5,7 @@ const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
 const SILENT_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
-const DEFAULT_TEXT =
-  "Hi, this is ToolDrawer reading aloud, right on your device. " +
-  "Paste any text you want to hear, pick a voice, and hit play. " +
-  "Nothing gets uploaded to a server, and once the voice model is cached, it starts in under a second.";
+const DEFAULT_TEXT = "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.";
 
 // One-tap samples for first visits. Each pairs a script with a voice that suits it.
 const SAMPLES = [
@@ -155,6 +152,7 @@ export function createVoiceTool({
   onSendToHost,
   onResult,
   isConnected,
+  isStandalone,
   moveThumb,
 }) {
   const takeCache = new Map(); // key -> { url, pcm, sampleRate, total, segs }
@@ -184,14 +182,14 @@ export function createVoiceTool({
   container.innerHTML = `
     <section class="stage">
       <div class="row">
-        <div class="label"><h2>Follow along</h2><span class="meta" id="v-meta">3 sentences · 0:18</span></div>
+        <div class="label"><h2 id="v-stageLabel">Follow along</h2><span class="meta" id="v-meta">3 sentences · 0:18</span></div>
         <div class="row-r">
           <span class="kbd-hint"><span class="kbd">${IS_MAC ? "⌘ Enter" : "Ctrl Enter"}</span> to play</span>
           <button type="button" class="ghost edit" id="v-editBtn">Edit text</button>
         </div>
       </div>
       <p class="reader preview-only" id="v-reader" aria-live="off"></p>
-      <textarea class="editor" id="v-editor" rows="3" spellcheck="false" placeholder="Paste any text you want to hear." hidden></textarea>
+      <textarea class="editor" id="v-editor" aria-label="Text to read aloud" rows="3" spellcheck="false" placeholder="Paste any text you want to hear." hidden></textarea>
       <div class="chips" id="v-chips" role="group" aria-label="Try a sample">
         <span class="chips-l">Try</span>
         ${SAMPLES.map(
@@ -411,6 +409,7 @@ export function createVoiceTool({
     reader.textContent = "";
     const hasAudio = Boolean(state.activeTake);
     reader.classList.toggle("preview-only", !hasAudio);
+    $("#v-stageLabel").textContent = hasAudio ? "Follow along" : "Your text";
     if (!state.segs.length) {
       const e = document.createElement("span");
       e.className = "empty";
@@ -424,7 +423,8 @@ export function createVoiceTool({
       s.dataset.i = String(i);
       s.tabIndex = 0;
       s.setAttribute("role", "button");
-      s.setAttribute("aria-label", "Jump to sentence " + (i + 1));
+      s.setAttribute("aria-label", !hasAudio && isStandalone()
+        ? "Edit text, sentence " + (i + 1) : "Jump to sentence " + (i + 1));
       seg.words.forEach((w, j) => {
         if (j) s.appendChild(document.createTextNode(" "));
         const e = document.createElement("span");
@@ -597,7 +597,7 @@ export function createVoiceTool({
       const p = state.activeTake && cx <= px ? played : hx != null && cx <= hx ? preview : unplayed;
       rr(p, x, mid - h / 2, BW, h, BW / 2);
     }
-    ctx.fillStyle = state.activeTake ? "rgba(243,241,236,0.17)" : "rgba(243,241,236,0.28)";
+    ctx.fillStyle = state.activeTake ? "rgba(243,241,236,0.17)" : "rgba(255,100,43,0.85)";
     ctx.fill(unplayed);
     ctx.fillStyle = "rgba(243,241,236,0.44)";
     ctx.fill(preview);
@@ -1083,7 +1083,13 @@ export function createVoiceTool({
     }
   }
 
+  function editPreview() {
+    if (state.activeTake || !isStandalone()) return false;
+    if (!state.synthesizing) enterEdit();
+    return true;
+  }
   reader.addEventListener("click", (e) => {
+    if (editPreview()) return;
     const s = e.target.closest(".sent");
     if (!s) return;
     jumpSentence(Number(s.dataset.i));
@@ -1093,7 +1099,7 @@ export function createVoiceTool({
     if (!s || (e.key !== "Enter" && e.key !== " ")) return;
     e.preventDefault();
     e.stopPropagation();
-    jumpSentence(Number(s.dataset.i));
+    if (!editPreview()) jumpSentence(Number(s.dataset.i));
   });
 
   // ---------- Edit mode ----------
@@ -1112,7 +1118,8 @@ export function createVoiceTool({
     editor.hidden = false;
     autosize();
     editor.focus();
-    editor.setSelectionRange(editor.value.length, editor.value.length);
+    if (editor.value === DEFAULT_TEXT) editor.select();
+    else editor.setSelectionRange(editor.value.length, editor.value.length);
     editBtn.textContent = "Done";
     appEl.classList.add("editing");
   }
@@ -1270,6 +1277,7 @@ export function createVoiceTool({
       resize();
       moveThumb?.(speedSeg, true);
     },
+    onStandaloneReady: buildReader,
     onHostConnected() {
       syncSendLabel();
     },

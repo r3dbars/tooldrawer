@@ -6,9 +6,8 @@ export const BRAND = Object.freeze({
   name: "ToolDrawer",
   slogan: "Your AI is the brain. ToolDrawer is the hands.",
   shortTagline: "Tiny AI tools that run on your own device. Free, private, no sign-up.",
-  // Open drawer with a tactile handle and a little orange tool peeking out.
-  // Built on a 32 unit grid with chunky shapes so it stays crisp at 18px and 64px.
-  iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" role="img" aria-label="ToolDrawer"><rect x="4.5" y="4" width="23" height="18" rx="4" fill="#161513"/><rect x="9.5" y="9.6" width="7.5" height="2.6" rx="1.3" transform="rotate(-14 13.25 10.9)" fill="#faf8f4"/><circle cx="21.6" cy="12.4" r="3.3" fill="#f2542d"/><rect x="2.6" y="15" width="26.8" height="13.4" rx="3.8" fill="#ffffff" stroke="#161513" stroke-width="2.2"/><rect x="11.4" y="19.9" width="9.2" height="3" rx="1.5" fill="#161513"/></svg>`,
+  // Match the vermilion drawer and metal label pulls in the product artwork.
+  iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" aria-hidden="true"><path d="M2 5Q2 4 4 3L9 1.5h14L28 3q2 1 2 2v23q0 2-2 2H4q-2 0-2-2Z" fill="#141413"/><rect x="5" y="18" width="22" height="9" rx="1.6" fill="#fa500f"/><path stroke="#fff" opacity=".4" d="M5 6h22M5 12h22"/><path stroke="white" stroke-width="2" stroke-linecap="round" d="M13 7.5h6M13 13.5h6M13 21h6"/></svg>`,
 });
 
 function tool(def) {
@@ -20,32 +19,34 @@ export const TOOLS_CATALOG = Object.freeze([
     id: "voice",
     mcpToolName: "read_aloud",
     name: "Voice",
+    art: "voice",
     fullName: "Kokoro Voice",
     category: "Audio",
     status: "live",
     path: "/voice",
     model: "Kokoro-82M",
     size: "~92 MB",
-    tagline: "Reads your words out loud, so you can hear what you actually wrote.",
+    tagline: "Turn text into natural speech.",
     description:
       "Kokoro-82M reads drafts, emails, and articles aloud in natural voices, right on your device. Handy for catching clunky sentences before you hit send.",
-    tags: ["tts", "speech", "read", "aloud", "audio", "voice", "kokoro", "narrate", "wav"],
+    tags: ["text to speech", "tts", "speech", "read", "aloud", "audio", "voice", "kokoro", "narrate", "wav"],
     examplePrompt: "Read my last draft aloud in a warm voice",
   }),
   tool({
     id: "transcribe",
     mcpToolName: "transcribe_audio",
     name: "Transcribe",
+    art: "transcribe",
     fullName: "Audio Transcriber",
     category: "Audio",
     status: "live",
     path: "/transcribe",
     model: "Moonshine-Tiny",
     size: "~50 MB",
-    tagline: "Turns voice memos into text without them ever leaving your laptop.",
+    tagline: "Turn recordings into text.",
     description:
       "Moonshine-Tiny transcribes MP3, M4A, WAV, and video clips, or a live mic recording, 100% on your device. Your audio is never uploaded anywhere.",
-    tags: ["stt", "speech", "audio", "transcribe", "transcript", "voice", "memo", "mic", "mp3", "m4a", "wav", "moonshine"],
+    tags: ["speech to text", "stt", "speech", "audio", "transcribe", "transcript", "voice", "memo", "mic", "mp3", "m4a", "wav", "moonshine"],
     examplePrompt: "Open ToolDrawer so I can transcribe this voice memo privately",
   }),
   tool({
