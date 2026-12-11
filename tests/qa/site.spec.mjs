@@ -1,4 +1,4 @@
-import { test, expect, fits, download, wav } from "./fixture.mjs";
+import { test, expect, rpc, fits, download, wav } from "./fixture.mjs";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 
 test("@site @mobile landing, categories, search, help, connect and docs", async ({ page }) => {
@@ -104,15 +104,8 @@ test("@transcribe @mic denied permission then simulated recording and stop", asy
 });
 
 test("@mcp @voice real embedded resource, host input, context and tool result", async ({ page, request }) => {
-  async function rpc(method, params = {}) {
-    const response = await request.post("/mcp", { data: { jsonrpc: "2.0", id: 1, method, params } });
-    expect(response.ok()).toBe(true);
-    const body = await response.json();
-    expect(body.error).toBeUndefined();
-    return body.result;
-  }
-  const { resources } = await rpc("resources/list");
-  const { contents } = await rpc("resources/read", { uri: resources[0].uri });
+  const { resources } = await rpc(request, "resources/list");
+  const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
   await page.goto("/health");
   await page.setContent("<iframe style='width:360px;height:780px'></iframe>");
   await page.evaluate(html => {
@@ -146,7 +139,7 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
     .toMatchObject({ text, voice: "af_nova" });
   await app.locator('[data-sample="story"]').click();
   await app.locator("#v-playBtn").click();
-  await notify("ui/notifications/tool-result", await rpc("tools/call", {
+  await notify("ui/notifications/tool-result", await rpc(request, "tools/call", {
     name: "read_aloud", arguments: { text, voice: "af_nova" },
   }));
   await expect(app.locator("#v-reader")).toContainText("lighthouse");
@@ -161,7 +154,7 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   const file = await page.evaluate(() => window.messages.find(m => m.method === "ui/download-file").params.contents[0].resource);
   expect(file.uri).toContain("bm_george.wav");
   expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(1);
-  const result = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "redact", text: "Test note" } });
+  const result = await rpc(request, "tools/call", { name: "open_tool", arguments: { tool_id: "redact", text: "Test note" } });
   await notify("ui/notifications/tool-result", result);
   await expect(app.locator(".studio textarea:visible")).toHaveValue("Test note");
 });

@@ -1,5 +1,5 @@
 import { devices } from "@playwright/test";
-import { test, expect } from "./fixture.mjs";
+import { test, expect, rpc } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
@@ -15,13 +15,6 @@ const calls = [
   ["clip", "clip", "Clip", "Choose a recording"],
 ];
 
-async function rpc(request, method, params = {}) {
-  const response = await request.post("/mcp", { data: { jsonrpc: "2.0", id: 1, method, params } });
-  expect(response.ok()).toBe(true);
-  const body = await response.json();
-  expect(body.error, params.name || method).toBeUndefined();
-  return body.result;
-}
 
 async function connect(page, request, models = false) {
   const { resources } = await rpc(request, "resources/list");

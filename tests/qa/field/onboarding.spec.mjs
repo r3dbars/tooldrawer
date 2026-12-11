@@ -1,0 +1,69 @@
+import { test, expect } from "../fixture.mjs";
+
+const mcp = "https://tooldrawer.app/mcp";
+test.use({ viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true });
+
+for (const path of ["/", "/voice"]) {
+  for (const host of ["ChatGPT", "Claude"]) {
+    test(`@mobile @connect ${path} ${host} shortcut and manual copy after clipboard denial`, async ({ page, context, baseURL }) => {
+      // Intercept even the first request of a new tab. Never reach a live account.
+      await context.route(url => url.origin !== new URL(baseURL).origin, route =>
+        route.fulfill({ contentType: "text/plain", body: "Mock setup" }));
+
+      const shortcut = path + "#add-" + host.toLowerCase();
+      if (path === "/") {
+        await page.goto("/docs");
+        await page.getByRole("link", { name: "Add to " + host, exact: true }).click();
+      } else {
+        await page.goto(shortcut);
+      }
+      await expect(page).toHaveURL(shortcut);
+      const modal = page.locator("#addModal");
+      await expect(modal.getByRole("tab", { name: host, selected: true })).toBeVisible();
+      const chatGPT = host === "ChatGPT";
+      const action = modal.getByRole("link", { name: chatGPT ? /Copy URL & open ChatGPT/ : /Connect Claude/ });
+      await expect(action).toBeVisible();
+
+      // Override the fixture's in-memory clipboard and disable the legacy system copy path.
+      await page.evaluate(() => {
+        window.copyAttempts = [];
+        navigator.clipboard.writeText = async text => {
+          window.copyAttempts.push(text);
+          throw new DOMException("Denied", "NotAllowedError");
+        };
+        document.execCommand = command => {
+          window.copyAttempts.push(command);
+          return false;
+        };
+      });
+      const [popup] = await Promise.all([page.waitForEvent("popup", { timeout: 8000 }), action.click()]);
+      await expect(popup.locator("body")).toHaveText("Mock setup");
+      const target = new URL(popup.url());
+      await popup.close();
+      const copy = modal.locator('[data-copy="mcp"]');
+      if (chatGPT) {
+        expect(target.href).toBe("https://chatgpt.com/plugins");
+      } else {
+        expect(target.origin + target.pathname).toBe("https://claude.ai/customize/connectors");
+        expect(target.searchParams.get("modal")).toBe("add-custom-connector");
+        expect(target.searchParams.get("connectorName")).toBe("ToolDrawer");
+        expect(target.searchParams.get("connectorUrl")).toBe(mcp);
+        await copy.click();
+      }
+
+      const help = modal.getByRole(path === "/" ? "alert" : "status");
+      await expect(help).toContainText(/Copy (failed|blocked).*Select the (URL|text) above/i);
+      await expect(help).toBeVisible();
+      expect(await page.evaluate(() => window.copyAttempts)).toEqual([mcp, "copy"]);
+      await expect(copy).not.toHaveText(/Copied/i);
+      const url = modal.getByText(mcp, { exact: true });
+      await expect(url).toBeVisible();
+      await url.selectText();
+      expect(await page.evaluate(() => window.getSelection().toString())).toBe(mcp);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+      await modal.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(modal).toBeHidden();
+      await expect(page).toHaveURL(path);
+    });
+  }
+}

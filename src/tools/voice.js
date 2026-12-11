@@ -1084,7 +1084,11 @@ export function createVoiceTool({
           text: raw,
         },
       });
-      if (ok) flashDone(sendBtn);
+      if (raw !== state.text.trim()) return;
+      if (ok) {
+        showError("");
+        flashDone(sendBtn);
+      } else showError("Couldn’t send to chat. Try again or copy the script from Edit.");
     } else {
       try {
         await navigator.clipboard.writeText(raw);

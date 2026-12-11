@@ -17,7 +17,7 @@ Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-
 One hosted connector exposes ten read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
 - **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export.
-- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and silent context handoff back to chat (`updateModelContext`).
+- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and a Send to chat button that shares text only when selected (`updateModelContext`).
 
 ### File tools
 
@@ -51,7 +51,7 @@ https://tooldrawer.app/mcp
 - [Connect Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp). Review the prefilled URL, choose No sign-in and confirm. Workspace permissions apply.
 - [ChatGPT Plugins](https://chatgpt.com/plugins) on the web. Choose **+ → Add custom MCP server**, use the hosted URL with no authentication, review the permissions and install if eligible.
 - **Cursor / VS Code / LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
-- **CLIs (Claude Code, Codex):** Run `claude mcp add --transport http tooldrawer https://tooldrawer.app/mcp`. In clients that do not render interactive MCP Apps inline, each tool returns a direct clickable `webUrl` (`https://tooldrawer.app/voice` or `https://tooldrawer.app/transcribe`).
+- **CLIs (Claude Code, Codex):** Run `claude mcp add --transport http tooldrawer https://tooldrawer.app/mcp`. In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 
 Run `npm run package:plugin` to create the portable remote MCP plugin archive in `dist/tooldrawer-plugin.zip`. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 

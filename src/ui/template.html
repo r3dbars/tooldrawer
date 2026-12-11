@@ -613,7 +613,7 @@ body.standalone .dropzone{display:grid}
 .dropzone p{margin:7px 0 0;font:400 11.5px/1.3 var(--mono);color:var(--mute)}
 
 .standalone-bar .sb-add{display:none}
-.standalone-bar.nudged .sb-add{display:inline;color:#af350c;animation:fadeUp .3s var(--ease)}
+@media (min-width:561px){.standalone-bar.nudged .sb-add{display:inline;color:#af350c;animation:fadeUp .3s var(--ease)}}
 @keyframes fadeUp{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 
 /* ---------- Tool Drawer sheet (command palette / bottom sheet) ---------- */
@@ -660,7 +660,7 @@ body.standalone .dr-sheet{max-height:min(640px,calc(100dvh - min(13vh,110px) - 1
 .dr-esc{appearance:none;border:0;cursor:pointer;flex:none;padding:0;background:none;display:inline-flex}
 .dr-x{display:none}
 .dr-cats{
-  display:flex;gap:6px;padding:10px 12px 10px;overflow-x:auto;scrollbar-width:none;
+  flex:none;display:flex;gap:6px;padding:10px 12px 10px;overflow-x:auto;scrollbar-width:none;
   border-bottom:1px solid rgba(255,255,255,.05);
 }
 .dr-cats::-webkit-scrollbar{display:none}
@@ -750,7 +750,7 @@ button.dr-item:hover,.dr-item.kb{
 
 /* ---------- Narrow: 360 to 560 ---------- */
 @media (max-width:560px){
-  body.standalone{padding:0 12px 24px}
+  body.standalone{padding:0 12px calc(48px + env(safe-area-inset-bottom))}
   body.standalone .hd{padding:12px}
   body.standalone .stage{padding:14px 11px}
   body.standalone .reader,body.standalone .editor{font-size:16px;padding:11px 12px}
@@ -766,7 +766,8 @@ button.dr-item:hover,.dr-item.kb{
   .intro{padding:22px 5px 16px}
   .intro p{font-size:15px}
   .tb-back{margin-top:12px;font-size:14px}
-  .standalone-bar{padding-inline:4px}
+  .standalone-bar{padding-inline:4px;margin-top:12px}
+  .sb-left,.sb-right{gap:10px}
   .key{padding-inline:6px}
   .kname{font-size:12px}
   .hd{grid-template-columns:auto minmax(0,1fr) auto;gap:10px;padding:10px 12px 10px 14px}
@@ -814,6 +815,26 @@ button.dr-item:hover,.dr-item.kb{
   .cli-name{width:100%}
   .apps{gap:5px}
   .app-key{padding:9px 9px 10px}
+}
+/* Fixed overlays need the same safe edges as the document. */
+body:not(.standalone){
+  --safe-top:0px;--safe-right:0px;--safe-bottom:0px;--safe-left:0px;
+  padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+body:not(.standalone) :is(.drawer,.modal,dialog){
+  inset:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
+@media (max-height:360px){
+  .drawer,body.standalone .drawer{padding:0}
+  .dr-sheet,body.standalone .dr-sheet{max-height:100%}
+  .dr-grip{display:none}
+  .dr-top{padding-top:4px}
+  .dr-cats{padding-block:4px}
+  .dr-ft{padding-block:10px}
+  .dr-sec{padding-top:0}
+  .dr-sec-hd{padding-block:3px}
+  .dr-search input{font-size:16px}
 }
 @media (max-width:460px){
   body:not(.standalone) .hd .brand .wm{display:none}

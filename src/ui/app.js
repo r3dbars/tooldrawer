@@ -319,7 +319,7 @@ function applyHostContext(context) {
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
   for (const edge of ["top", "right", "bottom", "left"]) {
     const px = safeAreaInsets?.[edge];
-    if (Number.isFinite(px)) document.body.style.setProperty("padding-" + edge, Math.min(100, Math.max(0, px)) + "px");
+    if (Number.isFinite(px)) document.body.style.setProperty("--safe-" + edge, Math.min(100, Math.max(0, px)) + "px");
   }
   if (!lastPrefill && toolInfo) applyToolPayload({ tab: toolInfo.tool?.name });
 }
@@ -530,7 +530,10 @@ function openDrawer() {
   switchBtn?.setAttribute("aria-expanded", "true");
   drawerList.scrollTop = 0;
   requestAnimationFrame(() => {
+    if (!state.drawerOpen) return;
     drawerEl.classList.add("open");
+    // An immediate tap or keyboard shortcut may already have moved focus.
+    if (drawerEl.contains(document.activeElement)) return;
     if (finePointer()) {
       drawerSearch.focus({ preventScroll: true });
     } else {
@@ -817,8 +820,10 @@ function openAddModal() {
   modalEl.hidden = false;
   document.body.classList.add("modal-open");
   requestAnimationFrame(() => {
+    if (!state.modalOpen) return;
     modalEl.classList.add("open");
     moveThumb(hostSeg, true);
+    if (modalEl.contains(document.activeElement)) return;
     modalEl.querySelector("[data-copy='mcp']")?.focus({ preventScroll: true });
   });
 }

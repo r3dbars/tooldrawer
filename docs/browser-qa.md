@@ -18,6 +18,21 @@ npm run qa -- --grep "switch samples" --headed --debug
 
 Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command covers unit tests, the production build, a dry run and HTTP/MCP contracts. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
+## Check an interruption or a mobile complaint
+
+Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the same local server and reports as the other browser tests. Add `--grep` and one of the patterns below to narrow a run.
+
+| Report | Pattern | What to inspect |
+| --- | --- | --- |
+| Wrong sound after switching text | `"switch samples\|CPU exports"` | The latest script wins. The downloaded WAV matches the playing blob byte for byte, including a return to the first take. |
+| Model stuck loading | `"stalled Kokoro\|worker is blocked"` | Delay a real import, replace the script or block the inference worker. Verify the replacement plays and the fallback produces a non-silent WAV. |
+| Trouble saving or sharing | `"@host-output\|downloadFile\|late handshake"` | Check consent, refused downloads, failed sends and recovery with the edit preserved. |
+| Cropped or unreachable controls | `"Pixel 7\|inset\|@tablet\|@desktop"` | Test safe edges, rotation, keyboard height, large type, focus and hit targets. |
+| Lost file or recording | `"@retry\|@mic\|dropping story"` | Retry interrupted intake, verify the transcript, and release late microphone grants. |
+| Setup or data handling | `"@connect\|@privacy\|@widget"` | Check the provider destination, denied clipboard access, late host input and synthetic markers in requests and browser storage. |
+
+The phone and tablet profiles in this suite run in Chrome. For a Safari check on an iPhone or simulator, open Voice, select Draft check, press Play, switch to Pitch while generation is in progress and press Play again. Expect only Pitch to finish. Pause and resume, switch back, and check that the toolbar leaves the controls and footer reachable. Keep signed-in Claude and ChatGPT checks separate.
+
 ## Reproduce a Voice complaint
 
 ```sh

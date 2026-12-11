@@ -58,6 +58,9 @@ test("@voice @mobile switch samples during loading, playback and replay, latest 
   await expect(page.locator("#v-reader")).toContainText("ToolDrawer gives");
   await button.tap();
   const pitch = await playing(page);
+  // A second Add to chat link used to appear on completion and wrap the footer under Safari's toolbar.
+  await expect(page.locator("#standaloneBar .sb-add")).toBeHidden();
+  await expect(page.locator(".topbar [data-open-add]")).toBeVisible();
   await sample("story");
   expect(await media(page)).toMatchObject({ paused: true, src: "" });
   await button.tap();

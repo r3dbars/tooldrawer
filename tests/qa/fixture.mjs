@@ -37,6 +37,14 @@ export const test = base.extend({
   },
 });
 
+export async function rpc(request, method, params = {}, headers) {
+  const response = await request.post("/mcp", { headers, data: { jsonrpc: "2.0", id: 1, method, params } });
+  expect(response.ok()).toBe(true);
+  const body = await response.json();
+  expect(body.error, params.name || method).toBeUndefined();
+  return body.result;
+}
+
 export async function download(page, button, suffix) {
   const pending = page.waitForEvent("download", { timeout: 120_000 });
   await button.click();
