@@ -1,3 +1,4 @@
+import { save } from "./controls.js";
 import { tick } from "../ui/sfx.js";
 
 import { createEngine, modelError } from "./engine.js";
@@ -75,18 +76,19 @@ export function createTranscribeTool({
   const engine = createEngine("transcribe");
   let job, progressTimer, micTimer;
   let micRevision = 0;
+  let resultRevision = 0;
   let recTimer = 0;
   let recStart = 0;
 
   container.innerHTML = `
     <div class="tx">
       <div class="tx-hero" id="tx-drop">
-        <input id="tx-file" type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.flac,.webm" hidden />
+        <input id="tx-file" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
         <button type="button" class="tx-input" id="tx-browse">
           <svg class="tx-wave" viewBox="0 0 52 52" aria-hidden="true" stroke="currentColor" stroke-width="5" stroke-linecap="round">
             <path d="M6 23v6m10-15v24M26 5v42M36 14v24m10-15v6"/>
           </svg>
-          <strong>Drop an audio file here</strong>
+          <strong>Choose or drop an audio file</strong>
           <span>MP3, WAV, M4A, OGG, FLAC, WebM or MP4</span>
         </button>
         <div class="meter" id="tx-meter" aria-hidden="true"></div>
@@ -126,10 +128,10 @@ export function createTranscribeTool({
               <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="l-idle">.txt</span><span class="l-done">Saved</span>
             </button>
-            <button type="button" class="act" id="tx-sendBtn" hidden>
+            <button type="button" class="act" id="tx-sendBtn" title="Send transcript text to chat" hidden>
               <svg class="i-idle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2a2.6 2.6 0 0 1 2.6-2.6h9.8a2.6 2.6 0 0 1 2.6 2.6v6.3a2.6 2.6 0 0 1-2.6 2.6h-6L7 19.3v-3.2a2.6 2.6 0 0 1-2.5-2.6z"/><path d="M12 13V7.9M9.8 10 12 7.8l2.2 2.2"/></g></svg>
               <svg class="i-done" viewBox="0 0 24 24"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span class="l-idle">Send<span class="long"> to chat</span></span><span class="l-done">Sent</span>
+              <span class="l-idle">Send to chat</span><span class="l-done">Sent</span>
             </button>
           </div>
         </div>
@@ -153,6 +155,7 @@ export function createTranscribeTool({
   const progLabel = $("#tx-progLabel");
   const progPct = $("#tx-progPct");
   const progFill = $("#tx-progFill");
+  const cancelBtn = $("#tx-cancel");
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
   const outputEl = $("#tx-output");
@@ -188,7 +191,7 @@ export function createTranscribeTool({
       return;
     }
     progDeck.hidden = false;
-    $("#tx-cancel").hidden = false;
+    cancelBtn.hidden = false;
     const c = Math.max(0, Math.min(100, pct));
     progFill.style.width = `${c.toFixed(1)}%`;
     progPct.textContent = `${Math.round(c)}%`;
@@ -207,10 +210,15 @@ export function createTranscribeTool({
   function syncHostButton() {
     const connected = Boolean(isConnected?.());
     sendBtn.hidden = !connected;
-    // Downloads are often blocked inside chat iframes, so the .txt save is for the website.
-    txtBtn.hidden = connected;
+    txtBtn.hidden = false;
   }
   syncHostButton();
+
+  function resetActions() {
+    resultRevision++;
+    sendBtn.disabled = false;
+    for (const btn of [sendBtn, copyBtn, txtBtn]) btn.classList.remove("done");
+  }
 
   function setBusy(on) {
     busy = on;
@@ -229,7 +237,7 @@ export function createTranscribeTool({
     setProgress(null);
     onStatusHtml?.("<b>Moonshine</b> · Local");
   }
-  $("#tx-cancel").addEventListener("click", () => job ? cancelJob() : stopRecording(false));
+  cancelBtn.addEventListener("click", () => job ? cancelJob() : stopRecording());
 
   async function transcribe(source, filename) {
     if (busy || recorder) return;
@@ -237,6 +245,7 @@ export function createTranscribeTool({
     clearTimeout(progressTimer);
     setBusy(true);
     showError("");
+    resetActions();
     resultWrap.hidden = true;
     let failure = source ? "Could not read the file. Try choosing it again." :
       "Could not load the sample. Check your connection or choose a file.";
@@ -253,6 +262,7 @@ export function createTranscribeTool({
           sampleCache = await caches.open("tooldrawer-sample-v1");
           source = await sampleCache.match(SAMPLE_CLIP_URL);
         } catch { /* Storage is optional. */ }
+        if (job !== current) return;
         if (!source) {
           const res = await fetch(SAMPLE_CLIP_URL, { signal: current.signal });
           if (!res.ok) throw new Error("Sample unavailable");
@@ -309,7 +319,7 @@ export function createTranscribeTool({
       resultWrap.hidden = false;
       syncHostButton();
       setProgress(100, `Done · ${durationSec.toFixed(1)}s in ${elapsed.toFixed(1)}s`);
-      $("#tx-cancel").hidden = true;
+      cancelBtn.hidden = true;
       progressTimer = setTimeout(() => setProgress(null), 900);
       onResult?.({ tool: "transcribe" });
     } catch (err) {
@@ -340,36 +350,45 @@ export function createTranscribeTool({
   }
 
   // ---------- Live Mic Recording ----------
-  function stopRecording(transcribeAfter = true) {
+  function stopRecording(finish = false) {
     micRevision++;
     clearTimeout(micTimer);
     clearInterval(recTimer);
     recTimer = 0;
     appEl.classList.remove("recording");
     recBtn.setAttribute("aria-label", "Start recording");
-    if (recorder) {
-      recorder._shouldTranscribe = transcribeAfter;
-      if (recorder.state !== "inactive") recorder.stop();
+    sampleBtn.hidden = false;
+    progPct.after(cancelBtn);
+    // Invalidate cancelled takes before stop queues its final data and stop events.
+    const take = recorder;
+    if (!finish) recorder = null;
+    try {
+      if (take && take.state !== "inactive") take.stop();
+    } catch {
+      recorder = null;
+      if (finish) showError("Could not finish recording. Try again or use Choose audio.");
     }
-    if (!job) {
-      setBusy(false);
-      setProgress(null);
-    }
-    if (recStream) {
-      recStream.getTracks().forEach((t) => t.stop());
-      recStream = null;
-    }
+    recStream?.getTracks().forEach(t => t.stop());
+    recStream = null;
+    setBusy(!!recorder);
+    setProgress(recorder ? 0 : null, "Finishing recording…");
+    if (recorder) micTimer = setTimeout(() => {
+      stopRecording();
+      showError("Recording timed out. Try again or use Choose audio.");
+    }, 10000);
   }
 
   async function toggleRecording() {
     if (busy) return;
     tick(false);
-    if (recorder && recorder.state === "recording") {
+    if (recorder) {
       stopRecording(true);
       return;
     }
     showError("");
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    const policy = document.permissionsPolicy || document.featurePolicy;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
+        policy?.allowsFeature?.("microphone") === false) {
       showError("Microphone recording is unavailable in this host. Use Choose audio instead.");
       return;
     }
@@ -377,8 +396,8 @@ export function createTranscribeTool({
     const request = ++micRevision;
     micTimer = setTimeout(() => {
       if (request !== micRevision) return;
-      stopRecording(false);
-      showError("Microphone permission timed out. Try again or choose a file.");
+      stopRecording();
+      showError("Microphone permission timed out. Try again or use Choose audio.");
     }, 45000);
     setBusy(true);
     setProgress(0, "Waiting for microphone…");
@@ -390,39 +409,39 @@ export function createTranscribeTool({
       }
       recStream = stream;
       const recChunks = [];
-      recorder = new MediaRecorder(recStream);
-      const recording = recorder;
-      recording._shouldTranscribe = true;
+      const recording = recorder = new MediaRecorder(stream);
       recording.ondataavailable = e => {
         if (e.data?.size) recChunks.push(e.data);
       };
       recording.onerror = () => {
         if (recorder !== recording) return;
-        recorder = null;
-        stopRecording(false);
-        showError("Recording stopped unexpectedly. Try again or choose a file.");
+        stopRecording();
+        showError("Recording stopped unexpectedly. Try again or use Choose audio.");
       };
       recording.onstop = () => {
         if (recorder !== recording) return;
-        recorder = null;
-        stopRecording(false);
-        if (!recording._shouldTranscribe || !recChunks.length) return;
-        const blob = new Blob(recChunks, { type: recording.mimeType || "audio/webm" });
-        void transcribe(blob, "voice-note.webm");
+        stopRecording();
+        if (!recChunks.length) return showError("No audio captured. Try recording a longer clip.");
+        const type = recChunks[0].type || recording.mimeType || "audio/webm";
+        const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
+        void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`);
       };
       recorder.start();
       appEl.classList.add("recording");
       recBtn.setAttribute("aria-label", "Stop recording");
+      sampleBtn.hidden = true;
+      sampleBtn.before(cancelBtn);
       recStart = performance.now();
       recTimeEl.textContent = "0:00";
       recTimer = setInterval(() => {
         recTimeEl.textContent = fmt((performance.now() - recStart) / 1000);
       }, 250);
-    } catch {
+    } catch (err) {
       if (request !== micRevision) return;
-      recorder = null;
-      stopRecording(false);
-      showError("Microphone unavailable. Choose an audio file or check permissions.");
+      stopRecording();
+      showError(err?.name === "NotAllowedError"
+        ? "Microphone access blocked. Allow it in your app or browser, or use Choose audio."
+        : "Microphone unavailable. Try again or use Choose audio.");
     } finally {
       if (request === micRevision) {
         clearTimeout(micTimer);
@@ -435,17 +454,21 @@ export function createTranscribeTool({
 
   recBtn.addEventListener("click", toggleRecording);
 
-  browseBtn.addEventListener("click", () => pickBtn.click());
-  pickBtn.addEventListener("click", (e) => {
-    e.stopPropagation();
+  function chooseAudio() {
     tick(true);
-    fileInput.click();
-  });
+    try {
+      fileInput.click();
+    } catch {
+      showError("File picker blocked. Open ToolDrawer in your browser to choose audio.");
+    }
+  }
+  browseBtn.addEventListener("click", chooseAudio);
+  pickBtn.addEventListener("click", chooseAudio);
 
   fileInput.addEventListener("change", () => {
     const file = fileInput.files?.[0];
     fileInput.value = "";
-    if (file) handleFile(file);
+    if (file && !container.hidden) handleFile(file);
   });
 
   dropEl.addEventListener("dragover", (e) => {
@@ -478,48 +501,49 @@ export function createTranscribeTool({
   });
 
   copyBtn.addEventListener("click", async () => {
-    if (!lastTranscript) return;
+    if (!lastTranscript || resultWrap.hidden) return;
+    const revision = resultRevision;
+    showError("");
+    copyBtn.classList.remove("done");
     try {
       await navigator.clipboard.writeText(lastTranscript);
-      flashDone(copyBtn);
+      if (revision === resultRevision) flashDone(copyBtn);
     } catch {
-      showError("Clipboard copy blocked by browser.");
+      if (revision !== resultRevision) return;
+      window.getSelection()?.selectAllChildren(outputEl);
+      showError("Clipboard blocked. Use your device’s Copy command on the transcript.");
     }
   });
 
-  txtBtn.addEventListener("click", () => {
+  txtBtn.addEventListener("click", async () => {
     if (!lastTranscript) return;
     try {
       const blob = new Blob([lastTranscript + "\n"], { type: "text/plain;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `${safeBase(lastFilename)}-transcript.txt`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2000);
-      flashDone(txtBtn);
+      const revision = resultRevision;
+      if (await save(blob, `${safeBase(lastFilename)}-transcript.txt`) && resultRevision === revision) flashDone(txtBtn);
     } catch {
       showError("Download blocked here. Use Copy instead.");
     }
   });
 
   sendBtn.addEventListener("click", async () => {
-    if (!lastTranscript) return;
+    if (!lastTranscript || resultWrap.hidden || sendBtn.disabled || !isConnected?.()) return;
+    const revision = resultRevision;
+    showError("");
+    sendBtn.classList.remove("done");
     sendBtn.disabled = true;
-    const ok = await onSendToHost?.({
-      tool: "transcribe_audio",
-      summary: `Local transcript from ToolDrawer (${lastFilename}, transcribed 100% on-device):\n\n${lastTranscript}`,
-      structured: {
-        source: "tooldrawer",
+    let ok;
+    try {
+      ok = await onSendToHost?.({
         tool: "transcribe_audio",
-        filename: lastFilename,
-        transcript: lastTranscript,
-      },
-    });
+        summary: `Local transcript from ToolDrawer:\n\n${lastTranscript}`,
+        structured: { source: "tooldrawer", tool: "transcribe_audio", transcript: lastTranscript },
+      });
+    } catch { /* Host may reject context updates. */ }
+    if (revision !== resultRevision) return;
     sendBtn.disabled = false;
     if (ok) flashDone(sendBtn);
+    else showError("Could not send to chat. Use Copy and paste the transcript into chat.");
   });
 
   return {
@@ -530,9 +554,10 @@ export function createTranscribeTool({
       syncHostButton();
     },
     onDeactivate() {
+      resetActions();
       cancelJob();
       engine.deactivate();
-      stopRecording(false);
+      stopRecording();
     },
     onHostConnected: syncHostButton,
     applyInput() {

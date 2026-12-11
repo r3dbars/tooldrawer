@@ -132,3 +132,9 @@ test("a voice file outage preserves a loaded model and never starts a CPU downlo
   assert.equal(workers.length, 1);
   assert.deepEqual(requests.map(r => r.gpu), [true, true]);
 });
+
+test("spoken input preserves prices, links, abbreviations and quoted punctuation", () => {
+  assert.deepEqual(splitSentences('It costs $3.50. Visit docs.example.com! "Hello?" Yes.'),
+    ["It costs $3.50.", "Visit docs.example.com!", '"Hello?"', "Yes."]);
+  assert.deepEqual(splitSentences("Mail a.b@example.org about v1.2.3."), ["Mail a.b@example.org about v1.2.3."]);
+});

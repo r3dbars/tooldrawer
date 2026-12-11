@@ -8,16 +8,11 @@ import {
   toolInCategory,
   toolMatchesQuery,
 } from "../tools/registry.js";
+import { KOKORO_VOICES } from "../tools/voice.js";
 import { tick } from "./sfx.js";
 
-// ---------- Distribution switches ----------
-// Flip these to the official directory listing URL once ToolDrawer is approved.
-// When set, the Add Everywhere modal shows a 1-click button above the manual steps.
-const CLAUDE_DIRECTORY_URL = null;
-const CHATGPT_DIRECTORY_URL = null;
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL } from "../connectors.js";
 
-const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
-const CHATGPT_CONNECTORS_URL = "https://chatgpt.com/#settings/Connectors";
 const MCP_NAME = "tooldrawer";
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
 // Used only when the page is opened from a non-web origin (file://, about:srcdoc).
@@ -59,7 +54,6 @@ const state = {
   nudged: false,
   modalOpen: false,
   modalHost: "claude",
-  urlCopied: false,
   lastFocus: null,
   drawerOpen: false,
   drawerQuery: "",
@@ -155,8 +149,12 @@ async function refreshCacheInfo() {
   }
 }
 
+function canSendContext() {
+  return state.connected && !!app.getHostCapabilities()?.updateModelContext?.text;
+}
+
 async function sendSilentContext({ summary, structured }) {
-  if (!state.connected) return false;
+  if (!canSendContext()) return false;
   try {
     // Silent handoff: adds context for the model without posting a chat message.
     await app.updateModelContext({
@@ -260,7 +258,7 @@ function mountAllTools() {
         setActiveTab("voice", false);
         state.mountedTools.get("voice")?.applyInput?.({ text });
       },
-      isConnected: () => state.connected,
+      isConnected: canSendContext,
       isStandalone: () => state.standalone,
       moveThumb,
     });
@@ -271,19 +269,91 @@ function mountAllTools() {
   state.mountedTools.get(state.activeTab)?.onActivate?.();
 }
 
-// The tab in an MCP result is a registered tool ID.
-function applyToolPayload(payload) {
-  if (!payload || typeof payload !== "object") return;
-  const hint = payload.tab || payload.tool_id;
-  const target = resolveTool(hint);
-  if (target && state.mountedTools.has(target.id)) {
-    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
-    setActiveTab(target.id, false);
+// Compare only the last host prefill, never the user's current edits. Hosts can
+// replay the same invocation as input, structured output and legacy JSON.
+let lastPrefill;
+function applyToolPayload(payload, fallback) {
+  const hint = payload?.tab ?? payload?.tool_id ?? fallback;
+  const id = typeof hint === "string" && resolveTool(hint)?.id;
+  if (!id || !state.mountedTools.has(id)) return false;
+
+  const acceptsText = ["voice", "redact", "audiobook"].includes(id);
+  const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
+  const text = id === "voice" ? raw.trim() : raw;
+  const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
+  const voice = name && KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id;
+  const prev = lastPrefill?.id === id ? lastPrefill : null;
+  const input = {};
+  if (text && text !== prev?.text) input.text = text;
+  if (voice && voice !== prev?.voice) input.voice = voice;
+  if (prev && !input.text && !input.voice) return true;
+
+  lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
+  if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+  if (state.activeTab !== id) setActiveTab(id);
+  if (input.text || input.voice) state.mountedTools.get(id).applyInput?.(input);
+  return true;
+}
+
+function handleToolInput({ arguments: args } = {}) {
+  if (!args) return;
+  // Several tools accept text. Wait for the result when the target is ambiguous.
+  const tool = app.getHostContext()?.toolInfo?.tool?.name;
+  applyToolPayload(args, tool ?? (typeof args.voice === "string" ? "voice" : undefined));
+}
+
+function handleToolResult(result) {
+  if (result?.isError) return;
+  if (applyToolPayload(result?.structuredContent)) return true;
+  if (!Array.isArray(result?.content)) return;
+  for (const block of result.content) {
+    if (block?.type !== "text" || typeof block.text !== "string") continue;
+    let payload;
+    try { payload = JSON.parse(block.text); } catch { continue; }
+    if (applyToolPayload(payload)) return true;
   }
-  // An unknown tool hint leaves the current tool alone.
-  const id = target ? target.id : hint ? null : state.activeTab;
-  if (!id) return;
-  state.mountedTools.get(id)?.applyInput?.(payload);
+}
+
+function applyHostContext(context) {
+  const { toolInfo, theme, safeAreaInsets } = context ?? {};
+  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+  for (const edge of ["top", "right", "bottom", "left"]) {
+    const px = safeAreaInsets?.[edge];
+    if (Number.isFinite(px)) document.body.style.setProperty("padding-" + edge, Math.min(100, Math.max(0, px)) + "px");
+  }
+  if (!lastPrefill && toolInfo) applyToolPayload({ tab: toolInfo.tool?.name });
+}
+
+// Read-only compatibility for widgets without a working MCP Apps bridge.
+function readWidget(globals) {
+  if (!globals) return;
+  const { toolOutput, toolInput } = globals;
+  if (toolOutput?.isError || applyToolPayload(toolOutput) || handleToolResult(toolOutput)) return;
+  if (toolInput) handleToolInput({ arguments: toolInput });
+}
+
+function connectHost() {
+  app.ontoolinput = handleToolInput;
+  app.ontoolresult = handleToolResult;
+  app.onhostcontextchanged = applyHostContext;
+
+  const onGlobals = event => readWidget(event.detail?.globals);
+  const fallback = () => {
+    if (timer === null) return;
+    clearTimeout(timer);
+    timer = null;
+    window.addEventListener("openai:set_globals", onGlobals);
+    readWidget(window.openai);
+  };
+  // A slow handshake can still succeed. Keep the frame embedded throughout.
+  let timer = setTimeout(fallback, 2500);
+  app.connect().then(() => {
+    clearTimeout(timer);
+    window.removeEventListener("openai:set_globals", onGlobals);
+    state.connected = true;
+    applyHostContext(app.getHostContext());
+    for (const tool of state.mountedTools.values()) tool.onHostConnected?.();
+  }, fallback);
 }
 
 // Shareable links and non-UI host fallbacks: /voice?text=...&voice=af_bella
@@ -300,20 +370,6 @@ function applyQueryPrefill(route) {
   }
   state.mountedTools.get("voice")?.applyInput?.(args);
 }
-
-const handleToolInput = (params) => {
-  const args = params?.arguments || {};
-  // open_tool streams { tool_id, text?, voice? }; switch drawers as soon as the id arrives.
-  const target = resolveTool(args.tool_id || args.tab);
-  if (target) {
-    applyToolPayload({ ...args, tab: target.id });
-    return;
-  }
-  if (args.tool_id) return;
-  if (args.text !== undefined || args.voice !== undefined) {
-    applyToolPayload({ tab: "voice", ...args });
-  }
-};
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
 function syncSwitcher(tabId) {
@@ -583,7 +639,7 @@ function setupDrawer() {
   });
 
   drawerBrowse.addEventListener("click", (e) => {
-    if (!state.connected) return;
+    if (!state.connected || !app.getHostCapabilities()?.openLinks) return;
     // Inside a chat host, ask the host to open the site instead of navigating the sandbox.
     e.preventDefault();
     const url = `${FALLBACK_ORIGIN}/`;
@@ -652,37 +708,21 @@ function setupDrawer() {
   );
 }
 
-const handleToolResult = (result) => {
-  try {
-    const raw = result?.content?.[0]?.text;
-    if (!raw) return;
-    const data = JSON.parse(raw);
-    applyToolPayload(data);
-  } catch {
-    // non-json result
-  }
-};
-
 // ---------- Add Everywhere modal ----------
-function mcpUrl() {
-  const origin = /^https?:$/.test(window.location.protocol) ? window.location.origin : FALLBACK_ORIGIN;
-  return `${origin}/mcp`;
-}
-
 const b64json = (obj) => btoa(JSON.stringify(obj));
 
 const HOSTS = {
   claude: {
     name: "Claude",
-    directory: CLAUDE_DIRECTORY_URL,
     settings: CLAUDE_CONNECTORS_URL,
-    where: "In Connectors, choose Add custom connector, paste the URL, and save.",
+    action: "Connect Claude",
+    where: "Check the prefilled URL. Choose Continue → No sign-in → Add. If the form is blank, copy the URL above.",
   },
   chatgpt: {
     name: "ChatGPT",
-    directory: CHATGPT_DIRECTORY_URL,
-    settings: CHATGPT_CONNECTORS_URL,
-    where: "In Connectors, choose Create (turn on Developer mode under Advanced if needed) and paste the URL.",
+    settings: CHATGPT_PLUGINS_URL,
+    action: "Copy URL & open ChatGPT",
+    where: "On web, choose + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Review and install if your workspace allows it.",
   },
 };
 
@@ -702,30 +742,13 @@ const OUT_ICON =
 
 function renderHostPanel() {
   const h = HOSTS[state.modalHost];
-  const url = mcpUrl();
   hostPanel.innerHTML = `
-    ${
-      h.directory
-        ? `<a class="hw-btn primary wide" style="margin-top:8px" href="${escapeHtml(h.directory)}" target="_blank" rel="noopener">Add to ${h.name} in 1 click ${OUT_ICON}</a>
-           <p class="or">or add it by hand</p>`
-        : ""
-    }
-    <ol class="steps">
-      <li class="step${state.urlCopied ? " done" : ""}" data-step-row="1">
-        <span class="step-n">1</span>
-        <div class="step-tx"><b>Copy the URL</b><span>${escapeHtml(url)}</span></div>
-        <button type="button" class="hw-btn" data-copy="mcp"><span data-label>${state.urlCopied ? "Copied" : "Copy"}</span></button>
-      </li>
-      <li class="step">
-        <span class="step-n">2</span>
-        <div class="step-tx"><b>Paste it in ${h.name}</b><span>${escapeHtml(h.where)}</span></div>
-        <a class="hw-btn primary" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener" data-open-host>Open ${h.name} ${OUT_ICON}</a>
-      </li>
-    </ol>`;
+    <a class="hw-btn primary wide" style="margin-top:12px" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener noreferrer" data-open-host>${escapeHtml(h.action)} ${OUT_ICON}</a>
+    <p class="step-tx" role="status" style="margin-top:12px"><span>${escapeHtml(h.where)}</span></p>`;
 }
 
 function renderModalStatic() {
-  const url = mcpUrl();
+  const url = HOSTED_MCP_URL;
   mcpUrlText.textContent = url;
 
   document.getElementById("lnkCursor").href =
@@ -757,11 +780,6 @@ function setHost(host) {
   });
   moveThumb(hostSeg);
   renderHostPanel();
-}
-
-function markUrlCopied() {
-  state.urlCopied = true;
-  modalEl.querySelectorAll('[data-step-row="1"]').forEach((r) => r.classList.add("done"));
 }
 
 function flashCopied(btn) {
@@ -816,7 +834,7 @@ function closeAddModal() {
   const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   if (reduce) done();
   else setTimeout(done, 220);
-  if (window.location.hash === "#add" && canWriteUrl()) {
+  if (/^#add(?:-claude|-chatgpt)?$/.test(window.location.hash) && canWriteUrl()) {
     try {
       history.replaceState(history.state, "", window.location.pathname + window.location.search);
     } catch {
@@ -849,16 +867,23 @@ function setupModal() {
     const copyBtn = e.target.closest("[data-copy]");
     if (copyBtn) {
       const id = copyBtn.dataset.copy;
-      const url = mcpUrl();
+      const url = HOSTED_MCP_URL;
       const text = id === "mcp" ? url : cliCommands(url).find((c) => c.id === id)?.cmd;
       if (!text) return;
       if (await copyText(text)) {
         flashCopied(copyBtn);
-        if (id === "mcp") markUrlCopied();
+      } else {
+        hostPanel.querySelector('[role="status"]').textContent = "Copy blocked. Select the text above to copy it manually.";
       }
       return;
     }
     if (e.target.closest(".app-key,[data-open-host]")) tick(true);
+    if (e.target.closest("[data-open-host]") && state.modalHost === "chatgpt") {
+      // Leave navigation on the original gesture so mobile popup blockers do not intercept it.
+      if (await copyText(HOSTED_MCP_URL)) flashCopied(modalEl.querySelector('[data-copy="mcp"]'));
+      else if (state.modalHost === "chatgpt")
+        hostPanel.querySelector('[role="status"]').textContent = "Copy blocked. Select the URL above, then paste it into Plugins.";
+    }
   });
 
   document.addEventListener(
@@ -888,7 +913,11 @@ function setupModal() {
     true
   );
 
-  if (window.location.hash === "#add") openAddModal();
+  const connect = /^#add(?:-(claude|chatgpt))?$/.exec(window.location.hash);
+  if (connect) {
+    if (connect[1]) setHost(connect[1]);
+    openAddModal();
+  }
 }
 
 // ---------- Page-wide drop to transcribe (standalone) ----------
@@ -1041,11 +1070,8 @@ function setupResizeObservers() {
 
 export async function boot(host) {
   app = host;
-  if (app) {
-    app.ontoolinput = handleToolInput;
-    app.ontoolresult = handleToolResult;
-  }
-  const route = initialTab();
+  const embedded = app && window.self !== window.top;
+  const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
   state.activeTab = route.id;
   mountAllTools();
   window.addEventListener("paste", event => {
@@ -1056,33 +1082,11 @@ export async function boot(host) {
   });
   setupDrawer();
   setupResizeObservers();
-  applyQueryPrefill(route);
-
-  const inIframe = (() => {
-    try {
-      return window.self !== window.top;
-    } catch {
-      return true;
-    }
-  })();
-
-  if (!app || !inIframe) {
-    state.connected = false;
-    setupStandalone();
+  if (embedded) {
+    connectHost();
   } else {
-    try {
-      await Promise.race([
-        app.connect(),
-        new Promise((_, rej) => setTimeout(() => rej(new Error("connect timeout")), 2500)),
-      ]);
-      state.connected = true;
-      for (const tool of state.mountedTools.values()) {
-        tool.onHostConnected?.();
-      }
-    } catch {
-      state.connected = false;
-      setupStandalone();
-    }
+    applyQueryPrefill(route);
+    setupStandalone();
   }
 
   await refreshCacheInfo();

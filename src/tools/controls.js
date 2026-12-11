@@ -29,7 +29,12 @@ export function editor(text, label) {
   area.spellcheck = false;
   return area;
 }
+let hostSave;
+export function setHostSave(fn) {
+  hostSave = fn;
+}
 export function save(blob, name) {
+  if (hostSave) return hostSave(blob, name);
   const a = el("a");
   a.download = name;
   a.href = URL.createObjectURL(blob);
@@ -37,6 +42,7 @@ export function save(blob, name) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
 }
 export function playFile(ctx, blob, video = false) {
   const media = el(video ? "video" : "audio");

@@ -1,3 +1,6 @@
+import { deepStrictEqual } from "node:assert";
+import { createHash } from "node:crypto";
+
 const RAW_BASE = process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787";
 const BASE = RAW_BASE.replace(/\/+$/, "");
 const ORIGIN = new URL(BASE).origin;
@@ -18,7 +21,7 @@ function assertNoUnpkg(domains, label) {
   }
 }
 
-async function rpc(method, params = {}, id = 1, extraHeaders = {}) {
+async function rpcResponse(method, params = {}, id = 1, extraHeaders = {}) {
   const res = await fetch(`${BASE}/mcp`, {
     method: "POST",
     headers: {
@@ -28,7 +31,11 @@ async function rpc(method, params = {}, id = 1, extraHeaders = {}) {
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
   });
   assert(res.ok, `${method} HTTP ${res.status}`);
-  const data = await res.json();
+  return res.json();
+}
+
+async function rpc(method, ...args) {
+  const data = await rpcResponse(method, ...args);
   assert(!data.error, `${method} RPC error: ${JSON.stringify(data.error)}`);
   return data.result;
 }
@@ -39,29 +46,71 @@ async function getRoute(pathname) {
   return { status: res.status, headers: res.headers, text };
 }
 
-const EXPECTED_TOOLS = ["read_aloud", "transcribe_audio", "find_tool", "open_tool"];
-const UI_TOOLS = ["read_aloud", "transcribe_audio", "open_tool"];
+// Independent release contract. MCP names, payload tabs and web paths can differ.
+const FILE_DRAWERS = [
+  { name: "redact", tab: "redact", fields: ["text"] },
+  { name: "clean_audio", tab: "clean-audio" },
+  { name: "cutout", tab: "cutout" },
+  { name: "extract", tab: "extract" },
+  { name: "spreadsheet", tab: "spreadsheet" },
+  { name: "caption", tab: "caption" },
+  { name: "audiobook", tab: "audiobook", fields: ["text"] },
+  { name: "clip", tab: "clip" },
+];
+const DRAWERS = [
+  { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
+  { name: "transcribe_audio", tab: "transcribe", fields: ["hint"] },
+  ...FILE_DRAWERS,
+];
+const CONTRACTS = [
+  ...DRAWERS,
+  { name: "find_tool", fields: ["query"] },
+  { name: "open_tool", fields: ["tool_id", "text", "voice", "hint"], required: ["tool_id"] },
+];
+const EXPECTED_TOOLS = CONTRACTS.map(({ name }) => name);
+const TABS = DRAWERS.map(({ tab }) => tab);
+const UI_MIME = "text/html;profile=mcp-app";
 const LANDING_MAX_BYTES = 200_000;
 
 function parseToolText(result, label) {
-  const text = result?.content?.[0]?.text;
+  assert(!result?.isError, `${label} returned a tool error`);
+  assert(result?.content?.[0]?.type === "text", `${label} missing text block`);
+  const text = result.content[0].text;
   assert(typeof text === "string" && text.length > 0, `${label} returned no text content`);
+  let payload;
   try {
-    return JSON.parse(text);
+    payload = JSON.parse(text);
   } catch {
     throw new Error(`Assertion failed: ${label} text content is not JSON: ${text.slice(0, 200)}`);
   }
+  deepStrictEqual(result.structuredContent, payload, `${label} structuredContent must match text`);
+  return payload;
 }
 
-function assertUiMeta(result, label) {
+function assertUiMeta(result, label, uri) {
+  assert(result?._meta?.["openai/outputTemplate"] === uri, `${label} missing matching OpenAI template`);
+  assert(result?._meta?.ui?.resourceUri === uri, `${label} must reference listed resource ${uri}`);
+  assert(result?._meta?.["ui/resourceUri"] === uri, `${label} missing matching _meta["ui/resourceUri"]`);
+}
+
+function assertTextOnly(result, label) {
+  const meta = result._meta;
   assert(
-    result?._meta?.ui?.resourceUri?.startsWith("ui://tooldrawer/"),
-    `${label} result missing _meta.ui.resourceUri`
+    !meta?.ui && !meta?.["ui/resourceUri"] && !meta?.["openai/outputTemplate"],
+    `${label} must not request a UI iframe`
   );
-  assert(
-    result?._meta?.["ui/resourceUri"] === result._meta.ui.resourceUri,
-    `${label} result missing matching _meta["ui/resourceUri"]`
-  );
+}
+
+function assertSchema(schema, { name, fields = [], required = [] }) {
+  assert(schema?.type === "object", `${name} inputSchema must be an object schema`);
+  const properties = schema.properties;
+  assert(properties && typeof properties === "object" && !Array.isArray(properties), `${name} missing properties`);
+  // File selection belongs in the local UI. Even optional file, URL or blob inputs are unexpected.
+  deepStrictEqual(Object.keys(properties).sort(), [...fields].sort(), `${name} input fields`);
+  deepStrictEqual(schema.required ?? [], required, `${name} required fields`);
+  for (const field of fields) {
+    assert(properties[field]?.type === "string", `${name}.${field} must be a string`);
+  }
 }
 
 console.log(`Running ToolDrawer smoke tests against ${BASE}`);
@@ -72,8 +121,10 @@ assert(healthRes.status === 200, `/health returned ${healthRes.status}`);
 const health = JSON.parse(healthRes.text);
 assert(health.ok === true, "/health ok !== true");
 assert(health.name === "tooldrawer", `/health name expected tooldrawer, got ${health.name}`);
-for (const expected of EXPECTED_TOOLS) {
-  assert(Array.isArray(health.tools) && health.tools.includes(expected), `/health tools missing ${expected}`);
+deepStrictEqual(health.tools?.slice().sort(), [...EXPECTED_TOOLS].sort(), "/health tools");
+deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS].sort(), "/health live catalog");
+for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp"]) {
+  assert(health.routes?.includes(route), `/health missing route ${route}`);
 }
 assert(typeof health.slogan === "string" && health.slogan.length > 0, "/health missing slogan");
 console.log("Health OK:", health.name, health.version, `"${health.slogan}"`);
@@ -81,8 +132,12 @@ console.log("Health OK:", health.name, health.version, `"${health.slogan}"`);
 // 2. llms.txt
 const llmsRes = await getRoute("/llms.txt");
 assert(llmsRes.status === 200, `/llms.txt returned ${llmsRes.status}`);
-for (const expected of ["ToolDrawer", "/mcp", ...EXPECTED_TOOLS, "/docs", "/privacy", "/terms", health.slogan]) {
+for (const expected of ["ToolDrawer", "/mcp", "/docs", "/privacy", "/terms", health.slogan]) {
   assert(llmsRes.text.includes(expected), `/llms.txt missing ${expected}`);
+}
+const mcpSection = llmsRes.text.split("## MCP Tools")[1]?.split("\n## ")[0];
+for (const name of EXPECTED_TOOLS) {
+  assert(mcpSection?.includes(`- ${name}:`), `/llms.txt missing MCP entry for ${name}`);
 }
 console.log("llms.txt OK:", llmsRes.text.length, "bytes");
 
@@ -142,19 +197,20 @@ if (health.release && health.release !== "local") {
 
 // 3b. App routes & SEO/OG tags
 const appRoutePages = {};
-const additions = ["redact","clean-audio","cutout","extract","spreadsheet","caption","audiobook","clip"];
-for (const route of ["/voice", "/transcribe", ...additions.map(id=>"/"+id)]) {
-  assert(landing.text.includes('href="'+route+'"'), "Missing card for "+route);
+for (const tab of TABS) {
+  const route = "/" + tab;
+  assert(landing.text.includes(`href="${route}"`), `Missing card for ${route}`);
+  assert(llmsRes.text.includes(ORIGIN + route), `/llms.txt missing ${route} URL`);
   const page = await getRoute(route);
   assert(page.status === 200, `${route} returned ${page.status}`);
   assert(page.text.includes("<title>"), `${route} missing <title>`);
   assert(page.text.includes('name="description"'), `${route} missing meta description`);
   assert(page.text.includes('property="og:title"'), `${route} missing og:title`);
   assert(page.text.includes('property="og:description"'), `${route} missing og:description`);
-  assert(page.text.includes('property="og:url"'), `${route} missing og:url`);
+  assert(page.text.includes(`property="og:url" content="${ORIGIN}${route}"`), `${route} incorrect og:url`);
   assert(page.text.includes('property="og:type"'), `${route} missing og:type`);
   assert(!page.text.includes("/*__INLINE_APP_JS__*/"), `${route} still has unbuilt JS placeholder`);
-  assert(page.text.includes(`${route}"`), `${route} canonical/og:url should point at ${route}`);
+  assert(page.text.includes(`rel="canonical" href="${ORIGIN}${route}"`), `${route} incorrect canonical URL`);
   assert(Buffer.byteLength(page.text) < 200_000, route + " should omit the chat SDK");
   assert(page.headers.get("cross-origin-opener-policy") === "same-origin", route + " missing COOP");
   assert(page.headers.get("cross-origin-embedder-policy") === "require-corp", route + " missing COEP");
@@ -177,12 +233,10 @@ for (const [route, marker] of [
   assert(page.text.includes("<svg"), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     for (const toolName of EXPECTED_TOOLS) {
-      assert(page.text.includes(toolName), `/docs missing documentation for ${toolName}`);
+      assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
-    assert(
-      page.text.includes("Does ToolDrawer have a tool to transcribe a voice memo?"),
-      "/docs missing find_tool example prompt"
-    );
+    const findCard = page.text.split('class="card"').find(card => card.includes(">find_tool<"));
+    assert(/<p class="prompt">[^<]*\?/i.test(findCard), "/docs missing find_tool example prompt");
   }
   console.log(`Static page ${route} OK (${page.text.length} bytes)`);
 }
@@ -205,41 +259,21 @@ console.log("Initialize OK:", init.serverInfo);
 
 // 6. MCP tools/list + annotations
 const toolsResult = await rpc("tools/list", {}, 2);
-assert(
-  Array.isArray(toolsResult.tools) && toolsResult.tools.length === EXPECTED_TOOLS.length,
-  `Expected ${EXPECTED_TOOLS.length} tools, got ${toolsResult.tools?.length}`
-);
 const toolNames = toolsResult.tools.map((t) => t.name);
-for (const expected of EXPECTED_TOOLS) {
-  assert(toolNames.includes(expected), `tools/list missing ${expected}`);
-}
-
-for (const tool of toolsResult.tools) {
+deepStrictEqual([...toolNames].sort(), [...EXPECTED_TOOLS].sort(), "tools/list callable names");
+for (const contract of CONTRACTS) {
+  const tool = toolsResult.tools.find((t) => t.name === contract.name);
   assert(typeof tool.title === "string" && tool.title.length > 0, `${tool.name} missing title`);
   assert(typeof tool.description === "string" && tool.description.length > 0, `${tool.name} missing description`);
-  assert(tool.inputSchema?.type === "object", `${tool.name} inputSchema must be an object schema`);
+  assertSchema(tool.inputSchema, contract);
+  if (FILE_DRAWERS.includes(contract)) {
+    assert(tool.inputSchema.additionalProperties === false, `${tool.name} must disallow undeclared inputs`);
+  }
   assert(tool.annotations?.readOnlyHint === true, `${tool.name} readOnlyHint !== true`);
   assert(tool.annotations?.destructiveHint === false, `${tool.name} destructiveHint !== false`);
   assert(tool.annotations?.idempotentHint === true, `${tool.name} idempotentHint !== true`);
   assert(tool.annotations?.openWorldHint === false, `${tool.name} openWorldHint !== false`);
-  if (UI_TOOLS.includes(tool.name)) {
-    assert(
-      tool._meta?.ui?.resourceUri?.startsWith("ui://tooldrawer/"),
-      `${tool.name} resourceUri should use ui://tooldrawer/`
-    );
-    assert(
-      tool._meta?.["ui/resourceUri"] === tool._meta.ui.resourceUri,
-      `${tool.name} missing matching _meta["ui/resourceUri"]`
-    );
-  } else {
-    assert(!tool._meta?.ui, `${tool.name} is a text-only discovery tool and must not declare a UI resource`);
-  }
 }
-const openToolDef = toolsResult.tools.find((t) => t.name === "open_tool");
-assert(
-  Array.isArray(openToolDef.inputSchema?.required) && openToolDef.inputSchema.required.includes("tool_id"),
-  "open_tool must require tool_id"
-);
 console.log("Tools & annotations OK:", toolNames.join(", "));
 
 // 7. MCP resources/list (default Claude UA & OpenAI UA) + CSP checks
@@ -248,6 +282,11 @@ assert(Array.isArray(resources.resources) && resources.resources.length === 1, "
 const resItem = resources.resources[0];
 const uiUri = resItem.uri;
 assert(uiUri.startsWith("ui://tooldrawer/"), `Expected ui://tooldrawer/ URI, got ${uiUri}`);
+assert(resItem.mimeType === UI_MIME, "Incorrect MCP App resource MIME type");
+for (const tool of toolsResult.tools) {
+  if (tool.name === "find_tool") assertTextOnly(tool, tool.name);
+  else assertUiMeta(tool, tool.name, uiUri);
+}
 const uiMeta = resItem._meta?.ui;
 assert(uiMeta?.domain?.endsWith(".claudemcpcontent.com"), "Missing pinned Claude domain");
 assert(uiMeta.csp.connectDomains.includes("https://models.tooldrawer.app"), "R2 missing from widget CSP");
@@ -261,8 +300,12 @@ const openaiResources = await rpc(
   4,
   { "user-agent": "ChatGPT-User/1.0 OpenAI" }
 );
+deepStrictEqual(openaiResources.resources.map(r => r.uri), [uiUri], "OpenAI resource URI");
 const openaiMeta = openaiResources.resources[0]._meta;
-assert(openaiMeta?.ui?.domain === undefined, "OpenAI response must omit _meta.ui.domain");
+assert(openaiMeta?.ui?.domain === "https://tooldrawer.app", "Missing OpenAI app origin");
+for (const list of [uiMeta.csp.connectDomains, uiMeta.csp.resourceDomains]) {
+  assert(list.includes("https://tooldrawer.app") && list.includes(ORIGIN), "Missing embedded sample origin");
+}
 assert(openaiMeta?.["openai/widgetCSP"], "OpenAI response must include openai/widgetCSP");
 assertNoUnpkg(openaiMeta["openai/widgetCSP"].connect_domains, "openai/widgetCSP.connect_domains");
 assertNoUnpkg(openaiMeta["openai/widgetCSP"].resource_domains, "openai/widgetCSP.resource_domains");
@@ -270,11 +313,16 @@ console.log("OpenAI resource meta & widgetCSP OK");
 
 // 8. MCP resources/read for current ui://tooldrawer/... AND legacy ui://pocketgpu/app.html
 const readCurrent = await rpc("resources/read", { uri: uiUri }, 5);
-const currentHtml = readCurrent.contents?.[0]?.text || "";
+const current = readCurrent.contents?.[0];
+assert(current?.uri === uiUri && current.mimeType === UI_MIME, "resources/read must return the listed MCP App");
+const currentHtml = current.text || "";
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
 assert(!currentHtml.includes("/*__INLINE_APP_JS__*/"), "UI resource still has unbuilt JS placeholder");
-assertNoUnpkg(readCurrent.contents[0]._meta.ui.csp.connectDomains, "resources/read connectDomains");
-assertNoUnpkg(readCurrent.contents[0]._meta.ui.csp.resourceDomains, "resources/read resourceDomains");
+const hash = createHash("sha256").update(currentHtml).digest("hex").slice(0, 8);
+assert(uiUri === `ui://tooldrawer/app-${hash}.html`, "UI resource URI must match the served HTML hash");
+assert(currentHtml.includes("ui/notifications/tool-result"), "Missing embedded MCP App tool-result handler");
+assertNoUnpkg(current._meta.ui.csp.connectDomains, "resources/read connectDomains");
+assertNoUnpkg(current._meta.ui.csp.resourceDomains, "resources/read resourceDomains");
 console.log("Current resources/read OK:", uiUri, currentHtml.length, "bytes");
 
 const readLegacy = await rpc("resources/read", { uri: "ui://pocketgpu/app.html" }, 6);
@@ -282,38 +330,42 @@ const legacyHtml = readLegacy.contents?.[0]?.text || "";
 assert(legacyHtml === currentHtml, "Legacy ui://pocketgpu/app.html did not return latest UI HTML");
 console.log("Legacy resources/read fallback OK: ui://pocketgpu/app.html");
 
-// 9. MCP tools/call fallback webUrl checks
-const voiceCall = await rpc(
-  "tools/call",
-  { name: "read_aloud", arguments: { text: "Hello ToolDrawer", voice: "af_bella" } },
-  7
-);
-const voicePayload = JSON.parse(voiceCall.content[0].text);
-assert(voicePayload.tab === "voice", "read_aloud did not target voice tab");
-assert(
-  typeof voicePayload.webUrl === "string" && voicePayload.webUrl.startsWith(`${ORIGIN}/voice`),
-  `read_aloud webUrl expected ${ORIGIN}/voice..., got ${voicePayload.webUrl}`
-);
+// 9. Launch every drawer without a file, attachment, URL or upload token.
+async function launch(name, tab, args) {
+  const label = name === "open_tool" ? `open_tool(${tab})` : name;
+  const result = await rpc("tools/call", { name, arguments: args });
+  const payload = parseToolText(result, label);
+  assertUiMeta(result, label, uiUri);
+  assert(payload.tab === tab, `${label} expected tab ${tab}, got ${payload.tab}`);
+  assert(payload.note?.includes("webUrl"), `${label} missing webUrl fallback instructions`);
+  const url = new URL(payload.webUrl);
+  assert(url.origin === ORIGIN && url.pathname === "/" + tab, `${label} incorrect fallback ${url}`);
+  if (tab !== "voice") {
+    assert(payload.webUrl === `${ORIGIN}/${tab}`, `${label} should return a clean fallback URL`);
+  }
+  if (args.text) assert(payload.text === args.text, `${label} should pass text through`);
+  console.log(`tools/call ${label} OK:`, payload.webUrl);
+  return payload;
+}
+
+for (const { name, tab } of DRAWERS) {
+  await launch(name, tab, name === "read_aloud" ? { text: "Hello" } : {});
+}
+for (const { name } of FILE_DRAWERS) {
+  const rejected = await rpcResponse("tools/call", { name, arguments: { file: "example.pdf" } });
+  assert(rejected.error?.code === -32602 && !rejected.result, `${name} must reject file arguments`);
+}
+const voicePayload = await launch("read_aloud", "voice", { text: "Hello ToolDrawer", voice: "af_bella" });
 const voiceUrl = new URL(voicePayload.webUrl);
 assert(voiceUrl.searchParams.get("text") === "Hello ToolDrawer", "read_aloud webUrl missing text query param");
-assert(voicePayload.note.includes("webUrl"), "read_aloud note should mention webUrl fallback");
-assertUiMeta(voiceCall, "read_aloud");
-console.log("tools/call read_aloud OK:", voicePayload.webUrl);
-
-const txCall = await rpc("tools/call", { name: "transcribe_audio", arguments: {} }, 8);
-const txPayload = JSON.parse(txCall.content[0].text);
-assert(txPayload.tab === "transcribe", "transcribe_audio did not target transcribe tab");
-assert(
-  txPayload.webUrl === `${ORIGIN}/transcribe`,
-  `transcribe_audio webUrl expected ${ORIGIN}/transcribe, got ${txPayload.webUrl}`
-);
-assert(txPayload.note.includes("webUrl"), "transcribe_audio note should mention webUrl fallback");
-assertUiMeta(txCall, "transcribe_audio");
-console.log("tools/call transcribe_audio OK:", txPayload.webUrl);
+assert(voicePayload.voice === "af_bella" && voiceUrl.searchParams.get("voice") === "af_bella", "Lost voice selection");
+for (const name of ["redact", "audiobook"]) {
+  await launch(name, name, { text: "Sample text from chat" });
+}
 
 // 10. Dynamic discovery: find_tool
 const findTx = await rpc("tools/call", { name: "find_tool", arguments: { query: "transcribe" } }, 9);
-assert(!findTx._meta?.ui, "find_tool result must not request a UI iframe");
+assertTextOnly(findTx, "find_tool(transcribe)");
 const findTxPayload = parseToolText(findTx, "find_tool(transcribe)");
 assert(findTxPayload.query === "transcribe", `find_tool query echo expected transcribe, got ${findTxPayload.query}`);
 assert(Array.isArray(findTxPayload.readyNow), "find_tool readyNow must be an array");
@@ -325,7 +377,7 @@ assert(
   `find_tool transcribe webUrl should start with ${ORIGIN}, got ${txMatch.webUrl}`
 );
 assert(typeof txMatch.howToOpen === "string" && txMatch.howToOpen.includes("open_tool"), "find_tool howToOpen should mention open_tool");
-assert(Number.isInteger(findTxPayload.totalLive) && findTxPayload.totalLive >= 2, "find_tool totalLive should be >= 2");
+assert(findTxPayload.totalLive === TABS.length, "find_tool totalLive should count all live drawers");
 assert(
   Number.isInteger(findTxPayload.totalCatalog) && findTxPayload.totalCatalog >= findTxPayload.totalLive,
   "find_tool totalCatalog should be >= totalLive"
@@ -334,6 +386,7 @@ assert(typeof findTxPayload.note === "string" && findTxPayload.note.length > 0, 
 console.log("tools/call find_tool(transcribe) OK:", findTxPayload.readyNow.map((t) => t.id).join(", "));
 
 const findBg = await rpc("tools/call", { name: "find_tool", arguments: { query: "background" } }, 10);
+assertTextOnly(findBg, "find_tool(background)");
 const findBgPayload = parseToolText(findBg, "find_tool(background)");
 assert(
   Array.isArray(findBgPayload.readyNow) && findBgPayload.readyNow.some((t) => t.id === "cutout"),
@@ -343,42 +396,26 @@ console.log("tools/call find_tool(background) OK:", findBgPayload.readyNow.map((
 
 const findAll = await rpc("tools/call", { name: "find_tool", arguments: {} }, 11);
 const findAllPayload = parseToolText(findAll, "find_tool()");
-assert(
-  findAllPayload.readyNow.some((t) => t.id === "voice") && findAllPayload.readyNow.some((t) => t.id === "transcribe"),
-  "find_tool with empty query should list voice and transcribe as ready"
-);
+assertTextOnly(findAll, "find_tool()");
+deepStrictEqual(findAllPayload.readyNow.map(t => t.id).sort(), [...TABS].sort(), "find_tool() ready drawers");
+for (const { name, tab } of DRAWERS) {
+  const match = findAllPayload.readyNow.find(t => t.id === tab);
+  assert(match.webUrl === `${ORIGIN}/${tab}`, `find_tool returned incorrect webUrl for ${name}`);
+  assert(
+    new RegExp(`\\b${name}\\b`).test(match.howToOpen) && match.howToOpen.includes("open_tool"),
+    `Missing launch instructions for ${name}`
+  );
+}
 console.log("tools/call find_tool() OK:", findAllPayload.totalLive, "live of", findAllPayload.totalCatalog);
 
 // 11. Dynamic launch: open_tool
-const openVoice = await rpc(
-  "tools/call",
-  { name: "open_tool", arguments: { tool_id: "voice", text: "Hello" } },
-  12
-);
-const openVoicePayload = parseToolText(openVoice, "open_tool(voice)");
-assert(openVoicePayload.tab === "voice", `open_tool(voice) tab expected voice, got ${openVoicePayload.tab}`);
-assert(openVoicePayload.text === "Hello", "open_tool(voice) should pass text through");
-assert(
-  typeof openVoicePayload.webUrl === "string" && openVoicePayload.webUrl.startsWith(`${ORIGIN}/voice`),
-  `open_tool(voice) webUrl expected ${ORIGIN}/voice..., got ${openVoicePayload.webUrl}`
-);
-assertUiMeta(openVoice, "open_tool(voice)");
-console.log("tools/call open_tool(voice) OK:", openVoicePayload.webUrl);
-
-const openTx = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "transcribe" } }, 13);
-const openTxPayload = parseToolText(openTx, "open_tool(transcribe)");
-assert(openTxPayload.tab === "transcribe", `open_tool(transcribe) tab expected transcribe, got ${openTxPayload.tab}`);
-assertUiMeta(openTx, "open_tool(transcribe)");
-console.log("tools/call open_tool(transcribe) OK:", openTxPayload.webUrl);
-
-for(const id of additions) {
-  assert(findAllPayload.readyNow.some(t=>t.id===id), "Missing live tool "+id);
-  const opened=await rpc("tools/call",{name:"open_tool",arguments:{tool_id:id}},14);
-  const result=parseToolText(opened,"open_tool("+id+")");
-  assert(result.tab===id && result.webUrl===ORIGIN+"/"+id, "Bad launch "+id);
-  assertUiMeta(opened,id);
+for (const tab of TABS) {
+  await launch("open_tool", tab, { tool_id: tab });
 }
+await launch("open_tool", "voice", { tool_id: "voice", text: "Hello" });
+
 const openSoon = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "upscale" } }, 14);
+assertTextOnly(openSoon, "open_tool(upscale)");
 const openSoonPayload = parseToolText(openSoon, "open_tool(upscale)");
 assert(openSoonPayload.status === "soon", `open_tool(upscale) status expected soon, got ${openSoonPayload.status}`);
 assert(openSoonPayload.tab === undefined, "open_tool(upscale) must not target a UI tab");
@@ -390,6 +427,7 @@ assert(openSoonPayload.drawerUrl === `${ORIGIN}/#drawer`, `open_tool(upscale) dr
 console.log("tools/call open_tool(upscale) OK: status soon");
 
 const openMissing = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "no-such-tool-xyz" } }, 15);
+assertTextOnly(openMissing, "open_tool(unknown)");
 const openMissingPayload = parseToolText(openMissing, "open_tool(no-such-tool-xyz)");
 assert(openMissingPayload.status === "not_found", "open_tool with unknown id should return status not_found");
 assert(

@@ -58,14 +58,16 @@ function createRuntime(files) {
     progress({ phase: "ready", gpu });
   }
 
-  return async ({ kind, gpu, input }, progress) => {
+  return async ({ kind, gpu, input }, progress, current = () => true) => {
     if (!model) await load(kind, gpu, progress);
+    if (!current()) return;
     if (input === null) return {};
     if (kind === "transcribe") {
       const output = await model(input);
       return { text: output.text || "" };
     }
     await checkVoice(input.voice);
+    if (!current()) return;
     const result = await model.generate(input.text, { voice: input.voice });
     const pcm = result.audio;
     let peak = 0;
@@ -164,6 +166,7 @@ export async function preferSmallVoice(saved, storage) {
 // hung imports, downloads or synchronous ONNX work. Late replies are ignored.
 export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}) {
   let worker, direct, pending, useGPU;
+  let directQueue = Promise.resolve();
   let ready = false;
   let idleTimer, warming;
   function reset() {
@@ -207,9 +210,13 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
         if (input === null) return finish(new Error("No worker for background loading"));
         direct ||= createRuntime(modelFiles);
         arm(ready ? inferenceMs : stallMs);
-        direct({ kind, gpu, input }, progress).then(
-          result => finish(null, result), error => finish(error)
-        );
+        // Unlike a Worker, direct inference cannot be terminated. Wait for a
+        // cancelled invocation to unwind before loading another model.
+        const runtime = direct;
+        const current = () => pending === finish;
+        directQueue = directQueue.then(() => {
+          if (current()) return runtime({ kind, gpu, input }, progress, current);
+        }).then(result => finish(null, result), error => finish(error));
       }
       pending = finish;
       if (direct) return fallback();

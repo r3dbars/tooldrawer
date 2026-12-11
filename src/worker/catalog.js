@@ -30,7 +30,7 @@ export const TOOLS_CATALOG = Object.freeze([
     tagline: "Turn text into natural speech.",
     description:
       "Kokoro-82M reads drafts, emails, and articles aloud in natural voices, right on your device. Handy for catching clunky sentences before you hit send.",
-    tags: ["text to speech", "tts", "speech", "read", "aloud", "audio", "voice", "kokoro", "narrate", "wav"],
+    tags: ["text to speech", "tts", "speech", "read", "aloud", "audio", "voice", "kokoro", "narrate", "wav", "voiceover", "speak", "reader"],
     examplePrompt: "Read my last draft aloud in a warm voice",
   }),
   tool({
@@ -47,7 +47,7 @@ export const TOOLS_CATALOG = Object.freeze([
     tagline: "Turn recordings into text.",
     description:
       "Moonshine-Tiny transcribes MP3, M4A, WAV, and video clips, or a live mic recording, 100% on your device. Your audio is never uploaded anywhere.",
-    tags: ["speech to text", "stt", "speech", "audio", "transcribe", "transcript", "voice", "memo", "mic", "mp3", "m4a", "wav", "moonshine"],
+    tags: ["speech to text", "stt", "speech", "audio", "transcribe", "transcript", "voice", "memo", "mic", "mp3", "m4a", "wav", "moonshine", "dictation", "meeting", "recording", "microphone"],
     examplePrompt: "Open ToolDrawer so I can transcribe this voice memo privately",
   }),
   ...DRAWERS.map(tool),
@@ -100,9 +100,11 @@ function normalize(value) {
 // Everyday phrases people type, mapped to the words the catalog uses.
 const PHRASES = [
   [/\btext[\s-]*to[\s-]*speech\b/g, " tts "],
-  [/\bspeech[\s-]*to[\s-]*text\b/g, " stt "],
+  [/\b(?:speech|audio|video)[\s-]*to[\s-]*text\b/g, " stt "],
+  [/\bextract\s+(?:an?\s+)?(tables?|receipts?|invoices?)\b/g, " $1 "],
   [/\bout[\s-]*loud\b/g, " aloud "],
   [/\bvoice[\s-]*notes?\b/g, " memo "],
+  [/\bbackground[\s-]+noise\b/g, " denoise "],
   [/\bno[\s-]*background\b/g, " cutout "],
 ];
 
@@ -114,8 +116,8 @@ function expandPhrases(text) {
 
 function tokenize(query) {
   return normalize(query)
-    .split(/[^a-z0-9+.#-]+/)
-    .map((t) => t.replace(/^[.#-]+|[.#-]+$/g, ""))
+    .split(/[^a-z0-9+.#]+/)
+    .map((t) => t.replace(/^[.#]+|[.#]+$/g, ""))
     .filter((t) => t && !STOPWORDS.has(t));
 }
 
@@ -153,7 +155,7 @@ function scoreTool(entry, tokens, phrase) {
   for (const token of tokens) {
     let best = 0;
     for (const f of fields) {
-      if (f.words.some((w) => wordMatches(w, token)) || (token.length >= 4 && f.text.includes(token))) {
+      if (f.words.some((w) => wordMatches(w, token))) {
         best = Math.max(best, f.weight);
       }
     }
@@ -163,7 +165,8 @@ function scoreTool(entry, tokens, phrase) {
     }
   }
   if (phrase && phrase.length >= 3) {
-    if (fields.some((f) => f.text.includes(phrase))) score += 4;
+    // Match at a word boundary so "read" does not promote "spreadsheet".
+    if (fields.some((f) => f.text.startsWith(phrase) || f.text.includes(" " + phrase))) score += 4;
   }
   // Reward tools that match more of the request.
   if (tokens.length > 1 && hits === tokens.length) score += 3;
@@ -181,7 +184,11 @@ export function searchCatalog(query) {
   const soon = TOOLS_CATALOG.filter((t) => t.status !== "live");
   const base = { query: raw, totalLive: live.length, totalCatalog: TOOLS_CATALOG.length };
 
-  const tokens = tokenize(expandPhrases(raw));
+  // An exact MCP name identifies one drawer, even when its words match other tools.
+  const direct = live.find((entry) => entry.mcpToolName === phrase);
+  if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [] };
+
+  const tokens = [...new Set(tokenize(expandPhrases(raw)))];
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.
   if (!phrase || !tokens.length) {
     return { ...base, liveMatches: [...live], upcomingMatches: [...soon] };

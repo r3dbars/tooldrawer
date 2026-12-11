@@ -45,13 +45,13 @@ const APP_ROUTE_META = {
     path: "/",
     title: "ToolDrawer | Free Local AI Tools in Your Browser and AI Chat",
     description:
-      "Free, zero-upload local AI utilities that run 100% on your own device inside Claude, ChatGPT, and any modern browser. Read text aloud with Kokoro Voice and transcribe audio locally with Moonshine.",
+      "Use free tools in your browser or open them from Claude and ChatGPT over MCP. Files you choose in ToolDrawer are processed on your device.",
   },
   "/voice": {
     path: "/voice",
     title: "Kokoro Voice Reader | ToolDrawer",
     description:
-      "Read any draft, email, or article aloud 100% on your own device with Kokoro-82M. Free, private, zero uploads, 8 natural voices, waveform scrubber, and WAV export.",
+      "Paste a draft, email, or article into Kokoro Voice to hear it on your device. Choose a voice, adjust playback, and export a WAV file.",
   },
   "/transcribe": {
     path: "/transcribe",
@@ -288,11 +288,12 @@ function renderCatalogCard(tool) {
   const meta = [tool.model, tool.size].filter(Boolean).map(escapeHtml).join(" &middot; ");
   return `<div class="card">
         <div class="card-head">
-          <span class="tag">${escapeHtml(tool.id)}</span>
+          <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
           <span class="pill ${isLive ? "live" : "soon"}">${isLive ? "Ready now" : "Coming soon"}</span>
         </div>
         <h3>${isLive ? `<a href="${escapeHtml(href)}">${escapeHtml(tool.fullName || tool.name)}</a>` : escapeHtml(tool.fullName || tool.name)}</h3>
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
+        ${isLive && tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
         ${meta ? `<p class="meta">${meta}</p>` : ""}
       </div>`;
 }
@@ -307,119 +308,56 @@ export function renderDocsPage(origin) {
   const bodyHtml = `
     <p class="eyebrow">Documentation</p>
     <h1>How ToolDrawer works</h1>
-    <p class="lead">ToolDrawer is a free drawer of small open-weight AI tools that run 100% on your own device inside Claude, ChatGPT, or any modern web browser. No sign-up, no API keys, and no server uploads.</p>
-    <p class="slogan"><strong>${escapeHtml(BRAND_NAME)}:</strong> ${escapeHtml(BRAND_SLOGAN)}</p>
-
+    <p class="lead">Open a tool in your browser or ask your assistant to open it in chat. Choose your file inside the tool to process it on your device.</p>
     <div class="cta-row">
-      <a class="btn" href="/voice">Open Kokoro Voice</a>
-      <a class="btn secondary" href="/transcribe">Open Audio Transcriber</a>
+      <a class="btn" href="/#add-claude">Add to Claude</a>
+      <a class="btn secondary" href="/#add-chatgpt">Add to ChatGPT</a>
     </div>
 
-    <h2>MCP tools</h2>
-    <p>Connecting ToolDrawer gives your assistant four tools. Two flagship tools open a ready tool in one step, and two discovery tools let the assistant find and launch anything in the drawer, even as it grows.</p>
+    <h2>Connect to your AI client</h2>
+    <p>Use ToolDrawer’s remote MCP server URL. ToolDrawer needs no account or API key.</p>
+    <div class="codebox"><code>${escapedMcpUrl}</code></div>
+    <h3>Claude</h3>
+    <p>On the web or desktop, open <strong>Plugins</strong> (formerly <strong>Customize</strong>) and find <strong>Connectors</strong>. Choose <strong>Add custom connector</strong>, paste the URL and select <strong>No sign-in</strong>. Enable ToolDrawer in chat. Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>.</p>
+    <p>Claude Free allows one custom connector. Team and Enterprise workspaces may need an owner to add it. <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Claude setup guide</a></p>
+    <h3>ChatGPT</h3>
+    <p>On the web, open <strong>Plugins</strong>, select <strong>+</strong> and choose <strong>Add custom MCP server</strong>. Name it ToolDrawer, paste the URL, choose no authentication and review the permissions before creating the plugin.</p>
+    <p>OpenAI supports custom MCP connections on the web for Business, Enterprise and Edu. A Business admin or owner must set up the connection. Enterprise and Edu can also authorize members to do this. <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt">ChatGPT setup and availability</a></p>
+    <p>If your chat can’t show a tool, open its link in your browser or choose a tool below.</p>
+
+    <div class="callout">
+      <p><strong>Working with private files?</strong> Ask to open the tool first. Your chat provider receives anything you put in chat. ToolDrawer’s remote server receives tool arguments, including any text your assistant sends. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/privacy">How sharing works</a></p>
+    </div>
+
+    <h2>MCP tools and example prompts</h2>
+    <p>Ask for any of the ${live.length} ready tools by name, or use these two shortcuts.</p>
     <div class="grid">
       <div class="card">
-        <span class="tag">read_aloud</span>
-        <p><strong>Kokoro Voice Reader</strong> uses <code>Kokoro-82M</code> (~92 MB on CPU or 326 MB on WebGPU) to read drafts, emails, or articles aloud with 8 natural voices, word-by-word follow-along, waveform scrubbing, speed controls, and WAV export.</p>
-      </div>
-      <div class="card">
-        <span class="tag">transcribe_audio</span>
-        <p><strong>Audio Transcriber</strong> uses <code>Moonshine-Tiny</code> (~50 MB) to transcribe MP3, M4A, WAV, OGG, WebM, MP4 files or live microphone recordings locally with timestamps and one-click chat handoff.</p>
-      </div>
-      <div class="card">
         <span class="tag">find_tool</span>
-        <p><strong>Find a Local Tool</strong> searches the ToolDrawer catalog so your assistant can answer "Does ToolDrawer have something for this?" It returns <code>readyNow</code> tools (with a <code>webUrl</code> and how to open them) and <code>comingSoon</code> tools. Pure text, so no app window pops open.</p>
+        <p>Search the catalog without opening a tool.</p>
+        <p class="prompt">"Does ToolDrawer have a tool to transcribe a voice memo?"</p>
       </div>
       <div class="card">
         <span class="tag">open_tool</span>
-        <p><strong>Open a ToolDrawer Tool</strong> launches any ready tool inside chat by <code>tool_id</code> (for example <code>voice</code> or <code>transcribe</code>). If a tool is still in the workshop, it returns <code>status: "soon"</code> with the tools you can use today.</p>
+        <p>Open a ready tool by its <code>tool_id</code>, such as <code>voice</code>.</p>
+        <p class="prompt">"Open ToolDrawer’s voice reader so I can paste my draft."</p>
       </div>
-    </div>
-
-    <h2>What is in the drawer</h2>
-    <p>${live.length} ready ${live.length === 1 ? "tool" : "tools"}${upcoming.length ? ` and ${upcoming.length} on the way` : ""}. Every ready tool runs on your device after a one-time model download.</p>
-    <div class="grid">
       ${drawerCards}
     </div>
 
     <h2>How local model caching works</h2>
-    <p>Your browser downloads the model from ToolDrawer’s static files on Cloudflare or from Hugging Face. Your text and audio stay on your device.</p>
-    <ul>
-      <li><strong>Cold start:</strong> Downloads once (~92 MB on CPU or 326 MB on WebGPU for Kokoro Voice, ~50 MB for Moonshine Transcriber).</li>
-      <li><strong>Warm runs:</strong> Your browser can reuse saved models between visits. Private windows and some chat hosts may need another download.</li>
-      <li><strong>Full control:</strong> Your text, audio files, and microphone recordings stay on your device. You can clear cached models at any time from the app footer or your browser settings.</li>
-    </ul>
+    <p>Your browser downloads the model a tool needs and can reuse it on later visits. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
 
-    <h2>Connect to your AI client</h2>
-    <p>Use this public MCP connector URL. No OAuth, no login, and no API key required:</p>
-    <div class="codebox"><code>${escapedMcpUrl}</code></div>
-
-    <h3>Claude (Desktop, Web, Mobile)</h3>
-    <ol>
-      <li>Open <strong>Settings</strong>, then go to <strong>Connectors</strong>.</li>
-      <li>Click <strong>Add custom connector</strong> and paste <code>${escapedMcpUrl}</code>.</li>
-      <li>Save and enable ToolDrawer in your chat. <code>read_aloud</code>, <code>transcribe_audio</code>, and <code>open_tool</code> open inline as interactive local apps; <code>find_tool</code> answers in plain text.</li>
-    </ol>
-
-    <h3>ChatGPT</h3>
-    <ol>
-      <li>Open <strong>Settings</strong>, then go to <strong>Apps &amp; Connectors</strong> (with developer or custom MCP connectors enabled).</li>
-      <li>Add a new MCP connector using <code>${escapedMcpUrl}</code> with no authentication.</li>
-      <li>Ask ChatGPT what ToolDrawer can do, to read a draft aloud, or to open the audio transcriber inside chat.</li>
-    </ol>
-
-    <h3>Cursor and VS Code</h3>
-    <p>Add ToolDrawer as a remote HTTP MCP server in your workspace or user MCP configuration:</p>
-    <div class="codebox"><code>{
-  "mcpServers": {
-    "tooldrawer": {
-      "url": "${escapedMcpUrl}"
-    }
-  }
-}</code></div>
-    <p>If your editor does not render interactive MCP Apps inline, ToolDrawer returns a direct one-click web link (<code>${escapeHtml(origin)}/voice</code> or <code>${escapeHtml(origin)}/transcribe</code>) preloaded with your text.</p>
-
-    <h3>LM Studio</h3>
-    <p>Open <strong>Program</strong>, then <strong>Install</strong>, then <strong>Edit mcp.json</strong> in LM Studio and add the same remote server entry pointing to <code>${escapedMcpUrl}</code>.</p>
-
-    <h3>CLIs (Claude Code, Codex, and terminal agents)</h3>
-    <p>Register the remote HTTP endpoint in your CLI:</p>
+    <h2>Other MCP clients</h2>
+    <p>In Cursor, VS Code, LM Studio or a terminal client, add the URL above as a remote HTTP MCP server. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
+    <h3>Claude Code</h3>
     <div class="codebox"><code>claude mcp add --transport http tooldrawer ${escapedMcpUrl}</code></div>
-    <p>When called from a terminal without an embedded UI frame, each tool returns a direct clickable <code>webUrl</code> so you can open the local tool in your browser in one click.</p>
-
-    <h2>Example prompts</h2>
-    <div class="grid">
-      <div class="card">
-        <span class="tag">find_tool</span>
-        <p class="prompt">"Does ToolDrawer have a tool to transcribe a voice memo?"</p>
-      </div>
-      <div class="card">
-        <span class="tag">find_tool</span>
-        <p class="prompt">"What can ToolDrawer do on my laptop without uploading anything?"</p>
-      </div>
-      <div class="card">
-        <span class="tag">read_aloud</span>
-        <p class="prompt">"Read my launch email aloud with Kokoro using the Bella voice so I can hear any awkward phrasing before I send it."</p>
-      </div>
-      <div class="card">
-        <span class="tag">transcribe_audio</span>
-        <p class="prompt">"Open the local audio transcriber so I can drop in my walk-and-talk voice memo, then pull out the top 5 action items."</p>
-      </div>
-      <div class="card">
-        <span class="tag">open_tool</span>
-        <p class="prompt">"Open ToolDrawer's voice tool and read this summary to me."</p>
-      </div>
-      <div class="card">
-        <span class="tag">open_tool</span>
-        <p class="prompt">"Launch ToolDrawer's transcriber so I can transcribe this M4A recording locally without uploading it anywhere."</p>
-      </div>
-    </div>
   `;
 
   return renderShell({
     title: "Documentation | ToolDrawer",
     description:
-      "Plain-English guide to ToolDrawer: the four MCP tools (read_aloud, transcribe_audio, find_tool, open_tool), local browser model caching, connecting to Claude, ChatGPT, Cursor, VS Code, LM Studio, and CLIs, plus example prompts.",
+      "Connect ToolDrawer to Claude or ChatGPT, try example prompts for each MCP tool, and learn how local file processing and chat sharing work.",
     pathname: "/docs",
     origin,
     activeNav: "docs",
@@ -428,29 +366,24 @@ export function renderDocsPage(origin) {
 }
 
 export function renderPrivacyPage(origin) {
-  const liveNames = liveTools()
-    .map((tool) => `${escapeHtml(tool.name)}${tool.model ? ` (${escapeHtml(tool.model)})` : ""}`)
-    .join(", ");
-
   const bodyHtml = `
     <p class="eyebrow">Privacy Policy</p>
-    <h1>Your audio and text never leave your device.</h1>
-    <p class="lead">Effective date: December 11, 2026. ToolDrawer runs local AI models directly in your browser with zero uploads and zero tracking.</p>
-    <p class="slogan"><strong>${escapeHtml(BRAND_NAME)}:</strong> ${escapeHtml(BRAND_SLOGAN)}</p>
+    <h1>What stays on your device?</h1>
+    <p class="lead">Effective December 11, 2026. ToolDrawer processes files you choose inside a tool on your device. Chat messages and remote tool calls travel over the network.</p>
 
     <div class="callout">
-      <p><strong><span class="local-dot" aria-hidden="true"></span> The short version:</strong> We do not collect, store, log, sell, or share your text, audio files, microphone recordings, or transcripts. All AI inference runs locally on your own hardware.</p>
+      <p><strong><span class="local-dot" aria-hidden="true"></span> For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>
     </div>
 
-    <h2>1. Zero data collection</h2>
-    <p>ToolDrawer does not require an account, email address, login, or API key. We do not run analytics trackers, advertising pixels, session recorders, or third-party tracking cookies.</p>
+    <h2>1. Accounts and tracking</h2>
+    <p>ToolDrawer requires no account, email address or API key. We do not run analytics trackers, advertising pixels, session recorders or third-party tracking cookies.</p>
 
-    <h2>2. 100% on-device processing</h2>
-    <p>Every ready tool${liveNames ? ` (currently ${liveNames})` : ""} runs locally inside your browser or your AI client's sandboxed iframe via WebAssembly and WebGPU. The flagship MCP tools <code>read_aloud</code> (Kokoro-82M) and <code>transcribe_audio</code> (Moonshine-Tiny), and any tool opened with <code>open_tool</code>, never upload your drafts, audio clips, or transcripts to ToolDrawer's servers.</p>
+    <h2>2. Local processing</h2>
+    <p>ToolDrawer runs its models in your browser or the interactive view inside your chat app. Files you select there and audio you record there stay on your device during processing.</p>
+    <p>Redact suggests masks and can miss details. Review every page and black out anything else before saving or sharing.</p>
 
-    <p>Open sensitive files directly in the local tool. A file or message you put in the chat itself is already shared with that chat provider. Redact suggests masks and can miss details. Review every page and black out anything else before saving or sharing.</p>
-    <h2>3. Catalog search</h2>
-    <p>The <code>find_tool</code> MCP tool only searches ToolDrawer's built-in list of tools and returns static descriptions. The search words your assistant sends are used to answer that one request and are not stored.</p>
+    <h2>3. Remote MCP requests</h2>
+    <p>When your assistant calls a tool, it sends the tool name and arguments to <code>${escapeHtml(origin)}/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>, <code>redact</code> or <code>audiobook</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
 
     <h2>4. Model and library downloads</h2>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
@@ -462,11 +395,11 @@ export function renderPrivacyPage(origin) {
     <h2>6. Local-only microphone usage</h2>
     <p>Microphone access is only requested if you explicitly press Record inside the Audio Transcriber. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
 
-    <h2>7. MCP chat host handoff</h2>
-    <p>When you use ToolDrawer inside an MCP host such as Claude or ChatGPT, the host sends tool arguments (such as text you asked it to read aloud, or a tool_id to open) to launch the local widget. If you click <strong>Send to Chat</strong> in Transcribe, Extract or Redact, the displayed result text is handed back to your active chat session through the host's MCP App bridge and is then governed by that chat host's privacy policy.</p>
+    <h2>7. Sharing results with chat</h2>
+    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as a recording’s filename, to the assistant’s context. You may see no new message in the conversation. Your provider’s privacy policy applies to what you share.</p>
 
     <h2>8. Infrastructure</h2>
-    <p>The static web shell and stateless MCP metadata endpoint (<code>${escapeHtml(origin)}/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>
+    <p>The static web shell and stateless MCP endpoint (<code>${escapeHtml(origin)}/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>
 
     <h2>9. Contact</h2>
     <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or open an issue on <a href="https://github.com/r3dbars/tooldrawer/issues" rel="noopener noreferrer">GitHub</a>.</p>
@@ -475,7 +408,7 @@ export function renderPrivacyPage(origin) {
   return renderShell({
     title: "Privacy Policy | ToolDrawer",
     description:
-      "ToolDrawer Privacy Policy: zero data collection, 100% on-device audio and text processing, zero accounts, local browser cache storage, and local-only microphone access.",
+      "Learn which files ToolDrawer processes locally, what the remote MCP server receives, and how you can share results with your chat provider.",
     pathname: "/privacy",
     origin,
     activeNav: "privacy",

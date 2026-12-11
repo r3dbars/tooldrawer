@@ -1,29 +1,47 @@
 // Render in real time so the original audio clock and burned captions agree.
 export async function recordCaptions(ctx, src, rows) {
+  const { signal } = ctx;
+  signal.throwIfAborted();
   const video = document.createElement("video");
-  video.playsInline = true;
-  video.src = src;
-  video.preload = "auto";
-  const audio = new AudioContext();
-  const destination = audio.createMediaStreamDestination();
-  audio.createMediaElementSource(video).connect(destination);
-  let recorder, frame, stream;
+  let audio, destination, recorder, frame, stream, timer, fail;
+  const interrupted = new Promise((_, reject) => {
+    fail = () => reject(new Error("Video export interrupted."));
+  });
   try {
-    await audio.resume();
-    await new Promise((resolve, reject) => {
+    const mimeType = [
+      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+      "video/webm;codecs=vp8,opus",
+      "video/mp4",
+    ].find((m) => MediaRecorder.isTypeSupported(m));
+    const canvas = document.createElement("canvas");
+    if (!mimeType || !canvas.captureStream) throw new Error("Video recording unavailable.");
+    audio = new AudioContext();
+    destination = audio.createMediaStreamDestination();
+    audio.createMediaElementSource(video).connect(destination);
+    signal.addEventListener("abort", fail);
+    // Bound startup, stalled playback and finalization without limiting clip length.
+    let renderedTime = 0, lastTime = 0;
+    timer = setInterval(() => {
+      if (renderedTime === lastTime) fail();
+      lastTime = renderedTime;
+    }, 15000);
+    video.playsInline = true;
+    video.preload = "auto";
+    video.onerror = fail;
+    const loaded = new Promise((resolve) => {
       video.onloadeddata = resolve;
-      video.onerror = () => reject(new Error("Could not decode video. Save subtitles instead."));
+      video.src = src;
       if (video.readyState >= 2) resolve();
     });
-    ctx.signal.throwIfAborted();
+    await Promise.race([interrupted, Promise.all([audio.resume(), loaded])]);
+    signal.throwIfAborted();
     if (!video.videoWidth) throw new Error("No video track found.");
-    const canvas = document.createElement("canvas");
     const ratio = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
     const w = (canvas.width = 2 * Math.round((video.videoWidth * ratio) / 2)),
       h = (canvas.height = 2 * Math.round((video.videoHeight * ratio) / 2));
     const g = canvas.getContext("2d"),
       font = Math.max(14, Math.round(Math.min(w, h) * 0.061));
-    function draw() {
+    function paint() {
       g.drawImage(video, 0, 0, w, h);
       const current = rows.find((row) => row.start <= video.currentTime && row.end > video.currentTime);
       if (current?.text) {
@@ -44,41 +62,62 @@ export async function recordCaptions(ctx, src, rows) {
           g.fillText(line, w / 2, y, w * 0.86);
         });
       }
-      if (!ctx.signal.aborted)
-        ctx.status("Rendering video · Keep this tab open", video.currentTime / video.duration);
-      frame = requestAnimationFrame(draw);
+      renderedTime = video.currentTime;
+      ctx.status("Rendering video · Keep this tab open", renderedTime / video.duration);
+    }
+    function draw() {
+      try {
+        paint();
+        frame = requestAnimationFrame(draw);
+      } catch {
+        fail();
+      }
     }
     stream = canvas.captureStream(30);
     stream.addTrack(destination.stream.getAudioTracks()[0]);
-    const mimeType = [
-      "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-      "video/webm;codecs=vp8,opus",
-      "video/mp4",
-    ].find((m) => MediaRecorder.isTypeSupported(m));
-    if (!mimeType) throw new Error("Video export unavailable. Save the subtitles instead.");
     recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 5000000 });
     const parts = [];
-    return await new Promise((resolve, reject) => {
-      ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true });
+    const stopped = new Promise((resolve) => {
       recorder.ondataavailable = (e) => {
         if (e.data.size) parts.push(e.data);
       };
-      recorder.onerror = () => reject(new Error("Could not encode video. Try a shorter clip."));
-      recorder.onstop = () =>
-        parts.length
-          ? resolve(new Blob(parts, { type: mimeType.split(";")[0] }))
-          : reject(new Error("No video recorded."));
-      video.onended = () => recorder.stop();
-      video.onerror = () => reject(new Error("The video could not finish playing."));
-      recorder.start(1000);
-      draw();
-      video.play().catch(reject);
+      recorder.onerror = fail;
+      recorder.onstop = () => (video.ended && parts.length ? resolve() : fail());
+      video.onended = () => {
+        try {
+          recorder.stop();
+        } catch {
+          fail();
+        }
+      };
     });
+    recorder.start(1000);
+    draw();
+    video.play().catch(fail);
+    await Promise.race([interrupted, stopped]);
+    signal.throwIfAborted();
+    return new Blob(parts, { type: mimeType.split(";")[0] });
+  } catch (cause) {
+    signal.throwIfAborted();
+    throw new Error("Could not create video here. Save SRT or VTT subtitles instead.", { cause });
   } finally {
-    cancelAnimationFrame(frame);
+    signal.removeEventListener("abort", fail);
+    clearInterval(timer);
+    if (frame != null) cancelAnimationFrame(frame);
+    if (recorder) {
+      recorder.ondataavailable = recorder.onerror = recorder.onstop = null;
+      try {
+        if (recorder.state !== "inactive") recorder.stop();
+      } catch {}
+    }
+    stream?.getVideoTracks().forEach((t) => t.stop());
+    destination?.stream.getTracks().forEach((t) => t.stop());
+    try {
+      audio?.close().catch(() => {});
+    } catch {}
+    video.onloadeddata = video.onended = video.onerror = null;
     video.pause();
-    if (recorder?.state === "recording") recorder.stop();
-    stream?.getTracks().forEach((t) => t.stop());
-    await audio.close();
+    video.removeAttribute("src");
+    video.load();
   }
 }

@@ -1,3 +1,4 @@
+import { save } from "./controls.js";
 import { tick, chime } from "../ui/sfx.js";
 
 import { createEngine, modelError, preferSmallVoice } from "./engine.js";
@@ -73,8 +74,8 @@ function noise(i, s) {
 // Bound long unpunctuated text before Kokoro's tokenizer truncates it.
 // Prefer word boundaries and keep Unicode code points intact.
 export function splitSentences(text) {
-  // Only split at word boundaries. Decimals, domains and initials belong to their word.
-  const groups = text.replace(/\s+/g, " ").trim().split(/(?<=[.!?]["'”’)\]]*) (?=\S)/u);
+  // Do not turn a decimal, a domain or an email address into separate utterances.
+  const groups = text.replace(/\s+/g, " ").trim().match(/.+?(?:[.!?]+["'”’)\]]*(?= |$)|$)/gu) || [];
   return groups.flatMap(group => {
     const parts = [];
     let rest = group.trim();
@@ -147,7 +148,7 @@ export function createVoiceTool({
 }) {
   const engine = createEngine("voice");
   const takeCache = new Map();
-  let revision = 0;
+  let revision = 0, playRevision = 0;
   let progressTimer;
   const MAX_TAKES = 6;
 
@@ -207,8 +208,7 @@ export function createVoiceTool({
 
     <section class="deck" aria-label="Waveform">
       <div class="deck-top">
-        <span class="l"><i class="lamp"></i><span id="v-deckLeft">af_heart · 24 kHz</span></span>
-        <span id="v-deckRight">0 bytes uploaded</span>
+        <span class="l"><i class="lamp"></i><span id="v-deckLeft" role="status"></span></span>
         <button id="v-cancel" type="button" class="ghost" hidden>Cancel</button>
       </div>
       <div class="wave" id="v-waveBox">
@@ -253,7 +253,7 @@ export function createVoiceTool({
   const editor = $("#v-editor");
   const editBtn = $("#v-editBtn");
   const deckLeft = $("#v-deckLeft");
-  const deckRight = $("#v-deckRight");
+  const deckHeader = $(".deck-top");
   const modelSelect = $("#v-model");
   let choice;
   async function prepareChoice() {
@@ -416,6 +416,7 @@ export function createVoiceTool({
 
   function buildReader() {
     reader.textContent = "";
+    reader.scrollTop = 0;
     const hasAudio = Boolean(state.activeTake);
     reader.classList.toggle("preview-only", !hasAudio);
     $("#v-stageLabel").textContent = hasAudio ? "Follow along" : "Your text";
@@ -490,6 +491,12 @@ export function createVoiceTool({
     }
     if (pos.on !== lastOn) {
       state.segs[pos.idx].wEls.forEach((w, j) => w.classList.toggle("on", j < pos.on));
+      const word = state.segs[pos.idx].wEls[Math.max(0, pos.on - 1)];
+      if (word && reader.scrollHeight > reader.clientHeight) {
+        const bounds = reader.getBoundingClientRect(), line = word.getBoundingClientRect();
+        if (line.top < bounds.top || line.bottom > bounds.bottom)
+          reader.scrollTop += line.top - bounds.top - reader.clientHeight / 3;
+      }
       lastOn = pos.on;
     }
   }
@@ -510,10 +517,23 @@ export function createVoiceTool({
   }
 
   function syncDeckHeader() {
-    if (state.synthesizing) return;
-    const srKhz = state.activeTake ? Math.round((state.activeTake.sampleRate || 24000) / 1000) : 24;
-    deckLeft.textContent = `${state.voice.id} · ${srKhz} kHz`;
-    deckRight.textContent = state.activeTake?.speedLabel || "0 bytes uploaded";
+    deckHeader.hidden = !state.synthesizing;
+    deckLeft.textContent = state.synthesizing ? "Preparing audio…" : "";
+  }
+
+  async function playTake() {
+    const take = state.activeTake;
+    if (!take) return;
+    const attempt = ++playRevision;
+    syncDeckHeader();
+    try {
+      await audio.play();
+    } catch (error) {
+      if (attempt !== playRevision || take !== state.activeTake || error.name === "AbortError") return;
+      setPlayingVisual(false);
+      deckLeft.textContent = "Audio ready. Tap Play to listen.";
+      deckHeader.hidden = false;
+    }
   }
 
   function syncUI() {
@@ -688,7 +708,7 @@ export function createVoiceTool({
 
   function setSynthesizingVisual(on) {
     state.synthesizing = on;
-    deckRight.hidden = on;
+    syncDeckHeader();
     $("#v-cancel").hidden = !on;
     playBtn.classList.toggle("is-loading", on);
     playBtn.setAttribute("aria-label", on ? "Generating audio" : "Play");
@@ -723,6 +743,7 @@ export function createVoiceTool({
   }
 
   function applyTake(key, take, morphWave = true) {
+    playRevision++;
     state.activeTakeKey = key;
     state.activeTake = take;
     state.segs = take.segs;
@@ -762,7 +783,7 @@ export function createVoiceTool({
         seek(state.segs[jumpToSentence].start);
       }
       if (autoPlay) {
-        audio.play().catch(() => { deckRight.textContent = "Ready · tap play"; });
+        await playTake();
       }
       return cached;
     }
@@ -787,7 +808,6 @@ export function createVoiceTool({
       const segMeta = [];
       let sampleRate = 24000;
       let cursorSec = 0;
-      let t0 = performance.now();
       for (let i = 0; i < sentences.length; i++) {
         const generating = () => {
           setProgress(45 + 55 * i / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
@@ -797,7 +817,6 @@ export function createVoiceTool({
         const out = await engine.run({ text: sentences[i], voice: voice.id }, event => {
           if (job !== revision) return;
           if (event.phase === "ready") {
-            if (!i) t0 = performance.now();
             onCacheChanged?.();
             generating();
           } else {
@@ -825,21 +844,19 @@ export function createVoiceTool({
         peaks.set(bins, pos);
         pos += bins.length;
       }
-      const elapsedSec = Math.max(0.05, (performance.now() - t0) / 1000);
       const total = cursorSec;
       const wavBlob = encodeWav(chunks, sampleRate);
       const url = URL.createObjectURL(wavBlob);
       const segs = buildRealSegments(segMeta);
-      const rtf = (total / elapsedSec).toFixed(1);
 
       const take = {
         url,
+        blob: wavBlob,
         bytes: wavBlob.size + peaks.byteLength,
         peaks,
         sampleRate,
         total,
         segs,
-        speedLabel: `${rtf}× live · 0 bytes uploaded`,
       };
       const finalKey = takeKeyFor(voice.id, raw);
       storeTake(finalKey, take);
@@ -855,11 +872,7 @@ export function createVoiceTool({
         seek(state.segs[jumpToSentence].start);
       }
       if (autoPlay) {
-        try {
-          await audio.play();
-        } catch {
-          deckRight.textContent = "Ready · tap play";
-        }
+        await playTake();
       }
       return take;
     } catch (err) {
@@ -875,6 +888,11 @@ export function createVoiceTool({
 
   function invalidateTake(morphWave = true) {
     cancelSynthesis();
+    clearTimeout(progressTimer);
+    setProgress(null);
+    state.dragging = false;
+    state.hoverX = null;
+    hideTip();
     showError("");
     syncChips();
     if (!audio.paused) audio.pause();
@@ -884,6 +902,11 @@ export function createVoiceTool({
     if (cached) {
       applyTake(key, cached, morphWave);
       return;
+    }
+    playRevision++;
+    if (audio.hasAttribute("src")) {
+      audio.removeAttribute("src");
+      audio.load();
     }
     state.activeTakeKey = null;
     state.activeTake = null;
@@ -914,8 +937,9 @@ export function createVoiceTool({
     if (audio.paused || audio.ended) {
       if (state.t >= state.total - 0.06) seek(0);
       audio.playbackRate = state.speed;
-      audio.play().catch(() => { deckRight.textContent = "Ready · tap play"; });
+      await playTake();
     } else {
+      playRevision++;
       audio.pause();
     }
   }
@@ -1042,13 +1066,7 @@ export function createVoiceTool({
       take = await synthesizeCurrent({ autoPlay: false });
     }
     if (!take) return;
-    const a = document.createElement("a");
-    a.href = take.url;
-    a.download = `tooldrawer-${state.voice.id}.wav`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    flashDone(wavBtn);
+    if (await save(take.blob, `tooldrawer-${state.voice.id}.wav`) && take === state.activeTake) flashDone(wavBtn);
   });
 
   sendBtn.addEventListener("click", async () => {
@@ -1086,13 +1104,13 @@ export function createVoiceTool({
     }
     if (state.segs[idx]) {
       seek(state.segs[idx].start);
-      if (audio.paused) audio.play().catch(() => {});
+      if (audio.paused) await playTake();
     }
   }
 
   function editPreview() {
     if (state.activeTake || !isStandalone()) return false;
-    if (!state.synthesizing) enterEdit();
+    enterEdit();
     return true;
   }
   reader.addEventListener("click", (e) => {
@@ -1117,6 +1135,7 @@ export function createVoiceTool({
 
   function enterEdit() {
     cancelSynthesis();
+    playRevision++;
     audio.pause();
     const h = reader.offsetHeight;
     state.editing = true;
@@ -1169,7 +1188,7 @@ export function createVoiceTool({
   }
 
   canvas.addEventListener("pointerdown", (e) => {
-    if (!state.total) return;
+    if (!state.activeTake) return;
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {
@@ -1184,7 +1203,7 @@ export function createVoiceTool({
     showTip(x);
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!state.total) return;
+    if (!state.activeTake) return;
     const x = xOf(e);
     if (e.pointerType === "mouse" || state.dragging) {
       state.hoverX = x;
@@ -1228,7 +1247,7 @@ export function createVoiceTool({
 
   document.addEventListener("keydown", (e) => {
     if (container.hidden) return;
-    if (document.body.classList.contains("modal-open")) return;
+    if (document.body.classList.contains("modal-open") || document.querySelector("dialog[open]")) return;
     const tg = e.target || {};
     const tag = tg.tagName;
     if (tg === editor) {
@@ -1279,6 +1298,7 @@ export function createVoiceTool({
     },
     onDeactivate() {
       cancelSynthesis();
+      playRevision++;
       engine.deactivate();
       audio.pause();
       if (state.editing) exitEdit();

@@ -14,7 +14,8 @@
     "release": "node scripts/release.mjs",
     "models": "node scripts/models.mjs",
     "qa": "playwright test --config=tests/qa/playwright.config.mjs",
-    "qa:report": "playwright show-report dist/qa/html"
+    "qa:report": "playwright show-report dist/qa/html",
+    "package:plugin": "mkdir -p dist && cd plugin && zip -X -q - plugin.json mcp.json assets/tooldrawer.png > ../dist/tooldrawer-plugin.zip && unzip -t ../dist/tooldrawer-plugin.zip"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4"

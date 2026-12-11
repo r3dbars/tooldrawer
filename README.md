@@ -2,9 +2,9 @@
 
 **Free, private local AI tools inside Claude, ChatGPT, and your browser.**
 
-ToolDrawer (`tooldrawer.app`) is an open-source, zero-upload utility drawer of small open-weight AI models that run 100% on your own device via WebAssembly and WebGPU.
+ToolDrawer runs small open-weight models in a browser or compatible chat app using WebAssembly and WebGPU.
 
-No installs. No API keys. No sign-up. Nothing gets uploaded to a server.
+Choose private files inside the panel for on-device processing. Chat arguments pass through the hosted MCP endpoint. No ToolDrawer account or API key is required.
 
 ## Why ToolDrawer?
 
@@ -14,14 +14,14 @@ Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-
 
 ## Supported Tools
 
-The two direct MCP tools are declared read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`) and process all user data strictly on-device.
+One hosted connector exposes ten read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
 - **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and silent context handoff back to chat (`updateModelContext`).
 
 ### File tools
 
-Use `find_tool` to discover a tool and `open_tool` with its ID to open the local panel. Each ID also has a standalone route at `/<id>`. Choose files **inside the tool**. Files attached to a chat are subject to the chat provider's own policies. In hosts that restrict downloads, workers, or recording, open the standalone route instead.
+Each tool below has a direct MCP call matching its ID, except that `clean-audio` uses `clean_audio`. Use `find_tool` to discover a tool and `open_tool` with its ID to open the local panel. Each ID also has a standalone route at `/<id>`. Choose files **inside the tool**. Files attached to a chat are subject to the chat provider's own policies. In hosts that restrict downloads, workers, or recording, open the standalone route instead.
 
 | ID | Input and output |
 | --- | --- |
@@ -36,7 +36,7 @@ Use `find_tool` to discover a tool and `open_tool` with its ID to open the local
 
 Printed-text recognition uses English Tesseract. PDF text is extracted directly when available. Redact renders each PDF page before OCR to avoid retaining the original text layer. The tools run in browser memory. Large media, long recordings and complex scans can exceed phone memory. The sample audio and video use locally synthesized Kokoro narration. The noise sample adds synthetic pink noise.
 
-Run `node tests/studio-browser.mjs http://127.0.0.1:8787` with Chrome and the optional Playwright install described below. It exercises all eight samples with real model downloads and checks for page errors, unexpected writes over HTTP and panel overflow.
+Run `npm run qa` for real browser and simulated MCP host tests. See [browser QA](docs/browser-qa.md) for individual reproduction commands, downloadable output verification, screenshots and traces.
 
 ## Connect ToolDrawer
 
@@ -48,10 +48,12 @@ Add this URL as a custom remote MCP connector (no auth or API key required):
 https://tooldrawer.app/mcp
 ```
 
-- **Claude (Desktop, Web, Mobile):** Settings -> Connectors -> Add custom connector -> paste `https://tooldrawer.app/mcp`.
-- **ChatGPT:** Settings -> Apps & Connectors -> Add custom MCP connector -> paste `https://tooldrawer.app/mcp`.
+- [Connect Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp). Review the prefilled URL, choose No sign-in and confirm. Workspace permissions apply.
+- [ChatGPT Plugins](https://chatgpt.com/plugins) on the web. Choose **+ → Add custom MCP server**, use the hosted URL with no authentication, review the permissions and install if eligible.
 - **Cursor / VS Code / LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
 - **CLIs (Claude Code, Codex):** Run `claude mcp add --transport http tooldrawer https://tooldrawer.app/mcp`. In clients that do not render interactive MCP Apps inline, each tool returns a direct clickable `webUrl` (`https://tooldrawer.app/voice` or `https://tooldrawer.app/transcribe`).
+
+Run `npm run package:plugin` to create the portable remote MCP plugin archive in `dist/tooldrawer-plugin.zip`. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 
 ### Standalone Web App & Pages
 
@@ -67,8 +69,8 @@ https://tooldrawer.app/mcp
 
 The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 
-- **Zero data collection:** ToolDrawer does not collect, store, log, sell, or share your text, audio files, microphone recordings, or transcripts.
-- **100% on-device execution:** `Kokoro-82M` and `Moonshine-Tiny` run locally inside your browser or your AI client's sandboxed iframe. User text and audio never leave your device for ToolDrawer's servers.
+- **Inputs**. Files selected in a tool stay on the device for processing. Chat text passed as arguments reaches the hosted server. Avoid private text in shareable URLs.
+- **Sharing**. Send to chat deliberately shares results with the host. Choosing Save via chat app passes the exported file to a host that supports downloads. Use the standalone site to keep files outside chat.
 - **Zero accounts or tracking:** No login, no API keys, no analytics trackers, and no third-party advertising cookies.
 - **Model downloads** come from Cloudflare R2 at `models.tooldrawer.app`. Hugging Face and jsDelivr provide backup downloads. jsDelivr also supplies the runtime modules. The optional sample clip comes from Hugging Face. Browser settings and free space determine whether cached models survive between visits.
 - **Local-only microphone usage:** Microphone permission is requested only when you click Record inside Audio Transcriber. Audio stays strictly in local memory and is never uploaded.
@@ -80,7 +82,7 @@ Voice uses full-precision WebGPU on capable desktops. Choose CPU in the voice me
 
 The standalone pages enable cross-origin isolation for threaded WebAssembly. Chat clients control their own isolation and worker policies. If a host blocks workers, inference can run on the page thread and may affect responsiveness. Downloads stop after 60 seconds without progress. Each inference step has a 90-second limit. Cancellation terminates the worker, and a failed GPU computation can retry once on the CPU. A chat host running inference on the page thread cannot interrupt a synchronous calculation.
 
-Run `npm test` for the offline engine checks. For the optional browser benchmark, use an installed copy of Chrome and install Playwright locally with `npm install --no-save --package-lock=false playwright`. Start the site, then run the following in another terminal. The benchmark downloads real models into a fresh browser context and measures the default Voice text and 11-second Transcribe sample, followed by two reloads each. The test clicks 500 ms after the tool appears, checks that reloads request no additional model files and can require the mirror or WebGPU explicitly. A longest task of zero means Chrome saw no main-thread task of 50 ms or longer during that interval.
+Run `npm test` for the offline checks. After `npm ci`, start the site with `npm run dev`, then run the following with Google Chrome installed.
 
 ```bash
 node tests/audio-bench.mjs http://127.0.0.1:8787

@@ -8,12 +8,21 @@ export function mountDrawer(tool, options) {
   const { container, onStatusHtml } = options;
   const studio = el("div", "studio"),
     pick = el("input"),
-    hero = button("", () => pick.click()),
+    hero = button("", () => {
+      // Some chat hosts silently ignore the native chooser.
+      try {
+        pick.click();
+        if (!options.isStandalone() && !job) unavailable();
+      } catch {
+        unavailable();
+      }
+    }),
     face = el("div", "intake"),
     body = el("div", "output"),
     notice = el("div", "note"),
     progress = el("progress"),
     cancel = button("Cancel", stop),
+    retry = button("Retry", null),
     clear = button("Start over", reset);
   pick.type = "file";
   pick.accept = tool.accept;
@@ -33,29 +42,43 @@ export function mountDrawer(tool, options) {
   const fileName = el("span", "filename");
   const head = line(fileName, clear);
   face.append(hero);
-  studio.append(pick, face, head, body, info, cancel);
+  studio.append(pick, face, head, body, info, cancel, retry);
   container.append(studio);
   let job,
     urls = [],
     disposers = [],
+    edited = false,
     paste,
     mode;
-  const view = (busy = false) => {
-    head.hidden = !face.hidden;
-    clear.hidden = !body.childElementCount && !face.hidden;
+  const view = () => {
+    const busy = !!job;
+    retry.hidden = busy || !retry.onclick;
+    head.hidden = !face.hidden && retry.hidden;
     progress.hidden = cancel.hidden = !busy;
     face.inert = body.inert = busy;
     info.hidden = !busy && !notice.textContent;
     onStatusHtml("<b>" + tool.model + "</b> · " + (busy ? "Working" : "Local"));
   };
+  function warn(...message) {
+    notice.replaceChildren(...message);
+    view();
+  }
+  function unavailable(message = "No file picker? Open ") {
+    const link = el("a", "note", "tooldrawer.app" + tool.path);
+    link.href = "https://" + link.textContent;
+    link.target = "_blank";
+    link.rel = "noreferrer";
+    warn(message, link, " in your browser.");
+  }
   function stop() {
     job?.abort();
     job = null;
-    notice.textContent = "Stopped. You can try again.";
-    view();
+    warn("Stopped. You can try again.");
   }
   function reset() {
-    stop();
+    job?.abort();
+    job = retry.onclick = null;
+    edited = false;
     for (const f of disposers) f();
     disposers = [];
     for (const url of urls) URL.revokeObjectURL(url);
@@ -78,7 +101,12 @@ export function mountDrawer(tool, options) {
   async function run(work) {
     if (job) return;
     const local = (job = new AbortController()),
-      signal = local.signal;
+      signal = local.signal,
+      start = urls.length;
+    signal.onabort = () => {
+      body.querySelector(".chapters")?.replaceChildren();
+      for (const url of urls.splice(start)) URL.revokeObjectURL(url);
+    };
     const ctx = {
       ...options,
       tool,
@@ -87,7 +115,8 @@ export function mountDrawer(tool, options) {
       mode: mode?.value,
       run,
       cleanup(f) {
-        disposers.push(f);
+        if (signal.aborted) f();
+        else disposers.push(f);
       },
       url(blob) {
         signal.throwIfAborted();
@@ -97,6 +126,7 @@ export function mountDrawer(tool, options) {
       },
       status(message, fraction) {
         signal.throwIfAborted();
+        if (job !== local) return;
         notice.textContent = message;
         if (fraction == null) progress.removeAttribute("value");
         else progress.value = fraction;
@@ -105,22 +135,23 @@ export function mountDrawer(tool, options) {
         signal.throwIfAborted();
         face.hidden = true;
         body.replaceChildren(...nodes);
-        head.hidden = false;
-        clear.hidden = false;
       },
     };
     ctx.status("Opening locally…");
-    view(true);
+    view();
     try {
       await work(ctx);
       signal.throwIfAborted();
+      retry.onclick = null;
       notice.textContent = "";
       options.onResult?.();
       options.onCacheChanged?.();
     } catch (e) {
       if (!signal.aborted) {
-        console.warn("ToolDrawer", tool.id, e.name);
-        notice.textContent = e.message?.slice(0, 180) || "Could not open this file. Try another format.";
+        local.abort();
+        if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
+          unavailable("Reselect your file or open ");
+        else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
     } finally {
       if (job === local) {
@@ -130,19 +161,14 @@ export function mountDrawer(tool, options) {
     }
   }
   const acceptFiles = (files, sample = false) => {
-    if (job || (!sample && !files.length)) return;
-    if (files.length > 1 && !pick.multiple) {
-      notice.textContent = "Choose one file at a time.";
-      view();
-      return;
-    }
-    const draft = paste?.value;
-    reset();
-    if (draft) {
-      paste.value = draft;
-      paste.oninput();
-    }
-    fileName.textContent = files.length > 1 ? files.length + " files" : files[0]?.name || "";
+    if (job) return;
+    if (face.hidden) return warn("Choose Start over before opening another file.");
+    retry.onclick = null;
+    if (!sample && !files?.length) return unavailable();
+    if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
+    if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
+    retry.onclick = () => acceptFiles(files, sample);
+    fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
       if (sample) {
         ctx.status("Opening example…");
@@ -175,7 +201,14 @@ export function mountDrawer(tool, options) {
       },
       true,
     );
-    paste.oninput = () => (use.disabled = !paste.value.trim());
+    paste.oninput = (event) => {
+      if (event) edited = true;
+      if (notice.textContent) {
+        retry.onclick = null;
+        warn();
+      }
+      use.disabled = !paste.value.trim();
+    };
     paste.oninput();
     face.append(paste, line(use));
   }
@@ -187,21 +220,21 @@ export function mountDrawer(tool, options) {
   sample.className = "example";
   face.insertBefore(sample, hero.nextSibling);
   pick.onchange = () => {
-    if (pick.files.length) acceptFiles([...pick.files]);
+    acceptFiles([...(pick.files || [])]);
     pick.value = "";
   };
   view();
   return {
     acceptFiles,
     applyInput({ text }) {
-      if (paste && text && !job && !face.hidden) {
+      if (paste && typeof text === "string" && text && !edited && !job && !face.hidden && paste.value !== text) {
         paste.value = text;
         paste.oninput();
       }
     },
     onActivate() {
       if (!art.hasAttribute("src")) art.src = assetBase + "/art/" + tool.art + ".webp";
-      view(!!job);
+      view();
     },
     onDeactivate() {
       if (job) stop();

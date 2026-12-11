@@ -6,6 +6,29 @@ import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
 
+function seekTo(media, time) {
+  // Some mobile players discard seeks made before metadata loads.
+  media.onloadedmetadata = media.readyState ? null : () => {
+    media.onloadedmetadata = null;
+    media.currentTime = time;
+  };
+  media.currentTime = time;
+}
+function play(media) {
+  media.play().catch((e) => {
+    if (e.name !== "AbortError") media.controls = true;
+  });
+}
+function clearMedia(output) {
+  for (const media of output.querySelectorAll("audio,video")) {
+    media.onended = null;
+    media.pause();
+    URL.revokeObjectURL(media.src);
+    media.removeAttribute("src");
+    media.load();
+  }
+  output.replaceChildren();
+}
 function wav(samples, rate) {
   const out = new Int16Array(samples.length);
   for (let i = 0; i < samples.length; i++) out[i] = Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
@@ -70,11 +93,12 @@ async function denoise(ctx, pcm) {
     display = line(waveform(out));
   const choices = ["Original", "Cleaned"].map((label, i) =>
     button(label, () => {
+      if (player.src === sources[i]) return;
       const time = player.currentTime,
         playing = !player.paused;
       player.src = sources[i];
-      player.currentTime = time;
-      if (playing) player.play().catch(() => {});
+      seekTo(player, time);
+      if (playing) play(player);
       display.replaceChildren(waveform(i ? out : pcm));
       choices.forEach((b, n) => b.setAttribute("aria-pressed", n === i));
     }),
@@ -122,6 +146,7 @@ function clip(ctx, pcm, words) {
     [end, "End in seconds"],
   ]) {
     field.type = "number";
+    field.inputMode = "decimal";
     field.min = 0;
     field.max = duration;
     field.step = "0.01";
@@ -131,9 +156,18 @@ function clip(ctx, pcm, words) {
       sync();
     };
   }
+  let frame;
+  function checkEnd() {
+    cancelAnimationFrame(frame);
+    if (player.paused) return;
+    if (player.currentTime >= +end.value) player.pause();
+    else frame = requestAnimationFrame(checkEnd);
+  }
   const preview = button("Play clip", () => {
-    player.currentTime = +start.value;
-    player.play().catch(() => {});
+    seekTo(player, +start.value);
+    play(player);
+    player.ontimeupdate = checkEnd;
+    checkEnd();
   });
   const download = button(
     "Save clip WAV",
@@ -156,14 +190,13 @@ function clip(ctx, pcm, words) {
     player.pause();
     start.value = Math.max(0, a - 0.12).toFixed(2);
     end.value = (Math.floor(Math.min(b + 0.16, duration) * 100) / 100).toFixed(2);
-    player.currentTime = +start.value;
+    seekTo(player, +start.value);
     sync();
   }
-  let stopAtEnd = false;
-  preview.addEventListener("click", () => (stopAtEnd = true));
-  player.addEventListener("pause", () => (stopAtEnd = false));
-  player.ontimeupdate = () => {
-    if (stopAtEnd && player.currentTime >= +end.value) player.pause();
+  player.onpause = () => {
+    if (!player.paused) return;
+    cancelAnimationFrame(frame);
+    player.ontimeupdate = null;
   };
   const norm = (s) =>
     s
@@ -194,7 +227,8 @@ function clip(ctx, pcm, words) {
     if (!hits.length) {
       list.append(el("p", "note", "No match. Try a shorter phrase."));
       player.pause();
-      preview.disabled = download.disabled = band.hidden = true;
+      start.value = end.value = "";
+      sync();
     }
     for (const h of hits) {
       const row = button("", () => {
@@ -215,7 +249,8 @@ function clip(ctx, pcm, words) {
     ["End", end],
   ]) {
     const set = button("Set " + label.toLowerCase(), () => {
-      field.value = player.currentTime.toFixed(2);
+      player.pause();
+      field.value = Math.min(player.currentTime, Math.floor(duration * 100) / 100).toFixed(2);
       sync();
     });
     set.title = "Use the playhead position";
@@ -231,6 +266,9 @@ function captions(ctx, file, rows) {
   const list = el("div", "quotes"),
     track = player.addTextTrack("captions", "English", "en");
   track.mode = "showing";
+  const result = el("div"),
+    label = "Send to chat";
+  let send;
   for (const row of rows) {
     const cue = new VTTCue(row.start, row.end, row.text);
     track.addCue(cue);
@@ -241,11 +279,12 @@ function captions(ctx, file, rows) {
     input.setAttribute("aria-label", "Caption at " + timestamp(row.start));
     input.oninput = () => {
       cue.text = row.text = input.value.replace(/\s+/g, " ");
-      result.replaceChildren();
+      if (send) send.textContent = label;
+      if (result.querySelector("video")) clearMedia(result);
     };
     const seek = button(timestamp(row.start).slice(0, 8), () => {
-      player.currentTime = row.start;
-      player.play().catch(() => {});
+      seekTo(player, row.start);
+      play(player);
     });
     const entry = line(seek, input);
     list.append(entry);
@@ -259,7 +298,22 @@ function captions(ctx, file, rows) {
       ),
     ),
   );
-  const result = el("div");
+  if (ctx.isConnected()) {
+    send = button(label, async () => {
+      const text = subtitles(rows);
+      if (!text) return (send.textContent = "No captions");
+      send.disabled = true;
+      let ok;
+      try {
+        ok = await ctx.onSendToHost({ summary: text, structured: { text } });
+      } catch {
+        ok = false;
+      }
+      send.disabled = false;
+      if (text === subtitles(rows)) send.textContent = ok ? "Sent" : "Retry send";
+    });
+    bar.append(send);
+  }
   if (video && window.MediaRecorder && HTMLCanvasElement.prototype.captureStream) {
     bar.prepend(
       button(
@@ -267,12 +321,14 @@ function captions(ctx, file, rows) {
         () =>
           ctx.run(async (job) => {
             player.pause();
-            result.replaceChildren();
+            clearMedia(result);
             const blob = await recordCaptions(job, player.src, rows);
             job.signal.throwIfAborted();
             const ext = blob.type.includes("mp4") ? "mp4" : "webm";
+            const rendered = playFile(job, blob, true);
+            rendered.onplay = () => player.pause();
             result.append(
-              playFile(job, blob, true),
+              rendered,
               button("Save " + ext.toUpperCase(), () => save(blob, "captioned." + ext), true),
             );
           }),
@@ -281,6 +337,7 @@ function captions(ctx, file, rows) {
     );
   } else if (video)
     result.append(el("p", "note", "Video rendering is unavailable here. Use Chrome or save the subtitles."));
+  player.onplay = () => result.querySelector("video")?.pause();
   ctx.show(
     player,
     el("div", "note", "Tap a time to listen. Edit each caption before export."),
@@ -308,8 +365,7 @@ export function narrate(ctx, text) {
     "Make audiobook",
     () =>
       ctx.run(async (job) => {
-        output.querySelectorAll("audio").forEach((m) => m.pause());
-        output.replaceChildren();
+        clearMedia(output);
         job.signal.addEventListener("abort", () => engine.cancel(), { once: true });
         const book = [],
           players = [];
@@ -332,7 +388,13 @@ export function narrate(ctx, text) {
           book.push(...audio);
           const media = playFile(job, blob);
           players.push(media);
-          media.onended = () => players[i + 1]?.play().catch(() => {});
+          media.onended = () => {
+            const next = players[i + 1];
+            if (next) {
+              next.currentTime = 0;
+              play(next);
+            }
+          };
           media.onplay = () =>
             players.forEach((other) => {
               if (media !== other) other.pause();
@@ -373,8 +435,7 @@ export function narrate(ctx, text) {
           " · about " +
           Math.ceil(area.value.split(/\s+/).length / 150) +
           " min";
-    output.querySelectorAll("audio").forEach((m) => m.pause());
-    output.replaceChildren();
+    clearMedia(output);
   };
   area.oninput = voice.onchange = update;
   update();

@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "tooldrawer",
+  "version": "0.4.0",
+  "description": "Open on-device tools for speech, recordings, photos and documents inside chat.",
+  "homepage": "https://tooldrawer.app",
+  "repository": "https://github.com/r3dbars/tooldrawer",
+  "license": "MIT",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "ToolDrawer",
+        "shortDescription": "On-device audio and file tools",
+        "longDescription": "Read a draft aloud, transcribe or clean a recording, caption a video, find a clip, or narrate an article. Remove a background, extract text, review redactions or turn receipts into a spreadsheet. Pick files inside the tool for local processing.",
+        "category": "Productivity",
+        "websiteURL": "https://tooldrawer.app",
+        "privacyPolicyURL": "https://tooldrawer.app/privacy",
+        "termsOfServiceURL": "https://tooldrawer.app/terms",
+        "supportURL": "https://github.com/r3dbars/tooldrawer/issues",
+        "defaultPrompt": [
+          "Use ToolDrawer to read this draft aloud.",
+          "Open ToolDrawer so I can transcribe a recording.",
+          "Help me hide personal details in a screenshot with ToolDrawer."
+        ],
+        "brandColor": "#FA500F",
+        "composerIcon": "./assets/tooldrawer.png",
+        "logo": "./assets/tooldrawer.png"
+      }
+    }
+  }
+}

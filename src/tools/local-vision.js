@@ -3,15 +3,19 @@ import { el, line, button, save } from "./controls.js";
 import { infer } from "./inference.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 export async function readPDF(file, ctx, visit) {
-  const base = cdn + "pdfjs-dist@5.4.624/build/";
+  const build = typeof Promise.withResolvers === "function" ? "build/" : "legacy/build/";
+  const base = cdn + "pdfjs-dist@5.4.624/" + build;
   const pdfjs = await import(base + "pdf.min.mjs");
   pdfjs.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
+  const data = new Uint8Array(await file.arrayBuffer());
+  ctx.signal.throwIfAborted();
   const task = pdfjs.getDocument({
-    data: new Uint8Array(await file.arrayBuffer()),
+    data,
     isEvalSupported: false,
     useSystemFonts: true,
   });
-  const cancel = () => task.destroy();
+  let closing;
+  const cancel = () => (closing ??= task.destroy());
   ctx.signal.addEventListener("abort", cancel, { once: true });
   try {
     const doc = await task.promise;
@@ -26,51 +30,111 @@ export async function readPDF(file, ctx, visit) {
     }
   } finally {
     ctx.signal.removeEventListener("abort", cancel);
-    await task.destroy();
+    await cancel();
   }
 }
-export async function raster(source) {
+async function decodePhoto(file) {
+  if (typeof createImageBitmap === "function") {
+    try {
+      return await createImageBitmap(file, { imageOrientation: "from-image" });
+    } catch {
+      // Some webviews can decode a camera photo only through an image element.
+    }
+  }
+  const image = el("img");
+  const url = URL.createObjectURL(file);
+  try {
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error("Could not open this photo. Try a JPG, PNG or WebP."));
+      image.src = url;
+    });
+    return image;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function release(canvas) {
+  canvas.width = canvas.height = 0;
+}
+
+export async function raster(source, opaque = false) {
   const canvas = el("canvas");
   const pdf = !!source.getViewport;
-  const image = pdf ? source.getViewport({ scale: 1 }) : await createImageBitmap(source);
-  const scale = Math.min(pdf ? 2 : 1, 3200 / Math.max(image.width, image.height));
-  canvas.width = Math.ceil(image.width * scale);
-  canvas.height = Math.ceil(image.height * scale);
-  const c = canvas.getContext("2d");
-  if (pdf) await source.render({ canvasContext: c, viewport: source.getViewport({ scale }) }).promise;
-  else {
-    c.drawImage(image, 0, 0, canvas.width, canvas.height);
-    image.close();
+  const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
+  try {
+    const width = image.naturalWidth ?? image.width;
+    const height = image.naturalHeight ?? image.height;
+    if (!(width > 0 && height > 0)) throw new Error("This page or image has no usable dimensions.");
+    const scale = Math.min(pdf ? 2 : 1, 3200 / Math.max(width, height));
+    canvas.width = Math.ceil(width * scale);
+    canvas.height = Math.ceil(height * scale);
+    const c = canvas.getContext("2d");
+    if (!c) throw new Error("Could not allocate image memory. Try a smaller image or PDF.");
+    if (pdf) await source.render({ canvasContext: c, viewport: source.getViewport({ scale }) }).promise;
+    else {
+      // Match the white page used in Redact, but preserve alpha for Cutout.
+      if (opaque) {
+        c.fillStyle = "#fff";
+        c.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      c.drawImage(image, 0, 0, canvas.width, canvas.height);
+    }
+    return canvas;
+  } catch (error) {
+    release(canvas);
+    throw error;
+  } finally {
+    image.close?.();
   }
-  return canvas;
 }
-export function png(canvas) {
-  return new Promise((resolve, reject) =>
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Image too large to export."))), "image/png"),
-  );
+
+export async function png(canvas, releaseAfter = false) {
+  try {
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+    if (!blob?.size) throw new Error("Image too large to export.");
+    return blob;
+  } finally {
+    if (releaseAfter) release(canvas);
+  }
 }
 export async function scanFiles(ctx, files, visit) {
-  let worker;
-  const stop = () => worker?.terminate();
-  ctx.signal.addEventListener("abort", stop, { once: true });
+  let worker, currentName;
+  const redact = ctx.tool.id === "redact";
+  const retained = [];
   async function scan(source, name) {
     ctx.signal.throwIfAborted();
-    if (source.getTextContent && ctx.tool.id !== "redact") {
-      const { items } = await source.getTextContent();
+    currentName = name;
+    if (source.getTextContent && !redact) {
+      // A damaged text layer can still have a readable rendered page.
+      const { items } = await source.getTextContent().catch(() => ({ items: [] }));
+      ctx.signal.throwIfAborted();
       const text = items
         .map((i) => (i.str || "") + (i.hasEOL ? "\n" : " "))
         .join("")
         .trim();
       if (text) return visit({ name, text });
     }
-    const canvas = await raster(source);
-    const { default: ocr } = await import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js");
+    const canvas = await raster(source, true);
+    if (redact) retained.push(canvas);
+    const input = await png(canvas, !redact);
+    ctx.signal.throwIfAborted();
+    const data = await recognize(input);
+    ctx.signal.throwIfAborted();
+    const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
+    await visit({ name, canvas: redact ? canvas : undefined, text: data.text.trim(), lines });
+  }
+  async function recognize(input) {
     const timed = async (work) => {
-      let timer;
+      let timer, stop;
       try {
         return await Promise.race([
           work,
           new Promise((_, reject) => {
+            stop = () => reject(ctx.signal.reason);
+            if (ctx.signal.aborted) return stop();
+            ctx.signal.addEventListener("abort", stop, { once: true });
             timer = setTimeout(
               () =>
                 reject(new Error("Could not read the scan. Try a smaller image or check your connection.")),
@@ -79,15 +143,20 @@ export async function scanFiles(ctx, files, visit) {
           }),
         ]);
       } finally {
+        ctx.signal.removeEventListener("abort", stop);
         clearTimeout(timer);
       }
     };
     if (!worker) {
       ctx.status("Loading English text recognition…");
+      const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
+      ctx.signal.throwIfAborted();
       const file = models.tesseract.files["eng.traineddata.gz"];
       // Tesseract 6 expects a language name and fetches its own gzip file.
       // It reports language failures through errorHandler during initialization.
+      let loading;
       function loadLanguage(langPath) {
+        loading = langPath;
         return new Promise((resolve, reject) => {
           ocr.createWorker("eng", 1, {
             langPath,
@@ -95,23 +164,31 @@ export async function scanFiles(ctx, files, visit) {
             errorHandler: reject,
             logger: (e) => {
               if (!ctx.signal.aborted && e.status === "recognizing text")
-                ctx.status("Scanning " + name, e.progress);
+                ctx.status("Scanning " + currentName, e.progress);
             },
-          }).then(resolve, reject);
+          }).then((loaded) => {
+            // A timed-out or cancelled initialization can finish after scanFiles exits.
+            if (loading !== langPath || ctx.signal.aborted) loaded.terminate();
+            else resolve(loaded);
+          }, reject);
         });
       }
       const primary = "https://models.tooldrawer.app/v1/" + file.sha256;
-      worker = await timed(loadLanguage(primary).catch(() => {
-        ctx.signal.throwIfAborted();
-        return loadLanguage(models.tesseract.base);
-      }));
-      await worker.setParameters({ preserve_interword_spaces: "1" });
+      try {
+        worker = await timed(loadLanguage(primary).catch(() => {
+          ctx.signal.throwIfAborted();
+          if (loading) return loadLanguage(models.tesseract.base);
+        }));
+      } finally {
+        loading = undefined;
+      }
+      ctx.signal.throwIfAborted();
+      await timed(worker.setParameters({ preserve_interword_spaces: "1" }));
     }
     ctx.signal.throwIfAborted();
-    const { data } = await timed(worker.recognize(canvas, {}, { text: true, blocks: true }));
-    ctx.signal.throwIfAborted();
-    const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
-    await visit({ name, canvas, text: data.text.trim(), lines });
+    const blocks = redact || (ctx.tool.id === "spreadsheet" && ctx.mode !== "receipts");
+    const { data } = await timed(worker.recognize(input, {}, { text: true, blocks }));
+    return data;
   }
   try {
     for (const file of files) {
@@ -122,14 +199,17 @@ export async function scanFiles(ctx, files, visit) {
         await visit({ name: file.name, text: await file.text() });
       else await scan(file, file.name);
     }
+    if (retained.length) ctx.cleanup(() => retained.forEach(release));
+  } catch (error) {
+    retained.forEach(release);
+    throw error;
   } finally {
-    ctx.signal.removeEventListener("abort", stop);
-    stop();
+    worker?.terminate();
   }
 }
 export async function cutout(ctx, file) {
   const original = await raster(file);
-  const url = ctx.url(await png(original));
+  const url = ctx.url(await png(original, true));
   const blob = await infer(ctx, "cutout", url);
   const stage = el("div", "checker"),
     pic = el("img"),

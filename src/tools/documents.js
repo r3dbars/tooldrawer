@@ -2,6 +2,18 @@ import { el, button, line, actions, editor, save } from "./controls.js";
 import { maskedLines, mask, csv, receipt, tableRows } from "./formats.js";
 import { scanFiles, png } from "./local-vision.js";
 
+function reviewActions(ctx, area, name, original, ...extra) {
+  const bar = actions(ctx, area, name);
+  bar.append(...extra);
+  area.oninput = () => {
+    const value = area.value.trim();
+    const blocked = !value || value === original?.value.trim();
+    for (const action of bar.children) action.disabled = blocked;
+  };
+  area.oninput();
+  return bar;
+}
+
 function textReview(ctx, text) {
   const source = editor(text, "Original text"),
     result = editor(mask(text), "Review redacted text");
@@ -17,18 +29,19 @@ function textReview(ctx, text) {
       s = s.replace(new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), "[redacted]");
     }
     result.value = s;
+    result.oninput();
   };
   custom.oninput = source.oninput = update;
-  const bar = actions(ctx, result, "redacted");
+  const bar = reviewActions(ctx, result, "redacted", source);
   ctx.show(
     el(
       "div",
       "note",
-      "Check each match. Add names to hide, separated by commas. Changes here reset the edited copy.",
+      "Separate names with commas. Edits here reset the copy below.",
     ),
     source,
     custom,
-    el("div", "note", "Review and edit the copy before sharing"),
+    el("div", "note", "Hide a detail or edit the copy before sharing."),
     result,
     bar,
   );
@@ -66,12 +79,12 @@ function redact(ctx, pages) {
   const draw = () => {
     const current = pages[page];
     visited.add(page);
-    exportBtn.disabled = visited.size < pages.length;
+    exportBtn.disabled = !!drag || visited.size < pages.length;
     canvas.style.setProperty("--ratio", current.canvas.width / current.canvas.height);
     paint(canvas, current);
-    prev.disabled = !page;
-    next.disabled = page === pages.length - 1;
-    undo.disabled = !current.boxes.length;
+    prev.disabled = !!drag || !page;
+    next.disabled = !!drag || page === pages.length - 1;
+    undo.disabled = !!drag || !current.boxes.length;
     index.textContent =
       (pages.length > 1 ? page + 1 + " / " + pages.length + " · " : "") +
       current.boxes.length +
@@ -85,36 +98,38 @@ function redact(ctx, pages) {
     ];
   };
   canvas.onpointerdown = (e) => {
+    if (drag || e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
-    drag = point(e);
+    drag = e;
+    draw();
   };
   const rectangle = (e) => {
-    const [x, y] = point(e);
-    return [
-      Math.floor(Math.min(x, drag[0])),
-      Math.floor(Math.min(y, drag[1])),
-      Math.ceil(Math.abs(x - drag[0])),
-      Math.ceil(Math.abs(y - drag[1])),
-    ];
+    const [x, y] = point(e),
+      [a, b] = point(drag);
+    const left = Math.floor(Math.min(x, a)),
+      top = Math.floor(Math.min(y, b));
+    return [left, top, Math.ceil(Math.max(x, a)) - left, Math.ceil(Math.max(y, b)) - top];
   };
   canvas.onpointermove = (e) => {
-    if (drag) {
+    if (drag?.pointerId === e.pointerId) {
       draw();
       c.fillStyle = "#ef542dbb";
       c.fillRect(...rectangle(e));
     }
   };
-  canvas.onpointercancel = () => {
+  canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
+    if (drag?.pointerId !== e.pointerId) return;
     drag = null;
     draw();
   };
   canvas.onpointerup = (e) => {
-    if (!drag) return;
-    const box = rectangle(e);
-    drag = null;
+    if (drag?.pointerId !== e.pointerId) return;
     const { boxes, lines } = pages[page];
-    if (box[2] > 3 && box[3] > 3) boxes.push(box);
-    else {
+    const distance = Math.hypot(e.clientX - drag.clientX, e.clientY - drag.clientY);
+    if (distance > (e.pointerType === "touch" ? 6 : 3)) {
+      const box = rectangle(e);
+      if (box[2] && box[3]) boxes.push(box);
+    } else {
       const [x, y] = point(e);
       const hit = boxes.findIndex(([a, b, w, h]) => x >= a && x < a + w && y >= b && y < b + h);
       if (hit >= 0) boxes.splice(hit, 1);
@@ -125,6 +140,7 @@ function redact(ctx, pages) {
         if (b) boxes.push(padded(b));
       }
     }
+    drag = null;
     draw();
   };
   const nav = pages.length > 1 ? line(prev, index, next) : line(index);
@@ -174,14 +190,52 @@ function spreadsheet(ctx, pages) {
     table = el("table"),
     count = el("div", "note");
   wrap.append(table);
+  const focusCell = (i, j = 0) => (table.rows[i]?.cells[j + 1].firstChild || addRow).focus();
+  const addRow = button("+ Row", () => {
+    rows.push([]);
+    refresh();
+    focusCell(rows.length - 1);
+  });
+  const addColumn = button("+ Column", () => {
+    width++;
+    refresh();
+    focusCell(0, width - 1);
+  });
+  const download = button(
+    "Save CSV",
+    () => save(new Blob(["\ufeff", csv(rows)], { type: "text/csv;charset=utf-8" }), "spreadsheet.csv"),
+    true,
+  );
+  const bar = line(addRow, addColumn, download);
+  let sending = false;
+  const send = button("Send to chat", async () => {
+    const text = csv(rows);
+    sending = true;
+    update(" · Sending…");
+    let ok = false;
+    try {
+      ok = await ctx.onSendToHost({ summary: text, structured: { csv: text } });
+    } catch {}
+    sending = false;
+    update(text !== csv(rows) ? "" : ok ? " · Sent" : " · Chat unavailable. Use Save CSV.");
+  });
+  if (ctx.isConnected()) bar.append(send);
+  count.setAttribute("role", "status");
+  const update = (status = "") => {
+    send.disabled = sending || !rows.length;
+    const label = rows.length + " rows · " + width + " columns" + status;
+    if (count.textContent !== label) count.textContent = label;
+  };
   const refresh = () => {
-    count.textContent = rows.length + " rows · " + width + " columns";
+    update();
+    download.disabled = addColumn.disabled = !rows.length;
     table.replaceChildren();
     rows.forEach((row, i) => {
       const tr = table.insertRow();
       const remove = button("−", () => {
         rows.splice(i, 1);
         refresh();
+        focusCell(Math.min(i, rows.length - 1));
       });
       remove.setAttribute("aria-label", "Remove row " + (i + 1));
       tr.insertCell().append(remove);
@@ -190,7 +244,14 @@ function spreadsheet(ctx, pages) {
         const field = el("input");
         field.value = row[j];
         field.setAttribute("aria-label", "Row " + (i + 1) + ", column " + (j + 1));
-        field.oninput = () => (row[j] = field.value);
+        field.oninput = () => {
+          row[j] = field.value;
+          update();
+        };
+        field.onkeydown = (e) => {
+          const next = i + (e.shiftKey ? -1 : 1);
+          if (e.key === "Enter" && !e.isComposing && rows[next]) focusCell(next, j);
+        };
         tr.insertCell().append(field);
       }
     });
@@ -202,26 +263,10 @@ function spreadsheet(ctx, pages) {
     el("pre", "", pages.map((p) => p.name + "\n" + p.text).join("\n\n")),
   );
   ctx.show(
-    el("div", "note", "Check the cells against the source. Missing values are left blank."),
+    el("div", "note", "Check the cells against the scanned text."),
     count,
     wrap,
-    line(
-      button("+ Row", () => {
-        rows.push([]);
-        refresh();
-        wrap.scrollTop = wrap.scrollHeight;
-      }),
-      button("+ Column", () => {
-        width++;
-        refresh();
-        wrap.scrollLeft = wrap.scrollWidth;
-      }),
-      button(
-        "Save CSV",
-        () => save(new Blob(["\ufeff", csv(rows)], { type: "text/csv;charset=utf-8" }), "spreadsheet.csv"),
-        true,
-      ),
-    ),
+    bar,
     source,
   );
 }
@@ -244,8 +289,11 @@ export async function documentTool(ctx, files) {
   if (!pages.some((p) => p.text)) throw new Error("No text found. Try a sharper image of printed English.");
   if (ctx.tool.id === "spreadsheet") return spreadsheet(ctx, pages);
   const area = editor(pages.map((p) => p.text).join("\n\n"), "Extracted text");
-  const bar = actions(ctx, area, "extracted");
-  bar.append(
+  const bar = reviewActions(
+    ctx,
+    area,
+    "extracted",
+    null,
     button("Read aloud", () => ctx.onOpenInVoice(area.value)),
     button("Redact", () => ctx.openLocal("redact", { text: area.value })),
   );

@@ -44,17 +44,71 @@ const TOOL_ANNOTATIONS = {
 const UI_TOOL_META = {
   ui: { resourceUri: UI_RESOURCE_URI },
   "ui/resourceUri": UI_RESOURCE_URI,
+  "openai/outputTemplate": UI_RESOURCE_URI,
 };
 
 const KOKORO_VOICES = ["af_heart", "af_bella", "af_nova", "af_sky", "am_michael", "am_adam", "bf_emma", "bm_george"];
 const DEFAULT_VOICE = "af_heart";
+
+// Only drawers with a paste field can accept text from chat. Files stay in the panel.
+function drawerTool(name, description, textDescription) {
+  return {
+    name,
+    title: getToolById(name).name,
+    description,
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      properties: textDescription ? { text: { type: "string", description: textDescription } } : {},
+      additionalProperties: false,
+    },
+    _meta: { ...UI_TOOL_META },
+  };
+}
+
+const DRAWER_TOOLS = [
+  drawerTool(
+    "redact",
+    "Open Redact to review and hide sensitive details. Choose an image, PDF or text file locally, or use text already in chat.",
+    "Optional text already in chat to redact. For private text, omit this and paste it directly in the panel."
+  ),
+  drawerTool(
+    "clean_audio",
+    "Open Clean Audio to reduce background noise in speech and save a WAV. Choose an audio or video file locally."
+  ),
+  drawerTool(
+    "cutout",
+    "Open Cutout to remove a photo background and save the subject as a transparent PNG. Choose a photo locally."
+  ),
+  drawerTool(
+    "extract",
+    "Open Extract to copy text using OCR. Choose a screenshot, photo or scanned PDF locally."
+  ),
+  drawerTool(
+    "spreadsheet",
+    "Open Spreadsheet to turn receipts, invoices or tables into editable rows and export CSV. Choose images or PDFs locally."
+  ),
+  drawerTool(
+    "caption",
+    "Open Caption to edit timed English subtitles and export SRT or VTT. Choose an audio or video file locally."
+  ),
+  drawerTool(
+    "audiobook",
+    "Open Audiobook to narrate a book or article in chapters. Choose a PDF, TXT or Markdown file locally, or use text already in chat.",
+    "Optional article or book text already in chat to narrate."
+  ),
+  drawerTool(
+    "clip",
+    "Open Clip to find a spoken quote and save an audio excerpt as WAV. Choose a local audio or video file with English speech."
+  ),
+];
 
 const TOOLS = [
   {
     name: "read_aloud",
     title: "Read Aloud (Kokoro Voice)",
     description:
-      "Opens ToolDrawer's local Kokoro-82M natural voice reader inside chat to read any draft, email, article, or text aloud 100% on the user's device with zero server upload or API cost.",
+      "Opens ToolDrawer's local Kokoro-82M natural voice reader inside chat to speak text already in this conversation. Speech is generated on the device. For private text, open Voice without text via open_tool.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -90,6 +144,7 @@ const TOOLS = [
     },
     _meta: { ...UI_TOOL_META },
   },
+  ...DRAWER_TOOLS,
   {
     name: "find_tool",
     title: "Find a Local Tool in ToolDrawer",
@@ -204,6 +259,7 @@ function summarizeUpcomingTool(tool) {
 function textResult(payload, withUi = false) {
   return {
     content: [{ type: "text", text: JSON.stringify(payload) }],
+    structuredContent: payload,
     ...(withUi ? { _meta: { ...UI_TOOL_META } } : {}),
   };
 }
@@ -253,7 +309,7 @@ function buildFindToolResult(args, origin) {
 
   let note;
   if (liveMatches.length > 0) {
-    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one with open_tool (or its flagship tool), or share the webUrl. Everything runs 100% on the user's device with zero uploads.`;
+    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Everything runs 100% on the user's device with zero uploads.`;
   } else if (upcomingMatches.length > 0) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${origin}/#drawer.`;
   } else {
@@ -328,17 +384,15 @@ async function buildUiMeta(request) {
   const meta = {
     prefersBorder: true,
     csp: {
-      connectDomains: [...CSP_CONFIG.connectDomains, origin],
-      resourceDomains: [...CSP_CONFIG.resourceDomains, origin],
+      connectDomains: [...new Set([...CSP_CONFIG.connectDomains, "https://tooldrawer.app", origin])],
+      resourceDomains: [...new Set([...CSP_CONFIG.resourceDomains, "https://tooldrawer.app", origin])],
     },
     permissions: {
       microphone: {},
       clipboardWrite: {},
     },
   };
-  if (!isOpenAI) {
-    meta.domain = await computeClaudeDomain(mcpUrl);
-  }
+  meta.domain = isOpenAI ? "https://tooldrawer.app" : await computeClaudeDomain(mcpUrl);
   return meta;
 }
 
@@ -347,6 +401,9 @@ function buildResourceMeta(uiMeta, isOpenAI) {
     ui: uiMeta,
     ...(isOpenAI
       ? {
+          "openai/widgetPrefersBorder": uiMeta.prefersBorder,
+          "openai/widgetDomain": uiMeta.domain,
+          "openai/widgetDescription": "ToolDrawer opens the selected tool for on-device processing. The user can choose local files in the panel.",
           "openai/widgetCSP": {
             connect_domains: uiMeta.csp.connectDomains,
             resource_domains: uiMeta.csp.resourceDomains,
@@ -440,7 +497,23 @@ async function handleRpc(msg, request) {
 
     case "tools/call": {
       const name = params?.name;
-      const args = params?.arguments || {};
+      const args = params?.arguments === undefined ? {} : params.arguments;
+      if (typeof name !== "string" || !args || typeof args !== "object" || Array.isArray(args)) {
+        return jsonRpcError(id, -32602, "Expected a tool name and an object of arguments.");
+      }
+
+      const drawer = DRAWER_TOOLS.find((tool) => tool.name === name);
+      if (drawer) {
+        const { properties } = drawer.inputSchema;
+        if (Object.keys(args).some((key) => !Object.hasOwn(properties, key))) {
+          const allowed = properties.text ? "only optional text" : "no arguments";
+          return jsonRpcError(id, -32602, `${name} accepts ${allowed}. Choose files in the local panel.`);
+        }
+        if (args.text !== undefined && typeof args.text !== "string") {
+          return jsonRpcError(id, -32602, "text must be a string.");
+        }
+        return jsonRpcOk(id, buildOpenToolResult({ ...args, tool_id: name }, origin));
+      }
 
       if (name === "read_aloud") {
         return jsonRpcOk(id, buildLiveToolResult({ id: "voice" }, args, origin));
@@ -520,7 +593,7 @@ function buildLlmsTxt(origin) {
 
 > ${brandSlogan()}
 
-> Free, open-source local AI tools that run 100% on your own device inside Claude, ChatGPT, or any modern browser. Zero uploads, zero sign-up, zero API keys. Your AI chat is the brain; ToolDrawer gives it hands that work on your own hardware.
+> Open free on-device tools in a browser or compatible chat app. Choose private files in the tool. Chat arguments go through the hosted MCP server. No account or API key required.
 
 ## MCP Connector URL
 - ${origin}/mcp
@@ -528,6 +601,7 @@ function buildLlmsTxt(origin) {
 ## MCP Tools
 - read_aloud: Natural voice reader powered by Kokoro-82M (~92 MB on CPU or 326 MB on WebGPU, cached once in browser). Read-only, 100% on-device.
 - transcribe_audio: Private audio file and microphone transcriber powered by Moonshine-Tiny (~50 MB, cached once in browser). Supports MP3, M4A, WAV, OGG, WebM, MP4. Read-only, 100% on-device.
+${DRAWER_TOOLS.map(({ name, description }) => `- ${name}: ${description}`).join("\n")}
 - find_tool: Searches the ToolDrawer catalog so an assistant can answer "Does ToolDrawer have a tool for X?". Returns ready tools and tools coming soon. Pure text, no UI.
 - open_tool: Opens any ready ToolDrawer tool inside chat by tool_id (for example voice or transcribe), with a one-click webUrl fallback.
 
@@ -646,7 +720,7 @@ export default {
           live: liveCatalogTools().map((t) => t.id),
           total: catalogList().length,
         },
-        routes: ["/", "/voice", "/transcribe", "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp"],
+        routes: ["/", ...liveCatalogTools().map(t => t.path), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp"],
       });
       return new Response(request.method === "HEAD" ? null : payload, {
         status: 200,

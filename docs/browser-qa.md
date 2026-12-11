@@ -1,0 +1,36 @@
+# Reproducing ToolDrawer bugs
+
+Use a synthetic reproduction of the complaint. Keep user recordings, documents, chat history and tokens out of test data. Start in the repo with Node 24, Bun, Wrangler and Google Chrome on PATH or installed in the usual system location. Run `npm ci` once.
+
+## Pick the smallest matching test
+
+```sh
+npm run qa -- --list
+npm run qa -- --grep "switch samples" --repeat-each=3
+npm run qa -- --grep "@voice"
+npm run qa -- --grep "@transcribe|@mic"
+npm run qa -- --grep "@redact|@spreadsheet"
+npm run qa -- --grep "@embedded"
+npm run qa -- --grep "@mcp"
+npm run qa -- --grep "@connect"
+npm run qa -- --grep "switch samples" --headed --debug
+```
+
+Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command covers unit tests, the production build, a dry run and HTTP/MCP contracts. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
+
+## Reproduce a Voice complaint
+
+```sh
+printf '%s\n' 'The price is $3.50. Read this twice.' > /tmp/td-example.txt
+QA_TEXT_FILE=/tmp/td-example.txt QA_WIDTH=390 QA_VOICE=Emma QA_SPEED=1.25 npm run qa -- --grep @repro
+```
+
+Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Voice tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](../README.md#audio-performance). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
+
+## Review the evidence
+
+- `dist/qa/results.json` contains statuses, timings, failures and attachments. `npm run qa:report` opens the interactive local report. A new run replaces the previous default report. Set `QA_PORT=8940` to run on a different loopback port and preserve a separate `dist/qa-8940` report.
+- On failure, inspect the screenshot and run `npx playwright show-trace <path-to-trace.zip>` using the exact path in the output. The timeline includes events, DOM snapshots and network requests. Successful runs attach output files and Voice media events. Traces can contain test input, document pixels and model data. Keep them local.
+- Record the Git SHA, route or MCP tool name, test name, input, host profile and first incorrect observable result. For playback, compare the source, elapsed time and audio signal. A button label alone cannot prove sound.
+- For a new complaint, add a case to the closest spec. Reproduce the failure first and keep the case after fixing it. `fixture.mjs` supplies an isolated clipboard, real media events, file downloads, WAV signal checks, error monitoring and layout checks. Use `setInputFiles` with synthetic buffers as in `files.spec.mjs`. The embedded suite loads the actual MCP resource and drives it with JSON-RPC host messages.
+- Recheck the affected suite and the full suite. Browser tests use fresh Chrome contexts, muted output, synthetic microphone input, and simulated host permissions. Unexpected page writes and uncaught exceptions fail the tests. The setup test intercepts the settings destination to avoid editing accounts. The host tests use real processing and a local host adapter. They do not install a connector in a real account or establish compatibility with a particular iOS or Android release. Use the [host checklist](connector-submission.md) for those claims.

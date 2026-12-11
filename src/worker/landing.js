@@ -6,8 +6,7 @@ import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
-const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
-const CHATGPT_CONNECTORS_URL = "https://chatgpt.com/#settings/Connectors";
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL } from "../connectors.js";
 
 const CLI_COMMANDS = [
   { id: "claude-code", name: "Claude Code", template: "claude mcp add --transport http --scope user {name} {url}" },
@@ -220,7 +219,8 @@ html:has(dialog[open]){overflow:hidden}
 .x:hover{background:var(--tray)}
 .url{display:flex;align-items:center;gap:8px;margin-top:18px;padding:6px 6px 6px 14px;border-radius:15px;background:var(--card);box-shadow:inset 0 0 0 1px var(--line-2)}
 .url .led{width:7px;height:7px;background:var(--led);border-radius:50%}
-.url code{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:650 14px/1.2 var(--mono)}
+.url code{flex:1;min-width:0;overflow-wrap:anywhere;-webkit-user-select:all;user-select:all;font:650 13px/1.35 var(--mono)}
+.copy-help{margin:6px 0 0;color:var(--mute);font-size:13.5px}
 .copy{flex:none;height:36px;padding:0 13px;border:0;border-radius:10px;background:var(--ink);color:#fbf9f5;font:650 13.5px/1 var(--sans);cursor:pointer;transition:background .15s,transform .12s}
 .copy:active{transform:scale(.96)}
 .copy.copied{background:var(--led)!important;color:#fff!important}
@@ -234,7 +234,7 @@ html:has(dialog[open]){overflow:hidden}
 .step-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .step-tx b{font-size:15px;font-weight:650}
 .step-tx span{font-size:13.5px;line-height:1.4;color:var(--mute)}
-.step .btn{height:36px;padding:0 12px;font-size:13.5px;border-radius:10px}
+.step .btn{height:42px;padding:0 10px;font-size:14px;border-radius:10px;margin-bottom:4px;white-space:normal;text-align:center}
 .step .btn svg{width:14px;height:14px}
 .sub{margin:22px 0 10px;font:650 11.5px/1 var(--mono);letter-spacing:.11em;text-transform:uppercase;color:var(--mute)}
 .apps{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
@@ -377,13 +377,12 @@ const CLIENT_JS = String.raw`(function () {
     toastTimer = setTimeout(function () { toastEl.classList.remove("show"); }, 2400);
   }
 
-  /* Live MCP URL, CLI commands and desktop deep links */
+  /* Chat providers need the hosted URL even on a local preview. */
   function b64(obj) { return btoa(JSON.stringify(obj)); }
-  var copyMap = { mcp: mcpUrl };
+  var copyMap = { mcp: doc.querySelector("[data-mcp-text]").textContent };
   (cfg.cli || []).forEach(function (c) {
     copyMap[c.id] = String(c.template).split("{name}").join(NAME).split("{url}").join(mcpUrl);
   });
-  all("[data-mcp-text]").forEach(function (el) { el.textContent = mcpUrl; });
   all("[data-cli-text]").forEach(function (el) {
     var t = copyMap[el.getAttribute("data-cli-text")];
     if (t) el.textContent = t;
@@ -399,22 +398,25 @@ const CLIENT_JS = String.raw`(function () {
   });
 
   /* Copy buttons */
-  function copyText(text) {
-    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
-    return new Promise(function (resolve, reject) {
-      var ta = doc.createElement("textarea");
-      ta.value = text;
-      ta.setAttribute("readonly", "");
-      ta.style.position = "fixed";
-      ta.style.top = "-1000px";
-      ta.style.opacity = "0";
-      doc.body.appendChild(ta);
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) return await navigator.clipboard.writeText(text);
+    } catch (e) { /* Try the selection fallback before asking for a manual copy. */ }
+    var active = doc.activeElement;
+    var ta = doc.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    doc.body.appendChild(ta);
+    try {
       ta.select();
-      var ok = false;
-      try { ok = doc.execCommand("copy"); } catch (e) {}
+      if (!doc.execCommand("copy")) throw new Error("copy failed");
+    } finally {
       doc.body.removeChild(ta);
-      if (ok) resolve(); else reject(new Error("copy failed"));
-    });
+      if (active && active.focus) active.focus({ preventScroll: true });
+    }
   }
   function flash(btn) {
     var label = btn.querySelector("[data-label]") || btn;
@@ -443,8 +445,9 @@ const CLIENT_JS = String.raw`(function () {
     if (!modal) return;
     clearTimeout(closeTimer);
     if (help.open) help.close();
-    lastFocus = doc.activeElement;
+    if (!modal.classList.contains("is-open")) lastFocus = doc.activeElement;
     modal.hidden = false;
+    sheet.scrollTop = 0;
     root.classList.add("modal-open");
     void modal.offsetWidth;
     modal.classList.add("is-open");
@@ -457,9 +460,19 @@ const CLIENT_JS = String.raw`(function () {
     root.classList.remove("modal-open");
     closeTimer = setTimeout(function () { modal.hidden = true; }, reduce ? 0 : 280);
     if (lastFocus && lastFocus.focus) { try { lastFocus.focus({ preventScroll: true }); } catch (e) {} }
-    if (location.hash === "#add" && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
+    if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
   }
 
+  var addHash = /^#add(?:-(claude|chatgpt))?$/;
+  function syncAddHash() {
+    var match = addHash.exec(location.hash);
+    if (!match) {
+      if (modal.classList.contains("is-open")) closeModal();
+      return;
+    }
+    if (match[1]) setHost(match[1]);
+    openModal();
+  }
   var tabs = all("[data-host]");
   function setHost(host, focus) {
     tabs.forEach(function (t) {
@@ -469,6 +482,7 @@ const CLIENT_JS = String.raw`(function () {
       if (on && focus) t.focus();
     });
     all("[data-panel]").forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== host; });
+    if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", "#add-" + host);
   }
   tabs.forEach(function (t, i) {
     t.addEventListener("click", function () { setHost(t.getAttribute("data-host")); });
@@ -481,16 +495,25 @@ const CLIENT_JS = String.raw`(function () {
   });
 
   doc.addEventListener("click", function (e) {
-    var copyBtn = closest(e.target, "[data-copy]");
+    var copyBtn = closest(e.target, "[data-copy], [data-copy-open]");
     if (copyBtn) {
-      e.preventDefault();
-      var key = copyBtn.getAttribute("data-copy");
+      // Start the copy during the gesture. Leave navigation to the real link.
+      var open = copyBtn.hasAttribute("data-copy-open");
+      if (!open) e.preventDefault();
+      var key = open ? "mcp" : copyBtn.getAttribute("data-copy");
       var text = copyMap[key];
       if (!text) return;
       copyText(text).then(function () {
-        flash(copyBtn);
-        if (key === "mcp") all("[data-step-copy]").forEach(function (s) { s.classList.add("done"); });
-      }, function () { toast("Copy did not work here. Select the text and copy it by hand."); });
+        flash(open ? sheet.querySelector('[data-copy="mcp"]') : copyBtn);
+        if (key === "mcp") {
+          byId("copyHelp").hidden = true;
+          all("[data-step-copy]").forEach(function (s) { s.classList.add("done"); });
+        }
+      }, function () {
+        if (key !== "mcp") return toast("Copy did not work here. Select the text and copy it by hand.");
+        all("[data-step-copy]").forEach(function (s) { s.classList.remove("done"); });
+        byId("copyHelp").hidden = false;
+      });
       return;
     }
     if (closest(e.target, "[data-open-add]")) { e.preventDefault(); openModal(); return; }
@@ -654,7 +677,8 @@ const CLIENT_JS = String.raw`(function () {
   });
   window.addEventListener("blur", endDrag);
 
-  if (location.hash === "#add") openModal();
+  window.addEventListener("hashchange", syncAddHash);
+  syncAddHash();
 })();`;
 
 // ---------- Page ----------
@@ -703,17 +727,18 @@ export function renderLandingPage(origin) {
       </div>`
   ).join("\n      ");
 
-  const hostPanel = (key, name, settingsUrl, where) => `<div data-panel="${key}" role="tabpanel" aria-label="${esc(name)} setup"${key === "claude" ? "" : " hidden"}>
+  const hostPanel = (key, name, settingsUrl, limits, where) => `<div data-panel="${key}" role="tabpanel" aria-label="${esc(name)} setup"${key === "claude" ? "" : " hidden"}>
       <ol class="steps">
         <li class="step" data-step-copy>
           <span class="step-n">1</span>
-          <div class="step-tx"><b>Copy the URL</b><span>The one just above. No account or key needed.</span></div>
-          <button type="button" class="copy" data-copy="mcp"><span data-label>Copy</span></button>
+          <div class="step-tx">
+            <a class="btn btn-signal" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer" ${key === "claude" ? "" : "data-copy-open"}>${key === "claude" ? "Connect Claude" : "Copy URL &amp; open ChatGPT"} ${OUT}</a>
+            <span>${esc(limits)}</span>
+          </div>
         </li>
         <li class="step">
           <span class="step-n">2</span>
-          <div class="step-tx"><b>Paste it in ${esc(name)}</b><span>${esc(where)}</span></div>
-          <a class="btn btn-signal" href="${esc(settingsUrl)}" target="_blank" rel="noopener">Open ${OUT}</a>
+          <div class="step-tx"><b>${key === "claude" ? "Confirm in Claude" : "Paste it in ChatGPT"}</b><span>${esc(where)}</span></div>
         </li>
       </ol>
     </div>`;
@@ -807,23 +832,28 @@ export function renderLandingPage(origin) {
     <div class="sheet-head">
       <div>
         <h2 id="addTitle">Add ToolDrawer to chat</h2>
-        <p>Connect Claude or ChatGPT with the link below.</p>
+        <p>Finish setup in your chat app.</p>
       </div>
       <button type="button" class="x" data-close aria-label="Close">${CLOSE}</button>
     </div>
 
     <div class="url">
       <span class="led" aria-hidden="true"></span>
-      <code data-mcp-text>${esc(mcpUrl)}</code>
+      <code data-mcp-text>${esc(HOSTED_MCP_URL)}</code>
       <button type="button" class="copy" data-copy="mcp" data-autofocus><span data-label>Copy URL</span></button>
     </div>
+    <p class="copy-help" id="copyHelp" role="alert" hidden>Copy failed. Select the URL above and copy it manually.</p>
 
     <div class="tabs" role="tablist" aria-label="Chat app">
       <button type="button" class="tab" role="tab" data-host="claude" aria-selected="true">Claude</button>
       <button type="button" class="tab" role="tab" data-host="chatgpt" aria-selected="false" tabindex="-1">ChatGPT</button>
     </div>
-    ${hostPanel("claude", "Claude", CLAUDE_CONNECTORS_URL, "Settings, then Connectors, then Add custom connector. Paste and save.")}
-    ${hostPanel("chatgpt", "ChatGPT", CHATGPT_CONNECTORS_URL, "Settings, then Connectors, then Create. Turn on Developer mode under Advanced if you do not see it.")}
+    ${hostPanel("claude", "Claude", CLAUDE_CONNECTORS_URL,
+      "Free allows one custom connector. On Team or Enterprise, ask an owner to add it first.",
+      "Check the prefilled name and URL, then choose Continue → No sign-in → Add. If the form is blank, copy the URL above.")}
+    ${hostPanel("chatgpt", "ChatGPT", CHATGPT_PLUGINS_URL,
+      "Web only. Your plan and workspace must allow custom MCP servers.",
+      "Plugins → + → Add custom MCP server. Name it ToolDrawer. Paste the URL under Connection and choose no authentication. Review the warning, then Create as a plugin. Check the tools and install.")}
 
     <p class="sub">Desktop apps</p>
     <div class="apps">

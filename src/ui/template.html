@@ -288,6 +288,10 @@ details.voices{margin:0 16px 12px;padding:0 5px}
 #v-sendBtn svg{display:none}
 .transport{padding-bottom:16px}
 #v-waveBox{height:48px}
+.deck-top[hidden]+#v-waveBox{margin-top:0}
+#v-reader,#v-editor{max-height:clamp(150px,30vh,280px);overflow-y:auto;overflow-wrap:anywhere}
+#v-cancel{min-height:32px;margin-block:0;color:var(--text)}
+.voices summary,#v-speed,#v-sendBtn,.transport .act{min-height:36px}
 #v-wave[aria-disabled=true]{cursor:default;touch-action:pan-y}
 .keys{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:6px;margin-top:11px}
 .key{
