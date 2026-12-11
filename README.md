@@ -1,39 +1,81 @@
-# Pocket GPU
+# ToolDrawer
 
-**Local AI for the masses.** A free, open-source, zero-upload toolbox of small open-weight AI utilities that runs 100% on your own device inside **Claude**, **ChatGPT**, **iOS**, and any modern browser.
+**Free, private local AI tools inside Claude, ChatGPT, and your browser.**
+
+ToolDrawer (`tooldrawer.app`) is an open-source, zero-upload utility drawer of small open-weight AI models that run 100% on your own device via WebAssembly and WebGPU.
 
 No installs. No API keys. No sign-up. Nothing gets uploaded to a server.
 
-## Why Pocket GPU?
+## Why ToolDrawer?
 
-Cloud AI chats like Claude and ChatGPT are great at reasoning, but they do not run open-weight local models on your hardware. Pocket GPU acts like a utility drawer you can pull out inside chat (or directly on the web) to run fast, free, private local AI tasks: natural local voices, private audio transcription, and more small open-weight models over time.
+Cloud AI chats like Claude and ChatGPT excel at reasoning, but they do not run open-weight models directly on your hardware. ToolDrawer plugs into chat via MCP Apps (and works standalone on the web) so you can pull out fast, free, private local AI tools whenever you need them: natural local voices, private audio transcription, and more small open-weight models over time.
 
-Read the full product thesis and live-verified MCP App / WebGPU findings in [`docs/VISION-AND-FINDINGS.md`](docs/VISION-AND-FINDINGS.md).
+Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-AND-FINDINGS.md`](docs/VISION-AND-FINDINGS.md).
 
-## V1 Tools
+## Supported Tools
 
-- **Kokoro Voice (`read_aloud`):** Tactile voice studio powered by `Kokoro-82M` (~92 MB, cached once on-device). 8 voices (`Heart`, `Bella`, `Nova`, `Sky`, `Michael`, `Adam`, `Emma`, `George`), word-by-word follow-along reader, real PCM waveform scrubber, speed controls, in-memory take caching, WAV export, and silent context handoff.
-- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once on-device). Record straight from your mic or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and silent context handoff back to Claude/ChatGPT (`updateModelContext`).
+Both MCP tools are declared read-only (`readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false`) and process all user data strictly on-device.
 
-## Connect to Claude or ChatGPT
+- **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export.
+- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and silent context handoff back to chat (`updateModelContext`).
 
-Add the hosted MCP URL as a custom connector (no auth required):
+## Connect ToolDrawer
 
-```
-https://pocketgpu.example.com/mcp
-```
+### Hosted MCP Connector URL
 
-Or open the standalone web app directly:
+Add this URL as a custom remote MCP connector (no auth or API key required):
 
 ```
-https://pocketgpu.example.com/
+https://tooldrawer.app/mcp
 ```
+
+- **Claude (Desktop, Web, Mobile):** Settings -> Connectors -> Add custom connector -> paste `https://tooldrawer.app/mcp`.
+- **ChatGPT:** Settings -> Apps & Connectors -> Add custom MCP connector -> paste `https://tooldrawer.app/mcp`.
+- **Cursor / VS Code / LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
+- **CLIs (Claude Code, Codex):** Run `claude mcp add --transport http tooldrawer https://tooldrawer.app/mcp`. In clients that do not render interactive MCP Apps inline, each tool returns a direct clickable `webUrl` (`https://tooldrawer.app/voice` or `https://tooldrawer.app/transcribe`).
+
+### Standalone Web App & Pages
+
+- App home: `https://tooldrawer.app/`
+- Kokoro Voice: `https://tooldrawer.app/voice`
+- Audio Transcriber: `https://tooldrawer.app/transcribe`
+- Documentation: `https://tooldrawer.app/docs`
+- Privacy Policy: `https://tooldrawer.app/privacy`
+- Terms of Use: `https://tooldrawer.app/terms`
+- Agent summary: `https://tooldrawer.app/llms.txt`
+
+## Privacy Policy
+
+The full live privacy policy is available at `https://tooldrawer.app/privacy`.
+
+- **Zero data collection:** ToolDrawer does not collect, store, log, sell, or share your text, audio files, microphone recordings, or transcripts.
+- **100% on-device execution:** `Kokoro-82M` and `Moonshine-Tiny` run locally inside your browser or your AI client's sandboxed iframe. User text and audio never leave your device for ToolDrawer's servers.
+- **Zero accounts or tracking:** No login, no API keys, no analytics trackers, and no third-party advertising cookies.
+- **One-time static model downloads:** On first use, your browser fetches open-weight model files directly from Hugging Face (`huggingface.co`, `*.hf.co`, `*.xethub.hf.co`) and JavaScript runtime modules from jsDelivr (`cdn.jsdelivr.net`), then caches them locally in browser storage so future sessions load in seconds.
+- **Local-only microphone usage:** Microphone permission is requested only when you click Record inside Audio Transcriber. Audio stays strictly in local memory and is never uploaded.
+- **Contact:** Reach out at `hello@tooldrawer.app` or open an issue at [github.com/r3dbars/tooldrawer/issues](https://github.com/r3dbars/tooldrawer/issues).
 
 ## Development
 
 ```bash
 npm install
 npm run build:ui
-npm run deploy
-npm run test:live
+npm run dev
 ```
+
+Run the smoke test suite against local dev or a live deployment:
+
+```bash
+node tests/mcp-smoke.mjs http://127.0.0.1:8787
+node tests/mcp-smoke.mjs https://tooldrawer.app
+```
+
+Deploy to Cloudflare Workers:
+
+```bash
+npm run deploy
+```
+
+## License
+
+MIT

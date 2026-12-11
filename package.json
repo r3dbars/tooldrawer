@@ -1,6 +1,6 @@
 {
-  "name": "pocketgpu",
-  "version": "0.3.0",
+  "name": "tooldrawer",
+  "version": "0.4.0",
   "description": "Free, private local-AI superpowers inside Claude, ChatGPT, and your browser. Zero uploads, zero installs, runs on your own device.",
   "license": "MIT",
   "type": "module",

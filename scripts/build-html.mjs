@@ -15,4 +15,4 @@ fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
   `export const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\n`
 );
-console.log(`Built Pocket GPU UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
+console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);

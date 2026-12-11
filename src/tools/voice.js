@@ -6,9 +6,41 @@ const SILENT_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
 
 const DEFAULT_TEXT =
-  "Hey Justin, this is Pocket GPU reading aloud, right on your device. " +
+  "Hi, this is ToolDrawer reading aloud, right on your device. " +
   "Paste any text you want to hear, pick a voice, and hit play. " +
   "Nothing gets uploaded to a server, and once the voice model is cached, it starts in under a second.";
+
+// One-tap samples for first visits. Each pairs a script with a voice that suits it.
+const SAMPLES = [
+  {
+    id: "draft",
+    label: "Draft check",
+    voice: "af_heart",
+    text:
+      "Quick update before Friday. The launch is still on track, but I need two more days for testing. " +
+      "Can we move the review to Tuesday? Hearing a draft out loud makes the clumsy parts easy to spot.",
+  },
+  {
+    id: "pitch",
+    label: "Pitch",
+    voice: "am_adam",
+    text:
+      "ToolDrawer gives you free AI tools that run on your own device. " +
+      "No uploads. No sign-up. No waiting on a server. Open it, pick a tool, and it just works.",
+  },
+  {
+    id: "story",
+    label: "Story",
+    voice: "bm_george",
+    text:
+      "The lighthouse keeper climbed the stairs one last time. Below him, the sea was calm and silver. " +
+      "He lit the lamp, sat down in his old chair, and waited for the boats to come home.",
+  },
+];
+
+const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(
+  (typeof navigator !== "undefined" && (navigator.platform || navigator.userAgent)) || ""
+);
 
 export const KOKORO_VOICES = [
   { id: "af_heart", name: "Heart", reg: "US", tone: "Warm", seed: 11, base: 0.84, varr: 0.16, rough: 0.1, fall: 0.22, syl: 0.3, rate: 1.0, hz: 523.25 },
@@ -121,6 +153,7 @@ export function createVoiceTool({
   onBusyChange,
   onCacheChanged,
   onSendToHost,
+  onResult,
   isConnected,
   moveThumb,
 }) {
@@ -152,10 +185,20 @@ export function createVoiceTool({
     <section class="stage">
       <div class="row">
         <div class="label"><h2>Follow along</h2><span class="meta" id="v-meta">3 sentences · 0:18</span></div>
-        <button type="button" class="ghost edit" id="v-editBtn">Edit text</button>
+        <div class="row-r">
+          <span class="kbd-hint"><span class="kbd">${IS_MAC ? "⌘ Enter" : "Ctrl Enter"}</span> to play</span>
+          <button type="button" class="ghost edit" id="v-editBtn">Edit text</button>
+        </div>
       </div>
       <p class="reader preview-only" id="v-reader" aria-live="off"></p>
       <textarea class="editor" id="v-editor" rows="3" spellcheck="false" placeholder="Paste any text you want to hear." hidden></textarea>
+      <div class="chips" id="v-chips" role="group" aria-label="Try a sample">
+        <span class="chips-l">Try</span>
+        ${SAMPLES.map(
+          (s) =>
+            `<button type="button" class="chip" data-sample="${s.id}" aria-pressed="false"><svg viewBox="0 0 10 10" aria-hidden="true"><path fill="currentColor" d="M2 1.2v7.6a.6.6 0 0 0 .9.5l6.1-3.8a.6.6 0 0 0 0-1L2.9.7A.6.6 0 0 0 2 1.2z"/></svg>${s.label}</button>`
+        ).join("")}
+      </div>
     </section>
 
     <section class="deck" aria-label="Waveform">
@@ -171,7 +214,7 @@ export function createVoiceTool({
     </section>
 
     <section class="transport">
-      <button type="button" class="play" id="v-playBtn" aria-label="Play">
+      <button type="button" class="play" id="v-playBtn" aria-label="Play" title="Play or pause (Space)">
         <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.2 5.3v13.4a1 1 0 0 0 1.52.85l10.9-6.7a1 1 0 0 0 0-1.7L9.72 4.45A1 1 0 0 0 8.2 5.3z"/></svg>
         <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.3" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.7" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>
         <svg class="i-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="34 20"/></svg>
@@ -243,6 +286,15 @@ export function createVoiceTool({
   const waveBox = $("#v-waveBox");
   const tip = $("#v-tip");
   const errEl = $("#v-err");
+  const chipEls = Array.from(container.querySelectorAll(".chip[data-sample]"));
+
+  function syncChips() {
+    const cur = state.text.replace(/\s+/g, " ").trim();
+    chipEls.forEach((c) => {
+      const s = SAMPLES.find((x) => x.id === c.dataset.sample);
+      c.setAttribute("aria-pressed", s && s.text === cur ? "true" : "false");
+    });
+  }
 
   function takeKeyFor(voiceId, text) {
     return `${voiceId}::${text.replace(/\s+/g, " ").trim()}`;
@@ -623,6 +675,7 @@ export function createVoiceTool({
     state.synthesizing = on;
     playBtn.classList.toggle("is-loading", on);
     appEl.classList.toggle("synthesizing", on);
+    chipEls.forEach((c) => (c.disabled = on));
     onBusyChange?.(on);
     updateTime();
     requestFrame();
@@ -653,6 +706,9 @@ export function createVoiceTool({
         onStatusHtml?.("<b>Kokoro 82M</b> · Loading");
         const mod = await import(/* @vite-ignore */ KOKORO_CDN);
         const { KokoroTTS } = mod;
+        // SharedArrayBuffer is unavailable in MCP iframes and iOS: stay single-threaded.
+        const wasmEnv = mod?.env?.backends?.onnx?.wasm;
+        if (wasmEnv) wasmEnv.numThreads = 1;
         const files = new Map();
         const t0 = performance.now();
         ttsInstance = await KokoroTTS.from_pretrained(KOKORO_MODEL, {
@@ -789,6 +845,7 @@ export function createVoiceTool({
 
       applyTake(key, take, true);
       onStatusHtml?.("<b>Kokoro 82M</b> · Local");
+      onResult?.({ tool: "voice" });
 
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
         seek(state.segs[jumpToSentence].start);
@@ -811,6 +868,7 @@ export function createVoiceTool({
   }
 
   function invalidateTake(morphWave = true) {
+    syncChips();
     if (!audio.paused) audio.pause();
     setPlayingVisual(false);
     const key = takeKeyFor(state.voice.id, state.text);
@@ -887,9 +945,7 @@ export function createVoiceTool({
     return b;
   });
 
-  function selectVoice(v, playSound) {
-    if (playSound) chime(v.hz);
-    if (v === state.voice) return;
+  function setVoiceUI(v) {
     state.voice = v;
     keyEls.forEach((k, i) => {
       const on = KOKORO_VOICES[i] === v;
@@ -897,8 +953,35 @@ export function createVoiceTool({
       k.tabIndex = on ? 0 : -1;
     });
     voiceMeta.textContent = `${v.name} · ${v.reg} · ${v.tone}`;
+  }
+
+  function selectVoice(v, playSound) {
+    if (playSound) chime(v.hz);
+    if (v === state.voice) return;
+    setVoiceUI(v);
     invalidateTake(true);
   }
+
+  // ---------- Quick-try samples ----------
+  async function trySample(sample) {
+    if (state.synthesizing) return;
+    tick(true);
+    unlockAudioGesture();
+    if (state.editing) exitEdit();
+    const v = KOKORO_VOICES.find((x) => x.id === sample.voice);
+    if (v && v !== state.voice) setVoiceUI(v);
+    state.text = sample.text;
+    editor.value = sample.text;
+    invalidateTake(true);
+    await synthesizeCurrent({ autoPlay: true });
+  }
+
+  chipEls.forEach((c) =>
+    c.addEventListener("click", () => {
+      const s = SAMPLES.find((x) => x.id === c.dataset.sample);
+      if (s) trySample(s);
+    })
+  );
 
   keysEl.addEventListener("keydown", (e) => {
     const i = KOKORO_VOICES.indexOf(state.voice);
@@ -953,7 +1036,7 @@ export function createVoiceTool({
     if (!take) return;
     const a = document.createElement("a");
     a.href = take.url;
-    a.download = `pocketgpu-${state.voice.id}.wav`;
+    a.download = `tooldrawer-${state.voice.id}.wav`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -966,9 +1049,9 @@ export function createVoiceTool({
     if (isConnected?.()) {
       const ok = await onSendToHost?.({
         tool: "read_aloud",
-        summary: `Pocket GPU Kokoro voice (${state.voice.name}, ${state.voice.id}) script (${fmt(state.total)}):\n\n${raw}`,
+        summary: `ToolDrawer read-aloud script, Kokoro voice ${state.voice.name} (${state.voice.id}), ${fmt(state.total)}:\n\n${raw}`,
         structured: {
-          source: "pocketgpu",
+          source: "tooldrawer",
           tool: "read_aloud",
           voice: state.voice.id,
           durationSec: Math.round(state.total * 10) / 10,
@@ -1114,19 +1197,44 @@ export function createVoiceTool({
   });
 
   // ---------- Keyboard ----------
+  // Space: play or pause anywhere outside the editor. Cmd/Ctrl + Enter: play from the editor.
+  function playNow() {
+    if (state.synthesizing || state.playing) return;
+    togglePlay();
+  }
+
+  function keyboardFocused(el) {
+    try {
+      return el.matches(":focus-visible");
+    } catch {
+      return true;
+    }
+  }
+
   document.addEventListener("keydown", (e) => {
     if (container.hidden) return;
+    if (document.body.classList.contains("modal-open")) return;
     const tg = e.target || {};
-    if (tg.tagName === "TEXTAREA" || tg.tagName === "INPUT") {
-      if (e.key === "Escape" || (e.key === "Enter" && (e.metaKey || e.ctrlKey))) {
+    const tag = tg.tagName;
+    if (tg === editor) {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        exitEdit();
+        playNow();
+      } else if (e.key === "Escape") {
         e.preventDefault();
         exitEdit();
       }
       return;
     }
+    if (tag === "TEXTAREA" || tag === "INPUT" || tag === "SELECT" || tg.isContentEditable) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (e.key === " " && tg.tagName !== "BUTTON") {
+    if (e.key === " " || e.code === "Space") {
+      // Keyboard users keep native Space on a focused control; mouse-focused controls hand Space to play.
+      if ((tag === "BUTTON" || tag === "A") && keyboardFocused(tg)) return;
+      if (tg.closest?.(".sent")) return;
       e.preventDefault();
+      if (e.repeat) return;
       togglePlay();
     } else if (e.key === "ArrowLeft" && state.activeTake) {
       e.preventDefault();
@@ -1173,15 +1281,10 @@ export function createVoiceTool({
         changed = true;
       }
       if (args?.voice) {
-        const found = KOKORO_VOICES.find((v) => v.id === args.voice);
+        const wanted = String(args.voice).trim().toLowerCase();
+        const found = KOKORO_VOICES.find((v) => v.id === wanted || v.name.toLowerCase() === wanted);
         if (found && found !== state.voice) {
-          state.voice = found;
-          keyEls.forEach((k, i) => {
-            const on = KOKORO_VOICES[i] === found;
-            k.setAttribute("aria-checked", on ? "true" : "false");
-            k.tabIndex = on ? 0 : -1;
-          });
-          voiceMeta.textContent = `${found.name} · ${found.reg} · ${found.tone}`;
+          setVoiceUI(found);
           changed = true;
         }
       }

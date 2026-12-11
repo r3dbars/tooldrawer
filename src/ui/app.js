@@ -1,24 +1,101 @@
 import { App } from "@modelcontextprotocol/ext-apps/app-with-deps";
-import { TOOL_REGISTRY } from "../tools/registry.js";
+import {
+  TOOL_REGISTRY,
+  UPCOMING_TOOLS,
+  TOOL_CATEGORIES,
+  toolById,
+  toolByPath,
+  resolveTool,
+  toolInCategory,
+  toolMatchesQuery,
+} from "../tools/registry.js";
 import { tick } from "./sfx.js";
 
-const app = new App({ name: "pocketgpu", version: "0.3.0" }, {});
+// ---------- Distribution switches ----------
+// Flip these to the official directory listing URL once ToolDrawer is approved.
+// When set, the Add Everywhere modal shows a 1-click button above the manual steps.
+const CLAUDE_DIRECTORY_URL = null;
+const CHATGPT_DIRECTORY_URL = null;
+
+const CLAUDE_CONNECTORS_URL = "https://claude.ai/settings/connectors";
+const CHATGPT_CONNECTORS_URL = "https://chatgpt.com/#settings/Connectors";
+const MCP_NAME = "tooldrawer";
+const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
+// Used only when the page is opened from a non-web origin (file://, about:srcdoc).
+const FALLBACK_ORIGIN = "https://tooldrawer.app";
+
+const app = new App({ name: "tooldrawer", version: "0.4.0" }, {});
 
 const appEl = document.getElementById("app");
-const tabsEl = document.getElementById("tabs");
+const switchBtn = document.getElementById("toolSwitch");
+const switchNameEl = document.getElementById("toolSwitchName");
+const switchIconEl = document.getElementById("toolSwitchIcon");
+const switchKbdEl = document.getElementById("toolSwitchKbd");
+const drawerEl = document.getElementById("toolDrawer");
+const drawerSheet = document.getElementById("drawerSheet");
+const drawerSearch = document.getElementById("drawerSearch");
+const drawerSearchBox = document.getElementById("drawerSearchBox");
+const drawerCats = document.getElementById("drawerCats");
+const drawerList = document.getElementById("drawerList");
+const drawerBrowse = document.getElementById("drawerBrowse");
 const panelsEl = document.getElementById("tool-panels");
 const statusTextEl = document.getElementById("statusText");
+const topbarEl = document.getElementById("topbar");
+const introEl = document.getElementById("intro");
 const standaloneBar = document.getElementById("standaloneBar");
-const mcpUrlText = document.getElementById("mcpUrlText");
-const copyMcpBtn = document.getElementById("copyMcpBtn");
 const cacheInfoEl = document.getElementById("cacheInfo");
 const clearCacheBtn = document.getElementById("clearCacheBtn");
+const plateCountEl = document.getElementById("plateCount");
+const dropzoneEl = document.getElementById("dropzone");
+const modalEl = document.getElementById("addModal");
+const mcpUrlText = document.getElementById("mcpUrlText");
+const hostSeg = document.getElementById("hostSeg");
+const hostPanel = document.getElementById("hostPanel");
+const cliList = document.getElementById("cliList");
 
 const state = {
   connected: false,
-  activeTab: "voice",
+  standalone: false,
+  activeTab: TOOL_REGISTRY[0].id,
   mountedTools: new Map(),
+  nudged: false,
+  modalOpen: false,
+  modalHost: "claude",
+  urlCopied: false,
+  lastFocus: null,
+  drawerOpen: false,
+  drawerQuery: "",
+  drawerCat: "all",
+  drawerKb: -1,
+  drawerResults: [],
+  drawerLastFocus: null,
 };
+
+const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
+const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
+
+// ---------- Tool icons (keyed by registry `icon`) ----------
+const TOOL_ICONS = {
+  voice: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/>',
+  transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
+  cutout:
+    '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="10" r="2.6"/><path d="M7.6 17.2a4.6 4.6 0 0 1 8.8 0"/>',
+  ocr: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8.5 9.5h7M8.5 12.5h7M8.5 15.5h4"/>',
+  scrub: '<path d="M4 6.5h16M4 17.5h11"/><rect x="4" y="10" width="13" height="4" rx="1.2" fill="currentColor" stroke="none"/>',
+  denoise: '<path d="M3 12h3.2l2.1-5.5 3.4 11 3-8 1.9 2.5H21"/>',
+  upscale: '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
+  cluster:
+    '<circle cx="7" cy="8" r="2.6"/><circle cx="17" cy="8" r="2.6"/><circle cx="12" cy="16.5" r="2.6"/><path d="M9.1 9.9l1.6 4.1M14.9 9.9l-1.6 4.1"/>',
+  tool: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M10 9h4"/>',
+};
+
+const iconSvg = (key) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${
+    TOOL_ICONS[key] || TOOL_ICONS.tool
+  }</svg>`;
+
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 function moveThumb(seg, noAnim = false) {
   if (!seg) return;
@@ -42,20 +119,44 @@ function setBusy(on) {
   appEl.classList.toggle("busy", Boolean(on));
 }
 
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Fall through to the legacy path (non-secure contexts, some iframes).
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:0;left:0;opacity:0;pointer-events:none";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 async function refreshCacheInfo() {
   if (!cacheInfoEl) return;
   try {
     const est = await navigator.storage.estimate();
-    const usedMB = ((est.usage || 0) / 1e6).toFixed(0);
-    cacheInfoEl.textContent = `Cache: ${usedMB} MB local`;
+    const mb = (est.usage || 0) / 1e6;
+    cacheInfoEl.textContent =
+      mb < 1 ? "Local cache: empty" : mb >= 1000 ? `Local cache: ${(mb / 1000).toFixed(1)} GB` : `Local cache: ${mb.toFixed(0)} MB`;
   } catch {
-    cacheInfoEl.textContent = "100% local";
+    cacheInfoEl.textContent = "Local cache";
   }
 }
 
 async function sendSilentContext({ summary, structured }) {
   if (!state.connected) return false;
   try {
+    // Silent handoff: adds context for the model without posting a chat message.
     await app.updateModelContext({
       content: [{ type: "text", text: summary }],
       structuredContent: structured,
@@ -66,7 +167,42 @@ async function sendSilentContext({ summary, structured }) {
   }
 }
 
-function setActiveTab(tabId, playSound = false) {
+// ---------- Routing (standalone only writes the URL) ----------
+function canWriteUrl() {
+  return state.standalone && /^https?:$/.test(window.location.protocol);
+}
+
+function syncTitle(tabId) {
+  if (!state.standalone) return;
+  const def = toolById(tabId);
+  document.title = def?.title ? `${def.title} \u00b7 ToolDrawer` : SITE_TITLE;
+}
+
+function syncUrl(tabId) {
+  if (!canWriteUrl()) return;
+  const def = toolById(tabId);
+  if (!def?.path) return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    ["tab", "text", "voice"].forEach((k) => params.delete(k));
+    const qs = params.toString();
+    const next = def.path + (qs ? `?${qs}` : "") + window.location.hash;
+    const cur = window.location.pathname + window.location.search + window.location.hash;
+    if (next !== cur) history.replaceState(history.state, "", next);
+  } catch {
+    // Sandboxed contexts can refuse history writes. Routing still works in memory.
+  }
+}
+
+function initialTab() {
+  const q = new URLSearchParams(window.location.search).get("tab");
+  if (q && toolById(q)) return { id: q, explicit: true };
+  const byPath = toolByPath(window.location.pathname);
+  if (byPath) return { id: byPath.id, explicit: true };
+  return { id: TOOL_REGISTRY[0].id, explicit: false };
+}
+
+function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (!state.mountedTools.has(tabId)) return;
   const prevId = state.activeTab;
   if (prevId !== tabId) {
@@ -75,25 +211,27 @@ function setActiveTab(tabId, playSound = false) {
   state.activeTab = tabId;
   if (playSound) tick(true);
 
-  tabsEl.querySelectorAll("button[data-tab]").forEach((b) => {
-    b.setAttribute("aria-selected", b.dataset.tab === tabId ? "true" : "false");
-  });
-  moveThumb(tabsEl, false);
+  syncSwitcher(tabId);
 
   panelsEl.querySelectorAll("main[data-panel]").forEach((p) => {
     p.hidden = p.dataset.panel !== tabId;
   });
 
   state.mountedTools.get(tabId)?.onActivate?.();
+
+  if (updateUrl) {
+    syncUrl(tabId);
+    syncTitle(tabId);
+  }
+}
+
+function nudge() {
+  if (!state.standalone || state.nudged || !standaloneBar) return;
+  state.nudged = true;
+  standaloneBar.classList.add("nudged");
 }
 
 function mountAllTools() {
-  tabsEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("button[data-tab]");
-    if (!btn || btn.dataset.tab === state.activeTab) return;
-    setActiveTab(btn.dataset.tab, true);
-  });
-
   for (const def of TOOL_REGISTRY) {
     const panel = document.createElement("main");
     panel.dataset.panel = def.id;
@@ -109,34 +247,400 @@ function mountAllTools() {
       onBusyChange: setBusy,
       onCacheChanged: refreshCacheInfo,
       onSendToHost: sendSilentContext,
+      onResult: nudge,
       onOpenInVoice: (text) => {
         setActiveTab("voice", false);
         state.mountedTools.get("voice")?.applyInput?.({ text });
       },
       isConnected: () => state.connected,
+      isStandalone: () => state.standalone,
       moveThumb,
     });
     state.mountedTools.set(def.id, instance);
   }
 
-  moveThumb(tabsEl, true);
+  syncSwitcher(state.activeTab);
+  state.mountedTools.get(state.activeTab)?.onActivate?.();
 }
 
+// read_aloud, transcribe_audio, and open_tool all return { tab: "voice" | "transcribe", ... }.
 function applyToolPayload(payload) {
-  if (!payload) return;
-  if (payload.tab && state.mountedTools.has(payload.tab)) {
-    setActiveTab(payload.tab, false);
+  if (!payload || typeof payload !== "object") return;
+  const hint = payload.tab || payload.tool_id;
+  const target = resolveTool(hint);
+  if (target && state.mountedTools.has(target.id)) {
+    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+    setActiveTab(target.id, false);
   }
-  const active = state.mountedTools.get(payload.tab || state.activeTab);
-  active?.applyInput?.(payload);
+  // An unknown tool hint leaves the current tool alone.
+  const id = target ? target.id : hint ? null : state.activeTab;
+  if (!id) return;
+  state.mountedTools.get(id)?.applyInput?.(payload);
+}
+
+// Shareable links and non-UI host fallbacks: /voice?text=...&voice=af_bella
+function applyQueryPrefill(route) {
+  const params = new URLSearchParams(window.location.search);
+  const text = params.get("text");
+  const voice = params.get("voice");
+  if (!(text && text.trim()) && !voice) return;
+  const args = {};
+  if (text && text.trim()) args.text = text.slice(0, 8000);
+  if (voice) args.voice = voice.trim();
+  if (!route.explicit || route.id === "voice") {
+    setActiveTab("voice", false, { updateUrl: false });
+  }
+  state.mountedTools.get("voice")?.applyInput?.(args);
 }
 
 app.ontoolinput = (params) => {
   const args = params?.arguments || {};
+  // open_tool streams { tool_id, text?, voice? }; switch drawers as soon as the id arrives.
+  const target = resolveTool(args.tool_id || args.tab);
+  if (target) {
+    applyToolPayload({ ...args, tab: target.id });
+    return;
+  }
+  if (args.tool_id) return;
   if (args.text !== undefined || args.voice !== undefined) {
     applyToolPayload({ tab: "voice", ...args });
   }
 };
+
+// ---------- Tool switcher + Tool Drawer sheet ----------
+function syncSwitcher(tabId) {
+  const def = toolById(tabId);
+  if (!def || !switchBtn) return;
+  switchNameEl.textContent = def.label;
+  switchIconEl.innerHTML = iconSvg(def.icon);
+  const ready = TOOL_REGISTRY.length;
+  switchBtn.setAttribute(
+    "aria-label",
+    `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
+  );
+  switchBtn.title = `Switch tool (${SHORTCUT_LABEL})`;
+  if (state.drawerOpen) renderDrawerList();
+}
+
+function isTextEntry(el) {
+  if (!el || !el.tagName) return false;
+  if (el.isContentEditable) return true;
+  const tag = el.tagName;
+  if (tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (tag !== "INPUT") return false;
+  return !["button", "checkbox", "radio", "range", "submit", "reset", "file", "color", "image"].includes(
+    (el.type || "").toLowerCase()
+  );
+}
+
+function finePointer() {
+  return Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches);
+}
+
+const drawerVisible = (list) =>
+  list.filter((t) => toolInCategory(t, state.drawerCat) && toolMatchesQuery(t, state.drawerQuery));
+
+function renderDrawerCats() {
+  drawerCats.innerHTML = TOOL_CATEGORIES.map(
+    (c) =>
+      `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="false">${escapeHtml(
+        c.label
+      )}<span class="n"></span></button>`
+  ).join("");
+}
+
+function syncDrawerCats() {
+  const all = [...TOOL_REGISTRY, ...UPCOMING_TOOLS];
+  drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
+    const cat = b.dataset.cat;
+    const n = all.filter((t) => toolInCategory(t, cat) && toolMatchesQuery(t, state.drawerQuery)).length;
+    b.setAttribute("aria-pressed", cat === state.drawerCat ? "true" : "false");
+    b.classList.toggle("zero", n === 0);
+    const nEl = b.querySelector(".n");
+    if (nEl) nEl.textContent = String(n);
+  });
+}
+
+function liveRow(t, i) {
+  const active = t.id === state.activeTab;
+  const spec = [t.model, t.size].filter(Boolean).join(" \u00b7 ");
+  return `<li><button type="button" class="dr-item${i === state.drawerKb && finePointer() ? " kb" : ""}" data-tool="${escapeHtml(
+    t.id
+  )}" data-i="${i}"${active ? ' aria-current="true"' : ""}>
+    <span class="dr-ico">${iconSvg(t.icon)}</span>
+    <span class="dr-tx">
+      <span class="dr-name"><b>${escapeHtml(t.label)}</b>${spec ? `<em>${escapeHtml(spec)}</em>` : ""}</span>
+      <span class="dr-blurb">${escapeHtml(t.blurb || t.shortDesc || "")}</span>
+    </span>
+    <span class="dr-end"><span class="dr-on">Active</span><i class="kled" aria-hidden="true"></i></span>
+  </button></li>`;
+}
+
+function soonRow(t) {
+  return `<li><div class="dr-item soon" aria-disabled="true">
+    <span class="dr-ico">${iconSvg(t.icon)}</span>
+    <span class="dr-tx">
+      <span class="dr-name"><b>${escapeHtml(t.label)}</b></span>
+      <span class="dr-blurb">${escapeHtml(t.blurb || "")}</span>
+    </span>
+    <span class="badge">Soon</span>
+  </div></li>`;
+}
+
+function renderDrawerList() {
+  const live = drawerVisible(TOOL_REGISTRY);
+  const soon = drawerVisible(UPCOMING_TOOLS);
+  state.drawerResults = live.map((t) => t.id);
+  if (state.drawerKb >= live.length) state.drawerKb = live.length - 1;
+  if (state.drawerKb < 0 && live.length) state.drawerKb = 0;
+
+  let html = "";
+  if (live.length) {
+    html += `<section class="dr-sec">
+      <div class="dr-sec-hd"><h3>Ready to use</h3><span>${live.length} on device</span></div>
+      <ul class="dr-list">${live.map(liveRow).join("")}</ul>
+    </section>`;
+  }
+  if (soon.length) {
+    html += `<section class="dr-sec">
+      <div class="dr-sec-hd"><h3>Coming to the drawer</h3><span>${soon.length} in the workshop</span></div>
+      <ul class="dr-list">${soon.map(soonRow).join("")}</ul>
+    </section>`;
+  }
+  if (!html) {
+    const q = state.drawerQuery.trim();
+    html = `<div class="dr-empty">
+      <b>${q ? `Nothing in the drawer for "${escapeHtml(q)}" yet` : "Nothing in this drawer yet"}</b>
+      <span>Try voice, transcribe, photo, or privacy.</span>
+      <button type="button" class="hw-btn" data-drawer-reset>Show all tools</button>
+    </div>`;
+  }
+  drawerList.innerHTML = html;
+}
+
+function setDrawerKb(i, { focusItem = false } = {}) {
+  const items = Array.from(drawerList.querySelectorAll("button.dr-item[data-tool]"));
+  if (!items.length) return;
+  const next = Math.max(0, Math.min(items.length - 1, i));
+  state.drawerKb = next;
+  items.forEach((el, idx) => el.classList.toggle("kb", idx === next));
+  const el = items[next];
+  el.scrollIntoView?.({ block: "nearest" });
+  if (focusItem) el.focus({ preventScroll: true });
+}
+
+function syncDrawerBrowse() {
+  const web = state.standalone && /^https?:$/.test(window.location.protocol);
+  drawerBrowse.href = web ? "/" : `${FALLBACK_ORIGIN}/`;
+  if (web) {
+    drawerBrowse.removeAttribute("target");
+    drawerBrowse.removeAttribute("rel");
+  } else {
+    drawerBrowse.target = "_blank";
+    drawerBrowse.rel = "noopener";
+  }
+}
+
+function drawerFocusables() {
+  return Array.from(
+    drawerEl.querySelectorAll('a[href],button:not([disabled]),input,[tabindex]:not([tabindex="-1"])')
+  ).filter((el) => el.offsetParent !== null);
+}
+
+function openDrawer() {
+  if (state.drawerOpen || state.modalOpen || !drawerEl) return;
+  state.drawerOpen = true;
+  state.drawerLastFocus = document.activeElement;
+  state.drawerQuery = "";
+  state.drawerCat = "all";
+  drawerSearch.value = "";
+  state.drawerKb = Math.max(0, TOOL_REGISTRY.findIndex((t) => t.id === state.activeTab));
+  syncDrawerCats();
+  renderDrawerList();
+  syncDrawerBrowse();
+  tick(true);
+  drawerEl.hidden = false;
+  document.body.classList.add("modal-open");
+  switchBtn?.setAttribute("aria-expanded", "true");
+  drawerList.scrollTop = 0;
+  requestAnimationFrame(() => {
+    drawerEl.classList.add("open");
+    if (finePointer()) {
+      drawerSearch.focus({ preventScroll: true });
+    } else {
+      // Touch: focus the active row so the on-screen keyboard stays down.
+      (drawerList.querySelector('[aria-current="true"]') || drawerSheet).focus({ preventScroll: true });
+    }
+  });
+}
+
+function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
+  if (!state.drawerOpen) return;
+  state.drawerOpen = false;
+  drawerEl.classList.remove("open");
+  if (!state.modalOpen) document.body.classList.remove("modal-open");
+  switchBtn?.setAttribute("aria-expanded", "false");
+  const done = () => {
+    if (!state.drawerOpen) drawerEl.hidden = true;
+  };
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (reduce) done();
+  else setTimeout(done, 200);
+  if (window.location.hash === "#drawer" && canWriteUrl()) {
+    try {
+      history.replaceState(history.state, "", window.location.pathname + window.location.search);
+    } catch {
+      // ignore
+    }
+  }
+  if (!restoreFocus) return;
+  const prev = state.drawerLastFocus;
+  const usable = prev && prev !== document.body && prev.isConnected && prev.offsetParent !== null;
+  (focusSwitcher || !usable ? switchBtn : prev)?.focus?.({ preventScroll: true });
+}
+
+function chooseTool(id) {
+  if (!state.mountedTools.has(id)) return;
+  if (id !== state.activeTab) setActiveTab(id, true);
+  closeDrawer({ focusSwitcher: true });
+}
+
+function resetDrawerFilters() {
+  state.drawerQuery = "";
+  state.drawerCat = "all";
+  state.drawerKb = 0;
+  drawerSearch.value = "";
+  syncDrawerCats();
+  renderDrawerList();
+}
+
+function setupDrawer() {
+  if (!drawerEl || !switchBtn) return;
+  if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
+  drawerSheet.tabIndex = -1;
+  renderDrawerCats();
+
+  switchBtn.addEventListener("click", () => {
+    if (state.drawerOpen) closeDrawer();
+    else openDrawer();
+  });
+
+  drawerSearch.addEventListener("input", () => {
+    state.drawerQuery = drawerSearch.value;
+    state.drawerKb = 0;
+    syncDrawerCats();
+    renderDrawerList();
+  });
+
+  drawerEl.addEventListener("click", (e) => {
+    if (e.target === drawerEl || e.target.closest("[data-close-drawer]")) {
+      closeDrawer();
+      return;
+    }
+    const item = e.target.closest("button.dr-item[data-tool]");
+    if (item) {
+      chooseTool(item.dataset.tool);
+      return;
+    }
+    const cat = e.target.closest("button[data-cat]");
+    if (cat) {
+      if (cat.dataset.cat !== state.drawerCat) {
+        tick(true);
+        state.drawerCat = cat.dataset.cat;
+        state.drawerKb = 0;
+        syncDrawerCats();
+        renderDrawerList();
+      }
+      return;
+    }
+    if (e.target.closest("[data-drawer-reset]")) {
+      tick(true);
+      resetDrawerFilters();
+      drawerSearch.focus({ preventScroll: true });
+      return;
+    }
+    if (drawerSearchBox.contains(e.target) && e.target !== drawerSearch) {
+      drawerSearch.focus({ preventScroll: true });
+    }
+  });
+
+  drawerList.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const item = e.target.closest("button.dr-item[data-tool]");
+    if (!item) return;
+    const i = Number(item.dataset.i);
+    if (i !== state.drawerKb) setDrawerKb(i);
+  });
+
+  drawerBrowse.addEventListener("click", (e) => {
+    if (!state.connected) return;
+    // Inside a chat host, ask the host to open the site instead of navigating the sandbox.
+    e.preventDefault();
+    const url = `${FALLBACK_ORIGIN}/`;
+    Promise.resolve()
+      .then(() => app.openLink({ url }))
+      .catch(() => {
+        try {
+          window.open(url, "_blank", "noopener");
+        } catch {
+          // ignore
+        }
+      });
+  });
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      const isK =
+        (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K");
+
+      if (state.drawerOpen) {
+        if (e.key === "Escape" || isK) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeDrawer();
+          return;
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          e.stopPropagation();
+          const onItem = Boolean(document.activeElement?.closest?.("button.dr-item[data-tool]"));
+          setDrawerKb(state.drawerKb + (e.key === "ArrowDown" ? 1 : -1), { focusItem: onItem });
+          return;
+        }
+        if (e.key === "Enter" && e.target === drawerSearch) {
+          e.preventDefault();
+          e.stopPropagation();
+          const id = state.drawerResults[state.drawerKb] ?? state.drawerResults[0];
+          if (id) chooseTool(id);
+          return;
+        }
+        if (e.key === "Tab") {
+          const els = drawerFocusables();
+          if (!els.length) return;
+          const first = els[0];
+          const last = els[els.length - 1];
+          const inside = drawerEl.contains(document.activeElement) && document.activeElement !== drawerSheet;
+          if (e.shiftKey && (document.activeElement === first || !inside)) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+        return;
+      }
+
+      if (!isK || state.modalOpen || e.repeat) return;
+      if (isTextEntry(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openDrawer();
+    },
+    true
+  );
+}
 
 app.ontoolresult = (result) => {
   try {
@@ -149,22 +653,283 @@ app.ontoolresult = (result) => {
   }
 };
 
-function setupStandalone() {
-  document.body.classList.add("standalone");
-  const mcpUrl = `${window.location.origin}/mcp`;
-  mcpUrlText.textContent = mcpUrl;
-  standaloneBar.hidden = false;
+// ---------- Add Everywhere modal ----------
+function mcpUrl() {
+  const origin = /^https?:$/.test(window.location.protocol) ? window.location.origin : FALLBACK_ORIGIN;
+  return `${origin}/mcp`;
+}
 
-  copyMcpBtn.addEventListener("click", async () => {
-    tick(true);
-    try {
-      await navigator.clipboard.writeText(mcpUrl);
-      copyMcpBtn.textContent = "Copied";
-      setTimeout(() => (copyMcpBtn.textContent = "Copy URL"), 1400);
-    } catch {
-      copyMcpBtn.textContent = "Select URL";
+const b64json = (obj) => btoa(JSON.stringify(obj));
+
+const HOSTS = {
+  claude: {
+    name: "Claude",
+    directory: CLAUDE_DIRECTORY_URL,
+    settings: CLAUDE_CONNECTORS_URL,
+    where: "In Connectors, choose Add custom connector, paste the URL, and save.",
+  },
+  chatgpt: {
+    name: "ChatGPT",
+    directory: CHATGPT_DIRECTORY_URL,
+    settings: CHATGPT_CONNECTORS_URL,
+    where: "In Connectors, choose Create (turn on Developer mode under Advanced if needed) and paste the URL.",
+  },
+};
+
+function cliCommands(url) {
+  return [
+    { id: "claude-code", name: "Claude Code", cmd: `claude mcp add --transport http --scope user ${MCP_NAME} ${url}` },
+    { id: "codex", name: "Codex CLI", cmd: `codex mcp add ${MCP_NAME} --url ${url}` },
+    { id: "gemini", name: "Gemini CLI", cmd: `gemini mcp add --transport http ${MCP_NAME} ${url}` },
+  ];
+}
+
+const COPY_ICON =
+  '<svg class="i-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
+  '<svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const OUT_ICON =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5"/></svg>';
+
+function renderHostPanel() {
+  const h = HOSTS[state.modalHost];
+  const url = mcpUrl();
+  hostPanel.innerHTML = `
+    ${
+      h.directory
+        ? `<a class="hw-btn primary wide" style="margin-top:8px" href="${escapeHtml(h.directory)}" target="_blank" rel="noopener">Add to ${h.name} in 1 click ${OUT_ICON}</a>
+           <p class="or">or add it by hand</p>`
+        : ""
     }
+    <ol class="steps">
+      <li class="step${state.urlCopied ? " done" : ""}" data-step-row="1">
+        <span class="step-n">1</span>
+        <div class="step-tx"><b>Copy the URL</b><span>${escapeHtml(url)}</span></div>
+        <button type="button" class="hw-btn" data-copy="mcp"><span data-label>${state.urlCopied ? "Copied" : "Copy"}</span></button>
+      </li>
+      <li class="step">
+        <span class="step-n">2</span>
+        <div class="step-tx"><b>Paste it in ${h.name}</b><span>${escapeHtml(h.where)}</span></div>
+        <a class="hw-btn primary" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener" data-open-host>Open ${h.name} ${OUT_ICON}</a>
+      </li>
+    </ol>`;
+}
+
+function renderModalStatic() {
+  const url = mcpUrl();
+  mcpUrlText.textContent = url;
+
+  document.getElementById("lnkCursor").href =
+    `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_NAME}&config=${b64json({ type: "http", url })}`;
+  document.getElementById("lnkVscode").href =
+    `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: MCP_NAME, type: "http", url }))}`;
+  document.getElementById("lnkLmstudio").href =
+    `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url }))}`;
+
+  cliList.innerHTML = cliCommands(url)
+    .map(
+      (c) => `
+      <div class="cli-row">
+        <span class="cli-name">${escapeHtml(c.name)}</span>
+        <code>${escapeHtml(c.cmd)}</code>
+        <button type="button" class="act" data-copy="${c.id}" aria-label="Copy ${escapeHtml(c.name)} command">
+          ${COPY_ICON}<span class="l-idle">Copy</span><span class="l-done">Copied</span>
+        </button>
+      </div>`
+    )
+    .join("");
+}
+
+function setHost(host) {
+  if (!HOSTS[host]) return;
+  state.modalHost = host;
+  hostSeg.querySelectorAll("button[data-host]").forEach((b) => {
+    b.setAttribute("aria-selected", b.dataset.host === host ? "true" : "false");
   });
+  moveThumb(hostSeg);
+  renderHostPanel();
+}
+
+function markUrlCopied() {
+  state.urlCopied = true;
+  modalEl.querySelectorAll('[data-step-row="1"]').forEach((r) => r.classList.add("done"));
+}
+
+function flashCopied(btn) {
+  tick(true);
+  clearTimeout(btn._t);
+  const label = btn.querySelector("[data-label]");
+  if (label) {
+    if (!btn._idle) btn._idle = label.textContent;
+    label.textContent = "Copied";
+    btn._t = setTimeout(() => {
+      if (!btn.closest('[data-step-row="1"]')) label.textContent = btn._idle;
+    }, 1600);
+    return;
+  }
+  btn.classList.remove("done");
+  void btn.offsetWidth;
+  btn.classList.add("done");
+  btn._t = setTimeout(() => btn.classList.remove("done"), 1800);
+}
+
+function focusables() {
+  return Array.from(
+    modalEl.querySelectorAll('a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])')
+  ).filter((el) => el.offsetParent !== null);
+}
+
+function openAddModal() {
+  if (state.modalOpen) return;
+  if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+  state.modalOpen = true;
+  state.lastFocus = document.activeElement;
+  tick(true);
+  renderModalStatic();
+  renderHostPanel();
+  modalEl.hidden = false;
+  document.body.classList.add("modal-open");
+  requestAnimationFrame(() => {
+    modalEl.classList.add("open");
+    moveThumb(hostSeg, true);
+    modalEl.querySelector("[data-copy='mcp']")?.focus({ preventScroll: true });
+  });
+}
+
+function closeAddModal() {
+  if (!state.modalOpen) return;
+  state.modalOpen = false;
+  modalEl.classList.remove("open");
+  document.body.classList.remove("modal-open");
+  const done = () => {
+    if (!state.modalOpen) modalEl.hidden = true;
+  };
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  if (reduce) done();
+  else setTimeout(done, 220);
+  if (window.location.hash === "#add" && canWriteUrl()) {
+    try {
+      history.replaceState(history.state, "", window.location.pathname + window.location.search);
+    } catch {
+      // ignore
+    }
+  }
+  state.lastFocus?.focus?.({ preventScroll: true });
+}
+
+function setupModal() {
+  document.querySelectorAll("[data-open-add]").forEach((b) =>
+    b.addEventListener("click", (e) => {
+      e.preventDefault();
+      openAddModal();
+    })
+  );
+
+  hostSeg.addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-host]");
+    if (!b || b.dataset.host === state.modalHost) return;
+    tick(true);
+    setHost(b.dataset.host);
+  });
+
+  modalEl.addEventListener("click", async (e) => {
+    if (e.target === modalEl || e.target.closest("[data-close-add]")) {
+      closeAddModal();
+      return;
+    }
+    const copyBtn = e.target.closest("[data-copy]");
+    if (copyBtn) {
+      const id = copyBtn.dataset.copy;
+      const url = mcpUrl();
+      const text = id === "mcp" ? url : cliCommands(url).find((c) => c.id === id)?.cmd;
+      if (!text) return;
+      if (await copyText(text)) {
+        flashCopied(copyBtn);
+        if (id === "mcp") markUrlCopied();
+      }
+      return;
+    }
+    if (e.target.closest(".app-key,[data-open-host]")) tick(true);
+  });
+
+  document.addEventListener(
+    "keydown",
+    (e) => {
+      if (!state.modalOpen) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeAddModal();
+        return;
+      }
+      if (e.key === "Tab") {
+        const els = focusables();
+        if (!els.length) return;
+        const first = els[0];
+        const last = els[els.length - 1];
+        if (e.shiftKey && (document.activeElement === first || !modalEl.contains(document.activeElement))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (document.activeElement === last || !modalEl.contains(document.activeElement))) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    },
+    true
+  );
+
+  if (window.location.hash === "#add") openAddModal();
+}
+
+// ---------- Page-wide drop to transcribe (standalone) ----------
+function setupPageDrop() {
+  if (!dropzoneEl) return;
+  let depth = 0;
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
+  const hide = () => {
+    depth = 0;
+    dropzoneEl.classList.remove("show");
+  };
+
+  window.addEventListener("dragenter", (e) => {
+    if (!hasFiles(e) || state.modalOpen) return;
+    e.preventDefault();
+    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+    depth++;
+    dropzoneEl.classList.add("show");
+  });
+  window.addEventListener("dragover", (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("dragleave", (e) => {
+    if (!hasFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) dropzoneEl.classList.remove("show");
+  });
+  window.addEventListener("drop", (e) => {
+    if (!hasFiles(e)) return;
+    // The Transcribe hero handles its own drops and calls preventDefault first.
+    const handledByHero = e.defaultPrevented;
+    e.preventDefault();
+    hide();
+    if (handledByHero) return;
+    const file = e.dataTransfer?.files?.[0];
+    if (!file) return;
+    if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
+    state.mountedTools.get("transcribe")?.transcribeFile?.(file);
+  });
+  window.addEventListener("blur", hide);
+}
+
+function setupStandalone() {
+  state.standalone = true;
+  document.body.classList.add("standalone");
+  topbarEl.hidden = false;
+  introEl.hidden = false;
+  standaloneBar.hidden = false;
+  if (plateCountEl) plateCountEl.textContent = String(TOOL_REGISTRY.length);
 
   clearCacheBtn.addEventListener("click", async () => {
     tick(true);
@@ -174,17 +939,73 @@ function setupStandalone() {
       const names = await caches.keys();
       await Promise.all(names.map((n) => caches.delete(n)));
       await refreshCacheInfo();
+    } catch {
+      // Cache Storage may be unavailable; nothing to clear.
     } finally {
       clearCacheBtn.textContent = "Clear cache";
       clearCacheBtn.disabled = false;
     }
   });
+
+  setupModal();
+  setupPageDrop();
+
+  if (toolByPath(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
+    syncTitle(state.activeTab);
+  }
+async function pickupAudioHandoff() {
+  if (window.location.hash !== "#handoff" || typeof indexedDB === "undefined") return;
+  try {
+    const db = await new Promise((resolve, reject) => {
+      const req = indexedDB.open("tooldrawer-handoff", 1);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("files")) {
+          req.result.createObjectStore("files");
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    const record = await new Promise((resolve, reject) => {
+      const tx = db.transaction("files", "readwrite");
+      const store = tx.objectStore("files");
+      const getReq = store.get("audio");
+      getReq.onsuccess = () => {
+        const val = getReq.result;
+        if (val) store.delete("audio");
+        resolve(val || null);
+      };
+      getReq.onerror = () => reject(getReq.error);
+    });
+    db.close();
+    if (window.location.protocol.startsWith("http")) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+    if (record?.file) {
+      setActiveTab("transcribe", false);
+      const file =
+        record.file instanceof File
+          ? record.file
+          : new File([record.file], record.name || "audio", { type: record.type || "audio/mpeg" });
+      state.mountedTools.get("transcribe")?.transcribeFile?.(file);
+    }
+  } catch {
+    // ignore handoff errors; user can still pick or drop a file directly
+  }
+}
+
+  if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
+  if (window.location.hash === "#handoff") void pickupAudioHandoff();
+  // Header layout shifts once the standalone chrome appears.
+  requestAnimationFrame(() => {
+    state.mountedTools.get(state.activeTab)?.onResize?.();
+  });
 }
 
 function setupResizeObservers() {
   const onResize = () => {
-    moveThumb(tabsEl, true);
     state.mountedTools.get(state.activeTab)?.onResize?.();
+    if (state.modalOpen) moveThumb(hostSeg, true);
   };
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(onResize).observe(appEl);
@@ -197,13 +1018,12 @@ function setupResizeObservers() {
 }
 
 async function boot() {
+  const route = initialTab();
+  state.activeTab = route.id;
   mountAllTools();
+  setupDrawer();
   setupResizeObservers();
-
-  const urlTab = new URLSearchParams(window.location.search).get("tab");
-  if (urlTab && state.mountedTools.has(urlTab)) {
-    setActiveTab(urlTab, false);
-  }
+  applyQueryPrefill(route);
 
   const inIframe = (() => {
     try {

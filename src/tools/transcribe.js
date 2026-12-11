@@ -5,6 +5,20 @@ const MOONSHINE_MODEL = "onnx-community/moonshine-tiny-ONNX";
 const SAMPLE_CLIP_URL = "https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav";
 const TARGET_SR = 16000;
 const CHUNK_SECONDS = 25;
+const MEDIA_EXT = /\.(mp3|m4a|mp4|m4v|mov|wav|wave|ogg|oga|opus|flac|aac|webm|caf|aif|aiff|weba|3gp|amr)$/i;
+
+function looksLikeMedia(file) {
+  return /^(audio|video)\//.test(file?.type || "") || MEDIA_EXT.test(file?.name || "");
+}
+
+function safeBase(name) {
+  const base = String(name || "transcript")
+    .replace(/\.[^.]+$/, "")
+    .replace(/[^\w.-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return base || "transcript";
+}
 
 let asrPipeline = null;
 let loadingPromise = null;
@@ -59,6 +73,7 @@ export function createTranscribeTool({
   onCacheChanged,
   onSendToHost,
   onOpenInVoice,
+  onResult,
   isConnected,
 }) {
   let busy = false;
@@ -107,6 +122,11 @@ export function createTranscribeTool({
               <svg class="i-done" viewBox="0 0 24 24"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span class="l-idle">Copy</span><span class="l-done">Copied</span>
             </button>
+            <button type="button" class="act" id="tx-txtBtn" title="Download transcript as a .txt file" hidden>
+              <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10m0 0-3.8-3.8M12 14.5l3.8-3.8M5 16v2.2c0 .9.7 1.6 1.6 1.6h10.8c.9 0 1.6-.7 1.6-1.6V16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span class="l-idle">.txt</span><span class="l-done">Saved</span>
+            </button>
             <button type="button" class="act" id="tx-sendBtn" hidden>
               <svg class="i-idle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2a2.6 2.6 0 0 1 2.6-2.6h9.8a2.6 2.6 0 0 1 2.6 2.6v6.3a2.6 2.6 0 0 1-2.6 2.6h-6L7 19.3v-3.2a2.6 2.6 0 0 1-2.5-2.6z"/><path d="M12 13V7.9M9.8 10 12 7.8l2.2 2.2"/></g></svg>
               <svg class="i-done" viewBox="0 0 24 24"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -138,6 +158,7 @@ export function createTranscribeTool({
   const outputEl = $("#tx-output");
   const readBtn = $("#tx-readBtn");
   const copyBtn = $("#tx-copyBtn");
+  const txtBtn = $("#tx-txtBtn");
   const sendBtn = $("#tx-sendBtn");
   const errEl = $("#tx-err");
 
@@ -183,7 +204,10 @@ export function createTranscribeTool({
   }
 
   function syncHostButton() {
-    sendBtn.hidden = !isConnected?.();
+    const connected = Boolean(isConnected?.());
+    sendBtn.hidden = !connected;
+    // Downloads are often blocked inside chat iframes, so the .txt save is for the website.
+    txtBtn.hidden = connected;
   }
   syncHostButton();
 
@@ -257,7 +281,13 @@ export function createTranscribeTool({
       setProgress(12, `Decoding ${filename} to 16 kHz mono...`);
       onStatusHtml?.("<b>Moonshine</b> · Decoding");
 
-      const { pcm, durationSec } = await decodeTo16kMono(arrayBuffer);
+      let decoded;
+      try {
+        decoded = await decodeTo16kMono(arrayBuffer);
+      } catch {
+        throw new Error("Could not read that file as audio. Try MP3, WAV, M4A, or WebM.");
+      }
+      const { pcm, durationSec } = decoded;
       const chunkLen = CHUNK_SECONDS * TARGET_SR;
       const totalChunks = Math.max(1, Math.ceil(pcm.length / chunkLen));
       const segments = [];
@@ -297,6 +327,7 @@ export function createTranscribeTool({
       resultWrap.hidden = false;
       syncHostButton();
       onStatusHtml?.("<b>Moonshine</b> · Local");
+      onResult?.({ tool: "transcribe" });
     } catch (err) {
       setProgress(null);
       showError(String(err?.message || err));
@@ -308,6 +339,15 @@ export function createTranscribeTool({
 
   async function handleFile(file) {
     if (!file) return;
+    if (busy) {
+      showError("Still working on the last clip. Try again in a moment.");
+      return;
+    }
+    if (!looksLikeMedia(file)) {
+      showError(`"${file.name}" does not look like audio. Try MP3, WAV, M4A, or WebM.`);
+      return;
+    }
+    if (recorder && recorder.state === "recording") stopRecording(false);
     const buf = await file.arrayBuffer();
     await transcribeArrayBuffer(buf, file.name);
   }
@@ -389,8 +429,12 @@ export function createTranscribeTool({
     e.preventDefault();
     dropEl.classList.add("drag");
   });
-  dropEl.addEventListener("dragleave", () => dropEl.classList.remove("drag"));
+  dropEl.addEventListener("dragleave", (e) => {
+    if (e.relatedTarget && dropEl.contains(e.relatedTarget)) return;
+    dropEl.classList.remove("drag");
+  });
   dropEl.addEventListener("drop", (e) => {
+    // preventDefault marks the drop as handled so the page-wide drop zone skips it.
     e.preventDefault();
     dropEl.classList.remove("drag");
     const file = e.dataTransfer?.files?.[0];
@@ -431,14 +475,32 @@ export function createTranscribeTool({
     }
   });
 
+  txtBtn.addEventListener("click", () => {
+    if (!lastTranscript) return;
+    try {
+      const blob = new Blob([lastTranscript + "\n"], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeBase(lastFilename)}-transcript.txt`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      flashDone(txtBtn);
+    } catch {
+      showError("Download blocked here. Use Copy instead.");
+    }
+  });
+
   sendBtn.addEventListener("click", async () => {
     if (!lastTranscript) return;
     sendBtn.disabled = true;
     const ok = await onSendToHost?.({
       tool: "transcribe_audio",
-      summary: `Local transcript from Pocket GPU (${lastFilename}, transcribed 100% on-device):\n\n${lastTranscript}`,
+      summary: `Local transcript from ToolDrawer (${lastFilename}, transcribed 100% on-device):\n\n${lastTranscript}`,
       structured: {
-        source: "pocketgpu",
+        source: "tooldrawer",
         tool: "transcribe_audio",
         filename: lastFilename,
         transcript: lastTranscript,
@@ -460,6 +522,9 @@ export function createTranscribeTool({
     onHostConnected: syncHostButton,
     applyInput() {
       syncHostButton();
+    },
+    transcribeFile(file) {
+      return handleFile(file);
     },
   };
 }

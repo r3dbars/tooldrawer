@@ -1,5 +1,10 @@
-name = "pocketgpu"
+name = "tooldrawer"
 main = "src/worker/index.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-09-28"
 workers_dev = true
 preview_urls = false
+
+routes = [
+  { pattern = "tooldrawer.app", custom_domain = true },
+  { pattern = "www.tooldrawer.app", custom_domain = true }
+]
