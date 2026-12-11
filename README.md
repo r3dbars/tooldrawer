@@ -53,7 +53,7 @@ https://tooldrawer.app/mcp
 - **Cursor / VS Code / LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
 - **CLIs (Claude Code, Codex):** Run `claude mcp add --transport http tooldrawer https://tooldrawer.app/mcp`. In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 
-Run `npm run package:plugin` to create the portable remote MCP plugin archive in `dist/tooldrawer-plugin.zip`. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
+Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for OpenAI and `dist/tooldrawer-portable.zip` for strict Agent Plugins clients. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 
 ### Standalone Web App & Pages
 
