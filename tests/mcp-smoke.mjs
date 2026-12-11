@@ -117,6 +117,22 @@ for (const asset of ["/art/drawer.webp", "/art/voice.webp", "/art/transcribe.web
 }
 console.log("Homepage artwork and font OK");
 
+// Check the published mirror on releases and locally when assets are prepared.
+const { existsSync } = await import("node:fs");
+if ((health.release && health.release !== "local") ||
+    (health.release === "local" && existsSync(new URL("../public/models", import.meta.url)))) {
+  const { default: models } = await import("../src/tools/model-files.json", { with: { type: "json" } });
+  for (const model of Object.values(models)) {
+    const hash = model.files["config.json"].parts[0];
+    const name = Buffer.from(hash, "base64").toString("hex");
+    const response = await fetch(BASE + "/models/" + name + ".bin", { integrity: "sha256-" + hash });
+    assert(response.ok && (await response.arrayBuffer()).byteLength > 0, "Missing model config");
+    assert(response.headers.get("cache-control")?.includes("immutable"), "Model cache policy missing");
+    assert(response.headers.get("access-control-allow-origin") === "*", "Chat model access missing");
+  }
+  console.log("Static model delivery OK");
+}
+
 // 3b. App routes & SEO/OG tags
 const appRoutePages = {};
 for (const route of ["/voice", "/transcribe"]) {

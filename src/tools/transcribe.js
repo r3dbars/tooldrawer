@@ -247,10 +247,18 @@ export function createTranscribeTool({
     }, 45000);
     try {
       setProgress(3, source ? "Reading audio…" : "Fetching sample…");
+      let sampleCache, sampleCopy;
       if (!source) {
-        const res = await fetch(SAMPLE_CLIP_URL, { signal: current.signal });
-        if (!res.ok) throw new Error("Sample unavailable");
-        source = res;
+        try {
+          sampleCache = await caches.open("tooldrawer-sample-v1");
+          source = await sampleCache.match(SAMPLE_CLIP_URL);
+        } catch { /* Storage is optional. */ }
+        if (!source) {
+          const res = await fetch(SAMPLE_CLIP_URL, { signal: current.signal });
+          if (!res.ok) throw new Error("Sample unavailable");
+          source = res;
+          if (sampleCache) sampleCopy = res.clone();
+        }
       }
       const buffer = await source.arrayBuffer();
       if (job !== current) return;
@@ -259,6 +267,7 @@ export function createTranscribeTool({
       const pcm = await decodeTo16kMono(buffer);
       clearTimeout(timeout);
       if (job !== current) return;
+      if (sampleCopy) sampleCache.put(SAMPLE_CLIP_URL, sampleCopy).catch(() => {});
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
       const chunkLen = CHUNK_SECONDS * TARGET_SR;
@@ -516,6 +525,7 @@ export function createTranscribeTool({
   return {
     id: "transcribe",
     onActivate() {
+      void engine.warm();
       onStatusHtml?.(engine.ready ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
       syncHostButton();
     },
@@ -527,6 +537,11 @@ export function createTranscribeTool({
     onHostConnected: syncHostButton,
     applyInput() {
       syncHostButton();
+    },
+    clearCache() {
+      cancelJob();
+      engine.clear();
+      onStatusHtml?.("<b>Moonshine</b> · Local");
     },
     handoffFailed() {
       if (!busy && !recorder) showError("Could not open the dropped audio. Choose the file again here.");

@@ -1294,6 +1294,7 @@ export function createVoiceTool({
     id: "voice",
     onActivate() {
       choice ??= prepareChoice();
+      choice.then(() => { if (!container.hidden) void engine.warm(); });
       onStatusHtml?.(engine.ready ? `<b>Kokoro</b> · ${engine.backend}` : "<b>Kokoro 82M</b> · Local");
       requestAnimationFrame(() => {
         resize();
@@ -1305,6 +1306,17 @@ export function createVoiceTool({
       engine.deactivate();
       audio.pause();
       if (state.editing) exitEdit();
+    },
+    clearCache() {
+      cancelSynthesis();
+      engine.clear();
+      for (const take of takeCache.values()) URL.revokeObjectURL(take.url);
+      takeCache.clear();
+      audio.pause();
+      audio.removeAttribute("src");
+      audio.load();
+      invalidateTake(false);
+      onStatusHtml?.("<b>Kokoro 82M</b> · Local");
     },
     onResize() {
       resize();

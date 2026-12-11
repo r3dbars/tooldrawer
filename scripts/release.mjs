@@ -25,6 +25,7 @@ async function release() {
   const publish = args.length === 2 && args[0] === "--publish" && args[1] === sha;
   requireState(!args.length || publish, "Run npm run release to check the current commit first.");
   verify(sha);
+  run("node", "scripts/models.mjs", "--verify");
   run("npm", "run", "check");
   verify(sha);
   if (!publish) {

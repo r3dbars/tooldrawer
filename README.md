@@ -51,7 +51,7 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 - **Zero data collection:** ToolDrawer does not collect, store, log, sell, or share your text, audio files, microphone recordings, or transcripts.
 - **100% on-device execution:** `Kokoro-82M` and `Moonshine-Tiny` run locally inside your browser or your AI client's sandboxed iframe. User text and audio never leave your device for ToolDrawer's servers.
 - **Zero accounts or tracking:** No login, no API keys, no analytics trackers, and no third-party advertising cookies.
-- **One-time static model downloads:** On first use, your browser fetches open-weight model files directly from Hugging Face (`huggingface.co`, `*.hf.co`, `*.xethub.hf.co`) and JavaScript runtime modules from jsDelivr (`cdn.jsdelivr.net`), then caches them locally in browser storage so future sessions load in seconds.
+- **Model downloads** come from the site’s Cloudflare static assets with Hugging Face as the fallback. jsDelivr supplies the runtime modules. The optional sample clip comes from Hugging Face. Browser settings and free space determine whether cached models survive between visits.
 - **Local-only microphone usage:** Microphone permission is requested only when you click Record inside Audio Transcriber. Audio stays strictly in local memory and is never uploaded.
 - **Contact:** Reach out at `hello@tooldrawer.app` or open an issue at [github.com/r3dbars/tooldrawer/issues](https://github.com/r3dbars/tooldrawer/issues).
 
@@ -61,12 +61,22 @@ Voice uses full-precision WebGPU on capable desktops. Choose CPU in the voice me
 
 The standalone pages enable cross-origin isolation for threaded WebAssembly. Chat clients control their own isolation and worker policies. If a host blocks workers, inference can run on the page thread and may affect responsiveness. Downloads stop after 60 seconds without progress. Each inference step has a 90-second limit. Cancellation terminates the worker, and a failed GPU computation can retry once on the CPU. A chat host running inference on the page thread cannot interrupt a synchronous calculation.
 
-Run `npm test` for the offline engine checks. For the optional browser benchmark, use an installed copy of Chrome and install Playwright locally with `npm install --no-save --package-lock=false playwright`. Start the site, then run the following in another terminal. The benchmark downloads real models into a fresh browser context and measures the default Voice text and 11-second Transcribe sample, followed by two reloads each. A longest task of zero means Chrome saw no main-thread task of 50 ms or longer during that interval.
+Run `npm test` for the offline engine checks. For the optional browser benchmark, use an installed copy of Chrome and install Playwright locally with `npm install --no-save --package-lock=false playwright`. Start the site, then run the following in another terminal. The benchmark downloads real models into a fresh browser context and measures the default Voice text and 11-second Transcribe sample, followed by two reloads each. The test clicks 500 ms after the tool appears, checks that reloads request no additional model files and can require the mirror or WebGPU explicitly. A longest task of zero means Chrome saw no main-thread task of 50 ms or longer during that interval.
 
 ```bash
 node tests/audio-bench.mjs http://127.0.0.1:8787
 CPU=1 node tests/audio-bench.mjs http://127.0.0.1:8787
+MIRROR=1 GPU=1 node tests/audio-bench.mjs http://127.0.0.1:8787
 ```
+
+## Serving model files
+
+Run `npm run models` once on a fresh checkout to prepare about 454 MB of public static assets. This command checks existing files, downloads missing model sources from pinned Hugging Face revisions and verifies each 4 MiB part against `src/tools/model-files.json`. The generated `public/models/` folder stays out of Git. Use `TOOLDRAWER_MODEL_SOURCE` to point at a local mirror containing the two model directories instead. `npm run release` verifies the assets before allowing publication.
+
+Only the selected model and voice are requested. The dedicated worker checks the libraries’ existing browser caches before fetching content-addressed parts from Cloudflare. For an unavailable mirror it falls back to Hugging Face. A restricted chat frame without workers can use the original provider directly. Returning desktop users can start loading cached weights on tool activation. Background loading skips missing weights, mobile devices and Data Saver. Browsers can evict cached files. Private windows may download them again.
+
+- [Kokoro source](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231) and [Apache 2.0 license](public/licenses/kokoro.txt)
+- [Moonshine Tiny source](https://huggingface.co/onnx-community/moonshine-tiny-ONNX/tree/a6da1241cd305dcd64eab1edbd615f2bb9aabb95) and [MIT license](public/licenses/moonshine.txt)
 
 ## Development
 

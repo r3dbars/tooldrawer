@@ -936,6 +936,7 @@ function setupStandalone() {
     clearCacheBtn.disabled = true;
     clearCacheBtn.textContent = "Clearing...";
     try {
+      for (const tool of state.mountedTools.values()) tool.clearCache?.();
       const names = await caches.keys();
       await Promise.all(names.map((n) => caches.delete(n)));
       await refreshCacheInfo();

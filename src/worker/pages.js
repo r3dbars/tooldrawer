@@ -340,10 +340,10 @@ export function renderDocsPage(origin) {
     </div>
 
     <h2>How local model caching works</h2>
-    <p>The first time you run a tool, your browser downloads its open-weight ONNX model directly from Hugging Face and stores it in local browser cache storage. Nothing passes through ToolDrawer's servers.</p>
+    <p>Your browser downloads the model from ToolDrawer’s static files on Cloudflare or from Hugging Face. Your text and audio stay on your device.</p>
     <ul>
       <li><strong>Cold start:</strong> Downloads once (~92 MB on CPU or 326 MB on WebGPU for Kokoro Voice, ~50 MB for Moonshine Transcriber).</li>
-      <li><strong>Warm runs:</strong> Later runs load directly from your device cache in about 1 to 2 seconds across chats and visits.</li>
+      <li><strong>Warm runs:</strong> Your browser can reuse saved models between visits. Private windows and some chat hosts may need another download.</li>
       <li><strong>Full control:</strong> Your text, audio files, and microphone recordings stay on your device. You can clear cached models at any time from the app footer or your browser settings.</li>
     </ul>
 
@@ -448,11 +448,12 @@ export function renderPrivacyPage(origin) {
     <h2>3. Catalog search</h2>
     <p>The <code>find_tool</code> MCP tool only searches ToolDrawer's built-in list of tools and returns static descriptions. The search words your assistant sends are used to answer that one request and are not stored.</p>
 
-    <h2>4. One-time model and library downloads</h2>
-    <p>To run locally without installing software, your browser fetches open-weight ONNX model files directly from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
+    <h2>4. Model and library downloads</h2>
+    <p>Cloudflare serves public model files for ToolDrawer. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
 
+    <p>Model licenses cover <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>.</p>
     <h2>5. Browser cache storage</h2>
-    <p>After the first download, model weights are stored locally in your browser's Cache Storage or IndexedDB so future sessions start in seconds without downloading again. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
+    <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
     <h2>6. Local-only microphone usage</h2>
     <p>Microphone access is only requested if you explicitly press Record inside the Audio Transcriber. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>

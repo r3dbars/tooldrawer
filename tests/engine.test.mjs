@@ -117,3 +117,18 @@ test("prefer cached weights or a smaller initial download unless explicitly over
   assert.equal(await preferSmallVoice(null, cache("model_fp16.onnx")), false);
   assert.equal(await preferSmallVoice(null, { open() { throw new Error("blocked"); } }), false);
 });
+
+test("a voice file outage preserves a loaded model and never starts a CPU download", async t => {
+  const { workers, requests } = harness(t, w => {
+    if (requests.length === 1) {
+      w.reply({ progress: { phase: "ready" } });
+      w.reply({ error: "Service unavailable error occurred while trying to load file" });
+    } else w.reply({ result: "ok" });
+  });
+  const engine = createEngine("voice");
+  await assert.rejects(engine.run(voice), /unavailable/);
+  assert.equal(engine.ready, true);
+  assert.equal(await engine.run(voice), "ok");
+  assert.equal(workers.length, 1);
+  assert.deepEqual(requests.map(r => r.gpu), [true, true]);
+});

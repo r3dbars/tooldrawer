@@ -1,7 +1,29 @@
+import { installDelivery } from "./delivery.js";
+import modelFiles from "./model-files.json" with { type: "json" };
+
 // Keep this function self-contained. Its source is also the module worker's
 // runtime, so an MCP resource needs no extra script URL or server round-trip.
-function createRuntime() {
+function createRuntime(files) {
   let model;
+  const validated = new Set();
+  async function checkVoice(id) {
+    if (validated.has(id)) return;
+    // Older kokoro-js releases may have cached an HTTP error as valid PCM.
+    const path = "voices/" + id + ".bin";
+    const expected = files["Kokoro-82M-v1.0-ONNX"].files[path];
+    if (!expected) throw new Error("Unknown voice");
+    try {
+      const cache = await caches.open("kokoro-voices");
+      const url = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + path;
+      const response = await cache.match(url);
+      if (response) {
+        const bytes = await response.arrayBuffer();
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        if (btoa(String.fromCharCode(...hash)) !== expected.parts[0]) await cache.delete(url);
+      }
+    } catch { /* Cache Storage can be unavailable in embedded tools. */ }
+    validated.add(id);
+  }
   async function load(kind, gpu, progress) {
     const voice = kind === "voice";
     const url = voice
@@ -38,10 +60,12 @@ function createRuntime() {
 
   return async ({ kind, gpu, input }, progress) => {
     if (!model) await load(kind, gpu, progress);
+    if (input === null) return {};
     if (kind === "transcribe") {
       const output = await model(input);
       return { text: output.text || "" };
     }
+    await checkVoice(input.voice);
     const result = await model.generate(input.text, { voice: input.voice });
     const pcm = result.audio;
     let peak = 0;
@@ -67,6 +91,7 @@ function createRuntime() {
 function serve(run) {
   self.onmessage = async ({ data }) => {
     try {
+      self.onlyCachedModels = data.input === null;
       const result = await run(data, progress => self.postMessage({ progress }));
       self.postMessage({ result }, result.audio ? [result.audio.buffer, result.peaks.buffer] : []);
     } catch (err) {
@@ -77,7 +102,9 @@ function serve(run) {
 }
 
 function makeWorker() {
-  const source = `(${serve.toString()})((${createRuntime.toString()})())`;
+  const source = `const files = ${JSON.stringify(modelFiles)};
+    (${installDelivery.toString()})(files,self);
+    (${serve.toString()})((${createRuntime.toString()})(files));`;
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   try {
     return new Worker(url, { type: "module", name: "ToolDrawer inference" });
@@ -138,7 +165,7 @@ export async function preferSmallVoice(saved, storage) {
 export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}) {
   let worker, direct, pending, useGPU;
   let ready = false;
-  let idleTimer;
+  let idleTimer, warming;
   function reset() {
     worker?.terminate();
     worker = direct = null;
@@ -152,7 +179,8 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
         pending = null;
         clearTimeout(timer);
         if (error) {
-          reset();
+          // A failed voice pack does not invalidate a healthy GPU session.
+          if (!ready || kind !== "voice" || !networkError(error)) reset();
           reject(error);
         } else {
           ready = true;
@@ -176,7 +204,8 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
         if (pending !== finish) return;
         worker?.terminate();
         worker = null;
-        direct ||= createRuntime();
+        if (input === null) return finish(new Error("No worker for background loading"));
+        direct ||= createRuntime(modelFiles);
         arm(ready ? inferenceMs : stallMs);
         direct({ kind, gpu, input }, progress).then(
           result => finish(null, result), error => finish(error)
@@ -190,7 +219,7 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
         let booted = !starting;
         const send = () => {
           try {
-            worker.postMessage({ kind, gpu, input }, kind === "transcribe" ? [input.buffer] : []);
+            worker.postMessage({ kind, gpu, input }, kind === "transcribe" && input ? [input.buffer] : []);
           } catch {
             fallback();
           }
@@ -235,7 +264,39 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
     },
     get ready() { return ready; },
     get backend() { return useGPU ? "WebGPU" : "WASM"; },
+    async warm() {
+      if (ready || pending || warming || document.hidden || !self.crossOriginIsolated ||
+          navigator.connection?.saveData || (navigator.deviceMemory || 8) < 8 ||
+          /Android|iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.maxTouchPoints > 1) return;
+      const revision = generation;
+      try {
+        const gpu = useGPU ?? await canAccelerate();
+        const cache = await caches.open("transformers-cache");
+        const keys = new Set((await cache.keys()).map(r => r.url));
+        const name = kind === "voice" ? "Kokoro-82M-v1.0-ONNX" : "moonshine-tiny-ONNX";
+        const needed = Object.keys(modelFiles[name].files).filter(file =>
+          !file.startsWith("voices/") && !(kind === "voice" && file === (gpu ? "onnx/model_quantized.onnx" : "onnx/model.onnx")));
+        const root = "https://huggingface.co/onnx-community/" + name + "/resolve/main/";
+        if (!needed.every(file => keys.has(root + file))) return;
+        if (revision !== generation || ready || pending || warming || document.hidden) return;
+        clearTimeout(idleTimer);
+        useGPU = gpu;
+        const task = warming = attempt(null, gpu, () => {}).catch(() => {});
+        await task;
+        if (warming === task) {
+          warming = null;
+          idleTimer = setTimeout(reset, 60000);
+        }
+      } catch { /* A missed warm-up leaves normal on-demand loading available. */ }
+    },
     async run(input, onProgress = () => {}) {
+      if (warming) {
+        const ticket = generation;
+        onProgress({ phase: "loading", gpu: useGPU });
+        await warming;
+        if (ticket !== generation) throw new DOMException("Cancelled", "AbortError");
+        if (ready) onProgress({ phase: "ready", gpu: useGPU });
+      }
       if (pending) throw new Error("The local engine is already working.");
       clearTimeout(idleTimer);
       const revision = generation;
@@ -251,7 +312,7 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
       } catch (err) {
         if (generation !== revision || !useGPU) throw err;
         // Retry once in a fresh CPU runtime. Never retry a cancelled job.
-        if (/fetch|network|download|loading stalled|offline|import/i.test(err.message)) throw err;
+        if (networkError(err) || /loading stalled/i.test(err.message)) throw err;
         useGPU = false;
         onProgress({ phase: "fallback", gpu: false });
         return attempt(input, false, onProgress);
@@ -259,7 +320,13 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
     },
     cancel() {
       generation++;
+      warming = null;
       if (pending) pending(new DOMException("Cancelled", "AbortError"));
+    },
+    clear() {
+      this.cancel();
+      clearTimeout(idleTimer);
+      reset();
     },
     deactivate() {
       this.cancel();
@@ -269,9 +336,13 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
   };
 }
 
+function networkError(err) {
+  return /fetch|network|download|offline|import|load failed|trying to load file|service unavailable|gateway|forbidden|http \d{3}/i.test(err?.message);
+}
+
 export function modelError(err) {
   if (/stalled/.test(err.message)) return err.message;
-  if (/fetch|network|download|offline|import|load failed/i.test(err.message)) {
+  if (networkError(err)) {
     return "Could not download the local model. Check your connection and try again.";
   }
   return "The local model could not finish. Try again or use a shorter input.";

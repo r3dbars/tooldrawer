@@ -12,7 +12,16 @@ try {
   if (process.env.CPU) {
     await page.addInitScript(() => Object.defineProperty(navigator, "gpu", { value: null }));
   }
+  if (process.env.GPU) {
+    await page.addInitScript(() => localStorage.setItem("tooldrawer:voice-model", "fast"));
+  }
   const errors = [];
+  let parts = 0, remoteModels = 0;
+  browser.on("request", request => {
+    const url = new URL(request.url());
+    if (url.origin === base && url.pathname.startsWith("/models/")) parts++;
+    if (url.hostname === "huggingface.co" && url.pathname.startsWith("/onnx-community/")) remoteModels++;
+  });
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     window.longTasks = [];
@@ -22,23 +31,31 @@ try {
   for (const tool of ["voice", "transcribe"]) {
     const voice = tool === "voice";
     for (let i = 0; i < 3; i++) {
+      parts = remoteModels = 0;
       await page.goto(base + "/" + tool);
       await page.waitForSelector("body.standalone");
+      // Allow the same brief pause before every click, including cold starts.
+      await page.waitForTimeout(500);
       const start = await page.evaluate(voice => {
         const start = performance.now();
         document.querySelector(voice ? "#v-playBtn" : "#tx-sampleBtn").click();
         return start;
       }, voice);
       const done = voice ? ".app.playing:not(.synthesizing)" : "#tx-result:not([hidden])";
-      await page.waitForSelector(done + ", .err:not([hidden])", { timeout: 240000 });
-      const metrics = await page.evaluate(start => ({
-        ms: Math.round(performance.now() - start),
+      const completed = await page.waitForFunction(selector =>
+        document.querySelector(selector) ? performance.now() : false,
+        done + ", .err:not([hidden])", { timeout: 240000, polling: "raf" });
+      const metrics = await page.evaluate(({ start, end }) => ({
+        ms: Math.round(end - start),
         longestTaskMs: Math.round(Math.max(0, ...window.longTasks.filter(t => t.startTime >= start).map(t => t.duration))),
         runtime: document.querySelector("#statusText").innerText,
         error: document.querySelector(".err:not([hidden])")?.innerText,
-      }), start);
-      console.log(tool, i === 0 ? "first" : "reload", metrics);
+      }), { start, end: await completed.jsonValue() });
+      console.log(tool, i === 0 ? "first" : "reload", { ...metrics, parts, remoteModels });
+      if (i > 0) assert.equal(parts + remoteModels, 0, "Model fetched again on reload");
+      if (process.env.MIRROR) assert.equal(remoteModels, 0, "Static model mirror was bypassed");
       assert.ifError(metrics.error);
+      if (voice && process.env.GPU) assert.match(metrics.runtime, /WebGPU/);
       if (!voice) assert.match(await page.innerText("#tx-output"), /my fellow Americans/i);
     }
   }

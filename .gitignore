@@ -6,3 +6,4 @@ dist/
 .env
 .env.*
 src/worker/html.generated.js
+public/models/
