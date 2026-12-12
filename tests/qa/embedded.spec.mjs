@@ -414,3 +414,108 @@ test("@mcp @visual WebAssembly blocked by chat offers each browser tool before o
   expect(await frame.locator("body").evaluate(() => window.picks)).toBe(0);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
+
+async function restrictedVoice(page, request, frames) {
+  const text = "The red kite sailed over the dunes.";
+  await connect(page, request, frames, "Restricted", null,
+    "script-src 'unsafe-inline' blob: https:; frame-src " + (frames ? "https://tooldrawer.app" : "'none'"));
+  await page.route("https://tooldrawer.app/voice-engine*", async route => {
+    const url = new URL(route.request().url());
+    expect(url.search).toBe("");
+    const response = await request.get(url.pathname);
+    expect(response.status()).toBe(200);
+    await route.fulfill({ response });
+  });
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "af_nova" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  await expect(frame.locator("#v-waveBox")).toBeHidden();
+  return frame;
+}
+
+test("@voice @mcp restricted Voice uses the declared ToolDrawer frame for real speech and WAV", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true);
+  const play = frame.locator("#v-playBtn");
+  await play.click();
+  await expect.poll(() => play.evaluate(() => {
+    if (!document.querySelector("#v-alternate").hidden) throw Error("Voice frame failed");
+    return window.mediaLog.some(event => event.event === "playing" && event.source === "blob") &&
+      window.player.currentTime > 0.05;
+  }), { timeout: 120_000 }).toBe(true);
+  await expect(frame.locator("iframe")).toHaveCount(1);
+  await expect(frame.locator("#v-waveBox")).toBeVisible();
+  await frame.locator("#v-wavBtn").click();
+  expect(await page.evaluate(() => window.saves)).toHaveLength(0);
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const file = await page.evaluate(() => window.saves[0]);
+  expect(file.uri).toContain("af_nova.wav");
+  const bytes = Buffer.from(file.blob, "base64");
+  expect(wav(bytes)).toBeGreaterThan(1);
+  await test.info().attach("Nova-red-kite.wav", { body: bytes, contentType: "audio/wav" });
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@voice @mcp restricted Voice refuses cloud speech and offers an explicit device preview", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, false);
+  await frame.locator("body").evaluate(() => {
+    const synth = new EventTarget();
+    window.spoken = [];
+    synth.getVoices = () => [{ localService: false, name: "Online", lang: "en-US" }];
+    synth.speak = say => window.spoken.push([say.voice.name, say.text]);
+    synth.cancel = () => window.spoken.push("cancel");
+    Object.defineProperty(window, "speechSynthesis", { value: synth });
+    Object.defineProperty(window, "SpeechSynthesisUtterance", { value: class { constructor(text) { this.text = text; } } });
+  });
+  await frame.locator("#v-playBtn").click();
+  const alternate = frame.locator("#v-alternate");
+  await expect(alternate).toBeVisible();
+  await expect(alternate.locator("a")).toHaveAttribute("href", "https://tooldrawer.app/voice");
+  await expect(alternate.locator(".preview")).toBeHidden();
+  await expect(frame.locator("#v-wavBtn")).toBeHidden();
+  await alternate.evaluate(() => {
+    speechSynthesis.getVoices = () => [{ localService: true, name: "Local", lang: "en-US" }];
+    speechSynthesis.dispatchEvent(new Event("voiceschanged"));
+  });
+  expect(await alternate.evaluate(() => window.spoken)).toEqual([]);
+  await alternate.getByText("Listen with Local", { exact: false }).click();
+  await frame.locator("#v-editBtn").click();
+  expect(await alternate.evaluate(() => window.spoken)).toEqual([["Local", "The red kite sailed over the dunes."], "cancel"]);
+  await frame.locator("#v-editor").fill("Private edit");
+  await frame.locator("#v-editBtn").click();
+  await alternate.locator(".retry").click();
+  await expect(alternate).toBeVisible();
+  await expect(frame.locator("#v-reader")).toHaveText("Private edit");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@voice @mcp restricted Voice starts a real system voice when available", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, false);
+  await frame.locator("#v-playBtn").click();
+  const alternate = frame.locator("#v-alternate");
+  await expect(alternate).toBeVisible();
+  const available = await alternate.evaluate(async () => {
+    if (!window.speechSynthesis) return false;
+    const list = () => speechSynthesis.getVoices().some(v => /^en([-_]|$)/i.test(v.lang) && v.localService);
+    if (!list()) await new Promise(resolve => setTimeout(resolve, 500));
+    if (!list()) return false;
+    const speak = speechSynthesis.speak.bind(speechSynthesis);
+    speechSynthesis.speak = say => {
+      say.addEventListener("start", () => window.started = say.voice.localService && say.text);
+      say.addEventListener("error", e => window.failed = e.error);
+      speak(say);
+    };
+    return true;
+  });
+  test.skip(!available, "No device English voice on this system");
+  await alternate.locator(".preview").click();
+  await expect.poll(() => alternate.evaluate(() => window.started || window.failed))
+    .toBe("The red kite sailed over the dunes.");
+  await expect(alternate.locator(".preview")).toHaveText(/Listen with/);
+});

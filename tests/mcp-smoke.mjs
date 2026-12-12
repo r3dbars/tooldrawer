@@ -352,7 +352,7 @@ console.log(`OpenAI challenge route OK (status ${challengeRes.status})`);
 // 5. MCP initialize
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} }, 1);
 assert(init.serverInfo?.name === "tooldrawer", `serverInfo.name expected tooldrawer, got ${init.serverInfo?.name}`);
-assert(init.serverInfo?.version === "0.4.0", `serverInfo.version expected 0.4.0, got ${init.serverInfo?.version}`);
+assert(init.serverInfo?.version === "0.4.1", `serverInfo.version expected 0.4.1, got ${init.serverInfo?.version}`);
 assert(init.protocolVersion === "2025-06-18", "Supported revision should be preserved");
 const unknown = await rpc("initialize", { protocolVersion: "2099-01-01", capabilities: {} });
 assert(unknown.protocolVersion === "2025-06-18", "Unknown revisions must negotiate a supported fallback");
@@ -376,6 +376,8 @@ for (const contract of CONTRACTS) {
   assert(tool.annotations?.openWorldHint === false, `${tool.name} openWorldHint !== false`);
 }
 console.log("Tools & annotations OK:", toolNames.join(", "));
+
+deepStrictEqual(await rpc("resources/templates/list", {}, 48), { resourceTemplates: [] });
 
 // 7. MCP resources/list (explicit Claude UA & OpenAI UA) + CSP checks
 const claudeHeaders = { "user-agent": "Claude-local-QA" };
@@ -416,7 +418,9 @@ assert(openaiMeta?.["openai/widgetCSP"], "OpenAI response must include openai/wi
 assertNoUnpkg(openaiMeta["openai/widgetCSP"].connect_domains, "openai/widgetCSP.connect_domains");
 assertNoUnpkg(openaiMeta["openai/widgetCSP"].resource_domains, "openai/widgetCSP.resource_domains");
 deepStrictEqual(openaiMeta.ui.csp, uiMeta.csp);
+deepStrictEqual(uiMeta.csp.frameDomains, ["https://tooldrawer.app"]);
 deepStrictEqual(openaiMeta["openai/widgetCSP"], {
+  frame_domains: uiMeta.csp.frameDomains,
   connect_domains: uiMeta.csp.connectDomains, resource_domains: uiMeta.csp.resourceDomains,
 });
 for (const ua of ["ChatGPT", "Claude", "", "unknown", "Claude OpenAI"]) {
@@ -430,6 +434,14 @@ for (const ua of ["ChatGPT", "Claude", "", "unknown", "Claude OpenAI"]) {
   else assert(!meta.ui.domain && !meta["openai/widgetDomain"], "Unknown clients need neutral metadata");
 }
 console.log("OpenAI resource meta & widgetCSP OK");
+const enginePage = await getRoute("/voice-engine.html");
+assert(enginePage.status === 200 && enginePage.headers.get("content-security-policy")?.includes("'wasm-unsafe-eval'"),
+  "Local speech engine missing its WebAssembly policy");
+const scriptPath = enginePage.text.match(/src="(\/voice-engine-[a-f0-9]{12}\.js)"/)?.[1];
+assert(scriptPath, "Missing versioned speech engine");
+const speechScript = await getRoute(scriptPath);
+assert(speechScript.status === 200 && speechScript.headers.get("content-type")?.includes("javascript") &&
+  speechScript.text.includes("tooldrawer-voice-v1"), "Missing speech engine code");
 
 // 8. MCP resources/read for current ui://tooldrawer/... AND legacy ui://pocketgpu/app.html
 const readCurrent = await rpc("resources/read", { uri: uiUri }, 5);

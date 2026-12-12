@@ -87,7 +87,7 @@ https://tooldrawer.app/mcp
 
 In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 
-Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for OpenAI and `dist/tooldrawer-portable.zip` for strict Agent Plugins clients. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
+Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and private installs. Reserve `dist/tooldrawer-openai-review.zip` for public directory review. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 
 ### Standalone Web App & Pages
 

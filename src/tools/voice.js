@@ -1,4 +1,6 @@
 import { canCompile, recordBlock } from "./capabilities.js";
+import { voiceFrame } from "./voice-frame.js";
+import { deviceSpeech } from "./device-speech.js";
 import { save } from "./controls.js";
 import { tick, chime } from "../ui/sfx.js";
 
@@ -148,7 +150,8 @@ export function createVoiceTool({
   isStandalone,
   browserLink,
 }) {
-  const engine = createEngine("voice");
+  const restricted = self !== top && !canCompile();
+  const engine = createEngine("voice", { frame: restricted ? voiceFrame : null });
   const takeCache = new Map();
   let revision = 0, playRevision = 0;
   let progressTimer;
@@ -250,6 +253,14 @@ export function createVoiceTool({
       </button>
     </section>
 
+    <section class="studio" id="v-alternate" hidden>
+      <p class="note" role="status"></p>
+      <div class="rail">
+        <button type="button" class="studio-btn primary preview" hidden></button>
+        <button type="button" class="studio-btn retry">Retry Kokoro</button>
+        <span class="browser"></span>
+      </div>
+    </section>
     <div class="err" role="alert" id="v-err" hidden></div>
   `;
 
@@ -267,7 +278,7 @@ export function createVoiceTool({
     if (token !== preferenceRevision) return;
     let saved;
     try { saved = localStorage.getItem("tooldrawer:voice-model"); } catch {}
-    const [available, small] = await Promise.all([engine.canAccelerate(), preferSmallVoice(saved)]);
+    const [available, small] = restricted ? [false, true] : await Promise.all([engine.canAccelerate(), preferSmallVoice(saved)]);
     if (token !== preferenceRevision) return;
     modelSelect.value = !available || small ? "small" : "fast";
     engine.setSmallModel(modelSelect.value === "small");
@@ -275,6 +286,7 @@ export function createVoiceTool({
     if (!engine.ready && !state.synthesizing) showDownloadSize();
   }
   function showDownloadSize() {
+    if (restricted && !engine.ready) return onStatusHtml?.("Kokoro · On demand");
     const size = modelSelect.value === "small" ? "92 MB" : "326 MB";
     onStatusHtml?.("<b>Kokoro</b> · " + size);
   }
@@ -308,6 +320,33 @@ export function createVoiceTool({
   const tip = $("#v-tip");
   const errEl = $("#v-err");
   const chipEls = Array.from(container.querySelectorAll(".chip[data-sample]"));
+
+  const alternate = $("#v-alternate");
+  const deck = $(".deck"), transport = $(".transport");
+  let device;
+  function alternatePlayback(show) {
+    alternate.hidden = !show;
+    deck.hidden = transport.hidden = show;
+    if (show) {
+      recordBlock("voice", "wasm-blocked");
+      device ??= deviceSpeech(alternate, {
+        draft: () => state.text,
+        browserLink,
+        retry() {
+          alternatePlayback(false);
+          playBtn.focus();
+          togglePlay();
+        },
+      });
+      device.reset();
+      onStatusHtml?.("Kokoro unavailable");
+      alternate.querySelector(".retry").focus({ preventScroll: true });
+    } else {
+      showDownloadSize();
+      syncDeckHeader();
+    }
+    buildReader();
+  }
 
   function syncChips() {
     const cur = state.text.replace(/\s+/g, " ").trim();
@@ -450,7 +489,7 @@ export function createVoiceTool({
       s.dataset.i = String(i);
       s.tabIndex = 0;
       s.setAttribute("role", "button");
-      s.setAttribute("aria-label", !hasAudio && isStandalone()
+      s.setAttribute("aria-label", !hasAudio && (isStandalone() || !alternate.hidden)
         ? "Edit text, sentence " + (i + 1) : "Jump to sentence " + (i + 1));
       seg.words.forEach((w, j) => {
         if (j) s.appendChild(document.createTextNode(" "));
@@ -539,6 +578,11 @@ export function createVoiceTool({
 
   function syncDeckHeader() {
     syncSpeedHint();
+    // A synthetic waveform can look like completed audio in a restricted chat.
+    if (restricted) {
+      waveBox.hidden = $(".time").hidden = !state.activeTake;
+      deck.hidden = !alternate.hidden || (!state.synthesizing && !state.activeTake);
+    }
     deckHeader.hidden = !state.synthesizing;
     deckLeft.textContent = state.synthesizing ? "Preparing audio…" : "";
   }
@@ -825,12 +869,7 @@ export function createVoiceTool({
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
     const raw = state.text.trim();
     if (!raw || state.synthesizing) return null;
-    if (!isStandalone() && !canCompile()) {
-      recordBlock("voice", "wasm-blocked");
-      showError("This chat blocks local speech. Open ");
-      errEl.append(browserLink(), " and paste your draft there.");
-      return null;
-    }
+    if (!alternate.hidden) return null;
 
     const key = takeKeyFor(state.voice.id, raw);
     const cached = takeCache.get(key);
@@ -988,12 +1027,14 @@ export function createVoiceTool({
       setProgress(null);
       syncDeckHeader();
       onStatusHtml?.("<b>Kokoro 82M</b> · Local");
-      showError(modelError(err));
+      if (restricted && state.segs.length) alternatePlayback(true);
+      else showError(modelError(err));
       return null;
     }
   }
 
   function invalidateTake(morphWave = true, keepLoad = false) {
+    device?.reset();
     resetSend();
     clearTimeout(wavBtn._t);
     wavBtn.classList.remove("done");
@@ -1010,6 +1051,7 @@ export function createVoiceTool({
     const key = takeKeyFor(state.voice.id, state.text);
     const cached = takeCache.get(key);
     if (cached) {
+      if (!alternate.hidden) alternatePlayback(false);
       applyTake(key, cached, morphWave);
       return;
     }
@@ -1275,7 +1317,7 @@ export function createVoiceTool({
   }
 
   function editPreview() {
-    if (state.activeTake || !isStandalone()) return false;
+    if (state.activeTake || (!isStandalone() && alternate.hidden)) return false;
     enterEdit();
     return true;
   }
@@ -1300,6 +1342,7 @@ export function createVoiceTool({
   }
 
   function enterEdit() {
+    device?.stop();
     cancelSynthesis();
     playRevision++;
     audio.pause();
@@ -1419,6 +1462,7 @@ export function createVoiceTool({
     if (document.body.classList.contains("modal-open") || document.querySelector("dialog[open]")) return;
     const tg = e.target || {};
     const tag = tg.tagName;
+    if (!alternate.hidden && tg !== editor) return;
     if (tg === editor) {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
@@ -1459,9 +1503,14 @@ export function createVoiceTool({
     id: "voice",
     get modelReady() { return engine.ready; },
     onActivate() {
+      if (!alternate.hidden) {
+        onStatusHtml?.("Kokoro unavailable");
+        device.reset();
+        return;
+      }
       choice ??= prepareChoice();
       const token = preferenceRevision;
-      choice.then(() => { if (token === preferenceRevision && !container.hidden) void engine.warm(); });
+      choice.then(() => { if (!restricted && token === preferenceRevision && !container.hidden) void engine.warm(); });
       if (engine.ready) onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
       else showDownloadSize();
       requestAnimationFrame(() => {
@@ -1469,6 +1518,7 @@ export function createVoiceTool({
       });
     },
     onDeactivate() {
+      device?.stop();
       cancelSynthesis();
       playRevision++;
       engine.deactivate();
@@ -1476,6 +1526,7 @@ export function createVoiceTool({
       if (state.editing) exitEdit();
     },
     dispose() {
+      device?.dispose();
       clearSampleDraft();
       engine.clear();
     },

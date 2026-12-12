@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { HOSTED_MCP_URL } from "../src/connectors.js";
 
@@ -24,7 +25,6 @@ test("plugin exposes only the hosted MCP server without authentication", () => {
     [app.name]: {
       type: "streamable-http",
       url: HOSTED_MCP_URL,
-      extensions: { "com.openai": { auth: { type: "none" } } },
     },
   });
 });
@@ -70,5 +70,20 @@ test("submission cases match live tool names and the ToolDrawer support route", 
   for (const example of positive) {
     assert.ok(TOOL_REGISTRY.some(t => t.mcpToolName === example.tools_triggered));
     assert.ok(example.expected_behavior.trim());
+  }
+});
+
+test("private install ZIP stays loadable in Codex and public review declares no auth", () => {
+  execFileSync(process.execPath, ["scripts/package-plugin.mjs"]);
+  for (const target of ["plugin", "portable", "openai-review"]) {
+    const zip = "dist/tooldrawer-" + target + ".zip";
+    const read = name => JSON.parse(execFileSync("unzip", ["-p", zip, name]));
+    const server = { type: "streamable-http", url: HOSTED_MCP_URL };
+    if (target === "openai-review") server.extensions = { "com.openai": { auth: { type: "none" } } };
+    assert.deepEqual(read("plugin.json"), plugin);
+    assert.deepEqual(read("mcp.json"), {
+      $schema: "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+      mcpServers: { tooldrawer: server },
+    });
   }
 });

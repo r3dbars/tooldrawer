@@ -24,7 +24,13 @@ const site = await Bun.build({
   entrypoints: [path.join(root,"src/ui/standalone.js")],
   target: "browser", minify: true, splitting: true, write: false,
 });
-const chunks = {};
+const voiceEngine = await Bun.build({
+  entrypoints: [path.join(root, "src/ui/voice-engine.js")], target: "browser", minify: true, write: false,
+});
+if (!voiceEngine.success) throw new AggregateError(voiceEngine.logs, "Voice engine build failed");
+const engineJs = await voiceEngine.outputs[0].text();
+const enginePath = "/voice-engine-" + crypto.createHash("sha256").update(engineJs).digest("hex").slice(0, 12) + ".js";
+const chunks = { [enginePath]: engineJs };
 const entry = site.outputs.find(o => o.kind === "entry-point");
 const js = compactMarkup(await entry.text()).replace("__GUIDE_VERSION__", guideVersion);
 for (const chunk of site.outputs) {
@@ -75,7 +81,7 @@ const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
-  `export const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+  `export const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
 );
 console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
 console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

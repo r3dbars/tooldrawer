@@ -200,7 +200,7 @@ export async function preferSmallVoice(saved, storage) {
 
 // One request at a time per tool. A timeout destroys its worker, including
 // hung imports, downloads or synchronous ONNX work. Late replies are ignored.
-export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}) {
+export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000 } = {}) {
   let worker, direct, pending, useGPU;
   let directQueue = Promise.resolve();
   let ready = false;
@@ -243,6 +243,7 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
         if (pending !== finish) return;
         worker?.terminate();
         worker = null;
+        if (frame) return finish(new Error("Voice frame unavailable"));
         if (input === null) return finish(new Error("No worker for background loading"));
         direct ||= createRuntime(modelFiles);
         arm(ready ? inferenceMs : stallMs);
@@ -258,7 +259,7 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
       if (direct) return fallback();
       try {
         const starting = !worker;
-        worker ||= makeWorker();
+        worker ||= frame ? frame() : makeWorker();
         let booted = !starting;
         const send = () => {
           try {

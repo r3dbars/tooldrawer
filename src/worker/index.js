@@ -1,7 +1,7 @@
 import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL } from "../connectors.js";
-import { DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import { ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -20,7 +20,7 @@ const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const SERVER_INFO = {
   name: "tooldrawer",
-  version: "0.4.0",
+  version: "0.4.1",
 };
 
 const CSP_CONFIG = {
@@ -442,6 +442,7 @@ async function buildUiMeta(request, host) {
   const meta = {
     prefersBorder: true,
     csp: {
+      ...(new URL(request.url).pathname === "/mcp" && { frameDomains: ["https://tooldrawer.app"] }),
       connectDomains: [...new Set([...CSP_CONFIG.connectDomains, "https://tooldrawer.app", origin])],
       resourceDomains: [...new Set([...CSP_CONFIG.resourceDomains, "https://tooldrawer.app", origin])],
     },
@@ -464,6 +465,7 @@ function buildResourceMeta(uiMeta, isOpenAI) {
           "openai/widgetDomain": uiMeta.domain,
           "openai/widgetDescription": "ToolDrawer opens the selected tool for on-device processing. The user can choose local files in the panel.",
           "openai/widgetCSP": {
+            ...(uiMeta.csp.frameDomains && { frame_domains: uiMeta.csp.frameDomains }),
             connect_domains: uiMeta.csp.connectDomains,
             resource_domains: uiMeta.csp.resourceDomains,
           },
@@ -622,6 +624,8 @@ async function handleRpc(msg, request) {
       return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
     }
 
+    case "resources/templates/list":
+      return jsonRpcOk(id, { resourceTemplates: [] });
     case "resources/list":
       return jsonRpcOk(id, {
         resources: [
@@ -786,6 +790,16 @@ ${urls.join("\n")}
       }
     }
 
+    if (isReadMethod && url.pathname === "/voice-engine.html") {
+      return htmlResponse(request.method,
+        `<!doctype html><title>ToolDrawer local speech</title><script type="module" src="${ENGINE_PATH}"></script>`,
+        "no-store", {
+          "referrer-policy": "no-referrer",
+          "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
+            "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +
+            "connect-src " + CSP_CONFIG.connectDomains.join(" "),
+        });
+    }
     if (isReadMethod && Object.hasOwn(CHUNKS, url.pathname)) {
       return new Response(request.method === "HEAD" ? null : CHUNKS[url.pathname], {
         headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" },

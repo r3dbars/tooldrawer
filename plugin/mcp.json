@@ -3,8 +3,7 @@
   "mcpServers": {
     "tooldrawer": {
       "type": "streamable-http",
-      "url": "https://tooldrawer.app/mcp",
-      "extensions": { "com.openai": { "auth": { "type": "none" } } }
+      "url": "https://tooldrawer.app/mcp"
     }
   }
 }
