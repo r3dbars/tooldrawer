@@ -4,8 +4,8 @@ import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 test("@site @mobile landing, categories, search, help, connect and docs", async ({ page }) => {
   await page.goto("/");
   await fits(page);
-  await expect(page.locator("#heroTitle")).toHaveText("From script to voiceover.");
-  await expect(page.locator(".lead")).toContainText("without another subscription");
+  await expect(page.locator("#heroTitle")).toHaveText("Give your AI a tool drawer.");
+  await expect(page.locator(".cost")).toContainText("No extra subscription");
   await page.locator("#toolSearch").fill("make a voiceover");
   await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("href", "/voice");
   await page.locator("#clearSearch").click();
@@ -40,7 +40,7 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
   await page.reload();
   await expect(modal.getByRole("tab", { name: "Claude", selected: true })).toBeVisible();
   await expect(modal.locator(".cli")).toBeHidden();
-  await modal.locator("summary").press("Enter");
+  await modal.getByRole("tab", { name: "Code" }).press("Enter");
   await expect(modal.locator(".cli")).toBeVisible();
   await expect(modal.locator("[data-copy]:visible")).toHaveCount(4);
   for (const copy of await modal.locator("[data-copy]:visible").all()) {

@@ -216,7 +216,7 @@ console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
 assert(landing.text.includes('id="toolSearch"') && landing.text.includes('id="soonGroup"'), "Missing catalog controls");
-for (const asset of ["/art/drawer.webp", "/art/voice.webp", "/art/transcribe.webp", "/fonts/inter.woff2"]) {
+for (const asset of ["/art/agent-mic.webp", "/examples/headphones.webp", "/examples/headphones-cutout.webp", "/art/voice.webp", "/art/transcribe.webp", "/fonts/inter.woff2"]) {
   assert(landing.text.includes(asset), `Missing homepage reference to ${asset}`);
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".woff2") ? "font/woff2" : "image/webp";

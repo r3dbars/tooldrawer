@@ -23,7 +23,7 @@ for (const path of ["/", "/voice"]) {
       const chatGPT = host === "ChatGPT";
       const action = modal.getByRole("link", { name: chatGPT ? /Open ChatGPT/ : /Connect Claude/ });
       await expect(action).toBeVisible();
-      await expect(modal.getByRole("tabpanel")).toContainText(path === "/" && !chatGPT ? "11-second sample" : "Choose a sample and press Play");
+      await expect(modal.getByRole("tabpanel")).toContainText("Choose a sample and press Play");
 
       // Override the fixture's in-memory clipboard and disable the legacy system copy path.
       await page.evaluate(() => {

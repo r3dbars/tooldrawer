@@ -2,6 +2,7 @@
 // Warm studio paper on the outside, matte black gadgets on the inside.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
+import { hero, samples, film, showcaseCSS } from "./showcase.js";
 import { CLIENT_JS } from "./html.generated.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
@@ -139,11 +140,6 @@ button{font-family:inherit}
 .nav .lnk,.local,.foot nav a{display:inline-flex;align-items:center;min-height:44px;border-radius:5px;transition:color .16s}
 .nav .btn{height:44px;font-size:15px;padding:0 17px;gap:7px;font-weight:600}
 .nav .btn svg{color:#ff8057;width:18px;height:18px}
-.hero{display:grid;grid-template-columns:48% 52%;grid-auto-flow:column;grid-template-rows:auto auto auto;align-content:center;position:relative;padding:clamp(42px,4.5vw,58px) 0}
-h1{margin:0 0 20px -.045em;font-size:clamp(52px,7.12vw,91px);letter-spacing:-.059em;word-spacing:.015em;font-weight:790;line-height:.98}
-h1 em{display:block;font:italic 700 1.13em/.98 "Times New Roman",Times,serif;letter-spacing:-.04em;color:#ef490e}
-.lead{font-size:clamp(17px,1.65vw,21px);line-height:1.38;color:#555451;letter-spacing:-.024em;max-width:23em;margin:0 0 25px}
-.cabinet{position:absolute;right:-4%;top:50%;transform:translateY(-49%);width:58.5%;height:auto;pointer-events:none;user-select:none}
 .search{position:relative;display:flex;align-items:center;gap:12px;width:94%;max-width:500px;height:54px;background:var(--card);border:1px solid #c3bfb6;border-radius:15px;padding:0 12px 0 17px;box-shadow:0 2px 3px #31261008,0 5px 12px -6px #31261010;transition:border-color .2s,box-shadow .2s}
 .search:focus-within{border-color:var(--signal-ink);box-shadow:0 0 0 4px #ef490e1a}
 .mag{width:22px;flex:none;stroke-width:1.9;pointer-events:none}
@@ -158,7 +154,7 @@ h1 em{display:block;font:italic 700 1.13em/.98 "Times New Roman",Times,serif;let
 .clear{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:12px;background:none;cursor:pointer;margin-right:-8px;color:var(--mute)}
 .clear svg{width:22px;padding:3px;border-radius:50%;background:#efede8;stroke-width:2.4}
 .clear:is(:hover,:focus-visible) svg{color:white;background:var(--ink)}
-#drawer{scroll-margin-top:84px;border-top:1px solid var(--line-2)}
+#drawer{scroll-margin-top:12px}
 .toolbar,.pills,.local{display:flex;align-items:center}
 .toolbar{justify-content:space-between;padding:16px 0 18px}
 .pills{gap:4px}
@@ -233,7 +229,7 @@ html:has(dialog[open]){overflow:hidden}
 .copy:hover{background:#33312d}
 .copy:active{transform:scale(.96)}
 .copy.copied{background:#166f45!important;color:#fff!important}
-.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:18px;padding:4px;border-radius:15px;background:#ebe8e1}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:18px;padding:4px;border-radius:15px;background:#ebe8e1}
 .tab{height:44px;border:0;border-radius:11px;background:transparent;color:#58544d;font:630 15px/1 var(--sans);cursor:pointer;transition:background .15s,color .15s}
 .tab:hover{color:var(--ink)}
 .tab[aria-selected="true"]{background:var(--card);color:var(--ink);box-shadow:0 0 0 1px #27211a0c,0 2px 5px #211b1212}
@@ -255,16 +251,14 @@ html:has(dialog[open]){overflow:hidden}
 .app small{font:500 12px/1.2 var(--sans);color:var(--mute)}
 .cli{padding-inline:14px;border-radius:16px;background:var(--gadget);color:#efece6}
 .cli-row{display:flex;align-items:center;gap:12px;padding:14px 0}
+.cli-row:focus-within .cli-name{color:#ff956a}
+.app:focus,.cli-row .copy:focus{outline:2px solid var(--signal);outline-offset:2px}
 .cli-row+.cli-row{border-top:1px solid #ffffff24}
 .cli-tx{flex:1;min-width:0}
 .cli-name{display:block;margin-bottom:6px;font:600 11px/1.25 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#c3bdb2}
 .cli-row code{display:block;overflow-wrap:anywhere;white-space:pre-wrap;-webkit-user-select:all;user-select:all;font:500 12.5px/1.45 var(--mono)}
 .cli-row .copy{background:#2c2b27;color:#efece6;box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
 .cli-row .copy:hover{background:#3a3833}
-.sheet details{margin-top:20px;border-block:1px solid var(--line);padding-inline:2px}
-.sheet details[open]{padding-bottom:18px}
-.sheet details .sub:first-of-type{margin-top:4px}
-.sheet summary{font-size:15px}
 .sheet-fine{margin:8px 0 0;text-align:center;font-size:13.5px;color:var(--mute)}
 .sheet-fine a{display:inline-flex;align-items:center;min-height:44px;color:var(--ink);text-underline-offset:3px}
 
@@ -298,10 +292,6 @@ html.is-dragging .drop-veil{display:grid}
   .grid-live{grid-template-columns:1fr}
   .live{min-height:156px}
   .live img{width:43%;max-width:212px;right:2%}
-  .hero{padding:35px 0;grid-template-columns:51% 49%}
-  .cabinet{right:-4%;width:56%}
-  h1{font-size:6.95vw;margin-bottom:14px}
-  .lead{font-size:16px;margin-bottom:18px}
   .search{height:48px;padding-left:13px}
   .search kbd{display:none}
 }
@@ -309,13 +299,8 @@ html.is-dragging .drop-veil{display:grid}
   .wrap{width:calc(100% - 36px)}
   .nav .lnk{display:none}
   .nav .btn{height:44px;font-size:14px;padding:0 13px}
-  .hero{display:flex;flex-direction:column;align-items:center;text-align:center;padding:22px 0 10px}
-  h1{font-size:clamp(43px,13vw,68px);margin:0}
-  .lead{margin:14px 0 0;max-width:22em;text-wrap:balance;font-size:16px}
-  .cabinet{position:static;transform:none;width:min(70%,268px);margin:8px 0 4px}
   .search{width:100%;max-width:none;gap:10px;border-radius:13px}
   .search input{font-size:16px}
-  #drawer{border-top:none}
   .toolbar{padding:0 0 12px}
   .pills{width:100%;justify-content:space-between;gap:0}
   .pill-btn{padding:0 min(2vw,12px);font-size:clamp(13px,3.65vw,15px)}
@@ -357,17 +342,9 @@ html.is-dragging .drop-veil{display:grid}
 .modal .sheet{max-height:min(92dvh,100%)}
 @media(max-height:710px) and (max-width:620px){
   .top-in{height:56px}
-  .hero{padding-block:16px 10px}
-  h1{font-size:clamp(36px,10vw,47px)}
-  .lead{margin-top:8px;font-size:15px}
-  .cabinet{width:min(48%,25dvh);margin:5px auto}
 }
 @media(min-width:621px) and (max-height:710px){
   .top-in{height:58px}
-  .hero{padding-block:20px}
-  h1{font-size:clamp(39px,5.6vw,58px);margin-bottom:10px}
-  .lead{font-size:16px;margin-bottom:14px}
-  .cabinet{max-height:100%;object-fit:contain}
   .toolbar{padding-block:10px}
   .local{display:none}
 }
@@ -394,7 +371,7 @@ function landingHtml(site) {
   const live = TOOLS_CATALOG.filter((t) => t.status === "live");
   const soon = TOOLS_CATALOG.filter((t) => t.status !== "live");
 
-  const title = "ToolDrawer | Free Local AI Tools for Audio, Photos & PDFs";
+  const title = "ToolDrawer | Free tools for Claude, ChatGPT and coding agents";
   const description =
     "Make voiceovers, clean up recordings and remove photo backgrounds in your browser or a connected chat. ToolDrawer runs on your device without another subscription.";
 
@@ -442,7 +419,7 @@ function landingHtml(site) {
         </li>
         <li class="step">
           <span class="step-n">3</span>
-          <div class="step-tx"><b>Try a sample</b><span>${esc(firstRun(key, key === "chatgpt" ? { id: "voice" } : undefined))}</span></div>
+          <div class="step-tx"><b>Try a sample</b><span>${esc(firstRun(key, { id: "voice" }))}</span></div>
         </li>
       </ol>
     </div>`;
@@ -453,7 +430,7 @@ function landingHtml(site) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
-<link rel="preload" as="image" href="/art/drawer.webp" type="image/webp" fetchpriority="high">
+<link rel="preload" as="image" href="/art/agent-mic.webp" type="image/webp" fetchpriority="high">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(site)}/">
@@ -465,38 +442,39 @@ function landingHtml(site) {
 <meta property="og:url" content="${esc(site)}/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(BRAND.name)}">
-<meta property="og:image" content="${esc(site)}/art/drawer.webp">
+<meta property="og:image" content="${esc(site)}/art/agent-mic.webp">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
 <meta name="twitter:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">
 <meta name="twitter:description" content="${esc(description)}">
 <script type="application/ld+json">${safeJson(jsonLd)}</script>
-<style>${CSS}</style>
+<style>${CSS}${showcaseCSS}</style>
 </head>
 <body>
 
 <header class="wrap top-in">
   <a class="brand" href="/" aria-label="ToolDrawer home">${BRAND.iconSvg}ToolDrawer</a>
   <nav class="nav" aria-label="Primary">
+    <a class="lnk" href="#drawer">Browse tools</a>
     <a class="lnk" href="/docs" data-how>How it works</a>
     <a class="lnk" href="/docs">Docs</a>
-    <a class="btn btn-ink btn-sm" href="/docs" data-open-add aria-haspopup="dialog">${PLUS}Add to chat</a>
+    <a class="btn btn-ink btn-sm" href="/docs" data-open-add aria-haspopup="dialog">${PLUS}Add ToolDrawer</a>
   </nav>
 </header>
 <main class="wrap">
-  <section class="hero" aria-labelledby="heroTitle">
-    <h1 id="heroTitle">From script <em>to voiceover.</em></h1>
-    <p class="lead">Choose a voice and download the audio. Clean up recordings or edit photos right in chat, without another subscription.</p>
-    <img class="cabinet" width="1280" height="853" fetchpriority="high" alt="" src="/art/drawer.webp">
-    <div class="search" role="search">
-      <label class="search-hit" for="toolSearch"><span class="sr">Search tools</span></label>${MAG}
-      <input id="toolSearch" type="search" placeholder="What do you want to do?" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-controls="drawer">
-      <kbd data-kbd aria-hidden="true">&#8984;K</kbd>
-      <button type="button" id="clearSearch" class="clear" aria-label="Clear search" hidden>${CLOSE}</button>
-    </div>
-  </section>
+  ${hero}
+  ${samples}
   <section id="drawer" aria-label="Tool drawer">
+    <div class="browse">
+      <h2>Use the tools here</h2>
+      <div class="search" role="search">
+        <label class="search-hit" for="toolSearch"><span class="sr">Search tools</span></label>${MAG}
+        <input id="toolSearch" type="search" placeholder="What do you want to do?" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-controls="drawer">
+        <kbd data-kbd aria-hidden="true">&#8984;K</kbd>
+        <button type="button" id="clearSearch" class="clear" aria-label="Clear search" hidden>${CLOSE}</button>
+      </div>
+    </div>
     <div class="toolbar">
       <div class="pills" role="group" aria-label="Filter by category">${pills}</div>
       <a class="local" href="/privacy">${svgOpen()}<path d="M12 2c3 2 6 3 9 3.5V11q0 7-9 11-9-4-9-11V5.5Q8 4.5 12 2Z"/><path d="m8 12 2.7 2.7 5.3-5.4"/></svg>Runs on your device</a>
@@ -516,23 +494,24 @@ function landingHtml(site) {
 </main>
 <footer class="wrap foot">
   <a class="brand" href="/">${BRAND.iconSvg}ToolDrawer</a>
-  <span>A small collection of local AI utilities.</span>
+  <span>Free tools that run on your device.</span>
   <nav aria-label="Footer">
     <a href="/docs" data-how>How it works</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
   </nav>
 </footer>
 
+${film(CLOSE)}
 <dialog id="how" aria-labelledby="howTitle">
   <form method="dialog"><button class="x" aria-label="Close">${CLOSE}</button></form>
   ${BRAND.iconSvg}
   <h2 id="howTitle">How it works</h2>
-  <h3>Pick a tool</h3>
-  <p>Paste a draft into <a href="/voice">Voice</a> to hear it aloud. Drop a recording anywhere on this page to open <a href="/transcribe">Transcribe</a>.</p>
+  <h3>Add ToolDrawer once</h3>
+  <p>Choose your app and follow its setup steps. ToolDrawer uses MCP to connect your AI to these tools. You don’t need a ToolDrawer account.</p>
+  <h3>Ask for what you need</h3>
+  <p>Try “Open ToolDrawer Voice to read this ad aloud.” Choose a voice, press Play and save the audio. If your app can’t show the tool in chat, open it in your browser.</p>
   <h3>Your device does the work</h3>
-  <p>On first use, your browser downloads a small AI model. Voice needs about 92 MB on CPU or 326 MB on WebGPU and Transcribe about 50 MB. Your browser can save the model for next time. Files you open here stay on your device.</p>
-  <h3>Bring your tools into chat</h3>
-  <p>Connect ToolDrawer to Claude or ChatGPT and ask it to read a draft aloud. Your chat app handles your conversation. ${esc(PRIVACY_TIP)} <a href="/privacy">Read our privacy policy</a>.</p>
-  <button class="btn btn-ink" data-open-add>${PLUS}Add to chat</button>
+  <p>Some tools download an AI model the first time you use them. Files you open in a tool stay on your device. ${esc(PRIVACY_TIP)} <a href="/privacy">Read our privacy policy</a>.</p>
+  <button class="btn btn-ink" data-open-add>${PLUS}Add ToolDrawer</button>
 </dialog>
 
 <div class="modal" id="addModal" hidden>
@@ -540,33 +519,32 @@ function landingHtml(site) {
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="addTitle">
     <div class="sheet-head">
       <div>
-        <h2 id="addTitle">Add ToolDrawer to chat</h2>
-        <p>Streamable HTTP · No authentication</p>
+        <h2 id="addTitle">Add ToolDrawer via MCP</h2>
+        <p>Choose your app. No ToolDrawer account needed.</p>
       </div>
       <button type="button" class="x" data-close aria-label="Close">${CLOSE}</button>
     </div>
 
+    <div class="tabs" role="tablist" aria-label="Choose an app">
+      <button type="button" class="tab" role="tab" data-host="claude" aria-controls="panel-claude" aria-selected="true">Claude</button>
+      <button type="button" class="tab" role="tab" data-host="chatgpt" aria-controls="panel-chatgpt" aria-selected="false" tabindex="-1">ChatGPT</button>
+      <button type="button" class="tab" role="tab" data-host="code" aria-controls="panel-code" aria-selected="false" tabindex="-1">Code</button>
+    </div>
     <div class="url">
       <span class="led" aria-hidden="true"></span>
       <code tabindex="0" data-mcp-text>${esc(HOSTED_MCP_URL)}</code>
-      <button type="button" class="copy" data-copy="mcp" aria-live="polite" data-autofocus><span data-label>Copy URL</span></button>
+      <button type="button" class="copy" data-copy="mcp" aria-live="polite"><span data-label>Copy URL</span></button>
     </div>
     <p class="copy-help" id="copyHelp" role="alert" hidden>Copy failed. Select the URL above and copy it manually.</p>
 
-    <p class="step-tx"><span>${esc(PRIVACY_TIP)}</span></p>
-    <div class="tabs" role="tablist" aria-label="Chat app">
-      <button type="button" class="tab" role="tab" data-host="claude" aria-controls="panel-claude" aria-selected="true">Claude</button>
-      <button type="button" class="tab" role="tab" data-host="chatgpt" aria-controls="panel-chatgpt" aria-selected="false" tabindex="-1">ChatGPT</button>
-    </div>
     ${hostPanel("claude", "Claude", CLAUDE_CONNECTORS_URL,
-      "Free allows one custom connector. On Team or Enterprise, ask an owner to add it first.",
+      "Claude Free allows one custom connector. Team and Enterprise need an owner to add it.",
       SETUP.claude.steps)}
     ${hostPanel("chatgpt", "ChatGPT", CHATGPT_PLUGINS_URL,
-      "Copy the URL above before opening ChatGPT on the web.",
+      "Copy the URL above, then open ChatGPT on the web.",
       SETUP.chatgpt.steps)}
 
-    <details>
-      <summary>Desktop apps &amp; command line</summary>
+    <div data-panel="code" id="panel-code" role="tabpanel" aria-label="Coding tools" hidden>
       <p class="sub">Desktop apps</p>
       <div class="apps">
         <a class="app" data-deeplink="cursor" href="${esc(links.cursor)}"><span class="app-ic">Cu</span>Cursor<small>Install</small></a>
@@ -578,8 +556,10 @@ function landingHtml(site) {
       <div class="cli">
         ${cliRows}
       </div>
-    </details>
-    <p class="sheet-fine">Want the details? <a href="/docs">Read the docs</a>.</p>
+      <p class="step-tx"><span>Ask your agent to open ToolDrawer Voice. If it can’t show the tool, follow its link to your browser.</span></p>
+    </div>
+    <p class="step-tx"><span>${esc(PRIVACY_TIP)}</span></p>
+    <p class="sheet-fine"><a href="/docs">Read the docs</a>.</p>
   </div>
 </div>
 

@@ -1,3 +1,4 @@
+import { initShowcase } from "./showcase.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { selectForCopy } from "../connectors.js";
 import { takeAudio } from "./handoff.js";
@@ -13,10 +14,12 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   function closest(el, sel) { return el && el.closest ? el.closest(sel) : null; }
 
+  const stopDemo = initShowcase();
   var help = byId("how");
   all("[data-how]").forEach(function (link) {
     link.addEventListener("click", function (e) {
       e.preventDefault();
+      stopDemo();
       help.showModal();
     });
   });
@@ -86,6 +89,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   function openModal() {
     if (!modal) return;
     clearTimeout(closeTimer);
+    stopDemo();
     if (help.open) help.close();
     if (!modal.classList.contains("is-open")) lastFocus = doc.activeElement;
     modal.hidden = false;
@@ -95,7 +99,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     root.classList.add("modal-open");
     void modal.offsetWidth;
     modal.classList.add("is-open");
-    var first = sheet.querySelector("[data-autofocus]") || focusables()[0];
+    var first = sheet.querySelector("[data-host][aria-selected=true]") || focusables()[0];
     if (first) { try { first.focus({ preventScroll: true }); } catch (e) { first.focus(); } }
   }
   function closeModal() {
@@ -109,7 +113,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
   }
 
-  var addHash = /^#add(?:-(claude|chatgpt))?$/;
+  var addHash = /^#add(?:-(claude|chatgpt|code))?$/;
   function syncAddHash() {
     var match = addHash.exec(location.hash);
     if (!match) {
@@ -158,11 +162,20 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       });
       return;
     }
-    if (closest(e.target, "[data-open-add]")) {
+    const opener = closest(e.target, "[data-open-add]");
+    if (opener) {
       e.preventDefault();
+      if (opener.dataset.setup) setHost(opener.dataset.setup);
       const selected = sheet.querySelector('[data-host][aria-selected="true"]');
       if (history.replaceState) history.replaceState(null, "", "#add-" + selected.dataset.host);
       openModal();
+      const target = opener.dataset.app === "Codex" ? '[data-copy="codex"]'
+        : opener.dataset.app === "Cursor" ? '[data-deeplink="cursor"]' : null;
+      if (target) {
+        const action = sheet.querySelector(target);
+        action.focus({ preventScroll: true });
+        action.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
       return;
     }
     if (modal && !modal.hidden && closest(e.target, "[data-close]")) { e.preventDefault(); closeModal(); }
@@ -282,7 +295,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   });
 
   doc.addEventListener("keydown", function (e) {
-    if (help.open) return;
+    if (doc.querySelector("dialog[open]")) return;
     if (modal && modal.classList.contains("is-open")) {
       if (e.key === "Escape") { e.preventDefault(); closeModal(); return; }
       if (e.key === "Tab") {

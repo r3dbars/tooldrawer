@@ -11,10 +11,10 @@ export const CLI_COMMANDS = [
 
 export const SETUP = {
   claude: {
-    steps: "If the form doesn’t open, go to Customize → Connectors → Add custom connector. Check the name ToolDrawer and paste the URL if needed. Choose Continue → No sign-in → Add. Enable ToolDrawer in chat.",
+    steps: "Choose Continue → No sign-in → Add. Enable ToolDrawer in chat. If the form doesn’t open, go to Customize → Connectors → Add custom connector and enter ToolDrawer and the URL above.",
   },
   chatgpt: {
-    steps: "Copy the URL above. On the web, go to Plugins → + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Create and install the plugin. If the option is missing, ask a workspace admin or use the browser tool.",
+    steps: "Go to Plugins → + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Create and install the plugin. If the option is missing, ask your admin.",
   },
 };
 
