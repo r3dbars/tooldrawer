@@ -16,7 +16,8 @@ socket.close();
 await once(socket, "close");
 const server = spawn("wrangler", [
   "dev", "--local", "--ip", "127.0.0.1", "--port", host.split(":")[1],
-  "--inspector-port", "0", "--local-upstream", host, "--show-interactive-dev-session=false",
+  "--inspector-port", "0", "--local-upstream", host,
+  "--persist-to", "dist/check-worker", "--show-interactive-dev-session=false",
 ], { stdio: ["ignore", "ignore", "inherit"], detached: true });
 const stop = () => {
   try { process.kill(-server.pid, "SIGTERM"); } catch (err) {

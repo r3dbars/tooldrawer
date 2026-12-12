@@ -49,7 +49,7 @@ export function installHostDownloads(app) {
           actions.prepend(link);
         }
       } else {
-        message.textContent = "Pass " + name + " to this chat app for download? This does not send a chat message.";
+        message.textContent = "Allow this chat app to receive the contents of " + name + " for download? No message will be posted.";
         actions.prepend(button("Save via chat app", () => dialog.close("save"), true));
       }
       async function choose() {

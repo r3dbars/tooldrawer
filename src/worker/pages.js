@@ -123,138 +123,123 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
 @font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{
   --paper:#faf8f4;
-  --card:#ffffff;
-  --well:#f3f0e9;
-  --ink:#161513;
-  --soft:#45423d;
-  --mute:#615e58;
+  --well:#f1ede5;
+  --ink:#141413;
+  --soft:#3f3c37;
+  --mute:#645f57;
   --signal:#f2542d;
-  --signal-soft:rgba(242,84,45,.08);
-  --local:#1c8552;
-  --local-soft:rgba(28,133,82,.09);
-  --line:rgba(22,21,19,.10);
-  --line-strong:rgba(22,21,19,.16);
+  --accent:#ae3817;
+  --line:#dfdbd2;
   --sans:Inter,-apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;
   --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  --gutter:clamp(16px,4vw,32px);
 }
 *,*::before,*::after{box-sizing:border-box}
-html,body{margin:0;padding:0;background:var(--paper);color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}
-body{min-height:100dvh}
-a{color:var(--ink);text-decoration-color:rgba(22,21,19,.3);text-underline-offset:3px;transition:color .15s,text-decoration-color .15s}
-a:hover{color:var(--signal);text-decoration-color:var(--signal)}
-.topbar{
-  position:sticky;top:0;z-index:5;
-  background:rgba(250,248,244,.92);backdrop-filter:saturate(1.4) blur(10px);-webkit-backdrop-filter:saturate(1.4) blur(10px);
-  border-bottom:1px solid var(--line);
+html{background:var(--paper);-webkit-text-size-adjust:100%;scroll-padding-top:80px}
+body{
+  margin:0;color:var(--soft);font:400 1rem/1.65 var(--sans);letter-spacing:-.012em;
+  -webkit-font-smoothing:antialiased;overflow-wrap:anywhere;
 }
-.topbar-inner{
-  max-width:820px;margin:0 auto;padding:12px 20px;
-  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+::selection{color:var(--ink);background:#ffd7c6}
+a{color:var(--ink);text-decoration-color:var(--signal);text-underline-offset:.2em;text-decoration-thickness:1px}
+a:hover{color:var(--accent);text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
+.skip{position:absolute;top:-10rem;left:var(--gutter);background:var(--paper);padding:8px 12px;z-index:2}
+.skip:focus{top:8px}
+.topbar{position:sticky;top:0;z-index:1;background:var(--paper);border-bottom:1px solid var(--line)}
+.topbar-inner,.foot-inner{
+  width:min(100% - 2 * var(--gutter),960px);margin:auto;
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 24px;
 }
+.topbar-inner{padding:10px 0}
 .brand{
-  display:inline-flex;align-items:center;gap:9px;
-  font-size:22px;font-weight:810;letter-spacing:-.064em;text-decoration:none;color:var(--ink);
+  display:inline-flex;align-items:center;gap:8px;min-height:44px;
+  font-size:1.375rem;font-weight:810;letter-spacing:-.064em;text-decoration:none;
 }
 .brand:hover{color:var(--ink)}
-.brand svg{width:29px;height:29px;flex:none}
-.nav{display:flex;flex-wrap:wrap;align-items:center;gap:2px}
-.nav a{
-  font-size:13px;font-weight:500;color:var(--mute);text-decoration:none;
-  padding:6px 10px;border-radius:8px;transition:color .15s,background .15s;
+.brand svg{width:28px;height:28px;flex:none}
+.nav,.foot-links{display:flex;align-items:center;flex-wrap:wrap;gap:0 clamp(14px,2vw,24px)}
+.nav a,.foot-links a{
+  display:inline-flex;align-items:center;min-height:44px;
+  color:var(--mute);font-size:.875rem;font-weight:530;text-decoration:none;
 }
-.nav a:hover{color:var(--ink);background:rgba(22,21,19,.05)}
-.nav a[aria-current="page"]{color:var(--ink);background:var(--card);box-shadow:0 0 0 1px var(--line),0 1px 2px rgba(22,21,19,.06)}
-.content{max-width:820px;margin:0 auto;padding:44px 20px 40px}
+.nav a:hover,.foot-links a:hover{color:var(--accent);text-decoration:underline;text-underline-offset:5px}
+.nav a[aria-current]{color:var(--ink);font-weight:680;text-decoration:underline 2px var(--signal);text-underline-offset:7px}
+.content{width:min(100% - 2 * var(--gutter),720px);margin:auto;padding:clamp(32px,5vw,60px) 0}
+.eyebrow,.tag,.meta{font:500 .78rem/1.45 var(--mono);letter-spacing:0}
 .eyebrow{
-  display:inline-flex;align-items:center;gap:8px;margin:0 0 12px;
-  font:600 11px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--signal);
+  display:flex;align-items:center;gap:10px;margin:0 0 14px;
+  font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);
 }
-.eyebrow::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--signal)}
-h1{margin:0 0 14px;font-size:46px;line-height:1.08;letter-spacing:-.06em;font-weight:790;color:var(--ink)}
-.lead{margin:0 0 24px;font-size:17px;line-height:1.6;color:var(--soft);max-width:640px}
+.eyebrow::before{content:"";width:24px;height:2px;background:var(--signal)}
+h1,h2,h3,strong{color:var(--ink)}
+h1,h2,h3{text-wrap:balance}
+h1{margin:0 0 16px;font-size:clamp(2rem,6vw,3.5rem);line-height:1.04;letter-spacing:-.06em;font-weight:770}
+.lead{margin:0;max-width:62ch;font-size:clamp(1.0625rem,2vw,1.1875rem);line-height:1.55;letter-spacing:-.021em}
 h2{
-  margin:36px 0 12px;padding-top:22px;border-top:1px solid var(--line);
-  font-size:19px;line-height:1.3;letter-spacing:-.018em;font-weight:650;color:var(--ink);
+  margin:32px 0 10px;padding-top:22px;border-top:1px solid var(--line);
+  font-size:clamp(1.25rem,3.2vw,1.5rem);line-height:1.24;letter-spacing:-.036em;font-weight:690;
 }
-h3{margin:20px 0 6px;font-size:15px;line-height:1.35;font-weight:650;color:var(--ink)}
-p{margin:0 0 13px;font-size:15px;line-height:1.65;color:var(--soft)}
-ul,ol{margin:0 0 16px;padding-left:20px;color:var(--soft)}
-li{margin:0 0 8px;font-size:15px;line-height:1.6}
-li strong,p strong{color:var(--ink)}
+h3{margin:24px 0 6px;font-size:1.125rem;line-height:1.35;letter-spacing:-.025em;font-weight:665}
+p{margin:0 0 12px;text-wrap:pretty}
+strong{font-weight:640}
+code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);padding:2px 4px;border-radius:4px;letter-spacing:0}
 .codebox{
-  margin:12px 0 16px;padding:13px 15px;border-radius:12px;
-  background:var(--well);border:1px solid var(--line);
-  font:400 13px/1.55 var(--mono);color:var(--ink);overflow-x:auto;white-space:pre;
+  display:flex;align-items:center;justify-content:space-between;gap:8px 16px;
+  margin-top:14px;padding:6px 6px 6px 14px;border:1px solid var(--line);border-radius:10px;background:var(--well);
 }
-code{
-  font-family:var(--mono);font-size:13px;color:var(--ink);
-  background:var(--well);padding:2px 6px;border-radius:6px;border:1px solid var(--line);
+.codebox code{min-width:0;padding:5px 0;user-select:all;-webkit-user-select:all}
+.codebox .copy{flex:none;margin-left:auto}
+.copy-status{margin:6px 0 0;font-size:.875rem;color:var(--soft)}
+.copy-status:empty{margin:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,295px),1fr));gap:12px 28px;margin-top:20px}
+.card{min-width:0;border-top:1px solid var(--line);padding:16px 0 8px}
+.card-head{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:4px 10px}
+.tag{display:block;color:var(--accent)}
+.availability{font-size:.75rem;font-weight:550;color:var(--mute)}
+.card h3{margin:8px 0 0}
+.card p{margin:8px 0 0;font-size:.9375rem;line-height:1.5}
+.card .prompt{color:var(--ink);padding-left:12px;border-left:2px solid var(--line)}
+.card .meta{font-size:.75rem;color:var(--mute);margin-top:12px}
+.cta-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+.btn,.copy{
+  display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:10px 16px;
+  border:1px solid var(--ink);border-radius:8px;cursor:pointer;
+  font:620 .875rem/1.3 var(--sans);letter-spacing:-.015em;text-decoration:none;
+  background:var(--ink);color:var(--paper);
 }
-.codebox code{background:none;padding:0;border:0;font-size:inherit}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0 18px}
-.card{
-  background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 17px;
-  box-shadow:0 1px 2px rgba(22,21,19,.04);
-}
-.card .tag{
-  display:inline-flex;align-items:center;gap:6px;margin-bottom:8px;font:600 11px/1 var(--mono);
-  letter-spacing:.06em;color:var(--signal);
-}
-.card h3{margin:0 0 6px}
-.card p{margin:0;font-size:14px;line-height:1.55;color:var(--soft)}
-.card p + p{margin-top:8px}
-.card p.prompt{color:var(--ink);font-size:14.5px}
-.card .meta{font:500 12px/1.4 var(--mono);color:var(--mute)}
-.pill{
-  display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;
-  font:600 11px/1 var(--mono);letter-spacing:.04em;
-}
-.pill.live{color:var(--local);background:var(--local-soft)}
-.pill.live::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--local)}
-.pill.soon{color:var(--mute);background:rgba(22,21,19,.05)}
-.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
-.cta-row{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0 6px}
-.btn{
-  display:inline-flex;align-items:center;gap:8px;padding:10px 15px;border-radius:10px;
-  font:600 14px/1 var(--sans);text-decoration:none;
-  background:var(--signal);color:#ffffff;
-  box-shadow:0 1px 2px rgba(242,84,45,.25),inset 0 1px 0 rgba(255,255,255,.2);
-}
-.btn:hover{color:#ffffff;filter:brightness(1.05)}
-.btn.secondary{background:var(--card);color:var(--ink);box-shadow:0 0 0 1px var(--line-strong),0 1px 2px rgba(22,21,19,.05)}
-.btn.secondary:hover{color:var(--ink);background:#fdfcfa;filter:none}
-.callout{
-  margin:18px 0;padding:15px 17px;border-radius:12px;
-  background:var(--local-soft);border:1px solid rgba(28,133,82,.22);
-}
-.callout p{margin:0;color:var(--ink);font-size:14.5px}
-.slogan{
-  margin:0 0 22px;padding:12px 15px;border-radius:12px;background:var(--card);border:1px solid var(--line);
-  font:500 13px/1.5 var(--mono);color:var(--ink);
-}
-.slogan strong{color:var(--signal)}
-.foot{border-top:1px solid var(--line);background:var(--paper)}
-.foot-inner{
-  max-width:820px;margin:0 auto;padding:18px 20px 28px;
-  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;
-  font:400 12.5px/1.45 var(--mono);color:var(--mute);
-}
+.btn.secondary{color:var(--ink);background:transparent;border-color:#bcb6ab}
+.btn:hover,.copy:hover{background:var(--accent);border-color:var(--accent);color:white}
+.btn:active,.copy:active{background:var(--ink);color:white}
+.copy{min-width:6.5rem}
+.copy.command{min-width:9.25rem}
+.copy[hidden]{display:none}
+.callout,.slogan{margin:22px 0;padding:2px 0 2px 16px;border-left:3px solid var(--signal);font-size:.9375rem}
+.callout p{margin:0}
+.foot{border-top:1px solid var(--line)}
+.foot-inner{padding:16px 0 24px;font-size:.8125rem;color:var(--mute)}
 .foot-brand{display:inline-flex;align-items:center;gap:8px}
-.foot-brand svg{width:16px;height:16px;flex:none}
-.foot-links{display:flex;flex-wrap:wrap;gap:14px}
-.foot a{color:var(--mute);text-decoration:none}
-.foot a:hover{color:var(--ink)}
-.local-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--local);margin-right:2px}
-@media (max-width:640px){
-  .content{padding:30px 16px 28px}
-  h1{font-size:35px}
-  .lead{font-size:16px}
-  .grid{grid-template-columns:1fr}
-  .topbar-inner,.foot-inner{padding-left:16px;padding-right:16px}
+.foot-brand svg{width:20px;height:20px;flex:none}
+.foot-links a{font-size:inherit}
+@media (max-width:720px){
+  html{scroll-padding-top:12px}
+  .topbar{position:static}
+  .topbar-inner{padding:6px 0}
+  .nav,.foot-links{width:100%;justify-content:space-between;gap:0 8px}
+  .nav a{font-size:.8125rem}
+  .foot-inner{row-gap:8px}
+}
+@media (max-width:420px){
+  .nav a:first-child{display:none}
+  .btn{flex:1 1 auto;font-size:.8125rem;padding-inline:9px}
+  .codebox{padding:10px;flex-direction:column;align-items:stretch}
+  .codebox code{font-size:.8125rem}
+  .copy{width:100%}
 }
 </style>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="/" aria-label="${escapeHtml(BRAND_NAME)} home">
@@ -264,7 +249,7 @@ code{
     <nav class="nav" aria-label="Primary">${navLinks}</nav>
   </div>
 </header>
-<main class="content">
+<main class="content" id="main" tabindex="-1">
   ${bodyHtml}
 </main>
 <footer class="foot">
@@ -290,7 +275,7 @@ function renderCatalogCard(tool) {
   return `<div class="card">
         <div class="card-head">
           <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
-          <span class="pill ${isLive ? "live" : "soon"}">${isLive ? "Ready now" : "Coming soon"}</span>
+          <span class="availability">${isLive ? "Ready now" : "Coming soon"}</span>
         </div>
         <h3>${isLive ? `<a href="${escapeHtml(href)}">${escapeHtml(tool.fullName || tool.name)}</a>` : escapeHtml(tool.fullName || tool.name)}</h3>
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
@@ -299,9 +284,16 @@ function renderCatalogCard(tool) {
       </div>`;
 }
 
+function copyBlock(value, kind) {
+  return `<div class="codebox">
+      <code>${escapeHtml(value)}</code>
+      <button type="button" class="copy ${escapeHtml(kind)}" aria-live="polite" hidden>Copy ${escapeHtml(kind)}</button>
+    </div>
+    <p class="copy-status" role="status"></p>`;
+}
+
 export function renderDocsPage(origin) {
   const mcpUrl = `${origin}/mcp`;
-  const escapedMcpUrl = escapeHtml(mcpUrl);
   const live = liveTools();
   const upcoming = upcomingTools();
   const drawerCards = [...live, ...upcoming].map(renderCatalogCard).join("\n      ");
@@ -317,7 +309,7 @@ export function renderDocsPage(origin) {
 
     <h2>Connect to your AI client</h2>
     <p>Use ToolDrawer’s remote MCP server URL. ToolDrawer needs no account or API key.</p>
-    <div class="codebox"><code>${escapeHtml(HOSTED_MCP_URL)}</code></div>
+    ${copyBlock(HOSTED_MCP_URL, "URL")}
     <h3>Claude</h3>
     <p>On the web or desktop, open <strong>Plugins</strong> (formerly <strong>Customize</strong>) and find <strong>Connectors</strong>. Choose <strong>Add custom connector</strong>, paste the URL and select <strong>No sign-in</strong>. Enable ToolDrawer in chat. Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>.</p>
     <p>Claude Free allows one custom connector. Team and Enterprise workspaces may need an owner to add it. <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Claude setup guide</a></p>
@@ -352,7 +344,29 @@ export function renderDocsPage(origin) {
     <h2>Other MCP clients</h2>
     <p>In Cursor, VS Code, LM Studio or a terminal client, add the URL above as a remote HTTP MCP server. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
     <h3>Claude Code</h3>
-    <div class="codebox"><code>claude mcp add --transport http tooldrawer ${escapedMcpUrl}</code></div>
+    ${copyBlock("claude mcp add --transport http tooldrawer " + mcpUrl, "command")}
+    <script>
+      for (const button of document.querySelectorAll(".copy")) {
+        const code = button.previousElementSibling;
+        const status = button.parentElement.nextElementSibling;
+        const label = button.textContent;
+        let timer;
+        button.hidden = false;
+        button.addEventListener("click", async () => {
+          clearTimeout(timer);
+          status.textContent = "";
+          button.textContent = label;
+          try {
+            await navigator.clipboard.writeText(code.textContent);
+            button.textContent = "Copied";
+            timer = setTimeout(() => { button.textContent = label; }, 2400);
+          } catch {
+            status.textContent = "Use the Copy menu, ⌘C or Ctrl+C to copy the selected text.";
+            window.getSelection()?.selectAllChildren(code);
+          }
+        });
+      }
+    </script>
   `;
 
   return renderShell({
@@ -373,7 +387,7 @@ export function renderPrivacyPage(origin) {
     <p class="lead">Effective December 11, 2026. ToolDrawer processes files you choose inside a tool on your device. Chat messages and remote tool calls travel over the network.</p>
 
     <div class="callout">
-      <p><strong><span class="local-dot" aria-hidden="true"></span> For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>
+      <p><strong>For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>
     </div>
 
     <h2>1. Accounts and tracking</h2>

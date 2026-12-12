@@ -2,16 +2,32 @@ import { el, button, line, actions, editor, save } from "./controls.js";
 import { maskedLines, mask, csv, receipt, tableRows } from "./formats.js";
 import { scanFiles, png } from "./local-vision.js";
 
-function reviewActions(ctx, area, name, original, ...extra) {
-  const bar = actions(ctx, area, name);
+function liveNote(tag = "div") {
+  const note = el(tag, "note");
+  note.setAttribute("aria-live", "polite");
+  return note;
+}
+
+function announce(note, text) {
+  if (note.textContent !== text) note.textContent = text;
+}
+
+function reviewActions(ctx, area, name, original, ready, ...extra) {
+  const { bar, resetFeedback } = actions(ctx, area, name);
+  const note = liveNote();
   bar.append(...extra);
   area.oninput = () => {
+    resetFeedback();
     const value = area.value.trim();
     const blocked = !value || value === original?.value.trim();
     for (const action of bar.children) action.disabled = blocked;
+    announce(
+      note,
+      !value ? "Enter text to continue." : blocked ? "Hide a detail or edit the copy before sharing." : ready,
+    );
   };
   area.oninput();
-  return bar;
+  return [note, area, bar];
 }
 
 function textReview(ctx, text) {
@@ -32,7 +48,10 @@ function textReview(ctx, text) {
     result.oninput();
   };
   custom.oninput = source.oninput = update;
-  const bar = reviewActions(ctx, result, "redacted", source);
+  custom.enterKeyHint = "next";
+  custom.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) result.focus();
+  };
   ctx.show(
     el(
       "div",
@@ -41,16 +60,15 @@ function textReview(ctx, text) {
     ),
     source,
     custom,
-    el("div", "note", "Hide a detail or edit the copy before sharing."),
-    result,
-    bar,
+    ...reviewActions(ctx, result, "redacted", source, "Review before sharing."),
   );
 }
 
 function redact(ctx, pages) {
   const canvas = el("canvas", "redaction"),
     c = canvas.getContext("2d"),
-    index = el("span", "note");
+    index = liveNote("span");
+  index.tabIndex = -1;
   let page = 0,
     drag;
   const visited = new Set();
@@ -82,13 +100,17 @@ function redact(ctx, pages) {
     exportBtn.disabled = !!drag || visited.size < pages.length;
     sheet.style.setProperty("--ratio", current.canvas.width / current.canvas.height);
     paint(canvas, current);
+    const focused = document.activeElement;
     prev.disabled = !!drag || !page;
     next.disabled = !!drag || page === pages.length - 1;
     undo.disabled = !!drag || !current.boxes.length;
-    index.textContent =
+    announce(
+      index,
       (pages.length > 1 ? page + 1 + " / " + pages.length + " · " : "") +
-      current.boxes.length +
-      (current.boxes.length === 1 ? " mask" : " masks");
+        current.boxes.length +
+        (current.boxes.length === 1 ? " mask" : " masks"),
+    );
+    if (!drag && focused?.disabled && [prev, next, undo].includes(focused)) index.focus();
   };
   const point = (e) => {
     const b = canvas.getBoundingClientRect();
@@ -256,8 +278,7 @@ function spreadsheet(ctx, pages) {
   count.setAttribute("role", "status");
   const update = (status = "") => {
     send.disabled = sending || !rows.length;
-    const label = rows.length + " rows · " + width + " columns" + status;
-    if (count.textContent !== label) count.textContent = label;
+    announce(count, rows.length + " rows · " + width + " columns" + status);
   };
   const refresh = () => {
     update();
@@ -282,8 +303,14 @@ function spreadsheet(ctx, pages) {
           update();
         };
         field.onkeydown = (e) => {
-          const next = i + (e.shiftKey ? -1 : 1);
-          if (e.key === "Enter" && !e.isComposing && rows[next]) focusCell(next, j);
+          if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+          const key = e.key;
+          if (key !== "Enter" && (e.shiftKey || (key !== "ArrowUp" && key !== "ArrowDown"))) return;
+          const next = i + (e.shiftKey || key === "ArrowUp" ? -1 : 1);
+          if (rows[next]) {
+            e.preventDefault();
+            focusCell(next, j);
+          }
         };
         tr.insertCell().append(field);
       }
@@ -322,22 +349,16 @@ export async function documentTool(ctx, files) {
   if (!pages.some((p) => p.text)) throw new Error("No text found. Try a sharper image of printed English.");
   if (ctx.tool.id === "spreadsheet") return spreadsheet(ctx, pages);
   const area = editor(pages.map((p) => p.text).join("\n\n"), "Extracted text");
-  const bar = reviewActions(
-    ctx,
-    area,
-    "extracted",
-    null,
-    button("Read aloud", () => ctx.onOpenInVoice(area.value)),
-    button("Redact", () => ctx.openLocal("redact", { text: area.value })),
-  );
   ctx.show(
-    el(
-      "div",
-      "note",
+    ...reviewActions(
+      ctx,
+      area,
+      "extracted",
+      null,
       pages.length + " page" + (pages.length === 1 ? "" : "s") + " · Review the extracted text",
+      button("Read aloud", () => ctx.onOpenInVoice(area.value)),
+      button("Redact", () => ctx.openLocal("redact", { text: area.value })),
     ),
-    area,
-    bar,
   );
 }
 export async function bookInput(ctx, file, narrate) {

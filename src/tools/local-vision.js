@@ -214,7 +214,8 @@ export async function cutout(ctx, file) {
   const stage = el("div", "checker"),
     pic = el("img"),
     before = el("img", "before"),
-    slide = el("input");
+    slide = el("input"),
+    reveal = el("span");
   pic.src = ctx.url(blob);
   pic.alt = "Transparent cutout";
   before.src = url;
@@ -222,20 +223,27 @@ export async function cutout(ctx, file) {
   slide.type = "range";
   slide.value = 0;
   slide.setAttribute("aria-label", "Reveal original photo");
-  slide.oninput = () => (before.style.clipPath = "inset(0 " + (100 - slide.value) + "% 0 0)");
+  reveal.style.minWidth = "12ch";
+  slide.oninput = () => {
+    before.style.clipPath = "inset(0 " + (100 - slide.value) + "% 0 0)";
+    reveal.textContent = slide.value + "% original";
+    slide.setAttribute("aria-valuetext", reveal.textContent);
+  };
   slide.oninput();
   stage.append(pic, before);
-  const swatches = ["Transparent", "White", "Dark"].map((text, i) =>
-    button(text, (e) => {
-      stage.style.background = ["", "#fff", "#222"][i];
-      swatches.forEach((b) => b.setAttribute("aria-pressed", b === e.currentTarget));
-    }),
-  );
-  swatches[0].setAttribute("aria-pressed", "true");
+  const swatches = ["Transparent", "White", "Dark"].map((text, i) => button(text, () => preview(i)));
+  function preview(index) {
+    stage.style.background = ["", "#fff", "#222"][index];
+    swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
+  }
+  preview(0);
+  const backgrounds = line(...swatches);
+  backgrounds.setAttribute("role", "group");
+  backgrounds.setAttribute("aria-label", "Preview background");
   ctx.show(
     stage,
-    line("Cutout", slide, "Original"),
-    line(...swatches),
+    line("Cutout", slide, reveal),
+    backgrounds,
     button("Save transparent PNG", () => save(blob, "cutout.png"), true),
   );
 }

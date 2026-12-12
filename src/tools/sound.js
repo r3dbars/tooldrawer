@@ -6,6 +6,19 @@ import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
 
+function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
+  group.onkeydown = (e) => {
+    if (e.target.tagName !== "BUTTON" || e.altKey || e.metaKey || e.ctrlKey) return;
+    if (e.key !== back && e.key !== forward) return;
+    e.preventDefault();
+    const row = e.target.parentNode === group ? e.target : e.target.parentNode;
+    const sibling = e.key === forward ? row.nextElementSibling : row.previousElementSibling;
+    if (!sibling) return;
+    const target = row === e.target ? sibling : sibling.firstChild;
+    target.focus();
+    target.click();
+  };
+}
 function seekTo(media, time) {
   // Some mobile players discard seeks made before metadata loads.
   media.onloadedmetadata = media.readyState ? null : () => {
@@ -90,7 +103,8 @@ async function denoise(ctx, pcm) {
     original = wav(pcm, 48000),
     player = playFile(ctx, clean);
   const sources = [ctx.url(original), player.src],
-    display = line(waveform(out));
+    plots = [null, waveform(out)],
+    display = line(plots[1]);
   const choices = ["Original", "Cleaned"].map((label, i) =>
     button(label, () => {
       if (player.src === sources[i]) return;
@@ -99,16 +113,18 @@ async function denoise(ctx, pcm) {
       player.src = sources[i];
       seekTo(player, time);
       if (playing) play(player);
-      display.replaceChildren(waveform(i ? out : pcm));
-      choices.forEach((b, n) => b.setAttribute("aria-pressed", n === i));
+      display.replaceChildren(plots[i] ??= waveform(pcm));
+      choices.forEach((b, n) => (b.ariaPressed = String(n === i)));
     }),
   );
-  choices[1].setAttribute("aria-pressed", "true");
-  choices[0].setAttribute("aria-pressed", "false");
+  choices[1].ariaPressed = "true";
+  choices[0].ariaPressed = "false";
+  const compare = line(...choices);
+  arrows(compare, "ArrowLeft", "ArrowRight");
   const plot = el("div", "plot");
   plot.append(display);
   ctx.show(
-    line(...choices),
+    compare,
     transport(player, plot),
     line(
       button("Save clean WAV", () => save(clean, "clean.wav"), true),
@@ -192,6 +208,8 @@ function clip(ctx, pcm, words) {
     from = seconds(start);
     to = seconds(end);
     preview.disabled = download.disabled = !(from >= 0 && to > from && to <= duration + 0.001);
+    start.ariaInvalid = String(preview.disabled && !(from >= 0 && from < duration));
+    end.ariaInvalid = String(!(to > 0 && to <= duration + 0.001) || to <= from);
     band.hidden = preview.disabled;
     if (band.hidden) return;
     band.style.left = (from / duration) * 100 + "%";
@@ -214,6 +232,7 @@ function clip(ctx, pcm, words) {
       .toLowerCase()
       .replace(/[^a-z0-9' ]/g, "")
       .trim();
+  arrows(list);
   const groups = phrases(words);
   function render() {
     const q = norm(search.value),
@@ -235,6 +254,12 @@ function clip(ctx, pcm, words) {
         })
       : groups;
     list.replaceChildren();
+    list.scrollTop = 0;
+    let selected;
+    function mark(row, active) {
+      row.ariaPressed = String(active);
+      row.tabIndex = active ? 0 : -1;
+    }
     if (!hits.length) {
       list.append(el("p", "note", "No match. Try a shorter phrase."));
       player.pause();
@@ -244,9 +269,11 @@ function clip(ctx, pcm, words) {
     for (const h of hits) {
       const row = button("", () => {
         choose(h.start, h.end);
-        list.querySelector("[aria-pressed=true]")?.removeAttribute("aria-pressed");
-        row.setAttribute("aria-pressed", "true");
+        if (selected) mark(selected, false);
+        selected = row;
+        mark(row, true);
       });
+      mark(row, false);
       row.append(el("small", "", timestamp(h.start).slice(0, 8)), el("span", "", h.text));
       list.append(row);
     }
@@ -276,6 +303,7 @@ function captions(ctx, file, rows) {
   const player = playFile(ctx, file, video);
   const list = el("div", "quotes"),
     track = player.addTextTrack("captions", "English", "en");
+  arrows(list);
   track.mode = "showing";
   const result = el("div"),
     label = "Send to chat";
@@ -299,8 +327,14 @@ function captions(ctx, file, rows) {
     });
     const entry = line(seek, input);
     list.append(entry);
-    cue.onenter = () => entry.classList.add("current");
-    cue.onexit = () => entry.classList.remove("current");
+    cue.onenter = () => {
+      seek.ariaCurrent = "time";
+      entry.classList.add("current");
+    };
+    cue.onexit = () => {
+      seek.ariaCurrent = null;
+      entry.classList.remove("current");
+    };
   }
   const bar = line(
     ...["srt", "vtt"].map((ext) =>
@@ -406,16 +440,22 @@ export function narrate(ctx, text) {
               play(next);
             }
           };
-          media.onplay = () =>
+          const deck = transport(media, undefined, true);
+          deck.role = "group";
+          deck.ariaLabel = "Chapter " + (i + 1);
+          media.onplay = () => {
+            deck.ariaCurrent = "true";
             players.forEach((other) => {
               if (media !== other) other.pause();
             });
+          };
+          media.onpause = () => (deck.ariaCurrent = null);
           output.append(
             line(
-              el("b", "", "Chapter " + (i + 1)),
+              el("b", "", deck.ariaLabel),
               button("Save WAV", () => save(blob, "chapter-" + (i + 1) + ".wav")),
             ),
-            transport(media, undefined, true),
+            deck,
           );
         }
         if (players.length > 1)

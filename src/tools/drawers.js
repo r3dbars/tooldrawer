@@ -31,7 +31,7 @@ export const DRAWERS = [
     "scrub redact anonymize email phone privacy hide black screenshot pii mask personal information contact sensitive",
     "Help me hide contact details in a screenshot",
     scans + ",text/plain",
-    "Choose a screenshot or document",
+    "Choose a file",
     "Images, PDF or TXT",
   ),
   drawer(

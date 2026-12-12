@@ -35,7 +35,8 @@ export function mountDrawer(tool, options) {
   const label = el("span");
   label.append(el("strong", "", tool.pick), el("small", "", tool.formats));
   hero.className = "pick";
-  hero.append(art, label, el("span", "plus", "+"));
+  art.onerror = () => { art.hidden = true; };
+  hero.append(art, label);
   const info = el("div", "readout");
   info.setAttribute("role", "status");
   info.append(notice, progress);
@@ -75,10 +76,10 @@ export function mountDrawer(tool, options) {
     job = null;
     warn("Stopped. You can try again.");
   }
-  function reset() {
+  function reset(preserveInput = false) {
     job?.abort();
     job = retry.onclick = null;
-    edited = false;
+    if (preserveInput !== true) edited = false;
     for (const f of disposers) f();
     disposers = [];
     for (const url of urls) URL.revokeObjectURL(url);
@@ -88,7 +89,7 @@ export function mountDrawer(tool, options) {
       m.removeAttribute("src");
       m.load();
     });
-    if (paste) {
+    if (paste && preserveInput !== true) {
       paste.value = "";
       paste.oninput();
     }
@@ -167,7 +168,10 @@ export function mountDrawer(tool, options) {
     if (!sample && !files?.length) return unavailable();
     if (files.length > 1 && !pick.multiple) return warn("Choose one file at a time.");
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
-    retry.onclick = () => acceptFiles(files, sample);
+    retry.onclick = () => {
+      if (face.hidden) reset(true);
+      acceptFiles(files, sample);
+    };
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
       if (sample) {
@@ -218,7 +222,7 @@ export function mountDrawer(tool, options) {
   }
   const sample = button("Try a sample", () => acceptFiles([], true));
   sample.className = "example";
-  face.insertBefore(sample, hero.nextSibling);
+  face.append(sample);
   pick.onchange = () => {
     acceptFiles([...(pick.files || [])]);
     pick.value = "";

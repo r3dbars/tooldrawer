@@ -161,7 +161,19 @@ test("@voice export before play, all eight voices, cached selection and clear", 
   expect((await media(page)).src).toBe([...urls][6]);
   await play(page);
   await playing(page);
-  await page.locator("#clearCacheBtn").click();
+  const clear = page.locator("#clearCacheBtn");
+  const clearWith = async accept => {
+    let message;
+    page.once("dialog", async dialog => {
+      message = dialog.message();
+      await (accept ? dialog.accept() : dialog.dismiss());
+    });
+    await clear.click();
+    expect(message).toContain("discard Voice audio");
+  };
+  await clearWith(false);
+  expect((await media(page)).src).toBe([...urls][6]);
+  await clearWith(true);
   await expect(page.locator("#clearCacheBtn")).toBeEnabled();
   expect((await media(page)).src).toBe("");
   expect(await page.evaluate(() => caches.keys())).toEqual([]);

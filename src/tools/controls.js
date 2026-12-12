@@ -52,27 +52,41 @@ export function playFile(ctx, blob, video = false) {
   return media;
 }
 export function actions(ctx, area, name) {
+  let revision = 0, timer, send;
+  function resetCopy() {
+    revision++;
+    clearTimeout(timer);
+    copy.textContent = "Copy";
+  }
   const copy = button("Copy", async () => {
+    resetCopy();
+    const attempt = revision;
     try {
       await navigator.clipboard.writeText(area.value);
+      if (attempt !== revision) return;
       copy.textContent = "Copied";
     } catch {
+      if (attempt !== revision) return;
       area.select();
       copy.textContent = "Select & copy";
     }
-    setTimeout(() => (copy.textContent = "Copy"), 1800);
+    timer = setTimeout(resetCopy, 1800);
   });
   const bar = line(
     button("Save TXT", () => save(new Blob([area.value], { type: "text/plain" }), name + ".txt"), true),
     copy,
   );
   if (ctx.isConnected()) {
-    const send = button("Send to chat", async () => {
+    send = button("Send to chat", async () => {
       const text = area.value;
       const ok = await ctx.onSendToHost({ summary: text, structured: { text } });
+      if (text !== area.value) return;
       send.textContent = ok ? "Sent" : "Use Copy";
     });
     bar.append(send);
   }
-  return bar;
+  return { bar, resetFeedback() {
+    resetCopy();
+    if (send) send.textContent = "Send to chat";
+  } };
 }

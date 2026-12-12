@@ -215,6 +215,14 @@ for (const tab of TABS) {
   assert(Buffer.byteLength(page.text) < 200_000, route + " should omit the chat SDK");
   assert(page.headers.get("cross-origin-opener-policy") === "same-origin", route + " missing COOP");
   assert(page.headers.get("cross-origin-embedder-policy") === "require-corp", route + " missing COEP");
+  const sheet = page.text.match(/rel="stylesheet" href="(\/tools\.css\?v=[a-f0-9]{12})"/)?.[1];
+  assert(sheet, route + " missing versioned stylesheet");
+  if (route === "/voice") {
+    const style = await getRoute(sheet);
+    assert(style.status === 200 && style.headers.get("content-type").startsWith("text/css"), "Missing tool CSS");
+    assert(style.text.includes(".studio") && style.text.includes(".transport"), "Incomplete tool CSS");
+    assert(style.headers.get("cache-control").includes("immutable"), "Uncached tool CSS");
+  }
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);
 }

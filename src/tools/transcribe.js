@@ -1,3 +1,4 @@
+import { assetBase } from "./examples.js";
 import { save } from "./controls.js";
 import { tick } from "../ui/sfx.js";
 
@@ -80,22 +81,24 @@ export function createTranscribeTool({
   let recTimer = 0;
   let recStart = 0;
 
+  const icon = (path, cls = "i-idle") =>
+    `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+  const check = icon("m4 12 5 5L20 6", "i-done");
+
   container.innerHTML = `
     <div class="tx">
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
-        <button type="button" class="tx-input" id="tx-browse">
-          <svg class="tx-wave" viewBox="0 0 52 52" aria-hidden="true" stroke="currentColor" stroke-width="5" stroke-linecap="round">
-            <path d="M6 23v6m10-15v24M26 5v42M36 14v24m10-15v6"/>
-          </svg>
-          <strong>Choose or drop an audio file</strong>
-          <span>MP3, WAV, M4A, OGG, FLAC, WebM or MP4</span>
+        <button type="button" class="tx-input" id="tx-browse" aria-labelledby="tx-prompt" aria-describedby="tx-formats">
+          ${icon("M2 11v2m3-6v10M8 4v16m4-12v8m4-14v20m3-15v10m3-6v2", "tx-wave")}
+          <strong id="tx-prompt">Choose or drop an audio file</strong>
+          <span id="tx-formats">MP3, WAV, M4A, OGG, FLAC, WebM or MP4</span>
         </button>
         <div class="meter" id="tx-meter" aria-hidden="true"></div>
-        <div class="tx-sub"><span id="tx-recTime">0:00</span> · 0 bytes uploaded</div>
+        <div class="tx-sub"><strong>Recording <span id="tx-recTime" role="timer">0:00</span></strong> · 0 bytes uploaded</div>
         <div class="tx-actions">
           <button type="button" class="hw-btn" id="tx-pickBtn">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Z"/><path d="M2 10h20"/></svg>
+            ${icon("M2 8V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8Zm0 2h20")}
             Choose audio
           </button>
           <button type="button" class="hw-btn rec" id="tx-recBtn" aria-label="Start recording"><i></i><span class="start">Record</span><span class="stop">Stop</span></button>
@@ -103,39 +106,40 @@ export function createTranscribeTool({
         <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
       </div>
 
+      <span id="tx-status" role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
       <div class="tx-status-deck" id="tx-progDeck" hidden>
         <span id="tx-progLabel">Preparing Moonshine Tiny...</span>
-        <span id="tx-progPct">0%</span>
+        <span id="tx-progPct" role="progressbar" aria-labelledby="tx-progLabel">0%</span>
         <button type="button" class="ghost" id="tx-cancel">Cancel</button>
         <div class="deck-prog show"><i id="tx-progFill"></i></div>
       </div>
 
-      <div class="tx-deck" id="tx-result" hidden>
+      <div class="tx-deck" id="tx-result" role="region" aria-label="Transcript" hidden>
         <div class="tx-deck-bar">
           <span class="tx-deck-meta" id="tx-meta"></span>
           <div class="tx-deck-acts">
             <button type="button" class="act" id="tx-readBtn" title="Read transcript aloud in Kokoro Voice">
-              <svg class="i-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg>
+              ${icon("M11 4 6 9H2v6h4l5 5zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12")}
               <span class="l-idle">Read</span>
             </button>
             <button type="button" class="act" id="tx-copyBtn">
-              <svg class="i-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
-              <svg class="i-done" viewBox="0 0 24 24"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              ${icon("M11 9h8q2 0 2 2v8q0 2-2 2h-8q-2 0-2-2v-8q0-2 2-2ZM5 15q-2 0-2-2V5q0-2 2-2h8q2 0 2 2")}
+              ${check}
               <span class="l-idle">Copy</span><span class="l-done">Copied</span>
             </button>
             <button type="button" class="act" id="tx-txtBtn" title="Download transcript as a .txt file" hidden>
-              <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10m0 0-3.8-3.8M12 14.5l3.8-3.8M5 16v2.2c0 .9.7 1.6 1.6 1.6h10.8c.9 0 1.6-.7 1.6-1.6V16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span class="l-idle">.txt</span><span class="l-done">Saved</span>
+              ${icon("M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4")}
+              ${check}
+              <span class="l-idle">TXT</span><span class="l-done">Saved</span>
             </button>
             <button type="button" class="act" id="tx-sendBtn" title="Send transcript text to chat" hidden>
-              <svg class="i-idle" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2a2.6 2.6 0 0 1 2.6-2.6h9.8a2.6 2.6 0 0 1 2.6 2.6v6.3a2.6 2.6 0 0 1-2.6 2.6h-6L7 19.3v-3.2a2.6 2.6 0 0 1-2.5-2.6z"/><path d="M12 13V7.9M9.8 10 12 7.8l2.2 2.2"/></g></svg>
-              <svg class="i-done" viewBox="0 0 24 24"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              ${icon("M3 6q0-2 2-2h14q2 0 2 2v9q0 2-2 2h-8l-5 4v-4H5q-2 0-2-2zM12 14V7m-3 3 3-3 3 3")}
+              ${check}
               <span class="l-idle">Send to chat</span><span class="l-done">Sent</span>
             </button>
           </div>
         </div>
-        <div class="tx-out" id="tx-output"></div>
+        <div class="tx-out" id="tx-output" tabindex="0"></div>
       </div>
 
       <div class="err" role="alert" id="tx-err" hidden></div>
@@ -149,8 +153,13 @@ export function createTranscribeTool({
   const recTimeEl = $("#tx-recTime");
   const meterEl = $("#tx-meter");
   const browseBtn = $("#tx-browse");
+  const art = new Image();
+  art.alt = "";
+  art.onload = () => browseBtn.querySelector(".tx-wave")?.replaceWith(art);
+  art.src = assetBase + "/art/transcribe.webp";
   const pickBtn = $("#tx-pickBtn");
   const sampleBtn = $("#tx-sampleBtn");
+  const status = $("#tx-status");
   const progDeck = $("#tx-progDeck");
   const progLabel = $("#tx-progLabel");
   const progPct = $("#tx-progPct");
@@ -180,12 +189,17 @@ export function createTranscribeTool({
       errEl.hidden = true;
       errEl.textContent = "";
     } else {
+      announce("");
       errEl.textContent = msg;
       errEl.hidden = false;
     }
   }
 
-  function setProgress(pct, label) {
+  function announce(message) {
+    if (status.textContent !== message) status.textContent = message;
+  }
+
+  function setProgress(pct, label, announcement = label) {
     if (pct === null) {
       progDeck.hidden = true;
       return;
@@ -195,7 +209,11 @@ export function createTranscribeTool({
     const c = Math.max(0, Math.min(100, pct));
     progFill.style.width = `${c.toFixed(1)}%`;
     progPct.textContent = `${Math.round(c)}%`;
-    if (label) progLabel.textContent = label;
+    progPct.setAttribute("aria-valuenow", Math.round(c));
+    if (label) {
+      progLabel.textContent = label;
+      announce(announcement);
+    }
   }
 
   function flashDone(btn) {
@@ -204,7 +222,12 @@ export function createTranscribeTool({
     btn.classList.remove("done");
     void btn.offsetWidth;
     btn.classList.add("done");
-    btn._t = setTimeout(() => btn.classList.remove("done"), 1800);
+    const message = btn.querySelector(".l-done").textContent;
+    announce(message);
+    btn._t = setTimeout(() => {
+      btn.classList.remove("done");
+      if (status.textContent === message) announce("");
+    }, 1800);
   }
 
   function syncHostButton() {
@@ -222,6 +245,7 @@ export function createTranscribeTool({
 
   function setBusy(on) {
     busy = on;
+    dropEl.setAttribute("aria-busy", on);
     browseBtn.disabled = pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
@@ -237,7 +261,11 @@ export function createTranscribeTool({
     setProgress(null);
     onStatusHtml?.("<b>Moonshine</b> · Local");
   }
-  cancelBtn.addEventListener("click", () => job ? cancelJob() : stopRecording());
+  cancelBtn.addEventListener("click", () => {
+    if (job) cancelJob();
+    else stopRecording();
+    announce("Cancelled");
+  });
 
   async function transcribe(source, filename) {
     if (busy || recorder) return;
@@ -302,7 +330,7 @@ export function createTranscribeTool({
             processing();
           } else {
             const mb = Math.round(event.mb || 0);
-            setProgress(8 + Math.min(35, mb), mb ? `Loading Moonshine · ${mb} MB` : "Preparing Moonshine…");
+            setProgress(8 + Math.min(35, mb), mb ? `Loading Moonshine · ${mb} MB` : "Preparing Moonshine…", "Loading Moonshine");
             onStatusHtml?.("<b>Moonshine</b> · Loading");
           }
         });
@@ -318,7 +346,8 @@ export function createTranscribeTool({
       outputEl.textContent = lastTranscript;
       resultWrap.hidden = false;
       syncHostButton();
-      setProgress(100, `Done · ${durationSec.toFixed(1)}s in ${elapsed.toFixed(1)}s`);
+      setProgress(100, `Done · ${durationSec.toFixed(1)}s in ${elapsed.toFixed(1)}s`,
+        words ? "Transcript ready" : lastTranscript);
       cancelBtn.hidden = true;
       progressTimer = setTimeout(() => setProgress(null), 900);
       onResult?.({ tool: "transcribe" });
@@ -437,6 +466,7 @@ export function createTranscribeTool({
       };
       recorder.start();
       appEl.classList.add("recording");
+      announce("Recording started");
       recBtn.setAttribute("aria-label", "Stop recording");
       sampleBtn.hidden = true;
       sampleBtn.before(cancelBtn);

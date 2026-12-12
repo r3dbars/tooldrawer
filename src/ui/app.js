@@ -59,7 +59,6 @@ const state = {
   drawerQuery: "",
   drawerCat: "all",
   drawerKb: -1,
-  drawerResults: [],
   drawerLastFocus: null,
 };
 
@@ -403,6 +402,7 @@ function syncSwitcher(tabId) {
   if (!def || !switchBtn) return;
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1").textContent = def.label;
+  introEl.classList.toggle("speaker", tabId === "voice");
   introEl.querySelector("p").textContent = def.blurb + ".";
   switchIconEl.innerHTML = iconSvg(def.icon);
   const ready = TOOL_REGISTRY.length;
@@ -456,7 +456,7 @@ function syncDrawerCats() {
 function liveRow(t, i) {
   const active = t.id === state.activeTab;
   const spec = [t.model, t.size].filter(Boolean).join(" \u00b7 ");
-  return `<li><button type="button" class="dr-item${i === state.drawerKb && finePointer() ? " kb" : ""}" data-tool="${escapeHtml(
+  return `<li><button type="button" class="dr-item" id="drawer-${escapeHtml(t.id)}" data-tool="${escapeHtml(
     t.id
   )}" data-i="${i}"${active ? ' aria-current="true"' : ""}>
     <span class="dr-ico">${iconSvg(t.icon)}</span>
@@ -482,9 +482,6 @@ function soonRow(t) {
 function renderDrawerList() {
   const live = drawerVisible(TOOL_REGISTRY);
   const soon = drawerVisible(UPCOMING_TOOLS);
-  state.drawerResults = live.map((t) => t.id);
-  if (state.drawerKb >= live.length) state.drawerKb = live.length - 1;
-  if (state.drawerKb < 0 && live.length) state.drawerKb = 0;
 
   let html = "";
   if (live.length) {
@@ -508,16 +505,22 @@ function renderDrawerList() {
     </div>`;
   }
   drawerList.innerHTML = html;
+  drawerList.scrollTop = 0;
+  setDrawerKb(state.drawerKb, { scroll: false });
 }
 
-function setDrawerKb(i, { focusItem = false } = {}) {
-  const items = Array.from(drawerList.querySelectorAll("button.dr-item[data-tool]"));
-  if (!items.length) return;
-  const next = Math.max(0, Math.min(items.length - 1, i));
+function setDrawerKb(i, { focusItem = false, scroll = true } = {}) {
+  const items = drawerList.querySelectorAll("button.dr-item[data-tool]");
+  const next = Math.min(items.length - 1, Math.max(0, i));
   state.drawerKb = next;
+  if (next < 0) {
+    drawerSearch.removeAttribute("aria-activedescendant");
+    return;
+  }
   items.forEach((el, idx) => el.classList.toggle("kb", idx === next));
   const el = items[next];
-  el.scrollIntoView?.({ block: "nearest" });
+  drawerSearch.setAttribute("aria-activedescendant", el.id);
+  if (scroll) el.scrollIntoView({ block: "nearest" });
   if (focusItem) el.focus({ preventScroll: true });
 }
 
@@ -539,10 +542,10 @@ function drawerFocusables() {
   ).filter((el) => el.offsetParent !== null);
 }
 
-function openDrawer() {
+function openDrawer(opener = document.activeElement) {
   if (state.drawerOpen || state.modalOpen || !drawerEl) return;
   state.drawerOpen = true;
-  state.drawerLastFocus = document.activeElement;
+  state.drawerLastFocus = opener;
   state.drawerQuery = "";
   state.drawerCat = "all";
   drawerSearch.value = "";
@@ -552,14 +555,15 @@ function openDrawer() {
   syncDrawerBrowse();
   tick(true);
   drawerEl.hidden = false;
+  drawerEl.inert = false;
   document.body.classList.add("modal-open");
   switchBtn?.setAttribute("aria-expanded", "true");
-  drawerList.scrollTop = 0;
   requestAnimationFrame(() => {
     if (!state.drawerOpen) return;
     drawerEl.classList.add("open");
     // An immediate tap or keyboard shortcut may already have moved focus.
     if (drawerEl.contains(document.activeElement)) return;
+    setDrawerKb(state.drawerKb);
     if (finePointer()) {
       drawerSearch.focus({ preventScroll: true });
     } else {
@@ -572,6 +576,7 @@ function openDrawer() {
 function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
   if (!state.drawerOpen) return;
   state.drawerOpen = false;
+  drawerEl.inert = true;
   drawerEl.classList.remove("open");
   if (!state.modalOpen) document.body.classList.remove("modal-open");
   switchBtn?.setAttribute("aria-expanded", "false");
@@ -588,10 +593,14 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
       // ignore
     }
   }
-  if (!restoreFocus) return;
   const prev = state.drawerLastFocus;
-  const usable = prev && prev !== document.body && prev.isConnected && prev.offsetParent !== null;
-  (focusSwitcher || !usable ? switchBtn : prev)?.focus?.({ preventScroll: true });
+  state.drawerLastFocus = null;
+  if (!restoreFocus) return;
+  if (!focusSwitcher && prev?.isConnected && prev !== document.body) {
+    prev.focus({ preventScroll: true });
+    if (document.activeElement === prev) return;
+  }
+  switchBtn.focus({ preventScroll: true });
 }
 
 function chooseTool(id) {
@@ -617,7 +626,7 @@ function setupDrawer() {
 
   switchBtn.addEventListener("click", () => {
     if (state.drawerOpen) closeDrawer();
-    else openDrawer();
+    else openDrawer(switchBtn);
   });
 
   drawerSearch.addEventListener("input", () => {
@@ -659,12 +668,16 @@ function setupDrawer() {
     }
   });
 
+  drawerList.addEventListener("focusin", (e) => {
+    if (e.target.matches("button[data-tool]")) setDrawerKb(Number(e.target.dataset.i));
+  });
+
   drawerList.addEventListener("pointermove", (e) => {
-    if (e.pointerType !== "mouse") return;
+    if (e.pointerType !== "mouse" || drawerList.contains(document.activeElement)) return;
     const item = e.target.closest("button.dr-item[data-tool]");
     if (!item) return;
     const i = Number(item.dataset.i);
-    if (i !== state.drawerKb) setDrawerKb(i);
+    if (i !== state.drawerKb) setDrawerKb(i, { scroll: false });
   });
 
   drawerBrowse.addEventListener("click", (e) => {
@@ -700,15 +713,13 @@ function setupDrawer() {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
           e.stopPropagation();
-          const onItem = Boolean(document.activeElement?.closest?.("button.dr-item[data-tool]"));
-          setDrawerKb(state.drawerKb + (e.key === "ArrowDown" ? 1 : -1), { focusItem: onItem });
+          setDrawerKb(state.drawerKb + (e.key === "ArrowDown" ? 1 : -1), { focusItem: e.target !== drawerSearch });
           return;
         }
         if (e.key === "Enter" && e.target === drawerSearch) {
           e.preventDefault();
           e.stopPropagation();
-          const id = state.drawerResults[state.drawerKb] ?? state.drawerResults[0];
-          if (id) chooseTool(id);
+          drawerList.querySelector("button.dr-item.kb")?.click();
           return;
         }
         if (e.key === "Tab") {
@@ -832,8 +843,8 @@ function flashCopied(btn) {
 
 function focusables() {
   return Array.from(
-    modalEl.querySelectorAll('a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])')
-  ).filter((el) => el.offsetParent !== null);
+    modalEl.querySelectorAll('summary,a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])')
+  ).filter((el) => el.offsetParent !== null && (el.matches("summary") || !el.closest("details:not([open])")));
 }
 
 function openAddModal() {
@@ -987,7 +998,7 @@ function setupPageDrop() {
     const handledByHero = e.defaultPrevented;
     e.preventDefault();
     hide();
-    if (handledByHero) return;
+    if (handledByHero || state.modalOpen || state.drawerOpen) return;
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
     const active = state.mountedTools.get(state.activeTab);
@@ -1007,6 +1018,8 @@ function setupStandalone() {
   standaloneBar.hidden = false;
 
   clearCacheBtn.addEventListener("click", async () => {
+    if (state.mountedTools.get("voice")?.hasAudioWork() &&
+        !window.confirm("Clear downloaded models and discard Voice audio? Save any WAV you want to keep first. Models will download again when needed.")) return;
     tick(true);
     clearCacheBtn.disabled = true;
     clearCacheBtn.textContent = "Clearing...";

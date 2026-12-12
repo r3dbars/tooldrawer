@@ -30,6 +30,10 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
     await modal.locator('[data-host="' + host + '"]').click();
     await expect(modal).toContainText(host === "claude" ? /Confirm in Claude/i : /Paste it in ChatGPT/i, { useInnerText: true });
   }
+  await expect(modal.locator(".cli")).toBeHidden();
+  await modal.locator("summary").press("Enter");
+  await expect(modal.locator(".cli")).toBeVisible();
+  await expect(modal.locator("[data-copy]:visible")).toHaveCount(4);
   for (const copy of await modal.locator("[data-copy]:visible").all()) {
     await copy.click();
     expect(await page.evaluate(() => window.copied)).toContain("/mcp");
@@ -192,6 +196,8 @@ test("@transcribe @mic cancel discards a simulated recording and allows another"
   for (let i = 0; i < 2; i++) {
     await page.locator("#tx-recBtn").click();
     await expect(page.locator("#tx-recBtn")).toHaveAccessibleName("Stop recording");
+    await expect(page.locator("#tx-browse")).toBeHidden();
+    await expect(page.locator("#tx-recTime")).toBeVisible();
     await page.locator("#tx-cancel").click();
     await expect(page.locator("#tx-recBtn")).toHaveAccessibleName("Start recording");
     await expect(page.locator("#tx-result")).toBeHidden();

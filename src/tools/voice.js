@@ -215,22 +215,23 @@ export function createVoiceTool({
         <canvas id="v-wave" aria-label="Scrub through audio" role="slider" aria-valuemin="0"></canvas>
         <div class="tip" id="v-tip">0:00</div>
       </div>
+      <div class="time"><span id="v-cur">0:00</span><span class="tot" id="v-tot">0:18</span></div>
       <div class="deck-prog" id="v-prog"><i id="v-progFill"></i></div>
     </section>
 
     <section class="transport">
       <button type="button" class="play" id="v-playBtn" aria-label="Play" title="Play or pause (Space)">
-        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M8.2 5.3v13.4a1 1 0 0 0 1.52.85l10.9-6.7a1 1 0 0 0 0-1.7L9.72 4.45A1 1 0 0 0 8.2 5.3z"/></svg>
-        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.3" y="5" width="4" height="14" rx="1.2" fill="currentColor"/><rect x="13.7" y="5" width="4" height="14" rx="1.2" fill="currentColor"/></svg>
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.5 5.6a1.6 1.6 0 0 1 2.4-1.4l11 6.4a1.6 1.6 0 0 1 0 2.8l-11 6.4a1.6 1.6 0 0 1-2.4-1.4z"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5v11m8-11v11" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></svg>
         <svg class="i-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="34 20"/></svg>
       </button>
-      <button type="button" class="skip" id="v-backBtn" aria-label="Back 5 seconds">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4.6a7.4 7.4 0 1 1-7.4 7.4"/><path d="M14.3 2.4 12 4.6l2.3 2.3"/></g><text x="12" y="14.7" text-anchor="middle">5</text></svg>
-      </button>
-      <button type="button" class="skip" id="v-fwdBtn" aria-label="Forward 5 seconds">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" transform="matrix(-1 0 0 1 24 0)"><path d="M12 4.6a7.4 7.4 0 1 1-7.4 7.4"/><path d="M14.3 2.4 12 4.6l2.3 2.3"/></g><text x="12" y="14.7" text-anchor="middle">5</text></svg>
-      </button>
-      <div class="time"><span id="v-cur">0:00</span><span class="sep">/</span><span class="tot" id="v-tot">0:18</span></div>
+      ${["Back", "Forward"].map((label, i) => `
+        <button type="button" class="skip" id="v-${i ? "fwd" : "back"}Btn" aria-label="${label} 5 seconds">
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path transform="${i ? "translate(24 0) scale(-1 1)" : ""}" d="M12 4a8.5 8.5 0 1 1-8.3 6.7M14.5 1.5 12 4l2.5 2.5"/>
+            <path d="M14 9.5h-3.6l-.3 3a3 3 0 0 1 2.1-.7c3.8 0 2.5 6-2.1 3.6" stroke-width="1.5"/>
+          </svg>
+        </button>`).join("")}
       <div class="spacer"></div>
       <select id="v-speed" aria-label="Playback speed">
         <option value="0.8">0.8×</option>
@@ -509,8 +510,11 @@ export function createVoiceTool({
     const current = fmt(state.t), total = fmt(state.total);
     if (curEl.textContent !== current) curEl.textContent = current;
     if (totEl.textContent !== total) totEl.textContent = total;
-    canvas.setAttribute("aria-valuemax", String(Math.round(state.total)));
-    canvas.setAttribute("aria-valuenow", String(Math.round(state.t)));
+    const position = `${current} of ${total}`;
+    canvas.setAttribute("aria-valuemax", state.total);
+    canvas.setAttribute("aria-valuenow", state.t);
+    if (canvas.getAttribute("aria-valuetext") !== position)
+      canvas.setAttribute("aria-valuetext", position);
     canvas.tabIndex = state.activeTake ? 0 : -1;
     canvas.setAttribute("aria-disabled", String(!state.activeTake));
     sendBtn.disabled = !state.text.trim();
@@ -521,6 +525,7 @@ export function createVoiceTool({
   }
 
   function syncDeckHeader() {
+    syncSpeedHint();
     deckHeader.hidden = !state.synthesizing;
     deckLeft.textContent = state.synthesizing ? "Preparing audio…" : "";
   }
@@ -546,8 +551,9 @@ export function createVoiceTool({
   }
 
   // ---------- Waveform canvas ----------
-  const STEP = 3;
-  const BW = 1.6;
+  const STEP = 3.5;
+  const BW = 2;
+  const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const MORPH = 360;
   let cw = 0;
   let ch = 0;
@@ -573,7 +579,7 @@ export function createVoiceTool({
         next[i] = T ? previewAmpAt(((i + 0.5) / n) * T, i) : 0.02 + noise(i, 3) * 0.015;
       }
     }
-    if (morph && disp.length === n) {
+    if (morph && !reducedMotion.matches && disp.length === n) {
       from = disp.slice();
       morphStart = performance.now();
     } else {
@@ -614,16 +620,10 @@ export function createVoiceTool({
     const played = new Path2D();
 
     for (let i = 0; i < n; i++) {
-      const x = i * STEP + (STEP - BW) / 2;
-      const cx = x + BW / 2;
+      const cx = (i + 0.5) * W / n;
+      const x = cx - BW / 2;
       let a = disp[i];
-      if (state.playing) {
-        const d = Math.abs(cx - px);
-        if (d < 48) {
-          const f = 1 - d / 48;
-          a = Math.min(1, a * (1 + 0.28 * f * f * (0.5 + 0.5 * Math.sin(now / 68 + i * 1.9))));
-        }
-      } else if (state.synthesizing) {
+      if (state.synthesizing && !reducedMotion.matches) {
         const sweep = ((now / 900) % 1) * W;
         const d = Math.abs(cx - sweep);
         if (d < 70) {
@@ -631,15 +631,15 @@ export function createVoiceTool({
           a = Math.min(1, a * (1 + 0.35 * f * f));
         }
       }
-      const h = Math.max(1.6, a * maxH);
+      const h = Math.max(BW, a * maxH);
       const p = state.activeTake && cx <= px ? played : hx != null && cx <= hx ? preview : unplayed;
       rr(p, x, mid - h / 2, BW, h, BW / 2);
     }
-    ctx.fillStyle = state.activeTake ? "rgba(243,241,236,0.17)" : "rgba(255,100,43,0.85)";
+    ctx.fillStyle = state.activeTake ? "#f3f1ec57" : "#ff642bda";
     ctx.fill(unplayed);
-    ctx.fillStyle = "rgba(243,241,236,0.44)";
+    ctx.fillStyle = "#f3f1ecac";
     ctx.fill(preview);
-    ctx.fillStyle = "rgba(243,241,236,0.94)";
+    ctx.fillStyle = "#ff642b";
     ctx.fill(played);
 
     // Sentence boundary ticks
@@ -660,18 +660,11 @@ export function createVoiceTool({
     // Playhead
     if (state.total && (state.activeTake || state.t > 0)) {
       const x = clamp(px, 1, W - 1);
-      ctx.save();
-      ctx.shadowColor = "rgba(242,84,45,0.6)";
-      ctx.shadowBlur = 8;
-      ctx.fillStyle = "#f2542d";
-      ctx.fillRect(x - 0.75, 0, 1.5, H);
+      ctx.fillStyle = "#ff8757";
+      ctx.fillRect(x - 1, 3, 2, H - 6);
       ctx.beginPath();
-      ctx.moveTo(x - 3.5, 0);
-      ctx.lineTo(x + 3.5, 0);
-      ctx.lineTo(x, 4.5);
-      ctx.closePath();
+      ctx.arc(clamp(x, 3, W - 3), 3, 3, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
     }
   }
 
@@ -687,7 +680,7 @@ export function createVoiceTool({
       state.t = clamp(audio.currentTime || 0, 0, state.total);
       syncUI();
       again = true;
-    } else if (state.synthesizing) {
+    } else if (state.synthesizing && !reducedMotion.matches) {
       again = true;
     }
     if (from) {
@@ -994,9 +987,7 @@ export function createVoiceTool({
     b.type = "button";
     b.className = "key";
     b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", v === state.voice ? "true" : "false");
     b.setAttribute("aria-label", `${v.name}, ${v.reg}, ${v.tone}`);
-    b.tabIndex = v === state.voice ? 0 : -1;
     b.innerHTML =
       `<span class="krow"><i class="kled"></i><span class="kreg">${v.reg}</span></span>` +
       `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
@@ -1011,9 +1002,12 @@ export function createVoiceTool({
       const on = KOKORO_VOICES[i] === v;
       k.setAttribute("aria-checked", on ? "true" : "false");
       k.tabIndex = on ? 0 : -1;
+      k.querySelector(".kreg").textContent = (on ? "✓ " : "") + KOKORO_VOICES[i].reg;
     });
     voiceMeta.textContent = `${v.name} · ${v.reg} · ${v.tone}`;
   }
+
+  setVoiceUI(state.voice);
 
   function selectVoice(v, playSound) {
     if (playSound) chime(v.hz);
@@ -1046,6 +1040,8 @@ export function createVoiceTool({
     let j = -1;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % KOKORO_VOICES.length;
     if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + KOKORO_VOICES.length) % KOKORO_VOICES.length;
+    if (e.key === "Home") j = 0;
+    if (e.key === "End") j = keyEls.length - 1;
     if (j < 0) return;
     e.preventDefault();
     e.stopPropagation();
@@ -1054,9 +1050,18 @@ export function createVoiceTool({
   });
 
   // ---------- Speed ----------
+  function syncSpeedHint() {
+    speed.title = state.total
+      ? `${state.activeTake ? "" : "≈ "}${fmt(state.total / state.speed)} at ${state.speed}× · WAV stays at 1×`
+      : "Playback speed";
+    speed.setAttribute("aria-description", speed.title);
+  }
+
   speed.addEventListener("change", () => {
     state.speed = Number(speed.value);
     audio.playbackRate = state.speed;
+    speed.toggleAttribute("data-adjusted", state.speed !== 1);
+    syncSpeedHint();
     tick(true);
   });
 
@@ -1339,6 +1344,7 @@ export function createVoiceTool({
       if (state.editing) exitEdit();
     },
     dispose() { engine.clear(); },
+    hasAudioWork: () => state.synthesizing || takeCache.size > 0,
     clearCache(deletion) {
       clearing = deletion;
       preferenceRevision++;

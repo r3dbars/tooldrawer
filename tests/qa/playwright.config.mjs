@@ -16,7 +16,8 @@ export default defineConfig({
     ["html", { outputFolder: out + "/html", open: "never" }]],
   webServer: {
     command: "npm run dev -- --local --ip 127.0.0.1 --port " + port +
-      " --inspector-port 0 --local-upstream " + host + " --show-interactive-dev-session=false",
+      " --inspector-port 0 --local-upstream " + host +
+      " --persist-to dist/qa-worker-" + port + " --show-interactive-dev-session=false",
     cwd: root, url: baseURL + "/health", reuseExistingServer: false,
   },
   use: {

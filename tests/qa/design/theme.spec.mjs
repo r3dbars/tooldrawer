@@ -1,0 +1,127 @@
+import { test, expect, rpc } from "../fixture.mjs";
+
+test.use({ viewport: { width: 720, height: 900 }, reducedMotion: "reduce" });
+
+async function mountVoice(page, request) {
+  const { resources } = await rpc(request, "resources/list");
+  const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
+  await page.setContent('<body style="margin:0"><iframe style="width:100%;height:100vh;border:0"></iframe>');
+  await page.evaluate(html => {
+    const frame = document.querySelector("iframe");
+    window.hostDownloads = [];
+    window.addEventListener("message", event => {
+      if (event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
+      const { method, params, id } = event.data;
+      if (method === "ui/download-file") window.hostDownloads.push(method);
+      if (id == null) return;
+      const result = method === "ui/initialize" ? {
+        protocolVersion: params.protocolVersion,
+        hostInfo: { name: "theme-qa", version: "1" },
+        hostCapabilities: { downloadFile: {} },
+        hostContext: { theme: "light", displayMode: "inline" },
+      } : {};
+      event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
+    });
+    frame.srcdoc = html;
+  }, contents[0].text);
+  const app = page.frameLocator("iframe");
+  await expect(app.locator("html")).toHaveAttribute("data-theme", "light");
+  return app;
+}
+
+// The embedded panel and Play button use gradients, so backgroundColor alone
+// is transparent. Check the foreground against every opaque stop underneath.
+async function expectContrast(locator, minimum) {
+  await expect(locator).toBeVisible();
+  const contrast = await locator.evaluate(el => {
+    function luminance(rgb) {
+      const [r, g, b] = rgb.map(value => {
+        const c = value / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    }
+    const channels = color => color.match(/[\d.]+/g).map(Number);
+    const ink = channels(getComputedStyle(el).color);
+    let alpha = ink[3] ?? 1;
+    for (let node = el; node; node = node.parentElement) {
+      const style = getComputedStyle(node);
+      alpha *= Number(style.opacity);
+      const stops = style.backgroundImage.match(/rgb\([^)]+\)/g) ?? [];
+      if (!stops.length && style.backgroundColor.startsWith("rgb(")) stops.push(style.backgroundColor);
+      if (!stops.length) continue;
+      return Math.min(...stops.map(stop => {
+        const bg = channels(stop);
+        const a = luminance(bg);
+        const b = luminance(bg.map((c, i) => c + alpha * (ink[i] - c)));
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      }));
+    }
+    return 0;
+  });
+  expect(contrast, String(locator)).toBeGreaterThanOrEqual(minimum);
+}
+
+test("@design @mcp @embedded Voice preserves edits, selection and control hierarchy across host themes", async ({ page, context, request }) => {
+  const downloads = [];
+  page.on("download", file => downloads.push(file.suggestedFilename()));
+  await page.goto("/health");
+  await context.route(/^https?:/, async route => {
+    const url = new URL(route.request().url());
+    if (/^\/art\/[a-z0-9.-]+$/.test(url.pathname))
+      return route.fulfill({ response: await request.get(url.pathname) });
+    downloads.push(url.href);
+    return route.abort();
+  });
+
+  const app = await mountVoice(page, request);
+  const editor = app.getByRole("textbox", { name: "Text to read aloud" });
+  const reader = app.locator("#v-reader");
+  const play = app.getByRole("button", { name: "Play", exact: true });
+  const back = app.getByRole("button", { name: "Back 5 seconds" });
+  const fontSize = locator => locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  const draft = "Keep this revised opening.";
+  await app.locator(".voices summary").click();
+  await app.getByRole("radio", { name: /^George,/ }).click();
+  await app.getByRole("button", { name: "Edit text" }).click();
+  await editor.fill(draft);
+  const start = draft.indexOf("revised");
+  const end = start + "revised".length;
+  await editor.evaluate((el, [start, end]) => el.setSelectionRange(start, end), [start, end]);
+
+  for (const editing of [true, false]) {
+    if (!editing) await app.getByRole("button", { name: "Done", exact: true }).click();
+    for (const theme of ["dark", "light"]) {
+      await page.evaluate(theme => {
+        document.body.style.background = theme === "dark" ? "#121212" : "#fff";
+        document.querySelector("iframe").contentWindow.postMessage({
+          jsonrpc: "2.0", method: "ui/notifications/host-context-changed", params: { theme },
+        }, "*");
+      }, theme);
+      await expect(app.locator("html")).toHaveAttribute("data-theme", theme);
+      if (editing) {
+        await expect(editor).toBeFocused();
+        await expect(editor).toHaveValue(draft);
+        expect(await editor.evaluate(el => [el.selectionStart, el.selectionEnd])).toEqual([start, end]);
+      } else {
+        await expect(reader).toBeVisible();
+        await expect(reader).toHaveText(draft);
+      }
+      const text = editing ? editor : reader.locator(".w").first();
+      await expect(text).toBeInViewport({ ratio: 1 });
+      await expectContrast(text, 4.5);
+      await expectContrast(app.locator("#v-voiceMeta"), 4.5);
+      await expect(app.locator("#v-voiceMeta")).toContainText("George");
+      const selected = app.getByRole("radio", { checked: true }).locator(".kname");
+      await expect(selected).toHaveText("George");
+      await expectContrast(selected, 4.5);
+      await expect(play).toBeEnabled();
+      await expectContrast(play.locator(".i-play"), 3);
+      await expect(back).toBeVisible();
+      expect(await fontSize(text)).toBeGreaterThan(await fontSize(selected));
+      expect((await play.boundingBox()).height).toBeGreaterThan((await back.boundingBox()).height);
+    }
+  }
+  expect(await page.evaluate(() => window.hostDownloads)).toEqual([]);
+  expect(downloads).toEqual([]);
+});
