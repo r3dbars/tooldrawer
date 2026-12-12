@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chromium, webkit, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CLI_COMMANDS } from "../../src/connectors.js";
+import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import "./build.mjs";
 
 async function exercise(browser, width, height, reduced, embedded) {
@@ -45,12 +46,30 @@ async function exercise(browser, width, height, reduced, embedded) {
     await expect(pick(".bridge")).toBeVisible();
     await expect(pick(".note")).toHaveCount(0);
     assert.ok(await pick("header .add").evaluate((el) => el.getBoundingClientRect().height < 52));
-    for (const theme of ["ink", "spruce", "blue", "violet"]) {
-      await click("#colors");
-      assert.ok(await pick("#palette").evaluate((el) => el.getBoundingClientRect().top < 110));
-      await click('#palette [data-theme="' + theme + '"]');
-      await expect(pick(".stage")).toHaveAttribute("data-theme", theme);
-    }
+    await expect(pick("#palette, #colors")).toHaveCount(0);
+    const repo = "https://github.com/r3dbars/tooldrawer";
+    await expect(pick("header .repo")).toHaveAttribute("href", repo);
+    await expect(pick("footer a[href='" + repo + "']")).toHaveText(/GitHub/);
+    assert.ok(await pick("header").evaluate((el) => el.scrollWidth === el.clientWidth));
+    const live = TOOLS_CATALOG.filter((tool) => tool.status === "live");
+    await click("header .browse");
+    await expect(pick("#results a")).toHaveCount(live.length);
+    assert.deepEqual(
+      await pick("#results a").evaluateAll((nodes) => nodes.map((a) => a.href)),
+      live.map((tool) => new URL(tool.path, HOSTED_MCP_URL).href),
+    );
+    await pick("#results").evaluate((el) =>
+      Promise.all([...el.querySelectorAll("img")].map((img) => img.decode())),
+    );
+    await pick("#filter").fill("background NOISE");
+    await expect(pick("#results a:visible")).toHaveCount(1);
+    await expect(pick("#results a:visible")).toHaveAttribute("href", "https://tooldrawer.app/clean-audio");
+    await pick("#filter").fill("nonexistenttask");
+    await expect(pick("#reset")).toBeVisible();
+    await click("#reset");
+    await expect(pick("#results a:visible")).toHaveCount(live.length);
+    await page.keyboard.press("Escape");
+    await expect(pick("dialog")).toBeHidden();
     assert.ok(await pick("main").evaluate((el) => el.scrollWidth === el.clientWidth));
     await expect(pick(".connect")).toBeInViewport();
     await expect(pick(".question").first()).toHaveText(await pick(".question").last().textContent());
@@ -75,8 +94,26 @@ async function exercise(browser, width, height, reduced, embedded) {
     await expect(pick("#play")).toBeInViewport();
     await click("#play");
     await page.waitForFunction(() => document.querySelector("audio").currentTime > 0.1);
+    if (width === 390) {
+      assert.ok(await pick("audio").evaluateAll((nodes) => nodes.every((el) => el.muted)));
+      await click("#sound");
+    }
+    assert.ok(await pick("audio").evaluateAll((nodes) => nodes.every((el) => !el.muted)));
+    await click("#sound");
+    assert.ok(await pick("audio").evaluateAll((nodes) => nodes.every((el) => el.muted)));
     await click(".voices button:last-child");
     await page.waitForFunction(() => document.querySelectorAll("audio")[1].currentTime > 0.1);
+    assert.ok(
+      await pick("audio")
+        .last()
+        .evaluate((el) => el.muted),
+    );
+    await click("#sound");
+    assert.ok(
+      await pick("audio")
+        .last()
+        .evaluate((el) => !el.muted),
+    );
     await click("#play");
     await expect(pick("#play")).toHaveAttribute("aria-label", "Play voiceover");
     await checkDownload("#download-audio", "lemonade-george.mp3");
@@ -107,8 +144,9 @@ async function exercise(browser, width, height, reduced, embedded) {
     await expect(pick("#how")).toContainText("Model Context Protocol");
     await expect(pick("#how")).toContainText("92 MB");
     await expect(pick("#how")).toContainText("open weights");
-    await expect(pick("#how a[href='https://example.com/voice-cloning']")).toHaveText("a voice cloning service");
-    await expect(pick("#how a[href='https://tooldrawer.app/voice']")).toHaveText("Open Voice in your browser");
+    await expect(pick("#how")).not.toContainText("voice cloning service");
+    await expect(pick("#how .all-tools")).toHaveText("View all " + live.length + " tools");
+    await expect(pick("#how .suggest")).toHaveAttribute("href", /^mailto:hello@tooldrawer\.app/);
     await click(".setup-link");
     await expect(pick("dialog")).toBeVisible();
     await click(".close");
@@ -135,6 +173,16 @@ async function exercise(browser, width, height, reduced, embedded) {
       await pick(".requests button").last().textContent(),
     );
     await expect(pick("#how")).toContainText("ToolDrawer is free.");
+    for (const button of [".all-tools", "footer .browse"]) {
+      await click(button);
+      await expect(pick("#results a:visible")).toHaveCount(live.length);
+      await click(".close");
+    }
+    for (const route of ["privacy", "terms", "support", "docs"]) {
+      await expect(pick("footer a[href='https://tooldrawer.app/" + route + "']")).toHaveCount(1);
+    }
+    await click("footer .guide");
+    await expect(pick("#how h3").first()).toBeInViewport();
     await pick(".finish").evaluate((el) => el.scrollIntoView());
     await expect(pick(".finish .add")).toBeInViewport();
     await click("footer .add");
@@ -151,9 +199,11 @@ async function exercise(browser, width, height, reduced, embedded) {
     await expect(pick(".bridge")).not.toHaveClass(/on/);
     if (reduced) assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
     if (embedded) {
-      await page.goto(new URL("../../dist/ToolDrawer-how-inline.html", import.meta.url).href);
-      await expect(pick("#how h3").first()).toBeInViewport();
-      assert.ok(await pick("main").evaluate((el) => el.scrollWidth === el.clientWidth));
+      for (const section of ["how", "more-tools"]) {
+        await page.goto(new URL("../../dist/ToolDrawer-" + section + "-inline.html", import.meta.url).href);
+        await expect(pick("#" + section + " h3").first()).toBeInViewport();
+        assert.ok(await pick("main").evaluate((el) => el.scrollWidth === el.clientWidth));
+      }
     }
     assert.deepEqual(errors, []);
     console.log("PASS", browser.browserType().name(), width, height, { reduced, embedded });

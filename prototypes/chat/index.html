@@ -14,24 +14,22 @@
   <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
   <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
   <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  <symbol id="github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.382 1.235-3.222-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23a11.48 11.48 0 0 1 3-.405c1.02.005 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.912 1.23 3.222 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57A12.02 12.02 0 0 0 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
+  <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+  <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
 </svg>
-<div class="stage" data-theme="violet">
+<div class="stage">
   <header>
     <h1>ToolDrawer</h1>
 
-    <div class="controls">
-      <button id="sound" aria-label="Sound effects" aria-pressed="false" title="Play with sound">
+    <nav class="controls" aria-label="Main">
+      <button id="sound" aria-label="Demo sound" aria-pressed="false" title="Play with sound">
         <svg class="icon" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path class="muted" d="m16 10 5 5m-5 0 5-5"/><path class="loud" d="M16 9q3 3 0 6m3-9q6 6 0 12"/></svg>
       </button>
-      <button id="colors" aria-label="Change colors" title="Change colors" aria-expanded="false" aria-controls="palette"><i></i></button>
-      <div id="palette" role="group" aria-label="Color themes" hidden>
-        <button data-theme="violet" aria-pressed="true">Violet</button>
-        <button data-theme="ink" aria-pressed="false">Ink</button>
-        <button data-theme="spruce" aria-pressed="false">Spruce</button>
-        <button data-theme="blue" aria-pressed="false">Ocean</button>
-      </div>
-    </div>
-    <button class="primary add" aria-haspopup="dialog">Add ToolDrawer</button>
+      <a class="repo" href="{{repo}}" target="_blank" rel="noopener noreferrer" aria-label="GitHub (private repository)" title="GitHub (private repository)"><svg aria-hidden="true"><use href="#github"/></svg><span>GitHub</span></a>
+      <button class="browse" aria-haspopup="dialog" aria-label="View tools" title="View tools"><svg aria-hidden="true" class="icon"><use href="#grid"/></svg><span><span>View </span>tools</span></button>
+    </nav>
+    <button class="primary add" aria-haspopup="dialog" aria-label="Add ToolDrawer">Add<span> ToolDrawer</span></button>
   </header>
   <main tabindex="0" aria-label="Scroll through the ToolDrawer demo">
     <div class="thread">
@@ -104,13 +102,13 @@
           </div>
         </div>
       </section>
-      <footer class="enter">
+      <div class="pitch enter">
         <h2>Give your AI<br>a tool drawer.</h2>
         <p>Make a voiceover, remove a photo background or turn receipts into a spreadsheet. All in chat.</p>
         <button class="primary add" aria-haspopup="dialog">Add ToolDrawer <svg class="icon"><use href="#next"/></svg></button>
         <div class="platforms">{{icon:openai}} ChatGPT {{icon:claude-color}} Claude {{icon:codex-color}} Codex</div>
         <button class="learn">How does it work? <svg class="icon"><use href="#next"/></svg></button>
-      </footer>
+      </div>
       <div id="how" aria-label="How ToolDrawer works" role="region">
         <section>
           <h3 class="bubble ask enter">What did I just connect?</h3>
@@ -192,20 +190,6 @@
           </div>
         </section>
         <section>
-          <h3 class="bubble ask enter">Why would I pay for a voice service?</h3>
-          <div class="bubble reply enter">
-            <p>For a short ad like this one, try ToolDrawer’s built-in voices first. If you like the result, you’re done.</p>
-            <p>Want the ad to sound like <em>you</em>? That’s a reason to consider <a href="https://example.com/voice-cloning" target="_blank" rel="noopener noreferrer">a voice cloning service</a>. Some have a free plan and let you clone your own voice on a paid one.</p>
-          </div>
-        </section>
-        <section>
-          <h3 class="bubble ask enter">Can I try my own script first?</h3>
-          <div class="bubble reply enter">
-            <p>Yes. <a href="https://tooldrawer.app/voice" target="_blank" rel="noopener noreferrer">Open Voice in your browser</a>, paste a few lines and press Play.</p>
-            <p>Connect ToolDrawer when you want to open it from your chat.</p>
-          </div>
-        </section>
-        <section>
           <h3 class="bubble ask enter">What else can I ask for?</h3>
           <div class="bubble reply enter">
             <p>Tap a request to copy it. Once you’ve added ToolDrawer, paste it into your chat.</p>
@@ -215,19 +199,66 @@
               <button>Open ToolDrawer to blur faces in a photo.</button>
             </div>
             <small role="status" id="copy-result"></small>
-            <p>Want to browse? Just ask, “Open ToolDrawer.”</p>
+          </div>
+        </section>
+        <section id="more-tools">
+          <h3 class="bubble ask enter">What other tools do you have?</h3>
+          <div class="bubble reply enter">
+            <p>You can find a quote in a recording, straighten a whiteboard photo or make a scanned PDF searchable.</p>
+            <button class="browse all-tools" aria-haspopup="dialog">View all {{count}} tools <svg class="icon" aria-hidden="true"><use href="#next"/></svg></button>
+          </div>
+        </section>
+        <section>
+          <h3 class="bubble ask enter">Will you add more?</h3>
+          <div class="bubble reply enter">
+            <p>Yes. We’ll keep adding tools as we try new AI models with open weights.</p>
+            <p>We look for jobs that are hard to finish in chat. Your assistant can suggest words to cut from a recording. ToolDrawer can make the cuts and give you the edited audio.</p>
+            <p>When a model does one of those jobs well on your device, we’ll build an MCP app for it.</p>
+            <a class="suggest" href="mailto:hello@tooldrawer.app?subject=Tool%20idea">Suggest a tool <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
           </div>
         </section>
       </div>
       <div class="finish enter">
         <button class="primary add" aria-haspopup="dialog">Add ToolDrawer <svg class="icon"><use href="#next"/></svg></button>
-        <button class="restart">↺ &nbsp;Replay demo</button>
       </div>
+      <footer>
+        <div class="signature">
+          <strong>ToolDrawer</strong>
+          <button class="restart">↺ &nbsp;Replay demo</button>
+        </div>
+        <nav aria-label="Footer">
+          <div>
+            <h3>Explore</h3>
+            <button class="browse" aria-haspopup="dialog">View all tools</button>
+            <button class="guide">How it works</button>
+            <button class="add" aria-haspopup="dialog">Add ToolDrawer</button>
+          </div>
+          <div>
+            <h3>Resources</h3>
+            <a href="https://tooldrawer.app/docs" target="_blank" rel="noopener noreferrer">Docs</a>
+            <a href="https://tooldrawer.app/support" target="_blank" rel="noopener noreferrer">Support</a>
+            <a href="{{repo}}" target="_blank" rel="noopener noreferrer">GitHub <small>(private)</small></a>
+          </div>
+        </nav>
+        <div class="legal">
+          <span>© 2026 ToolDrawer</span>
+          <a href="https://tooldrawer.app/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+          <a href="https://tooldrawer.app/terms" target="_blank" rel="noopener noreferrer">Terms</a>
+        </div>
+      </footer>
     </div>
   </main>
   <dialog aria-labelledby="title">
     <button class="close" aria-label="Close">×</button>
     <h2 id="title"></h2>
+    <div id="library" hidden>
+      <label class="search"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+        <input id="filter" type="search" placeholder="Search by task or tool" aria-label="Search all tools" autocomplete="off">
+      </label>
+      <div id="matches" role="status"></div>
+      <div id="results"></div>
+      <button id="reset" hidden>Show all tools</button>
+    </div>
     <div id="script"><p>When life gives you lemons, make something bright. Freshly squeezed, ice cold, and just a little bit fizzy.</p></div>
     <div id="setup">
       <p>Choose where to add ToolDrawer.</p>

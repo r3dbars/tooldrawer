@@ -1,4 +1,6 @@
 // Package the demo as a single offline document, including the two actual voice takes.
+import { execFileSync } from "node:child_process";
+import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -26,7 +28,27 @@ const rows = receipts.map(([shop, date, item, total]) =>
 );
 const base = fileURLToPath(new URL("./", import.meta.url));
 const read = (file) => readFileSync(base + file, "utf8");
+// Reuse catalog artwork. Builds without libwebp can embed the originals.
+function thumbnail(art) {
+  const file = base + "../../public/art/" + art + ".webp";
+  try {
+    return execFileSync("cwebp", ["-quiet", "-resize", "132", "0", "-q", "78", file, "-o", "-"]);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return readFileSync(file);
+  }
+}
+const tools = TOOLS_CATALOG.filter((t) => t.status === "live").map(
+  ({ name, path, art, tagline, tags, category, examplePrompt }) => ({
+    name,
+    tagline,
+    url: new URL(path, HOSTED_MCP_URL).href,
+    icon: "data:image/webp;base64," + thumbnail(art).toString("base64"),
+    search: [name, tagline, category, examplePrompt, ...tags].join(" ").toLowerCase(),
+  }),
+);
 const config = {
+  tools,
   rows,
   url: HOSTED_MCP_URL,
   chatgpt: CHATGPT_PLUGINS_URL,
@@ -39,8 +61,16 @@ const page = read("index.html")
   .replace("/* styles */", () => read("chat.css"))
   .replace(
     "/* script */",
-    () => "const config = " + JSON.stringify(config) + ";\n" + csv.toString() + "\n" + read("story.js"),
+    () =>
+      "const config = " +
+      JSON.stringify(config).replaceAll("<", "\\u003c") +
+      ";\n" +
+      csv.toString() +
+      "\n" +
+      read("story.js"),
   )
+  .replaceAll("{{repo}}", "https://github.com/r3dbars/tooldrawer")
+  .replaceAll("{{count}}", String(tools.length))
   .replace("{{receipts}}", () => slips)
   .replaceAll("{{question}}", () => read("question.html"))
   .replace(/{{icon:(.*?)}}/g, (_, name) =>
@@ -63,7 +93,10 @@ for (const embed of [true, false]) {
       : "html,body{margin:0;padding:0}.stage{height:100dvh}",
   );
   if (embed) {
-    writeFileSync(dist + "ToolDrawer-how-inline.html", html.replace('class="stage"', 'class="stage" data-review'));
+    for (const section of ["how", "more-tools"]) {
+      const focused = html.replace('class="stage"', 'class="stage" data-review="' + section + '"');
+      writeFileSync(dist + "ToolDrawer-" + section + "-inline.html", focused);
+    }
   }
   writeFileSync(dist + file, html);
   console.log(file, Math.round(Buffer.byteLength(html) / 1024), "KB");

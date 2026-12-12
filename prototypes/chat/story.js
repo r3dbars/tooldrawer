@@ -11,39 +11,34 @@ const check = $(".checker");
 const original = $(".compare");
 const scroll = (top) => main.scrollTo({ top, behavior: motion.matches ? "instant" : "smooth" });
 const go = (el) => scroll(main.scrollTop + el.getBoundingClientRect().top - main.getBoundingClientRect().top - 12);
-const swatches = all("#palette button");
-function palette(open) {
-  $("#palette").hidden = !open;
-  $("#colors").setAttribute("aria-expanded", open);
+// The speaker controls both the recordings and the synthesized cues.
+const speaker = $("#sound");
+let context, effects;
+let sound = false;
+let explicitMute = false;
+function setSound(enabled) {
+  sound = enabled;
+  speaker.setAttribute("aria-pressed", String(sound));
+  speaker.title = sound ? "Mute demo" : "Unmute demo";
+  for (const take of takes) take.muted = !sound;
+  if (effects) effects.gain.value = Number(sound);
 }
-$("#colors").onclick = () => palette($("#palette").hidden);
-swatches.forEach(
-  (button) =>
-    (button.onclick = () => {
-      stage.dataset.theme = button.dataset.theme;
-      swatches.forEach((s) => s.setAttribute("aria-pressed", s === button));
-      palette(false);
-      $("#colors").focus();
-    }),
-);
-document.addEventListener("pointerdown", (e) => {
-  if (!e.target.closest(".controls")) palette(false);
-});
-document.addEventListener("focusin", (e) => {
-  if (!e.target.closest(".controls")) palette(false);
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("#palette").hidden) {
-    palette(false);
-    $("#colors").focus();
+function enableCues() {
+  if (!window.AudioContext) return;
+  try {
+    if (!context) {
+      context = new AudioContext();
+      effects = context.createGain();
+      effects.connect(context.destination);
+    }
+    context.resume().catch(() => {});
+  } catch {
+    // A host can block Web Audio while still allowing the HTML audio player.
   }
-});
-
-// Sound is opt-in, created in the button gesture, and independent of the recording.
-let context,
-  sound = false;
+}
 function tone(from, to, duration, volume, delay = 0) {
-  if (!sound || document.hidden || $("dialog").open || !active.paused) return;
+  if (!sound || !effects || context.state !== "running" || document.hidden || $("dialog").open || !active.paused)
+    return;
   const t = context.currentTime + delay;
   const oscillator = context.createOscillator(),
     gain = context.createGain();
@@ -52,7 +47,7 @@ function tone(from, to, duration, volume, delay = 0) {
   gain.gain.setValueAtTime(0.0001, t);
   gain.gain.exponentialRampToValueAtTime(volume, t + 0.003);
   gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
-  oscillator.connect(gain).connect(context.destination);
+  oscillator.connect(gain).connect(effects);
   oscillator.start(t);
   oscillator.stop(t + duration + 0.01);
 }
@@ -65,19 +60,12 @@ function click() {
   tone(880, 880, 0.25, 0.042, 0.08);
   tone(1320, 1320, 0.31, 0.032, 0.145);
 }
-$("#sound").onclick = async () => {
-  try {
-    context ??= new AudioContext();
-    await context.resume();
-    sound = !sound;
-    $("#sound").setAttribute("aria-pressed", sound);
-    $("#sound").title = sound ? "Mute sound effects" : "Play with sound";
-    if (sound && main.scrollTop < 15 && !motion.matches) replay();
-    else if (sound) pop();
-  } catch {
-    $("#sound").title = "Sound unavailable here";
-    $("#sound").disabled = true;
-  }
+speaker.onclick = () => {
+  if (!sound) enableCues();
+  setSound(!sound);
+  explicitMute = !sound;
+  if (sound && main.scrollTop < 15 && active.paused && !motion.matches) replay();
+  else if (sound) pop();
 };
 const pending = new Set();
 function later(wait, fn) {
@@ -232,7 +220,7 @@ bridge.onclick = () => {
 // A swipe or wheel takes priority over the optional tap-to-advance.
 for (const event of ["wheel", "touchstart", "keydown"])
   main.addEventListener(event, () => clearTimeout(advanceTimer), { passive: true });
-$(".learn").onclick = () => go($("#how"));
+$(".guide").onclick = $(".learn").onclick = () => go($("#how"));
 $(".checker .original").src = $("#lemon .photo img").src;
 check.onclick = original.onclick = () => {
   const show = check.getAttribute("aria-pressed") === "false";
@@ -372,7 +360,16 @@ takes.forEach((audio, i) => {
   };
 });
 select(0);
-play.onclick = $("#sample").onclick = () => (active.paused ? start() : active.pause());
+setSound(false);
+play.onclick = $("#sample").onclick = () => {
+  if (!active.paused) return active.pause();
+  // A first Play gesture opts in to audio. An explicit mute persists across takes.
+  if (!sound && !explicitMute) {
+    enableCues();
+    setSound(true);
+  }
+  start();
+};
 seek.oninput = () => {
   if (Number.isFinite(active.duration)) active.currentTime = (active.duration * seek.value) / 1000;
   time();
@@ -448,16 +445,71 @@ copy.onclick = () => copyText(code, statusText);
 for (const button of all(".requests button")) {
   button.onclick = () => copyText(button, $("#copy-result"));
 }
-function show(setup) {
+const filter = $("#filter");
+const results = $("#results");
+function populateLibrary() {
+  for (const tool of config.tools) {
+    const link = document.createElement("a");
+    link.href = tool.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const icon = new Image();
+    icon.alt = "";
+    icon.src = tool.icon;
+    const text = document.createElement("span");
+    const name = document.createElement("strong");
+    name.textContent = tool.name;
+    text.append(name, tool.tagline);
+    const arrow = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    arrow.setAttribute("class", "icon");
+    arrow.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS(arrow.namespaceURI, "use");
+    use.setAttribute("href", "#external");
+    arrow.append(use);
+    link.append(icon, text, arrow);
+    results.append(link);
+  }
+}
+function searchTools() {
+  const words = filter.value.trim().toLowerCase().split(/\s+/);
+  let count = 0;
+  for (const [i, tool] of config.tools.entries()) {
+    const show = words.every((word) => tool.search.includes(word));
+    results.children[i].hidden = !show;
+    if (show) count++;
+  }
+  $("#matches").textContent = count
+    ? count + (count === 1 ? " tool" : " tools") + " · Each opens in a new tab"
+    : "No matches. Try “audio” or “photo”.";
+  $("#reset").hidden = count > 0;
+  results.scrollTop = 0;
+}
+function resetSearch() {
+  filter.value = "";
+  searchTools();
+}
+filter.oninput = searchTools;
+$("#reset").onclick = () => {
+  resetSearch();
+  filter.focus();
+};
+function show(view) {
   active.pause();
-  $("#title").textContent = setup ? "Add ToolDrawer" : "script.txt";
-  $("#setup").hidden = !setup;
-  $("#script").hidden = setup;
+  const views = { setup: "Add ToolDrawer", script: "script.txt", library: "All tools" };
+  $("#title").textContent = views[view];
+  for (const key of Object.keys(views)) $("#" + key).hidden = key !== view;
+  dialog.classList.toggle("catalog", view === "library");
+  if (view === "library") {
+    if (!results.children.length) populateLibrary();
+    resetSearch();
+  }
   dialog.showModal();
+  if (view === "library" && matchMedia("(pointer: fine)").matches) filter.focus();
 }
 choose("chatgpt");
-all(".file").forEach((b) => (b.onclick = () => show(false)));
-all(".add").forEach((b) => (b.onclick = () => show(true)));
+all(".file").forEach((b) => (b.onclick = () => show("script")));
+all(".add").forEach((b) => (b.onclick = () => show("setup")));
+all(".browse").forEach((b) => (b.onclick = () => show("library")));
 $(".close").onclick = () => dialog.close();
 dialog.onclick = (e) => {
   const r = dialog.getBoundingClientRect();
@@ -468,11 +520,13 @@ dialog.onclick = (e) => {
     dialog.close();
 };
 // A review link opens the explainer directly. The normal demo always starts at the first message.
-if (location.hash === "#how" || stage.hasAttribute("data-review")) {
+const review = stage.dataset.review || location.hash.slice(1);
+if (["how", "more-tools"].includes(review)) {
   finishIntro();
   frame();
   const openGuide = () => {
-    main.scrollTop += $("#how").getBoundingClientRect().top - main.getBoundingClientRect().top;
+    main.scrollTop +=
+      document.getElementById(review).getBoundingClientRect().top - main.getBoundingClientRect().top;
     frame();
   };
   openGuide();

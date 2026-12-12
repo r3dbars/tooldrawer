@@ -687,17 +687,17 @@
   font-weight: 630;
   letter-spacing: -0.025em;
 }
-.stage footer {
+.stage .pitch {
   text-align: center;
   padding: clamp(44px, 8cqh, 86px) 0 clamp(56px, 12cqh, 136px);
 }
-.stage footer h2 {
+.stage .pitch h2 {
   font-size: clamp(39px, 9vw, 80px);
   font-weight: 770;
   letter-spacing: -0.075em;
   line-height: 1;
 }
-.stage footer p {
+.stage .pitch p {
   max-width: 25em;
   margin: 22px auto;
   font-size: clamp(17px, 3.7vw, 22px);
@@ -705,7 +705,7 @@
   letter-spacing: -0.034em;
   text-wrap: balance;
 }
-.stage footer .primary {
+.stage .pitch .primary {
   padding: 17px 26px;
   font-size: clamp(19px, 5vw, 24px);
   margin: 5px 0 24px;
@@ -726,7 +726,6 @@
   margin-left: 9px;
 }
 .stage .restart {
-  margin-top: 32px;
   color: var(--quiet);
 }
 .stage dialog {
@@ -895,62 +894,6 @@
   }
 }
 
-/* The switch changes the paper, chat bubbles, keycap and player together. */
-[data-theme="violet"] {
-  --swatch: #7721f8;
-}
-.stage[data-theme="ink"],
-#palette [data-theme="ink"] {
-  --accent-ink: #292a2b;
-  --bright: #424344;
-  --wash: #f5f1e9;
-  --quiet: #645e55;
-  --ink: #232320;
-  --swatch: #30302f;
-}
-.stage[data-theme="spruce"],
-#palette [data-theme="spruce"] {
-  --accent-ink: #006152;
-  --bright: #007b62;
-  --wash: #e4f2e9;
-  --quiet: #466356;
-  --ink: #10271f;
-  --swatch: #00745f;
-}
-.stage[data-theme="blue"],
-#palette [data-theme="blue"] {
-  --accent-ink: #164fbf;
-  --bright: #2268e6;
-  --wash: #e9f1fb;
-  --quiet: #51607a;
-  --ink: #152239;
-  --swatch: #2769dc;
-}
-.stage .controls {
-  display: flex;
-  align-items: center;
-  margin-left: auto;
-  margin-right: clamp(3px, 1vw, 14px);
-}
-.controls > button {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-}
-#colors i {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: conic-gradient(#7429fc 25%, #245ec5 25% 50%, #00745f 50% 75%, #2e2c29 75%);
-  border: 2px solid white;
-  box-shadow: 0 0 0 1px #14182320;
-}
-.controls > button:hover,
-.controls > button[aria-expanded="true"] {
-  background: #fff9;
-}
 #sound .loud,
 #sound[aria-pressed="true"] .muted {
   display: none;
@@ -960,89 +903,6 @@
 }
 #sound[aria-pressed="true"] {
   color: var(--accent-ink);
-}
-#palette {
-  position: absolute;
-  top: 80%;
-  right: var(--edge);
-  display: flex;
-  border: 1px solid #0001;
-  background: white;
-  padding: 5px;
-  gap: 3px;
-  box-shadow: 0 8px 25px #1b10261c;
-  border-radius: 20px;
-}
-#palette button {
-  min-width: 55px;
-  display: grid;
-  justify-items: center;
-  gap: 6px;
-  border-radius: 16px;
-  padding: 10px 9px;
-  font-size: 13px;
-  font-weight: 620;
-  color: #27242d;
-}
-#palette button:before {
-  content: "";
-  display: block;
-  width: 25px;
-  height: 25px;
-  background: var(--swatch);
-  border-radius: 50%;
-  box-shadow: 0 2px 4px #17132928;
-}
-#palette [aria-pressed="true"] {
-  background: var(--wash);
-}
-@media (max-width: 410px) {
-  .stage header {
-    padding-inline: 12px;
-    gap: 0;
-  }
-  .stage header .primary {
-    white-space: nowrap;
-    font-size: 14px;
-    padding-inline: 12px;
-    border-radius: 14px;
-  }
-}
-@media (max-width: 379px) {
-  .stage h1 {
-    font-size: clamp(17px, 5.55vw, 20px);
-  }
-  .stage header .primary {
-    padding-inline: 9px;
-    font-size: 13px;
-  }
-  .stage header {
-    padding-inline: 8px;
-  }
-  .controls > button {
-    width: 40px;
-  }
-}
-@media (max-width: 328px) and (min-width: 309px) {
-  .stage header {
-    padding-inline: 5px;
-  }
-  .stage header .primary {
-    font-size: 12px;
-  }
-  .stage .controls {
-    margin-right: 1px;
-  }
-}
-@media (max-width: 308px) {
-  .stage header {
-    flex-wrap: wrap;
-  }
-  .stage header .primary {
-    width: 100%;
-    min-height: 36px;
-    padding: 7px;
-  }
 }
 .reader {
   position: absolute;
@@ -1413,7 +1273,7 @@
 }
 
 /* Continue the conversation below the first install action. */
-.stage footer {
+.stage .pitch {
   padding-bottom: clamp(28px, 6cqh, 70px);
 }
 .stage .learn {
@@ -1702,6 +1562,343 @@
   color: var(--accent-ink);
 }
 /* Show the first exchange immediately in the standalone explainer review. */
-.stage[data-review] #how section:nth-child(-n + 2) .enter.shown {
+.stage[data-review="how"] #how section:nth-child(-n + 2) .enter.shown,
+.stage[data-review="more-tools"] #more-tools .enter.shown,
+.stage[data-review="more-tools"] #more-tools + section .enter.shown {
   transition: none;
+}
+
+/* Keep the site controls within reach as the conversation scrolls. */
+.stage .controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+.controls :is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 11px;
+  font-weight: 620;
+  font-size: 15px;
+  white-space: nowrap;
+  border-radius: 14px;
+}
+.controls :is(button, a):hover {
+  background: #ffffffa3;
+}
+.controls .repo svg {
+  width: 21px;
+  height: 21px;
+}
+.controls .browse {
+  background: #ffffffdb;
+  color: var(--accent-ink);
+}
+.controls .browse:hover {
+  background: #fff;
+}
+.controls .browse svg {
+  width: 19px;
+  height: 19px;
+}
+.stage header .primary {
+  white-space: nowrap;
+  display: block;
+}
+.stage header {
+  padding-inline: clamp(14px, 3.5vw, 58px);
+}
+@media (max-width: 740px) {
+  .stage header {
+    gap: 4px;
+    padding-inline: 16px;
+  }
+  .stage header .primary {
+    font-size: 15px;
+    padding-inline: 15px;
+  }
+  .controls :is(button, a) {
+    padding: 0 8px;
+  }
+  .controls .repo span {
+    display: none;
+  }
+  .stage .controls {
+    gap: 1px;
+  }
+}
+@media (max-width: 560px) {
+  .stage header {
+    padding-inline: 12px;
+    gap: 3px;
+  }
+  .stage header .primary {
+    padding-inline: 12px;
+    font-size: 14px;
+    border-radius: 14px;
+  }
+  .controls .browse span span {
+    display: none;
+  }
+  .controls .browse > span {
+    text-transform: capitalize;
+  }
+  .controls .browse {
+    background: none;
+    color: var(--ink);
+    font-size: 14px;
+    padding: 0 3px;
+  }
+  .controls .browse svg {
+    display: none;
+  }
+  .stage h1 {
+    font-size: clamp(19px, 5.4vw, 24px);
+  }
+  .controls :is(a, button) {
+    padding: 0;
+  }
+}
+@media (max-width: 424px) {
+  .stage header .primary span {
+    display: none;
+  }
+  .stage header .primary {
+    padding-inline: 15px;
+  }
+  .stage header .primary:before {
+    content: "+";
+    margin-right: 4px;
+  }
+}
+@media (max-width: 349px) {
+  .stage header {
+    padding-inline: 7px;
+    gap: 1px;
+  }
+  .stage h1 {
+    font-size: 18px;
+  }
+  .stage header .primary {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .controls :is(button, a) {
+    min-width: 40px;
+  }
+  .controls .browse {
+    font-size: 13px;
+  }
+}
+@media (max-width: 302px) {
+  .stage header {
+    flex-wrap: wrap;
+  }
+  .stage header .primary {
+    width: 100%;
+  }
+  .stage header .primary span {
+    display: inline;
+  }
+}
+
+.stage dialog.catalog {
+  max-width: min(550px, calc(100% - 24px));
+  height: min(90%, 740px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 12px;
+}
+.stage dialog.catalog:not([open]) {
+  display: none;
+}
+#library {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.search {
+  background: var(--light);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--quiet);
+  padding: 0 13px;
+  border-radius: 14px;
+}
+.search:focus-within {
+  box-shadow: 0 0 0 2px var(--accent-ink);
+}
+.stage #filter {
+  font:
+    500 16px Story,
+    sans-serif;
+  background: none;
+  border: 0;
+  outline: 0;
+  min-width: 0;
+  width: 100%;
+  height: 48px;
+  color: var(--ink);
+  cursor: text;
+  padding: 0;
+}
+#filter::placeholder {
+  color: var(--quiet);
+}
+#matches {
+  font-size: 14px;
+  font-weight: 510;
+  color: var(--quiet);
+  padding: 16px 2px 10px;
+}
+#results {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  margin: 0 -6px;
+  padding: 3px 6px;
+}
+#results a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 2px;
+  border-top: 1px solid #ece9f3;
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  color: var(--quiet);
+}
+#results a:hover strong {
+  color: var(--accent-ink);
+}
+#results a:focus-visible {
+  outline-offset: -2px;
+}
+#results strong {
+  display: block;
+  font-size: 17px;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+#results img {
+  width: clamp(54px, 14vw, 76px);
+  aspect-ratio: 1.22;
+  object-fit: contain;
+  border-radius: 11px;
+  flex: none;
+  background: var(--light);
+}
+#results svg {
+  width: 16px;
+  height: 16px;
+  color: var(--accent-ink);
+  margin-left: auto;
+}
+.stage #reset {
+  padding: 15px 0;
+  color: var(--accent-ink);
+  align-self: start;
+}
+.stage #how .all-tools,
+#how .reply .suggest {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 12px;
+  font-weight: 650;
+  text-decoration: none;
+  color: var(--accent-ink);
+  font-size: max(0.9em, 16px);
+}
+#how .suggest svg {
+  width: 16px;
+}
+.stage #how .all-tools {
+  padding: 11px 16px;
+  background: var(--light);
+  border-radius: 14px;
+}
+.stage #how .all-tools:hover {
+  background: var(--wash);
+}
+.stage footer {
+  border-top: 1px solid #58417835;
+  padding: 24px 0 max(22px, env(safe-area-inset-bottom));
+  font-size: 15px;
+}
+.signature,
+.legal {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+}
+.signature strong {
+  font-size: clamp(21px, 5vw, 28px);
+  font-weight: 830;
+  letter-spacing: -0.065em;
+}
+.stage footer .restart {
+  font-size: 15px;
+  font-weight: 570;
+  color: var(--accent-ink);
+}
+.stage footer nav {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  margin: 22px 0;
+}
+.stage footer h3 {
+  font-size: 14px;
+  font-weight: 530;
+  color: var(--quiet);
+  margin: 0 0 5px;
+}
+.stage footer :is(button, a) {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 580;
+  letter-spacing: -0.025em;
+  text-align: left;
+}
+.stage footer :is(button, a):hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+}
+.stage footer small {
+  color: var(--quiet);
+  font-weight: 460;
+  margin-left: 5px;
+}
+.legal {
+  border-top: 1px solid #58417827;
+  padding-top: 10px;
+  font-size: 14px;
+  color: var(--quiet);
+}
+.legal span {
+  margin-right: auto;
+}
+@media (max-width: 365px) {
+  .stage footer {
+    font-size: 14px;
+  }
+  .legal {
+    gap: 11px;
+    font-size: 13px;
+  }
+  .stage footer .restart {
+    font-size: 14px;
+  }
 }
