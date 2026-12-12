@@ -31,7 +31,7 @@ const calls = [
 ];
 
 
-async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "") {
+async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false) {
   const headers = { "User-Agent": host + "-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
   const { uri } = resources[0];
@@ -48,7 +48,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
     return models ? route.fallback() : route.abort();
   });
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe></iframe>`);
+    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${opaque ? 'sandbox="allow-scripts allow-forms"' : ""}></iframe>`);
   await page.evaluate(({ html, host, earlyOutput }) => {
     const frame = document.querySelector("iframe");
     window.methods = [];
@@ -415,10 +415,11 @@ test("@mcp @visual WebAssembly blocked by chat offers each browser tool before o
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
-async function restrictedVoice(page, request, frames) {
+async function restrictedVoice(page, request, frames, opaque = false) {
   const text = "The red kite sailed over the dunes.";
   await connect(page, request, frames, "Restricted", null,
-    "script-src 'unsafe-inline' blob: https:; frame-src " + (frames ? "https://tooldrawer.app" : "'none'"));
+    opaque ? "default-src 'none'; script-src 'unsafe-inline' https://tooldrawer.app; style-src 'unsafe-inline' https://tooldrawer.app; img-src data: blob: https://tooldrawer.app; font-src data:; media-src data: blob: https://tooldrawer.app; connect-src https://tooldrawer.app; frame-src blob: https://tooldrawer.app; object-src 'none'; base-uri 'none'; form-action 'none'" :
+      "script-src 'unsafe-inline' blob: https:; frame-src " + (frames ? "https://tooldrawer.app" : "'none'"), opaque);
   await page.route("https://tooldrawer.app/voice-engine*", async route => {
     const url = new URL(route.request().url());
     expect(url.search).toBe("");
@@ -438,14 +439,18 @@ async function restrictedVoice(page, request, frames) {
   return frame;
 }
 
-test("@voice @mcp restricted Voice uses the declared ToolDrawer frame for real speech and WAV", async ({ page, request }) => {
-  const frame = await restrictedVoice(page, request, true);
+for (const opaque of [true, false]) test("@voice @mcp restricted Voice uses the declared ToolDrawer frame for real speech and WAV " +
+  (opaque ? "in the T3 opaque sandbox" : "with an origin"), async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, opaque);
+  if (opaque) expect(await frame.locator("body").evaluate(() => self.origin)).toBe("null");
   const play = frame.locator("#v-playBtn");
   await play.click();
   await expect.poll(() => play.evaluate(() => {
     if (!document.querySelector("#v-alternate").hidden) throw Error("Voice frame failed");
-    return window.mediaLog.some(event => event.event === "playing" && event.source === "blob") &&
-      window.player.currentTime > 0.05;
+    // Sandboxed frames may not receive Playwright's Audio wrapper. The
+    // slider follows HTMLAudioElement.currentTime only on a completed take.
+    return document.querySelector("#v-stageLabel").textContent === "Follow along" &&
+      Number(document.querySelector("#v-wave").getAttribute("aria-valuenow")) > 0.05;
   }), { timeout: 120_000 }).toBe(true);
   await expect(frame.locator("iframe")).toHaveCount(1);
   await expect(frame.locator("#v-waveBox")).toBeVisible();
@@ -475,6 +480,7 @@ test("@voice @mcp restricted Voice refuses cloud speech and offers an explicit d
   await frame.locator("#v-playBtn").click();
   const alternate = frame.locator("#v-alternate");
   await expect(alternate).toBeVisible();
+  await expect(alternate.getByRole("status")).toContainText("won’t let Voice open");
   await expect(alternate.locator("a")).toHaveAttribute("href", "https://tooldrawer.app/voice");
   await expect(alternate.locator(".preview")).toBeHidden();
   await expect(frame.locator("#v-wavBtn")).toBeHidden();
@@ -518,4 +524,26 @@ test("@voice @mcp restricted Voice starts a real system voice when available", a
   await expect.poll(() => alternate.evaluate(() => window.started || window.failed))
     .toBe("The red kite sailed over the dunes.");
   await expect(alternate.locator(".preview")).toHaveText(/Listen with/);
+});
+
+test("@voice @mcp restricted Voice sends no input to an unverified opaque frame", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, true);
+  await page.route("https://tooldrawer.app/voice-engine.html*", route => route.fulfill({
+    contentType: "text/html",
+    body: `<script>
+      onmessage = event => {
+        const [port] = event.ports;
+        port.onmessage = () => top.postMessage("unexpected-voice-input", "*");
+        port.postMessage({ started: true, proof: "wrong" });
+      };
+    </script>`,
+  }));
+  await page.evaluate(() => {
+    window.unexpectedInput = false;
+    addEventListener("message", e => { if (e.data === "unexpected-voice-input") window.unexpectedInput = true; });
+  });
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-alternate .reason")).toContainText("couldn’t verify");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  expect(await page.evaluate(() => window.unexpectedInput)).toBe(false);
 });

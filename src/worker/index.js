@@ -802,7 +802,12 @@ ${urls.join("\n")}
     }
     if (isReadMethod && Object.hasOwn(CHUNKS, url.pathname)) {
       return new Response(request.method === "HEAD" ? null : CHUNKS[url.pathname], {
-        headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" },
+        headers: {
+          "content-type": "text/javascript; charset=utf-8",
+          "cache-control": "public, max-age=31536000, immutable",
+          // A sandboxed module request can come from an opaque origin.
+          ...(url.pathname === ENGINE_PATH && { "access-control-allow-origin": "*" }),
+        },
       });
     }
     if (isReadMethod && ["/tools.css","/tools.js","/guides.js"].includes(url.pathname)) {

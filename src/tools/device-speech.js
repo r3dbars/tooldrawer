@@ -2,7 +2,7 @@
 // explicitly identifies as local. Never substitute a voice on a WAV request.
 export function deviceSpeech(panel, { draft, retry, browserLink }) {
   const preview = panel.querySelector(".preview");
-  const note = panel.querySelector("[role=status]");
+  const note = panel.querySelector(".instructions");
   const web = browserLink();
   panel.querySelector(".browser").append(web);
   let synth, current, timer;
@@ -29,7 +29,7 @@ export function deviceSpeech(panel, { draft, retry, browserLink }) {
   }
   function reset() {
     stop();
-    note.textContent = "For Kokoro voices and WAV downloads, copy your text and open Voice in your browser.";
+    note.textContent = "Retry here, or copy your text and open Voice in your browser for a WAV.";
     refresh();
   }
   preview.onclick = () => {

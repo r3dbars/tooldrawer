@@ -254,7 +254,8 @@ export function createVoiceTool({
     </section>
 
     <section class="studio" id="v-alternate" hidden>
-      <p class="note" role="status"></p>
+      <p class="note reason" role="status"></p>
+      <p class="note instructions"></p>
       <div class="rail">
         <button type="button" class="studio-btn primary preview" hidden></button>
         <button type="button" class="studio-btn retry">Retry Kokoro</button>
@@ -324,11 +325,20 @@ export function createVoiceTool({
   const alternate = $("#v-alternate");
   const deck = $(".deck"), transport = $(".transport");
   let device;
-  function alternatePlayback(show) {
+  function alternatePlayback(show, error) {
     alternate.hidden = !show;
     deck.hidden = transport.hidden = show;
     if (show) {
-      recordBlock("voice", "wasm-blocked");
+      const reasons = {
+        FrameDenied: ["frame-blocked", "This chat won’t let Voice open its player."],
+        VoiceHandshakeError: ["frame-unverified", "Voice couldn’t verify its connection to the player."],
+        CompileError: ["wasm-blocked", "This chat won’t let Kokoro run."],
+        VoiceLoadError: ["model-load", "The Kokoro model couldn’t load."],
+        VoiceSynthesisError: ["synthesis", "Kokoro couldn’t read this text."],
+      };
+      const [code, message] = reasons[error.name] || ["voice-start", "Kokoro couldn’t start in this chat."];
+      recordBlock("voice", code);
+      $("#v-alternate .reason").textContent = message;
       device ??= deviceSpeech(alternate, {
         draft: () => state.text,
         browserLink,
@@ -1027,7 +1037,7 @@ export function createVoiceTool({
       setProgress(null);
       syncDeckHeader();
       onStatusHtml?.("<b>Kokoro 82M</b> · Local");
-      if (restricted && state.segs.length) alternatePlayback(true);
+      if (restricted && state.segs.length) alternatePlayback(true, err);
       else showError(modelError(err));
       return null;
     }

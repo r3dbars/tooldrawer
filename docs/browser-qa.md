@@ -60,6 +60,12 @@ Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, micropho
 
 `npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and all 38 direct and 38 routed launches. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
+## Voice inside a chat
+
+Run `npm run qa -- --grep 'restricted Voice|real embedded resource'`. The T3 Code case uses a sandbox with scripts and forms enabled and an opaque origin. It checks the playback clock and decodes the exported Nova WAV. The other cases cover a normal origin, a refused frame, a mismatched frame identity and a local device voice. A device preview cannot export a Kokoro WAV.
+
+For client acceptance, use the full `https://tooldrawer.app/mcp` endpoint in T3 Code, Codex, Claude and ChatGPT. Record the client version and release for each test. Start a fresh conversation and ask “Use ToolDrawer to read ‘The red kite sailed over the dunes.’ with Nova.” Verify that the panel shows the sentence and Nova, press Play, listen to the line and check the WAV. Record tool access, inline rendering, speech and export separately. If playback fails, record the visible message and use Device & privacy → Copy diagnostics. Keep drafts out of reports.
+
 ## Reproduce a Voice complaint
 
 ```sh

@@ -7,8 +7,9 @@ function connect(event) {
   if (self === top || event.source !== parent || event.data !== "tooldrawer-voice-v1" || event.ports.length !== 1) return;
   removeEventListener("message", connect);
   const [port] = event.ports;
+  const proof = location.hash.slice(1);
   if (!canCompile()) {
-    port.postMessage({ error: "Local speech unavailable", errorName: "FrameError" });
+    port.postMessage({ error: "Local speech unavailable", errorName: "CompileError", proof });
     return;
   }
   const engine = createEngine("voice");
@@ -22,9 +23,9 @@ function connect(event) {
       const result = await engine.run(input, progress => port.postMessage({ progress }));
       port.postMessage({ result }, result.audio ? [result.audio.buffer, result.peaks.buffer] : []);
     } catch {
-      port.postMessage({ error: "Could not run Kokoro in this chat.", errorName: "FrameError" });
+      port.postMessage({ error: "Could not run Kokoro in this chat.", errorName: input.prepare ? "VoiceLoadError" : "VoiceSynthesisError" });
     }
   };
-  port.postMessage({ started: true });
+  port.postMessage({ started: true, proof });
 }
 addEventListener("message", connect);
