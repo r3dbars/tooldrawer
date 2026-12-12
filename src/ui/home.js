@@ -163,9 +163,35 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   });
 
   doc.addEventListener("click", function (e) {
-    var copyBtn = closest(e.target, "[data-copy]");
-    if (copyBtn) {
+    const snippet = closest(e.target, "[data-snippet]");
+    if (snippet) {
+      const manual = snippet.closest("[data-panel]").querySelector("[data-manual]");
+      const value = snippet.dataset.snippet;
+      copyText(value).then(() => {
+        manual.hidden = true;
+        flash(snippet);
+      }, () => {
+        const field = manual.querySelector(".manual-value");
+        field.textContent = value;
+        manual.hidden = false;
+        if (!modal.hidden) selectForCopy(field);
+      });
+      return;
+    }
+    if (closest(e.target, "[data-web-drawer]")) {
       e.preventDefault();
+      closeModal();
+      location.hash = "drawer";
+      byId("toolSearch").focus({ preventScroll: true });
+      return;
+    }
+    // Keep the link's native navigation in the original click gesture.
+    const opening = closest(e.target, "[data-copy-on-open]");
+    var copyBtn = closest(e.target, "[data-copy]");
+    if (opening && !byId("copyHelp").hidden) return;
+    if (opening) copyBtn = sheet.querySelector('[data-copy="mcp"]');
+    if (copyBtn) {
+      if (!opening) e.preventDefault();
       var key = copyBtn.getAttribute("data-copy");
       var source = sheet.querySelector(key === "mcp" ? "[data-mcp-text]" : '[data-cli-text="' + key + '"]');
       var text = source && source.textContent;

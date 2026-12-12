@@ -196,6 +196,21 @@ test("@voice @error cancel, change voice during generation, retry and replay wit
   await playing(page);
 });
 
+test("@voice @connect Voice plays the requested text when the main runtime host is unreachable", async ({ page, context }) => {
+  const urls = [];
+  context.on("request", request => urls.push(request.url()));
+  await context.route("https://cdn.jsdelivr.net/**", route => route.abort("namenotresolved"));
+  const script = "The red kite sailed over the dunes.";
+  await open(page, "#text=" + encodeURIComponent(script));
+  await expect(page.locator("#v-reader")).toHaveText(script);
+  await play(page);
+  const first = await playing(page);
+  const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
+  expect(wav(bytes)).toBeCloseTo(first.duration, 2);
+  expect(urls.some(url => url.startsWith("https://fastly.jsdelivr.net/npm/kokoro-js@"))).toBe(true);
+  expect(urls.some(url => url.startsWith("https://fastly.jsdelivr.net/") && url.endsWith(".wasm"))).toBe(true);
+});
+
 test("@voice @error blocked model download shows a recoverable error", async ({ page, context }) => {
   const runtime = "**/kokoro-js@*/dist/kokoro.web.js";
   let blocked = 0;

@@ -393,7 +393,7 @@ const uiMeta = resItem._meta?.ui;
 const domain = createHash("sha256").update(ORIGIN + "/mcp").digest("hex").slice(0, 32) + ".claudemcpcontent.com";
 assert(uiMeta.domain === domain, "Claude origin must match the canonical MCP URL");
 for (const list of [uiMeta.csp.connectDomains, uiMeta.csp.resourceDomains])
-  for (const origin of ["https://cdn.jsdelivr.net", "https://huggingface.co", "https://*.xethub.hf.co"])
+  for (const origin of ["https://cdn.jsdelivr.net", "https://fastly.jsdelivr.net", "https://huggingface.co", "https://*.xethub.hf.co"])
     assert(list.includes(origin), "Required model or runtime origin missing");
 assert(uiMeta.csp.connectDomains.includes("https://models.tooldrawer.app"), "R2 missing from widget CSP");
 assertNoUnpkg(uiMeta.csp.connectDomains, "ui.csp.connectDomains");

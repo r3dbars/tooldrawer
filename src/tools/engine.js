@@ -38,7 +38,24 @@ function createRuntime(files, startTransfer) {
         value: { open: async () => { throw denied; } },
       });
     }
-    const lib = await import(url);
+    let lib;
+    try {
+      lib = await import(url);
+    } catch {
+      // A failed DNS lookup also breaks the later ONNX module and WASM
+      // requests. Keep all three on the same mirror, without moving model
+      // data or retrying inference errors.
+      const mirror = path => path.replace("https://cdn.jsdelivr.net/", "https://fastly.jsdelivr.net/");
+      lib = await import(mirror(url));
+      if (voice) {
+        // Kokoro 1.2.1 bundles Transformers 3.5.1 and exposes a setter only.
+        lib.env.wasmPaths = "https://fastly.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/";
+      } else {
+        const wasm = lib.env.backends.onnx.wasm;
+        const { mjs, wasm: binary } = wasm.wasmPaths;
+        wasm.wasmPaths = { mjs: mirror(mjs), wasm: mirror(binary) };
+      }
+    }
     const wasm = lib.env?.backends?.onnx?.wasm;
     if (wasm) {
       wasm.numThreads = self.crossOriginIsolated

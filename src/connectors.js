@@ -2,6 +2,13 @@
 export const HOSTED_MCP_URL = "https://tooldrawer.app/mcp";
 export const CLAUDE_CONNECTORS_URL = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=" + encodeURIComponent(HOSTED_MCP_URL);
 export const CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
+// A personal ChatGPT plugin page is private. Share our public setup steps
+// instead. Claude supports a URL that prefills its connector form directly.
+export const INVITES = {
+  chatgpt: new URL("/#add-chatgpt", HOSTED_MCP_URL).href,
+  claude: CLAUDE_CONNECTORS_URL,
+};
+export const LIBRARY_PROMPT = "Open ToolDrawer and show me the tool library. Use open_tool with tool_id home.";
 
 export const CLI_COMMANDS = [
   { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --transport http --scope user tooldrawer " + HOSTED_MCP_URL },
@@ -14,7 +21,7 @@ export const SETUP = {
     steps: "Choose Continue → No sign-in → Add. Enable ToolDrawer in chat. If the form doesn’t open, go to Customize → Connectors → Add custom connector and enter ToolDrawer and the URL above.",
   },
   chatgpt: {
-    steps: "Go to Plugins → + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Create and install the plugin. If the option is missing, ask your admin.",
+    steps: "On the web, choose + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose No authentication. Review the warning, choose Create as a plugin, then Install.",
   },
 };
 

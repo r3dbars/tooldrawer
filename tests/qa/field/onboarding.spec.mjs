@@ -23,7 +23,9 @@ for (const path of ["/", "/voice"]) {
       const chatGPT = host === "ChatGPT";
       const action = modal.getByRole("link", { name: chatGPT ? /Open ChatGPT/ : /Connect Claude/ });
       await expect(action).toBeVisible();
-      await expect(modal.getByRole("tabpanel")).toContainText("Choose a sample and press Play");
+      await expect(modal.getByRole("tabpanel")).toContainText(
+        path === "/" ? "search box and tool cards" : "Choose a sample and press Play"
+      );
 
       // Override the fixture's in-memory clipboard and disable the legacy system copy path.
       await page.evaluate(() => {
@@ -87,4 +89,49 @@ test("@connect @keyboard setup tabs point to the first usable sample", async ({ 
   await expect(modal.getByRole("link", { name: /Open ChatGPT/ })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator(".topbar [data-open-add]")).toBeFocused();
+});
+
+test("@connect a shared URL opens the intended setup without sharing the sender’s plugin or draft", async ({ page, context }) => {
+  await context.route("https://chatgpt.com/**", route => route.fulfill({ body: "Mock plugins" }));
+  await page.goto("/?draft=private#add-chatgpt");
+  const panel = page.locator("#panel-chatgpt");
+  await panel.getByRole("button", { name: "Copy setup link" }).click();
+  expect(await page.evaluate(() => window.copied)).toBe("https://tooldrawer.app/#add-chatgpt");
+  await expect(panel).toContainText("Create as a plugin, then Install");
+  const [tab] = await Promise.all([
+    page.waitForEvent("popup"),
+    panel.getByRole("link", { name: /Open ChatGPT/ }).click(),
+  ]);
+  await expect(tab).toHaveURL("https://chatgpt.com/plugins");
+  await tab.close();
+  expect(await page.evaluate(() => window.copied)).toBe(mcp);
+  await panel.getByRole("button", { name: "Copy prompt" }).click();
+  expect(await page.evaluate(() => window.copied)).toContain("open_tool with tool_id home");
+  await page.getByRole("tab", { name: "Claude" }).click();
+  await page.getByRole("button", { name: "Copy Claude invite" }).click();
+  const invite = new URL(await page.evaluate(() => window.copied));
+  expect(invite.origin).toBe("https://claude.ai");
+  expect(invite.searchParams.get("connectorUrl")).toBe(mcp);
+  await page.locator("#panel-claude summary").click();
+  await page.getByRole("link", { name: "browse the tools here" }).click();
+  await expect(page.locator("#addModal")).toBeHidden();
+  await expect(page.locator("#toolSearch")).toBeFocused();
+});
+
+test("@connect clipboard denial keeps the shareable link selectable", async ({ page }) => {
+  await page.goto("/#add-chatgpt");
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+    document.execCommand = () => false;
+  });
+  await page.getByRole("button", { name: "Copy setup link" }).click();
+  await expect(page.locator("#panel-chatgpt .manual-value")).toBeFocused();
+  expect(await page.evaluate(() => window.getSelection().toString())).toBe("https://tooldrawer.app/#add-chatgpt");
+});
+
+test("@connect the transcription sample survives a blocked primary runtime host", async ({ page, context }) => {
+  await context.route("https://cdn.jsdelivr.net/**", route => route.abort("namenotresolved"));
+  await page.goto("/transcribe");
+  await page.locator("#tx-sampleBtn").tap();
+  await expect(page.locator("#tx-output")).toContainText(/my fellow americans/i, { timeout: 120000 });
 });

@@ -2,7 +2,7 @@
 import { createInterface } from "node:readline/promises";
 import { mkdir, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { HOSTED_MCP_URL, firstRun } from "../src/connectors.js";
+import { HOSTED_MCP_URL, LIBRARY_PROMPT, firstRun } from "../src/connectors.js";
 
 const site = new URL(HOSTED_MCP_URL).origin;
 const sha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -30,6 +30,9 @@ async function verify() {
   try {
     for (const host of ["Claude", "ChatGPT"]) {
       console.log("\nUse a fresh, authorized " + host + " connection from " + site + "/#add-" + host.toLowerCase());
+      console.log("In a new chat, select ToolDrawer and send this prompt.\n" + LIBRARY_PROMPT);
+      const library = await terminal.question("Did open_tool show a searchable drawer inline? Type yes to continue. ");
+      if (library.trim().toLowerCase() !== "yes") throw Error(host + " library unverified. Check the installed server and refresh its tools.");
       console.log(firstRun(host.toLowerCase()));
       const answer = await terminal.question("Did transcribe_audio open inline after installation? Type yes to continue. ");
       if (answer.trim().toLowerCase() !== "yes") throw Error(host + " installation or inline panel unverified.");
@@ -37,7 +40,7 @@ async function verify() {
       if (!/my fellow americans\b.*\byour country/i.test(sample)) throw Error(host + " sample transcript did not match.");
       const repeat = await terminal.question("Open Transcribe in a second chat and copy the sample result. Did both work? Type yes. ");
       if (repeat.trim().toLowerCase() !== "yes") throw Error(host + " repeat use unverified.");
-      results.push({ host, checkedAt: new Date().toISOString(), inline: true, sampleMatched: true, repeatCopy: true });
+      results.push({ host, checkedAt: new Date().toISOString(), library: true, inline: true, sampleMatched: true, repeatCopy: true });
     }
     await checkRelease();
     await mkdir("dist", { recursive: true });

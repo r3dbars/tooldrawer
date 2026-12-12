@@ -32,11 +32,13 @@ const CSP_CONFIG = {
     "https://*.hf.co",
     "https://*.xethub.hf.co",
     "https://cdn.jsdelivr.net",
+    "https://fastly.jsdelivr.net",
   ],
   resourceDomains: [
     "https://storage.googleapis.com",
     "https://models.tooldrawer.app",
     "https://cdn.jsdelivr.net",
+    "https://fastly.jsdelivr.net",
     "https://huggingface.co",
     "https://*.huggingface.co",
     "https://*.hf.co",

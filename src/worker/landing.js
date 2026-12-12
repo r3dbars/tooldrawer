@@ -8,7 +8,7 @@ import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun } from "../connectors.js";
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, INVITES, LIBRARY_PROMPT } from "../connectors.js";
 
 const CATEGORIES = ["Audio", "Images", "Text", "Privacy"];
 
@@ -249,6 +249,14 @@ html:has(dialog[open]){overflow:hidden}
 .step-tx span{font-size:14px;line-height:1.46;color:#57534d}
 .step .btn{min-height:44px;height:auto;padding:10px;gap:6px;font-size:15px;border-radius:11px;margin-bottom:4px;white-space:normal;text-align:center;line-height:1.25}
 .step .btn svg{width:19px;height:19px}
+.setup-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.setup-actions button{flex:1 0 auto;min-height:44px;padding:0 12px;background:var(--paper);border:1px solid var(--line-2);border-radius:11px;cursor:pointer;font:600 14px/1.2 var(--sans);color:var(--ink)}
+.setup-actions button:hover{background:var(--tray)}
+.setup-actions button.copied{color:#166f45}
+.setup-help{font-size:14px;color:#494640;margin:8px 0}
+.setup-help summary{padding:12px 0;min-height:44px;cursor:pointer;font-weight:600}
+.setup-help p{margin:0 0 10px}
+.manual-value{font:500 14px/1.4 var(--mono);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .sub{margin:24px 0 11px;font:650 11.5px/1.4 var(--mono);letter-spacing:.09em;text-transform:uppercase;color:var(--mute)}
 .apps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .app{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:5px;padding:12px 2px;border-radius:14px;background:var(--card);text-decoration:none;font-size:14px;font-weight:620;letter-spacing:-.02em;box-shadow:0 0 0 1px var(--line-2);transition:transform .15s var(--ease),box-shadow .15s}
@@ -416,7 +424,7 @@ function landingHtml(site) {
         <li class="step">
           <span class="step-n">1</span>
           <div class="step-tx">
-            <a class="btn btn-signal" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer">${key === "claude" ? "Connect Claude" : "Open ChatGPT"} ${OUT}</a>
+            <a class="btn btn-signal" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer"${key === "chatgpt" ? " data-copy-on-open" : ""}>${key === "claude" ? "Connect Claude" : "Copy URL &amp; Open ChatGPT"} ${OUT}</a>
             <span>${esc(limits)}</span>
           </div>
         </li>
@@ -426,9 +434,22 @@ function landingHtml(site) {
         </li>
         <li class="step">
           <span class="step-n">3</span>
-          <div class="step-tx"><b>Try a sample</b><span>${esc(firstRun(key, { id: "voice" }))}</span></div>
+          <div class="step-tx">
+            <b>Open the drawer</b>
+            <span>${key === "chatgpt" ? "In a new chat, type @ and select ToolDrawer. " : ""}Ask “Open ToolDrawer and show me the tool library.” Look for a search box and tool cards.</span>
+            <div class="setup-actions">
+              <button type="button" data-snippet="${esc(LIBRARY_PROMPT)}" aria-live="polite">Copy prompt</button>
+              <button type="button" data-snippet="${esc(INVITES[key])}" aria-live="polite">${key === "claude" ? "Copy Claude invite" : "Copy setup link"}</button>
+            </div>
+            <div class="copy-help" data-manual hidden>Copy this text by hand.<div class="manual-value" tabindex="0"></div></div>
+          </div>
         </li>
       </ol>
+      <details class="setup-help">
+        <summary>Only got a text reply?</summary>
+        <p>${key === "chatgpt" ? "Open the plugin’s settings on the web. Check that the server is connected, refresh the tool list and look for open_tool. If you can’t add a server, check with your workspace admin." : "In Claude, check that ToolDrawer is enabled for this chat. Start a new chat and try the prompt again."}</p>
+        <p>If your chat can’t show the drawer, <a href="/#drawer" data-web-drawer>browse the tools here</a>.</p>
+      </details>
     </div>`;
 
   return `<!doctype html>
@@ -549,7 +570,7 @@ ${film(CLOSE)}
       "Claude Free allows one custom connector. Team and Enterprise need an owner to add it.",
       SETUP.claude.steps)}
     ${hostPanel("chatgpt", "ChatGPT", CHATGPT_PLUGINS_URL,
-      "Copy the URL above, then open ChatGPT on the web.",
+      "This copies the server address and opens Plugins in your browser.",
       SETUP.chatgpt.steps)}
 
     <div data-panel="agents" id="panel-agents" role="tabpanel" aria-label="Personal agents" hidden>
