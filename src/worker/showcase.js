@@ -27,14 +27,14 @@ export const hero = `
 <section class="hero" aria-label="ToolDrawer">
  <div class="showroom">
   <h1 class="word" aria-label="ToolDrawer">
-   <img class="initial" src="/art/minimal/t.webp" alt="T" width="432" height="432">
+   <img class="initial" src="/art/minimal/t.webp" alt="" width="432" height="432">
    <canvas data-frames="/art/minimal/drawer.webp" aria-hidden="true" width="432" height="432"></canvas>
-   <span class="spelling">${[..."oolDrawer"].map(c=>`<span>${c}</span>`).join("")}</span>
+   <span class="spelling" aria-hidden="true">${[..."oolDrawer"].map(c=>`<span>${c}</span>`).join("")}</span>
   </h1>
   <div class="tagline">Make voiceovers, cut out photos and turn receipts into spreadsheets. Right in chat.</div>
   <div class="hosts" aria-label="Setup shortcuts" role="group">
     ${hosts.map(([name, icon, host]) => `<a tabindex="0" data-open-add data-setup="${host}" data-app="${name}" aria-haspopup="dialog" aria-label="Add to ${name}${host==="agents"?" (experimental)":""}" href="/docs"><img src="/art/apps/${icon}.svg" alt="" width="20" height="20">${name}</a>`).join("")}
-    <a class="more-agents" data-open-add data-setup="agents" aria-haspopup="dialog" aria-label="More agents" href="/docs">•••</a>
+    <a tabindex="0" class="more-agents" data-open-add data-setup="agents" aria-haspopup="dialog" aria-label="More agents" href="/docs">•••</a>
   </div>
   <div class="bench">
    <div class="instrument" role="group" aria-label="ToolDrawer Voice sample">
@@ -146,8 +146,8 @@ export const showcaseCSS = `
 .sample button{display:flex;align-items:center;gap:14px;width:100%;padding:0;background:none;border:0;color:#fff;cursor:pointer}
 .sample .transport{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:50%;background:#ff6530;color:var(--ink)}
 .sample .transport svg{width:21px}
-.playing .sample .transport svg{display:none}
-.playing .sample .transport:after{content:"";width:13px;height:16px;border-inline:4px solid}
+.sample .playing .transport svg{display:none}
+.sample .playing .transport:after{content:"";width:13px;height:16px;border-inline:4px solid}
 .track{flex:1;min-width:0;font:580 14px/1 var(--sans);text-align:left}
 .track svg{display:block;margin-top:6px;width:100%;height:39px;stroke-width:3;stroke-linecap:round;color:#d8ccff}
 .track use+use{clip-path:inset(0 calc(100% - var(--progress,0%)) 0 0)}

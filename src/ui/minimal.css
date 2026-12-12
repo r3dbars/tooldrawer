@@ -47,7 +47,7 @@
 .peaks i{min-height:3px;border-radius:10px;background:currentColor;flex:1}
 .peaks i.heard{background:#ff5720}
 .peaks input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
-.peaks:focus-within{outline:2px solid #ff7020;border-radius:6px}
+.peaks:focus-within{outline:2px solid #5421e2;border-radius:6px}
 .rate{position:relative;grid-column:4;grid-row:2;justify-self:end}
 .rate:after{content:"";pointer-events:none;position:absolute;right:9px;top:42%;width:6px;height:6px;transform:rotate(45deg);border:solid #5324cb;border-width:0 1.7px 1.7px 0}
 .rate select{min-height:48px;padding-inline:5px;width:76px;text-align:center;font-size:16px;padding-right:18px;border-radius:14px;background:#eee7ff;color:#5324cb;font-weight:720}
@@ -130,3 +130,6 @@
 
 html:has(#drawer:target){scroll-behavior:auto}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+main :focus-visible{scroll-margin-top:78px}
+.mast :focus-visible,.hero :focus-visible,.stage .ask :focus-visible{outline-color:#fffaf0}
+.instrument :focus-visible,.wrap :focus-visible{outline-color:#5421e2}

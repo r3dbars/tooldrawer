@@ -107,6 +107,8 @@ const sounds = {
 // A short contact transient followed by two damped resonances.
 export function cue(kind) {
   if (!Object.hasOwn(sounds, kind)) return;
+  // Never queue animation sounds while the browser is waiting for user input.
+  if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
   const audio = getAudioContext();
   if (!audio) return;
   try {

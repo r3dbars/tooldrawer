@@ -14,7 +14,9 @@ export function initLogo() {
   function fit() {
     if (spelling.offsetWidth) spelling.style.transform = "scaleX(" + (.824 * word.clientWidth / spelling.offsetWidth) + ")";
   }
-  new ResizeObserver(fit).observe(spelling);
+  const size = new ResizeObserver(fit);
+  size.observe(spelling);
+  size.observe(word);
   fit();
   const replay = document.getElementById("intro");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
@@ -34,7 +36,10 @@ export function initLogo() {
     const token = generation;
     if (!ctx) return;
     if (!image.src) image.src = canvas.dataset.frames;
-    try { await image.decode(); } catch { return; }
+    try { await image.decode(); } catch {
+      if (token === generation) image.removeAttribute("src");
+      return;
+    }
     if (token !== generation || document.hidden || scrollY > 40) return;
     word.classList.add("running");
     let start, current = -1, last = -1;
@@ -93,9 +98,10 @@ export function initPlayer() {
   const error = document.querySelector(".sample-error");
   let active = tracks[0], raf;
   rate.onchange = () => { active.playbackRate = Number(rate.value); };
+  const length = () => active.duration || (active === tracks[0] ? 2.975 : 2.475);
   function sync() {
     cancelAnimationFrame(raf);
-    const duration = active.duration || (active === tracks[0] ? 2.975 : 2.475);
+    const duration = length();
     const fraction = active.ended ? 0 : active.currentTime / duration;
     const playing = !active.paused && !active.ended;
     range.value = Math.round(1000*fraction);
@@ -118,7 +124,7 @@ export function initPlayer() {
   }
   keys.forEach((key,i)=>{
     const clip = tracks[i];
-    for(const event of ["playing","pause","ended","seeked","waiting","error"]) clip.addEventListener(event,sync);
+    for(const event of ["playing","pause","ended","seeked","waiting","error","timeupdate","loadedmetadata"]) clip.addEventListener(event,sync);
     key.onclick = () => {
       cue("click");
       if (active === clip) return;
@@ -136,5 +142,10 @@ export function initPlayer() {
     };
   });
   play.onclick=()=>{ cue("click"); if(active.paused) start(); else active.pause(); };
-  range.oninput=()=>{ if(active.duration) active.currentTime = active.duration * range.value/1000; };
+  // Before metadata loads, currentTime sets the browser's initial playback position.
+  range.oninput = () => {
+    active.currentTime = length() * range.value / 1000;
+    sync();
+  };
+  sync();
 }

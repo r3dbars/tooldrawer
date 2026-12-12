@@ -9,6 +9,7 @@ export function initShowcase() {
   const video = film.querySelector("video");
   const audio = document.querySelectorAll("audio");
   document.addEventListener("play", e => {
+    settle();
     for (const clip of audio) if (clip !== e.target) clip.pause();
   }, true);
   const error = document.querySelector("#playbackError");

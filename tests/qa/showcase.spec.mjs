@@ -46,6 +46,7 @@ test("@showcase real audio, background slider and captioned film lead into setup
   for (const name of ["Voiceover", "Original", "Cleaned"]) {
     await page.getByRole("button", { name: "Play " + name, exact: true }).click();
     await expect(page.getByRole("button", { name: "Pause " + name, exact: true })).toBeVisible();
+    await expect(page.locator(".sample .playing .transport svg")).toBeHidden();
     await expect.poll(() => page.locator(".playing + audio").evaluate(a => a.currentTime)).toBeGreaterThan(0);
     expect(await page.locator("audio").evaluateAll(els => els.filter(a => !a.paused).length)).toBe(1);
   }
@@ -248,4 +249,26 @@ test("@showcase sound effects stay opt-in and work without persistent storage", 
   await page.locator("#sound").tap();
   await page.locator('[data-take="heart"]').tap();
   expect(await page.evaluate(() => window.cues)).toHaveLength(4);
+});
+
+test("@showcase seek before play and retry a missing drawer animation", async ({ page }) => {
+  await page.route("**/art/minimal/drawer.webp", route => route.abort(), { times: 1 });
+  await page.goto("/");
+  await expect(page.locator(".initial")).toBeVisible();
+  await page.locator("#intro").click();
+  await expect(page.locator(".word canvas")).toBeVisible();
+  for (const [range,play,track] of [
+    [".peaks input", "#listen", ".instrument audio"],
+    ["#seek", "#play", "#voice audio"],
+  ]) {
+    await page.locator(range).evaluate(el => {
+      el.value = "500";
+      el.dispatchEvent(new Event("input", {bubbles:true}));
+    });
+    const audio = page.locator(track).first();
+    expect(await audio.evaluate(el => el.currentTime)).toBeGreaterThan(1);
+    await page.locator(play).click();
+    await expect.poll(() => audio.evaluate(el => !el.paused && el.currentTime >= .45 * el.duration)).toBe(true);
+    await page.locator(play).click();
+  }
 });

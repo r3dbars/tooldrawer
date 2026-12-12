@@ -4,8 +4,9 @@ import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 test("@site @mobile landing, categories, search, help, connect and docs", async ({ page }) => {
   await page.goto("/");
   await fits(page);
-  await expect(page.locator("#heroTitle")).toHaveText("Give your AI a tool drawer.");
-  await expect(page.locator(".cost")).toContainText("No extra subscription");
+  await expect(page.locator(".word")).toHaveAccessibleName("ToolDrawer");
+  await expect(page.locator(".pitch h2")).toHaveText(/Give your AI\s*a tool drawer/);
+  await expect(page.locator("#explainer")).toContainText("ToolDrawer is free.");
   await page.locator("#toolSearch").fill("make a voiceover");
   await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("href", "/voice");
   await page.locator("#clearSearch").click();
@@ -27,9 +28,8 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
   await page.locator("#toolSearch").fill("receipts");
   expect(await page.locator("a[data-tool-card]:visible").evaluateAll(nodes => nodes.map(n => n.pathname)))
     .toEqual(["/spreadsheet", "/missing-receipts"]);
-  await page.locator("[data-how]:visible").first().click();
-  await expect(page.locator("#how")).toBeVisible();
-  await page.keyboard.press("Escape");
+  await page.locator('.foot a[href="#explainer"]').click();
+  await expect(page.locator("#explainer")).toBeInViewport();
   await page.locator("[data-open-add]:visible").first().click();
   const modal = page.locator("#addModal");
   for (const host of ["chatgpt", "claude"]) {

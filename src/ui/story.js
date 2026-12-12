@@ -111,7 +111,7 @@ export function initStory() {
     const contact = () => {
       if (inView(bridge)) click();
       bridge.classList.add("lit");
-      $(".connect b").textContent = "ToolDrawer connected";
+      $(".connect b").textContent = $(".connection-status").textContent = "ToolDrawer connected";
       $(".connect use").setAttribute("href", "#tick");
       frame();
     };
@@ -170,13 +170,15 @@ export function initStory() {
   // A swipe or wheel takes priority over the optional tap-to-advance.
   for (const event of ["wheel", "touchstart", "keydown"])
     main.addEventListener(event, () => clearTimeout(advanceTimer), { passive: true });
-  $(".learn").onclick = () => go($("#explainer"));
+  $(".learn").onclick = () => {
+    $("#explainer").focus({preventScroll:true});
+    go($("#explainer"));
+  };
   $(".checker .original").src = $("#lemon .photo img").src;
   check.onclick = original.onclick = () => {
     const show = check.getAttribute("aria-pressed") === "false";
     check.setAttribute("aria-pressed", show);
     original.textContent = show ? "Show cutout" : "Show original";
-    check.setAttribute("aria-label", original.textContent + " lemon photo");
   };
   // Preserve transparency in the exported PNG while keeping the embedded image small.
   const lemon = $(".checker img");
@@ -314,7 +316,8 @@ export function initStory() {
     start();
   };
   seek.oninput = () => {
-    if (Number.isFinite(active.duration)) active.currentTime = (active.duration * seek.value) / 1000;
+    const duration = active.duration || (active === takes[0] ? 7 : 8);
+    active.currentTime = (duration * seek.value) / 1000;
     time();
   };
   document.addEventListener("visibilitychange", () => {
@@ -330,6 +333,7 @@ export function initStory() {
     updateSheet();
     joined = false;
     bridge.classList.remove("on", "lit");
+    $(".connection-status").textContent = "";
     $(".connect b").textContent = "Scroll to connect ToolDrawer";
     $(".connect use").setAttribute("href", "#next");
     // Reset the viewport before evaluating which messages are already in view.
@@ -373,10 +377,14 @@ export function initStory() {
 
   const dialog = $("#script");
   for (const button of all(".file")) button.onclick = () => {
-    active.pause();
+    document.querySelectorAll("audio").forEach(clip => clip.pause());
     dialog.showModal();
   };
-  dialog.onclick = e => { if(e.target === dialog) dialog.close(); };
+  dialog.onclick = e => {
+    if (e.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) dialog.close();
+  };
   frame();
   new ResizeObserver(frame).observe(stage);
 }
