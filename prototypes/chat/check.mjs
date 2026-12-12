@@ -103,7 +103,37 @@ async function exercise(browser, width, height, reduced, embedded) {
     assert.equal(data.trim().split("\n").length, 4);
     await click(".learn");
     await expect(pick("#how h3").first()).toBeInViewport();
+    await expect(pick("#how h3")).toHaveCount(11);
+    await expect(pick("#how")).toContainText("Model Context Protocol");
     await expect(pick("#how")).toContainText("92 MB");
+    await expect(pick("#how")).toContainText("open weights");
+    await expect(pick("#how a[href='https://example.com/voice-cloning']")).toHaveText("a voice cloning service");
+    await expect(pick("#how a[href='https://tooldrawer.app/voice']")).toHaveText("Open Voice in your browser");
+    await click(".setup-link");
+    await expect(pick("dialog")).toBeVisible();
+    await click(".close");
+    await click("#sample");
+    await expect(pick("#sample")).toHaveAttribute("aria-label", "Pause lemonade ad");
+    await click("#sample");
+    await expect(pick("#sample")).toHaveAttribute("aria-label", "Play lemonade ad");
+    // Check both the successful clipboard path and the no-permission fallback without touching a real clipboard.
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", {
+        value: {
+          writeText: async (text) => {
+            if (window.copied) throw new Error("Clipboard unavailable");
+            window.copied = text;
+          },
+        },
+      });
+    });
+    await click(".requests button:first-child");
+    assert.equal(await page.evaluate(() => window.copied), await pick(".requests button").first().textContent());
+    await click(".requests button:last-child");
+    assert.equal(
+      await page.evaluate(() => String(getSelection())),
+      await pick(".requests button").last().textContent(),
+    );
     await expect(pick("#how")).toContainText("ToolDrawer is free.");
     await pick(".finish").evaluate((el) => el.scrollIntoView());
     await expect(pick(".finish .add")).toBeInViewport();
@@ -120,6 +150,11 @@ async function exercise(browser, width, height, reduced, embedded) {
     await expect(pick(".opening .question")).toBeInViewport();
     await expect(pick(".bridge")).not.toHaveClass(/on/);
     if (reduced) assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+    if (embedded) {
+      await page.goto(new URL("../../dist/ToolDrawer-how-inline.html", import.meta.url).href);
+      await expect(pick("#how h3").first()).toBeInViewport();
+      assert.ok(await pick("main").evaluate((el) => el.scrollWidth === el.clientWidth));
+    }
     assert.deepEqual(errors, []);
     console.log("PASS", browser.browserType().name(), width, height, { reduced, embedded });
   } finally {

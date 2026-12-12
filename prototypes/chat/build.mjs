@@ -62,6 +62,9 @@ for (const embed of [true, false]) {
       ? ".stage{height:700px;border-radius:var(--radius,16px)}"
       : "html,body{margin:0;padding:0}.stage{height:100dvh}",
   );
+  if (embed) {
+    writeFileSync(dist + "ToolDrawer-how-inline.html", html.replace('class="stage"', 'class="stage" data-review'));
+  }
   writeFileSync(dist + file, html);
   console.log(file, Math.round(Buffer.byteLength(html) / 1024), "KB");
 }

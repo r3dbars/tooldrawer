@@ -326,11 +326,15 @@ function time() {
 function playback() {
   const playing = !active.paused;
   $("#voice").classList.toggle("playing", playing);
+  $("#sample").classList.toggle("playing", playing);
+  $("#sample").setAttribute("aria-label", playing ? "Pause lemonade ad" : "Play lemonade ad");
+  $("#sample-error").textContent = error.textContent;
   play.setAttribute("aria-label", playing ? "Pause voiceover" : "Play voiceover");
   time();
 }
 async function start() {
   error.textContent = "";
+  $("#sample-error").textContent = "";
   const track = active;
   if (track.error) track.load();
   try {
@@ -338,6 +342,7 @@ async function start() {
   } catch (e) {
     if (track === active && e.name !== "AbortError")
       error.textContent = "Can’t play here. Save the MP3 or open the standalone demo.";
+    playback();
   }
 }
 function select(i) {
@@ -360,11 +365,14 @@ takes.forEach((audio, i) => {
   for (const event of ["playing", "pause", "ended", "loadedmetadata", "timeupdate"])
     audio.addEventListener(event, playback);
   audio.onerror = () => {
-    if (active === audio) error.textContent = "Audio unavailable. Try playing it again.";
+    if (active === audio) {
+      error.textContent = "Audio unavailable. Try playing it again.";
+      playback();
+    }
   };
 });
 select(0);
-play.onclick = () => (active.paused ? start() : active.pause());
+play.onclick = $("#sample").onclick = () => (active.paused ? start() : active.pause());
 seek.oninput = () => {
   if (Number.isFinite(active.duration)) active.currentTime = (active.duration * seek.value) / 1000;
   time();
@@ -375,6 +383,7 @@ document.addEventListener("visibilitychange", () => {
 function replay() {
   cancelTimers();
   active.pause();
+  $("#copy-result").textContent = "";
   select(0);
   if (check.getAttribute("aria-pressed") === "true") check.click();
   amounts.forEach((field, i) => (field.value = config.rows[i][3]));
@@ -425,16 +434,20 @@ function choose(host) {
   }
 }
 all("[data-host]").forEach((button) => (button.onclick = () => choose(button.dataset.host)));
-copy.onclick = async () => {
+async function copyText(element, result) {
   try {
-    await navigator.clipboard.writeText(code.textContent);
-    statusText.textContent = "Copied.";
+    await navigator.clipboard.writeText(element.textContent.trim());
+    result.textContent = "Copied.";
   } catch {
-    code.focus();
-    window.getSelection().selectAllChildren(code);
-    statusText.textContent = "Copy the selected text to continue.";
+    element.focus();
+    window.getSelection().selectAllChildren(element);
+    result.textContent = "Copy the selected text to continue.";
   }
-};
+}
+copy.onclick = () => copyText(code, statusText);
+for (const button of all(".requests button")) {
+  button.onclick = () => copyText(button, $("#copy-result"));
+}
 function show(setup) {
   active.pause();
   $("#title").textContent = setup ? "Add ToolDrawer" : "script.txt";
@@ -454,6 +467,21 @@ dialog.onclick = (e) => {
   )
     dialog.close();
 };
-frame();
+// A review link opens the explainer directly. The normal demo always starts at the first message.
+if (location.hash === "#how" || stage.hasAttribute("data-review")) {
+  finishIntro();
+  frame();
+  const openGuide = () => {
+    main.scrollTop += $("#how").getBoundingClientRect().top - main.getBoundingClientRect().top;
+    frame();
+  };
+  openGuide();
+  const offset = main.scrollTop;
+  document.fonts.ready.then(() => {
+    if (Math.abs(main.scrollTop - offset) < 2) openGuide();
+  });
+} else {
+  intro();
+  frame();
+}
 new ResizeObserver(frame).observe(main);
-intro();

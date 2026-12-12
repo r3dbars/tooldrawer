@@ -106,7 +106,7 @@
       </section>
       <footer class="enter">
         <h2>Give your AI<br>a tool drawer.</h2>
-        <p>Make a voiceover, cut out a photo or turn receipts into a spreadsheet. All in chat.</p>
+        <p>Make a voiceover, remove a photo background or turn receipts into a spreadsheet. All in chat.</p>
         <button class="primary add" aria-haspopup="dialog">Add ToolDrawer <svg class="icon"><use href="#next"/></svg></button>
         <div class="platforms">{{icon:openai}} ChatGPT {{icon:claude-color}} Claude {{icon:codex-color}} Codex</div>
         <button class="learn">How does it work? <svg class="icon"><use href="#next"/></svg></button>
@@ -115,49 +115,107 @@
         <section>
           <h3 class="bubble ask enter">What did I just connect?</h3>
           <div class="bubble reply enter">
-            <div class="inside" aria-hidden="true">
-              <div class="host">{{icon:claude-color}} Claude</div>
-              <div class="panel"><svg><use href="#drawer"/></svg> ToolDrawer <span>Voice</span></div>
-            </div>
-            <p>You connected ToolDrawer. MCP is how your assistant finds its tools. An MCP app puts the controls right in the conversation.</p>
-            <p>In a supported chat, you can pick a voice and press play without leaving Claude or ChatGPT.</p>
-            <p>If your chat can’t show the app, you get a link to open it in your browser.</p>
+            <p>ToolDrawer is a connector. In the demo, it let ChatGPT open a voiceover tool right in your chat.</p>
+            <p>To connect your own chat, tap <button class="add setup-link" aria-haspopup="dialog">Add ToolDrawer</button> and choose ChatGPT, Claude or Codex. One connection gives you the whole drawer.</p>
           </div>
         </section>
         <section>
-          <h3 class="bubble ask enter">Where does the AI run?</h3>
+          <h3 class="bubble ask enter">Why would I use it?</h3>
+          <div class="bubble reply enter">
+            <p>Say your assistant wrote the script for your lemonade ad. How do you get a recording for the video?</p>
+            <p>Ask it to open ToolDrawer Voice. Pick a voice, listen, then save the audio. Now you have a file you can drop into your video.</p>
+          </div>
+        </section>
+        <section>
+          <h3 class="bubble ask enter">So what’s MCP?</h3>
+          <div class="bubble reply enter">
+            <p>MCP stands for Model Context Protocol. It’s how ToolDrawer tells your assistant what tools it has and how to open them.</p>
+            <p>You can say “Just the lemon, please.” Your assistant can find Cutout even if you don’t know its name.</p>
+          </div>
+        </section>
+        <section>
+          <h3 class="bubble ask enter">And an MCP app?</h3>
+          <div class="bubble reply enter">
+            <p>It’s a little app you can use inside a chat. Try the play button here.</p>
+            <div class="inside">
+              <div class="host">{{icon:claude-color}} Claude</div>
+              <div class="panel">
+                <svg aria-hidden="true"><use href="#drawer"/></svg> ToolDrawer Voice
+                <button id="sample" aria-label="Play lemonade ad">
+                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path class="start" d="M6 3Q6 1 8 2L22 11Q23 12 22 13L8 22Q6 23 6 21Z"/>
+                    <path class="pause" d="M5 3h5v18H5zM14 3h5v18h-5z"/>
+                  </svg>
+                </button>
+              </div>
+              <small id="sample-error" role="status"></small>
+            </div>
+            <p>In Claude or ChatGPT, the <a href="https://modelcontextprotocol.io/extensions/apps/overview" target="_blank" rel="noopener noreferrer">MCP app</a> can appear right below your message. If your chat can’t show it, ToolDrawer gives you a link to open it in your browser.</p>
+          </div>
+        </section>
+        <section>
+          <h3 class="bubble ask enter">Who actually reads my script?</h3>
           <div class="bubble reply enter">
             <div class="device" aria-hidden="true">
               <div class="chip"><svg><use href="#drawer"/></svg></div>
               <div class="signal"></div><div class="phone"><div class="equalizer"><i></i><i></i><i></i><i></i><i></i></div></div>
             </div>
-            <p>On your phone or computer. Your device uses a voice model to turn words into sound. That step is called inference.</p>
-            <p>Your assistant still handles the conversation.</p>
+            <p>Your phone or computer does. It runs <a href="https://huggingface.co/hexgrad/Kokoro-82M" target="_blank" rel="noopener noreferrer">Kokoro</a>, a small AI model trained to turn written words into speech.</p>
+            <p>Kokoro has open weights. That means anyone can download the files that hold what it learned.</p>
+            <p>Your device uses those files to make the recording. That’s on-device AI. Your chat app still handles the conversation.</p>
           </div>
         </section>
         <section>
           <h3 class="bubble ask enter">Do I download a model every time?</h3>
           <div class="bubble reply enter">
-            <p>Usually just once per device. ToolDrawer downloads only the model you need. The smaller voice model is about 92 MB.</p>
-            <div class="cache" aria-label="Example of how model caching works">
+            <p>Usually just the first time you use a tool. For example, the smaller voice model is about 92 MB.</p>
+            <div class="cache" aria-label="How your browser saves a model">
               <div><b>First use</b><span>Download model</span></div><div class="meter"></div>
               <div><b>Next time</b><span><svg class="icon"><use href="#tick"/></svg> Use saved copy</span></div>
             </div>
-            <p>Your browser saves a copy in its cache. If it clears that copy or you switch devices, you’ll download it again.</p>
+            <p>Your browser saves a copy in its cache. If it clears that space or you switch devices, you may need to download the model again.</p>
           </div>
         </section>
         <section>
-          <h3 class="bubble ask enter">What stays on my device?</h3>
+          <h3 class="bubble ask enter">What if my script is private?</h3>
           <div class="bubble reply enter">
-            <p>Files you pick inside a tool stay on your device for processing.</p>
-            <p>Your chat service sees what you send in chat. ToolDrawer’s server receives the text your assistant passes to a tool.</p>
-            <p>For a private script, open Voice first and paste it there.</p>
+            <p>Ask your assistant to open ToolDrawer Voice. Then paste the script directly into Voice.</p>
+            <p>Your chat service sees what you put in chat. ToolDrawer’s server receives any text your assistant sends it.</p>
+            <p>Files you choose inside a ToolDrawer app stay on your device for processing.</p>
           </div>
         </section>
         <section>
           <h3 class="bubble ask enter">What does it cost?</h3>
           <div class="bubble reply enter">
-            <p>ToolDrawer is free. You don’t need a ToolDrawer account or an API key. Your chat app’s usual plan limits still apply.</p>
+            <p>ToolDrawer is free. You don’t need a ToolDrawer account or another subscription.</p>
+            <p>You can try different voices without paying by the minute. Your chat app’s usual plan limits still apply.</p>
+          </div>
+        </section>
+        <section>
+          <h3 class="bubble ask enter">Why would I pay for a voice service?</h3>
+          <div class="bubble reply enter">
+            <p>For a short ad like this one, try ToolDrawer’s built-in voices first. If you like the result, you’re done.</p>
+            <p>Want the ad to sound like <em>you</em>? That’s a reason to consider <a href="https://example.com/voice-cloning" target="_blank" rel="noopener noreferrer">a voice cloning service</a>. Some have a free plan and let you clone your own voice on a paid one.</p>
+          </div>
+        </section>
+        <section>
+          <h3 class="bubble ask enter">Can I try my own script first?</h3>
+          <div class="bubble reply enter">
+            <p>Yes. <a href="https://tooldrawer.app/voice" target="_blank" rel="noopener noreferrer">Open Voice in your browser</a>, paste a few lines and press Play.</p>
+            <p>Connect ToolDrawer when you want to open it from your chat.</p>
+          </div>
+        </section>
+        <section>
+          <h3 class="bubble ask enter">What else can I ask for?</h3>
+          <div class="bubble reply enter">
+            <p>Tap a request to copy it. Once you’ve added ToolDrawer, paste it into your chat.</p>
+            <div class="requests">
+              <button>Open ToolDrawer to clean up a noisy recording.</button>
+              <button>Open ToolDrawer to add captions to my video.</button>
+              <button>Open ToolDrawer to blur faces in a photo.</button>
+            </div>
+            <small role="status" id="copy-result"></small>
+            <p>Want to browse? Just ask, “Open ToolDrawer.”</p>
           </div>
         </section>
       </div>

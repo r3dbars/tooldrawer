@@ -1617,3 +1617,91 @@
 .enter:not(.shown):not(:focus-within) {
   pointer-events: none;
 }
+
+#how .setup-link,
+#how .reply a {
+  color: var(--accent-ink);
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+#how .setup-link {
+  font: inherit;
+  color: var(--accent-ink);
+  font-weight: 650;
+}
+#how .inside {
+  margin: 1em 0;
+  padding: clamp(12px, 2.4vw, 20px);
+}
+#how .panel {
+  padding: 8px 10px;
+  letter-spacing: -0.04em;
+}
+#how .panel > svg {
+  flex: none;
+}
+.stage #sample {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  margin-left: auto;
+  background: var(--accent-ink);
+}
+.stage #sample svg {
+  width: 20px;
+  height: 20px;
+  color: white;
+}
+#sample .pause,
+#sample.playing .start,
+#how small:empty {
+  display: none;
+}
+#sample.playing .pause {
+  display: block;
+}
+.requests {
+  display: grid;
+  gap: 8px;
+  margin: 1em 0;
+}
+.stage .requests button {
+  text-align: left;
+  background: var(--light);
+  color: var(--accent-ink);
+  border-radius: 14px;
+  padding: 14px;
+  font-size: max(0.84em, 16px);
+  font-weight: 590;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  user-select: text;
+}
+.requests button:after {
+  content: "";
+  flex: none;
+  margin-left: auto;
+  width: 12px;
+  height: 14px;
+  border: 1.6px solid;
+  border-radius: 3px;
+  box-shadow:
+    -4px -4px 0 -1.5px var(--light),
+    -4px -4px 0 0 currentColor;
+}
+#copy-result:not(:empty) {
+  margin: 0 0 1em;
+  color: var(--accent-ink);
+}
+/* Show the first exchange immediately in the standalone explainer review. */
+.stage[data-review] #how section:nth-child(-n + 2) .enter.shown {
+  transition: none;
+}
