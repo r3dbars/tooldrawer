@@ -36,7 +36,7 @@ export function compactWorker() {
           "c7ceb44141bd9a31a5f4c447fda52dbe700e48cb",
           "onnx/model_fp16.onnx",
         ],
-      }[type];
+      }[type === "private-copy" ? "client-check" : type];
       async function asset(file) {
         const url = "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file;
         let cache;
@@ -111,7 +111,8 @@ export function compactWorker() {
         return;
       }
       const { Tokenizer } = await import(cdn + "@huggingface/tokenizers@0.2.0/dist/tokenizers.mjs");
-      const ner = type === "client-check";
+      const privateCopy = type === "private-copy";
+      const ner = privateCopy || type === "client-check";
       const tokenizer = new Tokenizer(
         await (await asset("tokenizer.json")).json(),
         ner ? {} : await (await asset("tokenizer_config.json")).json(),
@@ -141,11 +142,13 @@ export function compactWorker() {
             for (let j = 1; j < part.length; j++) {
               const scores = data.subarray(j * dims[2], (j + 1) * dims[2]);
               const tag = j === part.length - 1 ? "O" : labels[scores.indexOf(Math.max(...scores))];
-              if (start !== -1 && !tag?.endsWith("-company_name")) {
+              const sensitive = tag?.endsWith("-company_name") ||
+                (privateCopy && /-(?:first_name|last_name|user_name|street_address|customer_id|employee_id)$/.test(tag));
+              if (start !== -1 && !sensitive) {
                 matches.add(tokenizer.decode(part.slice(start, j)).trim());
                 start = -1;
               }
-              if (start === -1 && tag?.endsWith("-company_name")) start = j;
+              if (start === -1 && sensitive) start = j;
             }
           } else {
             const v = out.sentence_embedding || out.last_hidden_state;

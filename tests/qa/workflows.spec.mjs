@@ -33,7 +33,13 @@ for (const tool of workflows)
       }
       case "private-copy":
         await panel.getByRole("checkbox").check();
-        expect((await txt()).match(/\[Private \d+\]/g)?.length).toBeGreaterThanOrEqual(2);
+        const reviewed = await txt();
+        expect(reviewed.match(/\[Private \d+\]/g)?.length).toBeGreaterThanOrEqual(3);
+        expect(reviewed).not.toMatch(/Jordan|hello@example/i);
+        const reply = panel.getByLabel("Paste the rewritten reply here");
+        await reply.fill(reviewed);
+        await click("Restore names locally");
+        await expect(reply).toHaveValue(/Jordan at hello@example\.com/i);
         break;
       case "support-ticket":
         await click("Build report");

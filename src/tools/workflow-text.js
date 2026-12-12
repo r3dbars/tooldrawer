@@ -28,7 +28,7 @@ async function privateCopy(ctx, pages) {
   const text = pages.map((p) => p.text).join("\n\n");
   const detected = await infer(
     ctx,
-    "client-check",
+    "private-copy",
     pages.map((p) => p.text),
   ).catch(() => {
     ctx.signal.throwIfAborted();
@@ -41,7 +41,7 @@ async function privateCopy(ctx, pages) {
     const { copy, changes } = substitute(text, names.value.split("\n"));
     if (!changes.length) return results.replaceChildren(note("No replacements yet. Add a name above."));
     const key = el("details");
-    key.append(el("summary", "", changes.length + " replacements · kept here"));
+    key.append(el("summary", "", changes.length + (changes.length === 1 ? " replacement" : " replacements") + " · kept here"));
     for (const m of changes) key.append(el("p", "", m.alias + " = " + m.match));
     const reply = editor("", "Paste the rewritten reply here");
     const restore = button("Restore names locally", () => {
@@ -54,7 +54,7 @@ async function privateCopy(ctx, pages) {
     note(
       detected === null
         ? "Name detection unavailable. Enter the names to replace manually."
-        : "Check suggested organizations and add names the detector missed. Email and phone masking runs automatically.",
+        : "Check the suggested names and add any the detector missed. Email and phone masking runs automatically.",
     ),
     names,
     line(button("Review replacements", review, true)),
