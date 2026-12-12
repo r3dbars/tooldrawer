@@ -61,6 +61,8 @@ const FILE_DRAWERS = [
   { name: "compare", tab: "compare", fields: ["text"] },
   { name: "client_check", tab: "client-check", fields: ["text"] },
   { name: "fit_thread", tab: "fit-thread", fields: ["text"] },
+  { name: "cluster", tab: "cluster", fields: ["text"] },
+  { name: "upscale", tab: "upscale" },
   { name: "dumpling", tab: "dumpling" },
 ];
 const DRAWERS = [
@@ -477,18 +479,6 @@ for (const tab of TABS) {
   await launch("open_tool", tab, { tool_id: tab });
 }
 await launch("open_tool", "voice", { tool_id: "voice", text: "Hello" });
-
-const openSoon = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "upscale" } }, 14);
-assertTextOnly(openSoon, "open_tool(upscale)");
-const openSoonPayload = parseToolText(openSoon, "open_tool(upscale)");
-assert(openSoonPayload.status === "soon", `open_tool(upscale) status expected soon, got ${openSoonPayload.status}`);
-assert(openSoonPayload.tab === undefined, "open_tool(upscale) must not target a UI tab");
-assert(
-  Array.isArray(openSoonPayload.liveTools) && openSoonPayload.liveTools.some((t) => t.id === "voice"),
-  "open_tool(upscale) should list currently live tools"
-);
-assert(openSoonPayload.drawerUrl === `${ORIGIN}/#drawer`, `open_tool(upscale) drawerUrl expected ${ORIGIN}/#drawer`);
-console.log("tools/call open_tool(upscale) OK: status soon");
 
 const openMissing = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "no-such-tool-xyz" } }, 15);
 assertTextOnly(openMissing, "open_tool(unknown)");

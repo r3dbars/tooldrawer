@@ -7,6 +7,7 @@ import { errors, maskScores, audioStats, noisy, snr, cleanupScores } from "../sc
 test("benchmark inventory covers each current tool and shared model", () => {
   const tools = Object.fromEntries(TOOL_REGISTRY.map(t => [t.id, t.model]));
   assert.deepEqual(tools, {
+    upscale: "ESPCN", cluster: "BGE Micro",
     trace: "TEED", erase: "MI-GAN", compare: "MiniLM",
     "client-check": "Ettin", "fit-thread": "Granite", dumpling: "Face Landmarker",
     voice: "Kokoro 82M", audiobook: "Kokoro 82M",

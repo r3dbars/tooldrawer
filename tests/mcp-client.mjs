@@ -16,9 +16,13 @@ const tabs = {
   client_check: "client-check",
   fit_thread: "fit-thread",
   dumpling: "dumpling",
+  upscale: "upscale",
+  cluster: "cluster",
 };
 // These exercise ToolDrawer discovery, separate from a chat model choosing a tool.
 const prompts = {
+  upscale: "Enlarge this tiny photo",
+  cluster: "Sort my ideas by topic",
   trace: "Make a coloring sheet from my toy photo",
   erase: "Erase a leash from my photo",
   compare: "Compare two versions of an estimate",
@@ -37,6 +41,7 @@ const prompts = {
   clip: "Find a quote in my voice memo",
 };
 const inputs = {
+  cluster: { text: "Book flights.\nBook a hotel." },
   read_aloud: { text: "The red kite flew home.", voice: "af_bella" },
   transcribe_audio: { hint: "Synthetic transcript" },
   redact: { text: "demo@example.invalid" },
@@ -88,13 +93,13 @@ try {
     for (const method of [entry.mcpToolName, "open_tool"]) {
       const output = await call(method, method === name ? args : { ...entry.openArgs, ...args });
       assert.equal(output.tab, tab);
-      assert.match(output.note, /press Play|sample|Review text|Set up chapters/, method);
+      assert.match(output.note, /press Play|sample|Review text|Set up chapters|Continue/, method);
       const fallback = new URL(output.webUrl);
       assert.equal(fallback.origin + fallback.pathname, entry.webUrl);
       for (const [key, value] of Object.entries(args)) assert.equal(output[key], value);
     }
   }
-  console.log("SDK verified discovery, all 16 direct and 16 routed calls, and", uri);
+  console.log("SDK verified discovery, all 18 direct and 18 routed calls, and", uri);
 } finally {
   await client.close();
 }

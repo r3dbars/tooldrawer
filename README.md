@@ -16,7 +16,7 @@ Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-
 
 Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
 
-One hosted connector exposes sixteen read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
+One hosted connector exposes eighteen read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
 - **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and optional transcript sharing.
@@ -42,6 +42,8 @@ For these file tools, replace hyphens in the ID with underscores to get the dire
 | `compare` | Compare two versions of a document and export the suggested changes as TXT. Check paired lines against the originals. |
 | `client-check` | Enter the intended client and review possible leftover names in a proposal. Verify the recipient yourself before sending. |
 | `fit-thread` | Select relevant excerpts from a conversation, review corrections and export TXT within a character budget. |
+| `upscale` | Enlarge a small photo 3×, inspect edges at full size and save PNG. Up to 600,000 pixels and 1,024 pixels per side. |
+| `cluster` | Group 2 to 120 English notes by topic. Edit headings or move lines before copying or saving TXT. |
 | `dumpling` | Use a selfie or short video to animate a dumpling sticker and save a GIF. |
 
 Printed-text recognition uses English Tesseract. PDF text is extracted directly when available. Redact renders each PDF page before OCR to avoid retaining the original text layer. The tools run in browser memory. Large media, long recordings and complex scans can exceed phone memory. The sample audio and video use locally synthesized Kokoro narration. The noise sample adds synthetic pink noise.
@@ -115,7 +117,7 @@ Use `EDIT=1` to time a one-sentence revision after each Voice run. Compare the s
 
 ## Serving model files
 
-The six newer panels use pinned upstream model revisions from Hugging Face. See [the image and document worker](src/tools/compact-worker.js) and [the sticker editor](src/tools/sticker.js). Run `npm run qa -- compact.spec` to exercise their sample flows. The R2 checks below cover the files listed in the mirror manifest.
+The eight newer panels use pinned upstream model revisions from Hugging Face. See [the image and document worker](src/tools/compact-worker.js) and [the sticker editor](src/tools/sticker.js). Run `npm run qa -- compact.spec everyday.spec` to exercise their sample flows. The R2 checks below cover the files listed in the mirror manifest.
 
 The public R2 Standard bucket `tooldrawer-models` serves one object per file. The website deployment excludes the previous `public/models/` folder. Only public model data and license files belong in this bucket. Keep user data on device.
 

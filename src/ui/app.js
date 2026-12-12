@@ -1,7 +1,6 @@
 import { intentFor, fallbackTools } from "../tools/intent.js";
 import {
   TOOL_REGISTRY,
-  UPCOMING_TOOLS,
   TOOL_CATEGORIES,
   toolById,
   toolByPath,
@@ -300,7 +299,7 @@ function applyToolPayload(payload, fallback) {
   const id = typeof hint === "string" && resolveTool(hint)?.id;
   if (!id || !toolById(id)) return false;
 
-  const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread"].includes(id);
+  const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
   const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
   const text = id === "voice" ? raw.trim() : raw;
   const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
@@ -492,7 +491,7 @@ function renderDrawerCats() {
 }
 
 function syncDrawerCats() {
-  const all = [...TOOL_REGISTRY, ...UPCOMING_TOOLS].filter(matchesDrawer);
+  const all = TOOL_REGISTRY.filter(matchesDrawer);
   state.suggestions = all.length ? [] : fallbackTools(state.drawerQuery).map(toolById);
   all.push(...state.suggestions);
   drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
@@ -520,34 +519,16 @@ function liveRow(t, i) {
   </button></li>`;
 }
 
-function soonRow(t) {
-  return `<li><div class="dr-item soon" aria-disabled="true">
-    <span class="dr-ico">${iconSvg(t.icon)}</span>
-    <span class="dr-tx">
-      <span class="dr-name"><b>${escapeHtml(t.label)}</b></span>
-      <span class="dr-blurb">${escapeHtml(t.blurb || "")}</span>
-    </span>
-    <span class="badge">Soon</span>
-  </div></li>`;
-}
-
 function renderDrawerList() {
   const live = state.suggestions.length
     ? state.suggestions.filter(t => toolInCategory(t, state.drawerCat))
     : drawerVisible(TOOL_REGISTRY);
-  const soon = drawerVisible(UPCOMING_TOOLS);
 
   let html = "";
   if (live.length) {
     html += `<section class="dr-sec">
       <div class="dr-sec-hd"><h3>${state.suggestions.length ? "Suggested tools" : "Ready to use"}</h3><span>${live.length} on device</span></div>
       <ul class="dr-list">${live.map(liveRow).join("")}</ul>
-    </section>`;
-  }
-  if (soon.length) {
-    html += `<section class="dr-sec">
-      <div class="dr-sec-hd"><h3>Coming to the drawer</h3><span>${soon.length} in the workshop</span></div>
-      <ul class="dr-list">${soon.map(soonRow).join("")}</ul>
     </section>`;
   }
   if (!html) {

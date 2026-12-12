@@ -5,6 +5,16 @@ export function compactWorker() {
     try {
       const cdn = "https://cdn.jsdelivr.net/npm/";
       const [repo, revision, path] = {
+        cluster: [
+          "TaylorAI/bge-micro-v2",
+          "3edf6d7de0faa426b09780416fe61009f26ae589",
+          "onnx/model_quantized.onnx",
+        ],
+        upscale: [
+          "onnxmodelzoo/super-resolution-10",
+          "395472c4b6b92f788357237983d83fd913cfe7e3",
+          "super-resolution-10.onnx",
+        ],
         trace: ["Shaboomi/teed-onnx", "21b62020eba372c54ef1d9c07f9a3eb8adc364ab", "teed.onnx"],
         erase: [
           "andraniksargsyan/migan",
@@ -54,6 +64,37 @@ export function compactWorker() {
       if (type === "fit-thread")
         opts.externalData = [{ path: "model_quantized.onnx_data", data: await bytes(path + "_data") }];
       const session = await ort.InferenceSession.create(await bytes(path), opts);
+      if (type === "upscale") {
+        // The graph fixes the input at 224 square. Replicate the outer edge
+        // and discard a halo wider than the CNN receptive radius on every tile.
+        const { width, height, rgb } = input;
+        const halo = 8, step = 224 - 2 * halo;
+        const tile = new Float32Array(224 * 224);
+        const result = new Uint8ClampedArray(width * height * 9);
+        const total = Math.ceil(width / step) * Math.ceil(height / step);
+        let done = 0;
+        for (let y = 0; y < height; y += step) {
+          for (let x = 0; x < width; x += step) {
+            tell("Enlarging · " + (done + 1) + " of " + total, done++ / total);
+            for (let j = 0; j < 224; j++) {
+              const row = Math.min(height - 1, Math.max(0, y + j - halo)) * width;
+              for (let i = 0; i < 224; i++) {
+                const k = 4 * (row + Math.min(width - 1, Math.max(0, x + i - halo)));
+                tile[j * 224 + i] = (0.299 * rgb[k] + 0.587 * rgb[k + 1] + 0.114 * rgb[k + 2]) / 255;
+              }
+            }
+            const { output } = await session.run({ input: new ort.Tensor("float32", tile, [1, 1, 224, 224]) });
+            for (let j = 0; j < 3 * Math.min(step, height - y); j++) {
+              const start = (j + halo * 3) * 672 + halo * 3;
+              const offset = (3 * y + j) * width * 3 + x * 3;
+              for (let i = 0; i < 3 * Math.min(step, width - x); i++)
+                result[offset + i] = output.data[start + i] * 255;
+            }
+          }
+        }
+        self.postMessage({ result }, [result.buffer]);
+        return;
+      }
       if (input.rgb) {
         const { rgb, width, height, mask } = input;
         const n = width * height;

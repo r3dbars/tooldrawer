@@ -19,6 +19,7 @@ if (process.env.QA_DESIGN === "1") {
       } else {
         await main.locator(".example").click();
         await expect(main.locator(".output")).toBeVisible({ timeout: 120_000 });
+        if (tool.id === "cluster") await main.getByRole("button", { name: "Group notes" }).click();
         if (tool.id === "audiobook") await main.getByRole("button", { name: "Make audiobook" }).click();
         await expect(main.locator("progress")).toBeHidden({ timeout: 120_000 });
         await expect(main.locator(".readout")).toHaveText("");

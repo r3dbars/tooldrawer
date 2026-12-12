@@ -59,7 +59,7 @@ function release(canvas) {
   canvas.width = canvas.height = 0;
 }
 
-export async function raster(source, opaque = false) {
+export async function raster(source, opaque = false, validateSize) {
   const canvas = el("canvas");
   const pdf = !!source.getViewport;
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
@@ -67,6 +67,7 @@ export async function raster(source, opaque = false) {
     const width = image.naturalWidth ?? image.width;
     const height = image.naturalHeight ?? image.height;
     if (!(width > 0 && height > 0)) throw new Error("This page or image has no usable dimensions.");
+    validateSize?.(width, height);
     const scale = Math.min(pdf ? 2 : 1, 3200 / Math.max(width, height));
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);

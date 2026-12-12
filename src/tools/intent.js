@@ -15,6 +15,8 @@ export function intentFor(query) {
   if (has("compare.*(versions|revisions|estimates|drafts)|what changed")) return "compare";
   if (has("wrong client|client names?|recipient|proposal")) return "client-check";
   if (has("thread|chat history|conversation handoff|relevant messages")) return "fit-thread";
+  if (has("upscale|super resolution") || page && has("enlarge|sharpen|bigger|higher resolution|3x")) return "upscale";
+  if (has("cluster|by topic|themes") || has("notes|ideas|feedback") && has("group|sort|organi[sz]e")) return "cluster";
   const hits = {
     voice: !has("voicemail") && (has("tts|voice ?over|speak") || read && !book),
     audiobook: has("audio ?book") || book && read,

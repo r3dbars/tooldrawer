@@ -77,6 +77,8 @@ export async function examples(id, ctx) {
       ),
     );
   }
+  const thumbnail = id === "upscale";
+  if (thumbnail) id = "cutout";
   if (id === "trace" || id === "erase") id = "cutout";
   const path =
     id === "cutout" ? "art/drawer.webp" : id === "clean-audio" ? "examples/street.m4a" : "examples/story.mp4";
@@ -87,12 +89,12 @@ export async function examples(id, ctx) {
     const pic = await createImageBitmap(blob);
     const canvas = document.createElement("canvas");
     try {
-      canvas.width = pic.width;
-      canvas.height = pic.height;
+      canvas.width = thumbnail ? 256 : pic.width;
+      canvas.height = Math.round(pic.height * canvas.width / pic.width);
       const g = canvas.getContext("2d");
       g.fillStyle = "#c8dce7";
       g.fillRect(0, 0, canvas.width, canvas.height);
-      g.drawImage(pic, 0, 0);
+      g.drawImage(pic, 0, 0, canvas.width, canvas.height);
     } finally {
       pic.close();
     }

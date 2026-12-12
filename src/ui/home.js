@@ -214,7 +214,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     soonGroup.open = !!q || state.cat !== "all";
     if (statusEl) {
       var filtered = q || state.cat !== "all";
-      statusEl.textContent = guesses.length ? live + " suggested tools" : filtered ? live + " available now, " + soon + " in the works" : "";
+      statusEl.textContent = guesses.length ? live + " suggested tools" : filtered ? live + " available now" + (soon ? ", " + soon + " in the works" : "") : "";
     }
   }
   if (search) {

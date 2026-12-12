@@ -20,6 +20,8 @@ const calls = {
   client_check: "client-check",
   fit_thread: "fit-thread",
   dumpling: "dumpling",
+  upscale: "upscale",
+  cluster: "cluster",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {
@@ -88,7 +90,7 @@ test("natural discovery questions list the drawer and prioritize the requested o
   for (const query of ["Which ToolDrawer tools are ready?", "List all available tools", "What can ToolDrawer do?"]) {
     const result = searchCatalog(query);
     assert.equal(result.liveMatches.length, result.totalLive, query);
-    assert.equal(result.upcomingMatches.length, 2);
+    assert.equal(result.upcomingMatches.length, 0);
   }
   for (const [query, id] of [
     ["Read this quote aloud", "voice"],

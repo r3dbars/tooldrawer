@@ -3,6 +3,40 @@ import { examples } from "./examples.js";
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
+  upscale: {
+    input: "Small JPG, PNG or WebP",
+    output: "PNG at three times the width and height",
+    limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
+    linkText: "Enlarge a small photo",
+    title: "Photo Upscaler | Enlarge a Small Image 3×",
+    description: "Enlarge a small photo on your device. Compare the original and enhanced views, adjust edge detail and download a full-size PNG.",
+    heading: "How to make a small photo bigger",
+    steps: [
+      "Choose a small photo or try the drawer thumbnail. The model runs locally.",
+      "Choose View at 100% and pan to a fine edge. Switch between Original and Enhanced to compare at the same size.",
+      "In Enhanced, lower Detail if edges look harsh. Save PNG to keep the enlarged copy.",
+    ],
+    question: "Will this recover missing details?",
+    answer: "The model estimates brightness between pixels. It can introduce outlines or change lettering. Check the original for fine print.",
+    related: ["cutout", "erase"],
+  },
+  cluster: {
+    input: "Pasted notes, TXT or Markdown",
+    output: "Editable groups with headings and TXT export",
+    limit: "Use 2 to 120 nonempty English lines, up to 1,000 characters each and 30,000 total. Check the suggested groups before sharing.",
+    linkText: "Sort notes by topic",
+    title: "Note Sorter | Group Notes and Feedback by Topic",
+    description: "Sort a list of ideas, meeting notes or customer feedback by meaning in your browser. Review the groups, edit headings and save a TXT file.",
+    heading: "How to group a messy list by topic",
+    steps: [
+      "Choose a file or paste your list and select Continue. Put each idea on its own line.",
+      "Select Group notes. Try a different group count to combine or separate topics.",
+      "Edit the headings and move lines in the result. Copy or save the current version as TXT.",
+    ],
+    question: "What happens to repeated notes?",
+    answer: "Each nonempty line stays in the result, including repeats. The sorter trims spaces at the ends and uses words from each group for its heading.",
+    related: ["extract", "fit-thread"],
+  },
   "trace": {
     "input": "JPG, PNG or WebP",
     "output": "PNG or printable PDF",

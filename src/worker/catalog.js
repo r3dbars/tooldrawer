@@ -64,38 +64,6 @@ export const TOOLS_CATALOG = Object.freeze([
     examplePrompt: "Open ToolDrawer so I can transcribe this voice memo privately",
   }),
   ...DRAWERS.map(tool),
-  tool({
-    id: "upscale",
-    mcpToolName: null,
-    name: "Upscale",
-    fullName: "Photo Upscaler",
-    category: "Images",
-    status: "soon",
-    path: null,
-    model: "Real-ESRGAN Tiny",
-    size: "~30 MB",
-    tagline: "Makes small, blurry photos big and crisp again.",
-    description:
-      "A tiny Real-ESRGAN model sharpens and enlarges low-res images locally, with no upload and no watermark.",
-    tags: ["upscale", "sharpen", "enhance", "photo", "image", "resolution", "crisp"],
-    examplePrompt: "Make this old photo bigger and sharper",
-  }),
-  tool({
-    id: "cluster",
-    mcpToolName: null,
-    name: "Sort",
-    fullName: "Note Sorter",
-    category: "Text",
-    status: "soon",
-    path: null,
-    model: "MiniLM Embeddings",
-    size: "~25 MB",
-    tagline: "Sorts a messy pile of notes into tidy groups by meaning.",
-    description:
-      "MiniLM embeddings group and search your notes by what they mean, not just the words they use, entirely on your device.",
-    tags: ["embeddings", "search", "cluster", "sort", "group", "notes", "semantic", "similarity"],
-    examplePrompt: "Group these meeting notes by topic",
-  }),
 ]);
 
 // Little filler words that should never decide a match.
@@ -155,6 +123,8 @@ function stem(word) {
 // Requested outputs carry more information than incidental input words.
 // For example "fan noise in a voice memo" has both Voice and Transcribe tags.
 const outcomes = {
+  upscale: /\b(?:upscal\w*|super resolution|enlarge|sharpen|bigger|higher resolution|3x|low res(?:olution)?)\b/,
+  cluster: /\b(?:clusters?|sort(?:ing)?|organi[sz]e|group(?:ing)?|themes?|by topic|similar ideas)\b/,
   voice: /\b(?:tts|voiceover|voice over|recording that says|read (?:\w+ ){0,3}aloud|speak|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
   trace: /\b(?:tracing|coloring|colouring|outline|stencil|line art)\b/,
   erase: /\b(?:inpaint|retouch|leash|eraser|erase (?!the background)|remove (?:a |the )?(?:distraction|object))\b/,
@@ -174,6 +144,8 @@ const outcomes = {
 };
 
 function outcomeScore(id, phrase) {
+  if (id === "upscale" && /\b(?:enlarge|upscal\w*|larger|super resolution)\b/.test(phrase)) return 26;
+  if (id === "extract" && /\b(?:scans?|scanned)\b/.test(phrase) && /\b(?:plain text|get the text)\b/.test(phrase)) return 24;
   if (id === "trace" && /\b(?:colou?ring|tracing|outline|stencil|line art|drawing)\b/.test(phrase)) return 32;
   if (id === "erase" && /\b(?:brush (?:over|out)|leash|retouch|inpaint|blemish|(?:remove|erase|paint out) (?:\w+ ){0,3}(?:object|distraction|smudge))\b/.test(phrase)) return 28;
   if (id === "fit-thread" && /\b(?:thread|chat (?:history|context)|conversation|relevant messages)\b/.test(phrase)) return 30;

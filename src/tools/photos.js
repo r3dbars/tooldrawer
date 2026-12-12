@@ -193,3 +193,66 @@ export async function erase(ctx, file) {
   }
   editing();
 }
+
+export async function upscale(ctx, file) {
+  if (file.size > 12e6) throw Error("Choose a small image under 12 MB.");
+  const source = await raster(file, false, (width, height) => {
+    if (Math.max(width, height) > 1024 || width * height > 600000)
+      throw Error("Try a smaller crop. Use up to 1,024 pixels per side and 600,000 pixels total.");
+  });
+  const { width, height } = source;
+  try {
+    const luma = await infer(ctx, "upscale", { width, height, rgb: pixels(source).data });
+    ctx.signal.throwIfAborted();
+    const photo = canvas(width * 3, height * 3);
+    photo.className = "";
+    const g = photo.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.drawImage(source, 0, 0, photo.width, photo.height);
+    const base = pixels(photo);
+    const adjusted = g.createImageData(photo.width, photo.height);
+    const viewport = el("div", "enlargement");
+    viewport.append(photo);
+    viewport.tabIndex = 0;
+    viewport.setAttribute("aria-label", "Photo preview");
+    const detail = range("Detail", 0, 100, 50, draw);
+    const before = button("Original", () => show(true));
+    const after = button("Enhanced", () => show(false));
+    const zoom = button("View at 100%", () => {
+      const full = viewport.classList.toggle("zoom");
+      zoom.textContent = full ? "Fit image" : "View at 100%";
+      viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
+      viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
+    });
+    const saveButton = download(ctx, photo, "enlarged-3x");
+    function show(original) {
+      before.setAttribute("aria-pressed", original);
+      after.setAttribute("aria-pressed", !original);
+      saveButton.disabled = detail.field.disabled = original;
+      g.putImageData(original ? base : adjusted, 0, 0);
+    }
+    function draw() {
+      // Replace only luminance. Keep interpolated chroma and transparency,
+      // fading the correction at translucent edges to avoid a dark fringe.
+      const strength = Number(detail.field.value) / 100;
+      const p = base.data, q = adjusted.data;
+      for (let k = 0, i = 0; k < p.length; k += 4, i++) {
+        const delta = (luma[i] - (0.299 * p[k] + 0.587 * p[k + 1] + 0.114 * p[k + 2])) *
+          strength * p[k + 3] / 255;
+        q[k] = p[k] + delta;
+        q[k + 1] = p[k + 1] + delta;
+        q[k + 2] = p[k + 2] + delta;
+        q[k + 3] = p[k + 3];
+      }
+      show(false);
+    }
+    draw();
+    ctx.show(line(before, after), viewport, detail.wrap,
+      el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
+        " px. Check fine edges and lettering at full size."),
+      line(zoom, saveButton));
+    ctx.cleanup(() => { photo.width = 0; });
+  } finally {
+    source.width = 0;
+  }
+}

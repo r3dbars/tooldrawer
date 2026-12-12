@@ -3,6 +3,17 @@ import { scanFiles } from "./local-vision.js";
 import { infer } from "./inference.js";
 
 export const samples = {
+  cluster: [[
+    "Send the invoice for May",
+    "Book flights to Lisbon",
+    "Fix the password reset link",
+    "Check if the client paid the bill",
+    "Reserve a hotel in Portugal",
+    "Login fails after changing my password",
+    "Email the receipt for the payment",
+    "Find a return ticket from Lisbon",
+    "Forgotten passwords should be easier to recover",
+  ].join("\n")],
   compare: [
     "Included\nInstallation\nDelivery\nPrice $900\nExcluded\nPainting",
     "Included\nPainting\nDelivery\nPrice $1,200\nExcluded\nInstallation",

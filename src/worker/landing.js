@@ -514,7 +514,7 @@ function landingHtml(site) {
     <p class="sr" id="drawerStatus" role="status"></p>
     <p id="suggestionLabel" hidden>Suggested tools</p>
     <div class="grid-live" id="liveGroup">${live.map(liveCard).join("")}</div>
-    <details id="soonGroup">
+    <details id="soonGroup"${soon.length ? "" : " hidden"}>
       <summary>In the works <span id="soonCount">${soon.length}</span></summary>
       <div class="grid-soon">${soon.map(soonCard).join("")}</div>
     </details>

@@ -18,6 +18,10 @@ npm run qa -- --grep "switch samples" --headed --debug
 
 Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command covers unit tests, the production build, a dry run and HTTP/MCP contracts. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
+## Photo Upscaler and Note Sorter
+
+Run `npm run qa -- --grep '@cluster|@upscale|@embedded'` for real local models and the simulated host. Add `QA_DESIGN=1` to capture sample editors at phone and desktop widths. The 320 px file tests check both tile boundaries, transparency and the actual exported pixels, plus note grouping, repeated lines, edits and TXT bytes. The host tests verify that neither a download nor an updated chat context is sent before the user chooses it.
+
 ## Repeat inference tests with fewer downloads
 
 Run `npm run models -- --cache` once to verify the public weights and keep them under `dist/qa-models`. Then use `QA_MODEL_CACHE=1 npm run qa -- --grep @voice`. Chrome still loads the real model, synthesizes speech and decodes the WAV. Playwright serves matching model files from disk. Missing files, runtime scripts and samples still need a connection. The cache contains public weights only.
@@ -54,7 +58,7 @@ Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic tex
 
 Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, microphone loss, browser history, private links and export integrity. Use `--grep "15 rapid taps"` to reproduce repeated Play and sample changes. This case checks the number of inference workers, which script generated audio, and which audio actually played. Use `--grep "cache access|reading caches|CacheStorage"` to try restricted environments.
 
-`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and all 20 direct and routed launches. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
+`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and all 18 direct and 18 routed launches. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
 ## Reproduce a Voice complaint
 

@@ -74,30 +74,6 @@ export const TOOL_REGISTRY = [
   })),
 ];
 
-/**
- * Tools on the way. Rendered muted with a Soon badge in the Tool Drawer so the
- * picker already shows where the drawer is headed. Promote one by moving it
- * into TOOL_REGISTRY with a path, model, size, and mount.
- */
-export const UPCOMING_TOOLS = [
-  {
-    id: "upscale",
-    label: "Photo Upscaler",
-    category: "images",
-    blurb: "Enlarge small photos with sharper detail",
-    tags: ["upscale", "enhance", "super resolution", "enlarge", "sharpen", "photo"],
-    icon: "upscale",
-  },
-  {
-    id: "cluster",
-    label: "Note Sorter",
-    category: "text",
-    blurb: "Group a pile of notes into clear themes",
-    tags: ["cluster", "organize", "group", "themes", "notes", "sort"],
-    icon: "cluster",
-  },
-];
-
 export function toolById(id) {
   return TOOL_REGISTRY.find((t) => t.id === id) || null;
 }

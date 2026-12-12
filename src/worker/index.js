@@ -106,6 +106,15 @@ const DRAWER_TOOLS = [
     "clip",
     "Find a spoken passage in an English recording and trim it by transcript. The user picks audio or video locally. The saved excerpt is audio only."
   ),
+  drawerTool(
+    "upscale",
+    "Enlarge a small photo to 3× width and height. Choose the image locally, compare detail and save a PNG. Estimated detail can change lettering."
+  ),
+  drawerTool(
+    "cluster",
+    "Sort English notes or feedback by topic without dropping repeated lines. Choose a list locally, adjust the groups and save TXT.",
+    "Optional notes already in chat, one per line. For private notes omit text and paste inside the panel."
+  ),
   drawerTool("trace", "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Adjust the amount of detail and the ink darkness. Files are chosen locally."),
   drawerTool("erase", "Brush away a small object in a photo. Pick a picture and adjust the brush size. Paint over a small distraction and choose Erase. Files are chosen locally."),
   drawerTool("compare", "Compare revisions and see exactly what moved. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
@@ -297,7 +306,7 @@ function buildLiveToolResult(tool, args, origin) {
   }
 
   const payload = { tab: tool.id, webUrl: toolWebUrl(tool, origin) };
-  if (["redact", "audiobook", "fit-thread", "client-check", "compare"].includes(tool.id) && typeof args.text === "string" && args.text) payload.text = args.text;
+  if (["redact", "audiobook", "fit-thread", "client-check", "compare", "cluster"].includes(tool.id) && typeof args.text === "string" && args.text) payload.text = args.text;
   const next = payload.text?.trim()
     ? "Review the prefilled text and select " + (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.")
     : "Select “" + tool.pick + "” inside the panel or try a sample.";

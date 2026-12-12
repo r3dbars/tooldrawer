@@ -1,4 +1,6 @@
 export const examples = {
+  upscale: "Enlarge a tiny product photo for a craft fair flyer. Inspect the stitching at full size and save the 3× PNG.",
+  cluster: "Group a week of support notes by topic. Rename the headings for billing, travel and sign-in, then save the list as TXT.",
   "trace": "Make a coloring sheet from my toy photo and save the result for review.",
   "erase": "Erase a leash from my photo and save the result for review.",
   "compare": "Compare two versions of an estimate and save the result for review.",

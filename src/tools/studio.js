@@ -1,4 +1,5 @@
-import { trace, erase } from "./photos.js";
+import { sortNotes } from "./notes.js";
+import { trace, erase, upscale } from "./photos.js";
 import { samples, openReview } from "./review.js";
 import { sticker } from "./sticker.js";
 import { examples, assetBase } from "./examples.js";
@@ -190,6 +191,8 @@ export function mountDrawer(tool, options) {
       }
       const file = files[0];
       switch (tool.id) {
+        case "cluster": return sortNotes(ctx, file);
+        case "upscale": return upscale(ctx, file);
         case "trace": return trace(ctx, file);
         case "erase": return erase(ctx, file);
         case "dumpling": return sticker(ctx, file, sample);
@@ -210,9 +213,14 @@ export function mountDrawer(tool, options) {
     });
   };
   if (samples[tool.id] || tool.id === "redact" || tool.id === "audiobook") {
-    paste = editor("", samples[tool.id] ? "Or paste the source text…" : tool.id === "redact" ? "Or paste text to redact…" : "Or paste an article to narrate…");
+    const [hint, action] = {
+      cluster: ["Or paste notes, one per line…", "Continue"],
+      redact: ["Or paste text to redact…", "Review text"],
+      audiobook: ["Or paste an article to narrate…", "Set up chapters"],
+    }[tool.id] || ["Or paste the source text…", "Continue"];
+    paste = editor("", hint);
     const use = button(
-      samples[tool.id] ? "Continue" : tool.id === "redact" ? "Review text" : "Set up chapters",
+      action,
       () => {
         if (paste.value.trim())
           acceptFiles([new File([paste.value], "Pasted text.txt", { type: "text/plain" })]);

@@ -20,7 +20,7 @@ test.describe("@design @site @mobile home catalog search", () => {
     await expect(links).toHaveCount(0);
     await expect(page.locator("#soonGroup")).toBeHidden();
     await expect(page.locator("#drawerEmpty")).toContainText(query);
-    await expect(page.locator("#drawerStatus")).toHaveText("0 available now, 0 in the works");
+    await expect(page.locator("#drawerStatus")).toHaveText("0 available now");
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
 
     await page.getByRole("button", { name: "Show all tools" }).tap();
@@ -65,3 +65,18 @@ test.describe("@design @site @mobile home catalog search", () => {
     await expect(page.locator('main[data-panel="transcribe"]')).toBeVisible();
   });
 });
+
+for (const [query, id] of [["Enlarge my photo", "upscale"], ["Group these notes by topic", "cluster"]]) {
+  test("@site live search opens " + id + " from home and the drawer", async ({ page }) => {
+    await page.goto("/");
+    await page.locator("#toolSearch").fill(query);
+    await expect(page.locator("#soonGroup")).toBeHidden();
+    await page.locator('#liveGroup a[data-tool="' + id + '"]').click();
+    await expect(page).toHaveURL("/" + id);
+    await page.goto("/voice");
+    await page.locator("#toolSwitch").click();
+    await page.locator("#drawerSearch").fill(query);
+    await page.locator('#drawerList button[data-tool="' + id + '"]').click();
+    await expect(page.getByRole("main")).toHaveAttribute("data-panel", id);
+  });
+}

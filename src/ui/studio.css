@@ -717,3 +717,21 @@
 .studio .photo-preview.dumpling {max-width:256px}
 .studio .photo-range {display:grid;align-items:center;grid-template-columns:66px minmax(0,1fr);gap:12px;min-height:44px}
 .studio .photo-range input {height:44px;margin:0}
+
+[data-panel="cluster"] details[open] { display: grid; gap: 10px }
+[data-panel="cluster"] .review-result textarea.paper {
+  min-height: clamp(200px, 42vh, 400px);
+  color-scheme: light;
+  background: #faf7ee;
+  color: #282520;
+}
+[data-panel="cluster"] .review-result .rail { justify-content: space-between }
+.studio .enlargement {
+  overflow: auto;
+  max-height: 45vh;
+  border-radius: 12px;
+  background: #151514;
+  overscroll-behavior: contain;
+}
+.studio .enlargement canvas { display: block; margin: auto; max-height: 45vh; max-width: 100% }
+.studio .enlargement.zoom canvas { max-height: none; max-width: none }

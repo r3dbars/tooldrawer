@@ -1,6 +1,6 @@
 ---
 name: tooldrawer
-description: Open local ToolDrawer panels for speech, audio editing, captions, image editing, stickers, redaction, OCR, receipt extraction, document comparison, client names or thread excerpts.
+description: Open local ToolDrawer panels for speech, audio editing, captions, image editing, stickers, redaction, OCR, receipt extraction, document comparison, client names, thread excerpts, photo enlargement or note grouping.
 ---
 
 # ToolDrawer
@@ -13,6 +13,8 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Transcribe a recording or microphone input | `transcribe` | `transcribe_audio` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
 | Create English SRT or VTT subtitles | `caption` | `caption` |
+| Enlarge a small picture 3× | `upscale` | `upscale` |
+| Group a list of notes by topic | `cluster` | `cluster` |
 | Turn a photo into a coloring sheet | `trace` | `trace` |
 | Brush out a distraction | `erase` | `erase` |
 | Check two revisions | `compare` | `compare` |
