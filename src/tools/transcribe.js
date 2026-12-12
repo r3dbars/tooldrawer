@@ -194,6 +194,20 @@ export function createTranscribeTool({
     }
   }
 
+  // A chat can expose WebAssembly while forbidding compilation. Check a valid
+  // empty module before requesting the mic, reading a file or fetching weights.
+  function canTranscribeHere() {
+    if (isStandalone()) return true;
+    try {
+      new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
+      return true;
+    } catch {
+      showError("This chat blocks local transcription. Open ");
+      errEl.append(browserLink(), " in your browser to record or choose audio there.");
+      return false;
+    }
+  }
+
   function announce(message) {
     if (status.textContent !== message) status.textContent = message;
   }
@@ -267,7 +281,7 @@ export function createTranscribeTool({
   });
 
   async function transcribe(source, filename) {
-    if (busy || recorder) return;
+    if (busy || recorder || !canTranscribeHere()) return;
     const current = job = new AbortController();
     clearTimeout(progressTimer);
     setBusy(true);
@@ -419,6 +433,7 @@ export function createTranscribeTool({
       stopRecording(true);
       return;
     }
+    if (!canTranscribeHere()) return;
     showError("");
     const policy = document.permissionsPolicy || document.featurePolicy;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
@@ -503,6 +518,7 @@ export function createTranscribeTool({
     errEl.append(browserLink(), " in your browser.");
   }
   function chooseAudio() {
+    if (!canTranscribeHere()) return;
     tick(true);
     clearTimeout(pickerTimer);
     try {

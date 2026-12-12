@@ -25,7 +25,7 @@ const calls = [
 ];
 
 
-async function connect(page, request, models = false, host = "Claude", earlyOutput) {
+async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "") {
   const headers = { "User-Agent": host + "-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
   const { uri } = resources[0];
@@ -70,7 +70,8 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     });
     frame.srcdoc = html;
-  }, { html: contents[0].text, host, earlyOutput });
+  }, { html: policy ? contents[0].text.replace(/<head>/i,
+    `<head><meta http-equiv="Content-Security-Policy" content="${policy}">`) : contents[0].text, host, earlyOutput });
   await page.waitForFunction(() => window.methods.includes("ui/notifications/initialized"), null, { timeout: 8000 });
   return uri;
 }
@@ -318,3 +319,34 @@ for (const host of ["Claude", "ChatGPT"]) {
     expect(await page.evaluate(() => window.sent)).toEqual([]);
   });
 }
+
+test("@mcp @transcribe WebAssembly blocked by chat offers a clean browser link before intake", async ({ page, request }) => {
+  await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
+  const frame = page.frameLocator("iframe");
+  await frame.locator("body").evaluate(() => {
+    window.intake = [];
+    navigator.mediaDevices.getUserMedia = () => { window.intake.push("mic"); throw Error("unexpected mic"); };
+    document.addEventListener("click", e => {
+      if (e.target.type === "file") { e.preventDefault(); window.intake.push("picker"); }
+    }, true);
+  });
+  const requests = [];
+  page.on("request", req => {
+    if (/jfk\.wav|moonshine|transformers|models\.tooldrawer/i.test(req.url())) requests.push(req.url());
+  });
+  const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = frame.getByRole("main");
+  await expect(panel).toHaveAttribute("data-panel", "transcribe");
+  for (const selector of ["#tx-sampleBtn", "#tx-recBtn", "#tx-pickBtn"]) {
+    await panel.locator(selector).click();
+    const error = panel.locator("#tx-err");
+    await expect(error).toContainText("This chat blocks local transcription");
+    await expect(error.getByRole("link")).toHaveAttribute("href", "https://tooldrawer.app/transcribe");
+  }
+  expect(await panel.evaluate(() => window.intake)).toEqual([]);
+  expect(requests).toEqual([]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
