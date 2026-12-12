@@ -21,6 +21,7 @@ export const hero = `
     <p class="cost">Runs on your device. No extra subscription.</p>
     <div class="hosts" aria-label="Setup shortcuts" role="group">
       ${apps.map(([name, icon, host]) => `<a data-open-add data-setup="${host}" data-app="${name}" aria-haspopup="dialog" aria-label="Add to ${name}" href="/docs"><img src="/art/apps/${icon}.svg" alt="" width="22" height="22">${name}</a>`).join("")}
+      <a class="more-agents" data-open-add data-setup="agents" aria-haspopup="dialog" aria-label="More agents" href="/docs"><span aria-hidden="true">•••</span></a>
     </div>
   </div>
   <img class="agent" width="1402" height="1122" fetchpriority="high" alt="A robot lifts a microphone from an orange tool drawer." src="/art/agent-mic.webp">
@@ -112,6 +113,8 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
 .cost{font-size:15px;font-weight:460;letter-spacing:-.018em;color:#5f5c55;margin:14px 0 17px}
 .hosts{gap:clamp(16px,2vw,26px)}
 .hosts a{font-size:16px;font-weight:630;gap:6px}
+.hosts .more-agents{justify-content:center;min-width:36px;margin-inline:-8px}
+.more-agents span{display:grid;place-items:center;background:#ebe9e4;width:29px;height:29px;border-radius:50%;font-size:12px;letter-spacing:.03em}
 .hosts img{width:23px;height:23px}
 .hosts a:hover,.watch:hover,.demos a:hover{color:var(--signal-ink)}
 .agent{width:112%;margin-left:-5%;display:block;height:auto;mix-blend-mode:multiply;mask-image:linear-gradient(black 98%,transparent)}
@@ -160,6 +163,8 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
 @media(max-width:860px){
   .hosts{gap:10px}
   .hosts a{font-size:13px;gap:4px}
+  .hosts .more-agents{margin-inline:-6px}
+  .more-agents span{width:24px;height:24px;font-size:10px}
   .actions{gap:13px}
   .demos{grid-template-columns:1fr;gap:18px}
   .demos article{grid-template-columns:1fr 55%;grid-template-rows:1fr auto;align-items:center;padding:16px;gap:12px 22px}
@@ -174,6 +179,7 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
   .actions,.hosts{justify-content:center;gap:clamp(11px,4vw,20px)}
   .cost{margin:12px 0 8px}
   .agent{width:min(100%,445px);margin:10px auto 0}
+  .hosts{gap:clamp(8px,2.6vw,18px)}
   .hosts a{font-size:clamp(12px,3.45vw,15px)}
   .browse{align-items:stretch;flex-direction:column;gap:18px;padding:34px 0 4px}
   .browse .search{width:100%;max-width:none}
@@ -194,7 +200,9 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
   .watch{gap:6px}
 }
 @media(max-width:375px){
-  .actions,.hosts{gap:10px}
+  .actions{gap:10px}
+  .hosts{gap:7px}
+  .hosts a{gap:2px}
   .hosts img{width:16px;height:16px}
   .install{padding:0 12px;gap:7px;font-size:15px}
   .watch,.cost{font-size:13px}

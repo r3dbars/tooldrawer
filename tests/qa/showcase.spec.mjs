@@ -63,3 +63,21 @@ test("@showcase real audio, background slider and captioned film lead into setup
   await expect.poll(() => video.evaluate(v => v.paused && v.currentTime === 0)).toBe(true);
   expect(requests.filter(url => url.includes("models.tooldrawer.app"))).toEqual([]);
 });
+
+test("@showcase personal agent instructions and handoff to ChatGPT setup", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/");
+  await page.getByRole("link", { name: "More agents" }).click();
+  await expect(page).toHaveURL("/#add-agents");
+  await page.reload();
+  const panel = page.getByRole("tabpanel", { name: "Personal agents" });
+  await expect(panel).toContainText("Remote HTTPS", { useInnerText: true });
+  await panel.getByText("Meta Muse", { exact: true }).click();
+  await expect(panel.getByText(/If Muse asks/)).toBeVisible();
+  await panel.getByText("ChatGPT Dots", { exact: true }).click();
+  await panel.getByRole("button", { name: "Show ChatGPT setup" }).click();
+  await expect(page).toHaveURL("/#add-chatgpt");
+  await expect(page.getByRole("tab", { name: "ChatGPT" })).toBeFocused();
+  await expect(page.locator("#panel-chatgpt")).toBeVisible();
+  expect(await page.locator(".sheet").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});

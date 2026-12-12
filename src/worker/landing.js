@@ -229,10 +229,16 @@ html:has(dialog[open]){overflow:hidden}
 .copy:hover{background:#33312d}
 .copy:active{transform:scale(.96)}
 .copy.copied{background:#166f45!important;color:#fff!important}
-.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:18px;padding:4px;border-radius:15px;background:#ebe8e1}
-.tab{height:44px;border:0;border-radius:11px;background:transparent;color:#58544d;font:630 15px/1 var(--sans);cursor:pointer;transition:background .15s,color .15s}
+.tabs{display:grid;grid-template-columns:1fr 1.18fr 1fr .8fr;gap:4px;margin-top:18px;padding:4px;border-radius:15px;background:#ebe8e1}
+.tab{padding:0 4px;height:44px;border:0;border-radius:11px;background:transparent;color:#58544d;font:630 15px/1 var(--sans);cursor:pointer;transition:background .15s,color .15s}
 .tab:hover{color:var(--ink)}
 .tab[aria-selected="true"]{background:var(--card);color:var(--ink);box-shadow:0 0 0 1px #27211a0c,0 2px 5px #211b1212}
+#panel-agents details{border-top:1px solid var(--line-2)}
+#panel-agents details p{font-size:15px;color:#494640;margin:0 0 14px}
+#panel-agents summary{padding-block:13px}
+#panel-agents p a{text-underline-offset:3px}
+#panel-agents .step-tx{margin:14px 0}
+#panel-agents .btn{margin-bottom:16px}
 .steps{margin:12px 0 0;padding:0 16px;list-style:none;border:1px solid var(--line-2);border-radius:17px;background:var(--card)}
 .step{display:flex;align-items:flex-start;gap:12px;padding:15px 0}
 .step+.step{border-top:1px solid var(--line)}
@@ -318,6 +324,7 @@ html.is-dragging .drop-veil{display:grid}
   .sheet{padding-inline:14px}
 }
 @media(max-width:430px){
+  .tab{font-size:clamp(13px,3.5vw,15px);padding:0}
   .url{display:grid;grid-template-columns:auto minmax(0,1fr);padding:12px;gap:10px}
   .url code{font-size:clamp(12px,3.6vw,13px)}
   .url .copy{grid-column:1/-1}
@@ -528,6 +535,7 @@ ${film(CLOSE)}
     <div class="tabs" role="tablist" aria-label="Choose an app">
       <button type="button" class="tab" role="tab" data-host="claude" aria-controls="panel-claude" aria-selected="true">Claude</button>
       <button type="button" class="tab" role="tab" data-host="chatgpt" aria-controls="panel-chatgpt" aria-selected="false" tabindex="-1">ChatGPT</button>
+      <button type="button" class="tab" role="tab" data-host="agents" aria-controls="panel-agents" aria-selected="false" tabindex="-1">Agents</button>
       <button type="button" class="tab" role="tab" data-host="code" aria-controls="panel-code" aria-selected="false" tabindex="-1">Code</button>
     </div>
     <div class="url">
@@ -544,6 +552,25 @@ ${film(CLOSE)}
       "Copy the URL above, then open ChatGPT on the web.",
       SETUP.chatgpt.steps)}
 
+    <div data-panel="agents" id="panel-agents" role="tabpanel" aria-label="Personal agents" hidden>
+      <p class="step-tx"><span>These setup steps are experimental. We haven’t tested them in these apps yet.</span></p>
+      <details name="agent" open>
+        <summary>Grok Bot</summary>
+        <p>In the desktop app, open Connect apps → Add a custom connector. Name it ToolDrawer, pick Remote HTTPS and paste the URL above. Choose Add plugin.</p>
+        <p>Or ask your bot to add the MCP server using that URL. <a href="https://docs.grok.com/grok-bot/computer-and-apps" target="_blank" rel="noopener noreferrer">Grok Bot guide</a></p>
+      </details>
+      <details name="agent">
+        <summary>Meta Muse</summary>
+        <p>Ask Muse to create a custom connector for ToolDrawer. Give it the MCP URL above. If Muse asks for credentials, stop. ToolDrawer has no sign-in.</p>
+        <p>We haven’t confirmed that Muse accepts this kind of connection. <a href="https://www.meta.com/en-gb/help/superintelligence/1687253048996149/" target="_blank" rel="noopener noreferrer">Muse guide</a></p>
+      </details>
+      <details name="agent">
+        <summary>ChatGPT Dots</summary>
+        <p>Dots can use <a href="https://help.openai.com/en/articles/20001529-dots-privacy-security-and-safety-faqs" target="_blank" rel="noopener noreferrer">your existing ChatGPT connections</a>. If you already added ToolDrawer there, ask your dot to open Voice.</p>
+        <button type="button" class="btn btn-ink" data-switch-chatgpt>Show ChatGPT setup</button>
+      </details>
+      <p class="step-tx"><span>Try “Open ToolDrawer Voice.” If no player appears, ask for the browser link or <a href="/voice">open Voice here</a>.</span></p>
+    </div>
     <div data-panel="code" id="panel-code" role="tabpanel" aria-label="Coding tools" hidden>
       <p class="sub">Desktop apps</p>
       <div class="apps">

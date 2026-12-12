@@ -113,7 +113,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
   }
 
-  var addHash = /^#add(?:-(claude|chatgpt|code))?$/;
+  var addHash = /^#add(?:-(claude|chatgpt|agents|code))?$/;
   function syncAddHash() {
     var match = addHash.exec(location.hash);
     if (!match) {
@@ -134,6 +134,10 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     all("[data-panel]").forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== host; });
     if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", "#add-" + host);
   }
+  sheet.querySelector("[data-switch-chatgpt]").addEventListener("click", function () {
+    setHost("chatgpt", true);
+    sheet.scrollTop = 0;
+  });
   tabs.forEach(function (t, i) {
     t.addEventListener("click", function () { setHost(t.getAttribute("data-host")); });
     t.addEventListener("keydown", function (e) {
