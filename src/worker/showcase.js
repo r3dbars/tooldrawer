@@ -16,7 +16,7 @@ export const hero = `
     <p class="lead">Make voiceovers, remove backgrounds and clean up recordings right in chat.</p>
     <div class="actions">
       ${add}
-      <button class="watch" type="button" aria-haspopup="dialog" id="watch"><span>${play}</span>Watch demo <small>0:18</small></button>
+      <button class="watch" type="button" aria-haspopup="dialog" id="watch"><span>${play}</span>Watch trailer <small>0:24</small></button>
     </div>
     <p class="cost">Runs on your device. No extra subscription.</p>
     <div class="hosts" aria-label="Setup shortcuts" role="group">
@@ -87,8 +87,8 @@ export const samples = `
 </section>`;
 
 export function film(closeIcon) {
-  return `<dialog id="film" aria-label="ToolDrawer demo">
-    <video controls playsinline preload="none" width="1280" height="720" src="/examples/tooldrawer.mp4">
+  return `<dialog id="film" aria-label="The Answer, a ToolDrawer trailer">
+    <video controls playsinline preload="none" width="1600" height="680" src="/examples/tooldrawer.mp4">
       <track label="English" kind="captions" srclang="en" src="/examples/tooldrawer.vtt">
     </video>
     <div>${add}<form method="dialog"><button class="x" aria-label="Close">${closeIcon}</button></form></div>
@@ -146,8 +146,12 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
 .wipe:focus-within{outline:3px solid var(--signal);outline-offset:2px}
 .browse{justify-content:space-between;gap:22px;padding:46px 0 12px}
 .browse .search{width:min(47%,465px)}
-#film{padding:0;width:min(92vw,930px);background:var(--ink)}
-#film video{display:block;width:100%;height:auto;max-height:68dvh;}
+#film{padding:0;width:min(96vw,1220px);max-width:96vw;background:#0a0b0e}
+#film::backdrop{background:#04060ae0}
+#film video{display:block;width:100%;height:auto;max-height:calc(92dvh - 74px);object-fit:contain;background:#000}
+@media(max-width:1000px) and (min-height:480px){
+  #film video:not(:fullscreen){height:calc(40.8vw + 68px);object-position:top}
+}
 #film>div{justify-content:space-between;padding:14px 18px}
 #film .btn{margin:0;height:46px;font-size:16px}
 @media(max-width:1000px){
@@ -197,7 +201,8 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
   .browse-mobile{display:flex;align-items:center;justify-content:center;gap:4px;min-height:44px;font-weight:550;letter-spacing:-.02em;font-size:14px;text-underline-offset:3px}
   .examples h2{text-wrap:balance}
   .hero{padding-top:30px}
-  .watch{gap:6px}
+  .watch{gap:6px;white-space:nowrap}
+  #film{border-radius:14px}
 }
 @media(max-width:375px){
   .actions{gap:10px}
@@ -206,6 +211,7 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
   .hosts img{width:16px;height:16px}
   .install{padding:0 12px;gap:7px;font-size:15px}
   .watch,.cost{font-size:13px}
+  .watch span{width:26px;height:26px}
   .nav .btn{font-size:13px}
 }
 `;

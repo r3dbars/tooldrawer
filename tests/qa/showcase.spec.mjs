@@ -50,13 +50,17 @@ test("@showcase real audio, background slider and captioned film lead into setup
     await expect.poll(() => page.locator(".playing + audio").evaluate(a => a.currentTime)).toBeGreaterThan(0);
     expect(await page.locator("audio").evaluateAll(els => els.filter(a => !a.paused).length)).toBe(1);
   }
-  await page.locator("#watch").click();
+  await page.getByRole("button", { name: /Watch trailer/ }).click();
   await expect(page.locator(".playing")).toHaveCount(0);
   const video = page.locator("#film video");
   await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(0);
-  expect(await video.evaluate(v => v.duration)).toBeCloseTo(18, 1);
+  expect(await video.evaluate(v => v.duration)).toBeCloseTo(24, 1);
+  expect(await video.evaluate(v => [v.videoWidth, v.videoHeight])).toEqual([1600, 680]);
   await video.evaluate(v => { v.textTracks[0].mode = "showing"; });
   await expect.poll(() => video.evaluate(v => v.textTracks[0].cues?.length)).toBeGreaterThan(5);
+  const lines = await video.evaluate(v => Array.from(v.textTracks[0].cues, cue => cue.text));
+  expect(lines).toContain("Turn my script into a voiceover.");
+  expect(lines).toContain("they answered.");
   await page.locator("#film .install").click();
   await expect(page.locator("#addModal")).toBeVisible();
   await expect(page.locator("#film")).toBeHidden();
