@@ -139,7 +139,7 @@ const TOOLS = [
     name: "read_aloud",
     title: "Read Aloud (Kokoro Voice)",
     description:
-      "Read a short draft or message aloud in Kokoro voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
+      "Create a voiceover from a script or read a draft aloud. Preview eight voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -608,7 +608,7 @@ async function handleRpc(msg, request) {
         if (args.tool_id.trim().toLowerCase() === "home") {
           if (Object.keys(args).length !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.");
           return resultFor(textResult({ tab: "home", webUrl: origin + "/",
-            note: "Browse ToolDrawer and choose a tool or search for a task. No files were accessed." }, true));
+            note: "Choose a task in ToolDrawer. Pick files inside the panel to process them on this device without a separate ToolDrawer subscription. No files were accessed." }, true));
         }
         if (focused && !directoryIds.includes(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.");
         const direct = tools.find(t => t.name === tool?.mcpToolName);

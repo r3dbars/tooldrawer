@@ -1,16 +1,12 @@
 # ToolDrawer
 
-**Free, private local AI tools inside Claude, ChatGPT, and your browser.**
+**Make a voiceover, clean up a recording or remove a photo background without another subscription.**
 
-ToolDrawer runs small open-weight models in a browser or compatible chat app using WebAssembly and WebGPU.
+Use ToolDrawer inside a compatible MCP chat or in your browser. Choose a voice, listen to the result and download a WAV. The audio model runs on your device. No ToolDrawer account or API key is required.
 
-Choose private files inside the panel for on-device processing. Chat arguments pass through the hosted MCP endpoint. No ToolDrawer account or API key is required.
+Choose private files inside the panel. Chat text and tool arguments can reach the chat provider and hosted MCP endpoint. For private narration, open Voice first and paste the draft into the panel.
 
-## Why ToolDrawer?
-
-Cloud AI chats like Claude and ChatGPT excel at reasoning, but they do not run open-weight models directly on your hardware. ToolDrawer plugs into chat via MCP Apps (and works standalone on the web) so you can pull out fast, free, private local AI tools whenever you need them: natural local voices, private audio transcription, and more small open-weight models over time.
-
-Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-AND-FINDINGS.md`](docs/VISION-AND-FINDINGS.md).
+Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and WebGPU findings](docs/VISION-AND-FINDINGS.md).
 
 ## Supported Tools
 

@@ -4,6 +4,11 @@ import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 test("@site @mobile landing, categories, search, help, connect and docs", async ({ page }) => {
   await page.goto("/");
   await fits(page);
+  await expect(page.locator("#heroTitle")).toHaveText("From script to voiceover.");
+  await expect(page.locator(".lead")).toContainText("without another subscription");
+  await page.locator("#toolSearch").fill("make a voiceover");
+  await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("href", "/voice");
+  await page.locator("#clearSearch").click();
   const links = page.locator("a[data-tool-card]");
   expect(await links.evaluateAll(nodes => nodes.map(n => n.pathname).sort()))
     .toEqual(TOOL_REGISTRY.map(t => t.path).sort());

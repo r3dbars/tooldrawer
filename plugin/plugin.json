@@ -2,24 +2,24 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "tooldrawer",
   "version": "0.4.0",
-  "description": "Open on-device tools for speech, recordings, photos and documents inside chat.",
+  "description": "Turn scripts into voiceovers, clean up audio and remove photo backgrounds inside chat.",
   "homepage": "https://tooldrawer.app",
   "license": "MIT",
   "extensions": {
     "com.openai": {
       "interface": {
         "displayName": "ToolDrawer",
-        "shortDescription": "On-device audio and file tools",
-        "longDescription": "Read a draft aloud, transcribe or clean a recording, caption a video, find a clip, or narrate an article. Remove a background, extract text, review redactions or turn receipts into a spreadsheet. Pick files inside the tool for local processing.",
+        "shortDescription": "Voiceovers and photo edits",
+        "longDescription": "Turn a script into a downloadable voiceover, reduce background noise in a recording or save a product photo as a transparent PNG. Choose files inside ToolDrawer to process them on your device. No ToolDrawer account or subscription required.",
         "category": "Productivity",
         "websiteURL": "https://tooldrawer.app",
         "privacyPolicyURL": "https://tooldrawer.app/privacy",
         "termsOfServiceURL": "https://tooldrawer.app/terms",
         "supportURL": "https://tooldrawer.app/support",
         "defaultPrompt": [
-          "Open ToolDrawer to transcribe a voice memo.",
+          "Make a voiceover in ToolDrawer saying “The red kite sailed over the dunes.”",
           "Open ToolDrawer to remove a photo background.",
-          "Open ToolDrawer to turn receipts into a CSV."
+          "Open ToolDrawer to reduce noise in a recording."
         ],
         "brandColor": "#FA500F",
         "composerIcon": "./assets/tooldrawer.png",
@@ -29,10 +29,10 @@
         "test_cases": {
           "positive": [
             {
-              "description": "Transcribe sample speech",
-              "prompt": "Open ToolDrawer to transcribe a voice memo.",
-              "tools_triggered": "transcribe_audio",
-              "expected_behavior": "Open Transcribe. Try the sample and check that the transcript includes “my fellow Americans”. Copy or save the transcript."
+              "description": "Turn a script into a WAV",
+              "prompt": "Make a voiceover in ToolDrawer saying “The red kite sailed over the dunes.”",
+              "tools_triggered": "read_aloud",
+              "expected_behavior": "Open Voice with the supplied sentence. Press Play, preview a different voice and save a WAV. Check the sentence and selected voice in the download."
             },
             {
               "description": "Remove a background",
@@ -47,10 +47,10 @@
               "expected_behavior": "Open Spreadsheet. Try the receipt sample. Review totals of 32.95 and 18.50, edit a cell and verify it in the saved CSV."
             },
             {
-              "description": "Read a scanned recipe",
-              "prompt": "Open ToolDrawer to extract text from a scan.",
-              "tools_triggered": "extract",
-              "expected_behavior": "Open Extract. Try the sample and find “Lemon dressing”. Edit a line and verify the saved TXT contains the edit."
+              "description": "Clean a noisy recording",
+              "prompt": "Open ToolDrawer to reduce noise in a recording.",
+              "tools_triggered": "clean_audio",
+              "expected_behavior": "Open Clean Audio. Try the sample, compare Original and Cleaned and export the cleaned WAV. Check that the speech stays audible."
             },
             {
               "description": "Mask contact details",

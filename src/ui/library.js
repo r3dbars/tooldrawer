@@ -7,6 +7,17 @@ import { el, button } from "../tools/controls.js";
 import { assetBase } from "../tools/examples.js";
 import { directoryBuild } from "../edition.js";
 
+// Keep the task and the deliverable together. Other tools already have
+// action-oriented blurbs in the shared registry.
+const featured = {
+  voice: ["Make a voiceover from a script", "8 voices · WAV"],
+  cutout: ["Remove a photo background", "Transparent PNG"],
+  "clean-audio": ["Clean up a noisy recording", "WAV"],
+  transcribe: ["Turn a recording into text", "TXT"],
+  spreadsheet: ["Turn receipts into a spreadsheet", "Editable CSV"],
+  redact: ["Hide private details before sharing", "Text, image or PDF"],
+};
+
 const prefix = directoryBuild ? "tooldrawer:focused:" : "tooldrawer:";
 function read(key) {
   try {
@@ -31,18 +42,22 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   panel.className = "library";
   const search = el("input");
   search.type = "search";
-  search.placeholder = "Search tools or describe a task";
+  search.placeholder = !canCompile() ? "Try “clean contacts”" : directoryBuild ? "Try “receipts to CSV”" : "Try “make a voiceover”";
   search.setAttribute("aria-label", "Search ToolDrawer");
   const filters = el("div", "lib-filters");
   const results = el("div", "lib-results");
   const heading = el("h2", "", "What would you like to do?");
-  const privacy = el("p", "", "Choose files inside a tool to keep processing on this device.");
+  const privacy = el("p", "", "No extra subscription. Choose files here to process them on your device.");
   if (!canCompile()) privacy.textContent = "This view blocks some local models. Try Clean Contacts without a model download, or open the tool in a browser.";
   const status = el("span", "sr-only");
   status.setAttribute("role", "status");
   let filter = "All";
   for (const label of ["All", "Favorites", "Recent"]) {
-    const tab = button(label, () => { filter = label; draw(); });
+    const tab = button(label, () => {
+      if (filter !== label) search.value = "";
+      filter = label;
+      draw();
+    });
     filters.append(tab);
   }
   function draw() {
@@ -50,9 +65,15 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     const q = search.value.trim();
     const intent = workflowIntent(q) || intentFor(q);
     const tools = filter === "All" ? TOOL_REGISTRY : list(filter.toLowerCase()).map(toolById);
-    const matches = tools.filter(t => !q || toolMatchesQuery(t, q, intent));
+    const words = q.toLowerCase().split(/\s+/);
+    const matches = tools.filter(t => {
+      if (!q || toolMatchesQuery(t, q, intent)) return true;
+      const task = featured[t.id]?.join(" ").toLowerCase();
+      return task && words.every(word => task.includes(word));
+    });
     results.replaceChildren();
-    const picks = canCompile() ? ["transcribe", "spreadsheet", "extract"] : ["clean-contacts", "redact", "compare-estimates"];
+    const picks = !canCompile() ? ["clean-contacts", "redact", "compare-estimates"]
+      : directoryBuild ? ["transcribe", "spreadsheet", "redact"] : ["voice", "cutout", "clean-audio"];
     function section(name, rows) {
       if (!rows.length) return;
       results.append(el("h3", "", name));
@@ -66,7 +87,8 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         image.src = assetBase + "/art/" + (tool.art || tool.icon) + ".webp";
         image.onerror = () => image.hidden = true;
         const label = el("span");
-        label.append(el("strong", "", tool.label), el("small", "", tool.blurb));
+        const [task, output] = featured[tool.id] || [tool.blurb];
+        label.append(el("strong", "", task), el("small", "", [tool.label, output].filter(Boolean).join(" · ")));
         const hint = modelReady(tool.id) ? "Model ready on this device" : downloadHint(tool);
         if (hint) label.append(el("small", "lib-size", hint));
         open.append(image, label);
@@ -127,5 +149,9 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     }
   };
   panel.append(heading, privacy, search, filters, results, status, settings);
-  return { onActivate: draw };
+  return { onActivate() {
+    search.value = "";
+    filter = "All";
+    draw();
+  } };
 }

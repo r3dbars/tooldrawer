@@ -606,7 +606,7 @@ function showLibrary() {
   switchNameEl.textContent = "All tools";
   switchIconEl.innerHTML = iconSvg("tool");
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
-  setStatusHtml("<b>" + TOOL_REGISTRY.length + " tools</b> · Local");
+  setStatusHtml("<b>On device</b> · Free");
   hostNotice("ToolDrawer opened");
   home.onActivate();
 }

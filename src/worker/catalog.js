@@ -6,8 +6,8 @@ import { DRAWERS } from "../tools/drawers.js";
 
 export const BRAND = Object.freeze({
   name: "ToolDrawer",
-  slogan: "Your AI is the brain. ToolDrawer is the hands.",
-  shortTagline: "Tiny AI tools that run on your own device. Free, private, no sign-up.",
+  slogan: "Make voiceovers, clean up audio and edit photos without another subscription.",
+  shortTagline: "Turn a script into a voiceover or a photo into a transparent PNG. Free on your device.",
   // Match the vermilion drawer and metal label pulls in the product artwork.
   iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" aria-hidden="true"><path d="M2 5Q2 4 4 3L9 1.5h14L28 3q2 1 2 2v23q0 2-2 2H4q-2 0-2-2Z" fill="#141413"/><rect x="5" y="18" width="22" height="9" rx="1.6" fill="#fa500f"/><path stroke="#fff" opacity=".4" d="M5 6h22M5 12h22"/><path stroke="white" stroke-width="2" stroke-linecap="round" d="M13 7.5h6M13 13.5h6M13 21h6"/></svg>`,
 });
@@ -41,7 +41,7 @@ export const TOOLS_CATALOG = Object.freeze([
     path: "/voice",
     model: "Kokoro-82M",
     size: "92 / 326 MB",
-    tagline: "Turn text into natural speech.",
+    tagline: "Choose a voice and save a WAV.",
     description:
       "Kokoro-82M reads drafts, emails, and articles aloud in natural voices, right on your device. Handy for catching clunky sentences before you hit send.",
     tags: ["text to speech", "tts", "speech", "read", "aloud", "audio", "voice", "kokoro", "narrate", "wav", "voiceover", "speak", "reader"],

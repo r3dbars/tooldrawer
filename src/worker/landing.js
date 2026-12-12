@@ -396,7 +396,7 @@ function landingHtml(site) {
 
   const title = "ToolDrawer | Free Local AI Tools for Audio, Photos & PDFs";
   const description =
-    "Transcribe audio, read text aloud, redact PDFs and remove backgrounds in your browser. Files process on your device. Free, no account. Works with Claude and ChatGPT.";
+    "Make voiceovers, clean up recordings and remove photo backgrounds in your browser or a connected chat. ToolDrawer runs on your device without another subscription.";
 
   const pills = [
     `<button type="button" class="pill-btn" data-filter="all" aria-pressed="true">All tools</button>`,
@@ -442,7 +442,7 @@ function landingHtml(site) {
         </li>
         <li class="step">
           <span class="step-n">3</span>
-          <div class="step-tx"><b>Try a sample</b><span>${esc(firstRun(key))}</span></div>
+          <div class="step-tx"><b>Try a sample</b><span>${esc(firstRun(key, key === "chatgpt" ? { id: "voice" } : undefined))}</span></div>
         </li>
       </ol>
     </div>`;
@@ -486,12 +486,12 @@ function landingHtml(site) {
 </header>
 <main class="wrap">
   <section class="hero" aria-labelledby="heroTitle">
-    <h1 id="heroTitle">Tiny AI tools.<em>All yours.</em></h1>
-    <p class="lead">Run AI tools right in your browser. Free, private, and ready without an account.</p>
+    <h1 id="heroTitle">From script <em>to voiceover.</em></h1>
+    <p class="lead">Choose a voice and download the audio. Clean up recordings or edit photos right in chat, without another subscription.</p>
     <img class="cabinet" width="1280" height="853" fetchpriority="high" alt="" src="/art/drawer.webp">
     <div class="search" role="search">
       <label class="search-hit" for="toolSearch"><span class="sr">Search tools</span></label>${MAG}
-      <input id="toolSearch" type="search" placeholder="Search tools..." autocomplete="off" spellcheck="false" enterkeyhint="search" aria-controls="drawer">
+      <input id="toolSearch" type="search" placeholder="What do you want to do?" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-controls="drawer">
       <kbd data-kbd aria-hidden="true">&#8984;K</kbd>
       <button type="button" id="clearSearch" class="clear" aria-label="Clear search" hidden>${CLOSE}</button>
     </div>

@@ -72,16 +72,24 @@ for (const focused of [true, false]) {
     await expect(main).toHaveAttribute("data-panel", "home");
     await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : TOOL_REGISTRY.length);
     await expect(main.getByRole("button", { name: "Favorite Voice", exact: true })).toHaveCount(focused ? 0 : 1);
+    await expect(main.locator(".lib-open strong").nth(0)).toHaveText(focused ? "Turn a recording into text" : "Make a voiceover from a script");
+    await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Remove a photo background");
+    await expect(main.locator(".lib-open strong").nth(2)).toHaveText(focused ? "Hide private details before sharing" : "Clean up a noisy recording");
+    await expect(main).toContainText("No extra subscription");
     for (const width of [320, 728]) {
       await page.setViewportSize({ width, height: 800 });
       await expect.poll(() => main.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
       await page.screenshot({ path: test.info().outputPath("library-" + width + ".png") });
     }
     const search = main.getByRole("searchbox");
+    await search.fill(focused ? "receipts to CSV" : "make a voiceover");
+    await expect(main.locator(".lib-open")).toHaveCount(1);
+    await expect(main.locator(".lib-open")).toContainText(focused ? "Editable CSV" : "8 voices · WAV");
     await search.fill("voice memo");
     await main.getByRole("button", { name: "Favorite Transcribe" }).click();
-    await search.fill("");
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
+    await expect(search).toHaveValue("");
+    await search.fill("voice memo");
     await expect(main.locator(".lib-open")).toHaveCount(1);
     await main.locator(".lib-open").click();
     await expect(main).toHaveAttribute("data-panel", "transcribe");
@@ -93,6 +101,8 @@ for (const focused of [true, false]) {
     await main.getByRole("button", { name: "Redact", exact: true }).click();
     await expect(main.getByRole("textbox")).toHaveValue(text);
     await app.getByRole("button", { name: "Open ToolDrawer home" }).click();
+    await expect(search).toHaveValue("");
+    await expect(main.getByRole("button", { name: "All", exact: true })).toHaveAttribute("aria-pressed", "true");
     await main.getByRole("button", { name: "Recent", exact: true }).click();
     await expect(main.locator(".lib-open").first()).toContainText("Redact");
     await main.getByText("Device & privacy").click();
@@ -109,7 +119,7 @@ for (const focused of [true, false]) {
 
 test("@mcp directory browser fallback filters deep links and switcher", async ({ page }) => {
   await page.goto("/claude/home?tab=voice");
-  await page.getByRole("button", { name: /Transcribe Turn recordings/ }).click();
+  await page.getByRole("button", { name: /Turn a recording into text/ }).click();
   await expect(page).toHaveURL(/\/claude\/transcribe$/);
   await page.locator("#toolSwitch").click();
   await expect(page.locator(".dr-item")).toHaveCount(directoryIds.length);

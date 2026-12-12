@@ -42,8 +42,10 @@ test("plugin starters and CLI examples match the submission and setup guides", a
   const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
   const submission = readFileSync(new URL("../docs/connector-submission.md", import.meta.url), "utf8");
   const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.ok(ui.shortDescription.trim() && ui.shortDescription.length <= 30);
+  assert.ok(submission.includes(ui.shortDescription));
   assert.equal(ui.defaultPrompt.length, 3);
-  for (const [i, tool] of ["Transcribe", "Cutout", "Spreadsheet"].entries())
+  for (const [i, tool] of ["Voice", "Cutout", "Clean Audio"].entries())
     assert.ok(submission.split("\n").some(row => row.startsWith("| " + tool + " ·") && row.includes(ui.defaultPrompt[i])), tool);
   for (const { cmd } of CLI_COMMANDS) assert.ok(readme.includes(cmd), cmd);
   for (const host of ["claude", "chatgpt"]) for (const tool of TOOL_REGISTRY) {
@@ -61,6 +63,7 @@ test("submission cases match live tool names and the ToolDrawer support route", 
   const { positive, negative } = review.test_cases;
   assert.equal(positive.length, 5);
   assert.equal(negative.length, 3);
+  for (const prompt of ui.defaultPrompt) assert.ok(positive.some(example => example.prompt === prompt));
   for (const example of [...positive, ...negative]) {
     assert.ok(example.description.trim() && example.prompt.trim());
   }

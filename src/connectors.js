@@ -23,7 +23,7 @@ export function firstRun(host, tool) {
   if (!tool || tool.id === "transcribe")
     return prefix + "Ask “Open ToolDrawer to transcribe a voice memo.” Try the 11-second sample. The first run downloads about 50 MB.";
   if (tool.id === "voice")
-    return prefix + "Ask “Open ToolDrawer Voice.” Choose a sample and press Play.";
+    return prefix + "Ask “Open ToolDrawer Voice to make a voiceover.” Choose a sample and press Play. Select WAV to save the audio.";
   const action = {
     cutout: "Try a sample, then choose Save transparent PNG.",
     spreadsheet: "Select receipts together, check the totals, then choose Save CSV.",
