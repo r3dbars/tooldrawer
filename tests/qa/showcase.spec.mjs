@@ -97,8 +97,10 @@ test("@showcase intro finishes once, scroll interrupts replay and the slider dir
   await page.locator("#intro").tap();
   await expect.poll(() => intro.evaluate(v => !v.paused && v.currentTime < 5)).toBe(true);
   const scene = page.locator(".scene img").nth(1);
-  await scene.evaluate(el => el.parentElement.scrollIntoView({ block: "center", behavior: "instant" }));
-  await expect.poll(() => intro.evaluate(v => v.paused)).toBe(true);
+  // Centering the demo can leave the bottom of the crew visible on tall screens.
+  await scene.evaluate(el => el.parentElement.scrollIntoView({ block: "start", behavior: "instant" }));
+  await expect(page.locator(".crew")).not.toBeInViewport();
+  await expect.poll(() => intro.evaluate(v => v.paused && !v.ended)).toBe(true);
   const slider = page.getByRole("slider");
   await slider.press("End");
   const pose = () => scene.evaluate(el => el.style.transform);
