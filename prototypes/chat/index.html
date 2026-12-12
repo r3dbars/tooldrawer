@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ToolDrawer — Give your AI a tool drawer</title>
+<style>/* styles */
+/* frame */</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="drawer" viewBox="0 0 40 40"><path fill="currentColor" fill-rule="evenodd" d="M6 5h28q3 0 3 3v9H3V8q0-3 3-3Zm9 5v2q0 1 2 1h6q2 0 2-1v-2ZM3 20h34v12q0 3-3 3H6q-3 0-3-3Zm12 4v2q0 1 2 1h6q2 0 2-1v-2Z"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+  <symbol id="tick" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+</svg>
+<div class="stage">
+  <header>
+    <h1>ToolDrawer</h1>
+    <button class="primary add" aria-haspopup="dialog">Add ToolDrawer</button>
+  </header>
+  <main tabindex="0" aria-label="Scroll through the ToolDrawer demo">
+    <div class="thread">
+      <section class="opening" aria-label="Before adding ToolDrawer">
+        {{question}}
+        <div class="answer">
+          <div class="author">{{icon:openai}} ChatGPT <span>· Demo</span></div>
+          <div class="bubble reply">I can edit the script, but I can’t record it in this chat.</div>
+        </div>
+        <button class="bridge" aria-label="Connect ToolDrawer MCP in the demo and try again">
+          <span class="kit" aria-hidden="true">
+            <span class="half left"><span class="key">{{icon:openai}}</span><i class="cord"></i><i class="plug"></i></span>
+            <span class="half right"><span class="key"><svg><use href="#drawer"/></svg></span><i class="cord"></i><i class="plug"></i></span>
+            <span class="pulse"></span>
+          </span>
+          <span class="connect"><svg class="icon"><use href="#next"/></svg><b>Scroll to connect ToolDrawer</b></span>
+          <span class="note">MCP demo · No install needed</span>
+        </button>
+      </section>
+      <section id="again" aria-label="With ToolDrawer">
+        <div class="enter">{{question}}</div>
+        <div class="answer enter" id="voice">
+          <div class="author"><svg><use href="#drawer"/></svg> ToolDrawer <span>· Voice</span></div>
+          <div class="bubble reply tool">
+            <div class="row"><strong>Here’s your voiceover.</strong><a class="save" id="download-audio" aria-label="Save voiceover MP3"><svg class="icon"><use href="#save"/></svg></a></div>
+            <div class="tape"><img alt="See-through orange ToolDrawer cassette" src="{{file:tape.webp}}"></div>
+            <div class="transport">
+              <button id="play" aria-label="Play voiceover"><svg viewBox="0 0 24 24"><path d="M6 3Q6 1 8 2L22 11Q23 12 22 13L8 22Q6 23 6 21Z"/></svg></button>
+              <div class="wave"><div class="bars"></div><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Seek voiceover"></div>
+              <time>0:07</time>
+            </div>
+            <div class="voices" role="group" aria-label="Choose a voice">
+              <button aria-pressed="true">Heart <span>US</span></button>
+              <button aria-pressed="false">George <span>UK</span></button>
+            </div>
+            <audio preload="metadata" src="{{file:heart.mp3}}"></audio><audio preload="metadata" src="{{file:george.mp3}}"></audio>
+            <small id="error" role="status"></small>
+            <div class="loading" aria-hidden="true"><div class="equalizer"><i></i><i></i><i></i><i></i><i></i></div>Making your voiceover…</div>
+          </div>
+        </div>
+      </section>
+      <section id="lemon" aria-label="Removing a background">
+        <div class="bubble ask photo enter"><img src="{{file:grove.webp}}" alt="A sunlit lemon in a green orchard">Just the lemon, please.</div>
+        <div class="answer enter">
+          <div class="author"><svg><use href="#drawer"/></svg> ToolDrawer <span>· Cutout</span></div>
+          <div class="bubble reply tool">
+            <button class="checker" aria-label="Show original lemon photo" aria-pressed="false"><img alt="Lemon with the background removed" src="{{file:cutout.webp}}"><img class="original" alt=""></button>
+            <div class="row"><button class="compare">Show original</button><a class="save" id="download-lemon" download="lemon.png" aria-label="Save transparent lemon PNG"><svg class="icon"><use href="#save"/></svg></a></div>
+          </div>
+        </div>
+      </section>
+      <section id="boot" aria-label="Making a coloring sheet">
+        <div class="bubble ask photo enter"><img src="{{file:boot.webp}}" alt="Glossy red ankle boot on a pink backdrop">Can you make this a coloring page?</div>
+        <div class="answer enter">
+          <div class="author"><svg><use href="#drawer"/></svg> ToolDrawer <span>· Trace</span></div>
+          <div class="bubble reply tool">
+            <div class="wipe"><img src="{{file:trace.png}}" alt="Black line drawing of the same boot"><img class="original" alt="">
+              <span class="divider" aria-hidden="true"><b>‹ ›</b></span>
+              <input aria-label="Reveal original boot photo" id="reveal" type="range" min="0" max="100" value="45">
+            </div>
+            <div class="row"><button class="outline">Show drawing</button><a class="save" id="download-boot" download="coloring-page.png" aria-label="Save coloring page PNG"><svg class="icon"><use href="#save"/></svg></a></div>
+          </div>
+        </div>
+      </section>
+      <footer class="enter">
+        <h2>Give your AI<br>a tool drawer.</h2>
+        <p>Make voiceovers, cut out photos and turn pictures into coloring pages. All in chat.</p>
+        <button class="primary add" aria-haspopup="dialog">Add ToolDrawer <svg class="icon"><use href="#next"/></svg></button>
+        <div class="platforms">{{icon:openai}} ChatGPT {{icon:claude-color}} Claude {{icon:codex-color}} Codex</div>
+        <button class="restart">↺ &nbsp;Replay demo</button>
+      </footer>
+    </div>
+  </main>
+  <dialog aria-labelledby="title">
+    <button class="close" aria-label="Close">×</button>
+    <h2 id="title"></h2>
+    <div id="script"><p>When life gives you lemons, make something bright. Freshly squeezed, ice cold, and just a little bit fizzy.</p></div>
+    <div id="setup">
+      <p>Choose where to add ToolDrawer.</p>
+      <div class="hosts" role="group" aria-label="Your app">
+        <button data-host="chatgpt">{{icon:openai}} ChatGPT</button>
+        <button data-host="claude">{{icon:claude-color}} Claude</button>
+        <button data-host="codex">{{icon:codex-color}} Codex</button>
+      </div>
+      <p id="instructions"></p>
+      <code tabindex="0"></code>
+      <button id="copy"></button>
+      <a class="primary" target="_blank" rel="noopener noreferrer"></a>
+      <small id="status" role="status"></small>
+    </div>
+  </dialog>
+</div>
+<script>/* script */</script>
+</body>
+</html>
