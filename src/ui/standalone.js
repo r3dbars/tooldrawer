@@ -1,11 +1,22 @@
 import { boot } from "./app.js";
-import { pageData, renderGuide } from "../guides.js";
+let active;
 
-// In-page switches preserve unsaved work. Keep share metadata, structured
-// data and the visible instructions in sync without a navigation or fetch.
-function syncPage(id) {
+// The first guide is server-rendered. Fetch other guides only on a switch.
+async function syncPage(id) {
+  active = id;
   const guide = document.getElementById("tool-guide");
-  if (!guide || guide.dataset.tool === id) return;
+  if (!guide) return;
+  guide.hidden = guide.dataset.tool !== id;
+  if (!guide.hidden) return;
+  const src = "/guides.js?v=__GUIDE_VERSION__";
+  const module = await import(src).catch(() => null);
+  if (active !== id) return;
+  if (!module) {
+    document.title = id + " | ToolDrawer";
+    return;
+  }
+  const { pageData, renderGuide } = module;
+  guide.hidden = false;
   const canonical = document.querySelector('link[rel="canonical"]');
   const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
   document.title = title;

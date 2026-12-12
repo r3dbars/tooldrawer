@@ -697,3 +697,23 @@
 .quote-result { display: block; font-weight: 650 }
 .quote-context { margin: 6px 0; color: var(--soft); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text }
 .quote-context mark { background: #ffcf99; color: #231b17 }
+
+.studio .review-result, .studio .review-list { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere }
+.studio .review-result:empty { display:none }
+.studio .review-result .note {white-space:pre-line}
+.studio .review-list {max-height:45vh;overflow:auto;overscroll-behavior:contain;padding:4px}
+.studio .review-field {width:100%;min-width:0;min-height:48px;font-size:16px}
+.studio .review-option, .studio .revision {
+  display:grid; gap:8px; padding:14px; border-radius:12px;
+  background:#232320; border:1px solid var(--edge); text-align:left;
+  line-height:1.5; white-space:pre-wrap;
+}
+.studio .review-option {grid-template-columns:22px minmax(0,1fr);cursor:pointer}
+.studio .review-option:has(:checked) {border-color:#ff754677;background:#332720}
+.studio .review-option input {min-height:0;padding:0;box-shadow:none;width:20px;height:20px;margin:2px 0;accent-color:var(--orange)}
+.studio .revision strong {color:var(--orange)}
+.studio .photo-preview {display:block;width:100%;height:auto;max-width:540px;justify-self:center;border-radius:14px}
+.studio .photo-preview.brush {touch-action:none;cursor:crosshair}
+.studio .photo-preview.dumpling {max-width:256px}
+.studio .photo-range {display:grid;align-items:center;grid-template-columns:66px minmax(0,1fr);gap:12px;min-height:44px}
+.studio .photo-range input {height:44px;margin:0}

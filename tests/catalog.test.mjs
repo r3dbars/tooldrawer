@@ -14,6 +14,12 @@ const calls = {
   caption: "caption",
   audiobook: "audiobook",
   clip: "clip",
+  trace: "trace",
+  erase: "erase",
+  compare: "compare",
+  client_check: "client-check",
+  fit_thread: "fit-thread",
+  dumpling: "dumpling",
 };
 
 test("each live tool has one direct MCP call and one catalog entry", () => {

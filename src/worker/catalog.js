@@ -156,6 +156,12 @@ function stem(word) {
 // For example "fan noise in a voice memo" has both Voice and Transcribe tags.
 const outcomes = {
   voice: /\b(?:tts|voiceover|voice over|recording that says|read (?:\w+ ){0,3}aloud|speak|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
+  trace: /\b(?:tracing|coloring|colouring|outline|stencil|line art)\b/,
+  erase: /\b(?:inpaint|retouch|leash|eraser|erase (?!the background)|remove (?:a |the )?(?:distraction|object))\b/,
+  compare: /\b(?:revisions?|versions|estimates?|what changed|diff)\b/,
+  "client-check": /\b(?:wrong client|proposal|recipient|client names?)\b/,
+  "fit-thread": /\b(?:thread|relevant messages|chat history)\b/,
+  dumpling: /\b(?:dumpling|reaction gif|animated sticker)\b/,
   transcribe: /\b(?:stt|transcri\w*|dictat\w*|voicemail|into writing|write (?:out|down)|type up)\b/,
   redact: /\b(?:redact\w*|mask\w*|censor\w*|scrub|hide|obscure|cover|blur|black out|block(?:ed|ing)? out|anonym\w*)\b/,
   "clean-audio": /\b(?:denoise|noise|noisy|hiss\w*|buzz\w*|static|hum|humming|rumble|chatter|keyboard clicks|muffle\w*|clean up)\b/,
@@ -168,6 +174,9 @@ const outcomes = {
 };
 
 function outcomeScore(id, phrase) {
+  if (id === "trace" && /\b(?:colou?ring|tracing|outline|stencil|line art|drawing)\b/.test(phrase)) return 32;
+  if (id === "erase" && /\b(?:brush (?:over|out)|leash|retouch|inpaint|blemish|(?:remove|erase|paint out) (?:\w+ ){0,3}(?:object|distraction|smudge))\b/.test(phrase)) return 28;
+  if (id === "fit-thread" && /\b(?:thread|chat (?:history|context)|conversation|relevant messages)\b/.test(phrase)) return 30;
   // Disambiguate by medium. "Transcribe" can refer to a scan, and
   // "transcript" may be how to find a clip rather than the desired result.
   // Editing pauses takes precedence over the generic request to trim a clip.

@@ -77,6 +77,7 @@ export async function examples(id, ctx) {
       ),
     );
   }
+  if (id === "trace" || id === "erase") id = "cutout";
   const path =
     id === "cutout" ? "art/drawer.webp" : id === "clean-audio" ? "examples/street.m4a" : "examples/story.mp4";
   const res = await fetch(assetBase + "/" + path, { signal: ctx.signal });

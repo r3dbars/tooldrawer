@@ -86,6 +86,7 @@ export function actions(ctx, area, name) {
       copy.textContent = "Copied";
     } catch {
       if (attempt !== revision) return;
+      area.hidden = false;
       area.select();
       copy.textContent = "Select & copy";
     }

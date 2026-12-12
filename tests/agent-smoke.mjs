@@ -68,4 +68,4 @@ for (const { id, path, mcpToolName } of TOOLS_CATALOG.filter(t => t.status === "
   assert.equal(tool.limitation, g.limit);
   await html.body.cancel();
 }
-console.log("Verified MCP discovery, skill digest, favicon, format negotiation and ten tool references.");
+console.log("Verified MCP discovery, skill digest, favicon, format negotiation and all tool references.");

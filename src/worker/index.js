@@ -1,5 +1,5 @@
 import { HOSTED_MCP_URL } from "../connectors.js";
-import { UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import { GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -106,6 +106,12 @@ const DRAWER_TOOLS = [
     "clip",
     "Find a spoken passage in an English recording and trim it by transcript. The user picks audio or video locally. The saved excerpt is audio only."
   ),
+  drawerTool("trace", "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Adjust the amount of detail and the ink darkness. Files are chosen locally."),
+  drawerTool("erase", "Brush away a small object in a photo. Pick a picture and adjust the brush size. Paint over a small distraction and choose Erase. Files are chosen locally."),
+  drawerTool("compare", "Compare revisions and see exactly what moved. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
+  drawerTool("client_check", "Find leftover client names before sending a proposal. Pick a proposal or paste the draft. Enter the intended recipient and choose Check names. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
+  drawerTool("fit_thread", "Pick relevant messages for your next chat. Paste the conversation with speaker labels or choose a text file. Enter a question and character budget to rank the messages. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
+  drawerTool("dumpling", "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Preview the dumpling acting out your expression. Files are chosen locally."),
 ];
 
 const TOOLS = [
@@ -185,7 +191,7 @@ const TOOLS = [
         },
         text: {
           type: "string",
-          description: "Optional text already in chat for Voice, Audiobook, or Redact. Pick private files in the local panel.",
+          description: "Optional text already in chat for Voice, Audiobook, Redact, What Changed?, Wrong Client Check or Fit This Thread. Pick private files in the local panel.",
         },
         voice: {
           type: "string",
@@ -291,9 +297,9 @@ function buildLiveToolResult(tool, args, origin) {
   }
 
   const payload = { tab: tool.id, webUrl: toolWebUrl(tool, origin) };
-  if (["redact", "audiobook"].includes(tool.id) && typeof args.text === "string" && args.text) payload.text = args.text;
+  if (["redact", "audiobook", "fit-thread", "client-check", "compare"].includes(tool.id) && typeof args.text === "string" && args.text) payload.text = args.text;
   const next = payload.text?.trim()
-    ? "Review the prefilled text and select " + (tool.id === "redact" ? "Review text." : "Set up chapters.")
+    ? "Review the prefilled text and select " + (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.")
     : "Select “" + tool.pick + "” inside the panel or try a sample.";
   payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.`;
   return textResult(payload, true);
@@ -705,10 +711,12 @@ ${urls.join("\n")}
       }
     }
 
-    if (isReadMethod && (url.pathname === "/tools.css" || url.pathname === "/tools.js")) {
-      const js = url.pathname === "/tools.js";
-      const current = url.searchParams.get("v") === (js ? JS_VERSION : CSS_VERSION);
-      return new Response(request.method === "HEAD" ? null : js ? TOOLS_JS : TOOLS_CSS, {
+    if (isReadMethod && ["/tools.css","/tools.js","/guides.js"].includes(url.pathname)) {
+      const js = url.pathname.endsWith(".js");
+      const [version, data] = url.pathname === "/guides.js" ? [GUIDE_VERSION,GUIDE_JS] :
+        js ? [JS_VERSION,TOOLS_JS] : [CSS_VERSION,TOOLS_CSS];
+      const current = url.searchParams.get("v") === version;
+      return new Response(request.method === "HEAD" ? null : data, {
         headers: {
           "content-type": js ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
           "cache-control": current ? "public, max-age=31536000, immutable" : "no-store",

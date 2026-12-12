@@ -1,6 +1,6 @@
 ---
 name: tooldrawer
-description: Choose and open a local ToolDrawer panel for speech, transcription, audio cleanup, captions, clips, audiobooks, background removal, redaction, OCR or receipt and table extraction.
+description: Open local ToolDrawer panels for speech, audio editing, captions, image editing, stickers, redaction, OCR, receipt extraction, document comparison, client names or thread excerpts.
 ---
 
 # ToolDrawer
@@ -13,6 +13,12 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Transcribe a recording or microphone input | `transcribe` | `transcribe_audio` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
 | Create English SRT or VTT subtitles | `caption` | `caption` |
+| Turn a photo into a coloring sheet | `trace` | `trace` |
+| Brush out a distraction | `erase` | `erase` |
+| Check two revisions | `compare` | `compare` |
+| Check proposal recipient names | `client-check` | `client_check` |
+| Select thread excerpts for chat | `fit-thread` | `fit_thread` |
+| Animate a selfie reaction as a dumpling | `dumpling` | `dumpling` |
 | Find a spoken phrase and trim a WAV clip | `clip` | `clip` |
 | Narrate a PDF or long text in chapters | `audiobook` | `audiobook` |
 | Remove an image background for a transparent PNG | `cutout` | `cutout` |

@@ -3,10 +3,10 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Choose and open a local ToolDrawer panel for speech, transcription, audio cleanup, captions, clips, audiobooks, background removal, redaction, OCR or receipt and table extraction.",
+      "description": "Open local ToolDrawer panels for speech, audio editing, captions, image editing, stickers, redaction, OCR, receipt extraction, document comparison, client names or thread excerpts.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:88b1db1b533eef5e56d1dc417fb7cbe92de37900124e54ba13945445cf67e3ab"
+      "digest": "sha256:b44de352d656b09828bf0d1438e5decfeb9b72b5fc18ab6303f51d59d22af58f"
     }
   ]
 }

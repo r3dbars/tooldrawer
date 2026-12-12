@@ -10,9 +10,21 @@ const tabs = {
   read_aloud: "voice", transcribe_audio: "transcribe", redact: "redact", clean_audio: "clean-audio",
   cutout: "cutout", extract: "extract", spreadsheet: "spreadsheet", caption: "caption",
   audiobook: "audiobook", clip: "clip",
+  trace: "trace",
+  erase: "erase",
+  compare: "compare",
+  client_check: "client-check",
+  fit_thread: "fit-thread",
+  dumpling: "dumpling",
 };
 // These exercise ToolDrawer discovery, separate from a chat model choosing a tool.
 const prompts = {
+  trace: "Make a coloring sheet from my toy photo",
+  erase: "Erase a leash from my photo",
+  compare: "Compare two versions of an estimate",
+  "client-check": "Check a proposal for the wrong client",
+  "fit-thread": "Find relevant messages in a long thread",
+  dumpling: "Make a dumpling reaction GIF from my selfie",
   voice: "Read my draft aloud",
   transcribe: "Turn this voice memo into a transcript",
   redact: "Hide contact details in a screenshot",
@@ -82,7 +94,7 @@ try {
       for (const [key, value] of Object.entries(args)) assert.equal(output[key], value);
     }
   }
-  console.log("SDK verified discovery, all 10 direct and 10 routed calls, and", uri);
+  console.log("SDK verified discovery, all 16 direct and 16 routed calls, and", uri);
 } finally {
   await client.close();
 }

@@ -25,7 +25,7 @@ test("@design @site sitemap lists only canonical public pages and live tools", a
   const urls = Array.from(xml.matchAll(/<loc>([^<]+)<\/loc>/g), match => match[1].trim());
   const live = TOOLS_CATALOG.filter(tool => tool.status === "live");
   const paths = ["/", ...live.map(tool => tool.path), "/docs", "/privacy", "/terms"];
-  expect(new Set(urls).size).toBe(14);
+  expect(new Set(urls).size).toBe(20);
   expect(urls.sort()).toEqual(paths.map(path => new URL(path, baseURL).href).sort());
 
   for (const url of urls) {
