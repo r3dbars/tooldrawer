@@ -236,6 +236,7 @@ export function mountDrawer(tool, options) {
       if (!art.hasAttribute("src")) art.src = assetBase + "/art/" + tool.art + ".webp";
       view();
     },
+    dispose: reset,
     onDeactivate() {
       if (job) stop();
       body.querySelectorAll("video,audio").forEach((m) => m.pause());

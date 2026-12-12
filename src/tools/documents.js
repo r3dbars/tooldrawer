@@ -80,7 +80,7 @@ function redact(ctx, pages) {
     const current = pages[page];
     visited.add(page);
     exportBtn.disabled = !!drag || visited.size < pages.length;
-    canvas.style.setProperty("--ratio", current.canvas.width / current.canvas.height);
+    sheet.style.setProperty("--ratio", current.canvas.width / current.canvas.height);
     paint(canvas, current);
     prev.disabled = !!drag || !page;
     next.disabled = !!drag || page === pages.length - 1;
@@ -97,11 +97,41 @@ function redact(ctx, pages) {
       ((e.clientY - b.top) * canvas.height) / b.height,
     ];
   };
+  // The lens mirrors the already masked canvas. It never touches export pixels.
+  const sheet = el("div", "mask-sheet");
+  const lens = el("canvas", "mask-lens");
+  lens.width = 224;
+  lens.height = 144;
+  lens.hidden = true;
+  lens.setAttribute("aria-hidden", "true");
+  sheet.append(canvas, lens);
+  function magnify(e) {
+    if (e.pointerType !== "touch") return;
+    const [x, y] = point(e);
+    const k = canvas.width / canvas.getBoundingClientRect().width / 5;
+    const g = lens.getContext("2d");
+    g.clearRect(0, 0, 224, 144);
+    g.drawImage(canvas, x - 112*k, y - 72*k, 224*k, 144*k, 0, 0, 224, 144);
+    g.strokeStyle = "#ef542d";
+    g.lineWidth = 3;
+    g.beginPath();
+    g.arc(112, 72, 9, 0, 2*Math.PI);
+    g.stroke();
+    lens.style.left = x > canvas.width/2 ? "4px" : "auto";
+    lens.style.top = y > canvas.height/2 ? "4px" : "auto";
+    lens.hidden = false;
+  }
   canvas.onpointerdown = (e) => {
-    if (drag || e.button !== 0) return;
+    if (drag && e.pointerType === "touch") {
+      // A pinch must never turn the first contact into a tap that removes a mask.
+      canvas.onpointercancel(drag);
+      return;
+    }
+    if (drag || e.button !== 0 || e.isPrimary === false) return;
     canvas.setPointerCapture(e.pointerId);
     drag = e;
     draw();
+    magnify(e);
   };
   const rectangle = (e) => {
     const [x, y] = point(e),
@@ -115,11 +145,13 @@ function redact(ctx, pages) {
       draw();
       c.fillStyle = "#ef542dbb";
       c.fillRect(...rectangle(e));
+      magnify(e);
     }
   };
   canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
     if (drag?.pointerId !== e.pointerId) return;
     drag = null;
+    lens.hidden = true;
     draw();
   };
   canvas.onpointerup = (e) => {
@@ -141,6 +173,7 @@ function redact(ctx, pages) {
       }
     }
     drag = null;
+    lens.hidden = true;
     draw();
   };
   const nav = pages.length > 1 ? line(prev, index, next) : line(index);
@@ -173,7 +206,7 @@ function redact(ctx, pages) {
   draw();
   ctx.show(
     el("div", "note", "Review every page. Tap a word or mask to toggle it. Drag to cover anything missed."),
-    canvas,
+    sheet,
     nav,
     line(undo, exportBtn),
   );

@@ -255,18 +255,22 @@ export function createVoiceTool({
   const deckLeft = $("#v-deckLeft");
   const deckHeader = $(".deck-top");
   const modelSelect = $("#v-model");
-  let choice;
+  let choice, clearing, preferenceRevision = 0;
   async function prepareChoice() {
+    const token = ++preferenceRevision;
+    if (clearing) await clearing;
+    if (token !== preferenceRevision) return;
     let saved;
     try { saved = localStorage.getItem("tooldrawer:voice-model"); } catch {}
     const [available, small] = await Promise.all([engine.canAccelerate(), preferSmallVoice(saved)]);
-    if (!available || small) {
-      modelSelect.value = "small";
-      engine.setSmallModel(true);
-    }
+    if (token !== preferenceRevision) return;
+    modelSelect.value = !available || small ? "small" : "fast";
+    engine.setSmallModel(modelSelect.value === "small");
     modelSelect.hidden = !available;
   }
   modelSelect.addEventListener("change", () => {
+    preferenceRevision++;
+    choice = Promise.resolve();
     cancelSynthesis();
     engine.setSmallModel(modelSelect.value === "small");
     try { localStorage.setItem("tooldrawer:voice-model", modelSelect.value); } catch {}
@@ -732,10 +736,19 @@ export function createVoiceTool({
 
   $("#v-cancel").addEventListener("click", cancelSynthesis);
 
-  function cancelSynthesis() {
+  // Keep one script-free model load across quick sample changes. Actual
+  // synthesis and explicit cancellation never wait for the next interaction.
+  let preparation, releaseTimer;
+  function cancelSynthesis(keepLoad = false) {
+    clearTimeout(releaseTimer);
+    if (keepLoad === true && preparation) {
+      releaseTimer = setTimeout(() => { if (preparation) cancelSynthesis(); }, 1500);
+    } else if (state.synthesizing || preparation) {
+      preparation = null;
+      engine.cancel();
+    }
     if (!state.synthesizing) return;
     revision++;
-    engine.cancel();
     setSynthesizingVisual(false);
     setProgress(null);
     syncDeckHeader();
@@ -794,6 +807,7 @@ export function createVoiceTool({
     // Unlock only on a cache miss, never on pause, export, replay or seek.
     if (autoPlay) unlockAudioGesture();
     setSynthesizingVisual(true);
+    clearTimeout(releaseTimer);
     const job = ++revision;
 
     try {
@@ -813,8 +827,7 @@ export function createVoiceTool({
           setProgress(45 + 55 * i / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
           onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
         };
-        if (engine.ready) generating();
-        const out = await engine.run({ text: sentences[i], voice: voice.id }, event => {
+        const report = event => {
           if (job !== revision) return;
           if (event.phase === "ready") {
             onCacheChanged?.();
@@ -827,7 +840,24 @@ export function createVoiceTool({
               ? "Switching to CPU…" : mb ? `Loading · ${mb}/~${size} MB` : `Preparing Kokoro · ~${size} MB`);
             onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
           }
-        });
+        };
+        if (preparation || !engine.ready) {
+          if (!preparation) {
+            const load = { report };
+            preparation = load;
+            load.done = engine.run({ prepare: true }, event => {
+              load.latest = event;
+              load.report(event);
+            }).finally(() => { if (preparation === load) preparation = null; });
+          } else {
+            preparation.report = report;
+            if (preparation.latest) report(preparation.latest);
+          }
+          await preparation.done;
+          if (job !== revision) return null;
+        }
+        generating();
+        const out = await engine.run({ text: sentences[i], voice: voice.id }, report);
         if (job !== revision) return null;
         sampleRate = out.sampling_rate || 24000;
         const segDur = out.audio.byteLength / 2 / sampleRate;
@@ -886,8 +916,8 @@ export function createVoiceTool({
     }
   }
 
-  function invalidateTake(morphWave = true) {
-    cancelSynthesis();
+  function invalidateTake(morphWave = true, keepLoad = false) {
+    cancelSynthesis(keepLoad);
     clearTimeout(progressTimer);
     setProgress(null);
     state.dragging = false;
@@ -1001,7 +1031,7 @@ export function createVoiceTool({
     if (v && v !== state.voice) setVoiceUI(v);
     state.text = sample.text;
     editor.value = sample.text;
-    invalidateTake(true);
+    invalidateTake(true, true);
   }
 
   chipEls.forEach((c) =>
@@ -1294,7 +1324,8 @@ export function createVoiceTool({
     id: "voice",
     onActivate() {
       choice ??= prepareChoice();
-      choice.then(() => { if (!container.hidden) void engine.warm(); });
+      const token = preferenceRevision;
+      choice.then(() => { if (token === preferenceRevision && !container.hidden) void engine.warm(); });
       onStatusHtml?.(engine.ready ? `<b>Kokoro</b> · ${engine.backend}` : "<b>Kokoro 82M</b> · Local");
       requestAnimationFrame(() => {
         resize();
@@ -1307,7 +1338,11 @@ export function createVoiceTool({
       audio.pause();
       if (state.editing) exitEdit();
     },
-    clearCache() {
+    dispose() { engine.clear(); },
+    clearCache(deletion) {
+      clearing = deletion;
+      preferenceRevision++;
+      choice = null;
       cancelSynthesis();
       engine.clear();
       for (const take of takeCache.values()) URL.revokeObjectURL(take.url);

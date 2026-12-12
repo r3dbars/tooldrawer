@@ -1,3 +1,4 @@
+import { HOSTED_MCP_URL } from "../connectors.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const EM_DASH = /\u2014/g;
@@ -316,7 +317,7 @@ export function renderDocsPage(origin) {
 
     <h2>Connect to your AI client</h2>
     <p>Use ToolDrawer’s remote MCP server URL. ToolDrawer needs no account or API key.</p>
-    <div class="codebox"><code>${escapedMcpUrl}</code></div>
+    <div class="codebox"><code>${escapeHtml(HOSTED_MCP_URL)}</code></div>
     <h3>Claude</h3>
     <p>On the web or desktop, open <strong>Plugins</strong> (formerly <strong>Customize</strong>) and find <strong>Connectors</strong>. Choose <strong>Add custom connector</strong>, paste the URL and select <strong>No sign-in</strong>. Enable ToolDrawer in chat. Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>.</p>
     <p>Claude Free allows one custom connector. Team and Enterprise workspaces may need an owner to add it. <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Claude setup guide</a></p>

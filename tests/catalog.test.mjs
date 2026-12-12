@@ -40,6 +40,23 @@ test("every live example prompt finds its own tool first", () => {
   }
 });
 
+for (const [query, expected] of [
+  ["Can you read this email out loud before I send it?", "read_aloud"],
+  ["Turn my meeting recording into a written transcript", "transcribe_audio"],
+  ["Black out my phone number on this PDF", "redact"],
+  ["Remove the hiss from my voice memo", "clean_audio"],
+  ["Make the background of my headshot transparent", "cutout"],
+  ["I need the words in this screenshot as editable text", "extract"],
+  ["Put the line items from this receipt photo into Excel", "spreadsheet"],
+  ["Make an SRT subtitle file for my interview recording", "caption"],
+  ["I want to listen to this Markdown book chapter by chapter", "audiobook"],
+  ["Save just the part of the meeting where we discussed pricing", "clip"],
+]) {
+  test(`top discovery match for "${query}"`, () => {
+    assert.equal(searchCatalog(query).liveMatches[0]?.mcpToolName, expected);
+  });
+}
+
 test("outcome searches distinguish similar audio and document tasks", () => {
   for (const [query, name] of [
     ["read", "read_aloud"],

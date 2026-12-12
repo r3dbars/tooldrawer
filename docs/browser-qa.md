@@ -18,6 +18,12 @@ npm run qa -- --grep "switch samples" --headed --debug
 
 Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command covers unit tests, the production build, a dry run and HTTP/MCP contracts. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
+## Repeat inference tests with fewer downloads
+
+Run `npm run models -- --cache` once to verify the public weights and keep them under `dist/qa-models`. Then use `QA_MODEL_CACHE=1 npm run qa -- --grep @voice`. Chrome still loads the real model, synthesizes speech and decodes the WAV. Playwright serves matching model files from disk. Missing files, runtime scripts and samples still need a connection. The cache contains public weights only.
+
+Leave the flag unset to test actual model delivery. The standalone audio benchmark always uses real requests and an isolated browser profile. Its playback measurement begins at the click and ends when the generated recording’s playback clock advances. It excludes the silent unlock clip.
+
 ## Check an interruption or a mobile complaint
 
 Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the same local server and reports as the other browser tests. Add `--grep` and one of the patterns below to narrow a run.
@@ -32,6 +38,12 @@ Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the 
 | Setup or data handling | `"@connect\|@privacy\|@widget"` | Check the provider destination, denied clipboard access, late host input and synthetic markers in requests and browser storage. |
 
 The phone and tablet profiles in this suite run in Chrome. For a Safari check on an iPhone or simulator, open Voice, select Draft check, press Play, switch to Pitch while generation is in progress and press Play again. Expect only Pitch to finish. Pause and resume, switch back, and check that the toolbar leaves the controls and footer reachable. Keep signed-in Claude and ChatGPT checks separate.
+
+## Stress tests and connector checks
+
+Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, microphone loss, browser history, private links and export integrity. Use `--grep "15 rapid taps"` to reproduce repeated Play and sample changes. This case checks the number of inference workers, which script generated audio, and which audio actually played. Use `--grep "cache access|reading caches|CacheStorage"` to try restricted environments.
+
+`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and all 20 direct and routed launches. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
 ## Reproduce a Voice complaint
 

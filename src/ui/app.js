@@ -188,7 +188,7 @@ function syncUrl(tabId) {
     const qs = params.toString();
     const next = def.path + (qs ? `?${qs}` : "") + window.location.hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
-    if (next !== cur) history.replaceState(history.state, "", next);
+    if (next !== cur) history.pushState(null, "", next);
   } catch {
     // Sandboxed contexts can refuse history writes. Routing still works in memory.
   }
@@ -332,6 +332,10 @@ function readWidget(globals) {
   if (toolInput) handleToolInput({ arguments: toolInput });
 }
 
+function stopActiveTool() {
+  state.mountedTools.get(state.activeTab)?.onDeactivate?.();
+}
+
 function connectHost() {
   app.ontoolinput = handleToolInput;
   app.ontoolresult = handleToolResult;
@@ -347,7 +351,22 @@ function connectHost() {
   };
   // A slow handshake can still succeed. Keep the frame embedded throughout.
   let timer = setTimeout(fallback, 2500);
+  let closed = false;
+  app.addEventListener("toolcancelled", stopActiveTool);
+  app.onteardown = () => {
+    closed = true;
+    clearTimeout(timer);
+    timer = null;
+    window.removeEventListener("openai:set_globals", onGlobals);
+    state.connected = false;
+    for (const tool of state.mountedTools.values()) {
+      tool.onDeactivate?.();
+      tool.dispose?.();
+    }
+    return {};
+  };
   app.connect().then(() => {
+    if (closed) return;
     clearTimeout(timer);
     window.removeEventListener("openai:set_globals", onGlobals);
     state.connected = true;
@@ -356,10 +375,17 @@ function connectHost() {
   }, fallback);
 }
 
-// Shareable links and non-UI host fallbacks: /voice?text=...&voice=af_bella
+// New links keep scripts in the fragment. Accept older query links too.
 function applyQueryPrefill(route) {
   const params = new URLSearchParams(window.location.search);
-  const text = params.get("text");
+  const fragment = new URLSearchParams(window.location.hash.slice(1));
+  const text = fragment.get("text") ?? params.get("text");
+  if (fragment.has("text") || params.has("text")) {
+    const clean = new URL(location.href);
+    clean.searchParams.delete("text");
+    if (fragment.has("text")) clean.hash = "";
+    try { history.replaceState(history.state, "", clean); } catch { /* restricted host */ }
+  }
   const voice = params.get("voice");
   if (!(text && text.trim()) && !voice) return;
   const args = {};
@@ -660,6 +686,7 @@ function setupDrawer() {
   document.addEventListener(
     "keydown",
     (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
       const isK =
         (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K");
 
@@ -984,9 +1011,13 @@ function setupStandalone() {
     clearCacheBtn.disabled = true;
     clearCacheBtn.textContent = "Clearing...";
     try {
-      for (const tool of state.mountedTools.values()) tool.clearCache?.();
-      const names = await caches.keys();
-      await Promise.all(names.map((n) => caches.delete(n)));
+      const deletion = (async () => {
+        const owned = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1"]);
+        const names = (await caches.keys()).filter(name => owned.has(name));
+        await Promise.all(names.map(n => caches.delete(n)));
+      })().catch(() => {}); // Private browsing may disable Cache Storage.
+      for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
+      await deletion;
       await refreshCacheInfo();
     } catch {
       // Cache Storage may be unavailable; nothing to clear.
@@ -998,6 +1029,13 @@ function setupStandalone() {
 
   setupModal();
   setupPageDrop();
+  window.addEventListener("popstate", () => {
+    const id = initialTab().id;
+    if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+    if (state.modalOpen) closeAddModal();
+    if (id !== state.activeTab) setActiveTab(id, false, { updateUrl: false });
+    syncTitle(id);
+  });
 
   if (toolByPath(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
     syncTitle(state.activeTab);
@@ -1079,6 +1117,10 @@ export async function boot(host) {
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
   state.activeTab = route.id;
   mountAllTools();
+  window.addEventListener("pagehide", stopActiveTool);
+  window.addEventListener("pageshow", event => {
+    if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
+  });
   window.addEventListener("paste", event => {
     const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
     if (state.modalOpen || state.drawerOpen || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;

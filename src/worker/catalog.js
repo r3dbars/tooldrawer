@@ -152,7 +152,8 @@ function scoreTool(entry, tokens, phrase) {
 
   let score = 0;
   let hits = 0;
-  for (const token of tokens) {
+  let firstHit = Infinity;
+  for (const [index, token] of tokens.entries()) {
     let best = 0;
     for (const f of fields) {
       if (f.words.some((w) => wordMatches(w, token))) {
@@ -160,6 +161,7 @@ function scoreTool(entry, tokens, phrase) {
       }
     }
     if (best > 0) {
+      if (!hits) firstHit = index;
       hits += 1;
       score += best;
     }
@@ -170,7 +172,7 @@ function scoreTool(entry, tokens, phrase) {
   }
   // Reward tools that match more of the request.
   if (tokens.length > 1 && hits === tokens.length) score += 3;
-  return score;
+  return { score, firstHit };
 }
 
 /**
@@ -197,7 +199,7 @@ export function searchCatalog(query) {
   const scored = TOOLS_CATALOG.map((entry, index) => ({
     entry,
     index,
-    score: scoreTool(entry, tokens, phrase),
+    ...scoreTool(entry, tokens, phrase),
   }));
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
@@ -206,7 +208,8 @@ export function searchCatalog(query) {
     scored
       .filter((r) => (status === "live" ? r.entry.status === "live" : r.entry.status !== "live"))
       .filter((r) => r.score > 0 && r.score >= floor)
-      .sort((a, b) => b.score - a.score || a.index - b.index)
+      // Requests often lead with the action and describe the input later.
+      .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
       .map((r) => r.entry);
 
   return { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon") };

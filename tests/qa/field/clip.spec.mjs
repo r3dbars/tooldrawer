@@ -18,7 +18,11 @@ test("@clip manual trim previews and exports the chosen range, then phrase picks
   const original = [await start.inputValue(), await end.inputValue()];
 
   const from = 0.5, to = 1.75;
-  await start.fill(String(from));
+  await expect(start).toHaveAttribute("inputmode", "decimal");
+  await start.fill("0,49");
+  await start.press("ArrowUp");
+  await expect(start).toHaveValue("0.50");
+  await start.fill("0,5");
   await end.fill(String(to));
   await audio.evaluate(a => {
     a.addEventListener("playing", () => { window.previewStart = a.currentTime; }, { once: true });

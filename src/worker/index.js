@@ -1,3 +1,4 @@
+import { HOSTED_MCP_URL } from "../connectors.js";
 import { UI_HTML, UI_HASH, STANDALONE_HTML } from "./html.generated.js";
 import {
   injectAppRouteMeta,
@@ -165,7 +166,7 @@ const TOOLS = [
     name: "open_tool",
     title: "Open a ToolDrawer Tool",
     description:
-      "Opens any ready ToolDrawer local AI tool inside chat by tool_id (for example 'voice' or 'transcribe'). Runs 100% on the user's device with zero uploads.",
+      "Opens any ready ToolDrawer local AI tool inside chat by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -274,7 +275,7 @@ function buildLiveToolResult(tool, args, origin) {
         text,
         voice,
         webUrl: buildVoiceWebUrl(origin, text, voice),
-        note: "Opened ToolDrawer Kokoro Voice Reader locally on the user's device. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
+        note: "ToolDrawer Voice is ready. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
       },
       true
     );
@@ -286,7 +287,7 @@ function buildLiveToolResult(tool, args, origin) {
         tab: "transcribe",
         hint: typeof args.hint === "string" ? args.hint : "",
         webUrl: new URL("/transcribe", origin).toString(),
-        note: "Opened ToolDrawer local Audio Transcriber. Ask the user to drop an audio file or record from their mic, then click Send to Chat when finished. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
+        note: "ToolDrawer Transcribe is ready. Ask the user to drop an audio file or record from their mic, then click Send to Chat when finished. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
       },
       true
     );
@@ -295,7 +296,7 @@ function buildLiveToolResult(tool, args, origin) {
   const payload = { tab: tool.id, webUrl: toolWebUrl(tool, origin) };
   if (typeof args.text === "string" && args.text) payload.text = args.text;
   if (typeof args.hint === "string" && args.hint) payload.hint = args.hint;
-  payload.note = `Opened ToolDrawer ${tool.name || tool.id} locally on the user's device with zero uploads. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.`;
+  payload.note = `ToolDrawer ${tool.name || tool.id} is ready. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.`;
   return textResult(payload, true);
 }
 
@@ -309,7 +310,7 @@ function buildFindToolResult(args, origin) {
 
   let note;
   if (liveMatches.length > 0) {
-    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Everything runs 100% on the user's device with zero uploads.`;
+    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${origin}/#drawer.`;
   } else {
@@ -417,7 +418,7 @@ function buildVoiceWebUrl(origin, text, voice) {
   const target = new URL("/voice", origin);
   const trimmed = typeof text === "string" ? text.trim() : "";
   if (trimmed && trimmed.length <= 1200) {
-    target.searchParams.set("text", trimmed);
+    target.hash = new URLSearchParams({ text: trimmed }).toString();
   }
   if (typeof voice === "string" && voice && voice !== "af_heart") {
     target.searchParams.set("voice", voice);
@@ -596,7 +597,7 @@ function buildLlmsTxt(origin) {
 > Open free on-device tools in a browser or compatible chat app. Choose private files in the tool. Chat arguments go through the hosted MCP server. No account or API key required.
 
 ## MCP Connector URL
-- ${origin}/mcp
+- ${HOSTED_MCP_URL}
 
 ## MCP Tools
 - read_aloud: Natural voice reader powered by Kokoro-82M (~92 MB on CPU or 326 MB on WebGPU, cached once in browser). Read-only, 100% on-device.

@@ -1,0 +1,59 @@
+// Run against a local Worker or an explicitly selected shared preview.
+// The SDK handles negotiation and transport. This test never executes returned HTML.
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+
+const endpoint = new URL("/mcp", process.argv[2] || "http://127.0.0.1:8787");
+const client = new Client({ name: "tooldrawer-qa", version: "1.0.0" });
+const tabs = {
+  read_aloud: "voice", transcribe_audio: "transcribe", redact: "redact", clean_audio: "clean-audio",
+  cutout: "cutout", extract: "extract", spreadsheet: "spreadsheet", caption: "caption",
+  audiobook: "audiobook", clip: "clip",
+};
+const inputs = {
+  read_aloud: { text: "The red kite flew home.", voice: "af_bella" },
+  transcribe_audio: { hint: "Synthetic transcript" },
+  redact: { text: "demo@example.invalid" },
+  audiobook: { text: "Chapter one. The red kite flew home." },
+};
+try {
+  await client.connect(new StreamableHTTPClientTransport(endpoint));
+  const { tools } = await client.listTools();
+  assert.deepEqual(tools.map(t => t.name).sort(), [...Object.keys(tabs), "find_tool", "open_tool"].sort());
+  const { resources } = await client.listResources();
+  assert.equal(resources.length, 1);
+  const [{ uri }] = resources;
+  const { contents: [app] } = await client.readResource({ uri });
+  assert.equal(app.mimeType, "text/html;profile=mcp-app");
+  assert.equal(uri, "ui://tooldrawer/app-" + createHash("sha256").update(app.text).digest("hex").slice(0, 8) + ".html");
+
+  async function call(name, args) {
+    const result = await client.callTool({ name, arguments: args });
+    assert.ok(!result.isError, name);
+    assert.deepEqual(result.structuredContent, JSON.parse(result.content[0].text));
+    if (name === "find_tool") assert.ok(!result._meta?.ui);
+    else {
+      assert.equal(result._meta.ui.resourceUri, uri);
+      assert.equal(result._meta["openai/outputTemplate"], uri);
+    }
+    return result.structuredContent;
+  }
+  const catalog = await call("find_tool", {});
+  assert.deepEqual(catalog.readyNow.map(t => t.id).sort(), Object.values(tabs).sort());
+  for (const [name, tab] of Object.entries(tabs)) {
+    const args = inputs[name] || {};
+    const entry = catalog.readyNow.find(t => t.id === tab);
+    assert.equal(entry.webUrl, endpoint.origin + "/" + tab);
+    for (const method of [name, "open_tool"]) {
+      const output = await call(method, method === name ? args : { tool_id: tab, ...args });
+      assert.equal(output.tab, tab);
+      const fallback = new URL(output.webUrl);
+      assert.equal(fallback.origin + fallback.pathname, entry.webUrl);
+      for (const [key, value] of Object.entries(args)) assert.equal(output[key], value);
+    }
+  }
+  console.log("SDK verified discovery, all 10 direct and 10 routed calls, and", uri);
+} finally {
+  await client.close();
+}

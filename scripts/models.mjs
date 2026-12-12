@@ -2,9 +2,12 @@
 // An explicit "npm run models" reads each object and checks its entire digest.
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
+import { mkdir, open, rename, rm } from "node:fs/promises";
 import models from "../src/tools/model-files.json" with { type: "json" };
 
 const quick = process.argv.includes("--verify");
+const cache = !quick && process.argv.includes("--cache");
+if (cache) await mkdir("dist/qa-models", { recursive: true });
 const files = Object.values(models).flatMap(m => Object.entries(m.files));
 const queue = [...files];
 async function verify() {
@@ -22,25 +25,37 @@ async function verify() {
     assert.equal(response.headers.get("access-control-allow-origin"), "*", "Missing CORS " + name);
     assert.match(response.headers.get("cache-control") || "", /immutable/);
     if (quick) continue;
-    const hash = createHash("sha256");
-    let part = createHash("sha256"), offset = 0, i = 0;
-    for await (const chunk of response.body) {
-      hash.update(chunk);
-      for (let pos = 0; pos < chunk.length;) {
-        const n = Math.min(4194304 - offset, chunk.length - pos);
-        part.update(chunk.subarray(pos, pos + n));
-        offset += n;
-        pos += n;
-        if (offset === 4194304) {
-          assert.equal(part.digest("base64"), parts[i++], name);
-          part = createHash("sha256");
-          offset = 0;
+    const destination = "dist/qa-models/" + sha256 + ".bin";
+    const temp = destination + "." + process.pid;
+    const output = cache && await open(temp, "wx");
+    try {
+      const hash = createHash("sha256");
+      let part = createHash("sha256"), offset = 0, i = 0;
+      for await (const chunk of response.body) {
+        if (output) await output.writeFile(chunk);
+        hash.update(chunk);
+        for (let pos = 0; pos < chunk.length;) {
+          const n = Math.min(4194304 - offset, chunk.length - pos);
+          part.update(chunk.subarray(pos, pos + n));
+          offset += n;
+          pos += n;
+          if (offset === 4194304) {
+            assert.equal(part.digest("base64"), parts[i++], name);
+            part = createHash("sha256");
+            offset = 0;
+          }
         }
       }
+      if (offset) assert.equal(part.digest("base64"), parts[i++], name);
+      assert.equal(i, parts.length);
+      assert.equal(hash.digest("hex"), sha256, name);
+      if (output) await rename(temp, destination);
+    } finally {
+      if (output) {
+        await output.close();
+        await rm(temp, { force: true });
+      }
     }
-    if (offset) assert.equal(part.digest("base64"), parts[i++], name);
-    assert.equal(i, parts.length);
-    assert.equal(hash.digest("hex"), sha256, name);
     console.log("Verified", name, bytes);
   }
 }

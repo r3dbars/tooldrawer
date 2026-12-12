@@ -145,53 +145,64 @@ function clip(ctx, pcm, words) {
     [start, "Start in seconds"],
     [end, "End in seconds"],
   ]) {
-    field.type = "number";
+    // Keep the keyboard's decimal separator intact until we parse it.
+    field.type = "text";
     field.inputMode = "decimal";
-    field.min = 0;
-    field.max = duration;
-    field.step = "0.01";
+    field.style.font = "17px var(--mono)";
+    field.style.textAlign = "center";
+    field.style.paddingInline = "7px";
     field.setAttribute("aria-label", label);
+    field.onkeydown = (event) => {
+      if (event.isComposing || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      const value = seconds(field);
+      if (!Number.isFinite(value)) return;
+      event.preventDefault();
+      const next = Math.round(value * 100) + (event.key === "ArrowUp" ? 1 : -1);
+      field.value = (Math.max(0, Math.min(next, Math.floor(duration * 100))) / 100).toFixed(2);
+      field.oninput();
+    };
     field.oninput = () => {
       player.pause();
       sync();
     };
   }
-  let frame;
+  function seconds(field) {
+    const value = field.value.trim().replace(",", ".");
+    return /^(?:\d*\.)?\d+$/.test(value) ? Number(value) : NaN;
+  }
+  let frame, from, to;
   function checkEnd() {
     cancelAnimationFrame(frame);
     if (player.paused) return;
-    if (player.currentTime >= +end.value) player.pause();
+    if (player.currentTime >= to) player.pause();
     else frame = requestAnimationFrame(checkEnd);
   }
   const preview = button("Play clip", () => {
-    seekTo(player, +start.value);
+    seekTo(player, from);
     play(player);
     player.ontimeupdate = checkEnd;
     checkEnd();
   });
   const download = button(
     "Save clip WAV",
-    () =>
-      save(
-        wav(pcm.subarray(Math.floor(+start.value * 16000), Math.ceil(+end.value * 16000)), 16000),
-        "clip.wav",
-      ),
+    () => save(wav(pcm.subarray(Math.floor(from * 16000), Math.ceil(to * 16000)), 16000), "clip.wav"),
     true,
   );
   function sync() {
-    const a = start.valueAsNumber,
-      b = end.valueAsNumber;
-    preview.disabled = download.disabled = !(a >= 0 && b > a && b <= duration + 0.001);
+    from = seconds(start);
+    to = seconds(end);
+    preview.disabled = download.disabled = !(from >= 0 && to > from && to <= duration + 0.001);
     band.hidden = preview.disabled;
-    band.style.left = (a / duration) * 100 + "%";
-    band.style.width = ((b - a) / duration) * 100 + "%";
+    if (band.hidden) return;
+    band.style.left = (from / duration) * 100 + "%";
+    band.style.width = ((to - from) / duration) * 100 + "%";
   }
   function choose(a, b) {
     player.pause();
     start.value = Math.max(0, a - 0.12).toFixed(2);
     end.value = (Math.floor(Math.min(b + 0.16, duration) * 100) / 100).toFixed(2);
-    seekTo(player, +start.value);
     sync();
+    seekTo(player, from);
   }
   player.onpause = () => {
     if (!player.paused) return;

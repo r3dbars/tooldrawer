@@ -29,6 +29,15 @@ function createRuntime(files) {
     const url = voice
       ? "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js"
       : "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
+    // Kokoro reads this getter before its error handler. The host can deny
+    // access in either a worker or the direct fallback. Keep storage disabled.
+    try { void self.caches; } catch (denied) {
+      // The loader handles a rejected open(), but treats a missing API as fatal.
+      Object.defineProperty(self, "caches", {
+        configurable: true,
+        value: { open: async () => { throw denied; } },
+      });
+    }
     const lib = await import(url);
     const wasm = lib.env?.backends?.onnx?.wasm;
     if (wasm) {
@@ -37,7 +46,14 @@ function createRuntime(files) {
     }
 
     const sizes = new Map();
-    let lastUpdate = -Infinity;
+    let lastUpdate = -Infinity, dirty = false;
+    function flush() {
+      if (!dirty) return;
+      dirty = false;
+      lastUpdate = performance.now();
+      const mb = [...sizes.values()].reduce((a, b) => a + b, 0) / 1e6;
+      progress({ phase: "download", mb, gpu });
+    }
     const options = {
       device: gpu ? "webgpu" : "wasm",
       // Both fp16 variants generated NaNs and unintelligible audio on Metal.
@@ -46,22 +62,21 @@ function createRuntime(files) {
         if (p.status !== "progress" || !p.file || !p.loaded) return;
         if ((sizes.get(p.file) || 0) >= p.loaded) return;
         sizes.set(p.file, p.loaded);
-        if (performance.now() - lastUpdate < 120) return;
-        lastUpdate = performance.now();
-        const mb = [...sizes.values()].reduce((a, b) => a + b, 0) / 1e6;
-        progress({ phase: "download", mb, gpu });
+        dirty = true;
+        if (performance.now() - lastUpdate >= 120) flush();
       },
     };
     model = voice
       ? await lib.KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", options)
       : await lib.pipeline("automatic-speech-recognition", "onnx-community/moonshine-tiny-ONNX", options);
+    flush();
     progress({ phase: "ready", gpu });
   }
 
   return async ({ kind, gpu, input }, progress, current = () => true) => {
     if (!model) await load(kind, gpu, progress);
     if (!current()) return;
-    if (input === null) return {};
+    if (input === null || input.prepare) return {};
     if (kind === "transcribe") {
       const output = await model(input);
       return { text: output.text || "" };
@@ -137,29 +152,25 @@ async function supportsFastVoice() {
   }
 }
 
-// Preserve an explicit choice. Otherwise reuse downloaded weights before
-// trusting a browser's rough bandwidth estimate. Inspect keys, never model data.
+// Prefer the 92 MB initial download unless the user has chosen or cached FP32.
 export async function preferSmallVoice(saved, storage) {
   if (saved === "small" || saved === "fast") return saved === "small";
-  const rate = navigator.connection?.downlink;
-  const slow = rate > 0 && rate < 5;
   let timer;
   try {
     storage ??= globalThis.caches;
-    if (!storage) return slow;
+    if (!storage) return true;
     const keys = await Promise.race([
       storage.open("transformers-cache").then(cache => cache.keys()),
       new Promise(resolve => { timer = setTimeout(() => resolve([]), 250); }),
     ]);
     const prefix = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/";
-    if (keys.some(key => key.url === prefix + "model.onnx")) return false;
-    if (keys.some(key => key.url === prefix + "model_quantized.onnx")) return true;
+    return !keys.some(key => key.url === prefix + "model.onnx");
   } catch {
     // Storage can be inaccessible in private tabs and chat frames.
   } finally {
     clearTimeout(timer);
   }
-  return slow;
+  return true;
 }
 
 // One request at a time per tool. A timeout destroys its worker, including
@@ -348,7 +359,9 @@ function networkError(err) {
 }
 
 export function modelError(err) {
-  if (/stalled/.test(err.message)) return err.message;
+  if (/stalled|local engine stopped/i.test(err.message)) return err.message;
+  if (/quota|storage full|not enough (disk )?space/i.test(err.message))
+    return "There isn’t enough browser storage for the model. Free up space and try again.";
   if (networkError(err)) {
     return "Could not download the local model. Check your connection and try again.";
   }

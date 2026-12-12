@@ -413,13 +413,22 @@ export function createTranscribeTool({
       recording.ondataavailable = e => {
         if (e.data?.size) recChunks.push(e.data);
       };
-      recording.onerror = () => {
+      const interrupt = () => {
         if (recorder !== recording) return;
         stopRecording();
         showError("Recording stopped unexpectedly. Try again or use Choose audio.");
       };
+      recording.onerror = interrupt;
+      for (const track of stream.getAudioTracks()) {
+        if (track.readyState === "ended") return interrupt();
+        track.addEventListener("ended", () => {
+          if (recStream === stream) interrupt();
+        }, { once: true });
+      }
       recording.onstop = () => {
         if (recorder !== recording) return;
+        // The recorder can stop before the track's ended event. Only Stop submits a take.
+        if (recStream === stream) return interrupt();
         stopRecording();
         if (!recChunks.length) return showError("No audio captured. Try recording a longer clip.");
         const type = recChunks[0].type || recording.mimeType || "audio/webm";
@@ -563,6 +572,7 @@ export function createTranscribeTool({
     applyInput() {
       syncHostButton();
     },
+    dispose() { engine.clear(); },
     clearCache() {
       cancelJob();
       engine.clear();

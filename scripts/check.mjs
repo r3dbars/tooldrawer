@@ -35,6 +35,7 @@ try {
     await delay(200);
   }
   run("node", "tests/mcp-smoke.mjs", base);
+  run("node", "tests/mcp-client.mjs", base);
 } finally {
   process.off("exit", stop);
   stop();

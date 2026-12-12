@@ -18,13 +18,48 @@ try {
   }
   const errors = [];
   let parts = 0, remoteModels = 0;
+  let run;
+  const transfers = new WeakMap();
   browser.on("request", request => {
     const url = new URL(request.url());
     if (url.hostname === "models.tooldrawer.app") parts++;
-    if (url.hostname === "huggingface.co" && url.pathname.startsWith("/onnx-community/")) remoteModels++;
+    else if (url.hostname === "huggingface.co" && url.pathname.startsWith("/onnx-community/")) remoteModels++;
+    else if (!transfers.has(request.redirectedFrom())) return;
+    // Include the CDN leg of a redirected model fetch without logging signed URLs.
+    const stats = transfers.get(request.redirectedFrom()) ?? run;
+    if (!stats) return;
+    stats.requests++;
+    transfers.set(request, stats);
   });
-  page.on("pageerror", error => errors.push(error.message));
+  browser.on("requestfinished", request => {
+    const stats = transfers.get(request);
+    if (!stats) return;
+    stats.sizes.push(request.sizes().then(s => s.responseBodySize).catch(() => null));
+  });
+  browser.on("response", response => {
+    const stats = transfers.get(response.request());
+    if (stats && response.status() >= 400) stats.failures.push(response.status());
+  });
+  browser.on("requestfailed", request => transfers.get(request)?.failures.push("network"));
+  page.on("pageerror", () => errors.push("pageerror"));
+  async function report(metrics) {
+    const sizes = await Promise.all(run.sizes);
+    const complete = sizes.length === run.requests && sizes.every(n => Number.isFinite(n) && n >= 0);
+    console.log(run.tool, run.pass, {
+      ...metrics, parts, remoteModels,
+      modelTransferBytes: complete ? sizes.reduce((sum, n) => sum + n, 0) : null,
+      inferredCacheHit: !metrics.error && parts + remoteModels === 0,
+      modelFailures: run.failures,
+      pageErrors: errors.length - run.errorsBefore,
+    });
+  }
   await page.addInitScript(() => {
+    window.Audio = class extends Audio {
+      constructor(...args) {
+        super(...args);
+        window.player = this;
+      }
+    };
     window.longTasks = [];
     new PerformanceObserver(list => window.longTasks.push(...list.getEntries()))
       .observe({ type: "longtask" });
@@ -33,6 +68,7 @@ try {
     const voice = tool === "voice";
     for (let i = 0; i < 3; i++) {
       parts = remoteModels = 0;
+      run = { tool, pass: i === 0 ? "first" : "reload", requests: 0, sizes: [], failures: [], errorsBefore: errors.length };
       await page.goto(base + "/" + tool);
       await page.waitForSelector("body.standalone");
       // Allow the same brief pause before every click, including cold starts.
@@ -43,16 +79,32 @@ try {
         return start;
       }, voice);
       const done = voice ? ".app.playing:not(.synthesizing)" : "#tx-result:not([hidden])";
-      const completed = await page.waitForFunction(selector =>
-        document.querySelector(selector) ? performance.now() : false,
-        done + ", .err:not([hidden])", { timeout: 240000, polling: "raf" });
-      const metrics = await page.evaluate(({ start, end }) => ({
+      const completed = await page.waitForFunction(({ done, voice, start }) => {
+        const now = performance.now();
+        const audio = window.player;
+        // Exclude the silent data-URL unlock clip. Chrome itself stays muted.
+        if (voice && audio?.currentSrc.startsWith("blob:") && !audio.paused &&
+            !audio.muted && audio.volume > 0 && audio.currentTime > 0) {
+          window.firstPlaybackMs ??= Math.round(now - start);
+        }
+        const error = document.querySelector(".err:not([hidden])");
+        if (error || document.querySelector(done)) window.doneAt ??= now;
+        if (!window.doneAt) return false;
+        // Keep the original UI duration even when the decoder starts later.
+        if (voice && !error && window.firstPlaybackMs == null && now - window.doneAt < 5000) return false;
+        return window.doneAt;
+      }, { done, voice, start }, { timeout: 240000, polling: "raf" }).catch(async error => {
+        await report({ error: error.name === "TimeoutError" ? "timeout" : "wait failed" });
+        throw error;
+      });
+      const metrics = await page.evaluate(({ start, end, voice }) => ({
         ms: Math.round(end - start),
-        longestTaskMs: Math.round(Math.max(0, ...window.longTasks.filter(t => t.startTime >= start).map(t => t.duration))),
-        runtime: document.querySelector("#statusText").innerText,
-        error: document.querySelector(".err:not([hidden])")?.innerText,
-      }), { start, end: await completed.jsonValue() });
-      console.log(tool, i === 0 ? "first" : "reload", { ...metrics, parts, remoteModels });
+        ...(voice && { firstPlaybackMs: window.firstPlaybackMs ?? null }),
+        longestTaskMs: Math.round(Math.max(0, ...window.longTasks.filter(t => t.startTime >= start && t.startTime <= end).map(t => t.duration))),
+        runtime: document.querySelector("#statusText").innerText.match(/WebGPU|WASM|Local|Ready/)?.[0] ?? "unknown",
+        error: document.querySelector(".err:not([hidden])") ? "tool error" : undefined,
+      }), { start, end: await completed.jsonValue(), voice });
+      await report(metrics);
       if (i > 0) assert.equal(parts + remoteModels, 0, "Model fetched again on reload");
       if (process.env.MIRROR) {
         if (i === 0) assert.ok(parts > 0, "Expected R2 requests");
@@ -72,7 +124,7 @@ try {
         assert.ok(wav.length > 48000 && peak > 32, "Empty or silent speech");
       }
       if (voice && process.env.GPU) assert.match(metrics.runtime, /WebGPU/);
-      if (!voice) assert.match(await page.innerText("#tx-output"), /my fellow Americans/i);
+      if (!voice) assert.ok(/my fellow Americans/i.test(await page.innerText("#tx-output")), "Sample transcript mismatch");
     }
   }
   assert.deepEqual(errors, []);

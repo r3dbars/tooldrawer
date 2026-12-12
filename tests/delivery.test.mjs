@@ -72,6 +72,40 @@ test("reject incomplete, altered or oversized streams without starting a second 
   }
 });
 
+for (const failure of ["Incomplete", "Corrupt"]) {
+  test(failure + " final block fails after verified progress and allows a clean retry", async () => {
+    const blockSize = 4 * 1024 * 1024;
+    const data = Buffer.alloc(blockSize + 37, 42);
+    data.fill(7, blockSize);
+    const tail = Buffer.from(data.subarray(blockSize));
+    if (failure === "Corrupt") tail[tail.length - 1] ^= 1;
+
+    const calls = [];
+    const scope = fixture(data, path => {
+      calls.push(path);
+      if (calls.length > 1) return new Response(data);
+      return new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(data.subarray(0, blockSize + 5));
+          controller.enqueue(tail.subarray(5, failure === "Incomplete" ? -1 : tail.length));
+          controller.close();
+        },
+      }));
+    });
+
+    const reader = (await scope.fetch(url)).body.getReader();
+    const first = await reader.read();
+    assert.deepEqual(Buffer.from(first.value), data.subarray(0, blockSize));
+    await assert.rejects(reader.read(), new RegExp(failure + " model download"));
+    const object = "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin";
+    assert.deepEqual(calls, [object]);
+
+    const retry = await scope.fetch(url);
+    assert.deepEqual(Buffer.from(await retry.arrayBuffer()), data);
+    assert.deepEqual(calls, [object, object]);
+  });
+}
+
 test("unrelated, authenticated and signalled requests are never sent to R2", async () => {
   const scope = fixture(Buffer.of(1), path => path);
   assert.equal(await scope.fetch(url, { headers: { authorization: "test" } }), url);

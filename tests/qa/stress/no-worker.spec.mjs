@@ -1,0 +1,52 @@
+import { readFile } from "node:fs/promises";
+import { test, expect } from "../fixture.mjs";
+
+test("@cutout @error blocked workers offer browser recovery and private retry", async ({ page }) => {
+  await page.goto("/cutout");
+  const studio = page.locator('main[data-panel="cutout"] .studio');
+  const input = studio.locator('input[type="file"]');
+  await expect(input).toBeAttached();
+  const requests = [];
+  await page.route(/^https?:/, route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  await page.evaluate(() => {
+    window.attempts = 0;
+    window.shares = [];
+    window.Worker = class {
+      constructor() {
+        window.attempts++;
+        throw new DOMException("Worker blocked by sandbox", "SecurityError");
+      }
+    };
+    navigator.share = async () => { window.shares.push("share"); };
+    window.addEventListener("message", ({ data }) => {
+      if (["ui/update-model-context", "ui/message", "ui/download-file"].includes(data?.method))
+        window.shares.push(data.method);
+    });
+  });
+
+  const retry = studio.getByRole("button", { name: "Retry", exact: true });
+  const status = studio.getByRole("status");
+  const link = status.getByRole("link", { name: "tooldrawer.app/cutout" });
+  await input.setInputFiles({
+    name: "private-photo.webp", mimeType: "image/webp",
+    buffer: await readFile(new URL("../../../public/art/cutout.webp", import.meta.url)),
+  });
+  for (const attempt of [1, 2]) {
+    if (attempt === 2) await retry.click();
+    await expect.poll(() => page.evaluate(() => window.attempts)).toBe(attempt);
+    await expect(status).toContainText("in your browser");
+    await expect(link).toBeVisible();
+    await expect(link).toHaveAttribute("href", "https://tooldrawer.app/cutout");
+    await expect(link).toHaveAttribute("rel", /\bnoreferrer\b/);
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(studio.locator(".filename")).toHaveText("private-photo.webp");
+    await expect(studio.locator("progress")).toBeHidden();
+    await expect(retry).toBeEnabled();
+    await expect(retry).toBeVisible();
+    expect(await page.evaluate(() => [window.shares, window.copied || ""])).toEqual([[], ""]);
+    expect(requests).toEqual([]);
+  }
+});

@@ -8,10 +8,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 
 const tpl = fs.readFileSync(path.join(root, "src/ui/template.html"), "utf8");
+const styles = fs.readFileSync(path.join(root, "src/ui/studio.css"), "utf8");
 function render(entry) {
   const bundle = fs.readFileSync(path.join(root, "dist", entry), "utf8");
   return tpl
-    .replace("</style>", () => fs.readFileSync(path.join(root,"src/ui/studio.css"),"utf8") + "\n</style>")
+    .replace(/<style>([\s\S]*?)<\/style>/, (_, css) =>
+      "<style>" + (css + "\n" + styles).replace(/^[ \t]+/gm, "") + "</style>")
     .replace("<!--BRAND_MARK-->", () => BRAND.iconSvg)
     .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg))
     .replace("/*__INLINE_APP_JS__*/", () => bundle);

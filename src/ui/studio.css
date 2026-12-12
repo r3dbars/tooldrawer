@@ -263,14 +263,29 @@
   position: absolute;
   inset: 0;
 }
+.studio .mask-sheet {
+  width: 100%;
+  max-width: calc(53vh * var(--ratio, 1));
+  justify-self: center;
+  position: relative;
+}
+.studio .mask-lens {
+  position: absolute;
+  inset: auto 4px 4px auto;
+  width: min(112px, 48%);
+  pointer-events: none;
+  border: 2px solid white;
+  border-radius: 14px;
+  background: white;
+  box-shadow: 0 3px 16px #0004;
+}
 .studio canvas.redaction {
+  display: block;
   border-radius: 5px;
   width: 100%;
   height: auto;
   cursor: crosshair;
-  touch-action: none;
-  max-width: calc(53vh * var(--ratio, 1));
-  justify-self: center;
+  touch-action: pinch-zoom;
 }
 .studio .gridwrap,
 .studio .quotes,

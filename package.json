@@ -21,6 +21,7 @@
     "@modelcontextprotocol/ext-apps": "^2.0.4"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@playwright/test": "1.66.0"
   }
 }

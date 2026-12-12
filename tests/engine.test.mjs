@@ -112,10 +112,10 @@ test("prefer cached weights or a smaller initial download unless explicitly over
   assert.equal(await preferSmallVoice("small", cache("model.onnx")), true);
   assert.equal(await preferSmallVoice("fast", cache()), false);
   navigator.connection.downlink = 10;
-  assert.equal(await preferSmallVoice(null, cache()), false);
+  assert.equal(await preferSmallVoice(null, cache()), true);
   assert.equal(await preferSmallVoice(null, cache("model_quantized.onnx")), true);
-  assert.equal(await preferSmallVoice(null, cache("model_fp16.onnx")), false);
-  assert.equal(await preferSmallVoice(null, { open() { throw new Error("blocked"); } }), false);
+  assert.equal(await preferSmallVoice(null, cache("model_fp16.onnx")), true);
+  assert.equal(await preferSmallVoice(null, { open() { throw new Error("blocked"); } }), true);
 });
 
 test("a voice file outage preserves a loaded model and never starts a CPU download", async t => {

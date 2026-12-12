@@ -57,6 +57,14 @@ export function installDelivery(lock, scope) {
     if (!headers.keys().next().done) return send(input, options);
     if (scope.onlyCachedModels) throw new Error("Skipped uncached model download");
 
+    // Each worker owns one file entry per URL. Share verified bytes, never a stream.
+    const data = file.parts.length === 1 && !input?.signal
+      ? await (file.pending ??= download(file).finally(() => { delete file.pending; }))
+      : await download(file);
+    return new Response(data, { headers: { "content-length": String(file.bytes) } });
+  };
+
+  async function download(file) {
     // Only switch hosts before handing the response to the model loader.
     // A failed or truncated stream must never be saved as a successful model.
     for (const target of [file.object, file.source]) {
@@ -71,8 +79,7 @@ export function installDelivery(lock, scope) {
         const body = checkedBody(response, file);
         // Kokoro's voice loader can cache even a bad response. Verify small
         // files before returning them so a bad mirror can use the backup.
-        const data = file.parts.length === 1 ? await new Response(body).arrayBuffer() : body;
-        return new Response(data, { headers: { "content-length": String(file.bytes) } });
+        return file.parts.length === 1 ? await new Response(body).arrayBuffer() : body;
       } catch (error) {
         controller.abort();
         if (target === file.source) throw error;
@@ -80,5 +87,5 @@ export function installDelivery(lock, scope) {
         clearTimeout(timeout);
       }
     }
-  };
+  }
 }

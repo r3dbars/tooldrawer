@@ -135,6 +135,7 @@ assert(llmsRes.status === 200, `/llms.txt returned ${llmsRes.status}`);
 for (const expected of ["ToolDrawer", "/mcp", "/docs", "/privacy", "/terms", health.slogan]) {
   assert(llmsRes.text.includes(expected), `/llms.txt missing ${expected}`);
 }
+assert(llmsRes.text.includes("## MCP Connector URL\n- https://tooldrawer.app/mcp"), "Missing hosted connector URL");
 const mcpSection = llmsRes.text.split("## MCP Tools")[1]?.split("\n## ")[0];
 for (const name of EXPECTED_TOOLS) {
   assert(mcpSection?.includes(`- ${name}:`), `/llms.txt missing MCP entry for ${name}`);
@@ -232,6 +233,8 @@ for (const [route, marker] of [
   assert(page.text.includes("#faf8f4"), `${route} should use the ToolDrawer paper canvas`);
   assert(page.text.includes("<svg"), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
+    assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
+    assert(page.text.includes("claude mcp add --transport http tooldrawer " + ORIGIN + "/mcp"), "CLI instructions must match the current server");
     for (const toolName of EXPECTED_TOOLS) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
@@ -357,7 +360,8 @@ for (const { name } of FILE_DRAWERS) {
 }
 const voicePayload = await launch("read_aloud", "voice", { text: "Hello ToolDrawer", voice: "af_bella" });
 const voiceUrl = new URL(voicePayload.webUrl);
-assert(voiceUrl.searchParams.get("text") === "Hello ToolDrawer", "read_aloud webUrl missing text query param");
+assert(!voiceUrl.searchParams.has("text"), "Voice script would be sent in the web request");
+assert(new URLSearchParams(voiceUrl.hash.slice(1)).get("text") === "Hello ToolDrawer", "Voice missing text fragment");
 assert(voicePayload.voice === "af_bella" && voiceUrl.searchParams.get("voice") === "af_bella", "Lost voice selection");
 for (const name of ["redact", "audiobook"]) {
   await launch(name, name, { text: "Sample text from chat" });
