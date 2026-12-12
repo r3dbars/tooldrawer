@@ -1,0 +1,25 @@
+/* Secondary reading after the interactive tool. */
+.js-notice { max-width: 832px; margin: 0 auto; color: #504e4a; font: 500 16px/1.5 var(--sans) }
+#tool-guide {
+  max-width: 832px;
+  margin: 36px auto 0;
+  padding: 0 4px 22px;
+  border-bottom: 1px solid #d6d3cd;
+  color: #504e4a;
+  font: 400 16px/1.55 var(--sans);
+  overflow-wrap: anywhere;
+}
+#tool-guide :is(h2,h3) { color: #141413; line-height: 1.22; text-wrap: balance }
+#tool-guide h2 { margin: 0; font-size: clamp(21px, 3vw, 26px); letter-spacing: -.04em }
+#tool-guide h3 { margin: 22px 0 6px; font-size: 17px; letter-spacing: -.02em }
+#tool-guide ol { padding-left: 1.5em; margin-block: 14px }
+#tool-guide li { margin-block: 6px; padding-left: 4px }
+#tool-guide li::marker { font-weight: 650; color: #a4320e }
+#tool-guide p { margin: 0; max-width: 73ch }
+#tool-guide nav { display: flex; flex-wrap: wrap; gap: 0 24px; margin-top: 10px }
+.js-notice a { color: #a4320e }
+#tool-guide a { display: flex; align-items: center; min-height: 44px; color: #a4320e; font-weight: 550; text-underline-offset: 3px }
+#tool-guide a:focus-visible { outline: 2px solid currentColor }
+@media (max-width: 560px) {
+  #tool-guide { margin-top: 26px; padding-bottom: 12px; font-size: 15px }
+}

@@ -64,6 +64,10 @@ Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for OpenAI an
 - Privacy Policy: `https://tooldrawer.app/privacy`
 - Terms of Use: `https://tooldrawer.app/terms`
 - Agent summary: `https://tooldrawer.app/llms.txt`
+- Live tools and MCP input schemas: `/tools.json`
+- Public search pages: `/sitemap.xml`, advertised in `/robots.txt`
+
+Each live tool has a guide in `src/guides.js`. The Worker renders it before JavaScript runs. Run `npm run check` to verify search metadata and MCP schema parity, then `npm run qa -- tests/qa/design/` for navigation and mobile checks. See [search measurement](docs/search-measurement.md) for indexing and referral checks. The registry manifest in `server.json` is for a separate publication step.
 
 ## Privacy Policy
 
@@ -71,7 +75,7 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 
 - **Inputs**. Files selected in a tool stay on the device for processing. Chat text passed as arguments reaches the hosted server. Avoid private text in shareable URLs.
 - **Sharing**. Send to chat deliberately shares results with the host. Choosing Save via chat app passes the exported file to a host that supports downloads. Use the standalone site to keep files outside chat.
-- **Zero accounts or tracking:** No login, no API keys, no analytics trackers, and no third-party advertising cookies.
+- **Accounts and measurement**. No ToolDrawer login or API key is required. Cloudflare can collect page performance data. ToolDrawer does not use advertising pixels or session recorders.
 - **Model downloads** come from Cloudflare R2 at `models.tooldrawer.app`. Hugging Face and jsDelivr provide backup downloads. jsDelivr also supplies the runtime modules. The optional sample clip comes from Hugging Face. Browser settings and free space determine whether cached models survive between visits.
 - **Local-only microphone usage:** Microphone permission is requested only when you click Record inside Audio Transcriber. Audio stays strictly in local memory and is never uploaded.
 - **Contact:** Reach out at `hello@tooldrawer.app` or open an issue at [github.com/r3dbars/tooldrawer/issues](https://github.com/r3dbars/tooldrawer/issues).

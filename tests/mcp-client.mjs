@@ -40,10 +40,21 @@ try {
     return result.structuredContent;
   }
   const catalog = await call("find_tool", {});
+  const directory = await (await fetch(new URL("/tools.json", endpoint))).json();
+  assert.equal(directory.mcpUrl, "https://tooldrawer.app/mcp");
+  assert.deepEqual(directory.tools.map(t => t.id).sort(), Object.values(tabs).sort());
   assert.deepEqual(catalog.readyNow.map(t => t.id).sort(), Object.values(tabs).sort());
   for (const [name, tab] of Object.entries(tabs)) {
     const args = inputs[name] || {};
     const entry = catalog.readyNow.find(t => t.id === tab);
+    assert.equal(entry.mcpToolName, name);
+    assert.deepEqual(entry.openArgs, { tool_id: tab });
+    const published = directory.tools.find(t => t.id === tab);
+    assert.equal(published.mcpToolName, name);
+    assert.equal(published.webUrl, entry.webUrl);
+    assert.deepEqual(published.openArgs, entry.openArgs);
+    assert.deepEqual(published.inputSchema, tools.find(t => t.name === name).inputSchema);
+    assert.ok(published.examplePrompt && published.description);
     assert.equal(entry.webUrl, endpoint.origin + "/" + tab);
     for (const method of [name, "open_tool"]) {
       const output = await call(method, method === name ? args : { tool_id: tab, ...args });

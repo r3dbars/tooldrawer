@@ -770,9 +770,9 @@ export function renderLandingPage(origin) {
   const soon = TOOLS_CATALOG.filter((t) => t.status !== "live");
   const faviconHref = `data:image/svg+xml,${encodeURIComponent(BRAND.iconSvg)}`;
 
-  const title = "ToolDrawer | Tiny local AI tools for Claude, ChatGPT, and your browser";
+  const title = "ToolDrawer | Free Local AI Tools for Audio, Photos & PDFs";
   const description =
-    "Give Claude, ChatGPT, or your browser a drawer of tiny AI tools that run 100% on your own device. Read drafts aloud and transcribe audio privately. Free, zero uploads, zero sign-up.";
+    "Transcribe audio, read text aloud, redact PDFs and remove backgrounds in your browser. Files process on your device. Free, no account. Works with Claude and ChatGPT.";
 
   const pills = [
     `<button type="button" class="pill-btn" data-filter="all" aria-pressed="true">All tools</button>`,
@@ -790,13 +790,16 @@ export function renderLandingPage(origin) {
 
   const jsonLd = {
     "@context": "https://schema.org",
-    "@type": "WebApplication",
-    name: BRAND.name,
-    url: `${site}/`,
-    description,
-    applicationCategory: "UtilitiesApplication",
-    operatingSystem: "Any modern web browser",
-    offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+    "@graph": [
+      { "@type": "WebSite", "@id": `${site}/#website`, name: BRAND.name, url: `${site}/`, description },
+      {
+        "@type": "ItemList",
+        name: "Available ToolDrawer tools",
+        itemListElement: live.map((tool, index) => ({
+          "@type": "ListItem", position: index + 1, url: site + tool.path, name: tool.name,
+        })),
+      },
+    ],
   };
 
   const cliRows = CLI_COMMANDS.map(
@@ -838,7 +841,10 @@ export function renderLandingPage(origin) {
 <meta property="og:url" content="${esc(site)}/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(BRAND.name)}">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="${esc(site)}/art/drawer.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
 <meta name="twitter:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">
 <meta name="twitter:description" content="${esc(description)}">
 <script type="application/ld+json">${safeJson(jsonLd)}</script>
@@ -850,7 +856,7 @@ export function renderLandingPage(origin) {
 <header class="wrap top-in">
   <a class="brand" href="/" aria-label="ToolDrawer home">${BRAND.iconSvg}ToolDrawer</a>
   <nav class="nav" aria-label="Primary">
-    <a class="lnk" href="#how" data-how>How it works</a>
+    <a class="lnk" href="/docs" data-how>How it works</a>
     <a class="lnk" href="/docs">Docs</a>
     <a class="btn btn-ink btn-sm" href="/docs" data-open-add aria-haspopup="dialog">${PLUS}Add to chat</a>
   </nav>
@@ -888,7 +894,7 @@ export function renderLandingPage(origin) {
   <a class="brand" href="/">${BRAND.iconSvg}ToolDrawer</a>
   <span>A small collection of local AI utilities.</span>
   <nav aria-label="Footer">
-    <a href="#how" data-how>How it works</a><a href="/docs">Docs</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+    <a href="/docs" data-how>How it works</a><a href="/docs">Docs</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
   </nav>
 </footer>
 

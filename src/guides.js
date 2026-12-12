@@ -1,0 +1,176 @@
+// Shared by the Worker, the standalone router and the machine-readable catalog.
+// Keep examples and instructions public and independent of the user's working data.
+export const guides = {
+  voice: {
+    linkText: "Read text aloud",
+    title: "Free Text to Speech with Kokoro | WAV Download",
+    description: "Read text aloud in eight US and UK voices. Listen to a draft, replay a sentence and download a WAV file. Kokoro runs in your browser without an account.",
+    heading: "How to turn text into speech",
+    steps: [
+      "Choose Edit text and paste your draft, or try one of the three samples.",
+      "Open Voice to pick a narrator. Press Play to follow along as each sentence lights up.",
+      "Select a sentence to hear it again, or save the whole recording as a WAV file.",
+    ],
+    question: "Does playback speed change my download?",
+    answer: "The WAV keeps its original speed. Try 0.8× while proofreading to catch missing words, then return to 1× to hear the exported pace.",
+    related: ["audiobook", "transcribe"],
+  },
+  transcribe: {
+    linkText: "Transcribe audio",
+    title: "Free Audio to Text Transcription | MP3, M4A & WAV",
+    description: "Turn a voice memo, meeting recording or microphone input into a text transcript. Transcribe one file at a time in your browser and save a TXT file.",
+    heading: "How to transcribe a voice memo",
+    steps: [
+      "Choose an MP3, M4A or WAV file, or select Record and allow microphone access.",
+      "Keep the tab open while Moonshine converts the speech to text on your device.",
+      "Check names and numbers against the recording, then copy the transcript or save it as TXT.",
+    ],
+    question: "Can I transcribe a video?",
+    answer: "Yes, if your browser can decode the audio in the MP4 or WebM file. For subtitles that line up with playback, use Caption instead.",
+    related: ["caption", "clean-audio"],
+  },
+  redact: {
+    linkText: "Redact private details",
+    title: "Redact PDFs, Screenshots and Text Online for Free",
+    description: "Hide sensitive details in a PDF, image or text on your device. Review suggested masks, cover missed details and save a flattened image or document.",
+    heading: "How to hide private details before sharing",
+    steps: [
+      "Choose a screenshot or PDF, or paste text to make a separate redacted copy.",
+      "Check suggested masks. On an image, tap words or drag a box over anything the tool missed.",
+      "Review every page, save a new copy and open it to check that all sensitive details are hidden.",
+    ],
+    question: "What happens to the original text?",
+    answer: "A single page saves as a flattened PNG. Multiple pages save as an image-only PDF. Pasted text produces an editable copy. Automatic suggestions can miss information, so review the result before sharing.",
+    related: ["extract", "spreadsheet"],
+  },
+  "clean-audio": {
+    linkText: "Clean up audio",
+    title: "Remove Background Noise from Voice Recordings",
+    description: "Reduce steady background noise in speech with RNNoise. Compare the original and cleaned recording, then save a mono WAV or transcribe it on your device.",
+    heading: "How to clean up a noisy recording",
+    steps: [
+      "Choose a voice memo, recorded interview or video with speech.",
+      "Play a section with a little silence between sentences. Switch between Original and Cleaned to hear what changed.",
+      "Save the cleaned audio as WAV or pass it to Transcribe for a text copy.",
+    ],
+    question: "Will my recording stay in stereo?",
+    answer: "Clean Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
+    related: ["transcribe", "clip"],
+  },
+  cutout: {
+    linkText: "Remove a photo background",
+    title: "Free Image Background Remover | Transparent PNG",
+    description: "Remove a photo background locally in your browser. Inspect edges on light and dark backgrounds and download the subject as a transparent PNG.",
+    heading: "How to make a transparent product photo",
+    steps: [
+      "Choose a JPG, PNG or WebP photo with a clear subject.",
+      "Slide across the preview to compare the cutout with the original. Check fine edges against light and dark backgrounds.",
+      "Save the transparent PNG and place it on your own background.",
+    ],
+    question: "Will the preview background appear in my PNG?",
+    answer: "No. The preview colors help reveal stray pixels and missing edges. The saved file keeps transparency. Large images are scaled to at most 3,200 pixels on the longest side.",
+    related: ["redact", "extract"],
+  },
+  extract: {
+    linkText: "Extract text from a scan",
+    title: "Free OCR | Extract Text from Images and PDFs",
+    description: "Copy printed English text from a screenshot, scan or PDF with on-device OCR. Correct the result, download TXT or listen to it in Voice.",
+    heading: "How to copy text from a scan",
+    steps: [
+      "Choose a photo, screenshot or PDF. A straight, sharp image gives printed letters the best chance of recognition.",
+      "Compare the extracted words with the source and correct any errors in the editor.",
+      "Copy the text, save a TXT file or open it in Voice or Redact.",
+    ],
+    question: "Why did text inside a PDF image get skipped?",
+    answer: "Extract uses a page’s existing text layer when available. On a page containing both selectable text and an image, try a screenshot of just the image to run OCR on that area.",
+    related: ["voice", "redact"],
+  },
+  spreadsheet: {
+    linkText: "Convert a table to CSV",
+    title: "Convert Receipts and Table Images to CSV",
+    description: "Scan receipts, invoice PDFs or a photographed table into an editable spreadsheet. Check the rows and download CSV for Excel or Google Sheets.",
+    heading: "How to turn receipt photos into a spreadsheet",
+    steps: [
+      "Choose Receipts & invoices for expenses or Photographed table for a grid of cells.",
+      "Select your images or PDFs. Compare the scanned text with the generated rows and correct any amounts.",
+      "Save the CSV and import it into your spreadsheet app.",
+    ],
+    question: "Can I scan several receipts at once?",
+    answer: "Yes. Receipt mode makes one row per page with the source, merchant, date and total. For separate rows, photograph each receipt on its own.",
+    related: ["extract", "redact"],
+  },
+  caption: {
+    linkText: "Make subtitles",
+    title: "Free Subtitle Generator | SRT and WebVTT",
+    description: "Generate timed English captions from audio or video in your browser. Edit each line and download subtitles as SRT or VTT without uploading the recording.",
+    heading: "How to make subtitles for a video",
+    steps: [
+      "Choose a video or audio recording with English speech.",
+      "Tap a timestamp to replay a line. Correct the words while keeping the generated timing.",
+      "Save SRT for a video editor or VTT for a web player.",
+    ],
+    question: "Can I save a video with captions burned in?",
+    answer: "Compatible browsers can record a captioned copy in real time. Keep the tab open for the length of the video. If that option is unavailable, import the subtitle file into your editor.",
+    related: ["transcribe", "clip"],
+  },
+  audiobook: {
+    linkText: "Create an audiobook",
+    title: "Turn PDF or Text into an Audiobook | WAV Chapters",
+    description: "Listen to a PDF, article or Markdown file as narrated chapters. Review the text, choose a Kokoro voice and save individual chapters or one WAV file.",
+    heading: "How to listen to a PDF in chapters",
+    steps: [
+      "Choose a PDF, TXT or Markdown file, or paste an article.",
+      "Review the extracted text, remove repeated page headers and choose a narrator.",
+      "Generate the audio and save each chapter separately or download the complete recording.",
+    ],
+    question: "How much text can I narrate at once?",
+    answer: "Use up to 30,000 characters per part. The narrator starts new chapters at chapter headings and breaks long passages into sections of roughly 2,400 characters.",
+    related: ["voice", "extract"],
+  },
+  clip: {
+    linkText: "Trim a recording",
+    title: "Find a Quote and Trim Audio by Transcript",
+    description: "Find a spoken phrase in an interview or video, preview the exact start and end times and export a short WAV audio clip on your device.",
+    heading: "How to clip a quote from an interview",
+    steps: [
+      "Choose an audio or video recording with English speech.",
+      "Search for a few distinctive words and select the matching passage.",
+      "Preview both ends, fine-tune the start and end times and save the clip as WAV.",
+    ],
+    question: "Can I use a video as the source?",
+    answer: "Yes. Clip saves the selected sound as a 16 kHz mono WAV. To keep a video and add subtitles, open Caption.",
+    related: ["caption", "clean-audio"],
+  },
+};
+
+export function escapeHtml(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+}
+
+export function pageData(id, origin) {
+  const { title, description } = guides[id];
+  const url = origin + "/" + id;
+  const image = origin + "/art/" + id + ".webp";
+  const name = title.split(" | ")[0];
+  const schema = {
+    "@context": "https://schema.org",
+    "@type": "WebApplication",
+    "@id": url + "#app", name, description, url, image,
+    applicationCategory: "UtilitiesApplication",
+    operatingSystem: "Any modern web browser",
+    isAccessibleForFree: true,
+    offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
+    isPartOf: { "@id": origin + "/#website" },
+  };
+  return { title: title + " | ToolDrawer", description, url, image, schema };
+}
+
+export function renderGuide(id) {
+  const { heading, steps, question, answer, related } = guides[id];
+  return `<h2>${escapeHtml(heading)}</h2>
+    <ol>${steps.map(step => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
+    <h3>${escapeHtml(question)}</h3>
+    <p>${escapeHtml(answer)}</p>
+    <nav aria-label="Related tools">${related.map(key =>
+      `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`).join("")}</nav>`;
+}

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.r3dbars/tooldrawer",
+  "title": "ToolDrawer",
+  "description": "Transcribe audio, read text aloud, redact PDFs, and remove image backgrounds on your device.",
+  "version": "0.4.0",
+  "repository": {
+    "url": "https://github.com/r3dbars/tooldrawer",
+    "source": "github"
+  },
+  "websiteUrl": "https://tooldrawer.app",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://tooldrawer.app/mcp"
+    }
+  ]
+}

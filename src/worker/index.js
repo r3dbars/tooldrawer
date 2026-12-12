@@ -8,6 +8,7 @@ import {
 } from "./pages.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
+import { guides } from "../guides.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -150,7 +151,7 @@ const TOOLS = [
     name: "find_tool",
     title: "Find a Local Tool in ToolDrawer",
     description:
-      "Searches ToolDrawer's catalog of free, zero-upload local AI tools so you can check whether ToolDrawer has a tool for what the user wants to do (for example reading text aloud, transcribing audio, removing backgrounds, OCR, or scrubbing private info). Call this whenever the user asks what ToolDrawer can do or whether it has a tool for a specific task.",
+      "Searches ToolDrawer's catalog of free local AI tools so you can check whether ToolDrawer has a tool for what the user wants to do (for example reading text aloud, transcribing audio, removing backgrounds, OCR, or scrubbing private info). Call this whenever the user asks what ToolDrawer can do or whether it has a tool for a specific task.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -237,6 +238,8 @@ function howToOpen(tool) {
 function summarizeLiveTool(tool, origin) {
   return {
     id: tool.id,
+    mcpToolName: tool.mcpToolName,
+    openArgs: { tool_id: tool.id },
     name: tool.name,
     model: tool.model,
     size: tool.size,
@@ -576,19 +579,9 @@ function brandSlogan() {
 }
 
 function buildLlmsTxt(origin) {
-  const live = liveCatalogTools();
-  const upcoming = catalogList().filter((tool) => tool && tool.status === "soon");
-  const liveLines = live.length
-    ? live
-        .map(
-          (tool) =>
-            `- ${tool.id}: ${tool.fullName || tool.name}${tool.model ? ` (${tool.model}${tool.size ? `, ${tool.size}` : ""})` : ""}. ${tool.tagline || ""} ${toolWebUrl(tool, origin)}`.trimEnd()
-        )
-        .join("\n")
-    : "- voice, transcribe";
-  const upcomingLines = upcoming.length
-    ? upcoming.map((tool) => `- ${tool.id}: ${tool.fullName || tool.name}. ${tool.tagline || ""}`.trimEnd()).join("\n")
-    : "- More local tools are on the way.";
+  const liveLines = liveCatalogTools().map(tool =>
+    `- [${tool.name}](${toolWebUrl(tool, origin)}): ${guides[tool.id].description} Call ${tool.mcpToolName} or open_tool with tool_id "${tool.id}".`
+  ).join("\n");
 
   return `# ToolDrawer
 
@@ -600,8 +593,8 @@ function buildLlmsTxt(origin) {
 - ${HOSTED_MCP_URL}
 
 ## MCP Tools
-- read_aloud: Natural voice reader powered by Kokoro-82M (~92 MB on CPU or 326 MB on WebGPU, cached once in browser). Read-only, 100% on-device.
-- transcribe_audio: Private audio file and microphone transcriber powered by Moonshine-Tiny (~50 MB, cached once in browser). Supports MP3, M4A, WAV, OGG, WebM, MP4. Read-only, 100% on-device.
+- read_aloud: Natural voice reader powered by Kokoro-82M (~92 MB on CPU or 326 MB on WebGPU, cached once in browser). Inference runs on the device.
+- transcribe_audio: Private audio file and microphone transcriber powered by Moonshine-Tiny (~50 MB, cached once in browser). Supports MP3, M4A, WAV, OGG, WebM, MP4. Inference runs on the device.
 ${DRAWER_TOOLS.map(({ name, description }) => `- ${name}: ${description}`).join("\n")}
 - find_tool: Searches the ToolDrawer catalog so an assistant can answer "Does ToolDrawer have a tool for X?". Returns ready tools and tools coming soon. Pure text, no UI.
 - open_tool: Opens any ready ToolDrawer tool inside chat by tool_id (for example voice or transcribe), with a one-click webUrl fallback.
@@ -609,8 +602,10 @@ ${DRAWER_TOOLS.map(({ name, description }) => `- ${name}: ${description}`).join(
 ## Ready Now
 ${liveLines}
 
-## Coming Soon
-${upcomingLines}
+## Agent instructions
+- [Tool catalog and input schemas](${origin}/tools.json)
+- [MCP setup](${origin}/docs#tools)
+- For sensitive content, call open_tool with only tool_id. Ask the user to select or paste material inside the panel. These are interactive apps. Results remain local unless the user chooses to share them. If the client cannot render a panel, use webUrl.
 
 ## Web Routes
 - Home: ${origin}/
@@ -620,6 +615,34 @@ ${upcomingLines}
 - Privacy Policy: ${origin}/privacy
 - Terms of Use: ${origin}/terms
 `;
+}
+
+const publicPaths = ["/", ...liveCatalogTools().map(tool => tool.path), "/docs", "/privacy", "/terms"];
+
+function toolDirectory(origin) {
+  return {
+    name: BRAND.name,
+    mcpUrl: HOSTED_MCP_URL,
+    docs: origin + "/docs",
+    usage: "Call mcpToolName with inputSchema arguments, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
+    tools: liveCatalogTools().map(tool => ({
+      ...summarizeLiveTool(tool, origin),
+      description: guides[tool.id].description,
+      examplePrompt: tool.examplePrompt,
+      inputSchema: TOOLS.find(def => def.name === tool.mcpToolName).inputSchema,
+    })),
+  };
+}
+
+function discoveryResponse(method, body, mime) {
+  return new Response(method === "HEAD" ? null : body, {
+    headers: {
+      "content-type": mime + "; charset=utf-8",
+      "cache-control": "public, max-age=300",
+      "access-control-allow-origin": "*",
+      "x-content-type-options": "nosniff",
+    },
+  });
 }
 
 function htmlResponse(method, html, cacheControl = "no-store", headers = {}) {
@@ -669,6 +692,32 @@ export default {
       });
     }
 
+    const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
+    if (isReadMethod) {
+      if (url.pathname.endsWith("/") && publicPaths.includes(url.pathname.slice(0, -1))) {
+        url.pathname = url.pathname.slice(0, -1);
+        return Response.redirect(url.href, 308);
+      }
+      if (url.pathname === "/robots.txt") {
+        const agents = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"];
+        const rules = agents.map(agent => "User-agent: " + agent).join("\n");
+        return discoveryResponse(request.method, `${rules}\nAllow: /\n\nSitemap: ${site}/sitemap.xml\n`, "text/plain");
+      }
+      if (url.pathname === "/sitemap.xml") {
+        const urls = publicPaths.map(path => `  <url><loc>${site}${path}</loc></url>`);
+        return discoveryResponse(request.method, `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls.join("\n")}
+</urlset>\n`, "application/xml");
+      }
+      if (url.pathname === "/tools.json") {
+        return discoveryResponse(request.method, JSON.stringify(toolDirectory(site)), "application/json");
+      }
+      if (url.pathname === "/llms.txt") {
+        return discoveryResponse(request.method, buildLlmsTxt(site), "text/plain");
+      }
+    }
+
     if (url.pathname === "/tools.css" && isReadMethod) {
       const current = url.searchParams.get("v") === CSS_VERSION;
       return new Response(request.method === "HEAD" ? null : TOOLS_CSS, {
@@ -680,13 +729,13 @@ export default {
     }
 
     if (url.pathname === "/" && isReadMethod) {
-      return htmlResponse(request.method, renderLandingPage(url.origin), "public, max-age=300");
+      return htmlResponse(request.method, renderLandingPage(site), "public, max-age=300");
     }
 
     if (liveCatalogTools().some(tool => tool.path === url.pathname) && isReadMethod) {
       return htmlResponse(
         request.method,
-        injectAppRouteMeta(STANDALONE_HTML, url.pathname, url.origin),
+        injectAppRouteMeta(STANDALONE_HTML, url.pathname, site),
         "no-store",
         // Enable threaded WASM on the site. MCP HTML inherits host isolation.
         {
@@ -697,22 +746,15 @@ export default {
     }
 
     if (url.pathname === "/docs" && isReadMethod) {
-      return htmlResponse(request.method, renderDocsPage(url.origin), "public, max-age=300");
+      return htmlResponse(request.method, renderDocsPage(site), "public, max-age=300");
     }
 
     if (url.pathname === "/privacy" && isReadMethod) {
-      return htmlResponse(request.method, renderPrivacyPage(url.origin), "public, max-age=300");
+      return htmlResponse(request.method, renderPrivacyPage(site), "public, max-age=300");
     }
 
     if (url.pathname === "/terms" && isReadMethod) {
-      return htmlResponse(request.method, renderTermsPage(url.origin), "public, max-age=300");
-    }
-
-    if (url.pathname === "/llms.txt" && isReadMethod) {
-      return new Response(request.method === "HEAD" ? null : buildLlmsTxt(url.origin), {
-        status: 200,
-        headers: { "content-type": "text/plain; charset=utf-8", ...corsHeaders() },
-      });
+      return htmlResponse(request.method, renderTermsPage(site), "public, max-age=300");
     }
 
     if (url.pathname === "/health" && isReadMethod) {
@@ -731,7 +773,7 @@ export default {
           live: liveCatalogTools().map((t) => t.id),
           total: catalogList().length,
         },
-        routes: ["/", ...liveCatalogTools().map(t => t.path), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp"],
+        routes: [...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/health", "/mcp"],
       });
       return new Response(request.method === "HEAD" ? null : payload, {
         status: 200,

@@ -173,6 +173,7 @@ function canWriteUrl() {
 
 function syncTitle(tabId) {
   if (!state.standalone) return;
+  if (state.syncPage) return state.syncPage(tabId);
   const def = toolById(tabId);
   document.title = def?.title ? `${def.title} \u00b7 ToolDrawer` : SITE_TITLE;
 }
@@ -1061,6 +1062,17 @@ function setupStandalone() {
 
   setupModal();
   setupPageDrop();
+  // Follow related links in the current drawer so Back restores unsaved work.
+  document.getElementById("tool-guide")?.addEventListener("click", event => {
+    if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest("a[href]");
+    const tool = link?.origin === location.origin && toolByPath(link.pathname);
+    if (!tool) return;
+    event.preventDefault();
+    setActiveTab(tool.id);
+    window.scrollTo(0, 0);
+    switchBtn.focus({ preventScroll: true });
+  });
   window.addEventListener("popstate", () => {
     const id = initialTab().id;
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
@@ -1143,7 +1155,8 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host) {
+export async function boot(host, syncPage) {
+  state.syncPage = syncPage;
   app = host;
   const embedded = app && window.self !== window.top;
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();

@@ -1,3 +1,4 @@
+import { pageData, renderGuide } from "../guides.js";
 import { HOSTED_MCP_URL } from "../connectors.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
@@ -38,51 +39,33 @@ function upcomingTools() {
   return catalog().filter((tool) => tool.status === "soon");
 }
 
-const APP_ROUTE_META = {
-  ...Object.fromEntries(liveTools().map(tool => [tool.path, {
-    path: tool.path, title: tool.name + " | ToolDrawer", description: tool.tagline,
-  }])),
-  "/": {
-    path: "/",
-    title: "ToolDrawer | Free Local AI Tools in Your Browser and AI Chat",
-    description:
-      "Use free tools in your browser or open them from Claude and ChatGPT over MCP. Files you choose in ToolDrawer are processed on your device.",
-  },
-  "/voice": {
-    path: "/voice",
-    title: "Kokoro Voice Reader | ToolDrawer",
-    description:
-      "Paste a draft, email, or article into Kokoro Voice to hear it on your device. Choose a voice, adjust playback, and export a WAV file.",
-  },
-  "/transcribe": {
-    path: "/transcribe",
-    title: "Private Audio Transcriber | ToolDrawer",
-    description:
-      "Transcribe MP3, M4A, WAV, OGG, WebM, MP4 files or live microphone recordings 100% on your device with Moonshine-Tiny. Free, private, zero server uploads.",
-  },
-};
-
 export function injectAppRouteMeta(html, pathname, origin) {
-  const meta = APP_ROUTE_META[pathname] || APP_ROUTE_META["/"];
-  const canonicalUrl = `${origin}${meta.path}`;
-  const tags = [
-    `<title>${escapeHtml(meta.title)}</title>`,
-    `<meta name="description" content="${escapeHtml(meta.description)}">`,
-    `<link rel="canonical" href="${escapeHtml(canonicalUrl)}">`,
-    `<meta property="og:title" content="${escapeHtml(meta.title)}">`,
-    `<meta property="og:description" content="${escapeHtml(meta.description)}">`,
-    `<meta property="og:url" content="${escapeHtml(canonicalUrl)}">`,
-    `<meta property="og:type" content="website">`,
-    `<meta property="og:site_name" content="ToolDrawer">`,
-    `<meta name="twitter:card" content="summary">`,
-    `<meta name="twitter:title" content="${escapeHtml(meta.title)}">`,
-    `<meta name="twitter:description" content="${escapeHtml(meta.description)}">`,
-  ].join("\n");
-
-  if (/<title>[\s\S]*?<\/title>/i.test(html)) {
-    return html.replace(/<title>[\s\S]*?<\/title>/i, () => tags);
-  }
-  return html.replace(/<\/head>/i, () => `${tags}\n</head>`);
+  const tool = liveTools().find(t => t.path === pathname);
+  const { title, description, url, image, schema } = pageData(tool.id, origin);
+  const head = `<title>${escapeHtml(title)}</title>
+<meta name="description" content="${escapeHtml(description)}">
+<link rel="canonical" href="${escapeHtml(url)}">
+<meta property="og:title" content="${escapeHtml(title)}">
+<meta property="og:description" content="${escapeHtml(description)}">
+<meta property="og:url" content="${escapeHtml(url)}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ToolDrawer">
+<meta property="og:image" content="${escapeHtml(image)}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
+<script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script>
+<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>`;
+  // The embedded MCP document never passes through this renderer.
+  return html
+    .replace(/<title>.*?<\/title>\s*<meta name="description"[^>]*>/, () => head)
+    .replace("<body>", '<body class="standalone">')
+    .replace('id="topbar" aria-label="ToolDrawer" hidden', 'id="topbar" aria-label="ToolDrawer"')
+    .replace('class="intro" id="intro" hidden', `class="intro${tool.id === "voice" ? " speaker" : ""}" id="intro"`)
+    .replace("<h1></h1>", () => `<h1>${escapeHtml(tool.name)}</h1>`)
+    .replace("<p></p>", () => `<p>${escapeHtml(tool.tagline)}</p>`)
+    .replace("<!--TOOL_GUIDE-->", () => `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/docs">Read the docs</a></p></noscript>
+      <section id="tool-guide" data-tool="${tool.id}">
+      ${renderGuide(tool.id)}</section>`);
 }
 
 function renderShell({ title, description, pathname, origin, activeNav, bodyHtml }) {
@@ -115,7 +98,9 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
 <meta property="og:url" content="${escapeHtml(canonicalUrl)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ToolDrawer">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="${escapeHtml(origin)}/art/drawer.webp">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(description)}">
 <link rel="icon" href="data:image/svg+xml,${encodeURIComponent(BRAND_ICON)}">
@@ -323,7 +308,8 @@ export function renderDocsPage(origin) {
       <p><strong>Working with private files?</strong> Ask to open the tool first. Your chat provider receives anything you put in chat. ToolDrawer’s remote server receives tool arguments, including any text your assistant sends. The assistant gets local results only when you choose <strong>Send to chat</strong> in a supported tool. <a href="/privacy">How sharing works</a></p>
     </div>
 
-    <h2>MCP tools and example prompts</h2>
+    <h2 id="tools">MCP tools and example prompts</h2>
+    <p>Agents can read the <a href="/tools.json">JSON tool catalog</a> or the <a href="/llms.txt">plain text guide</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
     <p>Ask for any of the ${live.length} ready tools by name, or use these two shortcuts.</p>
     <div class="grid">
       <div class="card">
@@ -371,7 +357,7 @@ export function renderDocsPage(origin) {
   `;
 
   return renderShell({
-    title: "Documentation | ToolDrawer",
+    title: "Claude & ChatGPT MCP Server Documentation | ToolDrawer",
     description:
       "Connect ToolDrawer to Claude or ChatGPT, try example prompts for each MCP tool, and learn how local file processing and chat sharing work.",
     pathname: "/docs",
@@ -392,7 +378,7 @@ export function renderPrivacyPage(origin) {
     </div>
 
     <h2>1. Accounts and tracking</h2>
-    <p>ToolDrawer requires no account, email address or API key. We do not run analytics trackers, advertising pixels, session recorders or third-party tracking cookies.</p>
+    <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
 
     <h2>2. Local processing</h2>
     <p>ToolDrawer runs its models in your browser or the interactive view inside your chat app. Files you select there and audio you record there stay on your device during processing.</p>

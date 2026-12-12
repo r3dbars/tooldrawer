@@ -11,8 +11,21 @@ export const BRAND = Object.freeze({
   iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" aria-hidden="true"><path d="M2 5Q2 4 4 3L9 1.5h14L28 3q2 1 2 2v23q0 2-2 2H4q-2 0-2-2Z" fill="#141413"/><rect x="5" y="18" width="22" height="9" rx="1.6" fill="#fa500f"/><path stroke="#fff" opacity=".4" d="M5 6h22M5 12h22"/><path stroke="white" stroke-width="2" stroke-linecap="round" d="M13 7.5h6M13 13.5h6M13 21h6"/></svg>`,
 });
 
+const SEARCH_ALIASES = {
+  voice: ["script", "narration", "voice over", "speech synthesis"],
+  transcribe: ["transcription", "timestamps", "mp4", "webm", "mov", "ogg", "flac"],
+  redact: ["block out", "censor", "obscure", "account number", "address", "confidential", "pdf", "name"],
+  "clean-audio": ["hum", "buzz", "fan", "rumble", "cleanup"],
+  cutout: ["backdrop", "sticker", "headshot", "jpg", "jpeg", "webp"],
+  extract: ["digitize", "printed", "selectable", "txt"],
+  spreadsheet: ["google sheets", "cells", "line items", "tabular", "totals"],
+  caption: ["subtitle track", "dialogue", "subtitling", "hardcode"],
+  audiobook: ["md", "txt", "narrator"],
+  clip: ["segment", "highlight", "sound bite", "portion"],
+};
+
 function tool(def) {
-  return Object.freeze({ ...def, tags: Object.freeze([...def.tags]) });
+  return Object.freeze({ ...def, tags: Object.freeze([...def.tags, ...(SEARCH_ALIASES[def.id] ?? [])]) });
 }
 
 export const TOOLS_CATALOG = Object.freeze([
@@ -99,7 +112,18 @@ function normalize(value) {
 
 // Everyday phrases people type, mapped to the words the catalog uses.
 const PHRASES = [
-  [/\btext[\s-]*to[\s-]*speech\b/g, " tts "],
+  // A privacy action is more specific than generic text and file format tags.
+  [/\b(?:mask|obscure|black out|block out|anonymize)\b/g, " redact "],
+  [/\b(?:remove|hide|cover)\s+(?:(?:my|our|their|the|a|an)\s+)?(?:address|names?|email|phone|sensitive|personal|private|account number)\b/g, " redact "],
+  [/\baudio[\s-]*books?\b/g, " narrate chapters "],
+  // Treat a filename like "interview.webm" as two searchable words.
+  [/\.(mp3|m4a|wav|mp4|webm|mov|ogg|flac|pdf|txt|md|jpe?g|png|webp|csv|srt|vtt)\b/g, " $1"],
+  [/\b(?:mp3|m4a|wav|mp4|webm|mov|ogg|flac)[\s-]+(?:in)?to[\s-]+(?:text|txt)\b/g, " stt "],
+  [/\b(?:mp3|m4a|wav|mp4|webm|mov|ogg|flac)[\s-]+(?:in)?to[\s-]+(?:srt|vtt|webvtt)\b/g, " subtitles "],
+  [/\b(?:pdf|md|markdown|txt)[\s-]+(?:in)?to[\s-]+(?:a\s+)?(?:wav|audio|speech)\b/g, " chapters "],
+  [/\b(?:pdf|jpe?g|png|webp)[\s-]+(?:in)?to[\s-]+(?:text|txt)\b/g, " ocr "],
+  [/\b(?:pdf|jpe?g|png|webp)[\s-]+(?:in)?to[\s-]+(?:csv|excel)\b/g, " spreadsheet "],
+  [/\btext[\s-]*(?:in)?to[\s-]*(?:speech|audio|wav)\b/g, " tts "],
   [/\b(?:speech|audio|video)[\s-]*to[\s-]*text\b/g, " stt "],
   [/\bextract\s+(?:an?\s+)?(tables?|receipts?|invoices?)\b/g, " $1 "],
   [/\bout[\s-]*loud\b/g, " aloud "],

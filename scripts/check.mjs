@@ -37,6 +37,7 @@ try {
   }
   run("node", "tests/mcp-smoke.mjs", base);
   run("node", "tests/mcp-client.mjs", base);
+  run("node", "tests/search-smoke.mjs", base);
 } finally {
   process.off("exit", stop);
   stop();
