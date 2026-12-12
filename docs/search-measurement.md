@@ -6,6 +6,8 @@ Run `node tests/discovery-bench.mjs --verbose` and repeat with `--holdout`. Thes
 
 Both sets are now regression fixtures. The second was held back for the first evaluation, then reviewed during tuning. Use fresh requests to estimate performance on unseen language. The local `npm run check` requires at least 90% first-choice and 95% top-three matches per set. These thresholds measure catalog routing only. Use the separate checks below to measure external discovery.
 
+The [250-query discovery audit](search-audit.md) records a separate test of longer requests, including quote checks, silence removal and clipping. It includes the original results and a browser recheck after the catalog expanded.
+
 ## Launch day
 
 1. Confirm ownership of `tooldrawer.app` in Google Search Console and Bing Webmaster Tools. Check that both can read the [sitemap](https://tooldrawer.app/sitemap.xml).
