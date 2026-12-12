@@ -14,9 +14,8 @@ export const navigation = `
  <nav class="nav" aria-label="Primary">
   <a class="home-mark" href="/" aria-label="ToolDrawer home">${BRAND.iconSvg}</a>
   <a aria-label="View tools" href="#drawer" class="tools-nav">Tools</a>
-  <button id="intro" title="Replay intro" aria-label="Replay intro">${glyph("M3 4v6h6M3.5 9.5a8.5 8.5 0 1 1 .5 6")}<span>Replay intro</span></button>
   <button id="sound" type="button" aria-label="Sound effects" title="Turn on sound effects" aria-pressed="false">
-    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h4l5-4v14l-5-4H2z"/><path class="muted" d="m16 10 5 5m0-5-5 5"/><path class="audible" d="M15 9q3 3 0 6m3-9q6 6 0 12"/></svg><span>Sound</span>
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h4l5-4v14l-5-4H2z"/><path class="muted" d="m16 10 5 5m0-5-5 5"/><path class="audible" d="M15 9q3 3 0 6m3-9q6 6 0 12"/></svg>
   </button>
   <a class="btn" href="/docs" data-open-add aria-label="Add ToolDrawer" aria-haspopup="dialog">Add<span> ToolDrawer</span>${glyph("M12 5v14M5 12h14")}</a>
  </nav>

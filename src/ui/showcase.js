@@ -2,9 +2,8 @@ import { initLogo, initPlayer } from "./minimal.js";
 import { initStory } from "./story.js";
 
 export function initShowcase() {
-  const settle = initLogo();
   initPlayer();
-  initStory();
+  const settle = initLogo(initStory);
   const film = document.querySelector("#film");
   const video = film.querySelector("video");
   const audio = document.querySelectorAll("audio");

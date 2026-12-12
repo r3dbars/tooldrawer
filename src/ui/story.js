@@ -6,6 +6,12 @@ export function initStory() {
   const all = (s) => [...stage.querySelectorAll(s)];
   const stage = document.getElementById("story");
   const main = document.scrollingElement;
+  const mast = document.querySelector(".mast");
+  const pitch = $(".pitch h2");
+  function showTools() {
+    if (main.dataset.arrival === "chat") main.dataset.arrival = "explore";
+  }
+  mast.addEventListener("focusin", showTools);
   const config = { rows: JSON.parse(stage.querySelector(".slips").dataset.rows) };
   const opening = $(".opening");
   const bridge = $(".bridge");
@@ -14,7 +20,7 @@ export function initStory() {
   const check = $(".checker");
   const original = $(".compare");
   const scroll = (top) => window.scrollTo({ top, behavior: motion.matches ? "instant" : "smooth" });
-  const go = (el) => scroll(main.scrollTop + el.getBoundingClientRect().top - 74);
+  const go = (el) => scroll(main.scrollTop + el.getBoundingClientRect().top - mast.offsetHeight - 6);
   function pop() { if (active.paused) cue("tick"); }
   function click() { cue("close"); }
   const pending = new Set();
@@ -74,7 +80,7 @@ export function initStory() {
   }
   function inView(el) {
     const bounds = el.getBoundingClientRect(),
-      viewport = { top: 68, bottom: innerHeight };
+      viewport = { top: mast.offsetHeight, bottom: innerHeight };
     return bounds.top < viewport.bottom && bounds.bottom > viewport.top;
   }
   let started = false;
@@ -135,16 +141,21 @@ export function initStory() {
     }
   }
   function frame() {
-    const top = 68, bottom = innerHeight, height = bottom - top;
+    const top = mast.offsetHeight, bottom = innerHeight, height = bottom - top;
+    if (main.dataset.arrival === "chat" && pitch.getBoundingClientRect().top < bottom - 50) showTools();
     const progress = Math.max(0, top - opening.getBoundingClientRect().top);
     if (!started && opening.getBoundingClientRect().top < bottom - Math.min(180, height * .3)) {
       started = true;
-      intro();
+      // Visitors with the standard homepage can read the exchange immediately.
+      if (main.dataset.arrival) intro();
+      else finishIntro();
     }
     const hold = motion.matches ? 0 : Math.min(125, height * 0.16);
     stage.style.setProperty("--hold-space", hold + "px");
     bridge.style.setProperty("--hold", Math.min(progress * 0.58, hold) + "px");
-    if (progress > Math.min(80, height * 0.12)) connect();
+    // On short screens let the connector scroll into view before it snaps shut.
+    if (!joined && progress > Math.min(80, height * 0.12) &&
+        bridge.getBoundingClientRect().bottom <= bottom + 8) connect();
     for (const item of entries) {
       if (item.classList.contains("shown")) continue;
       const y = item.getBoundingClientRect().top;
@@ -337,7 +348,7 @@ export function initStory() {
     $(".connect b").textContent = "Scroll to connect ToolDrawer";
     $(".connect use").setAttribute("href", "#next");
     // Reset the viewport before evaluating which messages are already in view.
-    window.scrollTo({ top: main.scrollTop + opening.getBoundingClientRect().top - 74, behavior: "instant" });
+    window.scrollTo({ top: main.scrollTop + opening.getBoundingClientRect().top - mast.offsetHeight - 6, behavior: "instant" });
     opening.classList.remove("ready", "waiting", "replied");
     entries.forEach((el) => el.classList.remove("shown", "writing"));
     all(".typing,.ink,.sent").forEach((el) => el.classList.remove("typing", "ink", "sent"));

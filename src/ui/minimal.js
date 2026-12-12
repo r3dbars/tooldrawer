@@ -1,15 +1,14 @@
 import { cue, setupSound } from "./sfx.js";
 
-// One transparent atlas, 6 by 6. Cells 0–19 open the drawer, 20–35 extend the T.
-export function initLogo() {
+// The drawer and wordmark share one layer. After the title holds, the same
+// canvas travels to the real header mark, leaving the document in place.
+export function initLogo(startStory) {
+  const root = document.documentElement;
   const word = document.querySelector(".word");
   const initial = word.querySelector(".initial");
   const fallback = () => word.classList.add("no-art");
   initial.addEventListener("error", fallback);
   if (initial.complete && !initial.naturalWidth) fallback();
-  const canvas = word.querySelector("canvas");
-  const ctx = canvas.getContext("2d");
-  const letters = word.querySelectorAll(".spelling span");
   const spelling = word.querySelector(".spelling");
   function fit() {
     if (spelling.offsetWidth) spelling.style.transform = "scaleX(" + (.824 * word.clientWidth / spelling.offsetWidth) + ")";
@@ -18,69 +17,104 @@ export function initLogo() {
   size.observe(spelling);
   size.observe(word);
   fit();
-  const replay = document.getElementById("intro");
+  if (root.dataset.arrival !== "splash") {
+    startStory();
+    return () => {};
+  }
+
+  const cover = word.closest(".hero");
+  // The head timeout covers a missing bundle. From here the artwork has its own deadline.
+  clearTimeout(window.tdIntroTimeout);
+  const canvas = word.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  const letters = [...spelling.children];
+  const dock = document.querySelector(".home-mark svg");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const image = new Image();
-  let raf, generation = 0;
-  const ease = t => t*t*t*(10+t*(-15+t*6));
-  const out = t => 1-(1-t)**3;
+  let raf, timeout, finished = false;
+  const events = new AbortController();
+  const options = { signal: events.signal };
   function settle() {
-    generation++;
+    if (finished) return;
+    finished = true;
+    events.abort();
+    clearTimeout(timeout);
     cancelAnimationFrame(raf);
+    root.dataset.arrival = "chat";
     word.classList.remove("running");
-    for (const el of letters) el.removeAttribute("style");
+    cover.style.removeProperty("background-color");
     canvas.removeAttribute("style");
+    for (const el of letters) el.removeAttribute("style");
+    size.disconnect();
+    try { localStorage.setItem("td-intro-seen", "1"); } catch {}
+    startStory();
   }
-  async function play() {
+  const skip = () => {
     settle();
-    const token = generation;
-    if (!ctx) return;
-    if (!image.src) image.src = canvas.dataset.frames;
-    try { await image.decode(); } catch {
-      if (token === generation) image.removeAttribute("src");
-      return;
-    }
-    if (token !== generation || document.hidden || scrollY > 40) return;
+    root.dataset.arrival = "explore";
+  };
+  // The first Tab exposes navigation. Native scroll always wins over playback.
+  window.addEventListener("keydown", e => {
+    if (e.key === "Tab" || e.key === "Escape" || e.metaKey || e.ctrlKey) skip();
+  }, options);
+  window.addEventListener("hashchange", skip, options);
+  window.addEventListener("pagehide", settle, options);
+  window.addEventListener("scroll", () => { if (scrollY > 0) settle(); }, { ...options, passive:true });
+  document.addEventListener("focusin", settle, options);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) settle(); }, options);
+  reduced.addEventListener("change", skip, options);
+  if (!ctx || getComputedStyle(cover).position !== "fixed" || reduced.matches || location.hash || scrollY > 0 || document.hidden) {
+    skip();
+    return settle;
+  }
+
+  function animate() {
+    if (finished) return;
+    clearTimeout(timeout);
+    const bounds = word.getBoundingClientRect();
+    const target = dock.getBoundingClientRect();
+    const side = canvas.getBoundingClientRect().width;
+    const dx = target.left + target.width / 2 - (bounds.left + side / 2);
+    const dy = target.top + target.height / 2 - (bounds.top + bounds.height / 2);
+    const cell = image.width / 6;
+    const ease = t => t*t*t*(10+t*(-15+t*6));
+    const out = t => 1-(1-t)**3;
+    let current = -1;
+    const start = performance.now();
     word.classList.add("running");
-    let start, current = -1, last = -1;
     function render(now) {
-      start ??= now;
       const ms = now - start;
-      if (ms >= 3710) return settle();
+      if (ms >= 4540) return settle();
       const span = (at,duration) => Math.max(0, Math.min(1, (ms-at)/duration));
-      const open = ease(span(405,685)) * (1-ease(span(1430,570)));
-      const extend = out(span(2120,436));
+      const open = ease(span(235,570)) * (1-ease(span(1090,465)));
+      const extend = out(span(1640,395));
       const frame = extend ? 19 + Math.max(1, Math.round(extend*16)) : Math.round(19*open);
       if (current !== frame) {
-        const cell = image.width / 6;
         ctx.clearRect(0,0,432,432);
         ctx.drawImage(image, (frame%6)*cell, Math.floor(frame/6)*cell,cell,cell,0,0,432,432);
         current = frame;
       }
-      for (const [at,sound] of [[430,"open"],[1900,"close"],[2380,"click"],[3280,"tick"]])
-        if (last < at && ms >= at) cue(sound);
-      last = ms;
-      const move = ease(span(2590,780));
-      const scale = 1 + (1-move) * (0.56 + .15*out(span(0,400)) - .06*Math.sin(Math.PI*span(1960,175)));
-      const y = (1-extend) * (.209-.085*open) * 100 * scale;
-      canvas.style.transform = "translate(" + (222*(1-move)) + "%," + y + "%) scale("+scale+")";
+      const move = ease(span(2040,710));
+      const fly = ease(span(3700,840));
+      const scale = 1 + (1-move)*(.60 + .11*out(span(0,240))) + fly*(target.width/side-1);
+      const x = (bounds.width-side)/2*(1-move) + dx*fly;
+      const y = (1-extend)*(.209-.085*open)*side*scale + dy*fly - 22*Math.sin(fly*Math.PI);
+      canvas.style.transform = "translate("+x+"px,"+y+"px) scale("+scale+")";
       letters.forEach((el,i) => {
-        const value = out(span(3090+i*36,330));
-        el.style.opacity = value;
-        el.style.transform = "translateY("+((1-value)*24)+"%)";
+        const appear = out(span(2440+i*33,330));
+        const fade = ease(span(3370+(letters.length-1-i)*24,275));
+        el.style.opacity = appear*(1-fade);
+        el.style.transform = "translateY("+((1-appear)*24-fade*14)+"%)";
       });
+      if (fly > 0) cover.style.backgroundColor = "rgb(" + (84+157*fly) + " " + (33+203*fly) + " " + (226+29*fly) + ")";
       raf = requestAnimationFrame(render);
     }
-    render(performance.now());
+    window.addEventListener("resize", settle, options);
+    render(start);
   }
-  replay.onclick = () => {
-    window.scrollTo({top: 0, behavior: "instant"});
-    play();
-  };
-  window.addEventListener("scroll", () => { if (scrollY > 40 && word.classList.contains("running")) settle(); }, {passive:true});
-  reduced.addEventListener("change", settle);
-  document.addEventListener("visibilitychange", () => { if (document.hidden) settle(); });
-  if (!location.hash && !reduced.matches && scrollY < 2) play();
+  timeout = setTimeout(skip, 1800);
+  image.src = canvas.dataset.frames;
+  image.decode().then(animate).catch(() => { if (!finished) skip(); });
   return settle;
 }
 

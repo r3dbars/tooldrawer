@@ -7,14 +7,13 @@
 .mast .nav a,.mast button,.hero .hosts a,.hero button,.get-track,.see{display:inline-flex;align-items:center;justify-content:center;min-height:44px;gap:7px}
 .mast .home-mark{margin-right:auto}
 .home-mark svg{width:44px;height:44px}
-.mast #intro,.mast #sound{min-width:44px}
-.mast #intro svg,.mast #sound svg{flex:none;width:22px;height:22px}
-.mast #sound{position:relative;padding-inline:8px;border-radius:24px}
+.mast #sound svg{flex:none;width:22px;height:22px}
+.mast #sound{min-width:44px;position:relative;padding-inline:8px;border-radius:24px}
 #sound[aria-pressed=true]{background:#fff2}
 .mast .nav .btn,.hero .install{background:#fffaf0;color:#331090;border-radius:99px;gap:0;font-weight:730;letter-spacing:-.025em}
 .mast .nav .btn span{white-space:pre}
 .mast .nav .btn svg,.hero .install svg{margin-left:7px;color:#e9480c;stroke-width:3}
-.hero{background:radial-gradient(ellipse at 50% 33%,#774aff,transparent 69%),linear-gradient(#5421e2,#4614c8);padding:clamp(40px,6vw,86px) 0 clamp(52px,6vw,88px);text-align:center}
+.hero{padding:clamp(40px,6vw,86px) 0 clamp(52px,6vw,88px);text-align:center}
 .showroom{width:min(92%,820px);margin:auto}
 .word{position:relative;aspect-ratio:5;container-type:inline-size;margin:0 auto;width:100%}
 .word .initial,.word canvas{position:absolute;left:0;top:50%;translate:0 -50%;width:18.36%;height:auto}
@@ -26,8 +25,7 @@
 .hero .hosts img{filter:brightness(0) invert(1)}
 .hero .more-agents{min-width:44px;letter-spacing:2px}
 .bench{width:min(100%,614px);margin:32px auto 0}
-#intro{padding:0 8px}
-#intro svg,.see svg{width:17px;height:17px}
+.see svg{width:17px;height:17px}
 .instrument{position:relative;display:grid;grid-template-columns:70px 1fr auto 44px;align-items:center;gap:16px 14px;background:#fffaf2;color:#231b35;border-radius:34px;padding:24px 28px 30px;text-align:left;box-shadow:0 3px #d9cfe9}
 .deck-label{grid-column:1/3;grid-row:1;gap:8px;font-size:31px;letter-spacing:-.06em;font-weight:820}
 .deck-label svg{width:26px;color:#6027ec}
@@ -54,7 +52,7 @@
 .sample-error:not(:empty){padding-top:14px}
 .hero .actions{margin-top:34px;justify-content:center;gap:26px;font-size:15px;font-weight:580;letter-spacing:-.03em}
 .hero .install{height:52px;font-size:17px;padding:0 24px}
-.mast .nav a:hover,.hero .hosts a:hover,.see:hover,#intro:hover{opacity:.82}
+.mast .nav a:hover,.hero .hosts a:hover,.see:hover{opacity:.82}
 #story,#drawer,#explainer{scroll-margin-top:68px}
 .stage .app-t{width:1.25em;height:1.25em}
 .stage .drawer-t{width:90%;height:auto}
@@ -73,7 +71,6 @@
 @media(max-width:570px){
  .mast .nav{padding:7px 0;gap:5px;width:94%}
  .mast .nav .btn{padding:0 14px;font-size:14px}
- .mast :is(#sound,#intro) span{display:none}
  .mast .tools-nav{padding:0 5px}
  .hero .hosts{display:grid;grid-template-columns:repeat(4,1fr) 44px;gap:0;font-size:clamp(11px,3.4vw,15px);margin-top:16px}
  .hero .hosts a{flex-direction:column;white-space:nowrap}
@@ -133,3 +130,36 @@ html:has(#drawer:target){scroll-behavior:auto}
 main :focus-visible{scroll-margin-top:78px}
 .mast :focus-visible,.hero :focus-visible,.stage .ask :focus-visible{outline-color:#fffaf0}
 .instrument :focus-visible,.wrap :focus-visible{outline-color:#5421e2}
+
+/* The cover never occupies scroll space. The chat and the dock are at their
+   final coordinates throughout, including when a visitor skips the intro. */
+html[data-arrival=splash],html[data-arrival=splash] body{background:#5421e2}
+html[data-arrival=chat],html[data-arrival=chat] body{background:#f1ecff}
+[data-arrival] .hero{position:fixed;inset:0;z-index:10;display:grid;align-items:center;padding:0;pointer-events:none}
+[data-arrival] .showroom>:not(.word){display:none}
+[data-arrival] .showroom{width:min(89%,880px,300svh);max-width:none}
+[data-arrival=splash] .word:not(.running) .spelling,
+[data-arrival=splash] .word:not(.running) .initial,
+[data-arrival=splash] .mast,
+[data-arrival=splash] .stage{visibility:hidden}
+[data-arrival=splash] .word:not(.running)::before{
+ content:"";position:absolute;inset:50% auto auto 50%;translate:-50% -29.1%;
+ width:29.38%;aspect-ratio:1;background:url(/art/minimal/drawer.webp) 0 0 / 600% 600%;
+}
+[data-arrival]:not([data-arrival=splash]) .hero{
+ width:1px;height:1px;clip-path:inset(50%);overflow:hidden
+}
+[data-arrival] .stage{background:#f1ecff}
+[data-arrival=chat] .mast{background:#f1ecff}
+[data-arrival=chat] .nav>:not(.home-mark){visibility:hidden;opacity:0;translate:0 -8px}
+[data-arrival=explore] .mast{transition:background-color .35s ease}
+[data-arrival=explore] .nav>:not(.home-mark){transition:opacity .32s .1s,translate .45s var(--ease) .1s}
+[data-arrival=chat] .home-mark:focus-visible{outline-color:#5421e2}
+[data-arrival=chat] .opening.intro .question{animation:appear .38s both}
+[data-arrival=chat] .opening.intro .file{animation:appear .4s .28s both}
+[data-arrival=chat] .home-mark svg{animation:dock .32s var(--ease) both}
+@keyframes dock{from{scale:1.09}to{scale:1}}
+@media(prefers-reduced-motion:reduce){
+ [data-arrival] .mast,[data-arrival] .nav>*{transition:none!important}
+ [data-arrival] .home-mark svg{animation:none}
+}

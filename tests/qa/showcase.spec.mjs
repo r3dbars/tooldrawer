@@ -1,6 +1,11 @@
 import { test, expect } from "./fixture.mjs";
 
-test("@showcase first screen opens setup for each app on desktop and mobile", async ({ page }) => {
+async function returningVisitor(page) {
+  await page.addInitScript(() => localStorage.setItem("td-intro-seen", "1"));
+}
+
+test("@showcase return screen opens setup for each app on desktop and mobile", async ({ page }) => {
+  await returningVisitor(page);
   await page.goto("/");
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: width > 600 ? 800 : 568 });
@@ -69,6 +74,7 @@ test("@showcase real audio, background slider and captioned film lead into setup
 });
 
 test("@showcase personal agent instructions and handoff to ChatGPT setup", async ({ page }) => {
+  await returningVisitor(page);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
   await page.getByRole("link", { name: "More agents" }).click();
@@ -86,18 +92,25 @@ test("@showcase personal agent instructions and handoff to ChatGPT setup", async
   expect(await page.locator(".sheet").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });
 
-test("@showcase drawer opens once, replay stops on scroll and the chat connects", async ({ page }) => {
+test("@showcase first visit docks the drawer before typing and reveals navigation at the pitch", async ({ page }) => {
+  const frames = [];
+  page.on("request", req => { if (req.url().endsWith("/art/minimal/drawer.webp")) frames.push(req.url()); });
   await page.goto("/");
   const canvas = page.locator(".word canvas");
+  const toolbar = page.locator(".tools-nav, .mast #sound, .mast .btn");
   await expect(canvas).toBeVisible();
+  await expect(page.locator(".hero")).toHaveCSS("background-color", "rgb(84, 33, 226)");
+  await expect(page.locator(".nav :visible, .hero button:visible, .hero a:visible, .opening:visible")).toHaveCount(0);
+  await expect(page.locator(".opening")).not.toHaveClass(/intro|ready/);
+  await expect(page.locator(".spelling span").last()).toHaveCSS("opacity", "1");
   await expect(canvas).toBeHidden();
-  await page.evaluate(() => scrollTo({top:200, behavior:"instant"}));
-  await page.locator("#intro").tap();
-  await expect(canvas).toBeVisible();
-  expect(await page.evaluate(() => scrollY)).toBe(0);
-  await page.locator(".see").click();
-  await expect(canvas).toBeHidden();
+  await expect(page.locator(".home-mark")).toBeInViewport();
+  await expect(page.locator(".opening .type")).toHaveClass(/typing/);
+  await expect(page.locator(".opening .answer")).toBeHidden();
   await expect(page.locator(".opening")).toHaveClass(/ready/);
+  await expect(page.locator(".connect")).toHaveText("Scroll to connect ToolDrawer");
+  await expect(page.locator(".bridge")).toBeInViewport({ratio:.98});
+  for (const item of await toolbar.all()) await expect(item).toBeHidden();
   await page.locator(".bridge").click();
   await expect(page.locator(".connect")).toHaveText("ToolDrawer connected");
   await expect(page.locator("#voice")).toHaveClass(/shown/);
@@ -108,12 +121,45 @@ test("@showcase drawer opens once, replay stops on scroll and the chat connects"
   await expect(page.locator(".compare")).toHaveText("Show cutout");
   await expect(page.locator("#download-lemon")).toHaveAttribute("href", /^blob:/);
   await expect(page.locator(".csv")).toHaveAttribute("href", /^data:text\/csv/);
+  await expect(page.locator(".tools-nav")).toBeHidden();
+  await page.locator(".pitch h2").scrollIntoViewIfNeeded();
+  await expect(page.locator(".pitch h2")).toBeInViewport();
+  for (const item of await toolbar.all()) await expect(item).toBeInViewport();
+  await expect(page.locator("#intro")).toHaveCount(0);
+  await expect(page.locator("#sound")).toHaveText("");
+  await page.locator(".nav .btn").click();
+  await expect(page.locator("#addModal")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.locator(".tools-nav").click();
+  await expect(page.locator("#toolSearch")).toBeInViewport();
   await page.locator(".restart").click();
   await expect(page.locator(".opening")).toBeInViewport();
   await expect(canvas).toBeHidden();
+  await expect(page.locator(".tools-nav")).toBeInViewport();
+  const count = frames.length;
+  await page.reload();
+  await expect(page.locator(".hero .install")).toBeInViewport();
+  await expect(page.locator(".tools-nav")).toBeInViewport();
+  await expect(canvas).toBeHidden();
+  expect(frames).toHaveLength(count);
+});
+
+test("@showcase scrolling the short phone intro skips straight to chat and connects on scroll", async ({ page }) => {
+  await page.setViewportSize({width:320,height:568});
+  await page.goto("/");
+  await expect(page.locator(".word canvas")).toBeVisible();
+  await page.evaluate(() => scrollTo({top:16, behavior:"instant"}));
+  await expect(page.locator(".opening")).toHaveClass(/ready/);
+  await expect(page.locator(".connect")).toHaveText("Scroll to connect ToolDrawer");
+  await page.evaluate(() => scrollTo({top:175, behavior:"instant"}));
+  await expect(page.locator(".connect")).toHaveText("ToolDrawer connected");
+  await expect(page.locator(".tools-nav")).toBeHidden();
+  await page.locator("#toolSearch").focus();
+  await expect(page.locator(".tools-nav")).toBeInViewport();
 });
 
 test("@showcase uses native speed controls and remembers sound in Voice", async ({ page }) => {
+  await returningVisitor(page);
   await page.addInitScript(() => localStorage.setItem("td-finish", JSON.stringify(["tactile",true])));
   await page.goto("/");
   await expect(page.locator("[data-mode], .speed-dial")).toHaveCount(0);
@@ -180,15 +226,16 @@ test("@showcase a slow intro never blocks setup or starts behind the dialog", as
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await request;
   try {
-    await expect(page.locator(".hosts [data-app]").first()).toBeVisible();
-    await page.locator(".hero .install").tap();
+    await page.keyboard.press("Tab");
+    await expect(page.locator(".home-mark")).toBeFocused();
+    await page.locator(".nav .btn").tap();
     await expect(page.locator("#addModal")).toBeVisible();
   } finally {
     release();
   }
   await page.keyboard.press("Escape");
-  await expect(page.locator("#intro")).toHaveAccessibleName("Replay intro");
   await expect(page.locator(".word canvas")).toBeHidden();
+  await expect(page.locator(".tools-nav")).toBeInViewport();
 });
 
 test("@showcase failed sample recovers on retry and plays", async ({ page }) => {
@@ -251,12 +298,18 @@ test("@showcase sound effects stay opt-in and work without persistent storage", 
   expect(await page.evaluate(() => window.cues)).toHaveLength(4);
 });
 
-test("@showcase seek before play and retry a missing drawer animation", async ({ page }) => {
-  await page.route("**/art/minimal/drawer.webp", route => route.abort(), { times: 1 });
+test("@showcase a failed intro leaves the chat and navigation usable", async ({ page }) => {
+  await page.route("**/art/minimal/drawer.webp", route => route.abort());
   await page.goto("/");
-  await expect(page.locator(".initial")).toBeVisible();
-  await page.locator("#intro").click();
-  await expect(page.locator(".word canvas")).toBeVisible();
+  await expect(page.locator(".tools-nav")).toBeInViewport();
+  await expect(page.locator(".opening")).toBeInViewport();
+  await page.locator(".tools-nav").click();
+  await expect(page.locator("#toolSearch")).toBeInViewport();
+});
+
+test("@showcase seek before play on the return page", async ({ page }) => {
+  await returningVisitor(page);
+  await page.goto("/");
   for (const [range,play,track] of [
     [".peaks input", "#listen", ".instrument audio"],
     ["#seek", "#play", "#voice audio"],

@@ -478,6 +478,19 @@ function landingHtml(site) {
 <meta name="twitter:description" content="${esc(description)}">
 <script type="application/ld+json">${safeJson(jsonLd)}</script>
 <style>${CSS}${showcaseCSS}</style>
+<script>
+// Decide before first paint. Without storage or JavaScript, keep the standard homepage.
+try {
+  if (!location.hash && !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      !localStorage.getItem("td-intro-seen") && performance.getEntriesByType("navigation")[0]?.type !== "back_forward") {
+    document.documentElement.dataset.arrival = "splash";
+    // A failed bundle must never leave the site behind a cover.
+    window.tdIntroTimeout = setTimeout(() => {
+      if (document.documentElement.dataset.arrival === "splash") delete document.documentElement.dataset.arrival;
+    }, 8500);
+  }
+} catch {}
+</script>
 <link rel="stylesheet" href="/home.css?v=${HOME_VERSION}">
 </head>
 <body>
