@@ -15,7 +15,8 @@
     "models": "node scripts/models.mjs",
     "qa": "playwright test --config=tests/qa/playwright.config.mjs",
     "qa:report": "playwright show-report dist/qa/html",
-    "package:plugin": "node scripts/package-plugin.mjs"
+    "package:plugin": "node scripts/package-plugin.mjs",
+    "bench:models": "node scripts/bench/run.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4"
