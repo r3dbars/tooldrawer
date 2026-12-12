@@ -123,6 +123,26 @@ try {
         for (let j = 44; j + 1 < wav.length; j += 2) peak = Math.max(peak, Math.abs(wav.readInt16LE(j)));
         assert.ok(wav.length > 48000 && peak > 32, "Empty or silent speech");
       }
+      if (voice && process.env.EDIT) {
+        // Keep the first sentence intact. Include actual playback startup, and
+        // reject stale audio from the previous take even if it is still playing.
+        const before = await page.evaluate(() => player.currentSrc);
+        await page.locator("#v-editBtn").click();
+        await page.locator("#v-editor").fill("A tiny radio sat on the windowsill. Today it played the sound of the wind.");
+        await page.locator("#v-editor").press("Escape");
+        const editStart = await page.evaluate(() => {
+          const t = performance.now();
+          document.querySelector("#v-playBtn").click();
+          return t;
+        });
+        const edited = await page.waitForFunction(({ before, editStart }) => {
+          if (!document.querySelector("#v-err").hidden) throw Error("Edited playback failed");
+          if (player.currentSrc !== before && player.currentSrc.startsWith("blob:") &&
+              !player.paused && !player.muted && player.currentTime > 0)
+            return Math.round(performance.now() - editStart);
+        }, { before, editStart }, { timeout: 120000 });
+        console.log("voice edit", { firstPlaybackMs: await edited.jsonValue() });
+      }
       if (voice && process.env.GPU) assert.match(metrics.runtime, /WebGPU/);
       if (!voice) assert.ok(/my fellow Americans/i.test(await page.innerText("#tx-output")), "Sample transcript mismatch");
     }

@@ -70,7 +70,8 @@ function redact(ctx, pages) {
     index = liveNote("span");
   index.tabIndex = -1;
   let page = 0,
-    drag;
+    drag,
+    preview;
   const visited = new Set();
   const prev = button("Previous", () => {
       page--;
@@ -84,18 +85,21 @@ function redact(ctx, pages) {
     pages[page].boxes.pop();
     draw();
   });
-  const paint = (target, p) => {
-    const g = target.getContext("2d");
-    target.width = p.canvas.width;
-    target.height = p.canvas.height;
+  const paintPage = (g, p) => {
     g.fillStyle = "#fff";
-    g.fillRect(0, 0, target.width, target.height);
+    g.fillRect(0, 0, p.canvas.width, p.canvas.height);
     g.drawImage(p.canvas, 0, 0);
     g.fillStyle = "#111";
     for (const box of p.boxes) g.fillRect(...box);
   };
+  const paint = (target, p) => {
+    target.width = p.canvas.width;
+    target.height = p.canvas.height;
+    paintPage(target.getContext("2d"), p);
+  };
   const draw = () => {
     const current = pages[page];
+    preview = null;
     visited.add(page);
     exportBtn.disabled = !!drag || visited.size < pages.length;
     sheet.style.setProperty("--ratio", current.canvas.width / current.canvas.height);
@@ -112,8 +116,7 @@ function redact(ctx, pages) {
     );
     if (!drag && focused?.disabled && [prev, next, undo].includes(focused)) index.focus();
   };
-  const point = (e) => {
-    const b = canvas.getBoundingClientRect();
+  const point = (e, b = canvas.getBoundingClientRect()) => {
     return [
       ((e.clientX - b.left) * canvas.width) / b.width,
       ((e.clientY - b.top) * canvas.height) / b.height,
@@ -127,10 +130,11 @@ function redact(ctx, pages) {
   lens.hidden = true;
   lens.setAttribute("aria-hidden", "true");
   sheet.append(canvas, lens);
-  function magnify(e) {
+  function magnify(e, bounds) {
     if (e.pointerType !== "touch") return;
-    const [x, y] = point(e);
-    const k = canvas.width / canvas.getBoundingClientRect().width / 5;
+    bounds ??= canvas.getBoundingClientRect();
+    const [x, y] = point(e, bounds);
+    const k = canvas.width / bounds.width / 5;
     const g = lens.getContext("2d");
     g.clearRect(0, 0, 224, 144);
     g.drawImage(canvas, x - 112*k, y - 72*k, 224*k, 144*k, 0, 0, 224, 144);
@@ -151,23 +155,35 @@ function redact(ctx, pages) {
     }
     if (drag || e.button !== 0 || e.isPrimary === false) return;
     canvas.setPointerCapture(e.pointerId);
-    drag = e;
+    drag = { pointerId: e.pointerId, start: point(e), moved: false,
+      exceedsSlop: (p) => Math.hypot(p.clientX - e.clientX, p.clientY - e.clientY) > (e.pointerType === "touch" ? 6 : 3) };
     draw();
     magnify(e);
   };
-  const rectangle = (e) => {
-    const [x, y] = point(e),
-      [a, b] = point(drag);
+  const rectangle = (e, bounds = canvas.getBoundingClientRect()) => {
+    const [x, y] = point(e, bounds),
+      [a, b] = drag.start;
     const left = Math.floor(Math.min(x, a)),
       top = Math.floor(Math.min(y, b));
     return [left, top, Math.ceil(Math.max(x, a)) - left, Math.ceil(Math.max(y, b)) - top];
   };
   canvas.onpointermove = (e) => {
     if (drag?.pointerId === e.pointerId) {
-      draw();
+      const bounds = canvas.getBoundingClientRect();
+      drag.moved ||= drag.exceedsSlop(e);
+      // Restore only the previous preview, including any masks beneath it.
+      if (preview) {
+        c.save();
+        c.beginPath();
+        c.rect(...preview);
+        c.clip();
+        paintPage(c, pages[page]);
+        c.restore();
+      }
+      preview = rectangle(e, bounds);
       c.fillStyle = "#ef542dbb";
-      c.fillRect(...rectangle(e));
-      magnify(e);
+      c.fillRect(...preview);
+      magnify(e, bounds);
     }
   };
   canvas.onpointercancel = canvas.onlostpointercapture = (e) => {
@@ -179,12 +195,11 @@ function redact(ctx, pages) {
   canvas.onpointerup = (e) => {
     if (drag?.pointerId !== e.pointerId) return;
     const { boxes, lines } = pages[page];
-    const distance = Math.hypot(e.clientX - drag.clientX, e.clientY - drag.clientY);
-    if (distance > (e.pointerType === "touch" ? 6 : 3)) {
+    if (drag.exceedsSlop(e)) {
       const box = rectangle(e);
       if (box[2] && box[3]) boxes.push(box);
-    } else {
-      const [x, y] = point(e);
+    } else if (!drag.moved) {
+      const [x, y] = drag.start;
       const hit = boxes.findIndex(([a, b, w, h]) => x >= a && x < a + w && y >= b && y < b + h);
       if (hit >= 0) boxes.splice(hit, 1);
       else {

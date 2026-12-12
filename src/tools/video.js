@@ -41,28 +41,44 @@ export async function recordCaptions(ctx, src, rows) {
       h = (canvas.height = 2 * Math.round((video.videoHeight * ratio) / 2));
     const g = canvas.getContext("2d"),
       font = Math.max(14, Math.round(Math.min(w, h) * 0.061));
+    g.font = "bold " + font + "px sans-serif";
+    g.textAlign = "center";
+    const ordered = rows.every((row, i) => !i || rows[i - 1].start <= row.start);
+    let index = 0, lastText, layout;
+    function captionAt(time) {
+      if (!ordered) return rows.find((row) => row.start <= time && row.end > time)?.text;
+      if (time < renderedTime) index = 0;
+      while (index < rows.length && rows[index].end <= time) index++;
+      const row = rows[index];
+      return row?.start <= time ? row.text : undefined;
+    }
     function paint() {
       g.drawImage(video, 0, 0, w, h);
-      const current = rows.find((row) => row.start <= video.currentTime && row.end > video.currentTime);
-      if (current?.text) {
-        g.font = "bold " + font + "px sans-serif";
-        g.textAlign = "center";
+      const time = video.currentTime;
+      const text = captionAt(time);
+      if (text && text !== lastText) {
+        lastText = text;
         const lines = [""];
-        for (const word of current.text.split(" ")) {
+        for (const word of text.split(" ")) {
           const joined = (lines.at(-1) + " " + word).trim();
           if (lines.at(-1) && g.measureText(joined).width > w * 0.86) lines.push(word);
           else lines[lines.length - 1] = joined;
         }
-        lines.forEach((line, i) => {
+        layout = lines.map((line, i) => {
           const y = h * 0.87 - (lines.length - 1 - i) * font * 1.35,
             width = Math.min(w * 0.86, g.measureText(line).width) + font * 0.65;
+          return { line, y, width };
+        });
+      }
+      if (text) {
+        for (const { line, y, width } of layout) {
           g.fillStyle = "#000c";
           g.fillRect((w - width) / 2, y - font, width, font * 1.3);
           g.fillStyle = "white";
           g.fillText(line, w / 2, y, w * 0.86);
-        });
+        }
       }
-      renderedTime = video.currentTime;
+      renderedTime = time;
       ctx.status("Rendering video · Keep this tab open", renderedTime / video.duration);
     }
     function draw() {

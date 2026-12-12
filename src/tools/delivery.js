@@ -2,6 +2,7 @@
 // keys, so switching hosts never invalidates previously downloaded models.
 export function installDelivery(lock, scope) {
   const send = scope.fetch.bind(scope);
+  const inactivityMs = 12000;
   const files = new Map();
   for (const [model, { files: entries, revision, repo, base }] of Object.entries(lock)) {
     if (base) continue; // Tesseract manages its own language files.
@@ -18,32 +19,83 @@ export function installDelivery(lock, scope) {
   // arrive, bounding memory and preserving progress on large, slow downloads.
   function checkedBody(response, file) {
     const stride = 4 * 1024 * 1024;
-    let block, used = 0, remaining = file.bytes, index = 0;
-    return response.body.pipeThrough(new TransformStream({
-      async transform(chunk, stream) {
-        if (chunk.length > remaining) throw new Error("Unexpected model download size");
-        for (let offset = 0; offset < chunk.length;) {
-          block ??= new Uint8Array(Math.min(stride, remaining));
-          const count = Math.min(block.length - used, chunk.length - offset);
-          block.set(chunk.subarray(offset, offset + count), used);
-          offset += count;
-          used += count;
-          remaining -= count;
-          if (used === block.length) {
-            const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", block));
-            if (btoa(String.fromCharCode(...hash)) !== file.parts[index++]) {
-              throw new Error("Corrupt model download");
-            }
-            stream.enqueue(block);
-            block = null;
-            used = 0;
-          }
+    if (file.parts.length !== Math.ceil(file.bytes / stride)) throw new Error("Incomplete model download");
+    const reader = response.body.getReader();
+    let chunk, remaining = file.bytes, index = 0;
+
+    // Only time pending network reads, including EOF. Hashing and downstream
+    // backpressure can take arbitrarily long without stalling the download.
+    async function readChunk() {
+      let timeout;
+      try {
+        return await Promise.race([
+          reader.read(),
+          new Promise((_, reject) => {
+            timeout = setTimeout(() => reject(new Error("Model download timed out")), inactivityMs);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+
+    async function readBlock() {
+      const block = new Uint8Array(Math.min(stride, remaining));
+      let used = 0;
+      while (used < block.length) {
+        if (!chunk) {
+          const { done, value } = await readChunk();
+          if (done) throw new Error("Incomplete model download");
+          if (value.length > remaining) throw new Error("Unexpected model download size");
+          chunk = value;
         }
+        // Most network chunks fit completely. Only split views at block boundaries.
+        const count = Math.min(block.length - used, chunk.length);
+        if (count === chunk.length) {
+          block.set(chunk, used);
+          chunk = null;
+        } else {
+          block.set(chunk.subarray(0, count), used);
+          chunk = chunk.subarray(count);
+        }
+        used += count;
+        remaining -= count;
+      }
+      if (block.length) {
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", block));
+        if (btoa(String.fromCharCode(...hash)) !== file.parts[index++]) {
+          throw new Error("Corrupt model download");
+        }
+      }
+      if (!remaining) {
+        // A matching prefix is insufficient. Require EOF even for shared voice files.
+        for (;;) {
+          const { done, value } = await readChunk();
+          if (done) break;
+          if (value.length) throw new Error("Unexpected model download size");
+        }
+      }
+      return block;
+    }
+
+    function fail(error) {
+      reader.cancel(error).catch(() => {});
+      throw error;
+    }
+
+    // A single verified block is already the complete file. Response copies it
+    // for each caller, so no intermediate stream or arrayBuffer copy is needed.
+    if (file.parts.length === 1) return readBlock().catch(fail);
+
+    // Pull at most one verified block, even if one network chunk spans several.
+    return new ReadableStream({
+      async pull(stream) {
+        const block = await readBlock().catch(fail);
+        if (block.length) stream.enqueue(block);
+        if (!remaining) stream.close();
       },
-      flush() {
-        if (remaining || index !== file.parts.length) throw new Error("Incomplete model download");
-      },
-    }));
+      cancel(reason) { return reader.cancel(reason); },
+    }, { highWaterMark: 0 });
   }
 
   scope.fetch = async (input, options) => {
@@ -57,6 +109,14 @@ export function installDelivery(lock, scope) {
     if (!headers.keys().next().done) return send(input, options);
     if (scope.onlyCachedModels) throw new Error("Skipped uncached model download");
 
+    // Consume an early transfer once. If its cache probe is still pending,
+    // the normal request wins and prevents it from starting another GET.
+    const early = file.early;
+    delete file.early;
+    if (early?.body) {
+      return new Response(await early.body, { headers: { "content-length": String(file.bytes) } });
+    }
+
     // Each worker owns one file entry per URL. Share verified bytes, never a stream.
     const data = file.parts.length === 1 && !input?.signal
       ? await (file.pending ??= download(file).finally(() => { delete file.pending; }))
@@ -64,22 +124,41 @@ export function installDelivery(lock, scope) {
     return new Response(data, { headers: { "content-length": String(file.bytes) } });
   };
 
+  // Only the dedicated worker uses this, during an explicit model load.
+  // Never fetch ahead on a warm-up, cache hit, or inaccessible storage.
+  return function startTransfer(url) {
+    const file = files.get(url);
+    if (!file || file.parts.length < 2 || scope.onlyCachedModels || file.early) return;
+    const early = file.early = {};
+    (async () => {
+      const cache = await scope.caches.open("transformers-cache");
+      // Check keys without opening a second copy of a cached 92–326 MB response.
+      if ((await cache.keys(url)).length || file.early !== early) return;
+      early.body = download(file);
+      await early.body;
+    })().catch(() => { /* The consuming fetch handles transfer errors. */ });
+    return () => {
+      if (file.early !== early) return;
+      delete file.early;
+      early.body?.then(stream => stream.cancel()).catch(() => {});
+    };
+  };
+
   async function download(file) {
     // Only switch hosts before handing the response to the model loader.
     // A failed or truncated stream must never be saved as a successful model.
     for (const target of [file.object, file.source]) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
+      const timeout = setTimeout(() => controller.abort(), inactivityMs);
       try {
         const response = await send(target, { credentials: "omit", signal: controller.signal });
         if (response.status !== 200 || !response.body) {
           throw new Error("Model download failed with HTTP " + response.status);
         }
         clearTimeout(timeout);
-        const body = checkedBody(response, file);
         // Kokoro's voice loader can cache even a bad response. Verify small
         // files before returning them so a bad mirror can use the backup.
-        return file.parts.length === 1 ? await new Response(body).arrayBuffer() : body;
+        return await checkedBody(response, file);
       } catch (error) {
         controller.abort();
         if (target === file.source) throw error;

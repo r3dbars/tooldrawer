@@ -86,8 +86,9 @@ function searchText(t) {
     .toLowerCase();
 }
 
-function liveCard(t) {
-  const art = t.art ? `<img src="/art/${esc(t.art)}.webp" alt="" width="640" height="427" loading="lazy">` : "";
+function liveCard(t, index) {
+  const priority = index < 2 ? "" : ' fetchpriority="low"';
+  const art = t.art ? `<img src="/art/${esc(t.art)}.webp" alt="" width="640" height="427" loading="lazy" decoding="async"${priority}>` : "";
   return `<a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-status="live" data-cat="${esc(t.category.toLowerCase())}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.fullName)}">
   <h2>${esc(t.name)}</h2>
   <p>${esc(t.tagline)}</p>
@@ -394,15 +395,6 @@ const CLIENT_JS = String.raw`(function () {
   var doc = document;
   var root = doc.documentElement;
   var reduce = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-  var cfg = {};
-  try { cfg = JSON.parse(doc.getElementById("td-config").textContent || "{}"); } catch (e) {}
-  var NAME = cfg.mcpName || "tooldrawer";
-  var origin = cfg.fallbackOrigin || "https://tooldrawer.app";
-  try {
-    if (/^https?:$/.test(location.protocol) && location.origin && location.origin !== "null") origin = location.origin;
-  } catch (e) {}
-  var mcpUrl = origin + "/mcp";
-
   function byId(id) { return doc.getElementById(id); }
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   function closest(el, sel) { return el && el.closest ? el.closest(sel) : null; }
@@ -431,26 +423,6 @@ const CLIENT_JS = String.raw`(function () {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toastEl.classList.remove("show"); }, 2400);
   }
-
-  /* Chat providers need the hosted URL even on a local preview. */
-  function b64(obj) { return btoa(JSON.stringify(obj)); }
-  var copyMap = { mcp: doc.querySelector("[data-mcp-text]").textContent };
-  (cfg.cli || []).forEach(function (c) {
-    copyMap[c.id] = String(c.template).split("{name}").join(NAME).split("{url}").join(mcpUrl);
-  });
-  all("[data-cli-text]").forEach(function (el) {
-    var t = copyMap[el.getAttribute("data-cli-text")];
-    if (t) el.textContent = t;
-  });
-  var links = {
-    cursor: "cursor://anysphere.cursor-deeplink/mcp/install?name=" + NAME + "&config=" + b64({ type: "http", url: mcpUrl }),
-    vscode: "vscode:mcp/install?" + encodeURIComponent(JSON.stringify({ name: NAME, type: "http", url: mcpUrl })),
-    lmstudio: "lmstudio://add_mcp?name=" + NAME + "&config=" + encodeURIComponent(b64({ url: mcpUrl }))
-  };
-  all("[data-deeplink]").forEach(function (el) {
-    var href = links[el.getAttribute("data-deeplink")];
-    if (href) el.setAttribute("href", href);
-  });
 
   /* Copy buttons */
   async function copyText(text) {
@@ -561,7 +533,9 @@ const CLIENT_JS = String.raw`(function () {
       var open = copyBtn.hasAttribute("data-copy-open");
       if (!open) e.preventDefault();
       var key = open ? "mcp" : copyBtn.getAttribute("data-copy");
-      var text = copyMap[key];
+      // The hosted chat URL and origin-specific commands are already rendered.
+      var source = sheet.querySelector(key === "mcp" ? "[data-mcp-text]" : '[data-cli-text="' + key + '"]');
+      var text = source && source.textContent;
       if (!text) return;
       copyText(text).then(function () {
         flash(open ? sheet.querySelector('[data-copy="mcp"]') : copyBtn);
@@ -655,7 +629,7 @@ const CLIENT_JS = String.raw`(function () {
   });
 
   var isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
-  all("[data-kbd]").forEach(function (el) { el.textContent = isMac ? "\u2318K" : "Ctrl K"; });
+  if (!isMac) all("[data-kbd]").forEach(function (el) { el.textContent = "Ctrl K"; });
   function isTyping(el) {
     return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
   }
@@ -762,8 +736,15 @@ const CLIENT_JS = String.raw`(function () {
 
 // ---------- Page ----------
 
+// Only the origin varies. Keep one page per warm Worker, bounded across hosts.
+let cachedPage;
 export function renderLandingPage(origin) {
   const site = cleanOrigin(origin);
+  if (cachedPage?.site !== site) cachedPage = { site, html: landingHtml(site) };
+  return cachedPage.html;
+}
+
+function landingHtml(site) {
   const mcpUrl = `${site}/mcp`;
   const links = deepLinks(mcpUrl);
   const live = TOOLS_CATALOG.filter((t) => t.status === "live");
@@ -781,12 +762,6 @@ export function renderLandingPage(origin) {
         `<button type="button" class="pill-btn" data-filter="${esc(c.toLowerCase())}" aria-pressed="false">${esc(c)}</button>`
     ),
   ].join("");
-
-  const config = {
-    mcpName: MCP_NAME,
-    fallbackOrigin: FALLBACK_ORIGIN,
-    cli: CLI_COMMANDS.map(({ id, template }) => ({ id, template })),
-  };
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -830,6 +805,8 @@ export function renderLandingPage(origin) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
+<link rel="preload" as="image" href="/art/drawer.webp" type="image/webp" fetchpriority="high">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(site)}/">
@@ -848,7 +825,6 @@ export function renderLandingPage(origin) {
 <meta name="twitter:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">
 <meta name="twitter:description" content="${esc(description)}">
 <script type="application/ld+json">${safeJson(jsonLd)}</script>
-<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
 <style>${CSS}</style>
 </head>
 <body>
@@ -963,7 +939,6 @@ export function renderLandingPage(origin) {
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script type="application/json" id="td-config">${safeJson(config)}</script>
 <script>${CLIENT_JS}</script>
 </body>
 </html>`;

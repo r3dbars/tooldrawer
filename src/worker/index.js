@@ -1,5 +1,5 @@
 import { HOSTED_MCP_URL } from "../connectors.js";
-import { UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION } from "./html.generated.js";
+import { UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -718,11 +718,12 @@ ${urls.join("\n")}
       }
     }
 
-    if (url.pathname === "/tools.css" && isReadMethod) {
-      const current = url.searchParams.get("v") === CSS_VERSION;
-      return new Response(request.method === "HEAD" ? null : TOOLS_CSS, {
+    if (isReadMethod && (url.pathname === "/tools.css" || url.pathname === "/tools.js")) {
+      const js = url.pathname === "/tools.js";
+      const current = url.searchParams.get("v") === (js ? JS_VERSION : CSS_VERSION);
+      return new Response(request.method === "HEAD" ? null : js ? TOOLS_JS : TOOLS_CSS, {
         headers: {
-          "content-type": "text/css; charset=utf-8",
+          "content-type": js ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
           "cache-control": current ? "public, max-age=31536000, immutable" : "no-store",
         },
       });

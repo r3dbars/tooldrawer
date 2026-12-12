@@ -3,7 +3,18 @@ import { png } from "./local-vision.js";
 export const assetBase = globalThis.self === globalThis.top ? "" : "https://tooldrawer.app";
 const story =
   "A red kite flew across the sky. I could hear the ocean. From the top of the dunes, the boats looked like paper folded into the blue.";
+// Only the five built-in document samples share encoded bytes. Each run gets a fresh File.
+const documentImages = new Map();
 async function imageFile(name, content) {
+  const key = JSON.stringify(content);
+  let blob = documentImages.get(key);
+  if (!blob) {
+    blob = await renderDocument(content);
+    if (blob.size <= 128 * 1024 && documentImages.size < 5) documentImages.set(key, blob);
+  }
+  return new File([blob], name + ".png", { type: "image/png" });
+}
+async function renderDocument(content) {
   const canvas = document.createElement("canvas");
   canvas.width = 1000;
   canvas.height = 620;
@@ -18,7 +29,7 @@ async function imageFile(name, content) {
   g.fillStyle = "#191817";
   g.font = "36px monospace";
   content.slice(1).forEach((text, i) => g.fillText(text, 56, 220 + i * 76));
-  return new File([await png(canvas)], name + ".png", { type: "image/png" });
+  return png(canvas, true);
 }
 export async function examples(id, ctx) {
   if (id === "audiobook") return [new File([story], "The dunes.txt", { type: "text/plain" })];
@@ -74,14 +85,17 @@ export async function examples(id, ctx) {
   if (id === "cutout") {
     const pic = await createImageBitmap(blob);
     const canvas = document.createElement("canvas");
-    canvas.width = pic.width;
-    canvas.height = pic.height;
-    const g = canvas.getContext("2d");
-    g.fillStyle = "#c8dce7";
-    g.fillRect(0, 0, canvas.width, canvas.height);
-    g.drawImage(pic, 0, 0);
-    pic.close();
-    blob = await png(canvas);
+    try {
+      canvas.width = pic.width;
+      canvas.height = pic.height;
+      const g = canvas.getContext("2d");
+      g.fillStyle = "#c8dce7";
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(pic, 0, 0);
+    } finally {
+      pic.close();
+    }
+    blob = await png(canvas, true);
   }
   return [new File([blob], id === "cutout" ? "Drawer.png" : path.split("/").pop(), { type: blob.type })];
 }

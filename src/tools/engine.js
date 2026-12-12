@@ -3,7 +3,7 @@ import modelFiles from "./model-files.json" with { type: "json" };
 
 // Keep this function self-contained. Its source is also the module worker's
 // runtime, so an MCP resource needs no extra script URL or server round-trip.
-function createRuntime(files) {
+function createRuntime(files, startTransfer) {
   let model;
   const validated = new Set();
   async function checkVoice(id) {
@@ -74,7 +74,15 @@ function createRuntime(files) {
   }
 
   return async ({ kind, gpu, input }, progress, current = () => true) => {
-    if (!model) await load(kind, gpu, progress);
+    if (!model) {
+      // Overlap the selected weights with the library import on explicit Play.
+      const release = kind === "voice" && input?.prepare && startTransfer
+        ? startTransfer("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/" +
+            (gpu ? "model.onnx" : "model_quantized.onnx"))
+        : null;
+      try { await load(kind, gpu, progress); }
+      finally { release?.(); }
+    }
     if (!current()) return;
     if (input === null || input.prepare) return {};
     if (kind === "transcribe") {
@@ -120,8 +128,8 @@ function serve(run) {
 
 function makeWorker() {
   const source = `const files = ${JSON.stringify(modelFiles)};
-    (${installDelivery.toString()})(files,self);
-    (${serve.toString()})((${createRuntime.toString()})(files));`;
+    const startTransfer = (${installDelivery.toString()})(files,self);
+    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer));`;
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   try {
     return new Worker(url, { type: "module", name: "ToolDrawer inference" });

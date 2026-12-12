@@ -411,7 +411,7 @@ export function createVoiceTool({
         cursor += wd;
         return item;
       });
-      return { start: seg.start, end: seg.end, text: seg.text, words: ws };
+      return { ...seg, words: ws };
     });
   }
 
@@ -557,6 +557,8 @@ export function createVoiceTool({
   const MORPH = 360;
   let cw = 0;
   let ch = 0;
+  let waveScale = 1;
+  let lastPaint = null;
   let target = new Float32Array(0);
   let disp = new Float32Array(0);
   let from = null;
@@ -587,6 +589,7 @@ export function createVoiceTool({
       disp = next.slice();
     }
     target = next;
+    lastPaint = null;
     requestFrame();
   }
 
@@ -594,7 +597,8 @@ export function createVoiceTool({
     const r = waveBox.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const dpr = Math.min(3, window.devicePixelRatio || 1);
-    if (cw === r.width && ch === r.height && canvas.width === Math.round(cw * dpr)) return;
+    if (cw === r.width && ch === r.height && waveScale === dpr) return;
+    waveScale = dpr;
     cw = Math.max(1, r.width);
     ch = Math.max(1, r.height);
     canvas.width = Math.round(cw * dpr);
@@ -608,23 +612,49 @@ export function createVoiceTool({
     const W = cw;
     const H = ch;
     const n = disp.length;
-    ctx.clearRect(0, 0, W, H);
-    if (!n) return;
+    if (!n || !W || !H) return;
     const T = state.total || 1;
     const mid = H / 2;
     const maxH = H - 10;
     const px = state.total ? (state.t / T) * W : 0;
     const hx = state.hoverX;
+    const sweep = state.synthesizing && !reducedMotion.matches ? ((now / 900) % 1) * W : null;
+    // Morph and sweep change bar heights. Otherwise only repaint where a
+    // cursor moved, including the bars that changed color along the way.
+    const previous = lastPaint;
+    lastPaint = from || sweep != null ? null : { px, hx, dragging: state.dragging };
+    let left = 0, right = W;
+    if (previous && lastPaint) {
+      const moved = previous.px !== px;
+      const hovered = previous.hx !== hx || previous.dragging !== state.dragging;
+      if (!moved && !hovered) return;
+      left = moved ? Math.min(previous.px, px) : W;
+      right = moved ? Math.max(previous.px, px) : 0;
+      if (hovered) {
+        left = Math.min(left, previous.hx ?? 0, hx ?? 0);
+        right = Math.max(right, previous.hx ?? 0, hx ?? 0);
+      }
+      // Cover the clamped playhead dot and clip on physical pixel edges
+      // so repeated translucent fills cannot leave seams.
+      left = Math.floor((left - 6) * waveScale) / waveScale;
+      right = Math.ceil((right + 6) * waveScale) / waveScale;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left, 0, right - left, H + 1);
+      ctx.clip();
+    }
+    ctx.clearRect(left, 0, right - left + 1, H + 1);
     const unplayed = new Path2D();
     const preview = new Path2D();
     const played = new Path2D();
 
-    for (let i = 0; i < n; i++) {
+    const first = Math.max(0, Math.floor((left - BW) * n / W));
+    const end = Math.min(n, Math.ceil((right + BW) * n / W));
+    for (let i = first; i < end; i++) {
       const cx = (i + 0.5) * W / n;
       const x = cx - BW / 2;
       let a = disp[i];
-      if (state.synthesizing && !reducedMotion.matches) {
-        const sweep = ((now / 900) % 1) * W;
+      if (sweep != null) {
         const d = Math.abs(cx - sweep);
         if (d < 70) {
           const f = 1 - d / 70;
@@ -647,6 +677,7 @@ export function createVoiceTool({
     state.segs.forEach((s, i) => {
       if (!i) return;
       const x = Math.round((s.start / T) * W) - 0.5;
+      if (x + 1 < left || x > right) return;
       ctx.fillRect(x, 0, 1, 3);
       ctx.fillRect(x, H - 3, 1, 3);
     });
@@ -666,6 +697,7 @@ export function createVoiceTool({
       ctx.arc(clamp(x, 3, W - 3), 3, 3, 0, Math.PI * 2);
       ctx.fill();
     }
+    if (previous && lastPaint) ctx.restore();
   }
 
   // ---------- Frame loop ----------
@@ -814,7 +846,14 @@ export function createVoiceTool({
       const chunks = [], waveforms = [];
       const segMeta = [];
       let sampleRate = 24000;
-      let cursorSec = 0;
+      let cursorSec = 0, byteOffset = 44, peakOffset = 0;
+      // Index only the existing bounded take cache. Never persist user audio.
+      let model = modelSelect.value;
+      const reuse = new Map();
+      for (const take of takeCache.values()) {
+        if (take.model !== model || take.voice !== voice.id || take.sampleRate !== sampleRate) continue;
+        for (const seg of take.segs) reuse.set(seg.text, { take, seg });
+      }
       for (let i = 0; i < sentences.length; i++) {
         const generating = () => {
           setProgress(45 + 55 * i / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
@@ -834,7 +873,8 @@ export function createVoiceTool({
             onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
           }
         };
-        if (preparation || !engine.ready) {
+        const match = reuse.get(sentences[i]);
+        if (!match && (preparation || !engine.ready)) {
           if (!preparation) {
             const load = { report };
             preparation = load;
@@ -850,13 +890,37 @@ export function createVoiceTool({
           if (job !== revision) return null;
         }
         generating();
-        const out = await engine.run({ text: sentences[i], voice: voice.id }, report);
+        let out;
+        if (match) {
+          const { take, seg } = match;
+          // Copy only the sentence so the new WAV cannot pin an evicted take.
+          const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
+          out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate };
+        } else {
+          out = await engine.run({ text: sentences[i], voice: voice.id }, report);
+        }
         if (job !== revision) return null;
+        if (model !== modelSelect.value) {
+          // A WebGPU failure switched to CPU. Rebuild the prefix with one model.
+          model = modelSelect.value;
+          reuse.clear();
+          if (i) {
+            chunks.length = waveforms.length = segMeta.length = 0;
+            cursorSec = peakOffset = 0;
+            byteOffset = 44;
+            i = -1;
+            continue;
+          }
+        }
         sampleRate = out.sampling_rate || 24000;
         const segDur = out.audio.byteLength / 2 / sampleRate;
         chunks.push(out.audio);
         waveforms.push(out.peaks);
-        segMeta.push({ text: sentences[i], start: cursorSec, end: cursorSec + segDur });
+        const byteEnd = byteOffset + out.audio.byteLength, peakEnd = peakOffset + out.peaks.length;
+        segMeta.push({ text: sentences[i], start: cursorSec, end: cursorSec + segDur,
+          byteOffset, byteEnd, peakOffset, peakEnd });
+        byteOffset = byteEnd;
+        peakOffset = peakEnd;
         cursorSec += segDur;
       }
 
@@ -875,6 +939,7 @@ export function createVoiceTool({
       const take = {
         url,
         blob: wavBlob,
+        model, voice: voice.id,
         bytes: wavBlob.size + peaks.byteLength,
         peaks,
         sampleRate,

@@ -5,9 +5,9 @@ const cdn = "https://cdn.jsdelivr.net/npm/";
 export async function readPDF(file, ctx, visit) {
   const build = typeof Promise.withResolvers === "function" ? "build/" : "legacy/build/";
   const base = cdn + "pdfjs-dist@5.4.624/" + build;
-  const pdfjs = await import(base + "pdf.min.mjs");
+  const [pdfjs, bytes] = await Promise.all([import(base + "pdf.min.mjs"), file.arrayBuffer()]);
   pdfjs.GlobalWorkerOptions.workerSrc = base + "pdf.worker.min.mjs";
-  const data = new Uint8Array(await file.arrayBuffer());
+  const data = new Uint8Array(bytes);
   ctx.signal.throwIfAborted();
   const task = pdfjs.getDocument({
     data,
@@ -209,6 +209,10 @@ export async function scanFiles(ctx, files, visit) {
 }
 export async function cutout(ctx, file) {
   const original = await raster(file);
+  if (ctx.signal.aborted) {
+    release(original);
+    ctx.signal.throwIfAborted();
+  }
   const url = ctx.url(await png(original, true));
   const blob = await infer(ctx, "cutout", url);
   const stage = el("div", "checker"),
@@ -216,20 +220,34 @@ export async function cutout(ctx, file) {
     before = el("img", "before"),
     slide = el("input"),
     reveal = el("span");
+  pic.decoding = "async";
   pic.src = ctx.url(blob);
   pic.alt = "Transparent cutout";
-  before.src = url;
+  before.decoding = "async";
   before.alt = "";
   slide.type = "range";
   slide.value = 0;
   slide.setAttribute("aria-label", "Reveal original photo");
   reveal.style.minWidth = "12ch";
+  // Defer the second full-size decode until a comparison starts.
+  function loadOriginal() {
+    if (!before.hasAttribute("src")) before.src = url;
+  }
+  slide.addEventListener("pointerdown", loadOriginal, { once: true });
   slide.oninput = () => {
+    if (slide.value > 0) loadOriginal();
     before.style.clipPath = "inset(0 " + (100 - slide.value) + "% 0 0)";
     reveal.textContent = slide.value + "% original";
     slide.setAttribute("aria-valuetext", reveal.textContent);
   };
   slide.oninput();
+  before.onerror = () => {
+    before.removeAttribute("src");
+    slide.value = 0;
+    slide.oninput();
+    reveal.textContent = "Comparison unavailable. Try again.";
+    slide.setAttribute("aria-valuetext", reveal.textContent);
+  };
   stage.append(pic, before);
   const swatches = ["Transparent", "White", "Dark"].map((text, i) => button(text, () => preview(i)));
   function preview(index) {

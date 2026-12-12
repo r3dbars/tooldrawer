@@ -203,7 +203,8 @@ function initialTab() {
 }
 
 function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
-  if (!state.mountedTools.has(tabId)) return;
+  const tool = ensureTool(tabId);
+  if (!tool) return;
   const prevId = state.activeTab;
   if (prevId !== tabId) {
     state.mountedTools.get(prevId)?.onDeactivate?.();
@@ -217,7 +218,7 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
     p.hidden = p.dataset.panel !== tabId;
   });
 
-  state.mountedTools.get(tabId)?.onActivate?.();
+  tool.onActivate?.();
 
   if (updateUrl) {
     syncUrl(tabId);
@@ -231,13 +232,17 @@ function nudge() {
   standaloneBar.classList.add("nudged");
 }
 
-function mountAllTools() {
-  for (const def of TOOL_REGISTRY) {
-    const panel = document.createElement("main");
-    panel.dataset.panel = def.id;
-    panel.hidden = def.id !== state.activeTab;
-    panelsEl.appendChild(panel);
-
+// Mount once on first use. Keep visited panels alive for drafts and Back/Forward.
+function ensureTool(id) {
+  const existing = state.mountedTools.get(id);
+  if (existing) return existing;
+  const def = toolById(id);
+  if (!def) return;
+  const panel = document.createElement("main");
+  panel.dataset.panel = id;
+  panel.hidden = id !== state.activeTab;
+  panelsEl.appendChild(panel);
+  try {
     const instance = def.mount({
       container: panel,
       appEl,
@@ -262,11 +267,14 @@ function mountAllTools() {
       isStandalone: () => state.standalone,
       moveThumb,
     });
-    state.mountedTools.set(def.id, instance);
+    if (state.standalone) instance.onStandaloneReady?.();
+    if (state.connected) instance.onHostConnected?.();
+    state.mountedTools.set(id, instance);
+    return instance;
+  } catch (error) {
+    panel.remove();
+    throw error;
   }
-
-  syncSwitcher(state.activeTab);
-  state.mountedTools.get(state.activeTab)?.onActivate?.();
 }
 
 // Compare only the last host prefill, never the user's current edits. Hosts can
@@ -275,7 +283,7 @@ let lastPrefill;
 function applyToolPayload(payload, fallback) {
   const hint = payload?.tab ?? payload?.tool_id ?? fallback;
   const id = typeof hint === "string" && resolveTool(hint)?.id;
-  if (!id || !state.mountedTools.has(id)) return false;
+  if (!id || !toolById(id)) return false;
 
   const acceptsText = ["voice", "redact", "audiobook"].includes(id);
   const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
@@ -394,7 +402,7 @@ function applyQueryPrefill(route) {
   if (!route.explicit || route.id === "voice") {
     setActiveTab("voice", false, { updateUrl: false });
   }
-  state.mountedTools.get("voice")?.applyInput?.(args);
+  ensureTool("voice")?.applyInput?.(args);
 }
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
@@ -624,7 +632,7 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
 }
 
 function chooseTool(id) {
-  if (!state.mountedTools.has(id)) return;
+  if (!toolById(id)) return;
   if (id !== state.activeTab) setActiveTab(id, true);
   closeDrawer({ focusSwitcher: true });
 }
@@ -1161,7 +1169,7 @@ export async function boot(host, syncPage) {
   const embedded = app && window.self !== window.top;
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
   state.activeTab = route.id;
-  mountAllTools();
+  setActiveTab(route.id, false, { updateUrl: false });
   window.addEventListener("pagehide", stopActiveTool);
   window.addEventListener("pageshow", event => {
     if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();

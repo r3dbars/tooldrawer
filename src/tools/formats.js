@@ -1,7 +1,12 @@
 // Treat automatic masks as suggestions. The final document is rasterized.
-const privateText =
-  /[\w.+-]+\s?@\s?[\w.-]+\.[a-z]{2,}|\+?\d?[ \t.-]?\(?\d{3}\)?[ \t.-]?\d{3}[ \t.-]?\s*\d{4}\b|\b\d(?:[ -]?\d){12,18}\b|\b\d{3}-\d\d-\d{4}\b|\b(?:name|address|patient|customer|account)\s*[:#]\s*[^\n]+/gi;
-export const mask = (text) => text.replace(privateText, "[redacted]");
+const email = /[\w.+-]+\s?@\s?[\w.-]+\.[a-z]{2,}/;
+const otherPrivateText =
+  /\+?\d?[ \t.-]?\(?\d{3}\)?[ \t.-]?\d{3}[ \t.-]?\s*\d{4}\b|\b\d(?:[ -]?\d){12,18}\b|\b\d{3}-\d\d-\d{4}\b|\b(?:name|address|patient|customer|account)\s*[:#]\s*[^\n]+/gi;
+const privateText = new RegExp(email.source + "|" + otherPrivateText.source, "gi");
+
+// Without @, skip retrying the email pattern at every suffix of long OCR tokens.
+const maskPattern = (text) => (text.includes("@") ? privateText : otherPrivateText);
+export const mask = (text) => text.replace(maskPattern(text), "[redacted]");
 export function csv(rows) {
   return rows
     .map((row) =>
@@ -110,7 +115,7 @@ export function maskedLines(lines) {
   });
   const found = new Set();
   let offset = 0;
-  for (const match of text.matchAll(privateText)) {
+  for (const match of text.matchAll(maskPattern(text))) {
     while (offset < spans.length && spans[offset].end <= match.index) offset++;
     for (let i = offset; i < spans.length && spans[i].start < match.index + match[0].length; i++)
       found.add(spans[i].line);

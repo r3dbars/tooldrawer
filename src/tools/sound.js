@@ -77,10 +77,13 @@ function waveform(data) {
   }
   return canvas;
 }
-async function denoise(ctx, pcm) {
+let noiseModel;
+async function loadNoiseModel() {
   const url = "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js";
   const { Rnnoise } = await import(url);
-  const model = await Rnnoise.load();
+  return Rnnoise.load();
+}
+async function denoise(ctx, pcm, model) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
   const frame = new Float32Array(size),
@@ -100,14 +103,14 @@ async function denoise(ctx, pcm) {
     state.destroy();
   }
   const clean = wav(out, 48000),
-    original = wav(pcm, 48000),
     player = playFile(ctx, clean);
-  const sources = [ctx.url(original), player.src],
+  const sources = [null, player.src],
     plots = [null, waveform(out)],
     display = line(plots[1]);
   const choices = ["Original", "Cleaned"].map((label, i) =>
     button(label, () => {
       if (player.src === sources[i]) return;
+      sources[i] ??= ctx.url(wav(pcm, 48000));
       const time = player.currentTime,
         playing = !player.paused;
       player.src = sources[i];
@@ -136,14 +139,64 @@ async function denoise(ctx, pcm) {
 }
 export async function soundTool(ctx, file) {
   const clean = ctx.tool.id === "clean-audio";
-  const pcm = await mono(file, clean ? 48000 : 16000);
+  const [pcm, model] = await Promise.all([
+    mono(file, clean ? 48000 : 16000),
+    clean && (noiseModel ??= loadNoiseModel().catch(error => {
+      noiseModel = null;
+      throw error;
+    })),
+  ]);
   ctx.signal.throwIfAborted();
-  if (clean) return denoise(ctx, pcm);
+  if (clean) return denoise(ctx, pcm, model);
   const words = await infer(ctx, "speech", pcm.slice());
   if (!words.length) throw new Error("No English speech found. Try a clearer recording.");
   if (ctx.tool.id === "caption") captions(ctx, file, phrases(words));
   else clip(ctx, pcm, words);
 }
+
+// Keep every row available for keyboard navigation and find, but let the
+// browser defer layout outside the scrollport and remember measured heights.
+function deferRow(row, height) {
+  row.style.contentVisibility = "auto";
+  row.style.containIntrinsicBlockSize = "auto " + height + "px";
+}
+
+const normalize = (text) => text.toLowerCase().replace(/[^a-z0-9' ]/g, "");
+
+function indexTranscript(words) {
+  const offsets = [0];
+  const text = words
+    .map((word) => {
+      const part = normalize(word.text);
+      offsets.push(offsets.at(-1) + part.length + 1);
+      return part;
+    })
+    .join(" ");
+
+  return (query) => {
+    const count = query.split(/\s+/).length;
+    const hits = [];
+    // Keep the first occurrence at or after each window's start. A match
+    // must fit inside the same timed word window as the original search.
+    let match = -1;
+    for (let i = 0; i < words.length; i++) {
+      if (match < offsets[i]) match = text.indexOf(query, offsets[i]);
+      if (match === -1) break;
+      const end = Math.min(i + count, words.length);
+      if (match + query.length > offsets[end] - 1) continue;
+      hits.push({
+        start: words[i].start,
+        end: words[end - 1].end,
+        text: words
+          .slice(Math.max(0, i - 3), end + 3)
+          .map((word) => word.text)
+          .join(" "),
+      });
+    }
+    return hits;
+  };
+}
+
 function clip(ctx, pcm, words) {
   const player = playFile(ctx, wav(pcm, 16000));
   const search = el("input");
@@ -188,16 +241,18 @@ function clip(ctx, pcm, words) {
   }
   let frame, from, to;
   function checkEnd() {
-    cancelAnimationFrame(frame);
-    if (player.paused) return;
-    if (player.currentTime >= to) player.pause();
-    else frame = requestAnimationFrame(checkEnd);
+    if (!player.paused && player.currentTime >= to) player.pause();
+  }
+  function tick() {
+    checkEnd();
+    if (!player.paused) frame = requestAnimationFrame(tick);
   }
   const preview = button("Play clip", () => {
     seekTo(player, from);
     play(player);
     player.ontimeupdate = checkEnd;
-    checkEnd();
+    cancelAnimationFrame(frame);
+    tick();
   });
   const download = button(
     "Save clip WAV",
@@ -227,57 +282,60 @@ function clip(ctx, pcm, words) {
     cancelAnimationFrame(frame);
     player.ontimeupdate = null;
   };
-  const norm = (s) =>
-    s
-      .toLowerCase()
-      .replace(/[^a-z0-9' ]/g, "")
-      .trim();
   arrows(list);
   const groups = phrases(words);
+  const buttons = [];
+  const empty = el("p", "note", "No match. Try a shorter phrase.");
+  let find, selected, lastQuery;
+  let hits = [];
+  function mark(row, active) {
+    row.ariaPressed = String(active);
+    row.tabIndex = active ? 0 : -1;
+  }
+  function selectHit(i) {
+    choose(hits[i].start, hits[i].end);
+    if (selected === buttons[i]) return;
+    if (selected) mark(selected, false);
+    selected = buttons[i];
+    mark(selected, true);
+  }
   function render() {
-    const q = norm(search.value),
-      n = q.split(/\s+/).length;
-    const hits = q
-      ? words.flatMap((word, i) => {
-          const slice = words.slice(i, i + n);
-          if (!norm(slice.map((w) => w.text).join(" ")).includes(q)) return [];
-          return [
-            {
-              start: word.start,
-              end: slice.at(-1).end,
-              text: words
-                .slice(Math.max(0, i - 3), i + n + 3)
-                .map((w) => w.text)
-                .join(" "),
-            },
-          ];
-        })
-      : groups;
-    list.replaceChildren();
+    const q = normalize(search.value).trim();
     list.scrollTop = 0;
-    let selected;
-    function mark(row, active) {
-      row.ariaPressed = String(active);
-      row.tabIndex = active ? 0 : -1;
+    const previous = hits;
+    if (q !== lastQuery) {
+      if (q) find ??= indexTranscript(words);
+      hits = q ? find(q) : groups;
+      lastQuery = q;
     }
+    while (buttons.length > hits.length) buttons.pop().remove();
     if (!hits.length) {
-      list.append(el("p", "note", "No match. Try a shorter phrase."));
+      selected = null;
+      if (!empty.parentNode) list.append(empty);
       player.pause();
       start.value = end.value = "";
       sync();
+      return;
     }
-    for (const h of hits) {
-      const row = button("", () => {
-        choose(h.start, h.end);
-        if (selected) mark(selected, false);
-        selected = row;
-        mark(row, true);
-      });
-      mark(row, false);
-      row.append(el("small", "", timestamp(h.start).slice(0, 8)), el("span", "", h.text));
-      list.append(row);
+    if (hits === previous) return selectHit(0);
+    empty.remove();
+    const added = document.createDocumentFragment();
+    for (let i = 0; i < hits.length; i++) {
+      let row = buttons[i];
+      if (!row) {
+        row = button("", () => selectHit(i));
+        mark(row, false);
+        row.append(el("small"), el("span"));
+        if (i >= 20) deferRow(row, 54);
+        buttons.push(row);
+        added.append(row);
+      }
+      if (previous[i]?.start !== hits[i].start)
+        row.firstChild.textContent = timestamp(hits[i].start).slice(0, 8);
+      if (previous[i]?.text !== hits[i].text) row.lastChild.textContent = hits[i].text;
     }
-    if (hits.length) list.firstChild.click();
+    list.append(added);
+    selectHit(0);
   }
   search.oninput = render;
   render();
@@ -308,24 +366,27 @@ function captions(ctx, file, rows) {
   const result = el("div"),
     label = "Send to chat";
   let send;
-  for (const row of rows) {
+  for (const [i, row] of rows.entries()) {
+    const time = timestamp(row.start);
     const cue = new VTTCue(row.start, row.end, row.text);
     track.addCue(cue);
     const input = el("textarea", "cue");
     input.rows = 2;
     input.spellcheck = false;
     input.value = row.text;
-    input.setAttribute("aria-label", "Caption at " + timestamp(row.start));
+    input.setAttribute("aria-label", "Caption at " + time);
     input.oninput = () => {
-      cue.text = row.text = input.value.replace(/\s+/g, " ");
-      if (send) send.textContent = label;
-      if (result.querySelector("video")) clearMedia(result);
+      const text = input.value.replace(/\s+/g, " ");
+      if (row.text !== text) cue.text = row.text = text;
+      if (send && send.textContent !== label) send.textContent = label;
+      if (result.firstElementChild?.tagName === "VIDEO") clearMedia(result);
     };
-    const seek = button(timestamp(row.start).slice(0, 8), () => {
+    const seek = button(time.slice(0, 8), () => {
       seekTo(player, row.start);
       play(player);
     });
     const entry = line(seek, input);
+    if (i >= 20) deferRow(entry, 66);
     list.append(entry);
     cue.onenter = () => {
       seek.ariaCurrent = "time";

@@ -1,7 +1,6 @@
 import { el, line, button } from "./controls.js";
 
-function clock(time) {
-  const seconds = Math.floor(time || 0);
+function clock(seconds) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
@@ -11,7 +10,7 @@ export function transport(media, plot = el("div", "plot"), speed = false) {
   const deck = el("div", "playback"),
     seek = el("input", "scrub"),
     readout = el("span", "timecode");
-  const marker = el("i", "needle");
+  const marker = plot.childElementCount ? el("div") : null;
   const play = button(
     "▶",
     async () => {
@@ -31,14 +30,27 @@ export function transport(media, plot = el("div", "plot"), speed = false) {
   seek.max = 1000;
   seek.value = 0;
   seek.setAttribute("aria-label", "Seek playback");
+  let lastFraction, lastSecond, lastDuration;
   const time = () => {
     const at = media.currentTime,
-      duration = Number.isFinite(media.duration) ? media.duration : 0;
+      length = media.duration,
+      duration = Number.isFinite(length) ? length : 0;
     const f = duration ? at / duration : 0;
-    marker.style.left = f * 100 + "%";
-    seek.value = Math.round(f * 1000);
-    seek.setAttribute("aria-valuetext", clock(at) + " of " + clock(duration));
-    readout.textContent = clock(at) + " / " + clock(duration);
+    if (marker && f !== lastFraction) {
+      marker.style.transform = `translateX(${f * 100}%)`;
+      lastFraction = f;
+    }
+    const position = Math.round(f * 1000);
+    if (seek.valueAsNumber !== position) seek.value = position;
+    const second = Math.floor(at || 0),
+      total = Math.floor(duration);
+    if (second === lastSecond && total === lastDuration) return;
+    lastSecond = second;
+    lastDuration = total;
+    const elapsed = clock(second),
+      end = clock(total);
+    seek.setAttribute("aria-valuetext", elapsed + " of " + end);
+    readout.textContent = elapsed + " / " + end;
   };
   let frame;
   const update = () => {
@@ -66,7 +78,10 @@ export function transport(media, plot = el("div", "plot"), speed = false) {
     }
   };
   const bar = line(play, readout);
-  if (plot.childElementCount) {
+  if (marker) {
+    // Translate by a percentage of the plot width without measuring it on resize.
+    marker.style.cssText = "position:absolute;inset:0;pointer-events:none";
+    marker.append(el("i", "needle"));
     plot.append(marker, seek);
   } else bar.insertBefore(seek, readout);
   if (speed) {

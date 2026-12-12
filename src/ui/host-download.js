@@ -2,13 +2,25 @@
 // without an explicit choice. A refused request must not start a second save.
 import { el, button, line, setHostSave } from "../tools/controls.js";
 
-function base64(blob) {
+function encodePart(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(reader.error);
-    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
     reader.readAsDataURL(blob);
   });
+}
+
+async function base64(blob) {
+  // The host needs one string. Bound each FileReader input and keep padding
+  // at the very end by reading a multiple of three bytes at a time.
+  const chunkSize = 3 * 1024 * 1024;
+  if (blob.size <= chunkSize) return encodePart(blob);
+  let encoded = "";
+  for (let start = 0; start < blob.size; start += chunkSize) {
+    encoded += await encodePart(blob.slice(start, start + chunkSize));
+  }
+  return encoded;
 }
 
 export function installHostDownloads(app) {

@@ -151,52 +151,65 @@ function stem(word) {
   return word.replace(/(ing|ers|er|ed|es|s|e|ion|ions)$/, "");
 }
 
-// Loose word match: exact, same stem, or one word is a prefix of the other.
-function wordMatches(word, token) {
-  if (word === token) return true;
-  if (token.length >= 3 && word.startsWith(token)) return true;
-  if (word.length >= 4 && token.startsWith(word)) return true;
-  const a = stem(word);
-  const b = stem(token);
-  return a.length >= 4 && a === b;
+// The catalog is frozen. Build its index only on the first keyword search.
+const live = TOOLS_CATALOG.filter((entry) => entry.status === "live");
+const soon = TOOLS_CATALOG.filter((entry) => entry.status !== "live");
+let searchIndex;
+
+function indexTool(entry, index) {
+  const texts = [];
+  const wordsByInitial = new Map();
+  // Every match shares its first character. Keep each bucket in descending
+  // weight order so the first matching word gives the best score.
+  for (const [text, weight] of [
+    [entry.id, 6],
+    [entry.name, 6],
+    [entry.fullName, 5],
+    [entry.mcpToolName, 5],
+    [entry.tags.join(" "), 4],
+    [entry.category, 3],
+    [entry.model, 3],
+    [entry.tagline, 2],
+    [entry.description, 1],
+  ]) {
+    texts.push(normalize(text));
+    for (const word of tokenize(text)) {
+      if (!wordsByInitial.has(word[0])) wordsByInitial.set(word[0], []);
+      wordsByInitial.get(word[0]).push({ word, root: stem(word), weight });
+    }
+  }
+  return { entry, index, texts, wordsByInitial };
 }
 
-function scoreTool(entry, tokens, phrase) {
-  const fields = [
-    { text: entry.id, weight: 6 },
-    { text: entry.name, weight: 6 },
-    { text: entry.fullName, weight: 5 },
-    { text: entry.mcpToolName || "", weight: 5 },
-    { text: entry.tags.join(" "), weight: 4 },
-    { text: entry.category, weight: 3 },
-    { text: entry.model, weight: 3 },
-    { text: entry.tagline, weight: 2 },
-    { text: entry.description, weight: 1 },
-  ].map((f) => ({ weight: f.weight, text: normalize(f.text), words: tokenize(f.text) }));
-
+function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
   let score = 0;
   let hits = 0;
   let firstHit = Infinity;
-  for (const [index, token] of tokens.entries()) {
-    let best = 0;
-    for (const f of fields) {
-      if (f.words.some((w) => wordMatches(w, token))) {
-        best = Math.max(best, f.weight);
+  for (const [position, { token, root }] of tokens.entries()) {
+    const words = wordsByInitial.get(token[0]);
+    if (!words) continue;
+    for (const candidate of words) {
+      const { word } = candidate;
+      if (
+        word === token ||
+        (token.length >= 3 && word.startsWith(token)) ||
+        (word.length >= 4 && token.startsWith(word)) ||
+        (root.length >= 4 && candidate.root === root)
+      ) {
+        if (!hits) firstHit = position;
+        hits += 1;
+        score += candidate.weight;
+        break;
       }
-    }
-    if (best > 0) {
-      if (!hits) firstHit = index;
-      hits += 1;
-      score += best;
     }
   }
   if (phrase && phrase.length >= 3) {
     // Match at a word boundary so "read" does not promote "spreadsheet".
-    if (fields.some((f) => f.text.startsWith(phrase) || f.text.includes(" " + phrase))) score += 4;
+    if (texts.some((text) => text.startsWith(phrase) || text.includes(" " + phrase))) score += 4;
   }
   // Reward tools that match more of the request.
   if (tokens.length > 1 && hits === tokens.length) score += 3;
-  return { score, firstHit };
+  return { entry, index, score, firstHit };
 }
 
 /**
@@ -206,25 +219,20 @@ function scoreTool(entry, tokens, phrase) {
 export function searchCatalog(query) {
   const raw = typeof query === "string" ? query : "";
   const phrase = normalize(raw);
-  const live = TOOLS_CATALOG.filter((t) => t.status === "live");
-  const soon = TOOLS_CATALOG.filter((t) => t.status !== "live");
   const base = { query: raw, totalLive: live.length, totalCatalog: TOOLS_CATALOG.length };
 
   // An exact MCP name identifies one drawer, even when its words match other tools.
   const direct = live.find((entry) => entry.mcpToolName === phrase);
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [] };
 
-  const tokens = [...new Set(tokenize(expandPhrases(raw)))];
+  const tokens = [...new Set(tokenize(expandPhrases(raw)))].map((token) => ({ token, root: stem(token) }));
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.
   if (!phrase || !tokens.length) {
     return { ...base, liveMatches: [...live], upcomingMatches: [...soon] };
   }
 
-  const scored = TOOLS_CATALOG.map((entry, index) => ({
-    entry,
-    index,
-    ...scoreTool(entry, tokens, phrase),
-  }));
+  searchIndex ??= TOOLS_CATALOG.map(indexTool);
+  const scored = searchIndex.map((tool) => scoreTool(tool, tokens, phrase));
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
   const floor = Math.max(2, top * 0.4);

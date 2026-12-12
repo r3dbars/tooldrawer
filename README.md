@@ -84,15 +84,19 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 
 Voice starts with the 92 MB CPU model, saving about 234 MB on first use. On capable desktops you can choose the 326 MB WebGPU model for faster repeat playback generation. Voice honors a saved choice first, then reuses cached WebGPU weights when available. Phones, low-memory devices, Data Saver, slower connection types and browsers without hardware WebGPU use the smaller model automatically. Both half-precision variants produced invalid output in testing on Apple Metal. Moonshine uses quantized WebAssembly because it was faster in the sample transcription test.
 
-The standalone pages enable cross-origin isolation for threaded WebAssembly. Chat clients control their own isolation and worker policies. If a host blocks workers, inference can run on the page thread and may affect responsiveness. Downloads stop after 60 seconds without progress. Each inference step has a 90-second limit. Cancellation terminates the worker, and a failed GPU computation can retry once on the CPU. A chat host running inference on the page thread cannot interrupt a synchronous calculation.
+Editing a passage reuses unchanged sentences from recent takes with the same voice and model. These takes stay in memory for the current page. Switching tools preserves drafts. A full reload clears the takes but can reuse downloaded models.
+
+The standalone pages enable cross-origin isolation for threaded WebAssembly. Chat clients control their own isolation and worker policies. If a host blocks workers, inference can run on the page thread and may affect responsiveness. Model delivery times out a stalled network read after 12 seconds. The engine also stops loading after 60 seconds without progress. Each inference step has a 90-second limit. Cancellation terminates the worker, and a failed GPU computation can retry once on the CPU. A chat host running inference on the page thread cannot interrupt a synchronous calculation.
 
 Run `npm test` for the offline checks. After `npm ci`, start the site with `npm run dev`, then run the following with Google Chrome installed.
 
 ```bash
 node tests/audio-bench.mjs http://127.0.0.1:8787
-CPU=1 node tests/audio-bench.mjs http://127.0.0.1:8787
+CPU=1 EDIT=1 node tests/audio-bench.mjs http://127.0.0.1:8787
 MIRROR=1 GPU=1 node tests/audio-bench.mjs http://127.0.0.1:8787
 ```
+
+Use `EDIT=1` to time a one-sentence revision after each Voice run. Compare the same browser, model and machine with other tests stopped. The playback clock starts at Play and stops when the new audio advances. The first run includes downloads. Check transfer bytes before comparing reloads. Run `npm run qa -- 'perf/'` to verify the exact WAV samples, generation count, idle artwork requests, tool switching and mask gestures.
 
 ## Serving model files
 

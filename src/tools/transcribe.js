@@ -48,12 +48,19 @@ async function decodeTo16kMono(arrayBuffer) {
   // full-length offline render. Keep the input private and discard it here.
   const offline = new OfflineAudioContext(1, 1, TARGET_SR);
   const decoded = await offline.decodeAudioData(arrayBuffer);
-  if (!decoded.length || !decoded.numberOfChannels) throw new Error("No audio");
-  if (decoded.numberOfChannels === 1) return decoded.getChannelData(0);
-  const mono = new Float32Array(decoded.length);
-  for (let c = 0; c < decoded.numberOfChannels; c++) {
+  const channels = decoded.numberOfChannels;
+  if (!decoded.length || !channels) throw new Error("No audio");
+  // The decoded buffer is private. Mix into its first channel and keep the
+  // original Float32 rounding after each addition, including the initial zero.
+  const mono = decoded.getChannelData(0);
+  if (channels === 1) return mono;
+  const second = decoded.getChannelData(1);
+  for (let i = 0; i < mono.length; i++) {
+    mono[i] = Math.fround(0 + mono[i] / channels) + second[i] / channels;
+  }
+  for (let c = 2; c < channels; c++) {
     const channel = decoded.getChannelData(c);
-    for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / decoded.numberOfChannels;
+    for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / channels;
   }
   return mono;
 }
@@ -320,8 +327,9 @@ export function createTranscribeTool({
           onStatusHtml?.(`<b>Moonshine</b> · ${i + 1}/${totalChunks}`);
         };
         if (engine.ready) processing();
-        // Transfer only the current chunk. Never detach the source of later chunks.
-        const slice = pcm.slice(i * chunkLen, (i + 1) * chunkLen);
+        // A single chunk can transfer its buffer directly. Longer clips still
+        // need independent slices so the worker doesn't detach later samples.
+        const slice = totalChunks === 1 ? pcm : pcm.slice(i * chunkLen, (i + 1) * chunkLen);
         const res = await engine.run(slice, event => {
           if (job !== current) return;
           if (event.phase === "ready") {

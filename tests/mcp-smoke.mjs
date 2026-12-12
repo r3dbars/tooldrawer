@@ -197,6 +197,21 @@ if (health.release && health.release !== "local") {
 }
 
 // 3b. App routes & SEO/OG tags
+const toolAssets = new Map();
+async function getToolAsset(path, mime) {
+  if (toolAssets.has(path)) return toolAssets.get(path);
+  const asset = await getRoute(path);
+  assert(asset.status === 200 && mime.test(asset.headers.get("content-type")), `Missing asset ${path}`);
+  const version = createHash("sha256").update(asset.text).digest("hex").slice(0, 12);
+  assert(path.endsWith(`?v=${version}`), `Content hash mismatch for ${path}`);
+  assert(asset.headers.get("cache-control") === "public, max-age=31536000, immutable", `Uncached ${path}`);
+  const oldPath = path.slice(0, -1) + (path.endsWith("0") ? "1" : "0");
+  const old = await getRoute(oldPath);
+  assert(old.headers.get("cache-control") === "no-store", `Stale version must not be cached: ${oldPath}`);
+  toolAssets.set(path, asset.text);
+  return asset.text;
+}
+
 const appRoutePages = {};
 for (const tab of TABS) {
   const route = "/" + tab;
@@ -212,17 +227,20 @@ for (const tab of TABS) {
   assert(page.text.includes('property="og:type"'), `${route} missing og:type`);
   assert(!page.text.includes("/*__INLINE_APP_JS__*/"), `${route} still has unbuilt JS placeholder`);
   assert(page.text.includes(`rel="canonical" href="${ORIGIN}${route}"`), `${route} incorrect canonical URL`);
-  assert(Buffer.byteLength(page.text) < 200_000, route + " should omit the chat SDK");
   assert(page.headers.get("cross-origin-opener-policy") === "same-origin", route + " missing COOP");
   assert(page.headers.get("cross-origin-embedder-policy") === "require-corp", route + " missing COEP");
   const sheet = page.text.match(/rel="stylesheet" href="(\/tools\.css\?v=[a-f0-9]{12})"/)?.[1];
   assert(sheet, route + " missing versioned stylesheet");
-  if (route === "/voice") {
-    const style = await getRoute(sheet);
-    assert(style.status === 200 && style.headers.get("content-type").startsWith("text/css"), "Missing tool CSS");
-    assert(style.text.includes(".studio") && style.text.includes(".transport"), "Incomplete tool CSS");
-    assert(style.headers.get("cache-control").includes("immutable"), "Uncached tool CSS");
-  }
+  const style = await getToolAsset(sheet, /^text\/css\b/);
+  assert(style.includes(".studio") && style.includes(".transport"), "Incomplete tool CSS");
+  const head = page.text.match(/<head\b[^>]*>([\s\S]*?)<\/head>/)?.[1];
+  const script = head?.match(/<script\b[^>]*\ssrc="(\/tools\.js\?v=[a-f0-9]{12})"[^>]*>/);
+  // Module scripts defer by default unless marked async.
+  assert(script && /\stype="module"/.test(script[0]) && !/\sasync\b/.test(script[0]),
+    route + " missing deferred versioned module in head");
+  const js = await getToolAsset(script[1], /^(?:text|application)\/javascript\b/);
+  const bytes = Buffer.byteLength(page.text) + Buffer.byteLength(js);
+  assert(bytes < 200_000, `${route} HTML and JS should omit the chat SDK and stay under 200000 bytes, got ${bytes}`);
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);
 }
@@ -328,6 +346,11 @@ const current = readCurrent.contents?.[0];
 assert(current?.uri === uiUri && current.mimeType === UI_MIME, "resources/read must return the listed MCP App");
 const currentHtml = current.text || "";
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
+assert(Buffer.byteLength(currentHtml) < 500_000, "Embedded UI must stay under 500000 bytes");
+assert(
+  /<script\b[^>]*>\s*[^\s<]/i.test(currentHtml) && !/<script\b[^>]*\ssrc\s*=/i.test(currentHtml),
+  "Embedded UI must keep scripts inline"
+);
 assert(!currentHtml.includes("/*__INLINE_APP_JS__*/"), "UI resource still has unbuilt JS placeholder");
 const hash = createHash("sha256").update(currentHtml).digest("hex").slice(0, 8);
 assert(uiUri === `ui://tooldrawer/app-${hash}.html`, "UI resource URI must match the served HTML hash");

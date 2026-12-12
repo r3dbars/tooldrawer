@@ -12,7 +12,7 @@ function fixture(data, fetch) {
   }
   const weights = { bytes: data.length, parts, sha256: sha(data).toString("hex") };
   const scope = { fetch };
-  installDelivery({ test: { revision: "pinned", files: { weights } } }, scope);
+  scope.start = installDelivery({ test: { revision: "pinned", files: { weights } } }, scope);
   return scope;
 }
 
@@ -111,4 +111,61 @@ test("unrelated, authenticated and signalled requests are never sent to R2", asy
   assert.equal(await scope.fetch(url, { headers: { authorization: "test" } }), url);
   assert.equal(await scope.fetch(url, { signal: new AbortController().signal }), url);
   assert.equal(await scope.fetch(url + "?different"), url + "?different");
+});
+
+test("explicit startup overlaps loading and gives the verified stream to exactly one fetch", async () => {
+  const bytes = Buffer.alloc(4194305, 17);
+  let starts = 0;
+  const scope = fixture(bytes, () => {
+    starts++;
+    return new Response(bytes);
+  });
+  scope.caches = { open: async () => ({ keys: async () => [] }) };
+  const release = scope.start(url);
+  await new Promise(setImmediate);
+  assert.equal(starts, 1);
+  const response = await scope.fetch(url);
+  release();
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+  assert.equal(starts, 1);
+  await (await scope.fetch(url)).body.cancel();
+  assert.equal(starts, 2);
+});
+
+test("no speculative transfer on a cache hit, denied storage, warmup, or a lost race", async () => {
+  const bytes = Buffer.alloc(4194305, 21);
+  let starts = 0;
+  const scope = fixture(bytes, () => { starts++; return new Response(bytes); });
+  for (const keys of [() => [url], () => { throw Error("denied"); }]) {
+    scope.caches = { open: async () => ({ keys }) };
+    const release = scope.start(url);
+    await new Promise(setImmediate);
+    release();
+  }
+  scope.caches = { open: async () => ({ keys: async () => [] }) };
+  scope.onlyCachedModels = true;
+  assert.equal(scope.start(url), undefined);
+  scope.onlyCachedModels = false;
+  scope.start(url)();
+  await new Promise(setImmediate);
+  assert.equal(starts, 0);
+  const release = scope.start(url);
+  const response = await scope.fetch(url);
+  await response.body.cancel();
+  release();
+  await new Promise(setImmediate);
+  assert.equal(starts, 1);
+});
+
+test("failed import cancels the unclaimed download", async () => {
+  let cancelled = false;
+  const scope = fixture(Buffer.alloc(4194305), () => new Response(new ReadableStream({
+    cancel() { cancelled = true; },
+  })));
+  scope.caches = { open: async () => ({ keys: async () => [] }) };
+  const release = scope.start(url);
+  await new Promise(setImmediate);
+  release();
+  await new Promise(setImmediate);
+  assert.equal(cancelled, true);
 });

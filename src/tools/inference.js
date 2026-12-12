@@ -2,7 +2,7 @@ import { installDelivery } from "./delivery.js";
 import models from "./model-files.json" with { type: "json" };
 
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
-async function inference() {
+function inference(model) {
   self.onmessage = async ({ data: { type, input } }) => {
     try {
       const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
@@ -13,7 +13,7 @@ async function inference() {
       const sizes = new Map();
       const pipe = await pipeline(
         photo ? "background-removal" : "automatic-speech-recognition",
-        photo ? "onnx-community/ormbg-ONNX" : "Xenova/whisper-tiny.en",
+        model,
         {
           device: "wasm",
           dtype: "q8",
@@ -60,11 +60,23 @@ async function inference() {
     }
   };
 }
+// Reuse the immutable script, but give each job its own cancellable worker.
+const scripts = new Map();
+function workerScript(type) {
+  const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
+  if (!scripts.has(key)) {
+    const entry = models[key];
+    const model = entry.repo || "onnx-community/" + key;
+    const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self);
+      (${inference.toString()})(${JSON.stringify(model)});`;
+    scripts.set(key, new Blob([script], { type: "text/javascript" }));
+  }
+  return scripts.get(key);
+}
+
 export function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
-  const script = `(${installDelivery.toString()})(${JSON.stringify(models)}, self);
-    (${inference.toString()})();`;
-  const source = URL.createObjectURL(new Blob([script], { type: "text/javascript" }));
+  const source = URL.createObjectURL(workerScript(type));
   let worker;
   try {
     worker = new Worker(source, { type: "module" });
@@ -91,7 +103,11 @@ export function infer(ctx, type, input) {
       } else resolve(data.result);
     };
     arm();
-    worker.postMessage({ type, input }, type === "cutout" ? [] : [input.buffer]);
+    // Speech callers hand off an owned PCM array. A subview can share other audio.
+    if (type === "speech" && input.byteLength !== input.buffer.byteLength)
+      input = input.slice();
+    const transfer = type === "speech" && input.buffer instanceof ArrayBuffer;
+    worker.postMessage({ type, input }, transfer ? [input.buffer] : []);
   }).finally(() => {
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", abort);
