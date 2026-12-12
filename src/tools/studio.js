@@ -1,6 +1,4 @@
-import { runWorkflow } from "./workflows.js";
 import { sortNotes } from "./notes.js";
-import { trace, erase, upscale } from "./photos.js";
 import { samples, openReview } from "./review.js";
 import { sticker } from "./sticker.js";
 import { examples, assetBase } from "./examples.js";
@@ -15,6 +13,7 @@ export function mountDrawer(tool, options) {
   let pick = el("input"), pickerTimer;
   const studio = el("div", "studio"),
     hero = button("", () => {
+      if (!canOpen()) return;
       // Some chat hosts silently ignore the native chooser.
       try {
         pick.click();
@@ -78,6 +77,16 @@ export function mountDrawer(tool, options) {
   }
   function unavailable(message = "No file picker? Open ") {
     warn(message, options.browserLink(), " in your browser.");
+  }
+  function canOpen() {
+    if (!tool.visual || options.isStandalone()) return true;
+    try {
+      new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
+      return true;
+    } catch {
+      unavailable("This chat blocks on-device processing. Open ");
+      return false;
+    }
   }
   function stop() {
     job?.abort();
@@ -174,7 +183,7 @@ export function mountDrawer(tool, options) {
     }
   }
   const acceptFiles = (files, sample = false) => {
-    if (job) return;
+    if (job || !canOpen()) return;
     if (face.hidden) return warn("Choose Start over before opening another file.");
     retry.onclick = null;
     if (!sample && !files?.length) return unavailable();
@@ -186,7 +195,11 @@ export function mountDrawer(tool, options) {
     };
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
-      if (tool.workflow) return runWorkflow(ctx, files, sample);
+      if (tool.workflow) {
+        const { runWorkflow } = await import("./workflows.js");
+        ctx.signal.throwIfAborted();
+        return runWorkflow(ctx, files, sample);
+      }
       if (sample) {
         ctx.status("Opening example…");
         files = samples[tool.id]
@@ -196,11 +209,16 @@ export function mountDrawer(tool, options) {
         fileName.textContent = files.length > 1 ? "Sample receipts" : files[0].name;
       }
       const file = files[0];
+      if (tool.visual) return (await import("./visual.js")).runVisual(ctx, file);
       switch (tool.id) {
         case "cluster": return sortNotes(ctx, file);
-        case "upscale": return upscale(ctx, file);
-        case "trace": return trace(ctx, file);
-        case "erase": return erase(ctx, file);
+        case "upscale":
+        case "trace":
+        case "erase": {
+          const photo = await import("./photos.js");
+          ctx.signal.throwIfAborted();
+          return photo[tool.id](ctx, file);
+        }
         case "dumpling": return sticker(ctx, file, sample);
         case "compare":
         case "client-check":

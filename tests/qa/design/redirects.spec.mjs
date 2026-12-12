@@ -3,7 +3,7 @@ import { TOOLS_CATALOG } from "../../../src/worker/catalog.js";
 
 test("@design @site live tool URLs drop the trailing slash and preserve the query", async ({ request, baseURL }) => {
   const paths = TOOLS_CATALOG.filter(tool => tool.status === "live").map(tool => tool.path);
-  expect(new Set(paths).size).toBe(38);
+  expect(new Set(paths).size).toBe(43);
 
   for (const path of paths) {
     for (const query of ["", "?text=one%20%26%20two&voice=af_bella"]) {

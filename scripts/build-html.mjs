@@ -2,6 +2,7 @@ import { BRAND } from "../src/worker/catalog.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,7 +19,17 @@ const guideVersion = crypto.createHash("sha256").update(guideJs).digest("hex").s
 // Remove indentation before markup in multiline UI templates. Keep the
 // whitespace separating inline elements and hash exactly what we serve.
 const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
-const js = compactMarkup(fs.readFileSync(path.join(root, "dist/standalone.js"), "utf8")).replace("__GUIDE_VERSION__",guideVersion);
+// Bundle only the chunks for this build, without scanning stale files in dist.
+const site = await Bun.build({
+  entrypoints: [path.join(root,"src/ui/standalone.js")],
+  target: "browser", minify: true, splitting: true, write: false,
+});
+const chunks = {};
+const entry = site.outputs.find(o => o.kind === "entry-point");
+const js = compactMarkup(await entry.text()).replace("__GUIDE_VERSION__", guideVersion);
+for (const chunk of site.outputs) {
+  if (chunk.kind === "chunk") chunks["/" + path.basename(chunk.path)] = await chunk.text();
+}
 const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
 const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const embedded = compactMarkup(fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8"));
@@ -26,8 +37,27 @@ const shell = compactMarkup(tpl)
   .replace("<!--BRAND_MARK-->", () => BRAND.iconSvg)
   .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg));
 const styleTag = /<style>[\s\S]*?<\/style>/;
+// Keep chat resources self-contained without making the host transfer the
+// full stylesheet as JSON. Older webviews can request the same versioned CSS.
+const packed = gzipSync(css, { level: 9 }).toString("base64");
 const html = shell
-  .replace(styleTag, () => "<style>" + css + "</style>")
+  .replace(styleTag, () => `<style id="app-style">body{visibility:hidden}</style>
+<script>
+(async () => {
+  const style = document.getElementById("app-style");
+  try {
+    const bytes = Uint8Array.from(atob("${packed}"), c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    style.textContent = await new Response(stream).text();
+  } catch {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = "https://tooldrawer.app/tools.css?v=${version}";
+    link.onload = link.onerror = () => style.remove();
+    document.head.append(link);
+  }
+})();
+</script>`)
   .replace("/*__INLINE_APP_JS__*/", () => embedded);
 const standalone = shell
   .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}">
@@ -37,7 +67,7 @@ const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
-  `export const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+  `export const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
 );
 console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
 console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

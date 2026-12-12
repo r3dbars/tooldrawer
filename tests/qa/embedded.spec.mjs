@@ -20,6 +20,11 @@ const calls = [
   ["compare", "compare", "What Changed?", "Choose the original", {"text": "Sample draft."}],
   ["client_check", "client-check", "Wrong Client Check", "Choose a proposal", {"text": "Sample draft."}],
   ["fit_thread", "fit-thread", "Fit This Thread", "Choose a thread", {"text": "Sample draft."}],
+  ["attention", "attention", "Attention Heatmap", "Choose a design"],
+  ["charts", "charts", "Pull the Charts", "Choose a PDF"],
+  ["grab", "grab", "Grab Anything", "Choose a photo"],
+  ["whiteboard", "whiteboard", "Whiteboard Rescue", "Choose a board photo"],
+  ["takes", "takes", "Keep That Take", "Choose a video"],
   ["upscale", "upscale", "Photo Upscaler", "Choose a small photo"],
   ["cluster", "cluster", "Note Sorter", "Continue", { text: "Book a flight to Rome\nSend the invoice\nReserve a hotel in Rome" }],
   ["dumpling", "dumpling", "Dumpling Double", "Choose a selfie"],
@@ -214,12 +219,14 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
         await cells.last().fill("43.21");
       }
       if (id === "erase") await panel.locator(".brush").click();
-      const analyze = { cluster: "Group notes", erase: "Erase", compare: "Compare versions", "client-check": "Check names", "fit-thread": "Find excerpts" };
+      if (id === "grab") { await panel.locator(".visual-touch").click(); await ready(); }
+      const analyze = { whiteboard: "Straighten", cluster: "Group notes", erase: "Erase", compare: "Compare versions", "client-check": "Check names", "fit-thread": "Find excerpts" };
       if (analyze[id]) {
         await click(analyze[id]);
         await ready();
       }
       const save = {
+        grab: "Save transparent PNG", attention: "Save PNG", charts: "Save PNG", whiteboard: "Save PNG", takes: "Save timing TXT",
         cluster: "Save TXT", upscale: "Save PNG",
         trace: "Save PNG", erase: "Save PNG", dumpling: "Save GIF",
         compare: "Save TXT", "client-check": "Save TXT", "fit-thread": "Save TXT",
@@ -255,11 +262,11 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif|pdf)$/i);
     if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
     else if (file.uri.endsWith(".pdf")) expect(Buffer.from(file.blob,"base64").toString("ascii",0,4)).toBe("%PDF");
-    else if (["blur-faces","product-photos","upscale","trace","erase","dumpling"].includes(id)) {
+    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling"].includes(id)) {
       const bytes = Buffer.from(file.blob, "base64");
       expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
       expect(bytes.length).toBeGreaterThan(1000);
-    } else if (id === "cutout") {
+    } else if (id === "cutout" || id === "grab") {
       const { clear, solid } = await page.evaluate(async () => {
         const img = new Image();
         img.src = "data:image/png;base64," + window.saves[0].blob;
@@ -380,5 +387,30 @@ test("@mcp @transcribe WebAssembly blocked by chat offers a clean browser link b
   }
   expect(await panel.evaluate(() => window.intake)).toEqual([]);
   expect(requests).toEqual([]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@mcp @visual WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
+  await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
+  const frame = page.frameLocator("iframe");
+  await frame.locator("body").evaluate(() => {
+    window.picks = 0;
+    document.addEventListener("click", e => {
+      if (e.target.type === "file") { e.preventDefault(); window.picks++; }
+    }, true);
+  });
+  for (const name of ["attention", "charts", "grab", "takes", "whiteboard"]) {
+    const result = await rpc(request, "tools/call", { name, arguments: {} });
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    const panel = frame.getByRole("main");
+    await expect(panel).toHaveAttribute("data-panel", name);
+    for (const selector of [".pick", ".example"]) {
+      await panel.locator(selector).click();
+      await expect(panel.locator(".readout a")).toHaveAttribute("href", "https://tooldrawer.app/" + name);
+    }
+  }
+  expect(await frame.locator("body").evaluate(() => window.picks)).toBe(0);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });

@@ -29,7 +29,7 @@ if (process.env.QA_DESIGN === "1") {
 
       test("home", async ({ page }, info) => {
         await page.goto("/");
-        expect(TOOL_REGISTRY).toHaveLength(38);
+        expect(TOOL_REGISTRY).toHaveLength(43);
         await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(TOOL_REGISTRY.length);
         await capture(page, info, "home");
       });

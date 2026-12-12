@@ -83,6 +83,11 @@ const FILE_DRAWERS = [
   { name: "client_check", tab: "client-check", fields: ["text"] },
   { name: "fit_thread", tab: "fit-thread", fields: ["text"] },
   { name: "cluster", tab: "cluster", fields: ["text"] },
+  { name: "attention", tab: "attention" },
+  { name: "charts", tab: "charts" },
+  { name: "grab", tab: "grab" },
+  { name: "whiteboard", tab: "whiteboard" },
+  { name: "takes", tab: "takes" },
   { name: "upscale", tab: "upscale" },
   { name: "dumpling", tab: "dumpling" },
 ];
@@ -286,7 +291,19 @@ for (const tab of TABS) {
   assert(script && /\stype="module"/.test(script[0]) && !/\sasync\b/.test(script[0]),
     route + " missing deferred versioned module in head");
   const js = await getToolAsset(script[1], /^(?:text|application)\/javascript\b/);
-  const bytes = Buffer.byteLength(page.text) + Buffer.byteLength(js);
+  // Measure the shared module as well as the entry point. Every lazy module
+  // must resolve from the same Worker, even on a fresh deployment.
+  let bytes = Buffer.byteLength(page.text) + Buffer.byteLength(js);
+  for (const [,dynamic,name] of js.matchAll(/import(\(|[^;"']*?from)\s*["']\.\/(chunk-[\w-]+\.js)["']/g)) {
+    if (!toolAssets.has(name)) {
+      const chunk = await getRoute("/" + name);
+      assert(chunk.status === 200 && chunk.headers.get("content-type").startsWith("text/javascript"), name);
+      assert(chunk.headers.get("cache-control").includes("immutable"), name);
+      assert(!chunk.text.includes("ui/notifications/tool-input"), "Chat SDK in standalone " + name);
+      toolAssets.set(name, chunk.text);
+    }
+    if (dynamic !== "(") bytes += Buffer.byteLength(toolAssets.get(name));
+  }
   assert(!js.includes("ui/notifications/tool-input") && bytes < 245_000, `${route} HTML and JS should omit the chat SDK and stay under 245000 bytes, got ${bytes}`);
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);

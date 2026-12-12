@@ -1,6 +1,11 @@
 import { workflows } from "./tools/workflow-list.js";
 export const examples = {
   ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),
+  attention: "Predict attention on my landing page. Save the heatmap for your design review.",
+  charts: "Extract charts from a PDF report. Save a single PNG or download all the crops together.",
+  grab: "Tap to cut out one object in my photo. Check the edges against the grid and save a transparent PNG.",
+  whiteboard: "Straighten my whiteboard photo. Straighten the photo, compare the cleanup and save a PNG.",
+  takes: "Find thumbs up markers in my video. Preview the range and save a video or its timings.",
   upscale: "Enlarge a tiny product photo for a craft fair flyer. Inspect the stitching at full size and save the 3× PNG.",
   cluster: "Group a week of support notes by topic. Rename the headings for billing, travel and sign-in, then save the list as TXT.",
   "trace": "Make a coloring sheet from my toy photo and save the result for review.",

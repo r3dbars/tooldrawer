@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun build src/ui/home.js src/ui/embedded.js src/ui/standalone.js --target=browser --minify --outdir=dist && node scripts/build-html.mjs",
+    "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun build src/ui/home.js src/ui/embedded.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs",
     "dev": "npm run build:ui && wrangler dev",
     "deploy": "node scripts/release.mjs",
     "verify:connectors": "node scripts/verify-connectors.mjs",

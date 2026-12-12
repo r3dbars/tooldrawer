@@ -4,6 +4,28 @@ These models and libraries load from their publishers. This file lists the
 sources and notices for additional tools. Apache License 2.0 text
 is available at /licenses/kokoro.txt and https://www.apache.org/licenses/LICENSE-2.0
 
+Attention Heatmap — UniSal, LiteRT conversion (Apache-2.0)
+https://huggingface.co/litert-community/UniSal-Saliency-LiteRT
+
+Whiteboard Rescue — M-LSD Tiny, LiteRT conversion (Apache-2.0)
+https://huggingface.co/litert-community/M-LSD-tiny-LiteRT
+
+Grab Anything and Keep That Take — MediaPipe model bundles (Apache-2.0)
+https://huggingface.co/litert-community/MediaPipe-InteractiveSegmenter-MagicTouch
+https://huggingface.co/litert-community/MediaPipe-GestureRecognizer
+
+Pull the Charts — PaddlePaddle PP-DocLayout-S, ONNX conversion (Apache-2.0)
+https://huggingface.co/stefanj0/PP-DocLayout-S-ONNX
+https://github.com/PaddlePaddle/PaddleOCR
+
+LiteRT.js and MediaPipe Tasks Vision (Apache-2.0)
+https://github.com/google-ai-edge/LiteRT
+https://github.com/google-ai-edge/mediapipe
+fflate (MIT) — Copyright (c) 2020 Arjun Barrett
+https://github.com/101arrowz/fflate
+ONNX Runtime Web (MIT) — Copyright (c) Microsoft Corporation
+https://github.com/microsoft/onnxruntime
+
 What Changed? — all-MiniLM-L6-v2 (Apache-2.0)
 https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
 https://huggingface.co/Xenova/all-MiniLM-L6-v2

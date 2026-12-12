@@ -9,6 +9,11 @@ export function intentFor(query) {
   const clean = has("denoise|noise|noisy|hiss|hum|buzz|chatter|static|clean (up )?(audio|.*recording)|(trim|cut|shorten|remove|reduce|tighten).*?(pauses?|silence|gaps?|dead air)");
   const read = has("aloud|out loud|listen to(?! .*(recording|meeting|memo|audio|video|article .*pasted))|narrate|read .*to me|(in)?to speech");
   const text = has("spoken words|(in)?to (plain )?te?xt|write down|type out|transcribe|(check|verify|confirm).*quotes?");
+  if (has("heat ?map|attention|saliency|catch(?:es)? (?:the|my) eye|gaze|look first")) return "attention";
+  if (!has("screenshots?") && has("charts?|figures?|graphs?|plots?|illustrations?|tables? as images")) return "charts";
+  if (has("grab (?:an? |one |that |the )?(?:item|object|anything)|magic touch|(?:tap|select|pick|lift|isolate).*?(?:object|item|subject|one thing)|tap to cut")) return "grab";
+  if (has("white ?board|straighten|perspective|deskew|board photo|board picture")) return "whiteboard";
+  if (!has("false starts?") && has("thumbs? up|good takes?|video takes?|gesture|take markers?|best takes?|marked takes?")) return "takes";
   if (has("dumpling|animated sticker|reaction gif|selfie.*gif")) return "dumpling";
   if (has("colou?ring|stencil|tracing|line art")) return "trace";
   if (has("retouch|inpaint|eraser|leash|(remove|erase).*?(distraction|object)")) return "erase";

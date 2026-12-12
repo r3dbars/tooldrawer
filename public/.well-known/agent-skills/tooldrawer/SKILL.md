@@ -33,6 +33,11 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Transcribe a recording or microphone input | `transcribe` | `transcribe_audio` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
 | Create English SRT or VTT subtitles | `caption` | `caption` |
+| Predict attention on my landing page | `attention` | `attention` |
+| Extract charts from a PDF report | `charts` | `charts` |
+| Tap to cut out one object in my photo | `grab` | `grab` |
+| Straighten my whiteboard photo | `whiteboard` | `whiteboard` |
+| Find thumbs up markers in my video | `takes` | `takes` |
 | Enlarge a small picture 3× | `upscale` | `upscale` |
 | Group a list of notes by topic | `cluster` | `cluster` |
 | Turn a photo into a coloring sheet | `trace` | `trace` |
