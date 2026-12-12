@@ -117,7 +117,7 @@ const CSS = `
 [hidden]{display:none!important}
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%;background:var(--paper)}
 html.modal-open{overflow:hidden}
-body{margin:0;background:var(--paper);color:var(--ink);font:400 16px/1.55 var(--sans);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;overflow-x:hidden}
+body{margin:0;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);background:var(--paper);color:var(--ink);font:400 16px/1.55 var(--sans);-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;overflow-x:hidden}
 a{color:inherit}
 button{font-family:inherit}
 ::selection{background:rgba(242,84,45,.22)}
@@ -360,6 +360,24 @@ html.is-dragging .drop-veil{display:grid}
   .nav .btn{padding-inline:10px}
   .sheet-head h2{font-size:20px}
   .app{font-size:13px}
+}
+.modal{inset:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+.modal .sheet{max-height:min(92dvh,100%)}
+@media(max-height:710px) and (max-width:620px){
+  .top-in{height:56px}
+  .hero{padding-block:16px 10px}
+  h1{font-size:clamp(36px,10vw,47px)}
+  .lead{margin-top:8px;font-size:15px}
+  .cabinet{width:min(48%,25dvh);margin:5px auto}
+}
+@media(min-width:621px) and (max-height:710px){
+  .top-in{height:58px}
+  .hero{padding-block:20px}
+  h1{font-size:clamp(39px,5.6vw,58px);margin-bottom:10px}
+  .lead{font-size:16px;margin-bottom:14px}
+  .cabinet{max-height:100%;object-fit:contain}
+  .toolbar{padding-block:10px}
+  .local{display:none}
 }
 @media(hover:none){.search kbd{display:none}}
 @media(prefers-reduced-motion:reduce){

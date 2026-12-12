@@ -105,7 +105,7 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#faf8f4">
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}">
@@ -137,6 +137,7 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
 *,*::before,*::after{box-sizing:border-box}
 html{background:var(--paper);-webkit-text-size-adjust:100%;scroll-padding-top:80px}
 body{
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   margin:0;color:var(--soft);font:400 1rem/1.65 var(--sans);letter-spacing:-.012em;
   -webkit-font-smoothing:antialiased;overflow-wrap:anywhere;
 }
@@ -146,7 +147,7 @@ a:hover{color:var(--accent);text-decoration-thickness:2px}
 :focus-visible{outline:2px solid var(--accent);outline-offset:4px}
 .skip{position:absolute;top:-10rem;left:var(--gutter);background:var(--paper);padding:8px 12px;z-index:2}
 .skip:focus{top:8px}
-.topbar{position:sticky;top:0;z-index:1;background:var(--paper);border-bottom:1px solid var(--line)}
+.topbar{position:sticky;top:env(safe-area-inset-top);z-index:1;background:var(--paper);border-bottom:1px solid var(--line)}
 .topbar-inner,.foot-inner{
   width:min(100% - 2 * var(--gutter),960px);margin:auto;
   display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0 24px;

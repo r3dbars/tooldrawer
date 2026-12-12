@@ -542,6 +542,18 @@ function drawerFocusables() {
   ).filter((el) => el.offsetParent !== null);
 }
 
+// iOS keeps the layout viewport tall while the keyboard covers the search results.
+function fitDrawer() {
+  const view = window.visualViewport;
+  if (!view || view.scale !== 1 || view.height >= window.innerHeight - 1) {
+    drawerEl.style.removeProperty("top");
+    drawerEl.style.removeProperty("bottom");
+    return;
+  }
+  drawerEl.style.top = view.offsetTop + "px";
+  drawerEl.style.bottom = Math.max(0, window.innerHeight - view.height - view.offsetTop) + "px";
+}
+
 function openDrawer(opener = document.activeElement) {
   if (state.drawerOpen || state.modalOpen || !drawerEl) return;
   state.drawerOpen = true;
@@ -556,6 +568,11 @@ function openDrawer(opener = document.activeElement) {
   tick(true);
   drawerEl.hidden = false;
   drawerEl.inert = false;
+  if (document.body.classList.contains("standalone")) {
+    fitDrawer();
+    window.visualViewport?.addEventListener("resize", fitDrawer);
+    window.visualViewport?.addEventListener("scroll", fitDrawer);
+  }
   document.body.classList.add("modal-open");
   switchBtn?.setAttribute("aria-expanded", "true");
   requestAnimationFrame(() => {
@@ -577,6 +594,8 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
   if (!state.drawerOpen) return;
   state.drawerOpen = false;
   drawerEl.inert = true;
+  window.visualViewport?.removeEventListener("resize", fitDrawer);
+  window.visualViewport?.removeEventListener("scroll", fitDrawer);
   drawerEl.classList.remove("open");
   if (!state.modalOpen) document.body.classList.remove("modal-open");
   switchBtn?.setAttribute("aria-expanded", "false");
