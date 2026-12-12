@@ -21,8 +21,9 @@ for (const path of ["/", "/voice"]) {
       const modal = page.locator("#addModal");
       await expect(modal.getByRole("tab", { name: host, selected: true })).toBeVisible();
       const chatGPT = host === "ChatGPT";
-      const action = modal.getByRole("link", { name: chatGPT ? /Copy URL & open ChatGPT/ : /Connect Claude/ });
+      const action = modal.getByRole("link", { name: chatGPT ? /Open ChatGPT/ : /Connect Claude/ });
       await expect(action).toBeVisible();
+      await expect(modal.getByRole("tabpanel")).toContainText(path === "/" ? "11-second sample" : "Choose a sample and press Play");
 
       // Override the fixture's in-memory clipboard and disable the legacy system copy path.
       await page.evaluate(() => {
@@ -36,21 +37,8 @@ for (const path of ["/", "/voice"]) {
           return false;
         };
       });
-      const [popup] = await Promise.all([page.waitForEvent("popup", { timeout: 8000 }), action.click()]);
-      await expect(popup.locator("body")).toHaveText("Mock setup");
-      const target = new URL(popup.url());
-      await popup.close();
       const copy = modal.locator('[data-copy="mcp"]');
-      if (chatGPT) {
-        expect(target.href).toBe("https://chatgpt.com/plugins");
-      } else {
-        expect(target.origin + target.pathname).toBe("https://claude.ai/customize/connectors");
-        expect(target.searchParams.get("modal")).toBe("add-custom-connector");
-        expect(target.searchParams.get("connectorName")).toBe("ToolDrawer");
-        expect(target.searchParams.get("connectorUrl")).toBe(mcp);
-        await copy.click();
-      }
-
+      await copy.click();
       const help = modal.getByRole(path === "/" ? "alert" : "status");
       await expect(help).toContainText(/Copy (failed|blocked).*Select the (URL|text) above/i);
       await expect(help).toBeVisible();
@@ -58,8 +46,21 @@ for (const path of ["/", "/voice"]) {
       await expect(copy).not.toHaveText(/Copied/i);
       const url = modal.getByText(mcp, { exact: true });
       await expect(url).toBeVisible();
-      await url.selectText();
+      await expect(url).toBeFocused();
+      expect(context.pages()).toHaveLength(1);
       expect(await page.evaluate(() => window.getSelection().toString())).toBe(mcp);
+      const [popup] = await Promise.all([page.waitForEvent("popup"), action.click()]);
+      await expect(popup.locator("body")).toHaveText("Mock setup");
+      const target = new URL(popup.url());
+      await popup.close();
+      if (chatGPT) expect(target.href).toBe("https://chatgpt.com/plugins");
+      else {
+        expect(target.origin + target.pathname).toBe("https://claude.ai/customize/connectors");
+        expect(target.searchParams.get("modal")).toBe("add-custom-connector");
+        expect(target.searchParams.get("connectorName")).toBe("ToolDrawer");
+        expect(target.searchParams.get("connectorUrl")).toBe(mcp);
+      }
+      expect(await page.evaluate(() => window.copyAttempts)).toEqual([mcp, "copy"]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
       await modal.getByRole("button", { name: "Close", exact: true }).click();
       await expect(modal).toBeHidden();
@@ -78,7 +79,7 @@ test("@connect @keyboard setup tabs point to the first usable sample", async ({ 
   await expect(gpt).toBeFocused();
   await expect(modal.getByRole("tabpanel")).toContainText("type @ and select ToolDrawer");
   await page.keyboard.press("Tab");
-  await expect(modal.getByRole("link", { name: /Copy URL & open/ })).toBeFocused();
+  await expect(modal.getByRole("link", { name: /Open ChatGPT/ })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.locator(".topbar [data-open-add]")).toBeFocused();
 });

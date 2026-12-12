@@ -1,16 +1,46 @@
-// A hosted connector must be reachable by the chat provider even in local previews.
+// Remote clients need the hosted endpoint even when setup is opened in a local preview.
 export const HOSTED_MCP_URL = "https://tooldrawer.app/mcp";
 export const CLAUDE_CONNECTORS_URL = "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=" + encodeURIComponent(HOSTED_MCP_URL);
 export const CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
 
-// Keep setup and the first run consistent on the homepage and in each tool.
+export const CLI_COMMANDS = [
+  { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --transport http --scope user tooldrawer " + HOSTED_MCP_URL },
+  { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer --url " + HOSTED_MCP_URL },
+  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add --transport http tooldrawer " + HOSTED_MCP_URL },
+];
+
 export const SETUP = {
   claude: {
-    steps: "Check the name and URL or paste the URL above. Choose Continue → No sign-in → Add. Enable ToolDrawer in chat.",
-    start: "Ask “Open ToolDrawer to transcribe a voice memo.” Tap “Try an 11-second sample” to see the transcript.",
+    steps: "If the form doesn’t open, go to Customize → Connectors → Add custom connector. Check the name ToolDrawer and paste the URL if needed. Choose Continue → No sign-in → Add. Enable ToolDrawer in chat.",
   },
   chatgpt: {
-    steps: "On the web, go to Plugins → + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Review permissions, create and install the plugin.",
-    start: "In a new chat, type @ and select ToolDrawer. Ask “Transcribe a voice memo.” Tap “Try an 11-second sample” to see the transcript.",
+    steps: "Copy the URL above. On the web, go to Plugins → + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Create and install the plugin. If the option is missing, ask a workspace admin or use the browser tool.",
   },
 };
+
+export function firstRun(host, tool) {
+  const prefix = host === "chatgpt" ? "In a new chat, type @ and select ToolDrawer. " : "";
+  if (!tool || tool.id === "transcribe")
+    return prefix + "Ask “Open ToolDrawer to transcribe a voice memo.” Try the 11-second sample. The first run downloads about 50 MB.";
+  if (tool.id === "voice")
+    return prefix + "Ask “Open ToolDrawer Voice.” Choose a sample and press Play.";
+  const action = {
+    cutout: "Try a sample, then choose Save transparent PNG.",
+    spreadsheet: "Select receipts together, check the totals, then choose Save CSV.",
+    caption: "Try a sample, edit a line, then choose Save SRT.",
+    redact: "Try a sample and check every mask before saving.",
+    "clean-audio": "Try a sample and compare Original with Cleaned.",
+    audiobook: "Try a sample, choose a narrator and select Make audiobook.",
+    clip: "Try a sample, find a quote and choose Save clip WAV.",
+  }[tool.id] ?? "Try a sample" + (tool.pick ? " or select “" + tool.pick + "”." : ".");
+  return prefix + "Ask “Open ToolDrawer " + tool.label + ".” " + action;
+}
+
+export const PRIVACY_TIP = "ToolDrawer’s server receives text your assistant sends to a tool. For private drafts, open the tool first and paste there.";
+
+// Keep manual copy available without requiring a pointer or clipboard permission.
+export function selectForCopy(element) {
+  element.focus();
+  const selection = window.getSelection();
+  if (selection) selection.selectAllChildren(element);
+}

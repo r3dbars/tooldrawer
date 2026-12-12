@@ -151,6 +151,8 @@ function outcomeScore(id, phrase) {
   if (id === "trace" && /\b(?:colou?ring|tracing|outline|stencil|line art|drawing)\b/.test(phrase)) return 32;
   if (id === "erase" && /\b(?:brush (?:over|out)|leash|retouch|inpaint|blemish|(?:remove|erase|paint out) (?:\w+ ){0,3}(?:object|distraction|smudge))\b/.test(phrase)) return 28;
   if (id === "fit-thread" && /\b(?:thread|chat (?:history|context)|conversation|relevant messages)\b/.test(phrase)) return 30;
+  if (id === "transcribe" && /\b(?:spoken words|speech|dialogue)\b/.test(phrase) &&
+      /\b(?:video|mp4|webm|mov)\b/.test(phrase) && /\b(?:extract|copy|get|transcribe)\b/.test(phrase)) return 42;
   // Disambiguate by medium. "Transcribe" can refer to a scan, and
   // "transcript" may be how to find a clip rather than the desired result.
   // Editing pauses takes precedence over the generic request to trim a clip.
@@ -284,7 +286,7 @@ export function getToolById(id) {
   if (!key) return null;
   return (
     TOOLS_CATALOG.find(
-      (t) => normalize(t.id) === key || (t.mcpToolName && normalize(t.mcpToolName) === key)
+      (t) => normalize(t.id) === key || normalize(t.name) === key || (t.mcpToolName && normalize(t.mcpToolName) === key)
     ) || null
   );
 }

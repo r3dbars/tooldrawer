@@ -1,3 +1,4 @@
+import { CLI_COMMANDS } from "../src/connectors.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
 
@@ -171,6 +172,7 @@ for (const name of EXPECTED_TOOLS) {
 const llmsLinks = Array.from(llmsRes.text.matchAll(/(?<!!)\[[^\]\r\n]+\]\(([^\s)]+)\)/g), match => match[1]);
 for (const tab of TABS) {
   const url = `${ORIGIN}/${tab}.md`;
+  assert(llmsLinks.includes(`${ORIGIN}/${tab}`), "Missing browser link for " + tab);
   assert(llmsLinks.filter(link => link === url).length === 1, `/llms.txt must link exactly once to ${url}`);
 }
 for (const path of ["/llms-full.txt", "/tools.json"]) {
@@ -196,6 +198,15 @@ assert(
   landingBytes < LANDING_MAX_BYTES,
   `/ landing page should be a fast page under ${LANDING_MAX_BYTES} bytes, got ${landingBytes}`
 );
+for (const cli of CLI_COMMANDS) assert(landing.text.includes(cli.cmd), cli.name + " should use the hosted endpoint");
+for (const scheme of ["cursor:", "vscode:", "lmstudio:"]) {
+  const href = landing.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
+  assert(href, "Missing installer " + scheme);
+  const link = new URL(scheme + href);
+  const config = scheme === "vscode:" ? decodeURIComponent(link.search.slice(1)) :
+    Buffer.from(link.searchParams.get("config"), "base64").toString();
+  assert(JSON.parse(config).url === "https://tooldrawer.app/mcp", scheme + " must match Copy URL");
+}
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
@@ -296,7 +307,7 @@ for (const [route, marker] of [
   assert(page.text.includes("<svg"), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
-    assert(page.text.includes("claude mcp add --transport http tooldrawer " + ORIGIN + "/mcp"), "CLI instructions must match the current server");
+    for (const cli of CLI_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
     for (const toolName of EXPECTED_TOOLS) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
@@ -320,6 +331,9 @@ console.log(`OpenAI challenge route OK (status ${challengeRes.status})`);
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} }, 1);
 assert(init.serverInfo?.name === "tooldrawer", `serverInfo.name expected tooldrawer, got ${init.serverInfo?.name}`);
 assert(init.serverInfo?.version === "0.4.0", `serverInfo.version expected 0.4.0, got ${init.serverInfo?.version}`);
+assert(init.protocolVersion === "2025-06-18", "Supported revision should be preserved");
+const unknown = await rpc("initialize", { protocolVersion: "2099-01-01", capabilities: {} });
+assert(unknown.protocolVersion === "2025-06-18", "Unknown revisions must negotiate a supported fallback");
 console.log("Initialize OK:", init.serverInfo);
 
 // 6. MCP tools/list + annotations
@@ -446,8 +460,13 @@ assert(!voiceUrl.searchParams.has("text"), "Voice script would be sent in the we
 assert(new URLSearchParams(voiceUrl.hash.slice(1)).get("text") === "Hello ToolDrawer", "Voice missing text fragment");
 assert(voicePayload.voice === "af_bella" && voiceUrl.searchParams.get("voice") === "af_bella", "Lost voice selection");
 for (const name of ["redact", "audiobook"]) {
-  await launch(name, name, { text: "Sample text from chat" });
+  const result = await launch(name, name, { text: "Sample text from chat" });
+  assert(result.note.includes("paste the text again"), "Browser fallback must explain missing prefill");
 }
+
+const longDraft = await launch("read_aloud", "voice", { text: "界".repeat(1200) });
+assert(!new URL(longDraft.webUrl).hash && longDraft.note.includes("Paste the script"), "Oversized fragments need manual paste");
+await launch("open_tool", "clean-audio", { tool_id: "Clean Audio" });
 
 // 10. Dynamic discovery: find_tool
 const findTx = await rpc("tools/call", { name: "find_tool", arguments: { query: "transcribe" } }, 9);

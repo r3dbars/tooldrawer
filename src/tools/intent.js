@@ -8,7 +8,7 @@ export function intentFor(query) {
   const book = has("pdf|(e|text)?book|article|markdown|chapters?");
   const clean = has("denoise|noise|noisy|hiss|hum|buzz|chatter|static|clean (up )?(audio|.*recording)|(trim|cut|shorten|remove|reduce|tighten).*?(pauses?|silence|gaps?|dead air)");
   const read = has("aloud|out loud|listen to(?! .*(recording|meeting|memo|audio|video|article .*pasted))|narrate|read .*to me|(in)?to speech");
-  const text = has("(in)?to (plain )?te?xt|write down|type out|transcribe|(check|verify|confirm).*quotes?");
+  const text = has("spoken words|(in)?to (plain )?te?xt|write down|type out|transcribe|(check|verify|confirm).*quotes?");
   if (has("dumpling|animated sticker|reaction gif|selfie.*gif")) return "dumpling";
   if (has("colou?ring|stencil|tracing|line art")) return "trace";
   if (has("retouch|inpaint|eraser|leash|(remove|erase).*?(distraction|object)")) return "erase";

@@ -17,6 +17,10 @@ for (const surface of ["home", "drawer"]) {
     await search.fill("How do I get my iPhone to read directions I copied at half speed?");
     await expect(page.getByText("Suggested tools", { exact: true })).toBeVisible();
     expect((await visible())[0]).toBe("voice");
+    for (const query of ["Extract spoken words from an MP4", "Extract spoken words from a video"]) {
+      await search.fill(query);
+      expect((await visible())[0]).toBe("transcribe");
+    }
     const results = await search.evaluate((input, cases) => {
       const selector = input.id === "toolSearch" ? "#liveGroup a[data-tool]" : "#drawerList button[data-tool]";
       return cases.map(([expected, query]) => {

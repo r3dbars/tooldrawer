@@ -24,7 +24,7 @@ ${instructions}
 
 ## Tools
 
-${tools.map(t => `- [${guides[t.id].linkText}](${site}${t.path}.md): \`${t.mcpToolName}\` · ${guides[t.id].description}`).join("\n")}
+${tools.map(t => `- [${guides[t.id].linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): \`${t.mcpToolName}\` · ${guides[t.id].description}`).join("\n")}
 
 ## Reference
 
@@ -64,7 +64,7 @@ ${g.answer}
 
 ${level}# Use in chat
 
-${level === "#" ? `Connect to ${HOSTED_MCP_URL}. ${call} See [input schemas](${site}/tools.json).\n\n${privacy}` : call}
+${level === "#" ? `Connect to ${HOSTED_MCP_URL}. ${call} See [input schemas](${site}/tools.json).\n\n${instructions}\n\n${privacy}` : call}
 
 ${level}# Related tools
 

@@ -1,4 +1,5 @@
 import { workflowIntent } from "../tools/workflow-intent.js";
+import { selectForCopy } from "../connectors.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
 
 (function () {
@@ -138,26 +139,30 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   });
 
   doc.addEventListener("click", function (e) {
-    var copyBtn = closest(e.target, "[data-copy], [data-copy-open]");
+    var copyBtn = closest(e.target, "[data-copy]");
     if (copyBtn) {
-      // Start the copy during the gesture. Leave navigation to the real link.
-      var open = copyBtn.hasAttribute("data-copy-open");
-      if (!open) e.preventDefault();
-      var key = open ? "mcp" : copyBtn.getAttribute("data-copy");
-      // The hosted chat URL and origin-specific commands are already rendered.
+      e.preventDefault();
+      var key = copyBtn.getAttribute("data-copy");
       var source = sheet.querySelector(key === "mcp" ? "[data-mcp-text]" : '[data-cli-text="' + key + '"]');
       var text = source && source.textContent;
       if (!text) return;
       copyText(text).then(function () {
-        flash(open ? sheet.querySelector('[data-copy="mcp"]') : copyBtn);
+        flash(copyBtn);
         if (key === "mcp") byId("copyHelp").hidden = true;
       }, function () {
         if (key !== "mcp") return toast("Copy did not work here. Select the text and copy it by hand.");
         byId("copyHelp").hidden = false;
+        if (!modal.hidden) selectForCopy(source);
       });
       return;
     }
-    if (closest(e.target, "[data-open-add]")) { e.preventDefault(); openModal(); return; }
+    if (closest(e.target, "[data-open-add]")) {
+      e.preventDefault();
+      const selected = sheet.querySelector('[data-host][aria-selected="true"]');
+      if (history.replaceState) history.replaceState(null, "", "#add-" + selected.dataset.host);
+      openModal();
+      return;
+    }
     if (modal && !modal.hidden && closest(e.target, "[data-close]")) { e.preventDefault(); closeModal(); }
   });
 

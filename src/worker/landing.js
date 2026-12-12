@@ -7,13 +7,7 @@ import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP } from "../connectors.js";
-
-const CLI_COMMANDS = [
-  { id: "claude-code", name: "Claude Code", template: "claude mcp add --transport http --scope user {name} {url}" },
-  { id: "codex", name: "Codex CLI", template: "codex mcp add {name} --url {url}" },
-  { id: "gemini", name: "Gemini CLI", template: "gemini mcp add --transport http {name} {url}" },
-];
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun } from "../connectors.js";
 
 const CATEGORIES = ["Audio", "Images", "Text", "Privacy"];
 
@@ -52,10 +46,6 @@ function deepLinks(mcpUrl) {
     vscode: `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: MCP_NAME, type: "http", url: mcpUrl }))}`,
     lmstudio: `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url: mcpUrl }))}`,
   };
-}
-
-function cliText(template, mcpUrl) {
-  return template.split("{name}").join(MCP_NAME).split("{url}").join(mcpUrl);
 }
 
 // ---------- Icons ----------
@@ -399,7 +389,7 @@ export function renderLandingPage(origin) {
 }
 
 function landingHtml(site) {
-  const mcpUrl = `${site}/mcp`;
+  const mcpUrl = HOSTED_MCP_URL;
   const links = deepLinks(mcpUrl);
   const live = TOOLS_CATALOG.filter((t) => t.status === "live");
   const soon = TOOLS_CATALOG.filter((t) => t.status !== "live");
@@ -432,7 +422,7 @@ function landingHtml(site) {
 
   const cliRows = CLI_COMMANDS.map(
     (c) => `<div class="cli-row">
-        <div class="cli-tx"><span class="cli-name">${esc(c.name)}</span><code data-cli-text="${esc(c.id)}">${esc(cliText(c.template, mcpUrl))}</code></div>
+        <div class="cli-tx"><span class="cli-name">${esc(c.name)}</span><code data-cli-text="${esc(c.id)}">${esc(c.cmd)}</code></div>
         <button type="button" class="copy" data-copy="${esc(c.id)}" aria-label="Copy the ${esc(c.name)} command"><span data-label>Copy</span></button>
       </div>`
   ).join("\n      ");
@@ -442,7 +432,7 @@ function landingHtml(site) {
         <li class="step">
           <span class="step-n">1</span>
           <div class="step-tx">
-            <a class="btn btn-signal" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer" ${key === "claude" ? "" : "data-copy-open"}>${key === "claude" ? "Connect Claude" : "Copy URL &amp; open ChatGPT"} ${OUT}</a>
+            <a class="btn btn-signal" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer">${key === "claude" ? "Connect Claude" : "Open ChatGPT"} ${OUT}</a>
             <span>${esc(limits)}</span>
           </div>
         </li>
@@ -452,7 +442,7 @@ function landingHtml(site) {
         </li>
         <li class="step">
           <span class="step-n">3</span>
-          <div class="step-tx"><b>Try a sample</b><span>${esc(SETUP[key].start)}</span></div>
+          <div class="step-tx"><b>Try a sample</b><span>${esc(firstRun(key))}</span></div>
         </li>
       </ol>
     </div>`;
@@ -541,7 +531,7 @@ function landingHtml(site) {
   <h3>Your device does the work</h3>
   <p>On first use, your browser downloads a small AI model. Voice needs about 92 MB on CPU or 326 MB on WebGPU and Transcribe about 50 MB. Your browser can save the model for next time. Files you open here stay on your device.</p>
   <h3>Bring your tools into chat</h3>
-  <p>Connect ToolDrawer to Claude or ChatGPT and ask it to read a draft aloud. Your chat app handles anything you share in the conversation. <a href="/privacy">Read our privacy policy</a>.</p>
+  <p>Connect ToolDrawer to Claude or ChatGPT and ask it to read a draft aloud. Your chat app handles your conversation. ${esc(PRIVACY_TIP)} <a href="/privacy">Read our privacy policy</a>.</p>
   <button class="btn btn-ink" data-open-add>${PLUS}Add to chat</button>
 </dialog>
 
@@ -551,18 +541,19 @@ function landingHtml(site) {
     <div class="sheet-head">
       <div>
         <h2 id="addTitle">Add ToolDrawer to chat</h2>
-        <p>Finish setup in your chat app.</p>
+        <p>Streamable HTTP · No authentication</p>
       </div>
       <button type="button" class="x" data-close aria-label="Close">${CLOSE}</button>
     </div>
 
     <div class="url">
       <span class="led" aria-hidden="true"></span>
-      <code data-mcp-text>${esc(HOSTED_MCP_URL)}</code>
+      <code tabindex="0" data-mcp-text>${esc(HOSTED_MCP_URL)}</code>
       <button type="button" class="copy" data-copy="mcp" aria-live="polite" data-autofocus><span data-label>Copy URL</span></button>
     </div>
     <p class="copy-help" id="copyHelp" role="alert" hidden>Copy failed. Select the URL above and copy it manually.</p>
 
+    <p class="step-tx"><span>${esc(PRIVACY_TIP)}</span></p>
     <div class="tabs" role="tablist" aria-label="Chat app">
       <button type="button" class="tab" role="tab" data-host="claude" aria-controls="panel-claude" aria-selected="true">Claude</button>
       <button type="button" class="tab" role="tab" data-host="chatgpt" aria-controls="panel-chatgpt" aria-selected="false" tabindex="-1">ChatGPT</button>
@@ -571,7 +562,7 @@ function landingHtml(site) {
       "Free allows one custom connector. On Team or Enterprise, ask an owner to add it first.",
       SETUP.claude.steps)}
     ${hostPanel("chatgpt", "ChatGPT", CHATGPT_PLUGINS_URL,
-      "Web only. Your plan and workspace must allow custom MCP servers.",
+      "Copy the URL above before opening ChatGPT on the web.",
       SETUP.chatgpt.steps)}
 
     <details>

@@ -285,13 +285,14 @@ function buildLiveToolResult(tool, args, origin) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
     const voice = normalizeVoice(args.voice) ?? DEFAULT_VOICE;
+    const webUrl = buildVoiceWebUrl(origin, text, voice);
     return textResult(
       {
         tab: "voice",
         text,
         voice,
-        webUrl: buildVoiceWebUrl(origin, text, voice),
-        note: `ToolDrawer Voice is ready. ${text.trim() ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If no panel appears, share the webUrl.${text.trim().length > 1200 ? " Paste the long script again in the browser." : ""}`,
+        webUrl,
+        note: `ToolDrawer Voice is ready. ${text.trim() ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If no panel appears, share the webUrl.${text.trim() && !new URL(webUrl).hash ? " Paste the script again in the browser." : ""}`,
       },
       true
     );
@@ -312,9 +313,11 @@ function buildLiveToolResult(tool, args, origin) {
   const payload = { tab: tool.id, webUrl: toolWebUrl(tool, origin) };
   if (["redact", "audiobook", "fit-thread", "client-check", "compare", "cluster"].includes(tool.id) && typeof args.text === "string" && args.text) payload.text = args.text;
   const next = payload.text?.trim()
-    ? "Review the prefilled text and select " + (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.")
+    ? "In the panel, review the prefilled text and select " + (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.")
+    : tool.id === "cutout" ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
+    : tool.id === "spreadsheet" ? "Try a sample or select all receipts together, one per page. Review totals and Save CSV before starting over."
     : "Select “" + tool.pick + "” inside the panel or try a sample.";
-  payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.`;
+  payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.${payload.text?.trim() ? " In the browser, paste the text again. The link does not include it." : ""}`;
   return textResult(payload, true);
 }
 
@@ -441,6 +444,7 @@ function buildVoiceWebUrl(origin, text, voice) {
   if (typeof voice === "string" && voice && voice !== "af_heart") {
     target.searchParams.set("voice", voice);
   }
+  if (target.href.length > 2048) target.hash = "";
   return target.toString();
 }
 
@@ -458,7 +462,7 @@ function corsHeaders() {
     "access-control-allow-origin": "*",
     "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
     "access-control-allow-headers":
-      "content-type, accept, if-none-match, authorization, mcp-session-id, mcp-protocol-version",
+      "content-type, accept, if-none-match, authorization, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name",
     "access-control-expose-headers": "mcp-session-id",
   };
 }
@@ -495,7 +499,8 @@ async function handleRpc(msg, request) {
   switch (method) {
     case "initialize":
       return jsonRpcOk(id, {
-        protocolVersion: params?.protocolVersion || "2025-06-18",
+        protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(params?.protocolVersion)
+          ? params.protocolVersion : "2025-06-18",
         capabilities: {
           tools: { listChanged: true },
           resources: { listChanged: true },

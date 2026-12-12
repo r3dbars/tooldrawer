@@ -36,3 +36,19 @@ test("logo and composer icon reference the PNG included by the packager", () => 
   const png = readFileSync(new URL("../plugin/" + asset, import.meta.url));
   assert.equal(png.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
 });
+
+test("plugin starters and CLI examples match the submission and setup guides", async () => {
+  const { CLI_COMMANDS, firstRun } = await import("../src/connectors.js");
+  const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
+  const submission = readFileSync(new URL("../docs/connector-submission.md", import.meta.url), "utf8");
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  assert.equal(ui.defaultPrompt.length, 3);
+  for (const [i, tool] of ["Transcribe", "Cutout", "Spreadsheet"].entries())
+    assert.ok(submission.split("\n").some(row => row.startsWith("| " + tool + " ·") && row.includes(ui.defaultPrompt[i])), tool);
+  for (const { cmd } of CLI_COMMANDS) assert.ok(readme.includes(cmd), cmd);
+  for (const host of ["claude", "chatgpt"]) for (const tool of TOOL_REGISTRY) {
+    const start = firstRun(host, tool);
+    assert.ok(start.toLowerCase().includes(tool.label.toLowerCase()), tool.id);
+    assert.equal(start.includes("voice memo"), tool.id === "transcribe");
+  }
+});

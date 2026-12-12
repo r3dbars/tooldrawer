@@ -1119,6 +1119,7 @@ export function createVoiceTool({
     const { text, voice } = state;
     if (hasTypedText && text.trim() && text !== DEFAULT_TEXT && !SAMPLES.some((s) => s.text === text)) {
       sampleDraft = { text, voice };
+      undoSample.setAttribute("aria-label", "Undo sample");
       undoSample.hidden = false;
     }
     const v = KOKORO_VOICES.find((x) => x.id === sample.voice);
@@ -1488,6 +1489,8 @@ export function createVoiceTool({
         if (locallyEdited) return;
         if (narratorChosen) args = { text: args.text };
       }
+      const draft = host && hasTypedText && state.text.trim() && args?.text?.trim() && state.text !== args.text.trim()
+        ? { text: state.text, voice: state.voice } : null;
       let changed = false;
       if (typeof args?.text === "string" && args.text.trim()) {
         hasTypedText = false;
@@ -1504,7 +1507,11 @@ export function createVoiceTool({
         }
       }
       if (changed) {
-        clearSampleDraft();
+        if (draft) {
+          sampleDraft = draft;
+          undoSample.setAttribute("aria-label", "Restore my draft");
+          undoSample.hidden = false;
+        } else if (!host) clearSampleDraft();
         if (state.editing) exitEdit();
         invalidateTake(true);
       }
