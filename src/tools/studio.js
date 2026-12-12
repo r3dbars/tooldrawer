@@ -6,6 +6,7 @@ import { sticker } from "./sticker.js";
 import { examples, assetBase } from "./examples.js";
 import { documentTool, bookInput } from "./documents.js";
 import { soundTool, narrate } from "./sound.js";
+import { executionBlocked } from "./inference.js";
 import { cutout } from "./local-vision.js";
 
 import { el, button, line, editor, select, resetPicker } from "./controls.js";
@@ -112,7 +113,6 @@ export function mountDrawer(tool, options) {
       signal = local.signal,
       start = urls.length;
     signal.onabort = () => {
-      body.querySelector(".chapters")?.replaceChildren();
       for (const url of urls.splice(start)) URL.revokeObjectURL(url);
     };
     const ctx = {
@@ -158,7 +158,11 @@ export function mountDrawer(tool, options) {
     } catch (e) {
       if (!signal.aborted) {
         local.abort();
-        if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
+        if (executionBlocked(e)) unavailable("Local processing blocked. Open ");
+        else if (e?.name === "EncodingError") {
+          notice.textContent = e.message;
+          retry.onclick = () => hero.click();
+        } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
@@ -259,11 +263,37 @@ export function mountDrawer(tool, options) {
   view();
   return {
     acceptFiles,
-    applyInput({ text }) {
-      if (paste && typeof text === "string" && text && !edited && !job && !face.hidden && paste.value !== text) {
+    applyInput({ text }, { host = false } = {}) {
+      if (!paste || typeof text !== "string" || !text) return false;
+      const replace = () => {
         paste.value = text;
         paste.oninput();
+      };
+      if (!edited && !job && !face.hidden) {
+        replace();
+        return true;
       }
+      // Replayed host input cannot discard a review. An explicit handoff
+      // from another panel lets the user decide which document to keep.
+      if (host || document.querySelector("dialog[open]")) return false;
+      const dialog = el("dialog", "host-save");
+      dialog.setAttribute("aria-label", "Replace current document?");
+      const content = el("div", "studio");
+      const keep = button("Keep current", () => dialog.close());
+      const accept = button("Replace document", () => {
+        reset();
+        replace();
+        dialog.close("replaced");
+      }, true);
+      content.append(el("div", "note", "Replace the current document and its edits with the extracted text?"), line(keep, accept));
+      dialog.append(content);
+      dialog.onclose = () => {
+        dialog.remove();
+        if (dialog.returnValue === "replaced" && !container.hidden) paste.focus();
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+      keep.focus();
     },
     onActivate() {
       if (!art.hasAttribute("src")) art.src = assetBase + "/art/" + tool.art + ".webp";

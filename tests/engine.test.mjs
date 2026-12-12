@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createEngine, preferSmallVoice } from "../src/tools/engine.js";
+import { createEngine, preferSmallVoice, modelError } from "../src/tools/engine.js";
 import { splitSentences } from "../src/tools/voice.js";
 
 const voice = { text: "Hello.", voice: "af_heart" };
@@ -137,4 +137,15 @@ test("spoken input preserves prices, links, abbreviations and quoted punctuation
   assert.deepEqual(splitSentences('It costs $3.50. Visit docs.example.com! "Hello?" Yes.'),
     ["It costs $3.50.", "Visit docs.example.com!", '"Hello?"', "Yes."]);
   assert.deepEqual(splitSentences("Mail a.b@example.org about v1.2.3."), ["Mail a.b@example.org about v1.2.3."]);
+});
+
+test("storage errors survive worker serialization without an unnecessary CPU retry", async t => {
+  const { requests } = harness(t, worker => worker.reply({ errorName: "QuotaExceededError", error: "Write failed" }));
+  const engine = createEngine("voice");
+  await assert.rejects(engine.run(voice), error => {
+    assert.equal(error.name, "QuotaExceededError");
+    assert.match(modelError(error), /Free up space/);
+    return true;
+  });
+  assert.equal(requests.length, 1);
 });

@@ -401,7 +401,9 @@ function spreadsheet(ctx, pages) {
     el("pre", "", pages.map((p) => p.name + "\n" + p.text).join("\n\n")),
   );
   ctx.show(
-    el("div", "note", "Check the cells against the scanned text."),
+    el("div", "note", receipts
+      ? "Source includes filenames. Edit or remove them before saving or sending."
+      : "Check the cells against the scanned text."),
     count,
     wrap,
     bar,

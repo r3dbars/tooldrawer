@@ -204,7 +204,7 @@ const TOOLS = [
         },
         text: {
           type: "string",
-          description: "Optional text already in chat for Voice, Audiobook, Redact, What Changed?, Wrong Client Check or Fit This Thread. Pick private files in the local panel.",
+          description: "Optional text already in chat for Voice, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
         },
         voice: {
           type: "string",
@@ -394,15 +394,17 @@ async function computeClaudeDomain(mcpUrl) {
   return `${hex.slice(0, 32)}.claudemcpcontent.com`;
 }
 
-function isOpenAIRequest(request) {
+function resourceHost(request) {
   const ua = (request.headers.get("user-agent") || "").toLowerCase();
-  return ua.includes("openai") || ua.includes("chatgpt");
+  const openai = /openai|chatgpt/.test(ua);
+  const claude = /anthropic|claude/.test(ua);
+  if (openai === claude) return null;
+  return openai ? "openai" : "claude";
 }
 
-async function buildUiMeta(request) {
+async function buildUiMeta(request, host) {
   const origin = new URL(request.url).origin;
   const mcpUrl = new URL("/mcp", request.url).toString();
-  const isOpenAI = isOpenAIRequest(request);
   const meta = {
     prefersBorder: true,
     csp: {
@@ -414,7 +416,8 @@ async function buildUiMeta(request) {
       clipboardWrite: {},
     },
   };
-  meta.domain = isOpenAI ? "https://tooldrawer.app" : await computeClaudeDomain(mcpUrl);
+  if (host === "openai") meta.domain = "https://tooldrawer.app";
+  if (host === "claude") meta.domain = await computeClaudeDomain(mcpUrl);
   return meta;
 }
 
@@ -492,9 +495,9 @@ async function handleRpc(msg, request) {
   }
 
   const origin = new URL(request.url).origin;
-  const isOpenAI = isOpenAIRequest(request);
-  const uiMeta = await buildUiMeta(request);
-  const resourceMeta = buildResourceMeta(uiMeta, isOpenAI);
+  const host = resourceHost(request);
+  const resourceMeta = method === "resources/read" || method === "resources/list"
+    ? buildResourceMeta(await buildUiMeta(request, host), host === "openai") : undefined;
 
   switch (method) {
     case "initialize":
@@ -502,8 +505,8 @@ async function handleRpc(msg, request) {
         protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(params?.protocolVersion)
           ? params.protocolVersion : "2025-06-18",
         capabilities: {
-          tools: { listChanged: true },
-          resources: { listChanged: true },
+          tools: {},
+          resources: {},
           extensions: {
             "io.modelcontextprotocol/ui": {
               mimeTypes: [RESOURCE_MIME_TYPE],
@@ -559,6 +562,10 @@ async function handleRpc(msg, request) {
       }
 
       if (name === "open_tool") {
+        const tool = getToolById(args.tool_id.trim().toLowerCase());
+        const direct = TOOLS.find(t => t.name === tool?.mcpToolName);
+        if (direct && Object.keys(args).some(key => key !== "tool_id" && !Object.hasOwn(direct.inputSchema.properties, key)))
+          return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.");
         return jsonRpcOk(id, buildOpenToolResult(args, origin));
       }
 

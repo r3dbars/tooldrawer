@@ -21,16 +21,16 @@ async function confirmCandidate(field, text, modifiers = {}) {
   }, { text, modifiers });
 }
 
-for (const [key, modifiers] of [["Enter", {}], ["Control+Enter", { ctrlKey: true }], ["Meta+Enter", { metaKey: true }]]) {
+for (const [key, modifiers] of [["Enter", {}], ["Control+Enter", { ctrlKey: true }], ["Meta+Enter", { metaKey: true }], ["Escape", { key: "Escape" }], ["legacy", { isComposing: false, keyCode: 229, ctrlKey: true }]]) {
   test(`@voice @keyboard IME ${key} keeps Voice editing without submitting`, async ({ page }) => {
     await page.goto("/voice");
     await page.locator("#v-editBtn").click();
     const editor = page.locator("#v-editor");
-    await confirmCandidate(editor, "Hello 世界");
+    await confirmCandidate(editor, "Hello 世界", modifiers);
     expect(await page.locator("#v-playBtn").getAttribute("aria-label")).toBe("Play");
     await expect(editor).toBeFocused();
     await expect(editor).toHaveValue("Hello 世界");
-    if (key !== "Enter") {
+    if (key !== "Enter" && key !== "legacy") {
       await editor.press(key);
       await expect(editor).toBeHidden({ timeout: 2000 });
     }

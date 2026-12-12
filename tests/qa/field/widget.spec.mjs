@@ -30,6 +30,7 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
         const send = globals => frame.contentWindow.dispatchEvent(
           new frame.contentWindow.CustomEvent("openai:set_globals", { detail: { globals } }));
         send({ safeArea: { insets: { left: 14 } } });
+        send({ safeArea: { insets: { top: 24 } } });
         send({ toolOutput: { tab: "audiobook", text: "An older invocation." } });
         send({ toolInput: { tool_id: "redact", text } });
       }
@@ -43,6 +44,7 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
   await expect.poll(methods).toContain("ui/initialize");
   await expect(panel).toHaveAttribute("data-panel", "redact");
   await expect(app.locator("body")).toHaveCSS("padding-left", "14px");
+  await expect(app.locator("body")).toHaveCSS("padding-top", "24px");
   const editor = panel.getByRole("textbox");
   await expect(editor).toHaveValue(text);
 

@@ -270,6 +270,11 @@ export function createVoiceTool({
     modelSelect.value = !available || small ? "small" : "fast";
     engine.setSmallModel(modelSelect.value === "small");
     modelSelect.hidden = !available;
+    if (!engine.ready && !state.synthesizing) showDownloadSize();
+  }
+  function showDownloadSize() {
+    const size = modelSelect.value === "small" ? "92 MB" : "326 MB";
+    onStatusHtml?.("<b>Kokoro</b> · " + size);
   }
   modelSelect.addEventListener("change", () => {
     preferenceRevision++;
@@ -278,7 +283,7 @@ export function createVoiceTool({
     engine.setSmallModel(modelSelect.value === "small");
     try { localStorage.setItem("tooldrawer:voice-model", modelSelect.value); } catch {}
     invalidateTake();
-    onStatusHtml?.("<b>Kokoro 82M</b> · Local");
+    showDownloadSize();
   });
   const progEl = $("#v-prog");
   const progFill = $("#v-progFill");
@@ -1085,8 +1090,8 @@ export function createVoiceTool({
 
   function selectVoice(v, playSound) {
     if (playSound) chime(v.hz);
-    if (v === state.voice) return;
     narratorChosen = true;
+    if (v === state.voice) return;
     setVoiceUI(v);
     invalidateTake(true);
   }
@@ -1211,6 +1216,9 @@ export function createVoiceTool({
     if (!raw) return;
     const revision = sendRevision;
     if (isConnected?.()) {
+      showError("");
+      clearTimeout(sendBtn._t);
+      sendBtn.classList.remove("done");
       sending = sendBtn.disabled = true;
       const ok = await onSendToHost?.({
         tool: "read_aloud",
@@ -1399,7 +1407,7 @@ export function createVoiceTool({
   }
 
   document.addEventListener("keydown", (e) => {
-    if (container.hidden) return;
+    if (container.hidden || e.isComposing || e.keyCode === 229) return;
     if (document.body.classList.contains("modal-open") || document.querySelector("dialog[open]")) return;
     const tg = e.target || {};
     const tag = tg.tagName;
@@ -1445,7 +1453,8 @@ export function createVoiceTool({
       choice ??= prepareChoice();
       const token = preferenceRevision;
       choice.then(() => { if (token === preferenceRevision && !container.hidden) void engine.warm(); });
-      onStatusHtml?.(engine.ready ? `<b>Kokoro</b> · ${engine.backend}` : "<b>Kokoro 82M</b> · Local");
+      if (engine.ready) onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
+      else showDownloadSize();
       requestAnimationFrame(() => {
         resize();
       });
@@ -1486,7 +1495,7 @@ export function createVoiceTool({
     applyInput(args, { host = false } = {}) {
       if (host && !receivedHostInput) {
         receivedHostInput = true;
-        if (locallyEdited) return;
+        if (locallyEdited || state.editing) return false;
         if (narratorChosen) args = { text: args.text };
       }
       const draft = host && hasTypedText && state.text.trim() && args?.text?.trim() && state.text !== args.text.trim()

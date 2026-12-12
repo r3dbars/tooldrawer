@@ -90,6 +90,7 @@ for (const mode of ["missing", "refused"]) {
     } else {
       await confirm.click();
       await expect(dialog).toContainText("Download did not finish. You can try again.");
+      await expect(dialog.getByRole("textbox")).toHaveValue(masked);
       expect(await exportsToHost()).toEqual([download(masked)]);
     }
     await dialog.getByRole("button", { name: "Close" }).click();
@@ -233,9 +234,9 @@ test("@mcp @embedded host cancellation discards a late file and blocked navigati
   await expect(panel.getByText(/Copy this address/)).toContainText("https://tooldrawer.app/redact");
   expect(await page.evaluate(() => window.opened)).toBe("https://tooldrawer.app/redact");
   await panel.locator('input[type="file"]').setInputFiles({
-    name: "fresh.txt", mimeType: "text/plain", buffer: Buffer.from("New sample@example.org"),
+    name: "old.txt", mimeType: "text/plain", buffer: Buffer.from("Old test@example.org"),
   });
-  await expect(panel.getByLabel("Review redacted text")).toHaveValue("New [redacted]");
+  await expect(panel.getByLabel("Review redacted text")).toHaveValue("Old [redacted]");
   expect(await page.evaluate(() => window.exportsToHost)).toEqual([]);
 });
 
@@ -259,7 +260,109 @@ test("@mcp @embedded Duo protects a focused draft and selection from delayed Voi
     notify("host-context-changed", { theme: "dark" });
   }, result);
   await expect(app.locator("html")).toHaveAttribute("data-theme", "dark");
+  await page.setViewportSize({ width: 466, height: 678 });
   await expect(editor).toHaveValue("The blue kite landed.");
   await expect(editor).toBeFocused();
   expect(await editor.evaluate(el => [el.selectionStart, el.selectionEnd])).toEqual([4, 8]);
+});
+
+async function notify(page, name, params) {
+  await page.evaluate(({ name, params }) => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/" + name, params,
+  }, "*"), { name, params });
+}
+
+test("@mcp @embedded failed launch and stale result leave the latest draft alone", async ({ page, request }) => {
+  const frame = await openRedact(page, request, false);
+  const voice = text => ({ tool_id: "voice", text });
+  for (const text of ["Script A", "Script B"])
+    await notify(page, "tool-input", { arguments: voice(text) });
+  const editor = frame.locator("#v-editor");
+  await expect(frame.locator("#v-reader")).toHaveText("Script B");
+  await frame.locator("#v-editBtn").click();
+  await editor.fill("My revision");
+  const launch = args => rpc(request, "tools/call", { name: "open_tool", arguments: args });
+  await notify(page, "tool-result", await launch(voice("Script A")));
+  await notify(page, "tool-result", { structuredContent: { status: "not_found", tool_id: "Clean Audio" }, content: [] });
+  await notify(page, "host-context-changed", { theme: "dark" });
+  await expect(frame.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(editor).toHaveValue("My revision", { timeout: 1200 });
+  await expect(editor).toBeFocused();
+  await expect(frame.locator("#hostStatus")).toContainText("Switch tool");
+  // Explicitly asking for A again is allowed.
+  await notify(page, "tool-input", { arguments: voice("Script A") });
+  await expect(frame.locator("#v-reader")).toHaveText("Script A");
+});
+
+test("@mcp @mic denied microphone followed by silent picker still gives an escape", async ({ page, request }) => {
+  const frame = await openRedact(page, request, false);
+  await frame.locator("#toolSwitch").tap();
+  await frame.locator('[data-tool="transcribe"]').tap();
+  await frame.locator("#tx-file").evaluate(input => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("Denied", "NotAllowedError"); };
+    input.click = () => {};
+  });
+  await frame.locator("#tx-recBtn").tap();
+  await expect(frame.locator("#tx-err")).toContainText(/microphone/i);
+  await frame.locator("#tx-pickBtn").tap();
+  await expect(frame.locator("#tx-err a")).toHaveAttribute("href", "https://tooldrawer.app/transcribe", { timeout: 2500 });
+  await expect(frame.locator("#tx-sampleBtn")).toBeEnabled();
+  expect(await page.evaluate(() => window.exportsToHost)).toEqual([]);
+});
+
+for (const reason of ["host cancellation", "timeout"]) {
+  test("@mcp @embedded save retry requires fresh consent after " + reason, async ({ page, request }) => {
+    const app = await openRedact(page, request, true);
+    const panel = app.getByRole("main");
+    await panel.getByRole("textbox").fill("Email one@example.org.");
+    await panel.getByRole("button", { name: "Review text" }).click();
+    const save = panel.getByRole("button", { name: "Save TXT" });
+    const dialog = app.getByRole("dialog");
+    const confirm = dialog.getByText("Save via chat app");
+    await page.clock.install();
+    await page.evaluate(() => { window.stall = true; });
+    await save.click();
+    await confirm.click();
+    await page.waitForFunction(() => !!window.finishSave);
+    if (reason === "timeout") {
+      await page.clock.fastForward(61000);
+      await expect(dialog).toContainText("Check Downloads");
+      await expect(dialog.getByRole("textbox")).toHaveValue("Email [redacted].");
+      await dialog.getByText("Close").click();
+    } else await notify(page, "tool-cancelled", {});
+    await expect(dialog).toHaveCount(0);
+    await save.click();
+    await page.evaluate(() => { window.stall = false; window.allowDownload = true; window.finishSave(); });
+    await expect(confirm).toBeVisible();
+    expect(await page.evaluate(() => window.exportsToHost.length)).toBe(1);
+    await confirm.click();
+    await expect(dialog).toHaveCount(0);
+    expect(await page.evaluate(() => window.exportsToHost.length)).toBe(2);
+  });
+}
+
+test("@mcp embedded drops and mixed paste leave an editor and a pending save alone", async ({ page, request }) => {
+  const app = await openRedact(page, request, true);
+  const panel = app.getByRole("main");
+  const editor = panel.getByRole("textbox");
+  await editor.fill("Local draft one@example.org");
+  expect(await editor.evaluate(el => {
+    const data = new DataTransfer();
+    data.items.add(new File(["Synthetic"], "sample.png", { type: "image/png" }));
+    data.setData("text/plain", "Synthetic");
+    const paste = new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true });
+    return el.dispatchEvent(paste);
+  })).toBe(true);
+  await panel.getByRole("button", { name: "Review text" }).click();
+  await panel.getByRole("button", { name: "Save TXT" }).click();
+  const dialog = app.getByRole("dialog");
+  expect(await dialog.evaluate(el => {
+    const data = new DataTransfer();
+    data.items.add(new File(["Other draft"], "other.txt", { type: "text/plain" }));
+    return el.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  })).toBe(false);
+  await expect(dialog.getByText("Save via chat app")).toBeVisible();
+  await dialog.getByText("Close").click();
+  await expect(panel.getByLabel("Review redacted text")).toHaveValue("Local draft [redacted]");
+  expect(await page.evaluate(() => window.exportsToHost)).toEqual([]);
 });

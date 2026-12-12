@@ -108,6 +108,12 @@ export function installHostDownloads(app) {
       close.focus({ preventScroll: true });
       if (app.getHostCapabilities()?.downloadFile) {
         message.textContent = "Allow this chat app to receive the contents of " + name + " for download? ToolDrawer won’t add it to the assistant’s context.";
+        // The host protocol still requires a single base64 string. Warn
+        // before allocating that copy and offer a low-memory alternative.
+        if (!isText && blob.size >= 32 * 1024 * 1024) {
+          message.append(" This " + Math.ceil(blob.size / 1048576) + " MiB file needs extra memory. To save outside chat, rerun in ");
+          message.append(browserLink(app, document.querySelector("main:not([hidden])").dataset.panel), ".");
+        }
         actions.append(button("Save via chat app", download, true));
       } else {
         await fallback("This chat cannot save files.");

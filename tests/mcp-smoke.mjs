@@ -355,8 +355,9 @@ for (const contract of CONTRACTS) {
 }
 console.log("Tools & annotations OK:", toolNames.join(", "));
 
-// 7. MCP resources/list (default Claude UA & OpenAI UA) + CSP checks
-const resources = await rpc("resources/list", {}, 3);
+// 7. MCP resources/list (explicit Claude UA & OpenAI UA) + CSP checks
+const claudeHeaders = { "user-agent": "Claude-local-QA" };
+const resources = await rpc("resources/list", {}, 3, claudeHeaders);
 assert(Array.isArray(resources.resources) && resources.resources.length === 1, "Expected 1 UI resource");
 const resItem = resources.resources[0];
 const uiUri = resItem.uri;
@@ -367,7 +368,11 @@ for (const tool of toolsResult.tools) {
   else assertUiMeta(tool, tool.name, uiUri);
 }
 const uiMeta = resItem._meta?.ui;
-assert(uiMeta?.domain?.endsWith(".claudemcpcontent.com"), "Missing pinned Claude domain");
+const domain = createHash("sha256").update(ORIGIN + "/mcp").digest("hex").slice(0, 32) + ".claudemcpcontent.com";
+assert(uiMeta.domain === domain, "Claude origin must match the canonical MCP URL");
+for (const list of [uiMeta.csp.connectDomains, uiMeta.csp.resourceDomains])
+  for (const origin of ["https://cdn.jsdelivr.net", "https://huggingface.co", "https://*.xethub.hf.co"])
+    assert(list.includes(origin), "Required model or runtime origin missing");
 assert(uiMeta.csp.connectDomains.includes("https://models.tooldrawer.app"), "R2 missing from widget CSP");
 assertNoUnpkg(uiMeta.csp.connectDomains, "ui.csp.connectDomains");
 assertNoUnpkg(uiMeta.csp.resourceDomains, "ui.csp.resourceDomains");
@@ -388,6 +393,20 @@ for (const list of [uiMeta.csp.connectDomains, uiMeta.csp.resourceDomains]) {
 assert(openaiMeta?.["openai/widgetCSP"], "OpenAI response must include openai/widgetCSP");
 assertNoUnpkg(openaiMeta["openai/widgetCSP"].connect_domains, "openai/widgetCSP.connect_domains");
 assertNoUnpkg(openaiMeta["openai/widgetCSP"].resource_domains, "openai/widgetCSP.resource_domains");
+deepStrictEqual(openaiMeta.ui.csp, uiMeta.csp);
+deepStrictEqual(openaiMeta["openai/widgetCSP"], {
+  connect_domains: uiMeta.csp.connectDomains, resource_domains: uiMeta.csp.resourceDomains,
+});
+for (const ua of ["ChatGPT", "Claude", "", "unknown", "Claude OpenAI"]) {
+  const headers = { "user-agent": ua };
+  const list = await rpc("resources/list", {}, 45, headers);
+  const read = await rpc("resources/read", { uri: uiUri }, 46, headers);
+  const meta = list.resources[0]._meta;
+  deepStrictEqual(meta, read.contents[0]._meta);
+  if (ua === "ChatGPT") deepStrictEqual(meta, openaiMeta);
+  else if (ua === "Claude") deepStrictEqual(meta.ui, uiMeta);
+  else assert(!meta.ui.domain && !meta["openai/widgetDomain"], "Unknown clients need neutral metadata");
+}
 console.log("OpenAI resource meta & widgetCSP OK");
 
 // 8. MCP resources/read for current ui://tooldrawer/... AND legacy ui://pocketgpu/app.html
@@ -409,6 +428,8 @@ assertNoUnpkg(current._meta.ui.csp.connectDomains, "resources/read connectDomain
 assertNoUnpkg(current._meta.ui.csp.resourceDomains, "resources/read resourceDomains");
 console.log("Current resources/read OK:", uiUri, currentHtml.length, "bytes");
 
+const old = await rpc("resources/read", { uri: "ui://tooldrawer/app-deadbeef.html" }, 47);
+assert(old.contents[0].text === currentHtml, "Old resource failed to refresh on reread");
 const readLegacy = await rpc("resources/read", { uri: "ui://pocketgpu/app.html" }, 6);
 const legacyHtml = readLegacy.contents?.[0]?.text || "";
 assert(legacyHtml === currentHtml, "Legacy ui://pocketgpu/app.html did not return latest UI HTML");
@@ -437,16 +458,24 @@ for (const { name, tab } of DRAWERS) {
 }
 async function expectInvalidParams(name, args, reason) {
   const rejected = await rpcResponse("tools/call", { name, arguments: args });
+  assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
   assert(rejected.error?.code === -32602 && !("result" in rejected), `${name} must reject ${reason} with -32602`);
 }
 await expectInvalidParams("read_aloud", {}, "missing text");
 await expectInvalidParams("open_tool", {}, "missing tool_id");
 await expectInvalidParams("read_aloud", { text: "Hello", voice: "unknown_voice" }, "an unsupported voice");
-for (const { name } of [...DRAWERS, { name: "open_tool" }]) {
-  const args = { file: "example.pdf" };
-  if (name === "read_aloud") args.text = "Hello";
-  if (name === "open_tool") args.tool_id = "voice";
-  await expectInvalidParams(name, args, "file arguments");
+for (const { name } of toolsResult.tools) {
+  const args = { read_aloud: { text: "Hello" }, open_tool: { tool_id: "voice" }, find_tool: { query: "voice" } }[name] || {};
+  for (const key of ["file", "url", "attachment"])
+    await expectInvalidParams(name, { ...args, [key]: "https://fixture.invalid/synthetic" }, key);
+}
+await expectInvalidParams("open_tool", { tool_id: "cutout", text: "unused" }, "irrelevant text");
+for (const length of [1200, 1201]) {
+  const text = "x".repeat(length);
+  const result = await rpc("tools/call", { name: "read_aloud", arguments: { text } });
+  const { webUrl, note } = result.structuredContent;
+  assert(webUrl.includes(text) === (length === 1200), "Voice fragment cutoff");
+  assert(note.includes("Paste the script") === (length > 1200), "Voice fallback guidance");
 }
 for (const voice of ["Bella", "bf_bella"]) {
   const payload = await launch("read_aloud", "voice", { text: "Hello", voice });

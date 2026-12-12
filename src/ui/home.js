@@ -1,9 +1,11 @@
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { selectForCopy } from "../connectors.js";
+import { takeAudio } from "./handoff.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
 
 (function () {
   "use strict";
+  void takeAudio().catch(() => {});
   var doc = document;
   var root = doc.documentElement;
   var reduce = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -354,6 +356,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     if (!hasFiles(e)) return;
     e.preventDefault();
     endDrag();
+    if (modal && !modal.hidden) return;
     var files = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []);
     var file = files.filter(isAudio)[0];
     if (!file) { toast("That one is not audio. Try an MP3, M4A, WAV, or a video clip."); return; }

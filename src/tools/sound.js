@@ -55,7 +55,7 @@ export async function mono(file, rate) {
   try {
     buffer = await decoder.decodeAudioData(await file.arrayBuffer());
   } catch {
-    throw new Error("No readable audio track. Try WAV, MP3 or a video with AAC audio.");
+    throw new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError");
   }
   return mixMono(buffer);
 }
@@ -95,6 +95,7 @@ async function denoise(ctx, pcm, model) {
       if (i % (size * 300) === 0) {
         ctx.status("Quieting background noise…", i / pcm.length);
         await new Promise((r) => setTimeout(r, 0));
+        ctx.signal.throwIfAborted();
       }
     }
   } finally {
@@ -260,6 +261,7 @@ function clip(ctx, pcm, words) {
       field.oninput();
     };
     field.oninput = () => {
+      if (selected) selected.ariaPressed = "false";
       player.pause();
       sync();
     };
@@ -323,7 +325,7 @@ function clip(ctx, pcm, words) {
   }
   function selectHit(i) {
     choose(hits[i].start, hits[i].end);
-    if (selected === buttons[i]) return;
+    if (selected === buttons[i] && selected.ariaPressed === "true") return;
     if (selected) mark(selected, false);
     selected = buttons[i];
     mark(selected, true);
@@ -510,7 +512,10 @@ export function narrate(ctx, text) {
     () =>
       ctx.run(async (job) => {
         clearMedia(output);
-        job.signal.addEventListener("abort", () => engine.cancel(), { once: true });
+        job.signal.addEventListener("abort", () => {
+          engine.cancel();
+          clearMedia(output);
+        }, { once: true });
         const book = [],
           players = [];
         let rate;

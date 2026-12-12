@@ -48,7 +48,21 @@ test("@clean-audio @transcribe keep the seek position across comparisons and tra
     }
   }
   await button("Pause").click();
-  expect(wav(await download(page, button("Save clean WAV"), /clean\.wav$/))).toBeCloseTo(duration, 2);
+  const exported = [];
+  for (const version of ["clean", "original"]) {
+    if (version === "original") await button("Original").click();
+    await settled();
+    const bytes = await download(page, button("Save " + version + " WAV"), /\.wav$/);
+    expect(wav(bytes)).toBeCloseTo(duration, 2);
+    const digest = await audio.evaluate(async a => {
+      const data = await (await fetch(a.currentSrc)).arrayBuffer();
+      return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
+    });
+    expect([...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))]).toEqual(digest);
+    exported.push(digest);
+  }
+  expect(exported[0]).not.toEqual(exported[1]);
+  await button("Cleaned").click();
 
   await button("Transcribe").click();
   const output = page.locator("#tx-output");

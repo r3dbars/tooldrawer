@@ -72,7 +72,7 @@ export function createTranscribeTool({
   let recorder = null;
   let recStream = null;
   const engine = createEngine("transcribe");
-  let job, progressTimer, micTimer;
+  let job, progressTimer, micTimer, failedTake;
   let micRevision = 0;
   let resultRevision = 0;
   let recTimer = 0;
@@ -89,7 +89,7 @@ export function createTranscribeTool({
         <button type="button" class="tx-input" id="tx-browse" aria-labelledby="tx-prompt" aria-describedby="tx-formats">
           ${icon("M2 11v2m3-6v10M8 4v16m4-12v8m4-14v20m3-15v10m3-6v2", "tx-wave")}
           <strong id="tx-prompt">Choose or drop an audio file</strong>
-          <span id="tx-formats">MP3, WAV, M4A, OGG, FLAC, WebM or MP4</span>
+          <span id="tx-formats">MP3, WAV, M4A, OGG, FLAC, WebM or MP4<br>First use downloads about 50 MB</span>
         </button>
         <div class="meter" id="tx-meter" aria-hidden="true"></div>
         <div class="tx-sub"><strong>Recording <span id="tx-recTime" role="timer">0:00</span></strong> · 0 bytes uploaded</div>
@@ -140,6 +140,11 @@ export function createTranscribeTool({
       </div>
 
       <div class="err" role="alert" id="tx-err" hidden></div>
+      <div id="tx-recovery" hidden>
+        <span>Recording kept in this tab</span>
+        <button class="hw-btn" type="button" id="tx-retry">Retry recording</button>
+        <button class="ghost" type="button" id="tx-discard">Discard</button>
+      </div>
     </div>
   `;
 
@@ -265,6 +270,21 @@ export function createTranscribeTool({
     onBusyChange?.(on);
   }
 
+  const recovery = $("#tx-recovery");
+  function keepTake(take) {
+    failedTake = take;
+    recovery.hidden = !take;
+  }
+  $("#tx-retry").onclick = () => {
+    if (failedTake) void transcribe(failedTake.blob, failedTake.name, true);
+  };
+  $("#tx-discard").onclick = () => {
+    keepTake(null);
+    showError("");
+    announce("Recording discarded");
+    recBtn.focus();
+  };
+
   function cancelJob() {
     if (!job) return;
     job.abort();
@@ -280,8 +300,10 @@ export function createTranscribeTool({
     announce("Cancelled");
   });
 
-  async function transcribe(source, filename) {
+  async function transcribe(source, filename, fromMic = false) {
     if (busy || recorder || !canTranscribeHere()) return;
+    keepTake(null);
+    const take = fromMic ? { blob: source, name: filename } : null;
     const current = job = new AbortController();
     clearTimeout(progressTimer);
     setBusy(true);
@@ -296,6 +318,7 @@ export function createTranscribeTool({
     const timeout = setTimeout(() => {
       if (job !== current) return;
       cancelJob();
+      keepTake(take);
       showError(failure);
     }, 45000);
     try {
@@ -373,6 +396,7 @@ export function createTranscribeTool({
     } catch (err) {
       if (job !== current) return;
       setProgress(null);
+      keepTake(take);
       showError(failure || modelError(err));
     } finally {
       clearTimeout(timeout);
@@ -482,9 +506,10 @@ export function createTranscribeTool({
         if (!recChunks.length) return showError("No audio captured. Try recording a longer clip.");
         const type = recChunks[0].type || recording.mimeType || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
-        void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`);
+        void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`, true);
       };
       recorder.start();
+      keepTake(null);
       appEl.classList.add("recording");
       announce("Recording started");
       recBtn.setAttribute("aria-label", "Stop recording");
@@ -521,6 +546,7 @@ export function createTranscribeTool({
     if (!canTranscribeHere()) return;
     tick(true);
     clearTimeout(pickerTimer);
+    showError("");
     try {
       fileInput.click();
       if (!isStandalone()) pickerTimer = setTimeout(() => {
@@ -634,12 +660,14 @@ export function createTranscribeTool({
       cancelJob();
       engine.deactivate();
       stopRecording();
+      announce("");
     },
     onHostConnected: syncHostButton,
     applyInput() {
       syncHostButton();
     },
-    dispose() { engine.clear(); },
+    dispose() { keepTake(null); engine.clear(); },
+    get isRecording() { return !!recorder || (busy && !job); },
     clearCache() {
       cancelJob();
       engine.clear();

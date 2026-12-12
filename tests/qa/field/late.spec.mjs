@@ -105,7 +105,10 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await send.click();
   await expect(app.locator("#v-err")).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.sent)).toMatchObject([{
-    method: "ui/update-model-context", params: { structuredContent: { text: edited, voice: "bm_george" } },
+    method: "ui/update-model-context", params: {
+      content: [{ type: "text", text: expect.stringContaining("\n\n" + edited) }],
+      structuredContent: { text: edited, voice: "bm_george" },
+    },
   }]);
 
   // Same script with a different requested voice is a new invocation.

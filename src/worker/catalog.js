@@ -72,7 +72,7 @@ const STOPWORDS = new Set([
   "a", "an", "and", "any", "are", "can", "do", "does", "for", "from", "get", "have", "help",
   "i", "in", "is", "it", "me", "my", "of", "on", "or", "please", "so", "some", "something",
   "that", "the", "this", "to", "tool", "tools", "tooldrawer", "with", "you", "your", "want",
-  "list", "all", "available", "ready", "show", "now",
+  "list", "all", "available", "ready", "show", "now", "today",
   "need", "there", "what", "which", "who", "how", "into", "out", "up", "be", "has", "got",
 ]);
 

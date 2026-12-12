@@ -60,3 +60,35 @@ test("@privacy Redact and Voice keep typed content out of requests, URLs and web
   await expect(studio.getByLabel("Or paste text to redact…")).toHaveValue("");
   await checkPrivacy();
 });
+
+test("@privacy abandoned audio is removed on revisit and by Clear cache", async ({ page }) => {
+  await page.goto("/voice");
+  const stash = age => page.evaluate(age => new Promise((resolve, reject) => {
+    const req = indexedDB.open("tooldrawer-handoff", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("files");
+    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction("files", "readwrite");
+      tx.objectStore("files").put({ savedAt: Date.now() - age, token: "other", file: new Blob(["synthetic"]) }, "audio");
+      tx.oncomplete = () => { db.close(); resolve(); };
+    };
+  }), age);
+  const count = () => page.evaluate(() => new Promise(resolve => {
+    const req = indexedDB.open("tooldrawer-handoff", 1);
+    req.onsuccess = () => {
+      const db = req.result;
+      const read = db.transaction("files").objectStore("files").count();
+      read.onsuccess = () => { db.close(); resolve(read.result); };
+    };
+  }));
+  await stash(125000);
+  await page.goto("/");
+  await expect.poll(count).toBe(0);
+  await stash(0);
+  await page.goto("/voice");
+  await expect(page.locator("#clearCacheBtn")).toBeVisible();
+  expect(await count()).toBe(1);
+  await page.locator("#clearCacheBtn").click();
+  await expect.poll(count).toBe(0);
+});

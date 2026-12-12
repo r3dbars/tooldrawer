@@ -33,6 +33,9 @@ test("@voice prefill clears the fragment and keeps text out of HTTP requests", a
   await expect.soft(page.locator("#v-reader")).toHaveText(text);
   await expect.soft(page.locator("#v-voiceMeta")).toContainText("Bella");
   await expect.soft(page).toHaveURL(path);
+  await page.evaluate(() => { location.hash = new URLSearchParams({ text: "A different draft" }); });
+  await expect(page.locator("#v-reader")).toHaveText("A different draft");
+  await expect(page).toHaveURL(path);
   expect(leaks).toEqual([]);
 });
 

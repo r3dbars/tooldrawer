@@ -10,16 +10,19 @@ const root = path.resolve(__dirname, "..");
 const tpl = fs.readFileSync(path.join(root, "src/ui/template.html"), "utf8");
 const styles = fs.readFileSync(path.join(root, "src/ui/studio.css"), "utf8");
 // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
-const css = (tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles).replace(/^[ \t]+/gm, "");
+const css = (tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]+/gm, "");
 const siteCss = css + "\n" + fs.readFileSync(path.join(root, "src/ui/guides.css"), "utf8");
 const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
 const guideJs = fs.readFileSync(path.join(root, "dist/guides.js"), "utf8");
 const guideVersion = crypto.createHash("sha256").update(guideJs).digest("hex").slice(0, 12);
-const js = fs.readFileSync(path.join(root, "dist/standalone.js"), "utf8").replace("__GUIDE_VERSION__",guideVersion);
+// Remove indentation before markup in multiline UI templates. Keep the
+// whitespace separating inline elements and hash exactly what we serve.
+const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
+const js = compactMarkup(fs.readFileSync(path.join(root, "dist/standalone.js"), "utf8")).replace("__GUIDE_VERSION__",guideVersion);
 const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
 const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
-const embedded = fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8");
-const shell = tpl
+const embedded = compactMarkup(fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8"));
+const shell = compactMarkup(tpl)
   .replace("<!--BRAND_MARK-->", () => BRAND.iconSvg)
   .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg));
 const styleTag = /<style>[\s\S]*?<\/style>/;

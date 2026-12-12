@@ -3,18 +3,20 @@ import assert from "node:assert/strict";
 import { save, setHostSave } from "../src/tools/controls.js";
 import { installHostDownloads } from "../src/ui/host-download.js";
 
-function setupHost(t) {
+function setupHost(t, mode = "allow") {
   t.after(() => {
     setHostSave(undefined);
     delete globalThis.document;
     delete globalThis.FileReader;
   });
-  const buttons = [];
+  const buttons = [], notes = [], links = [], fields = [];
   globalThis.document = {
     body: { append() {} },
+    querySelector: () => ({ dataset: { panel: "clean-audio" } }),
     createElement(tag) {
       const node = Object.assign(new EventTarget(), {
-        append() {}, replaceChildren() {}, setAttribute() {}, remove() {}, focus() {},
+        append(...nodes) { notes.push(...nodes.filter(value => typeof value === "string")); },
+        insertBefore() {}, replaceChildren() {}, setAttribute() {}, remove() {}, focus() {},
         showModal() { this.open = true; },
         close(value = "") {
           this.open = false;
@@ -23,6 +25,8 @@ function setupHost(t) {
         },
       });
       if (tag === "button") buttons.push(node);
+      if (tag === "a") links.push(node);
+      if (tag === "textarea") fields.push(node);
       return node;
     },
   };
@@ -36,10 +40,10 @@ function setupHost(t) {
   };
   const downloads = [];
   installHostDownloads({
-    getHostCapabilities: () => ({ downloadFile: {} }),
+    getHostCapabilities: () => mode === "missing" ? {} : { downloadFile: {} },
     async downloadFile({ contents }) {
       downloads.push(contents[0].resource.blob);
-      return {};
+      return { isError: mode === "refused" };
     },
   });
   function click(label) {
@@ -47,7 +51,7 @@ function setupHost(t) {
     assert.ok(button, `Missing button: ${label}`);
     return button.onclick();
   }
-  return { reads, downloads, click };
+  return { reads, downloads, click, notes, links, fields };
 }
 
 test("host download preserves binary bytes across chunks and a padded tail", async t => {
@@ -94,3 +98,58 @@ test("stopping during the first chunk aborts the read and skips the host", async
   assert.equal(reads.length, 1);
   assert.equal(downloads.length, 0);
 });
+
+test("stopping after two chunks never dispatches a partial or late file", async t => {
+  const { reads, downloads, click } = setupHost(t);
+  let third;
+  const waiting = new Promise(resolve => { third = resolve; });
+  globalThis.FileReader = class {
+    readAsDataURL(part) {
+      reads.push(part.size);
+      if (reads.length === 3) return third();
+      this.result = "data:;base64,AAAA";
+      this.onload();
+    }
+    abort() { this.onabort(); }
+  };
+  const saved = save(new Blob([new Uint8Array(7 * 1024 * 1024)]), "sample.bin");
+  const encoding = click("Save via chat app");
+  await waiting;
+  click("Stop waiting");
+  await encoding;
+  assert.equal(await saved, false);
+  assert.equal(reads.length, 3);
+  assert.deepEqual(downloads, []);
+});
+
+test("large binary preflight warns and exposes only the tool URL before any read", async t => {
+  const { notes, links, reads, downloads, click } = setupHost(t);
+  const blob = new Blob([], { type: "audio/wav" });
+  Object.defineProperty(blob, "size", { value: 55 * 1024 * 1024 });
+  const saved = save(blob, "synthetic.wav");
+  assert.match(notes.join(""), /55 MiB.*extra memory/);
+  assert.equal(links[0].href, "https://tooldrawer.app/clean-audio");
+  click("Close");
+  assert.equal(await saved, false);
+  assert.deepEqual(reads, []);
+  assert.deepEqual(downloads, []);
+});
+
+for (const mode of ["missing", "refused"]) {
+  for (const [name, type, text] of [
+    ["captions.srt", "text/plain", "1\n00:00:00,000 --> 00:00:01,000\nA red kite."],
+    ["spreadsheet.csv", "text/csv", "Merchant,Total\r\nBlue Kite,12.34"],
+  ]) {
+    test(mode + " host download preserves " + name + " for manual copy", async t => {
+      const { fields, downloads, click } = setupHost(t, mode);
+      const saved = save(new Blob([text], { type }), name);
+      if (mode === "refused") await click("Save via chat app");
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(fields[0].readOnly, true);
+      assert.equal(fields[0].value, text);
+      click("Close");
+      assert.equal(await saved, false);
+      assert.equal(downloads.length, mode === "missing" ? 0 : 1);
+    });
+  }
+}

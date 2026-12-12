@@ -143,3 +143,18 @@ test("@mobile @mcp @keyboard Duo embedded search fits between the keyboard and h
   await app.locator('.dr-item[data-tool="extract"]').tap();
   await expect(app.getByRole("main")).toHaveAttribute("data-panel", "extract");
 });
+
+test("@mcp @keyboard tiny inset frame keeps category and result reachable", async ({ page, request }) => {
+  await page.setViewportSize({ width: 375, height: 160 });
+  const app = await connect(page, request, portrait);
+  await app.locator("#toolSwitch").tap();
+  const search = app.getByRole("searchbox");
+  await search.fill("extract");
+  const item = app.locator('.dr-item[data-tool="extract"]');
+  await reachable(search, portrait);
+  await reachable(app.locator('.dr-cat[data-cat="all"]'), portrait);
+  await reachable(item, portrait);
+  await item.tap();
+  await expect(app.getByRole("main")).toHaveAttribute("data-panel", "extract");
+  await expect(app.locator("#toolDrawer")).toHaveAttribute("hidden", "");
+});

@@ -18,6 +18,15 @@ test("@mcp @embedded @mic teardown releases the microphone before acknowledging 
   await page.evaluate(({ html, tool }) => {
     const frame = document.querySelector("iframe");
     const send = message => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+    window.late = () => {
+      send({ method: "ui/notifications/tool-input", params: { arguments: { tool_id: "voice", text: "Old" } } });
+      send({ method: "ui/notifications/host-context-changed", params: { theme: "light" } });
+      send({ method: "ui/notifications/tool-cancelled", params: {} });
+      return new Promise(resolve => {
+        frame.contentWindow.addEventListener("message", e => { if (e.data === "done") resolve(); });
+        frame.contentWindow.postMessage("done", "*");
+      });
+    };
     window.cancelTool = () => send({ method: "ui/notifications/tool-cancelled", params: {} });
     window.teardown = () => send({ id: "close", method: "ui/resource-teardown", params: {} });
     window.addEventListener("message", event => {
@@ -53,6 +62,9 @@ test("@mcp @embedded @mic teardown releases the microphone before acknowledging 
   await expect(record).toHaveAccessibleName("Stop recording");
   await page.evaluate(() => window.teardown());
   await page.waitForFunction(() => window.atReply, null, { timeout: 10000 });
+  await page.evaluate(() => window.late());
+  await expect(record).toBeVisible();
+  await expect(page.frameLocator("iframe").locator("html")).not.toHaveAttribute("data-theme", "light");
   expect(await page.evaluate(() => window.atReply)).toEqual({
     response: { jsonrpc: "2.0", id: "close", result: expect.any(Object) }, track: "ended",
   });
