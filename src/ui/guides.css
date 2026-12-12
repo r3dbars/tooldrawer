@@ -23,3 +23,11 @@
 @media (max-width: 560px) {
   #tool-guide { margin-top: 26px; padding-bottom: 12px; font-size: 15px }
 }
+#tool-guide dl { margin: 14px 0; padding-block: 8px; border-block: 1px solid #dedbd5 }
+#tool-guide dl div { display: grid; grid-template-columns: 4.6em 1fr; align-items: baseline; padding-block: 3px }
+#tool-guide dt { font-size: .87em; font-weight: 600; color: #24231f }
+#tool-guide dd { margin: 0 }
+#tool-guide details { margin-top: 10px }
+#tool-guide summary { padding-block: 11px; font-weight: 550; cursor: pointer; color: #252421 }
+#tool-guide summary::marker { color: #a4320e }
+#tool-guide details p { margin-bottom: 10px }

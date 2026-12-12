@@ -9,6 +9,7 @@ function routeMetadata({ html, marker }) {
   const guide = doc.querySelector("#tool-guide");
   return {
     title: doc.title,
+    markdown: doc.querySelector('link[rel="alternate"][type="text/markdown"]')?.getAttribute("href"),
     canonical: doc.querySelector('link[rel="canonical"]')?.getAttribute("href"),
     description: doc.querySelector('meta[name="description"]')?.content,
     ogUrl: doc.querySelector('meta[property="og:url"]')?.content,
@@ -27,6 +28,7 @@ async function directMetadata(page, path) {
   for (const field of ["title", "description", "guide"])
     expect(metadata[field], path + " " + field).toMatch(/\S/);
   expect(metadata.canonical).toBe(new URL(path, response.url()).href);
+  expect(metadata.markdown).toBe(metadata.canonical + ".md");
   expect(metadata.ogUrl).toBe(metadata.canonical);
   expect(metadata.leaked).toBe(false);
   return metadata;

@@ -12,16 +12,16 @@ export const BRAND = Object.freeze({
 });
 
 const SEARCH_ALIASES = {
-  voice: ["script", "narration", "voice over", "speech synthesis"],
+  voice: ["sentence", "script", "narration", "voice over", "speech synthesis"],
   transcribe: ["transcription", "timestamps", "mp4", "webm", "mov", "ogg", "flac"],
   redact: ["block out", "censor", "obscure", "account number", "address", "confidential", "pdf", "name"],
-  "clean-audio": ["hum", "buzz", "fan", "rumble", "cleanup"],
-  cutout: ["backdrop", "sticker", "headshot", "jpg", "jpeg", "webp"],
-  extract: ["digitize", "printed", "selectable", "txt"],
+  "clean-audio": ["hum", "buzz", "fan", "rumble", "cleanup", "chatter", "traffic", "wind", "clicks", "rain"],
+  cutout: ["foreground", "silhouette", "backdrop", "sticker", "headshot", "jpg", "jpeg", "webp"],
+  extract: ["digitize", "printed", "selectable", "worksheet", "newspaper", "txt"],
   spreadsheet: ["google sheets", "cells", "line items", "tabular", "totals"],
   caption: ["subtitle track", "dialogue", "subtitling", "hardcode"],
   audiobook: ["md", "txt", "narrator"],
-  clip: ["segment", "highlight", "sound bite", "portion"],
+  clip: ["passage", "segment", "highlight", "sound bite", "portion"],
 };
 
 function tool(def) {
@@ -113,7 +113,7 @@ function normalize(value) {
 // Everyday phrases people type, mapped to the words the catalog uses.
 const PHRASES = [
   // A privacy action is more specific than generic text and file format tags.
-  [/\b(?:mask|obscure|black out|block out|anonymize)\b/g, " redact "],
+  [/\b(?:mask|obscure|black out|block(?:ed|ing)? out|anonymize)\b/g, " redact "],
   [/\b(?:remove|hide|cover)\s+(?:(?:my|our|their|the|a|an)\s+)?(?:address|names?|email|phone|sensitive|personal|private|account number)\b/g, " redact "],
   [/\baudio[\s-]*books?\b/g, " narrate chapters "],
   // Treat a filename like "interview.webm" as two searchable words.
@@ -151,6 +151,40 @@ function stem(word) {
   return word.replace(/(ing|ers|er|ed|es|s|e|ion|ions)$/, "");
 }
 
+// Requested outputs carry more information than incidental input words.
+// For example "fan noise in a voice memo" has both Voice and Transcribe tags.
+const outcomes = {
+  voice: /\b(?:tts|voiceover|voice over|read (?:\w+ ){0,3}aloud|speak|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
+  transcribe: /\b(?:stt|transcri\w*|dictat\w*|voicemail|into writing|write (?:out|down)|type up)\b/,
+  redact: /\b(?:redact\w*|mask\w*|censor\w*|scrub|hide|obscure|cover|blur|black out|block(?:ed|ing)? out|anonym\w*)\b/,
+  "clean-audio": /\b(?:denoise|noise|noisy|hiss\w*|buzz\w*|static|hum|humming|rumble|chatter|keyboard clicks|muffle\w*|clean up)\b/,
+  cutout: /\b(?:transparent|erase (?:the )?(?:background|scene)|isolate(?! (?:the )?(?:speaker|voice|audio))|cutout|cut out|backdrop|remove (?:the )?background(?! noise))\b/,
+  extract: /\b(?:ocr|digitize|selectable|(?:copy|extract|grab) (?:\w+ ){0,3}(?:words|text))\b/,
+  spreadsheet: /\b(?:spreadsheet|csv|excel|sheets?|tabular|grid|columns|rows)\b/,
+  caption: /\b(?:srt|(?:web)?vtt|subtitl\w*|caption\w*|words on (?:the )?screen)\b/,
+  audiobook: /\b(?:chapters?|novel|audiobook|narrator|markdown)\b/,
+  clip: /\b(?:trim\w*|snippets?|excerpts?|sound ?bites?|segment|portion|shorten|cut (?:\w+ ){0,3}(?:down|off|section|part|from)|find (?:\w+ ){0,2}(?:part|quote|moment)|keep (?:just|only))\b/,
+};
+
+function outcomeScore(id, phrase) {
+  // Disambiguate by medium. "Transcribe" can refer to a scan, and
+  // "transcript" may be how to find a clip rather than the desired result.
+  if (id === "transcribe" && /\b(?:audio|speech|recording|mp3|wav|m4a)\b/.test(phrase) &&
+      /\b(?:extract|copy|get) (?:\w+ ){0,2}(?:text|words)\b/.test(phrase)) return 22;
+  if (id === "clip" && /\b(?:trim|trimming|make a clip|save a clip)\b/.test(phrase)) return 22;
+  if (id === "extract" && /\b(?:printed|scan(?:ned)?|photo|pdf|screenshot)\b/.test(phrase) &&
+      /\b(?:transcribe|copy(?! of)|type out|reading order)\b/.test(phrase)) return 19;
+  if (id === "clean-audio" && /\b(?:reduce|turn down|cut down|soften|suppress|tone down)\b/.test(phrase) &&
+      /\b(?:audio|sounds?|interview|podcast|background|recording|voice|speech)\b/.test(phrase)) return 18;
+  if (id === "transcribe" && /\b(?:what (?:\w+ ){0,4}say|write down|word for word)\b/.test(phrase) &&
+      /\b(?:audio|recording|video|voice|speaker)\b/.test(phrase)) return 20;
+  if (outcomes[id]?.test(phrase)) return ["caption", "redact", "spreadsheet"].includes(id) ? 20 : 14;
+  if (id === "audiobook" && /\b(?:pdf|book|ebook|textbook|pages)\b/.test(phrase) && /\b(?:read|hear|listen|narrat\w*|aloud)\b/.test(phrase)) return 18;
+  if (id === "extract" && /\b(?:image|picture|scan|screenshot|photo|jpg|jpeg|png|pdf)\b/.test(phrase) && /\b(?:text|words|type|editable)\b/.test(phrase)) return 10;
+  if (id === "transcribe" && /\b(?:audio|speech|voice|recording|wav|mp3|mp4|m4a)\b/.test(phrase) && /\b(?:type out|(?:to|into) (?:plain )?text)\b/.test(phrase)) return 12;
+  return 0;
+}
+
 // The catalog is frozen. Build its index only on the first keyword search.
 const live = TOOLS_CATALOG.filter((entry) => entry.status === "live");
 const soon = TOOLS_CATALOG.filter((entry) => entry.status !== "live");
@@ -182,7 +216,7 @@ function indexTool(entry, index) {
 }
 
 function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
-  let score = 0;
+  let score = outcomeScore(entry.id, phrase);
   let hits = 0;
   let firstHit = Infinity;
   for (const [position, { token, root }] of tokens.entries()) {

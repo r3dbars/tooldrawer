@@ -5,3 +5,7 @@
 /examples/*
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
+
+/.well-known/agent-skills/*
+  Access-Control-Allow-Origin: *
+  X-Content-Type-Options: nosniff

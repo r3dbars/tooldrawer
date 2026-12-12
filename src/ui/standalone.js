@@ -10,6 +10,7 @@ function syncPage(id) {
   const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
   document.title = title;
   canonical.href = url;
+  document.querySelector('link[type="text/markdown"]').href = url + ".md";
   document.querySelector('meta[name="description"]').content = description;
   for (const [key, value] of Object.entries({ title, description, url, image })) {
     document.querySelector('meta[property="og:' + key + '"]').content = value;

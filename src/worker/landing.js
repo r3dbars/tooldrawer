@@ -749,7 +749,6 @@ function landingHtml(site) {
   const links = deepLinks(mcpUrl);
   const live = TOOLS_CATALOG.filter((t) => t.status === "live");
   const soon = TOOLS_CATALOG.filter((t) => t.status !== "live");
-  const faviconHref = `data:image/svg+xml,${encodeURIComponent(BRAND.iconSvg)}`;
 
   const title = "ToolDrawer | Free Local AI Tools for Audio, Photos & PDFs";
   const description =
@@ -810,7 +809,7 @@ function landingHtml(site) {
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(site)}/">
-<link rel="icon" type="image/svg+xml" href="${esc(faviconHref)}">
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
 <meta name="theme-color" content="#f9f8f5">
 <meta name="color-scheme" content="light">
 <meta property="og:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">

@@ -63,7 +63,10 @@ Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for OpenAI an
 - Documentation: `https://tooldrawer.app/docs`
 - Privacy Policy: `https://tooldrawer.app/privacy`
 - Terms of Use: `https://tooldrawer.app/terms`
-- Agent summary: `https://tooldrawer.app/llms.txt`
+- Agent index and complete reference at `/llms.txt` and `/llms-full.txt`
+- Markdown guides at each tool path plus `.md`, such as `/voice.md`. Request `Accept: text/markdown` on the tool URL for the same guide. HTML wins ties.
+- Experimental MCP discovery through `/.well-known/ai-catalog.json` and `/mcp/server-card`
+- Downloadable agent skill listed with its SHA-256 digest at `/.well-known/agent-skills/index.json`
 - Live tools and MCP input schemas: `/tools.json`
 - Public search pages: `/sitemap.xml`, advertised in `/robots.txt`
 

@@ -1,7 +1,12 @@
+import { examples } from "./examples.js";
+
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
   voice: {
+    input: "Pasted or typed text",
+    output: "16-bit mono WAV",
+    limit: "Playback speed changes do not affect the WAV.",
     linkText: "Read text aloud",
     title: "Free Text to Speech with Kokoro | WAV Download",
     description: "Read text aloud in eight US and UK voices. Listen to a draft, replay a sentence and download a WAV file. Kokoro runs in your browser without an account.",
@@ -16,6 +21,9 @@ export const guides = {
     related: ["audiobook", "transcribe"],
   },
   transcribe: {
+    input: "MP3, WAV, M4A, OGG, FLAC, video or microphone",
+    output: "Plain text or TXT",
+    limit: "Choose one recording at a time. Video requires a browser that can decode its audio.",
     linkText: "Transcribe audio",
     title: "Free Audio to Text Transcription | MP3, M4A & WAV",
     description: "Turn a voice memo, meeting recording or microphone input into a text transcript. Transcribe one file at a time in your browser and save a TXT file.",
@@ -30,6 +38,9 @@ export const guides = {
     related: ["caption", "clean-audio"],
   },
   redact: {
+    input: "Image, PDF, TXT or pasted text",
+    output: "Flattened PNG, image-only PDF or edited text",
+    limit: "Review each page for missed details. Large documents may need to be split.",
     linkText: "Redact private details",
     title: "Redact PDFs, Screenshots and Text Online for Free",
     description: "Hide sensitive details in a PDF, image or text on your device. Review suggested masks, cover missed details and save a flattened image or document.",
@@ -44,6 +55,9 @@ export const guides = {
     related: ["extract", "spreadsheet"],
   },
   "clean-audio": {
+    input: "One audio or video file",
+    output: "48 kHz mono WAV",
+    limit: "Designed for speech. The export combines stereo channels.",
     linkText: "Clean up audio",
     title: "Remove Background Noise from Voice Recordings",
     description: "Reduce steady background noise in speech with RNNoise. Compare the original and cleaned recording, then save a mono WAV or transcribe it on your device.",
@@ -58,6 +72,9 @@ export const guides = {
     related: ["transcribe", "clip"],
   },
   cutout: {
+    input: "One photo such as JPG, PNG or WebP",
+    output: "Transparent PNG",
+    limit: "Large photos are scaled to about 3,200 pixels on the longest side.",
     linkText: "Remove a photo background",
     title: "Free Image Background Remover | Transparent PNG",
     description: "Remove a photo background locally in your browser. Inspect edges on light and dark backgrounds and download the subject as a transparent PNG.",
@@ -72,6 +89,9 @@ export const guides = {
     related: ["redact", "extract"],
   },
   extract: {
+    input: "One image or PDF",
+    output: "Editable text or TXT",
+    limit: "OCR works best on clear, printed English.",
     linkText: "Extract text from a scan",
     title: "Free OCR | Extract Text from Images and PDFs",
     description: "Copy printed English text from a screenshot, scan or PDF with on-device OCR. Correct the result, download TXT or listen to it in Voice.",
@@ -86,6 +106,9 @@ export const guides = {
     related: ["voice", "redact"],
   },
   spreadsheet: {
+    input: "One or more photos or PDFs",
+    output: "Editable rows and CSV",
+    limit: "Receipt mode extracts totals for each page, not individual purchases.",
     linkText: "Convert a table to CSV",
     title: "Convert Receipts and Table Images to CSV",
     description: "Scan receipts, invoice PDFs or a photographed table into an editable spreadsheet. Check the rows and download CSV for Excel or Google Sheets.",
@@ -100,6 +123,9 @@ export const guides = {
     related: ["extract", "redact"],
   },
   caption: {
+    input: "Audio or video with English speech",
+    output: "SRT, WebVTT or captioned video",
+    limit: "You can edit words. Timing is automatic. Video export depends on browser support.",
     linkText: "Make subtitles",
     title: "Free Subtitle Generator | SRT and WebVTT",
     description: "Generate timed English captions from audio or video in your browser. Edit each line and download subtitles as SRT or VTT without uploading the recording.",
@@ -114,6 +140,9 @@ export const guides = {
     related: ["transcribe", "clip"],
   },
   audiobook: {
+    input: "PDF, TXT, Markdown or pasted text",
+    output: "WAV by chapter or one combined WAV",
+    limit: "Each part accepts up to 30,000 characters.",
     linkText: "Create an audiobook",
     title: "Turn PDF or Text into an Audiobook | WAV Chapters",
     description: "Listen to a PDF, article or Markdown file as narrated chapters. Review the text, choose a Kokoro voice and save individual chapters or one WAV file.",
@@ -128,6 +157,9 @@ export const guides = {
     related: ["voice", "extract"],
   },
   clip: {
+    input: "Audio or video with English speech",
+    output: "16 kHz mono WAV excerpt",
+    limit: "Search relies on recognized words. Even with a video source, the clip contains audio only.",
     linkText: "Trim a recording",
     title: "Find a Quote and Trim Audio by Transcript",
     description: "Find a spoken phrase in an interview or video, preview the exact start and end times and export a short WAV audio clip on your device.",
@@ -166,11 +198,16 @@ export function pageData(id, origin) {
 }
 
 export function renderGuide(id) {
-  const { heading, steps, question, answer, related } = guides[id];
+  const { heading, steps, question, answer, related, input, output, limit } = guides[id];
   return `<h2>${escapeHtml(heading)}</h2>
+    <dl><div><dt>Input</dt><dd>${escapeHtml(input)}</dd></div>
+      <div><dt>Output</dt><dd>${escapeHtml(output)}</dd></div></dl>
     <ol>${steps.map(step => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
     <h3>${escapeHtml(question)}</h3>
     <p>${escapeHtml(answer)}</p>
+    <details><summary>Example and limits</summary>
+      <p>${escapeHtml(examples[id])}</p><p>${escapeHtml(limit)}</p>
+    </details>
     <nav aria-label="Related tools">${related.map(key =>
       `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`).join("")}</nav>`;
 }

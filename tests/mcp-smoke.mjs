@@ -135,10 +135,18 @@ assert(llmsRes.status === 200, `/llms.txt returned ${llmsRes.status}`);
 for (const expected of ["ToolDrawer", "/mcp", "/docs", "/privacy", "/terms", health.slogan]) {
   assert(llmsRes.text.includes(expected), `/llms.txt missing ${expected}`);
 }
-assert(llmsRes.text.includes("## MCP Connector URL\n- https://tooldrawer.app/mcp"), "Missing hosted connector URL");
-const mcpSection = llmsRes.text.split("## MCP Tools")[1]?.split("\n## ")[0];
+assert(/^# ToolDrawer[ \t]*\r?\n/.test(llmsRes.text), "/llms.txt must start with the ToolDrawer H1");
+assert(/https:\/\/tooldrawer\.app\/mcp(?=[\s)`>]|$)/.test(llmsRes.text), "Missing hosted connector URL");
 for (const name of EXPECTED_TOOLS) {
-  assert(mcpSection?.includes(`- ${name}:`), `/llms.txt missing MCP entry for ${name}`);
+  assert(llmsRes.text.includes(`\`${name}\``), `/llms.txt missing backticked MCP name ${name}`);
+}
+const llmsLinks = Array.from(llmsRes.text.matchAll(/(?<!!)\[[^\]\r\n]+\]\(([^\s)]+)\)/g), match => match[1]);
+for (const tab of TABS) {
+  const url = `${ORIGIN}/${tab}.md`;
+  assert(llmsLinks.filter(link => link === url).length === 1, `/llms.txt must link exactly once to ${url}`);
+}
+for (const path of ["/llms-full.txt", "/tools.json"]) {
+  assert(llmsLinks.includes(ORIGIN + path), `/llms.txt missing Markdown link to ${ORIGIN}${path}`);
 }
 console.log("llms.txt OK:", llmsRes.text.length, "bytes");
 

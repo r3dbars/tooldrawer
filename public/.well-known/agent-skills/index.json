@@ -1,0 +1,12 @@
+{
+  "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+  "skills": [
+    {
+      "name": "tooldrawer",
+      "description": "Choose and open a local ToolDrawer panel for speech, transcription, audio cleanup, captions, clips, audiobooks, background removal, redaction, OCR or receipt and table extraction.",
+      "type": "skill-md",
+      "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
+      "digest": "sha256:c41f3cb606b6741fc3de009cc24f342bd5da5987c93178643205f886e7c8c291"
+    }
+  ]
+}

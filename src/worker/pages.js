@@ -52,12 +52,14 @@ export function injectAppRouteMeta(html, pathname, origin) {
 <meta property="og:site_name" content="ToolDrawer">
 <meta property="og:image" content="${escapeHtml(image)}">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="text/markdown" href="${escapeHtml(url)}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script>
 <noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>`;
   // The embedded MCP document never passes through this renderer.
   return html
     .replace(/<title>.*?<\/title>\s*<meta name="description"[^>]*>/, () => head)
+    .replace(/<link rel="icon"[^>]*>/, '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">')
     .replace("<body>", '<body class="standalone">')
     .replace('id="topbar" aria-label="ToolDrawer" hidden', 'id="topbar" aria-label="ToolDrawer"')
     .replace('class="intro" id="intro" hidden', `class="intro${tool.id === "voice" ? " speaker" : ""}" id="intro"`)
@@ -103,7 +105,7 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(description)}">
-<link rel="icon" href="data:image/svg+xml,${encodeURIComponent(BRAND_ICON)}">
+<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
 <style>
 @font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{
@@ -309,7 +311,7 @@ export function renderDocsPage(origin) {
     </div>
 
     <h2 id="tools">MCP tools and example prompts</h2>
-    <p>Agents can read the <a href="/tools.json">JSON tool catalog</a> or the <a href="/llms.txt">plain text guide</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
+    <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all ten guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
     <p>Ask for any of the ${live.length} ready tools by name, or use these two shortcuts.</p>
     <div class="grid">
       <div class="card">

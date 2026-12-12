@@ -6,6 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
 run("npm", "test");
+run("node", "tests/discovery-bench.mjs", "--check");
+run("node", "tests/discovery-bench.mjs", "--check", "--holdout");
 run("npm", "run", "build:ui");
 run("wrangler", "deploy", "--dry-run");
 
@@ -38,6 +40,7 @@ try {
   run("node", "tests/mcp-smoke.mjs", base);
   run("node", "tests/mcp-client.mjs", base);
   run("node", "tests/search-smoke.mjs", base);
+  run("node", "tests/agent-smoke.mjs", base);
 } finally {
   process.off("exit", stop);
   stop();

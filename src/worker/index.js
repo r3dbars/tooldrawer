@@ -8,6 +8,9 @@ import {
 } from "./pages.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
+import { agentIndex, fullReference, agentLinks, toolMarkdown, cardResponse } from "./discovery.js";
+import { prefersMarkdown } from "./accept.js";
+import { examples } from "../examples.js";
 import { guides } from "../guides.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
@@ -71,37 +74,37 @@ function drawerTool(name, description, textDescription) {
 const DRAWER_TOOLS = [
   drawerTool(
     "redact",
-    "Open Redact to review and hide sensitive details. Choose an image, PDF or text file locally, or use text already in chat.",
+    "Mask sensitive details in an image, PDF or text before sharing. Open the local review panel and ask the user to check every page. For private text, omit text and paste in the panel.",
     "Optional text already in chat to redact. For private text, omit this and paste it directly in the panel."
   ),
   drawerTool(
     "clean_audio",
-    "Open Clean Audio to reduce background noise in speech and save a WAV. Choose an audio or video file locally."
+    "Reduce fan noise, hiss and background sounds in speech. Opens a local audio or video picker and exports a mono WAV. For a written transcript use transcribe_audio."
   ),
   drawerTool(
     "cutout",
-    "Open Cutout to remove a photo background and save the subject as a transparent PNG. Choose a photo locally."
+    "Remove a photo background and save the subject as a transparent PNG. The user selects a local image. For masking private details use redact."
   ),
   drawerTool(
     "extract",
-    "Open Extract to copy text using OCR. Choose a screenshot, photo or scanned PDF locally."
+    "Copy printed text from a screenshot, photo or scanned PDF using local OCR. For rows and columns use spreadsheet."
   ),
   drawerTool(
     "spreadsheet",
-    "Open Spreadsheet to turn receipts, invoices or tables into editable rows and export CSV. Choose images or PDFs locally."
+    "Convert receipts or photographed tables into editable rows and CSV. Pick images or PDFs locally. Receipts yield one total per page. For plain text use extract."
   ),
   drawerTool(
     "caption",
-    "Open Caption to edit timed English subtitles and export SRT or VTT. Choose an audio or video file locally."
+    "Create timed English subtitles from local audio or video. Edit and export SRT or WebVTT. For plain text without subtitle timing use transcribe_audio."
   ),
   drawerTool(
     "audiobook",
-    "Open Audiobook to narrate a book or article in chapters. Choose a PDF, TXT or Markdown file locally, or use text already in chat.",
+    "Narrate a PDF, article or long draft in chapters and export WAV audio. Pick a file locally or use text already in chat. For a short script use read_aloud.",
     "Optional article or book text already in chat to narrate."
   ),
   drawerTool(
     "clip",
-    "Open Clip to find a spoken quote and save an audio excerpt as WAV. Choose a local audio or video file with English speech."
+    "Find a spoken passage in an English recording and trim it by transcript. The user picks audio or video locally. The saved excerpt is audio only."
   ),
 ];
 
@@ -110,7 +113,7 @@ const TOOLS = [
     name: "read_aloud",
     title: "Read Aloud (Kokoro Voice)",
     description:
-      "Opens ToolDrawer's local Kokoro-82M natural voice reader inside chat to speak text already in this conversation. Speech is generated on the device. For private text, open Voice without text via open_tool.",
+      "Read a short draft or message aloud in Kokoro voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -133,7 +136,7 @@ const TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio File (Local)",
     description:
-      "Opens ToolDrawer's private on-device audio transcriber (Moonshine-Tiny) inside chat so the user can drop an MP3, M4A, WAV, or video clip, or record from their microphone, and transcribe it 100% locally with zero file uploads.",
+      "Turn recorded speech into plain text or a TXT file. Opens a local file picker or microphone. For timed subtitles use caption. For noise removal use clean_audio.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -151,7 +154,7 @@ const TOOLS = [
     name: "find_tool",
     title: "Find a Local Tool in ToolDrawer",
     description:
-      "Searches ToolDrawer's catalog of free local AI tools so you can check whether ToolDrawer has a tool for what the user wants to do (for example reading text aloud, transcribing audio, removing backgrounds, OCR, or scrubbing private info). Call this whenever the user asks what ToolDrawer can do or whether it has a tool for a specific task.",
+      "Find a local tool by the desired outcome. Returns matching tools, call names and browser links without opening a panel. Use a generic query without private material. Omit the query to list all tools.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -441,9 +444,9 @@ function isSupportedUiUri(uri) {
 function corsHeaders() {
   return {
     "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
+    "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
     "access-control-allow-headers":
-      "content-type, accept, authorization, mcp-session-id, mcp-protocol-version",
+      "content-type, accept, if-none-match, authorization, mcp-session-id, mcp-protocol-version",
     "access-control-expose-headers": "mcp-session-id",
   };
 }
@@ -578,45 +581,6 @@ function brandSlogan() {
     : "Your AI is the brain. ToolDrawer is the hands.";
 }
 
-function buildLlmsTxt(origin) {
-  const liveLines = liveCatalogTools().map(tool =>
-    `- [${tool.name}](${toolWebUrl(tool, origin)}): ${guides[tool.id].description} Call ${tool.mcpToolName} or open_tool with tool_id "${tool.id}".`
-  ).join("\n");
-
-  return `# ToolDrawer
-
-> ${brandSlogan()}
-
-> Open free on-device tools in a browser or compatible chat app. Choose private files in the tool. Chat arguments go through the hosted MCP server. No account or API key required.
-
-## MCP Connector URL
-- ${HOSTED_MCP_URL}
-
-## MCP Tools
-- read_aloud: Natural voice reader powered by Kokoro-82M (~92 MB on CPU or 326 MB on WebGPU, cached once in browser). Inference runs on the device.
-- transcribe_audio: Private audio file and microphone transcriber powered by Moonshine-Tiny (~50 MB, cached once in browser). Supports MP3, M4A, WAV, OGG, WebM, MP4. Inference runs on the device.
-${DRAWER_TOOLS.map(({ name, description }) => `- ${name}: ${description}`).join("\n")}
-- find_tool: Searches the ToolDrawer catalog so an assistant can answer "Does ToolDrawer have a tool for X?". Returns ready tools and tools coming soon. Pure text, no UI.
-- open_tool: Opens any ready ToolDrawer tool inside chat by tool_id (for example voice or transcribe), with a one-click webUrl fallback.
-
-## Ready Now
-${liveLines}
-
-## Agent instructions
-- [Tool catalog and input schemas](${origin}/tools.json)
-- [MCP setup](${origin}/docs#tools)
-- For sensitive content, call open_tool with only tool_id. Ask the user to select or paste material inside the panel. These are interactive apps. Results remain local unless the user chooses to share them. If the client cannot render a panel, use webUrl.
-
-## Web Routes
-- Home: ${origin}/
-- Kokoro Voice: ${origin}/voice
-- Audio Transcriber: ${origin}/transcribe
-- Documentation: ${origin}/docs
-- Privacy Policy: ${origin}/privacy
-- Terms of Use: ${origin}/terms
-`;
-}
-
 const publicPaths = ["/", ...liveCatalogTools().map(tool => tool.path), "/docs", "/privacy", "/terms"];
 
 function toolDirectory(origin) {
@@ -628,19 +592,25 @@ function toolDirectory(origin) {
     tools: liveCatalogTools().map(tool => ({
       ...summarizeLiveTool(tool, origin),
       description: guides[tool.id].description,
+      input: guides[tool.id].input,
+      output: guides[tool.id].output,
+      limitation: guides[tool.id].limit,
+      example: examples[tool.id],
+      guideUrl: origin + tool.path + ".md",
       examplePrompt: tool.examplePrompt,
       inputSchema: TOOLS.find(def => def.name === tool.mcpToolName).inputSchema,
     })),
   };
 }
 
-function discoveryResponse(method, body, mime) {
+function discoveryResponse(method, body, mime, headers = {}) {
   return new Response(method === "HEAD" ? null : body, {
     headers: {
       "content-type": mime + "; charset=utf-8",
       "cache-control": "public, max-age=300",
       "access-control-allow-origin": "*",
       "x-content-type-options": "nosniff",
+      ...headers,
     },
   });
 }
@@ -714,7 +684,24 @@ ${urls.join("\n")}
         return discoveryResponse(request.method, JSON.stringify(toolDirectory(site)), "application/json");
       }
       if (url.pathname === "/llms.txt") {
-        return discoveryResponse(request.method, buildLlmsTxt(site), "text/plain");
+        return discoveryResponse(request.method, agentIndex(site), "text/plain");
+      }
+      if (url.pathname === "/llms-full.txt") {
+        return discoveryResponse(request.method, fullReference(site), "text/plain");
+      }
+      if (url.pathname === "/.well-known/ai-catalog.json") return cardResponse(request, true);
+      if (url.pathname === "/mcp/server-card") return cardResponse(request, false);
+
+      const md = url.pathname.endsWith(".md");
+      const path = md ? url.pathname.slice(0, -3) : url.pathname;
+      const tool = liveCatalogTools().find(t => t.path === path);
+      const home = path === "/" && !md;
+      if ((tool || home) && (md || prefersMarkdown(request.headers.get("accept")))) {
+        const body = home ? agentIndex(site) : toolMarkdown(tool, site);
+        return discoveryResponse(request.method, body, "text/markdown", {
+          link: `<${site}${path}>; rel="canonical"`,
+          ...(md ? { "x-robots-tag": "noindex" } : { vary: "Accept", "cache-control": "no-store" }),
+        });
       }
     }
 
@@ -730,7 +717,7 @@ ${urls.join("\n")}
     }
 
     if (url.pathname === "/" && isReadMethod) {
-      return htmlResponse(request.method, renderLandingPage(site), "public, max-age=300");
+      return htmlResponse(request.method, renderLandingPage(site), "public, max-age=300", { vary: "Accept", link: agentLinks("/") });
     }
 
     if (liveCatalogTools().some(tool => tool.path === url.pathname) && isReadMethod) {
@@ -740,6 +727,8 @@ ${urls.join("\n")}
         "no-store",
         // Enable threaded WASM on the site. MCP HTML inherits host isolation.
         {
+          vary: "Accept",
+          link: agentLinks(url.pathname),
           "cross-origin-opener-policy": "same-origin",
           "cross-origin-embedder-policy": "require-corp",
         }
@@ -774,7 +763,7 @@ ${urls.join("\n")}
           live: liveCatalogTools().map((t) => t.id),
           total: catalogList().length,
         },
-        routes: [...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/health", "/mcp"],
+        routes: [...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt", "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json", "/health", "/mcp"],
       });
       return new Response(request.method === "HEAD" ? null : payload, {
         status: 200,
