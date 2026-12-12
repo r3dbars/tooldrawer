@@ -86,12 +86,16 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       return el.tabIndex >= 0 && !closest(el, "[hidden],details:not([open]) :not(summary)") && el.getClientRects().length > 0;
     });
   }
-  function openModal() {
+  function openModal(opener) {
     if (!modal) return;
     clearTimeout(closeTimer);
     stopDemo();
     if (help.open) help.close();
-    if (!modal.classList.contains("is-open")) lastFocus = doc.activeElement;
+    // WebKit does not focus buttons on a pointer click. Remember the
+    // actual trigger, unless its parent dialog closed during the handoff.
+    if (!modal.classList.contains("is-open")) {
+      lastFocus = opener && !opener.closest("dialog") ? opener : doc.activeElement;
+    }
     modal.hidden = false;
     modal.inert = false;
     background.forEach(function (el) { el.inert = true; });
@@ -182,9 +186,8 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       if (opener.dataset.setup) setHost(opener.dataset.setup);
       const selected = sheet.querySelector('[data-host][aria-selected="true"]');
       if (history.replaceState) history.replaceState(null, "", "#add-" + selected.dataset.host);
-      openModal();
-      const target = opener.dataset.app === "Codex" ? '[data-copy="codex"]'
-        : opener.dataset.app === "Cursor" ? '[data-deeplink="cursor"]' : null;
+      openModal(opener);
+      if (opener.dataset.app === "Codex") revealInSheet(sheet.querySelector('[data-copy="codex"]'));
       if (opener.dataset.setup === "agents" && opener.dataset.app) {
         const agent = all("details[data-app]", sheet).find(el => el.dataset.app === opener.dataset.app);
         if (agent) {
@@ -192,7 +195,6 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
           revealInSheet(agent, agent.querySelector("summary"));
         }
       }
-      if (target) revealInSheet(sheet.querySelector(target));
       return;
     }
     if (modal && !modal.hidden && closest(e.target, "[data-close]")) { e.preventDefault(); closeModal(); }
@@ -318,10 +320,12 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       if (e.key === "Tab") {
         var f = focusables();
         if (!f.length) return;
-        var first = f[0], last = f[f.length - 1];
-        if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first.focus(); }
-        else if (!sheet.contains(doc.activeElement)) { e.preventDefault(); first.focus(); }
+        // Some browsers skip links and buttons in their default Tab order.
+        // Keep every visible setup action reachable inside the open sheet.
+        e.preventDefault();
+        const current = f.indexOf(doc.activeElement);
+        const next = current === -1 ? 0 : (current + (e.shiftKey ? -1 : 1) + f.length) % f.length;
+        f[next].focus();
       }
       return;
     }

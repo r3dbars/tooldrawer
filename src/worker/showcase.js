@@ -1,29 +1,22 @@
 // Icons from @lobehub/icons. See /licenses/lobe-icons.txt.
-const apps = [
-  ["Claude", "claude-color", "claude"],
-  ["ChatGPT", "openai", "chatgpt"],
-  ["Cursor", "cursor", "code"],
-  ["Codex", "codex-color", "code"],
+// Face centers in the final frame of the 6:5 intro, as percentages.
+// The shortcut row uses the same names, destinations and reading order.
+const crew = [
+  ["ChatGPT", "openai", "chatgpt", 33.5, 28.5],
+  ["Claude", "claude-color", "claude", 70, 29],
+  ["Codex", "codex-color", "code", 18, 64],
+  ["Grok Bot", "grok", "agents", 82, 65],
 ];
 
 const play = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4.8a1.5 1.5 0 0 1 2.3-1.3l12 7.2a1.5 1.5 0 0 1 0 2.6l-12 7.2A1.5 1.5 0 0 1 6 19.2Z"/></svg>';
-const add = '<a class="btn btn-signal install" data-open-add aria-haspopup="dialog" href="/docs">Add ToolDrawer <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>';
+const add = '<a class="btn btn-signal install" tabindex="0" data-open-add aria-haspopup="dialog" href="/docs">Add ToolDrawer <svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></a>';
 
-// The face centers in the last frame of the 6:5 intro, as percentages.
-const crew = [
-  ["ChatGPT", "chatgpt", 50, 27],
-  ["Claude", "claude", 26, 41],
-  ["Grok Bot", "agents", 76, 42],
-  ["Codex", "code", 16, 71],
-  ["ChatGPT Dots", "agents", 51, 68],
-  ["Meta Muse", "agents", 83, 71],
-];
-
-function robot([app, host, x, y]) {
+// Explicit tab stops keep the setup controls reachable with WebKit keyboard navigation.
+function robot([app, , host, x, y]) {
   const label = host === "agents" ? app + " (experimental)" : app;
-  return `<button type="button" class="robot" data-open-add data-setup="${host}" data-app="${app}"
+  return `<button type="button" class="robot" tabindex="0" data-open-add data-setup="${host}" data-app="${app}"
     aria-label="Set up ${label}" aria-haspopup="dialog" style="left:${x}%;top:${y}%">
-    <span>${app.replace(/^(ChatGPT |Meta )/, "")}</span>
+    <span>${app}</span>
   </button>`;
 }
 
@@ -40,27 +33,27 @@ export const hero = `
     <p class="lead">Make voiceovers, remove backgrounds and clean up recordings right in chat.</p>
     <div class="actions">
       ${add}
-      <button class="watch" type="button" aria-haspopup="dialog" id="watch"><span>${play}</span>Watch trailer <small>0:24</small></button>
+      <button class="watch" tabindex="0" type="button" aria-haspopup="dialog" id="watch"><span>${play}</span>Watch trailer <small>0:24</small></button>
     </div>
     <p class="cost">Runs on your device. No extra subscription.</p>
     <div class="hosts" aria-label="Setup shortcuts" role="group">
-      ${apps.map(([name, icon, host]) => `<a data-open-add data-setup="${host}" data-app="${name}" aria-haspopup="dialog" aria-label="Add to ${name}" href="/docs"><img src="/art/apps/${icon}.svg" alt="" width="22" height="22">${name}</a>`).join("")}
-      <a class="more-agents" data-open-add data-setup="agents" aria-haspopup="dialog" aria-label="More agents" href="/docs"><span aria-hidden="true">•••</span></a>
+      ${crew.map(([name, icon, host]) => `<a tabindex="0" data-open-add data-setup="${host}" data-app="${name}" aria-haspopup="dialog" aria-label="Add to ${name}${host === "agents" ? " (experimental)" : ""}" href="/docs"><img src="/art/apps/${icon}.svg" alt="" width="22" height="22">${name}</a>`).join("")}
+      <a class="more-agents" tabindex="0" data-open-add data-setup="agents" aria-haspopup="dialog" aria-label="More agents" href="/docs"><span aria-hidden="true">•••</span></a>
     </div>
   </div>
   <div class="crew" role="group" aria-label="Choose your app">
     <div class="photo">
-      <img width="1440" height="1200" fetchpriority="high" alt="Six little robots show off the tools they found in a drawer." src="/art/crew.webp">
-      <video muted playsinline preload="none" aria-hidden="true" tabindex="-1" width="864" height="720" data-src="/art/crew.mp4" data-poster="/art/drawer-shut.webp"></video>
+      <img width="1440" height="1200" fetchpriority="high" alt="ChatGPT and Claude bump fists as Codex catches a pencil and Grok Bot snaps a photo." src="/art/crew.webp">
+      <video muted playsinline preload="none" aria-hidden="true" tabindex="-1" width="960" height="800" data-src="/art/crew.mp4" data-poster="/art/drawer-shut.webp"></video>
       <div class="faces">${crew.map(robot).join("")}</div>
     </div>
     <div class="cue">
       <span>Pick a robot for setup</span>
-      <button id="names" type="button" aria-pressed="false">
+      <button id="names" tabindex="0" type="button" aria-pressed="false">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 3h9l9 9-9 9-9-9z"/><circle cx="8" cy="8" r="1"/></svg>
         <span>Show names</span>
       </button>
-      <button type="button" id="intro">
+      <button type="button" id="intro" tabindex="0">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="M4 10a8 8 0 1 1 2 7M4 4v6h6"/></svg>
         <span>Replay</span>
       </button>
@@ -160,7 +153,7 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
 .watch small{font-size:14px;font-weight:480;color:#68645f}
 .cost{font-size:15px;font-weight:460;letter-spacing:-.018em;color:#5f5c55;margin:14px 0 17px}
 .hosts{gap:clamp(16px,2vw,26px)}
-.hosts a{font-size:16px;font-weight:630;gap:6px}
+.hosts a{white-space:nowrap;font-size:16px;font-weight:630;gap:6px}
 .hosts .more-agents{justify-content:center;min-width:44px;margin-inline:-8px}
 .more-agents span{display:grid;place-items:center;background:#ebe9e4;width:29px;height:29px;border-radius:50%;font-size:12px;letter-spacing:.03em}
 .hosts img{width:23px;height:23px}
@@ -172,22 +165,22 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
 .running .photo>img,.running .faces{visibility:hidden}
 .photo>video{opacity:0}
 .running .photo>video{opacity:1}
-.robot{position:absolute;transform:translate(-50%,-50%);background:transparent;cursor:pointer;min-width:48px;min-height:48px;width:21%;height:22%;border:0;border-radius:32%;padding:0}
+.robot{position:absolute;transform:translate(-50%,-50%);background:transparent;cursor:pointer;min-width:48px;min-height:48px;width:25%;height:28%;border:0;border-radius:32%;padding:0}
 .robot span{display:none;position:absolute;left:50%;bottom:100%;transform:translateX(-50%);padding:7px 12px;color:#fff;background:var(--ink);border-radius:11px;box-shadow:0 3px 14px #19140828;font:600 14px/1.25 var(--sans);white-space:nowrap}
 .crew:not(.named) .robot[data-setup=agents] span:after{content:" (experimental)"}
-.crew:not(.named) .robot[data-setup=agents]:not([data-app="ChatGPT Dots"]) span{left:auto;right:0;transform:none}
+.crew:not(.named) .robot[data-setup=agents] span{left:auto;right:0;transform:none}
 .robot:focus-visible{outline:3px solid white;box-shadow:0 0 0 7px var(--signal-ink)}
 .robot:focus-visible span{display:block}
 @media(hover:hover){
   .robot:hover span{display:block}
-  .crew:not(.named) .robot:hover span,.robot:focus-visible span{z-index:2}
+  .robot:hover,.robot:focus-visible{z-index:2}
   .robot:hover{box-shadow:0 0 0 3px #ffffffd9,0 2px 12px #24100020}
 }
 .cue,.cue button{display:flex;justify-content:center;align-items:center;gap:7px}
 .cue{min-height:44px;font-size:14px;font-weight:480;letter-spacing:-.025em;color:#625f58}
 .cue button{border:0;background:transparent;min-height:44px;font:620 14px/1 var(--sans);letter-spacing:-.02em;color:var(--ink);cursor:pointer;padding:0 9px}
 .cue svg{width:17px}
-.crew.named .robot span{display:block;bottom:auto;top:88%;left:50%;right:auto;transform:translateX(-50%);padding:3px 8px;font-size:13px;box-shadow:0 2px 6px #0002;color:var(--ink);background:white;border:1px solid #14141321}
+.crew.named .robot span{display:block;bottom:auto;top:88%;left:50%;right:auto;transform:translateX(-50%);padding:4px 9px;font-size:14px;box-shadow:0 2px 6px #0002;color:var(--ink);background:white;border:1px solid #14141321}
 .running #names,.running #intro svg,.running .cue>span{display:none}
 .cue button:hover{color:var(--signal-ink)}
 .scene{position:relative;isolation:isolate;aspect-ratio:7/4;overflow:hidden;clip-path:inset(2px);margin:-18px 0 -19px}
@@ -262,8 +255,9 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
   .actions,.hosts{justify-content:center;gap:clamp(11px,4vw,20px)}
   .cost{margin:12px 0 8px}
   .crew{width:min(104%,445px);margin:-4px -2% 0;align-self:center;flex-shrink:0}
-  .hosts{gap:clamp(8px,2.6vw,18px)}
-  .hosts a{font-size:clamp(12px,3.45vw,15px)}
+  .hosts{gap:clamp(6px,2.05vw,16px)}
+  .hosts a{font-size:clamp(12px,3.36vw,15px);gap:3px}
+  .hosts img{width:clamp(16px,4.52vw,19px);height:clamp(16px,4.52vw,19px)}
   .browse{align-items:stretch;flex-direction:column;gap:18px;padding:34px 0 4px}
   .browse .search{width:100%;max-width:none}
   .examples{padding:32px 0}
@@ -299,7 +293,7 @@ h1 em{display:block;font:italic 700 1.02em/.99 "Times New Roman",Times,serif;let
   .cue{flex-wrap:wrap;row-gap:0;min-height:65px}
   .cue>span{width:100%}
   .actions{gap:10px}
-  .hosts{gap:6px}
+  .hosts{gap:5px}
   .hosts a{gap:2px}
   .hosts img{width:16px;height:16px}
   .install{padding:0 12px;gap:7px;font-size:15px}

@@ -6,17 +6,16 @@ test("@showcase first screen opens setup for each app on desktop and mobile", as
     await page.setViewportSize({ width, height: width > 600 ? 800 : 568 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     await expect(page.locator(".hero .install")).toBeInViewport({ ratio: 1 });
-    for (const [name, host] of [["ChatGPT", "chatgpt"], ["Claude", "claude"], ["Cursor", "code"], ["Codex", "code"]]) {
+    for (const [name, host] of [["ChatGPT", "chatgpt"], ["Claude", "claude"], ["Codex", "code"], ["Grok Bot (experimental)", "agents"]]) {
       const shortcut = page.getByRole("link", { name: "Add to " + name, exact: true });
       await shortcut.click();
       await expect(page).toHaveURL("/#add-" + host);
       await expect(page.locator("#panel-" + host)).toBeVisible();
-      if (name === "Cursor") {
-        const action = page.locator('[data-deeplink="cursor"]');
-        await expect(action).toHaveAttribute("href", /^cursor:/);
-        await expect(action).toBeFocused();
+      if (host === "agents") {
+        await expect(page.locator("#panel-agents details[open] summary")).toHaveText("Grok Bot");
       }
       if (name === "Codex") {
+        await expect(page.locator('[data-deeplink="cursor"]')).toHaveAttribute("href", /^cursor:/);
         await expect(page.locator('[data-copy="codex"]')).toBeFocused();
         await page.locator('[data-copy="codex"]').click();
         expect(await page.evaluate(() => window.copied)).toBe("codex mcp add tooldrawer --url https://tooldrawer.app/mcp");
@@ -111,16 +110,17 @@ test("@showcase intro finishes once, scroll interrupts replay and the slider dir
   expect(requests.filter(url => /\.mp3$|\/examples\/.*\.mp4$|models\.tooldrawer\.app/.test(url))).toEqual([]);
 });
 
-test("@showcase reduced motion skips the intro download and six robots open the right setup", async ({ page }) => {
+test("@showcase reduced motion skips the intro download and four robots open the right setup", async ({ page }) => {
   const requests = [];
   page.on("request", r => requests.push(r.url()));
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
   await page.locator("#names").tap();
-  await expect(page.locator(".robot span:visible")).toHaveCount(6);
+  await expect(page.locator(".robot span:visible")).toHaveCount(4);
   const bots = page.locator(".robot");
-  for (const [i, host] of ["chatgpt", "claude", "agents", "code", "agents", "agents"].entries()) {
+  await expect(bots).toHaveText(["ChatGPT", "Claude", "Codex", "Grok Bot"]);
+  for (const [i, host] of ["chatgpt", "claude", "code", "agents"].entries()) {
     const bot = bots.nth(i);
     const app = await bot.getAttribute("data-app");
     const { width, height } = await bot.boundingBox();
@@ -165,8 +165,8 @@ test("@showcase autoplay denial leaves setup and manual playback available", asy
   await page.locator("#intro").tap();
   await expect.poll(() => page.locator(".photo video").evaluate(v => v.currentTime)).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Skip intro" }).tap();
-  await page.locator('.robot[data-app="Meta Muse"]').tap();
-  await expect(page.locator("#panel-agents details[open] summary")).toHaveText("Meta Muse");
+  await page.locator('.robot[data-app="Grok Bot"]').tap();
+  await expect(page.locator("#panel-agents details[open] summary")).toHaveText("Grok Bot");
 });
 
 test("@showcase a slow intro never blocks setup or starts behind the dialog", async ({ page }) => {
@@ -200,4 +200,30 @@ test("@showcase failed sample recovers on retry and animates its own scene", asy
   const image = page.locator(".scene img").first();
   const pose = () => image.evaluate(el => el.style.transform);
   await expect.poll(pose).not.toEqual(await pose());
+});
+
+test("@showcase keyboard visits the four faces in order and focus returns after a tap", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await page.locator(".more-agents").focus();
+  for (const app of ["ChatGPT", "Claude", "Codex", "Grok Bot"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.locator(`.robot[data-app="${app}"]`)).toBeFocused();
+  }
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#names")).toBeFocused();
+
+  const chat = page.locator('.robot[data-app="ChatGPT"]');
+  // Simulate a browser that does not focus the button on pointer down.
+  await chat.evaluate(el => el.addEventListener("mousedown", e => e.preventDefault(), { once: true }));
+  await chat.tap();
+  await expect(page.locator("#panel-chatgpt")).toBeVisible();
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let count = 0; count < 10; count++) {
+      await page.keyboard.press(key);
+      await expect(page.locator("#addModal :focus")).toHaveCount(1);
+    }
+  }
+  await page.keyboard.press("Escape");
+  await expect(chat).toBeFocused();
 });
