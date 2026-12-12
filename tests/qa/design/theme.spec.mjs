@@ -126,14 +126,15 @@ test("@design @mcp @embedded Voice preserves edits, selection and control hierar
   expect(downloads).toEqual([]);
 });
 
-test("@design embedded Voice keeps its text and speed when the controls change", async ({ page, request }) => {
+test("@design embedded Voice keeps native speed and text when toggling sound", async ({ page, request }) => {
   const frame = await mountVoice(page, request);
   const text = await frame.locator("#v-reader").innerText();
-  await frame.getByRole("button", { name: "Tactile" }).click();
-  const dial = frame.getByRole("slider", { name: "Playback speed" });
-  await dial.press("ArrowRight");
-  await expect(dial).toHaveAttribute("aria-valuenow", "1.25");
-  await frame.getByRole("button", { name: "Minimal" }).click();
+  await expect(frame.locator("[data-mode], .speed-dial")).toHaveCount(0);
+  await frame.getByRole("combobox", {name:"Playback speed"}).selectOption("1.25");
+  const sound = frame.getByRole("button", {name:"Sound effects"});
+  await expect(sound).toHaveAttribute("aria-pressed","false");
+  await sound.click();
+  await expect(sound).toHaveAttribute("aria-pressed","true");
   await expect(frame.locator("#v-speed")).toHaveValue("1.25");
   expect(await frame.locator("#v-reader").innerText()).toEqual(text);
   expect(await page.evaluate(() => window.hostDownloads)).toEqual([]);

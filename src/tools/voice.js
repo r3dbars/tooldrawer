@@ -1,4 +1,3 @@
-import { attachDial } from "../ui/tactile.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { voiceFrame } from "./voice-frame.js";
 import { deviceSpeech } from "./device-speech.js";
@@ -309,7 +308,6 @@ export function createVoiceTool({
   const backBtn = $("#v-backBtn");
   const fwdBtn = $("#v-fwdBtn");
   const speed = $("#v-speed");
-  attachDial(speed);
   const wavBtn = $("#v-wavBtn");
   const sendBtn = $("#v-sendBtn");
   let sending = false, sendRevision = 0;
@@ -1231,7 +1229,7 @@ export function createVoiceTool({
     audio.playbackRate = state.speed;
     speed.toggleAttribute("data-adjusted", state.speed !== 1);
     syncSpeedHint();
-    if (document.documentElement.dataset.feel !== "tactile") tick(true);
+    tick(true);
   });
 
   canvas.addEventListener("keydown", e => {

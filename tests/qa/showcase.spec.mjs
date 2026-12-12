@@ -90,8 +90,10 @@ test("@showcase drawer opens once, replay stops on scroll and the chat connects"
   const canvas = page.locator(".word canvas");
   await expect(canvas).toBeVisible();
   await expect(canvas).toBeHidden();
+  await page.evaluate(() => scrollTo({top:200, behavior:"instant"}));
   await page.locator("#intro").tap();
   await expect(canvas).toBeVisible();
+  expect(await page.evaluate(() => scrollY)).toBe(0);
   await page.locator(".see").click();
   await expect(canvas).toBeHidden();
   await expect(page.locator(".opening")).toHaveClass(/ready/);
@@ -110,30 +112,28 @@ test("@showcase drawer opens once, replay stops on scroll and the chat connects"
   await expect(canvas).toBeHidden();
 });
 
-test("@showcase switches finish on the same sample and remembers the speed control in Voice", async ({ page }) => {
+test("@showcase uses native speed controls and remembers sound in Voice", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("td-finish", JSON.stringify(["tactile",true])));
   await page.goto("/");
+  await expect(page.locator("[data-mode], .speed-dial")).toHaveCount(0);
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","false");
   await page.locator("#sound").tap();
   await page.locator('[data-take="heart"]').tap();
   await page.locator("#listen").tap();
   const track = page.locator(".instrument audio").last();
   await expect.poll(() => track.evaluate(a => a.currentTime)).toBeGreaterThan(0);
-  await page.locator('[data-mode="tactile"]').tap();
   await expect(track).toHaveJSProperty("paused", false);
-  const dial = page.locator(".speed-dial");
-  await dial.press("ArrowRight");
+  await page.locator("#sample-speed").selectOption("1.25");
   await expect(track).toHaveJSProperty("playbackRate", 1.25);
   await page.locator("#listen").tap();
-  await page.locator('[data-mode="minimal"]').tap();
   await expect(page.locator("#sample-speed")).toHaveValue("1.25");
   await expect(page.locator(".get-track")).toHaveAttribute("download", "heart.mp3");
-  await page.locator('[data-mode="tactile"]').tap();
   await page.goto("/voice");
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","true");
   await page.locator("#sound").tap();
-  await dial.tap();
+  await expect(page.locator("[data-mode], .speed-dial")).toHaveCount(0);
+  await page.locator("#v-speed").selectOption("1.25");
   await expect(page.locator("#v-speed")).toHaveValue("1.25");
-  await page.locator('[data-mode="minimal"]').tap();
   await expect(page.locator("#v-speed")).toBeVisible();
   await page.goto("/");
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","false");
@@ -228,9 +228,10 @@ test("@showcase keyboard visits the four shortcuts in order and focus returns af
   await expect(chat).toBeFocused();
 });
 
-test("@showcase dragging the dial changes speed, and sound effects stay opt-in", async ({ page }) => {
+test("@showcase sound effects stay opt-in and work without persistent storage", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new DOMException("Blocked", "SecurityError"); } });
     window.cues = [];
     const start = AudioBufferSourceNode.prototype.start;
     AudioBufferSourceNode.prototype.start = function(...args) {
@@ -239,19 +240,12 @@ test("@showcase dragging the dial changes speed, and sound effects stay opt-in",
     };
   });
   await page.goto("/");
-  await page.locator('[data-mode=tactile]').tap();
-  const dial = page.locator(".speed-dial");
-  const { x,y,width,height } = await dial.boundingBox();
-  await page.mouse.move(x + width / 2, y + height / 2);
-  await page.mouse.down();
-  await page.mouse.move(x + width / 2, y + height / 2 - 36, { steps: 8 });
-  await page.mouse.up();
-  await expect(dial).toHaveAttribute("aria-valuenow", "1.5");
+  await page.locator('[data-take="heart"]').tap();
   expect(await page.evaluate(() => window.cues)).toEqual([]);
   await page.locator("#sound").tap();
-  await dial.press("ArrowLeft");
-  expect(await page.evaluate(() => window.cues)).toEqual([true,true,true]);
+  await page.locator('[data-take="nova"]').tap();
+  expect(await page.evaluate(() => window.cues)).toEqual([true,true,true,true]);
   await page.locator("#sound").tap();
-  await dial.tap();
-  expect(await page.evaluate(() => window.cues)).toHaveLength(3);
+  await page.locator('[data-take="heart"]').tap();
+  expect(await page.evaluate(() => window.cues)).toHaveLength(4);
 });

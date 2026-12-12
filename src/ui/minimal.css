@@ -1,15 +1,14 @@
-/* The same player keeps its place, its voice and its playhead in both finishes. */
 .mast,.hero{background:#5421e2;color:#fffaf0}
 .mast{position:sticky;top:0;z-index:8}
-.mast .nav,.hero .hosts,.hero .actions,.hero .preview-tools,.feel,.deck-label,.soundline,.voice-keys,.browse,#film>div{display:flex;align-items:center}
+.mast .nav,.hero .hosts,.hero .actions,.deck-label,.soundline,.voice-keys,.browse,#film>div{display:flex;align-items:center}
 .mast .nav{width:min(93%,1220px);margin:auto;gap:18px;padding:12px 0;font:620 15px/1 var(--sans);letter-spacing:-.025em}
 .mast .nav a,.mast button,.hero button,.hero a,.hero select{cursor:pointer;text-decoration:none}
 .mast button,.hero button,.hero select{appearance:none;border:0;background:none;color:inherit;font:inherit;padding:0;letter-spacing:inherit}
 .mast .nav a,.mast button,.hero .hosts a,.hero button,.get-track,.see{display:inline-flex;align-items:center;justify-content:center;min-height:44px;gap:7px}
 .mast .home-mark{margin-right:auto}
 .home-mark svg{width:44px;height:44px}
-.mast .git-link,.mast #sound{min-width:44px}
-.mast .git-link svg,.mast #sound svg{width:22px;height:22px}
+.mast #intro,.mast #sound{min-width:44px}
+.mast #intro svg,.mast #sound svg{flex:none;width:22px;height:22px}
 .mast #sound{position:relative;padding-inline:8px;border-radius:24px}
 #sound[aria-pressed=true]{background:#fff2}
 .mast .nav .btn,.hero .install{background:#fffaf0;color:#331090;border-radius:99px;gap:0;font-weight:730;letter-spacing:-.025em}
@@ -27,15 +26,9 @@
 .hero .hosts img{filter:brightness(0) invert(1)}
 .hero .more-agents{min-width:44px;letter-spacing:2px}
 .bench{width:min(100%,614px);margin:32px auto 0}
-.preview-tools{justify-content:space-between;margin-bottom:10px;font:640 14px/1 var(--sans);letter-spacing:-.025em}
-.feel{background:#22056657;border-radius:50px;padding:3px}
-.feel button{padding:0 16px;border-radius:24px}
-.feel button[aria-pressed=true]{background:#fffaf0;color:#3816a0}
-.feel button:before{content:"";width:10px;height:10px;border-radius:50%;background:#ff621e}
-.feel [data-mode=tactile]:before{background:radial-gradient(at 30% 20%,white,#ad88ff 35%,#5513e0 80%);box-shadow:0 0 0 1px #fff5}
 #intro{padding:0 8px}
 #intro svg,.see svg{width:17px;height:17px}
-.instrument{position:relative;display:grid;grid-template-columns:70px 1fr auto 44px;align-items:center;gap:16px 14px;background:#fffaf2;color:#231b35;border-radius:34px;padding:24px 28px 30px;text-align:left;box-shadow:0 3px #d9cfe9;--dial-size:62px}
+.instrument{position:relative;display:grid;grid-template-columns:70px 1fr auto 44px;align-items:center;gap:16px 14px;background:#fffaf2;color:#231b35;border-radius:34px;padding:24px 28px 30px;text-align:left;box-shadow:0 3px #d9cfe9}
 .deck-label{grid-column:1/3;grid-row:1;gap:8px;font-size:31px;letter-spacing:-.06em;font-weight:820}
 .deck-label svg{width:26px;color:#6027ec}
 .get-track{grid-column:4;grid-row:1;color:#5924e6;border-radius:14px}
@@ -43,11 +36,11 @@
 .voice-keys{grid-column:3;grid-row:1;gap:2px;background:#efe9ff;border-radius:24px;padding:3px;font:690 15px/1 var(--sans);letter-spacing:-.025em;color:#5023cd}
 .voice-keys button{min-width:74px;border-radius:22px}
 .voice-keys button[aria-pressed=true]{color:white;background:#5924e6}
-.instrument #listen{grid-column:1;grid-row:2;background:#ff541a;aspect-ratio:1;border-radius:50%;color:white;width:100%}
+.instrument #listen{grid-column:1;grid-row:2;background:#fb5219;aspect-ratio:1;border-radius:50%;color:white;width:100%}
 #listen svg{width:44%;stroke-width:4}
 #listen svg+svg,.playing #listen svg:first-child{display:none}
 .playing #listen svg+svg{display:block}
-.readout{grid-row:2;grid-column:2/4;min-width:0;margin-right:28px}
+.readout{grid-row:2;grid-column:2/4;min-width:0;margin-right:40px}
 .script-line{font-size:clamp(16px,3vw,19px);letter-spacing:-.045em;font-weight:610}
 .soundline{gap:13px;font-weight:650;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
 .peaks{flex:1;display:flex;gap:1%;align-items:center;position:relative;height:45px;color:#6027ed}
@@ -55,8 +48,9 @@
 .peaks i.heard{background:#ff5720}
 .peaks input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:ew-resize;margin:0}
 .peaks:focus-within{outline:2px solid #ff7020;border-radius:6px}
-.rate{grid-column:4;grid-row:2;justify-self:end}
-.rate select{min-height:48px;padding-inline:5px;width:64px;text-align:center;border-radius:14px;background:#eee7ff;color:#5324cb;font-weight:720}
+.rate{position:relative;grid-column:4;grid-row:2;justify-self:end}
+.rate:after{content:"";pointer-events:none;position:absolute;right:9px;top:42%;width:6px;height:6px;transform:rotate(45deg);border:solid #5324cb;border-width:0 1.7px 1.7px 0}
+.rate select{min-height:48px;padding-inline:5px;width:76px;text-align:center;font-size:16px;padding-right:18px;border-radius:14px;background:#eee7ff;color:#5324cb;font-weight:720}
 .sample-error:not(:empty){padding-top:14px}
 .hero .actions{margin-top:34px;justify-content:center;gap:26px;font-size:15px;font-weight:580;letter-spacing:-.03em}
 .hero .install{height:52px;font-size:17px;padding:0 24px}
@@ -79,21 +73,21 @@
 @media(max-width:570px){
  .mast .nav{padding:7px 0;gap:5px;width:94%}
  .mast .nav .btn{padding:0 14px;font-size:14px}
- .mast #sound span{display:none}
+ .mast :is(#sound,#intro) span{display:none}
  .mast .tools-nav{padding:0 5px}
  .hero .hosts{display:grid;grid-template-columns:repeat(4,1fr) 44px;gap:0;font-size:clamp(11px,3.4vw,15px);margin-top:16px}
  .hero .hosts a{flex-direction:column;white-space:nowrap}
  .hero .tagline{max-width:20em;margin-top:19px}
- .instrument{grid-template-columns:54px 1fr auto 44px;padding:14px 16px 22px;border-radius:26px;gap:14px 8px;--dial-size:51px}
+ .instrument{grid-template-columns:54px 1fr auto 44px;padding:14px 16px 22px;border-radius:26px;gap:14px 8px}
  .deck-label{font-size:23px;gap:4px}
  .deck-label svg{width:21px}
  .voice-keys{font-size:14px}
  .voice-keys button{min-width:57px}
  .script-line{font-size:clamp(14px,3.9vw,18px);grid-column:1/-1;grid-row:2;text-align:center}
  .readout{display:contents}
- .soundline{grid-column:2/4;grid-row:3;min-width:0;margin-right:9px;gap:6px;font-size:13px}
+ .soundline{grid-column:2/4;grid-row:3;min-width:0;margin-right:29px;gap:6px;font-size:13px}
  .instrument #listen,.rate{grid-row:3}
- .rate select{width:55px;font-size:14px}
+ .rate select{width:71px}
  .hero .actions{gap:18px;font-size:13px}
  .hero .install{font-size:15px;padding:0 14px;height:48px}
  .bench{margin-top:26px}
@@ -114,7 +108,6 @@
  .hero{padding:18px 0 25px}
  .hero .tagline{font-size:16px;margin-top:9px}
  .hero .hosts,.bench{margin-top:10px}
- .preview-tools{margin-bottom:7px}
  .hero .actions{margin-top:18px}
  .instrument{row-gap:6px;padding-block:9px 14px}
 }
@@ -128,19 +121,6 @@
 #watch{display:flex;align-items:center;gap:10px;min-height:48px;background:#eee6ff;color:#4b1cba;padding:0 20px;border-radius:30px;border:0;font:650 16px var(--sans);cursor:pointer}
 #watch svg{width:22px}
 #watch small{font-variant-numeric:tabular-nums}
-html[data-feel=tactile] .instrument{
- background:linear-gradient(165deg,#fffefb,#f6f0e7);
- box-shadow:inset 1px 2px 2px #fff,inset -1px -3px 4px #bfb1a696,0 3px 0 #e0d5cd,0 7px 0 #c1b5c0,0 9px 0 #957f9e,0 11px 6px #26056840,0 22px 30px -13px #260568a3
-}
-html[data-feel=tactile] .voice-keys{background:none;gap:9px;padding:0}
-html[data-feel=tactile] .get-track{width:44px}
-html[data-feel=tactile] .soundline{background:linear-gradient(170deg,#292044,#151029);color:#fffaf0;border-radius:12px;box-shadow:inset 0 3px 5px #090418,0 -1px 0 #9a8eaa,0 2px white;padding:0 12px}
-html[data-feel=tactile] .peaks{color:#ba9aff;height:46px;padding-block:6px}
-html[data-feel=tactile] .script-line{margin-bottom:4px}
-@media(max-width:570px){
- html[data-feel=tactile] .soundline{padding:0 8px}
- html[data-feel=tactile] .script-line{margin:6px 0 0}
-}
 .hero .hosts [data-setup=code] img{filter:none}
 #again,#voice,#lemon,#receipts{scroll-margin-top:78px}
 @media(min-width:761px) and (max-height:860px){.hero .actions{margin-top:32px}}

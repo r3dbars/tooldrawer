@@ -1,9 +1,9 @@
 let ac = null;
 
 function getAudioContext() {
-  if (document.documentElement.dataset.sound === "off") return null;
+  if (document.documentElement.dataset.sound !== "on") return null;
   try {
-    if (!ac) {
+    if (!ac || ac.state === "closed") {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
       ac = new Ctx();
@@ -95,4 +95,59 @@ export function chime(hz) {
   } catch {
     // ignore autoplay restriction
   }
+}
+
+const sounds = {
+  tick: [[0, 970, 0.045]],
+  click: [[0, 510, 0.08], [0.013, 330, 0.04]],
+  open: [[0, 380, 0.065], [0.043, 660, 0.055]],
+  close: [[0, 540, 0.05], [0.034, 270, 0.085]],
+};
+
+// A short contact transient followed by two damped resonances.
+export function cue(kind) {
+  if (!Object.hasOwn(sounds, kind)) return;
+  const audio = getAudioContext();
+  if (!audio) return;
+  try {
+    const now = audio.currentTime;
+    for (const [delay, hz, level] of sounds[kind]) {
+      const rate = audio.sampleRate;
+      const buffer = audio.createBuffer(1, Math.ceil(rate * 0.065), rate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        const t = i / rate;
+        const phase = 2 * Math.PI * hz * t;
+        const attack = (Math.random() - 0.5) * Math.exp(-850 * t);
+        const body = Math.sin(phase) + 0.32 * Math.sin(2.68 * phase);
+        data[i] = level * (attack + body * Math.exp(-125 * t));
+      }
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audio.destination);
+      source.start(now + delay);
+    }
+  } catch {
+    // Audio may be unavailable in an embedded browser.
+  }
+}
+
+// Sound stays off until the user opts in. Some chat hosts disable storage.
+export function setupSound() {
+  const button = document.getElementById("sound");
+  if (!button) return;
+  function apply(on) {
+    document.documentElement.dataset.sound = on ? "on" : "off";
+    button.setAttribute("aria-pressed", String(on));
+    button.title = on ? "Turn off sound effects" : "Turn on sound effects";
+  }
+  let enabled = false;
+  try { enabled = localStorage.getItem("td-sound") === "on"; } catch {}
+  apply(enabled);
+  button.addEventListener("click", () => {
+    enabled = !enabled;
+    apply(enabled);
+    try { localStorage.setItem("td-sound", enabled ? "on" : "off"); } catch {}
+    if (enabled) cue("click");
+  });
 }

@@ -1,4 +1,3 @@
-import { setupFinish } from "./tactile.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
@@ -14,7 +13,7 @@ import {
   toolMatchesQuery,
 } from "../tools/registry.js";
 import { browserLink } from "../tools/controls.js";
-import { tick } from "./sfx.js";
+import { tick, setupSound } from "./sfx.js";
 
 import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
 
@@ -1094,7 +1093,7 @@ function setupResizeObservers() {
 }
 
 export async function boot(host, { syncPage, connectHost }) {
-  setupFinish(appEl);
+  setupSound();
   state.syncPage = syncPage;
   app = host;
   const embedded = app && window.self !== window.top;

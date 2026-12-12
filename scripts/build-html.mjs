@@ -12,16 +12,16 @@ const root = path.resolve(__dirname, "..");
 const tpl = fs.readFileSync(path.join(root, "src/ui/template.html"), "utf8");
 const styles = fs.readFileSync(path.join(root, "src/ui/studio.css"), "utf8");
 // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
-const css = (tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles + "\n" + fs.readFileSync(path.join(root, "src/ui/tactile.css"),"utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]+/gm, "");
+const css = (tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]+/gm, "");
 const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
 const samples = [["Sun Grove","06/12/26","Lemons","12.50"],["Ice House","06/13/26","Ice","4.00"],["Cup Shop","06/14/26","Cups","8.25"]];
 const rows = samples.map(([shop,date,item,total]) => receipt({name:item+".txt",text:[shop,date,item,"TOTAL "+total].join("\n")}));
 const storyHtml = ui("story.html")
   .replace("{{count}}", String(TOOLS_CATALOG.filter(t=>t.status==="live").length))
-  .replace("{{rows}}", JSON.stringify(rows))
+  .replace("{{rows}}", () => JSON.stringify(rows))
   .replace("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
   .replace(/{{icon:(.*?)}}/g, (_,name)=>fs.readFileSync(path.join(root,"public/art/apps",name+".svg"),"utf8").replace("<svg ", '<svg aria-hidden="true" '));
-const homeCSS = [ui("story.css"),ui("tactile.css"),ui("minimal.css")].join("\n");
+const homeCSS = [ui("story.css"),ui("minimal.css")].join("\n");
 const siteCss = css + "\n" + fs.readFileSync(path.join(root, "src/ui/guides.css"), "utf8");
 const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
 const guideJs = fs.readFileSync(path.join(root, "dist/guides.js"), "utf8");

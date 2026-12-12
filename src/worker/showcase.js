@@ -14,7 +14,7 @@ export const navigation = `
  <nav class="nav" aria-label="Primary">
   <a class="home-mark" href="/" aria-label="ToolDrawer home">${BRAND.iconSvg}</a>
   <a aria-label="View tools" href="#drawer" class="tools-nav">Tools</a>
-  <a class="git-link" aria-label="GitHub (private repository)" title="GitHub (private repository)" href="https://github.com/r3dbars/tooldrawer" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#github"/></svg></a>
+  <button id="intro" title="Replay intro" aria-label="Replay intro">${glyph("M3 4v6h6M3.5 9.5a8.5 8.5 0 1 1 .5 6")}<span>Replay intro</span></button>
   <button id="sound" type="button" aria-label="Sound effects" title="Turn on sound effects" aria-pressed="false">
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h4l5-4v14l-5-4H2z"/><path class="muted" d="m16 10 5 5m0-5-5 5"/><path class="audible" d="M15 9q3 3 0 6m3-9q6 6 0 12"/></svg><span>Sound</span>
   </button>
@@ -37,13 +37,6 @@ export const hero = `
     <a class="more-agents" data-open-add data-setup="agents" aria-haspopup="dialog" aria-label="More agents" href="/docs">•••</a>
   </div>
   <div class="bench">
-   <div class="preview-tools">
-     <div class="feel" role="group" aria-label="Control style">
-       <button data-mode="minimal" aria-pressed="true">Minimal</button>
-       <button data-mode="tactile" aria-pressed="false">Tactile</button>
-     </div>
-     <button id="intro" aria-label="Replay intro">${glyph("M3 4v6h6M3.5 9.5a8.5 8.5 0 1 1 .5 6")}Replay</button>
-   </div>
    <div class="instrument" role="group" aria-label="ToolDrawer Voice sample">
      <div class="deck-label">${glyph("M8.7 5.5a3.3 3.3 0 0 1 6.6 0v5a3.3 3.3 0 0 1-6.6 0zM5 10a7 7 0 0 0 14 0M12 17v4M9 21h6")} Voice</div>
      <div class="readout">

@@ -539,13 +539,12 @@
 }
 .stage #play,
 .stage #sample {
-  background: linear-gradient(145deg, #ff843e, #ff4e15 76%);
-  box-shadow: inset 0 2px 3px #ffc390, 0 3px #cf3c0f, 0 6px 9px #a52a1629;
+  background: #fb5219;
+  box-shadow: none;
   color: white;
 }
 .stage :is(#play, #sample):active {
-  translate: 0 2px;
-  box-shadow: inset 0 2px 4px #b22b113d, 0 1px #cf3c0f;
+  filter: brightness(.93);
 }
 #play svg {
   fill: currentColor;

@@ -520,7 +520,7 @@ ${navigation}
   <a class="brand" href="/">${BRAND.iconSvg}ToolDrawer</a>
   <span>Free tools that run on your device.</span>
   <nav aria-label="Footer">
-    <a href="#explainer">How it works</a><a href="/docs">Docs</a><a href="https://github.com/r3dbars/tooldrawer" target="_blank" rel="noopener noreferrer">GitHub (private)</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+    <a href="#explainer">How it works</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
   </nav>
 </footer>
 

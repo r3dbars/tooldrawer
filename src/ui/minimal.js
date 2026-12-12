@@ -1,4 +1,4 @@
-import { attachDial, cue, setupFinish } from "./tactile.js";
+import { cue, setupSound } from "./sfx.js";
 
 // One transparent atlas, 6 by 6. Cells 0–19 open the drawer, 20–35 extend the T.
 export function initLogo() {
@@ -68,7 +68,10 @@ export function initLogo() {
     }
     render(performance.now());
   }
-  replay.onclick = play;
+  replay.onclick = () => {
+    window.scrollTo({top: 0, behavior: "instant"});
+    play();
+  };
   window.addEventListener("scroll", () => { if (scrollY > 40 && word.classList.contains("running")) settle(); }, {passive:true});
   reduced.addEventListener("change", settle);
   document.addEventListener("visibilitychange", () => { if (document.hidden) settle(); });
@@ -77,7 +80,7 @@ export function initLogo() {
 }
 
 export function initPlayer() {
-  setupFinish();
+  setupSound();
   const panel = document.querySelector(".instrument");
   const tracks = [...panel.querySelectorAll("audio")];
   const keys = [...panel.querySelectorAll("[data-take]")];
@@ -89,7 +92,6 @@ export function initPlayer() {
   const heights = [bars.map(b=>b.style.height), [4,4,4,4,4,4,76,86,68,100,98,49,16,29,40,77,66,44,6,45,49,65,74,71,71,59,66,31,48,61,26,70,81,63,33,28,33,38,42,17,4,4,4,4,4,4,4,4].map(n=>n+"%")];
   const error = document.querySelector(".sample-error");
   let active = tracks[0], raf;
-  attachDial(rate);
   rate.onchange = () => { active.playbackRate = Number(rate.value); };
   function sync() {
     cancelAnimationFrame(raf);

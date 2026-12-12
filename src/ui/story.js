@@ -1,5 +1,5 @@
 import { csv } from "../tools/formats.js";
-import { cue } from "./tactile.js";
+import { cue } from "./sfx.js";
 
 export function initStory() {
   const $ = (s) => stage.querySelector(s);
