@@ -60,6 +60,8 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
       await press("Space");
       await expect(copy).toBeFocused();
       await press("Shift+Tab");
+      await expect(modal.locator("#mcpUrlText")).toBeFocused();
+      await press("Shift+Tab");
       const close = modal.locator("[data-close-add]");
       const advanced = modal.locator("summary");
       await checkWrap(page, close, advanced);

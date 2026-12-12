@@ -9,6 +9,11 @@ const serializedIntentFor = runInNewContext(`(${intentFor.toString()})`);
 
 // Keep the drawer searches from qa/swarm/search.spec.mjs and prompts from queries/.
 const searches = [
+  ["Where will viewers look first?", "attention"],
+  ["Pull the figures from my PDF", "charts"],
+  ["Tap an object to cut it out", "grab"],
+  ["Straighten this board photo", "whiteboard"],
+  ["Find the thumbs-up in my video", "takes"],
   ["remove hiss from my voice memo", "clean-audio"],
   ["shorten pauses", "clean-audio"],
   ["check a quote in a PDF", "extract"],

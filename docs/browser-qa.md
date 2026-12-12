@@ -58,7 +58,7 @@ Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic tex
 
 Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, microphone loss, browser history, private links and export integrity. Use `--grep "15 rapid taps"` to reproduce repeated Play and sample changes. This case checks the number of inference workers, which script generated audio, and which audio actually played. Use `--grep "cache access|reading caches|CacheStorage"` to try restricted environments.
 
-`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and all 18 direct and 18 routed launches. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
+`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and all 38 direct and 38 routed launches. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
 ## Reproduce a Voice complaint
 
@@ -86,3 +86,5 @@ Run `QA_DESIGN=1 QA_MODEL_CACHE=1 npm run qa -- 'design/'` to exercise phone and
 Run `QA_MODEL_CACHE=1 npm run qa -- workflows.spec.mjs --fully-parallel --workers=2` for the 20 standalone workflows and a two-form ZIP round trip. Add `QA_DESIGN=1` to retain the synthetic result screens. Run `npm run qa -- embedded.spec.mjs` for simulated chat calls, download consent and explicit text sharing. The isolated model cache covers the mirrored weights. Translation, speaker segmentation, handwriting, sound and face detection still need their upstream model hosts.
 
 The fixtures test output formats, control flow and specific content. They do not establish accuracy on arbitrary voices, faces, receipts or handwriting. Verify important output against the original. Real Claude and ChatGPT sessions and physical mobile devices require separate checks.
+
+For the per-host acceptance matrix, see [ToolDrawer inside Claude and ChatGPT](host-acceptance.md).

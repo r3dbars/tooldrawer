@@ -1,6 +1,6 @@
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL } from "../connectors.js";
-import { GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import { CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -119,6 +119,11 @@ const DRAWER_TOOLS = [
     "Sort English notes or feedback by topic without dropping repeated lines. Choose a list locally, adjust the groups and save TXT.",
     "Optional notes already in chat, one per line. For private notes omit text and paste inside the panel."
   ),
+  drawerTool("attention", "See what might catch the eye first. Choose a screenshot, poster or photo. Adjust the overlay to compare hot spots with your headline or call to action. Warm colors indicate stronger predicted attention. This estimate cannot measure eye movements or clicks. Files are chosen locally."),
+  drawerTool("charts", "Save figures and tables from a PDF as images. Choose an unlocked PDF with up to 30 pages. Review the figures in page order. Check each crop. The detector can miss figures or their captions. Table images keep the original layout as pixels. Files are chosen locally."),
+  drawerTool("grab", "Tap one object to lift it out of a photo. Open a photo containing the object you want. Tap inside the object. Use Choose another to try a different point. Choose a clear object. Fine details and overlapping items can merge into the selection. Files are chosen locally."),
+  drawerTool("whiteboard", "Straighten a board photo and soften shadows. Choose a photo with the whole board visible. Drag the four corners to the board edges. Visible edges help. If a corner is missing, adjust it manually. Faint marks can wash out during cleanup. Files are chosen locally."),
+  drawerTool("takes", "Find video takes marked with a thumbs-up. Open a video with a thumbs-up after each good take. Choose a take and adjust its start and end in seconds. Hold a thumbs-up for a second after each take. Brief gestures can be missed. Clip boundaries are approximate. Files are chosen locally."),
   drawerTool("trace", "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Adjust the amount of detail and the ink darkness. Files are chosen locally."),
   drawerTool("erase", "Brush away a small object in a photo. Pick a picture and adjust the brush size. Paint over a small distraction and choose Erase. Files are chosen locally."),
   drawerTool("compare", "Compare revisions and see exactly what moved. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
@@ -204,7 +209,7 @@ const TOOLS = [
         },
         text: {
           type: "string",
-          description: "Optional text already in chat for Voice, Audiobook, Redact, What Changed?, Wrong Client Check or Fit This Thread. Pick private files in the local panel.",
+          description: "Optional text already in chat for Voice, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
         },
         voice: {
           type: "string",
@@ -394,15 +399,17 @@ async function computeClaudeDomain(mcpUrl) {
   return `${hex.slice(0, 32)}.claudemcpcontent.com`;
 }
 
-function isOpenAIRequest(request) {
+function resourceHost(request) {
   const ua = (request.headers.get("user-agent") || "").toLowerCase();
-  return ua.includes("openai") || ua.includes("chatgpt");
+  const openai = /openai|chatgpt/.test(ua);
+  const claude = /anthropic|claude/.test(ua);
+  if (openai === claude) return null;
+  return openai ? "openai" : "claude";
 }
 
-async function buildUiMeta(request) {
+async function buildUiMeta(request, host) {
   const origin = new URL(request.url).origin;
   const mcpUrl = new URL("/mcp", request.url).toString();
-  const isOpenAI = isOpenAIRequest(request);
   const meta = {
     prefersBorder: true,
     csp: {
@@ -414,7 +421,8 @@ async function buildUiMeta(request) {
       clipboardWrite: {},
     },
   };
-  meta.domain = isOpenAI ? "https://tooldrawer.app" : await computeClaudeDomain(mcpUrl);
+  if (host === "openai") meta.domain = "https://tooldrawer.app";
+  if (host === "claude") meta.domain = await computeClaudeDomain(mcpUrl);
   return meta;
 }
 
@@ -492,9 +500,9 @@ async function handleRpc(msg, request) {
   }
 
   const origin = new URL(request.url).origin;
-  const isOpenAI = isOpenAIRequest(request);
-  const uiMeta = await buildUiMeta(request);
-  const resourceMeta = buildResourceMeta(uiMeta, isOpenAI);
+  const host = resourceHost(request);
+  const resourceMeta = method === "resources/read" || method === "resources/list"
+    ? buildResourceMeta(await buildUiMeta(request, host), host === "openai") : undefined;
 
   switch (method) {
     case "initialize":
@@ -502,8 +510,8 @@ async function handleRpc(msg, request) {
         protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(params?.protocolVersion)
           ? params.protocolVersion : "2025-06-18",
         capabilities: {
-          tools: { listChanged: true },
-          resources: { listChanged: true },
+          tools: {},
+          resources: {},
           extensions: {
             "io.modelcontextprotocol/ui": {
               mimeTypes: [RESOURCE_MIME_TYPE],
@@ -559,6 +567,10 @@ async function handleRpc(msg, request) {
       }
 
       if (name === "open_tool") {
+        const tool = getToolById(args.tool_id.trim().toLowerCase());
+        const direct = TOOLS.find(t => t.name === tool?.mcpToolName);
+        if (direct && Object.keys(args).some(key => key !== "tool_id" && !Object.hasOwn(direct.inputSchema.properties, key)))
+          return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.");
         return jsonRpcOk(id, buildOpenToolResult(args, origin));
       }
 
@@ -729,6 +741,11 @@ ${urls.join("\n")}
       }
     }
 
+    if (isReadMethod && Object.hasOwn(CHUNKS, url.pathname)) {
+      return new Response(request.method === "HEAD" ? null : CHUNKS[url.pathname], {
+        headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=31536000, immutable" },
+      });
+    }
     if (isReadMethod && ["/tools.css","/tools.js","/guides.js"].includes(url.pathname)) {
       const js = url.pathname.endsWith(".js");
       const [version, data] = url.pathname === "/guides.js" ? [GUIDE_VERSION,GUIDE_JS] :

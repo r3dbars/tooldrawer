@@ -120,7 +120,7 @@ function serve(run) {
       const result = await run(data, progress => self.postMessage({ progress }));
       self.postMessage({ result }, result.audio ? [result.audio.buffer, result.peaks.buffer] : []);
     } catch (err) {
-      self.postMessage({ error: String(err?.message || err) });
+      self.postMessage({ errorName: err?.name, error: String(err?.message || err) });
     }
   };
   self.postMessage({ started: true });
@@ -263,7 +263,7 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
             arm(stallMs);
             send();
           } else if (data.progress) progress(data.progress);
-          else if (data.error) finish(new Error(data.error));
+          else if (data.error) finish(Object.assign(new Error(data.error), { name: data.errorName || "Error" }));
           else finish(null, data.result);
         };
         // Wait for startup before detaching PCM. A blocked worker can still
@@ -338,7 +338,7 @@ export function createEngine(kind, { stallMs = 60000, inferenceMs = 90000 } = {}
       } catch (err) {
         if (generation !== revision || !useGPU) throw err;
         // Retry once in a fresh CPU runtime. Never retry a cancelled job.
-        if (networkError(err) || /loading stalled/i.test(err.message)) throw err;
+        if (err.name === "QuotaExceededError" || networkError(err) || /loading stalled/i.test(err.message)) throw err;
         useGPU = false;
         onProgress({ phase: "fallback", gpu: false });
         return attempt(input, false, onProgress);
@@ -368,7 +368,7 @@ function networkError(err) {
 
 export function modelError(err) {
   if (/stalled|local engine stopped/i.test(err.message)) return err.message;
-  if (/quota|storage full|not enough (disk )?space/i.test(err.message))
+  if (err.name === "QuotaExceededError" || /quota|storage full|not enough (disk )?space/i.test(err.message))
     return "There isn’t enough browser storage for the model. Free up space and try again.";
   if (networkError(err)) {
     return "Could not download the local model. Check your connection and try again.";

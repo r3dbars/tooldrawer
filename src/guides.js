@@ -5,6 +5,106 @@ import { examples } from "./examples.js";
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
   ...workflowGuides,
+  attention: {
+    input: "Screenshot, photo or poster",
+    output: "Heatmap PNG",
+    limit: "Warm colors indicate stronger predicted attention. This estimate cannot measure eye movements or clicks.",
+    linkText: "Predict attention on my landing page",
+    title: "Attention Heatmap | Predict attention on my landing page",
+    description: "See what might catch the eye first. Adjust the overlay to compare hot spots with your headline or call to action. Save the heatmap for your design review.",
+    heading: "How to see what stands out in a design",
+    steps: [
+      "Choose a screenshot, poster or photo.",
+      "Adjust the overlay to compare hot spots with your headline or call to action.",
+      "Save the heatmap for your design review."
+    ],
+    question: "Does this track viewers?",
+    answer: "No. The model looks only at the pixels in the image you choose. Use a real usability test to learn what people actually notice.",
+    related: [
+      "grab",
+      "upscale"
+    ]
+  },
+  charts: {
+    input: "PDF · up to 30 pages",
+    output: "PNG files or ZIP",
+    limit: "Up to 50 crops or 48 MB of PNGs. Check the edges for missing labels and captions.",
+    linkText: "Extract charts from a PDF report",
+    title: "Pull the Charts | Extract charts from a PDF report",
+    description: "Save figures and tables from a PDF as images. Review the figures in page order. Save a single PNG or download all the crops together.",
+    heading: "How to save figures from a PDF",
+    steps: [
+      "Choose an unlocked PDF with up to 30 pages.",
+      "Review the figures in page order.",
+      "Save a single PNG or download all the crops together."
+    ],
+    question: "Can I edit the numbers?",
+    answer: "For editable cells, open Spreadsheet with a screenshot of the table. Here you get a PNG of each figure.",
+    related: [
+      "spreadsheet",
+      "extract"
+    ]
+  },
+  grab: {
+    input: "JPG, PNG or WebP",
+    output: "Transparent PNG",
+    limit: "Choose a clear object. Fine details and overlapping items can merge into the selection.",
+    linkText: "Tap to cut out one object in my photo",
+    title: "Grab Anything | Tap to cut out one object in my photo",
+    description: "Tap one object to lift it out of a photo. Tap inside the object. Use Choose another to try a different point. Check the edges against the grid and save a transparent PNG.",
+    heading: "How to lift one object out of a photo",
+    steps: [
+      "Open a photo containing the object you want.",
+      "Tap inside the object. Use Choose another to try a different point.",
+      "Check the edges against the grid and save a transparent PNG."
+    ],
+    question: "How do I refine the selection?",
+    answer: "Choose another point well inside the object, away from a shared edge. For a small subject, crop your original photo first.",
+    related: [
+      "cutout",
+      "erase"
+    ]
+  },
+  whiteboard: {
+    input: "JPG, PNG or WebP",
+    output: "Straightened PNG",
+    limit: "Visible edges help. If a corner is missing, adjust it manually. Faint marks can wash out during cleanup.",
+    linkText: "Straighten my whiteboard photo",
+    title: "Whiteboard Rescue | Straighten my whiteboard photo",
+    description: "Straighten a board photo and soften shadows. Drag the four corners to the board edges. Straighten the photo, compare the cleanup and save a PNG.",
+    heading: "How to straighten a whiteboard photo",
+    steps: [
+      "Choose a photo with the whole board visible.",
+      "Drag the four corners to the board edges.",
+      "Straighten the photo, compare the cleanup and save a PNG."
+    ],
+    question: "What if the edges are hard to see?",
+    answer: "Use the numbers to place each corner in order, starting at the top left. Pick Original color to keep faint marker strokes.",
+    related: [
+      "extract",
+      "attention"
+    ]
+  },
+  takes: {
+    input: "Short video · up to 2 minutes",
+    output: "Video clip or timing notes",
+    limit: "Hold a thumbs-up for a second after each take. Brief gestures can be missed. Clip boundaries are approximate.",
+    linkText: "Find thumbs up markers in my video",
+    title: "Keep That Take | Find thumbs up markers in my video",
+    description: "Find video takes marked with a thumbs-up. Choose a take and adjust its start and end in seconds. Preview the range and save a video or its timings.",
+    heading: "How to find a take by a thumbs-up",
+    steps: [
+      "Open a video with a thumbs-up after each good take.",
+      "Choose a take and adjust its start and end in seconds.",
+      "Preview the range and save a video or its timings."
+    ],
+    question: "How should I mark a take?",
+    answer: "Hold one thumb up in view for a full second after each take. Keep the tab visible while saving. Use the timing file for precise cuts in an editor.",
+    related: [
+      "clip",
+      "caption"
+    ]
+  },
   upscale: {
     input: "Small JPG, PNG or WebP",
     output: "PNG at three times the width and height",

@@ -1,11 +1,12 @@
 import { workflows } from "../../src/tools/workflow-list.js";
+import { createHash } from "node:crypto";
 import { devices } from "@playwright/test";
 import { test, expect, rpc, wav } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
   ["transcribe_audio", "transcribe", "Transcribe", "Start recording"],
-  ["read_aloud", "voice", "Voice", "Send to chat", { text: "A story from chat.", voice: "af_nova" }],
+  ["read_aloud", "voice", "Voice", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["redact", "redact", "Redact", "Review text", { text: "Write to alex@example.org." }],
   ["clean_audio", "clean-audio", "Clean Audio", "Choose a recording"],
   ["cutout", "cutout", "Cutout", "Choose a photo"],
@@ -19,6 +20,11 @@ const calls = [
   ["compare", "compare", "What Changed?", "Choose the original", {"text": "Sample draft."}],
   ["client_check", "client-check", "Wrong Client Check", "Choose a proposal", {"text": "Sample draft."}],
   ["fit_thread", "fit-thread", "Fit This Thread", "Choose a thread", {"text": "Sample draft."}],
+  ["attention", "attention", "Attention Heatmap", "Choose a design"],
+  ["charts", "charts", "Pull the Charts", "Choose a PDF"],
+  ["grab", "grab", "Grab Anything", "Choose a photo"],
+  ["whiteboard", "whiteboard", "Whiteboard Rescue", "Choose a board photo"],
+  ["takes", "takes", "Keep That Take", "Choose a video"],
   ["upscale", "upscale", "Photo Upscaler", "Choose a small photo"],
   ["cluster", "cluster", "Note Sorter", "Continue", { text: "Book a flight to Rome\nSend the invoice\nReserve a hotel in Rome" }],
   ["dumpling", "dumpling", "Dumpling Double", "Choose a selfie"],
@@ -31,7 +37,8 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
   const { uri } = resources[0];
   const { contents } = await rpc(request, "resources/read", { uri }, headers);
   if (host === "ChatGPT") expect(contents[0]._meta.ui.domain).toBe("https://tooldrawer.app");
-  else expect(contents[0]._meta.ui.domain).toMatch(/\.claudemcpcontent\.com$/);
+  else if (host === "Claude") expect(contents[0]._meta.ui.domain).toMatch(/\.claudemcpcontent\.com$/);
+  else expect(contents[0]._meta.ui.domain).toBeUndefined();
   await page.goto("/health");
   // The embedded bundle is self-contained. Serve its artwork locally and block model downloads.
   await page.route("**/*", async route => {
@@ -46,12 +53,16 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
     const frame = document.querySelector("iframe");
     window.methods = [];
     window.saves = [];
+    window.downloads = [];
     window.sent = [];
     window.addEventListener("message", event => {
       if (event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
       const { method, params, id } = event.data;
       window.methods.push(method);
-      if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
+      if (method === "ui/download-file") {
+        window.downloads.push(params.contents);
+        window.saves.push(params.contents[0].resource);
+      }
       if (method === "ui/update-model-context") window.sent.push(params);
       if (id == null) return;
       if (method === "ui/update-model-context" && window.delaySend) {
@@ -78,6 +89,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
 
 for (const [profile, { defaultBrowserType, ...options }] of [
   ["@mobile 320", { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true }],
+  ["@mobile 375", { viewport: { width: 375, height: 667 }, isMobile: true, hasTouch: true }],
   ["@mobile 390", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
   ["@mobile @iphone Duo cover", { viewport: { width: 466, height: 678 }, isMobile: true, hasTouch: true }],
   ["@mobile @iphone Duo open", { viewport: { width: 951, height: 669 }, isMobile: true, hasTouch: true }],
@@ -111,9 +123,10 @@ for (const [profile, { defaultBrowserType, ...options }] of [
           await expect(app.getByRole("button", { name: "Switch tool. " + label + " is open." })).toBeVisible();
           await expect(panel).toHaveCount(1);
           await expect(panel).toHaveAttribute("data-panel", id);
-          const control = panel.getByRole("button", { name: action });
+          const control = id === "voice" ? panel.locator("#v-playBtn") : panel.getByRole("button", { name: action });
           await expect(control).toBeVisible();
           await expect(control).toBeEnabled();
+          await control.click({ trial: true });
           if (id === "voice") {
             await expect(panel.locator("#v-reader")).toHaveText(args.text);
             await panel.locator(".voices summary").click();
@@ -199,14 +212,21 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
         await ready();
       }
       if (id === "caption") await panel.locator(".cue").first().fill("An edited line.");
-      if (id === "spreadsheet") await panel.locator("tr").last().locator("input").last().fill("43.21");
+      if (id === "spreadsheet") {
+        await expect(panel.getByText(/Source includes filenames/)).toBeVisible();
+        const cells = panel.locator("tr").last().locator("input");
+        await cells.first().clear();
+        await cells.last().fill("43.21");
+      }
       if (id === "erase") await panel.locator(".brush").click();
-      const analyze = { cluster: "Group notes", erase: "Erase", compare: "Compare versions", "client-check": "Check names", "fit-thread": "Find excerpts" };
+      if (id === "grab") { await panel.locator(".visual-touch").click(); await ready(); }
+      const analyze = { whiteboard: "Straighten", cluster: "Group notes", erase: "Erase", compare: "Compare versions", "client-check": "Check names", "fit-thread": "Find excerpts" };
       if (analyze[id]) {
         await click(analyze[id]);
         await ready();
       }
       const save = {
+        grab: "Save transparent PNG", attention: "Save PNG", charts: "Save PNG", whiteboard: "Save PNG", takes: "Save timing TXT",
         cluster: "Save TXT", upscale: "Save PNG",
         trace: "Save PNG", erase: "Save PNG", dumpling: "Save GIF",
         compare: "Save TXT", "client-check": "Save TXT", "fit-thread": "Save TXT",
@@ -214,20 +234,39 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
         cutout: "Save transparent PNG", spreadsheet: "Save CSV", extract: "Save TXT",
         redact: "Save TXT", audiobook: "Save WAV",
       };
+      if (id === "clip") {
+        await click(save[id]);
+        await app.getByRole("dialog").getByText("Close").click();
+        await panel.getByLabel("Start in seconds").fill("0.5");
+        await panel.getByLabel("End in seconds").fill("1.75");
+        await expect(panel.locator('.quotes [aria-pressed="true"]')).toHaveCount(0);
+      }
       await click(save[id]);
     }
     expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
     await app.getByRole("button", { name: "Save via chat app" }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
     const file = await page.evaluate(() => window.saves[0]);
+    expect(await page.evaluate(() => window.downloads[0].map(item => item.type))).toEqual(["resource"]);
+    if (file.text) expect(file).not.toHaveProperty("blob");
+    if (id === "clip") {
+      const expected = await panel.locator("audio").evaluate(async audio => {
+        const source = await (await fetch(audio.src)).arrayBuffer();
+        const rate = new DataView(source).getUint32(28, true);
+        const pcm = source.slice(44 + rate * 0.5, 44 + rate * 1.75);
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", pcm)));
+      });
+      const pcm = Buffer.from(file.blob, "base64").subarray(44);
+      expect(createHash("sha256").update(pcm).digest()).toEqual(Buffer.from(expected));
+    }
     expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif|pdf)$/i);
     if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
     else if (file.uri.endsWith(".pdf")) expect(Buffer.from(file.blob,"base64").toString("ascii",0,4)).toBe("%PDF");
-    else if (["blur-faces","product-photos","upscale","trace","erase","dumpling"].includes(id)) {
+    else if (["charts","attention","whiteboard","blur-faces","product-photos","upscale","trace","erase","dumpling"].includes(id)) {
       const bytes = Buffer.from(file.blob, "base64");
       expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
       expect(bytes.length).toBeGreaterThan(1000);
-    } else if (id === "cutout") {
+    } else if (id === "cutout" || id === "grab") {
       const { clear, solid } = await page.evaluate(async () => {
         const img = new Image();
         img.src = "data:image/png;base64," + window.saves[0].blob;
@@ -293,7 +332,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
         expect(text).toContain("An edited line.");
         expect(sent.structuredContent).toEqual({ text: file.text });
       }
-      if (id === "spreadsheet") expect(text).toContain("43.21");
+      if (id === "spreadsheet") expect(sent.structuredContent).toEqual({ csv: file.text.slice(1) });
     }
   });
 }
@@ -348,5 +387,30 @@ test("@mcp @transcribe WebAssembly blocked by chat offers a clean browser link b
   }
   expect(await panel.evaluate(() => window.intake)).toEqual([]);
   expect(requests).toEqual([]);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
+test("@mcp @visual WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
+  await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
+  const frame = page.frameLocator("iframe");
+  await frame.locator("body").evaluate(() => {
+    window.picks = 0;
+    document.addEventListener("click", e => {
+      if (e.target.type === "file") { e.preventDefault(); window.picks++; }
+    }, true);
+  });
+  for (const name of ["attention", "charts", "grab", "takes", "whiteboard"]) {
+    const result = await rpc(request, "tools/call", { name, arguments: {} });
+    await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+    }, "*"), result);
+    const panel = frame.getByRole("main");
+    await expect(panel).toHaveAttribute("data-panel", name);
+    for (const selector of [".pick", ".example"]) {
+      await panel.locator(selector).click();
+      await expect(panel.locator(".readout a")).toHaveAttribute("href", "https://tooldrawer.app/" + name);
+    }
+  }
+  expect(await frame.locator("body").evaluate(() => window.picks)).toBe(0);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });

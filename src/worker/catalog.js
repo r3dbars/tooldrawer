@@ -72,7 +72,7 @@ const STOPWORDS = new Set([
   "a", "an", "and", "any", "are", "can", "do", "does", "for", "from", "get", "have", "help",
   "i", "in", "is", "it", "me", "my", "of", "on", "or", "please", "so", "some", "something",
   "that", "the", "this", "to", "tool", "tools", "tooldrawer", "with", "you", "your", "want",
-  "list", "all", "available", "ready", "show", "now",
+  "list", "all", "available", "ready", "show", "now", "today",
   "need", "there", "what", "which", "who", "how", "into", "out", "up", "be", "has", "got",
 ]);
 
@@ -123,6 +123,20 @@ function stem(word) {
 
 // Requested outputs carry more information than incidental input words.
 // For example "fan noise in a voice memo" has both Voice and Transcribe tags.
+const visualOutcomes = {
+  attention: /\b(?:heat ?map|attention|saliency|catch(?:es)? (?:the|my) eye|gaze|look first|highlight distracting areas)\b/,
+  charts: /\b(?:charts?|figures?|graphs?|plots?|illustrations?|tables? as images)\b/,
+  grab: /\b(?:grab (?:an? |one |that |the )?(?:item|object|anything)|magic touch|(?:tap|select|pick|lift|isolate).*?(?:object|item|subject|one thing)|tap to cut|thing i touch|transparent.*?from a tap)\b/,
+  whiteboard: /\b(?:white ?board|straighten|perspective|deskew|board photo|board picture)\b/,
+  takes: /\b(?:thumbs?[- ]up|good takes?|video takes?|gesture|take markers?|best takes?|marked takes?)\b/,
+};
+function visualIntent(phrase) {
+  for (const id in visualOutcomes) {
+    if (id === "takes" && /false starts?/.test(phrase)) continue;
+    if (visualOutcomes[id].test(phrase)) return id;
+  }
+  return null;
+}
 const outcomes = {
   upscale: /\b(?:upscal\w*|super resolution|enlarge|sharpen|bigger|higher resolution|3x|low res(?:olution)?)\b/,
   cluster: /\b(?:clusters?|sort(?:ing)?|organi[sz]e|group(?:ing)?|themes?|by topic|similar ideas)\b/,
@@ -259,7 +273,7 @@ export function searchCatalog(query) {
   }
 
   searchIndex ??= TOOLS_CATALOG.map(indexTool);
-  const preferred = workflowIntent(raw);
+  const preferred = workflowIntent(raw) || visualIntent(phrase);
   const scored = searchIndex.map(tool => {
     const match = scoreTool(tool, tokens, phrase);
     if (tool.entry.id === preferred) match.score += 35;

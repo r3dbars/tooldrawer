@@ -26,6 +26,9 @@ test("@extract OCR edits survive denied clipboard access and replace the sample 
   await expect(text).toBeFocused();
   expect(await text.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toBe(edited);
 
+  await page.evaluate(() => { navigator.clipboard.writeText = async text => { window.retried = text; }; });
+  await button("Select & copy").click();
+  expect(await page.evaluate(() => window.retried)).toBe(edited);
   await button("Redact").click();
   await expect(page).toHaveURL(/\/redact$/);
   // Exact matches exclude every line of the original OCR sample.
@@ -33,4 +36,14 @@ test("@extract OCR edits survive denied clipboard access and replace the sample 
   await button("Review text").click();
   await expect(studio.getByLabel("Original text")).toHaveValue(edited);
   await expect(studio.getByLabel("Review redacted text")).toHaveValue("Updated order\nContact [redacted]");
+  for (const replace of [false, true]) {
+    await page.goBack();
+    await text.fill("Second document");
+    await button("Redact").click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByText("Keep current")).toBeFocused();
+    await dialog.getByText(replace ? "Replace document" : "Keep current").click();
+    if (!replace) await expect(studio.getByLabel("Original text")).toHaveValue(edited);
+    else await expect(studio.getByLabel("Or paste text to redact…")).toHaveValue("Second document");
+  }
 });

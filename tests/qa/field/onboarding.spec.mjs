@@ -62,6 +62,11 @@ for (const path of ["/", "/voice"]) {
       }
       expect(await page.evaluate(() => window.copyAttempts)).toEqual([mcp, "copy"]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+      await page.evaluate(() => { navigator.clipboard.writeText = async value => { window.copied = value; }; });
+      await copy.click();
+      expect(await page.evaluate(() => window.copied)).toBe(mcp);
+      if (path === "/") await expect(help).toBeHidden();
+      else await expect(help).toHaveText("");
       await modal.getByRole("button", { name: "Close", exact: true }).click();
       await expect(modal).toBeHidden();
       await expect(page).toHaveURL(path);

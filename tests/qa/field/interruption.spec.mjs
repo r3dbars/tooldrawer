@@ -7,7 +7,8 @@ test.beforeEach(async ({ page }) => {
     navigator.mediaDevices.getUserMedia = () => new Promise(resolve => {
       mic.source = new AudioContext().createMediaStreamDestination();
       mic.track = mic.source.stream.getAudioTracks()[0];
-      mic.grant = () => resolve(mic.source.stream);
+      const stream = mic.source.stream;
+      mic.grant = () => resolve(stream);
     });
     window.MediaRecorder = class extends MediaRecorder {
       start(...args) {
@@ -47,6 +48,7 @@ test("@transcribe @mic switching tools stops the active recording and releases i
   await expect.poll(() => page.evaluate(() => mic.track.readyState)).toBe("ended");
   await expect.poll(() => page.evaluate(() => mic.stops)).toBe(1);
   await switchTool(page, "transcribe");
+  await expect(page.locator("#tx-status")).toBeEmpty();
   await expectIdle(page);
 });
 
@@ -66,3 +68,17 @@ for (const dismissal of ["Cancel", "switching tools"]) {
     await expectIdle(page);
   });
 }
+
+test("@mic cancelling A before B releases only the late A track", async ({ page }) => {
+  await page.evaluate(() => { window.first = { grant: mic.grant, track: mic.track }; });
+  await page.locator("#tx-cancel").click();
+  await page.locator("#tx-recBtn").click();
+  await page.waitForFunction(() => mic.track !== first.track);
+  await page.evaluate(() => mic.grant());
+  await expect(page.locator("#tx-recBtn")).toHaveAccessibleName("Stop recording");
+  await page.evaluate(() => first.grant());
+  await expect.poll(() => page.evaluate(() => [first.track.readyState, mic.track.readyState, mic.starts]))
+    .toEqual(["ended", "live", 1]);
+  await switchTool(page, "voice");
+  await expect.poll(() => page.evaluate(() => mic.track.readyState)).toBe("ended");
+});

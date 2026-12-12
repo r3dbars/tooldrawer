@@ -32,8 +32,8 @@ test("@mcp @embedded @clean-audio without downloadFile offers a browser link and
       if (id == null) return;
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: "restricted", version: "1" },
-        hostCapabilities: { updateModelContext: { text: {} } }, hostContext: {},
-      } : {};
+        hostCapabilities: { openLinks: {}, updateModelContext: { text: {} } }, hostContext: {},
+      } : { isError: true };
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     });
     frame.srcdoc = html;
@@ -55,9 +55,11 @@ test("@mcp @embedded @clean-audio without downloadFile offers a browser link and
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", /\bnoopener\b/);
   await expect(link).toHaveAttribute("rel", /\bnoreferrer\b/);
+  await link.click();
+  await expect(dialog.getByText(/Copy this address/)).toContainText("https://tooldrawer.app/clean-audio");
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(save).toBeEnabled();
-  expect(await page.evaluate(() => window.hostActions)).toEqual([]);
+  expect(await page.evaluate(() => window.hostActions)).toEqual(["ui/open-link"]);
   expect(transfers).toEqual([]);
 });

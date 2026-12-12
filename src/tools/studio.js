@@ -1,11 +1,10 @@
-import { runWorkflow } from "./workflows.js";
 import { sortNotes } from "./notes.js";
-import { trace, erase, upscale } from "./photos.js";
 import { samples, openReview } from "./review.js";
 import { sticker } from "./sticker.js";
 import { examples, assetBase } from "./examples.js";
 import { documentTool, bookInput } from "./documents.js";
 import { soundTool, narrate } from "./sound.js";
+import { executionBlocked } from "./inference.js";
 import { cutout } from "./local-vision.js";
 
 import { el, button, line, editor, select, resetPicker } from "./controls.js";
@@ -14,6 +13,7 @@ export function mountDrawer(tool, options) {
   let pick = el("input"), pickerTimer;
   const studio = el("div", "studio"),
     hero = button("", () => {
+      if (!canOpen()) return;
       // Some chat hosts silently ignore the native chooser.
       try {
         pick.click();
@@ -78,6 +78,16 @@ export function mountDrawer(tool, options) {
   function unavailable(message = "No file picker? Open ") {
     warn(message, options.browserLink(), " in your browser.");
   }
+  function canOpen() {
+    if (!tool.visual || options.isStandalone()) return true;
+    try {
+      new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
+      return true;
+    } catch {
+      unavailable("This chat blocks on-device processing. Open ");
+      return false;
+    }
+  }
   function stop() {
     job?.abort();
     job = null;
@@ -112,7 +122,6 @@ export function mountDrawer(tool, options) {
       signal = local.signal,
       start = urls.length;
     signal.onabort = () => {
-      body.querySelector(".chapters")?.replaceChildren();
       for (const url of urls.splice(start)) URL.revokeObjectURL(url);
     };
     const ctx = {
@@ -158,7 +167,11 @@ export function mountDrawer(tool, options) {
     } catch (e) {
       if (!signal.aborted) {
         local.abort();
-        if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
+        if (executionBlocked(e)) unavailable("Local processing blocked. Open ");
+        else if (e?.name === "EncodingError") {
+          notice.textContent = e.message;
+          retry.onclick = () => hero.click();
+        } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
@@ -170,7 +183,7 @@ export function mountDrawer(tool, options) {
     }
   }
   const acceptFiles = (files, sample = false) => {
-    if (job) return;
+    if (job || !canOpen()) return;
     if (face.hidden) return warn("Choose Start over before opening another file.");
     retry.onclick = null;
     if (!sample && !files?.length) return unavailable();
@@ -182,7 +195,11 @@ export function mountDrawer(tool, options) {
     };
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
-      if (tool.workflow) return runWorkflow(ctx, files, sample);
+      if (tool.workflow) {
+        const { runWorkflow } = await import("./workflows.js");
+        ctx.signal.throwIfAborted();
+        return runWorkflow(ctx, files, sample);
+      }
       if (sample) {
         ctx.status("Opening example…");
         files = samples[tool.id]
@@ -192,11 +209,16 @@ export function mountDrawer(tool, options) {
         fileName.textContent = files.length > 1 ? "Sample receipts" : files[0].name;
       }
       const file = files[0];
+      if (tool.visual) return (await import("./visual.js")).runVisual(ctx, file);
       switch (tool.id) {
         case "cluster": return sortNotes(ctx, file);
-        case "upscale": return upscale(ctx, file);
-        case "trace": return trace(ctx, file);
-        case "erase": return erase(ctx, file);
+        case "upscale":
+        case "trace":
+        case "erase": {
+          const photo = await import("./photos.js");
+          ctx.signal.throwIfAborted();
+          return photo[tool.id](ctx, file);
+        }
         case "dumpling": return sticker(ctx, file, sample);
         case "compare":
         case "client-check":
@@ -259,11 +281,37 @@ export function mountDrawer(tool, options) {
   view();
   return {
     acceptFiles,
-    applyInput({ text }) {
-      if (paste && typeof text === "string" && text && !edited && !job && !face.hidden && paste.value !== text) {
+    applyInput({ text }, { host = false } = {}) {
+      if (!paste || typeof text !== "string" || !text) return false;
+      const replace = () => {
         paste.value = text;
         paste.oninput();
+      };
+      if (!edited && !job && !face.hidden) {
+        replace();
+        return true;
       }
+      // Replayed host input cannot discard a review. An explicit handoff
+      // from another panel lets the user decide which document to keep.
+      if (host || document.querySelector("dialog[open]")) return false;
+      const dialog = el("dialog", "host-save");
+      dialog.setAttribute("aria-label", "Replace current document?");
+      const content = el("div", "studio");
+      const keep = button("Keep current", () => dialog.close());
+      const accept = button("Replace document", () => {
+        reset();
+        replace();
+        dialog.close("replaced");
+      }, true);
+      content.append(el("div", "note", "Replace the current document and its edits with the extracted text?"), line(keep, accept));
+      dialog.append(content);
+      dialog.onclose = () => {
+        dialog.remove();
+        if (dialog.returnValue === "replaced" && !container.hidden) paste.focus();
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+      keep.focus();
     },
     onActivate() {
       if (!art.hasAttribute("src")) art.src = assetBase + "/art/" + tool.art + ".webp";

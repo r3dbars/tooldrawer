@@ -16,6 +16,11 @@ const tabs = {
   client_check: "client-check",
   fit_thread: "fit-thread",
   dumpling: "dumpling",
+  attention: "attention",
+  charts: "charts",
+  grab: "grab",
+  whiteboard: "whiteboard",
+  takes: "takes",
   upscale: "upscale",
   cluster: "cluster",
   find_source: "find-source",
@@ -61,6 +66,11 @@ const prompts = {
   "handwriting": "Turn this photo of my handwritten recipe into editable text.",
   "listening-queue": "Read these selected sections from three PDFs as one chaptered recording.",
   "find-sound": "Find every burst of applause in this recording.",
+  attention: "Predict attention on my landing page",
+  charts: "Extract charts from a PDF report",
+  grab: "Tap to cut out one object in my photo",
+  whiteboard: "Straighten my whiteboard photo",
+  takes: "Find thumbs up markers in my video",
   upscale: "Enlarge this tiny photo",
   cluster: "Sort my ideas by topic",
   trace: "Make a coloring sheet from my toy photo",
@@ -139,7 +149,7 @@ try {
       for (const [key, value] of Object.entries(args)) assert.equal(output[key], value);
     }
   }
-  console.log("SDK verified discovery, all 38 direct and 38 routed calls, and", uri);
+  console.log("SDK verified discovery, all 43 direct and 43 routed calls, and", uri);
 } finally {
   await client.close();
 }

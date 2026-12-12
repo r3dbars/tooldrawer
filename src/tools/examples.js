@@ -79,8 +79,9 @@ export async function examples(id, ctx) {
   }
   const thumbnail = id === "upscale";
   if (thumbnail) id = "cutout";
-  if (id === "trace" || id === "erase") id = "cutout";
+  if (id === "attention" || id === "grab" || id === "trace" || id === "erase") id = "cutout";
   const path =
+    id === "charts" ? "examples/report.pdf" : id === "whiteboard" ? "examples/board.webp" :
     id === "cutout" ? "art/drawer.webp" : id === "clean-audio" ? "examples/street.m4a" : "examples/story.mp4";
   const res = await fetch(assetBase + "/" + path, { signal: ctx.signal });
   if (!res.ok) throw new Error("Sample unavailable. Choose a file instead.");

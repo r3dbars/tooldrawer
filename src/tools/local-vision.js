@@ -1,6 +1,6 @@
 import models from "./model-files.json" with { type: "json" };
 import { el, line, button, save } from "./controls.js";
-import { infer } from "./inference.js";
+import { infer, executionBlocked } from "./inference.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 export async function readPDF(file, ctx, visit) {
   const build = typeof Promise.withResolvers === "function" ? "build/" : "legacy/build/";
@@ -176,7 +176,8 @@ export async function scanFiles(ctx, files, visit) {
       }
       const primary = "https://models.tooldrawer.app/v1/" + file.sha256;
       try {
-        worker = await timed(loadLanguage(primary).catch(() => {
+        worker = await timed(loadLanguage(primary).catch(error => {
+          if (executionBlocked(error)) throw error;
           ctx.signal.throwIfAborted();
           if (loading) return loadLanguage(models.tesseract.base);
         }));

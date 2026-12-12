@@ -18,7 +18,9 @@ test("@audiobook cancel a partial book, narrate again and discard chapters on vo
   await expect(script).toHaveValue(paste);
   await make.click();
   await players.first().waitFor({ state: "attached", timeout: 120_000 });
+  const partial = await players.first().elementHandle();
   await button("Cancel").click();
+  expect(await partial.evaluate(audio => audio.paused && !audio.hasAttribute("src"))).toBe(true);
   await expect(studio.getByRole("status")).toContainText("Stopped");
   await expect(chapters).toBeEmpty();
   await expect(script).toHaveValue(paste);

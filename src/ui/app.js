@@ -1,4 +1,5 @@
 import { workflowIntent } from "../tools/workflow-intent.js";
+import { takeAudio } from "./handoff.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
 import {
   TOOL_REGISTRY,
@@ -74,6 +75,11 @@ const TOOL_ICONS = {
   compare: '<path d="M3 3h7v18H3zM14 3h7v18h-7zM5 9h3M16 9h3M17.5 7.5v3"/>',
   "client-check": '<circle cx="9" cy="7" r="4"/><path d="M2 21c0-9 10-10 13-6m-2 3 3 3 6-7"/>',
   "fit-thread": '<path d="M3 4h18v12H9l-6 5zM7 8h10M7 12h6"/>',
+  attention: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  charts: '<path d="M3 3v18h18M8 16v-5m5 5V4m5 12V8"/>',
+  grab: '<path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5M9 9l11 4-5 2-2 5z"/>',
+  whiteboard: '<path d="M3 4h18v13H3zM8 21l2-4m6 4-2-4M6 12l4-4 3 3 5-4"/>',
+  takes: '<path d="M3 6h12v12H3zM15 10l6-4v12l-6-4M6 12l2 2 4-5"/>',
   dumpling: '<path d="M2 14c0-5 7-6 10-11 3 5 10 6 10 11 0 8-20 8-20 0zM8 12v1m8-1v1m-6 2q2 2 4 0"/>',
   voice: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/>',
   transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
@@ -212,6 +218,12 @@ function initialTab() {
   return { id: TOOL_REGISTRY[0].id, explicit: false };
 }
 
+function hostNotice(message, error = false) {
+  const status = document.getElementById("hostStatus");
+  status.className = error ? "err" : "sr-only";
+  status.textContent = message;
+}
+
 function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   const tool = ensureTool(tabId);
   if (!tool) return;
@@ -220,7 +232,7 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
     stopActiveTool();
   }
   if (app && prevId !== tabId)
-    document.getElementById("hostStatus").textContent = toolById(tabId).label + " opened";
+    hostNotice(toolById(tabId).label + " opened");
   state.activeTab = tabId;
   if (playSound) tick(true);
 
@@ -265,7 +277,10 @@ function ensureTool(id) {
       onCacheChanged: refreshCacheInfo,
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id),
-      onResult: nudge,
+      onResult() {
+        if (app && state.activeTab === id) hostNotice(def.label + " result ready");
+        nudge();
+      },
       openLocal(id, payload) {
         setActiveTab(id, true);
         const target = state.mountedTools.get(id);
@@ -275,6 +290,7 @@ function ensureTool(id) {
       onOpenInVoice: (text) => {
         setActiveTab("voice", false);
         state.mountedTools.get("voice")?.applyInput?.({ text });
+        document.getElementById("v-playBtn")?.focus();
       },
       isConnected: canSendContext,
       isStandalone: () => state.standalone,
@@ -534,6 +550,7 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
 function chooseTool(id) {
   if (!toolById(id)) return;
   state.chosePanel = true;
+  state.panelRevision = (state.panelRevision || 0) + 1;
   if (id !== state.activeTab) setActiveTab(id, true);
   closeDrawer({ focusSwitcher: true });
 }
@@ -610,19 +627,6 @@ function setupDrawer() {
     if (!item) return;
     const i = Number(item.dataset.i);
     if (i !== state.drawerKb) setDrawerKb(i, { scroll: false });
-  });
-
-  drawerBrowse.addEventListener("click", (e) => {
-    if (!state.connected || !app.getHostCapabilities()?.openLinks) return;
-    // Inside a chat host, ask the host to open the site instead of navigating the sandbox.
-    e.preventDefault();
-    const url = `${FALLBACK_ORIGIN}/`;
-    app.openLink({ url }, { timeout: 8000 }).catch(() => ({ isError: true })).then(result => {
-      if (result.isError) {
-        drawerBrowse.textContent = url;
-        drawerBrowse.style.userSelect = "text";
-      }
-    });
   });
 
   document.addEventListener(
@@ -960,7 +964,7 @@ function setupStandalone() {
         await Promise.all(names.map(n => caches.delete(n)));
       })().catch(() => {}); // Private browsing may disable Cache Storage.
       for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
-      await deletion;
+      await Promise.all([deletion, takeAudio(null, true).catch(() => {})]);
       await refreshCacheInfo();
     } catch {
       // Cache Storage may be unavailable; nothing to clear.
@@ -1004,31 +1008,7 @@ function setupStandalone() {
     };
     const timer = setTimeout(fail, 15000);
     try {
-      const record = await new Promise((resolve, reject) => {
-        const req = indexedDB.open("tooldrawer-handoff", 1);
-        req.onupgradeneeded = () => req.result.createObjectStore("files");
-        req.onerror = () => reject(req.error);
-        req.onsuccess = () => {
-          const db = req.result;
-          try {
-            const tx = db.transaction("files", "readwrite");
-            const store = tx.objectStore("files");
-            const read = store.get("audio");
-            let match;
-            read.onsuccess = () => {
-              if (read.result?.token !== token) return;
-              match = read.result;
-              store.delete("audio");
-            };
-            tx.oncomplete = () => resolve(match);
-            tx.onabort = () => reject(tx.error);
-          } catch (error) {
-            reject(error);
-          } finally {
-            db.close();
-          }
-        };
-      });
+      const record = await takeAudio(token);
       if (expired || state.activeTab !== "transcribe") return;
       if (!record?.file || Date.now() - record.savedAt > 120000) return fail();
       const file = record.file instanceof File ? record.file :
@@ -1044,6 +1024,10 @@ function setupStandalone() {
   if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
   const token = new URLSearchParams(window.location.hash.slice(1)).get("handoff");
   if (token !== null && state.activeTab === "transcribe") void pickupAudioHandoff(token);
+  else void takeAudio().catch(() => {});
+  window.addEventListener("hashchange", () => {
+    if (new URLSearchParams(location.hash.slice(1)).has("text")) applyQueryPrefill(initialTab());
+  });
   // Header layout shifts once the standalone chrome appears.
   requestAnimationFrame(() => {
     state.mountedTools.get(state.activeTab)?.onResize?.();
@@ -1078,6 +1062,7 @@ export async function boot(host, { syncPage, connectHost }) {
   });
   window.addEventListener("paste", event => {
     const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
+    if (event.target.closest?.('input,textarea,[contenteditable]')) return;
     if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
     event.preventDefault();
     state.mountedTools.get(state.activeTab)?.acceptFiles(files);
@@ -1085,7 +1070,7 @@ export async function boot(host, { syncPage, connectHost }) {
   setupDrawer();
   setupResizeObservers();
   if (embedded) {
-    connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool });
+    connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse });
   } else {
     applyQueryPrefill(route);
     setupStandalone();

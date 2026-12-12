@@ -17,8 +17,18 @@ test("@cutout @error blocked workers offer browser recovery and private retry", 
     window.Worker = class {
       constructor() {
         window.attempts++;
+        if (window.attempts === 2) {
+          queueMicrotask(() => this.onerror(new Event("error", { cancelable: true })));
+          return;
+        }
+        if (window.attempts === 3) {
+          queueMicrotask(() => this.onmessage({ data: { errorName: "CompileError", error: "Compilation refused" } }));
+          return;
+        }
         throw new DOMException("Worker blocked by sandbox", "SecurityError");
       }
+      postMessage() {}
+      terminate() {}
     };
     navigator.share = async () => { window.shares.push("share"); };
     window.addEventListener("message", ({ data }) => {
@@ -34,8 +44,8 @@ test("@cutout @error blocked workers offer browser recovery and private retry", 
     name: "private-photo.webp", mimeType: "image/webp",
     buffer: await readFile(new URL("../../../public/art/cutout.webp", import.meta.url)),
   });
-  for (const attempt of [1, 2]) {
-    if (attempt === 2) await retry.click();
+  for (const attempt of [1, 2, 3]) {
+    if (attempt > 1) await retry.click();
     await expect.poll(() => page.evaluate(() => window.attempts)).toBe(attempt);
     await expect(status).toContainText("in your browser");
     await expect(link).toBeVisible();

@@ -94,7 +94,8 @@ test("@transcribe bad file, cancel, retry, copy, TXT and read aloud", async ({ p
   expect(await page.evaluate(() => window.copied)).toBe(text);
   const txt = await download(page, page.locator("#tx-txtBtn"), /\.txt$/);
   expect(txt.toString().trim()).toBe(text);
-  await page.locator("#tx-readBtn").click();
+  await page.locator("#tx-readBtn").press("Enter");
+  await expect(page.locator("#v-playBtn")).toBeFocused();
   await expect(page.locator("#v-reader")).toHaveText(text);
 });
 
@@ -117,7 +118,8 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   const { resources } = await rpc(request, "resources/list");
   const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
   await page.goto("/health");
-  await page.setContent("<iframe style='width:360px;height:780px'></iframe>");
+  await page.setViewportSize({ width: 466, height: 678 });
+  await page.setContent("<style>body{margin:0}</style><iframe style='width:100%;height:100vh;border:none'></iframe>");
   await page.evaluate(html => {
     const frame = document.querySelector("iframe");
     window.messages = [];
@@ -154,12 +156,31 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   await app.locator("#v-playBtn").click();
   await expect(app.locator("#v-cancel")).toBeVisible();
   await app.locator('[data-sample="story"]').click();
+  await app.locator("#v-playBtn").evaluate(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      if (!this.src.startsWith("blob:")) return play.call(this);
+      HTMLMediaElement.prototype.play = play;
+      return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+    };
+  });
   await app.locator("#v-playBtn").click();
   await notify("ui/notifications/tool-result", await rpc(request, "tools/call", {
     name: "read_aloud", arguments: { text, voice: "af_nova" },
   }));
   await expect(app.locator("#v-reader")).toContainText("lighthouse");
-  await expect(app.locator("#v-playBtn")).toHaveAccessibleName("Pause", { timeout: 120_000 });
+  await expect(app.locator("#v-deckLeft")).toHaveText(/Tap Play/, { timeout: 120_000 });
+  const play = app.locator("#v-playBtn");
+  const src = await play.evaluate(() => player.src);
+  await play.click();
+  await expect(play).toHaveAccessibleName("Pause");
+  for (const [width, height] of [[951, 669], [466, 678]]) {
+    const time = await play.evaluate(() => player.currentTime);
+    await page.setViewportSize({ width, height });
+    await expect.poll(() => play.evaluate(() => player.currentTime)).toBeGreaterThan(time);
+    expect(await play.evaluate(() => player.src)).toBe(src);
+    await expect(app.locator("#v-voiceMeta")).toContainText("George");
+  }
   await expect.poll(() => app.locator("#v-playBtn").evaluate(() =>
     !player.paused && player.currentSrc.startsWith("blob:") && player.currentTime > 0.1)).toBe(true);
   await app.locator("#v-playBtn").click();

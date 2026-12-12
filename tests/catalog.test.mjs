@@ -20,6 +20,11 @@ const calls = {
   client_check: "client-check",
   fit_thread: "fit-thread",
   dumpling: "dumpling",
+  attention: "attention",
+  charts: "charts",
+  grab: "grab",
+  whiteboard: "whiteboard",
+  takes: "takes",
   upscale: "upscale",
   cluster: "cluster",
   find_source: "find-source",
@@ -91,6 +96,8 @@ test("outcome searches distinguish similar audio and document tasks", () => {
     ["turn text into speech", "read_aloud"],
     ["dictation", "transcribe_audio"],
     ["mask personal information", "redact"],
+    ["Extract the spoken words from my MP4", "transcribe_audio"],
+    ["Extract words from a video screenshot", "extract"],
     ["remove background noise", "clean_audio"],
     ["remove the background from a picture", "cutout"],
     ["copy text from a scanned PDF", "extract"],
@@ -107,7 +114,7 @@ test("outcome searches distinguish similar audio and document tasks", () => {
 });
 
 test("natural discovery questions list the drawer and prioritize the requested outcome", () => {
-  for (const query of ["Which ToolDrawer tools are ready?", "List all available tools", "What can ToolDrawer do?"]) {
+  for (const query of ["Which tools are available today?", "Which ToolDrawer tools are ready?", "List all available tools", "What can ToolDrawer do?"]) {
     const result = searchCatalog(query);
     assert.equal(result.liveMatches.length, result.totalLive, query);
     assert.equal(result.upcomingMatches.length, 0);

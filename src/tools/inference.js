@@ -84,7 +84,7 @@ function inference(model, join) {
         self.postMessage({ result: words });
       }
     } catch (e) {
-      self.postMessage({ error: e.message || "The local model stopped." });
+      self.postMessage({ errorName: e.name, error: e.message || "The local model stopped." });
     }
   };
 }
@@ -107,6 +107,11 @@ function workerScript(type) {
   return scripts.get(key);
 }
 
+export function executionBlocked(error) {
+  return error?.name === "SecurityError" || error?.name === "CompileError" ||
+    /content security policy|wasm-unsafe-eval|webassembly.*(?:disallowed|blocked|disabled)/i.test(error?.message ?? error);
+}
+
 export function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   const source = URL.createObjectURL(workerScript(type));
@@ -127,9 +132,12 @@ export function infer(ctx, type, input) {
       );
     };
     ctx.signal.addEventListener("abort", abort, { once: true });
-    worker.onerror = () => reject(new Error("Local model blocked. Open this tool on the website and retry."));
+    worker.onerror = event => {
+      event.preventDefault();
+      reject(new DOMException("Local model blocked.", "SecurityError"));
+    };
     worker.onmessage = ({ data }) => {
-      if (data.error) reject(new Error(data.error));
+      if (data.error) reject(Object.assign(new Error(data.error), { name: data.errorName || "Error" }));
       else if (data.status) {
         ctx.status(data.status, data.fraction);
         arm();

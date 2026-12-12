@@ -1,15 +1,52 @@
 import { resolveTool, toolById } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/voice.js";
 
-export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool }) {
+export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse }) {
+  drawerBrowse?.addEventListener("click", (e) => {
+    if (!state.connected || !app.getHostCapabilities()?.openLinks) return;
+    // Inside a chat host, ask the host to open the site instead of navigating the sandbox.
+    e.preventDefault();
+    const url = drawerBrowse.href;
+    app.openLink({ url }, { timeout: 8000 }).catch(() => ({ isError: true })).then(result => {
+      if (result.isError) {
+        drawerBrowse.textContent = url;
+        drawerBrowse.style.userSelect = "text";
+      }
+    });
+  });
+
+  // Allow the local drop target to handle accepted files first. Never let a
+  // drop elsewhere navigate the iframe away from a draft or consent dialog.
+  for (const name of ["dragover", "drop"]) window.addEventListener(name, event => {
+    if (Array.from(event.dataTransfer?.types || []).includes("Files")) event.preventDefault();
+  });
+
   // Compare only the last host prefill, never the user's current edits. Hosts can
   // replay the same invocation as input, structured output and legacy JSON.
   let lastPrefill;
-  function applyToolPayload(payload, fallback) {
-    if (payload?.status === "not_found") return false;
+  // Pair out-of-order replies with pending input on hosts without call IDs.
+  // Bound the history and allow an explicit new request for an older script.
+  const pending = [];
+  function supersedeInputs() {
+    for (const item of pending) item.stale = true;
+  }
+  function track(input) {
+    supersedeInputs();
+    pending.push({ ...input, revision: state.panelRevision });
+    if (pending.length > 8) pending.shift();
+  }
+  function launchFailed() {
+    hostNotice("Couldn’t open that tool. Use Switch tool to choose another.", true);
+    return true;
+  }
+  function applyToolPayload(payload, fallback, source) {
+    if (payload?.isError || payload?.status === "not_found" || payload?.status === "soon") return launchFailed();
     const hint = payload?.tab ?? payload?.tool_id ?? fallback;
     const id = typeof hint === "string" && resolveTool(hint)?.id;
-    if (!id || !toolById(id)) return false;
+    if (!id || !toolById(id)) {
+      if (source === "input" && typeof payload.text === "string") track({ text: payload.text });
+      return false;
+    }
 
     const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
@@ -17,6 +54,21 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
     const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id
       : id === "voice" && text ? KOKORO_VOICES[0].id : undefined;
+    if (source === "input") {
+      track({ id, text, voice });
+    } else if (source === "result") {
+      const index = pending.findIndex(item => item.id
+        ? item.id === id && item.text === text && item.voice === voice
+        : acceptsText && (id === "voice" ? item.text.trim() : item.text) === text);
+      if (index >= 0) {
+        const [input] = pending.splice(index, 1);
+        if (input.stale || input.revision !== state.panelRevision) return true;
+      }
+    }
+    if (state.activeTab !== id && state.mountedTools.get(state.activeTab)?.isRecording) {
+      hostNotice("Finish recording before switching tools.", true);
+      return true;
+    }
     const prev = lastPrefill?.id === id ? lastPrefill : null;
     if (prev && (!text || text === prev.text) && (!voice || voice === prev.voice)) return true;
     // A new request must restore both supplied fields, even after local edits.
@@ -27,27 +79,32 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     if (state.activeTab !== id) setActiveTab(id);
-    if (input.text || input.voice) state.mountedTools.get(id).applyInput?.(input, { host: true });
+    if (input.text || input.voice) {
+      const applied = state.mountedTools.get(id).applyInput?.(input, { host: true });
+      if (applied !== false) hostNotice(toolById(id).label + " updated");
+    }
     return true;
   }
 
   function handleToolInput({ arguments: args } = {}) {
     if (!args) return;
     // Several tools accept text. Wait for the result when the target is ambiguous.
-    const tool = app.getHostContext()?.toolInfo?.tool?.name;
-    return applyToolPayload(args, tool ?? (typeof args.voice === "string" ? "voice" : undefined));
+    // toolInfo can still describe the previous invocation on a reused frame.
+    const initialTool = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
+    return applyToolPayload(args, typeof args.voice === "string" ? "voice" : initialTool, "input");
   }
 
   function handleToolResult(result) {
-    if (result?.isError) return;
-    if (applyToolPayload(result?.structuredContent)) return true;
-    if (!Array.isArray(result?.content)) return;
+    if (result?.isError) return launchFailed();
+    if (applyToolPayload(result?.structuredContent, undefined, "result")) return true;
+    if (!Array.isArray(result?.content)) return launchFailed();
     for (const block of result.content) {
       if (block?.type !== "text" || typeof block.text !== "string") continue;
       let payload;
       try { payload = JSON.parse(block.text); } catch { continue; }
-      if (applyToolPayload(payload)) return true;
+      if (applyToolPayload(payload, undefined, "result")) return true;
     }
+    return launchFailed();
   }
 
   function applyHostContext(context) {
@@ -65,7 +122,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (!globals) return;
     applyHostContext({ theme: globals.theme, safeAreaInsets: globals.safeArea?.insets });
     const { toolOutput, toolInput } = globals;
-    if (toolOutput?.isError) return;
+    if (toolOutput?.isError) return launchFailed();
     // Some widgets include the previous output alongside a new, unambiguous input.
     const output = toolOutput?.structuredContent ?? toolOutput;
     if (toolInput && lastPrefill && output?.tab === lastPrefill.id && output.text === lastPrefill.text &&
@@ -73,7 +130,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       handleToolInput({ arguments: toolInput });
       return;
     }
-    if (applyToolPayload(toolOutput) || handleToolResult(toolOutput)) return;
+    if (toolOutput && (applyToolPayload(toolOutput, undefined, "result") || handleToolResult(toolOutput))) return;
     if (toolInput) handleToolInput({ arguments: toolInput });
   }
 
@@ -112,9 +169,18 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   let timer = setTimeout(fallback, 2500);
   window.addEventListener("openai:set_globals", onGlobals);
   let closed = false;
-  app.addEventListener("toolcancelled", stopActiveTool);
+  const cancel = () => {
+    supersedeInputs();
+    stopActiveTool();
+  };
+  app.addEventListener("toolcancelled", cancel);
   app.onteardown = () => {
+    if (closed) return {};
     closed = true;
+    app.removeEventListener("toolcancelled", cancel);
+    app.ontoolinput = app.ontoolresult = app.onhostcontextchanged = undefined;
+    pending.length = 0;
+    lastPrefill = null;
     document.querySelector("dialog.host-save[open]")?.close();
     stopFallback();
     state.connected = false;

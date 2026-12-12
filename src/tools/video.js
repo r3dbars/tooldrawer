@@ -1,5 +1,5 @@
 // Render in real time so the original audio clock and burned captions agree.
-export async function recordCaptions(ctx, src, rows) {
+export async function recordCaptions(ctx, src, rows, range) {
   const { signal } = ctx;
   signal.throwIfAborted();
   const video = document.createElement("video");
@@ -16,11 +16,20 @@ export async function recordCaptions(ctx, src, rows) {
     const canvas = document.createElement("canvas");
     if (!mimeType || !canvas.captureStream) throw new Error("Video recording unavailable.");
     audio = new AudioContext();
+    // For short takes, schedule just the selected audio against the recording
+    // clock. MediaElementSource may add a long silent lead-in on WebKit.
+    const selectedAudio =
+      range && range.file.size <= 96 * 1024 * 1024
+        ? range.file
+            .arrayBuffer()
+            .then((bytes) => audio.decodeAudioData(bytes))
+            .catch(() => null)
+        : null;
     destination = audio.createMediaStreamDestination();
-    audio.createMediaElementSource(video).connect(destination);
     signal.addEventListener("abort", fail);
     // Bound startup, stalled playback and finalization without limiting clip length.
-    let renderedTime = 0, lastTime = 0;
+    let renderedTime = 0,
+      lastTime = 0;
     timer = setInterval(() => {
       if (renderedTime === lastTime) fail();
       lastTime = renderedTime;
@@ -33,9 +42,29 @@ export async function recordCaptions(ctx, src, rows) {
       video.src = src;
       if (video.readyState >= 2) resolve();
     });
-    await Promise.race([interrupted, Promise.all([audio.resume(), loaded])]);
+    const [, , buffer] = await Promise.race([
+      interrupted,
+      Promise.all([audio.resume(), loaded, selectedAudio]),
+    ]);
+    const source = buffer ? audio.createBufferSource() : audio.createMediaElementSource(video);
+    if (buffer) {
+      video.muted = true;
+      source.buffer = buffer;
+    }
+    source.connect(destination);
     signal.throwIfAborted();
     if (!video.videoWidth) throw new Error("No video track found.");
+    let clipped = false;
+    if (range) document.addEventListener("visibilitychange", fail);
+    if (range?.start) {
+      await Promise.race([
+        interrupted,
+        new Promise((resolve) => {
+          video.onseeked = resolve;
+          video.currentTime = range.start;
+        }),
+      ]);
+    }
     const ratio = Math.min(1, 1920 / Math.max(video.videoWidth, video.videoHeight));
     const w = (canvas.width = 2 * Math.round((video.videoWidth * ratio) / 2)),
       h = (canvas.height = 2 * Math.round((video.videoHeight * ratio) / 2));
@@ -44,7 +73,9 @@ export async function recordCaptions(ctx, src, rows) {
     g.font = "bold " + font + "px sans-serif";
     g.textAlign = "center";
     const ordered = rows.every((row, i) => !i || rows[i - 1].start <= row.start);
-    let index = 0, lastText, layout;
+    let index = 0,
+      lastText,
+      layout;
     function captionAt(time) {
       if (!ordered) return rows.find((row) => row.start <= time && row.end > time)?.text;
       if (time < renderedTime) index = 0;
@@ -79,15 +110,42 @@ export async function recordCaptions(ctx, src, rows) {
         }
       }
       renderedTime = time;
-      ctx.status("Rendering video · Keep this tab open", renderedTime / video.duration);
+      ctx.status(
+        "Rendering video · Keep this tab open",
+        range ? (time - range.start) / (range.end - range.start) : renderedTime / video.duration,
+      );
     }
     function draw() {
       try {
+        if (range && (video.currentTime >= range.end || video.ended) && recorder.state !== "inactive") {
+          clipped = true;
+          video.pause();
+          recorder.stop();
+          return;
+        }
         paint();
         frame = requestAnimationFrame(draw);
       } catch {
         fail();
       }
+    }
+    // WebKit may spend a second or more starting the decoder. Recording that
+    // delay adds silence and a frozen frame to the front of a short take.
+    if (range) {
+      paint();
+      // A resolved play() can still precede the first decoded frame.
+      await Promise.race([video.play(), interrupted]);
+      await Promise.race([
+        interrupted,
+        new Promise((resolve) => {
+          const started = () => {
+            if (video.currentTime > range.start || video.ended) resolve();
+            else frame = requestAnimationFrame(started);
+          };
+          started();
+        }),
+      ]);
+      signal.throwIfAborted();
     }
     stream = canvas.captureStream(30);
     stream.addTrack(destination.stream.getAudioTracks()[0]);
@@ -98,7 +156,7 @@ export async function recordCaptions(ctx, src, rows) {
         if (e.data.size) parts.push(e.data);
       };
       recorder.onerror = fail;
-      recorder.onstop = () => (video.ended && parts.length ? resolve() : fail());
+      recorder.onstop = () => ((clipped || video.ended) && parts.length ? resolve() : fail());
       video.onended = () => {
         try {
           recorder.stop();
@@ -108,16 +166,23 @@ export async function recordCaptions(ctx, src, rows) {
       };
     });
     recorder.start(1000);
+    if (buffer) source.start(0, range.start, range.end - range.start);
     draw();
-    video.play().catch(fail);
+    if (!range) video.play().catch(fail);
     await Promise.race([interrupted, stopped]);
     signal.throwIfAborted();
     return new Blob(parts, { type: mimeType.split(";")[0] });
   } catch (cause) {
     signal.throwIfAborted();
-    throw new Error("Could not create video here. Save SRT or VTT subtitles instead.", { cause });
+    throw new Error(
+      range
+        ? "Video export unavailable here. Save your timings or try a different browser."
+        : "Could not create video here. Save SRT or VTT subtitles instead.",
+      { cause },
+    );
   } finally {
     signal.removeEventListener("abort", fail);
+    if (range) document.removeEventListener("visibilitychange", fail);
     clearInterval(timer);
     if (frame != null) cancelAnimationFrame(frame);
     if (recorder) {
