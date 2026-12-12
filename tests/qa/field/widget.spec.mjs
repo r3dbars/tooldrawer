@@ -19,20 +19,23 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
     if (window !== window.top) window.openai = { toolOutput };
   }, result.structuredContent);
   await page.setContent('<iframe style="width:360px;height:780px"></iframe>');
-  await page.evaluate(html => {
+  await page.evaluate(({ html, text }) => {
     const frame = document.querySelector("iframe");
     window.methods = [];
     // Observe initialization but deliberately leave it unanswered.
     window.addEventListener("message", event => {
       if (event.source === frame.contentWindow && event.data?.jsonrpc === "2.0")
         window.methods.push(event.data.method);
-      if (event.source === frame.contentWindow && event.data?.method === "ui/initialize")
-        frame.contentWindow.dispatchEvent(new frame.contentWindow.CustomEvent("openai:set_globals", {
-          detail: { globals: { safeArea: { insets: { left: 14 } } } },
-        }));
+      if (event.source === frame.contentWindow && event.data?.method === "ui/initialize") {
+        const send = globals => frame.contentWindow.dispatchEvent(
+          new frame.contentWindow.CustomEvent("openai:set_globals", { detail: { globals } }));
+        send({ safeArea: { insets: { left: 14 } } });
+        send({ toolOutput: { tab: "audiobook", text: "An older invocation." } });
+        send({ toolInput: { tool_id: "redact", text } });
+      }
     });
     frame.srcdoc = html;
-  }, contents[0].text);
+  }, { html: contents[0].text, text });
 
   const app = page.frameLocator("iframe");
   const panel = app.getByRole("main");

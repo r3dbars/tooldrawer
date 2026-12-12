@@ -1,0 +1,35 @@
+import { searchCatalog } from "../worker/catalog.js";
+
+export function intentFor(query) {
+  const q = String(query).toLowerCase().replace(/[\W_]+/g, " ").trim();
+  const has = s => new RegExp("\\b(" + s + ")\\b").test(q);
+  const page = has("pdf|scan(ned)?|screenshot|image|photo|picture|printed|document|jpe?g|png");
+  const audio = has("audio|speech|video|recording|meeting|interview|voice|voicemail|podcast|mp[34]|m4a|wav|webm|mov");
+  const book = has("pdf|(e|text)?book|article|markdown|chapters?");
+  const clean = has("denoise|noise|noisy|hiss|hum|buzz|chatter|static|clean (up )?(audio|.*recording)|(trim|cut|shorten|remove|reduce|tighten).*?(pauses?|silence|gaps?|dead air)");
+  const read = has("aloud|out loud|listen to(?! .*(recording|meeting|memo|audio|video|article .*pasted))|narrate|read .*to me|(in)?to speech");
+  const text = has("(in)?to (plain )?te?xt|write down|type out|transcribe|(check|verify|confirm).*quotes?");
+  const hits = {
+    voice: !has("voicemail") && (has("tts|voice ?over|speak") || read && !book),
+    audiobook: has("audio ?book") || book && read,
+    transcribe: has("dictation|stt|transcription|transcribe|read .*voicemail|(a|written) transcript") && !page || audio && text,
+    extract: has("ocr") || page && (text || has("(copy|get|read|extract|grab).*?(words|text)|editable text")),
+    spreadsheet: has("csv|excel|spreadsheet|google sheets|into a sheet|extract .*tables?|receipts?.*totals?"),
+    caption: has("captions?|subtitles?|srt|(web)?vtt"),
+    redact: has("redact|black out|(remove|hide|blur|mask|cover).*(email|phone|address|name|contact|personal|sensitive|number)"),
+    "clean-audio": clean,
+    cutout: has("transparent|stickers?|cutout|cut out .*photo") || !clean && has("(erase|remove) (the )?background(?! music)"),
+    clip: has("sound ?bite|snippet|(make|save|cut) .*clip|^clip the") || !page && has("(find|save|cut).*(quote|moment|part)") || !clean && audio && has("trim"),
+  };
+  const ids = Object.keys(hits).filter(id => hits[id]);
+  return ids.length === 1 ? ids[0] : null;
+}
+
+// Reuse the agent catalog entirely on-device. Never treat filler words
+// (which return the whole catalog) as recommendations.
+export function fallbackTools(query) {
+  const q = query.trim();
+  if (!/\S\s+\S/.test(q) || q.length > 512) return [];
+  const { liveMatches, totalLive } = searchCatalog(q);
+  return liveMatches.length === totalLive ? [] : liveMatches.slice(0, 3).map(t => t.id);
+}

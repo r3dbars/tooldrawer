@@ -39,6 +39,17 @@ Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the 
 
 The phone and tablet profiles in this suite run in Chrome. For a Safari check on an iPhone or simulator, open Voice, select Draft check, press Play, switch to Pitch while generation is in progress and press Play again. Expect only Pitch to finish. Pause and resume, switch back, and check that the toolbar leaves the controls and footer reachable. Keep signed-in Claude and ChatGPT checks separate.
 
+## Run the swarm regressions
+
+Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic text and built-in samples. To isolate one case, append a filter such as `--grep "Shorten pauses"`.
+
+- **Search** checks that the homepage and drawer show the expected tool, hide an unrelated tool and keep the search phrase out of network requests. Run `npm run qa -- swarm/suggestions` to measure how often the expected tool appears anywhere in the results for the 250 synthetic requests in `tests/fixtures/search-phrases.json`. This is a regression set used during tuning. It measures visibility, not first place or task completion.
+- **Voice** tries two samples at 320 px, then checks that Undo sample restores the original draft and voice without requesting a model.
+- **Spreadsheet** deletes a row or column, undoes the deletion and compares the downloaded CSV byte for byte with the edited copy.
+- **Extract** checks exact matches, formatting changes and a negated quote at 320 px. Editing the source must clear a stale highlight.
+- **Clean Audio** inserts three seconds of silence between two copies of the story sample and checks that Shorten pauses cuts more than a second from the saved WAV.
+- **Cutout** fully reveals the original photo, then compares the white PNG pixel by pixel with the transparent cutout composited over white.
+
 ## Stress tests and connector checks
 
 Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, microphone loss, browser history, private links and export integrity. Use `--grep "15 rapid taps"` to reproduce repeated Play and sample changes. This case checks the number of inference workers, which script generated audio, and which audio actually played. Use `--grep "cache access|reading caches|CacheStorage"` to try restricted environments.

@@ -4,7 +4,7 @@ import { test, expect } from "../fixture.mjs";
 test.use(devices["Pixel 7"]);
 
 const panels = [
-  ["transcribe", "audio/*,video/mp4,video/webm,video/quicktime,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov"],
+  ["transcribe", "audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov"],
   ["redact", "image/*,application/pdf,text/plain"],
   ["clean-audio", "audio/*,video/*"],
   ["cutout", "image/*"],

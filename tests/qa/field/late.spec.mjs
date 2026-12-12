@@ -48,10 +48,19 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await page.waitForFunction(() => performance.now() - window.started > 2700, null, { timeout: 10000 });
   await expect(app.locator("#v-reader")).toBeVisible();
   await expect(app.locator("#standaloneBar")).toBeHidden();
+  const copy = app.getByRole("button", { name: "Copy text" });
+  const initialText = await app.locator("#v-reader").innerText();
+  await copy.focus();
+  await page.keyboard.down("Space");
   await page.evaluate(() => window.connectHost());
   await page.waitForFunction(() => window.initialized, null, { timeout: 8000 });
   const send = app.getByRole("button", { name: "Send to chat" });
   await expect(send).toBeVisible();
+  await expect(copy).toBeFocused();
+  await page.keyboard.up("Space");
+  await expect(copy).toHaveClass(/done/);
+  expect(await copy.evaluate(() => window.copied)).toBe(initialText);
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
   await expect(app.locator("html")).toHaveAttribute("data-theme", "light");
 
   const args = { text: "The original host script.", voice: "af_nova" };
@@ -99,7 +108,27 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
     method: "ui/update-model-context", params: { structuredContent: { text: edited, voice: "bm_george" } },
   }]);
 
+  // Same script with a different requested voice is a new invocation.
+  const changed = await rpc(request, "tools/call", { name: "read_aloud", arguments: { ...args, voice: "af_bella" } });
+  await page.evaluate(result => window.notify("tool-result", result), changed);
+  await expect(app.locator("#v-reader")).toHaveText(args.text);
+  await expect(app.locator("#v-voiceMeta")).toContainText("Bella");
+
   const next = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text: "A different script." } });
   await page.evaluate(result => window.notify("tool-result", result), next);
   await expect(app.locator("#v-reader")).toHaveText("A different script.");
+
+  await page.evaluate(args => window.notify("tool-input", { arguments: args }), args);
+  await expect(app.locator("#v-voiceMeta")).toContainText("Nova");
+  const script = { tool_id: "voice", text: "Listen for the quiet part." };
+  await page.evaluate(args => window.notify("tool-input", { arguments: args }), script);
+  await expect(app.locator("#v-voiceMeta")).toContainText("Heart");
+  await app.locator('[data-sample="story"]').click();
+  const replay = await rpc(request, "tools/call", { name: "open_tool", arguments: script });
+  await page.evaluate(result => {
+    window.notify("tool-result", result);
+    window.notify("host-context-changed", { theme: "light" });
+  }, replay);
+  await expect(app.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(app.locator("#v-reader")).toContainText("lighthouse");
 });

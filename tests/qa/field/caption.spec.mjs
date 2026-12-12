@@ -12,7 +12,8 @@ test("@caption sample stays editable and exports subtitles without MediaRecorder
     .toBeVisible({ timeout: 120_000 });
   await expect(button("Create video")).toHaveCount(0);
 
-  const first = panel.getByRole("textbox", { name: /^Caption at / }).first();
+  const captions = panel.getByRole("textbox", { name: /^Caption at / });
+  const first = captions.first();
   await expect(first).toHaveValue(/kite/i);
   const edited = "A bright red kite.";
   await first.fill(edited);
@@ -28,4 +29,14 @@ test("@caption sample stays editable and exports subtitles without MediaRecorder
   expect(srt.toString()).toBe(body.replace(/(\d{2}:\d{2}:\d{2})\./g, "$1,"));
   expect(vtt.toString()).toBe("WEBVTT\n\n" + body);
   await expect(first).toHaveValue(edited);
+
+  await captions.nth(1).fill("   ");
+
+  const txt = await download(page, button("Save TXT"), /^captions\.txt$/);
+  expect(txt.toString()).toBe([edited, ...cues.slice(2).map(([, , text]) => text.trim())].join("\n"));
+  await captions.nth(1).clear();
+  expect(await download(page, button("Save TXT"), /^captions\.txt$/)).toEqual(txt);
+  for (const caption of await captions.all()) await caption.clear();
+  await expect(button("Save TXT")).toBeDisabled();
+  expect(txt.toString()).not.toMatch(/-->|\d{2}:\d{2}:\d{2}/);
 });

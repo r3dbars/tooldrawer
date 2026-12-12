@@ -1,3 +1,4 @@
+import { mixMono } from "./mono.js";
 import { transport } from "./transport.js";
 import { createEngine } from "./engine.js";
 import { encodeWav, splitSentences } from "./voice.js";
@@ -5,6 +6,7 @@ import { appendShare, el, line, button, select, editor, playFile, save } from ".
 import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
+import { shortenPauses } from "./pauses.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -55,11 +57,7 @@ async function mono(file, rate) {
   } catch {
     throw new Error("No readable audio track. Try WAV, MP3 or a video with AAC audio.");
   }
-  const mix = buffer.getChannelData(0);
-  if (buffer.numberOfChannels === 1) return mix;
-  const other = buffer.getChannelData(1);
-  for (let i = 0; i < mix.length; i++) mix[i] = (mix[i] + other[i]) / 2;
-  return mix;
+  return mixMono(buffer);
 }
 function waveform(data) {
   const canvas = el("canvas", "signal");
@@ -102,39 +100,70 @@ async function denoise(ctx, pcm, model) {
   } finally {
     state.destroy();
   }
-  const clean = wav(out, 48000),
-    player = playFile(ctx, clean);
-  const sources = [null, player.src],
-    plots = [null, waveform(out)],
-    display = line(plots[1]);
-  const choices = ["Original", "Cleaned"].map((label, i) =>
-    button(label, () => {
-      if (player.src === sources[i]) return;
-      sources[i] ??= ctx.url(wav(pcm, 48000));
-      const time = player.currentTime,
-        playing = !player.paused;
-      player.src = sources[i];
-      seekTo(player, time);
-      if (playing) play(player);
-      display.replaceChildren(plots[i] ??= waveform(pcm));
-      choices.forEach((b, n) => (b.ariaPressed = String(n === i)));
-    }),
-  );
-  choices[1].ariaPressed = "true";
-  choices[0].ariaPressed = "false";
-  const compare = line(...choices);
+  function version(samples, name) {
+    const file = new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" });
+    return { file, plot: waveform(samples), label: "Save " + name + " WAV" };
+  }
+  const clean = version(out, "clean"),
+    player = playFile(ctx, clean.file),
+    display = line(clean.plot);
+  clean.src = player.src;
+  let original, shortened, selected = clean;
+  const download = button(clean.label, () => save(selected.file, selected.file.name), true);
+  const before = button("Original", () => choose(original ??= version(pcm, "original"))),
+    after = button("Cleaned", () => choose(clean)),
+    shorter = button("Shortened", () => choose(shortened));
+  before.ariaPressed = "false";
+  after.ariaPressed = "true";
+  const compare = line(before, after);
   arrows(compare, "ArrowLeft", "ArrowRight");
+  function choose(next) {
+    if (selected === next) return;
+    // Only the original and cleaned tracks share a timeline.
+    const time = selected === shortened || next === shortened ? 0 : player.currentTime,
+      playing = !player.paused;
+    player.src = next.src ??= ctx.url(next.file);
+    seekTo(player, time);
+    if (playing) play(player);
+    selected = next;
+    display.replaceChildren(next.plot);
+    download.textContent = next.label;
+    before.ariaPressed = String(next === original);
+    after.ariaPressed = String(next === clean);
+    shorter.ariaPressed = String(next === shortened);
+  }
+  const result = el("span", "note");
+  result.role = "status";
+  const edit = button("Shorten pauses", () => {
+    if (shorter.parentNode) {
+      choose(clean);
+      shorter.remove();
+      edit.textContent = "Shorten pauses";
+      result.textContent = "";
+      return;
+    }
+    if (!shortened) {
+      const { audio, cuts, removedSeconds } = shortenPauses(out, 48000);
+      if (!cuts) {
+        result.textContent = "No long pauses found.";
+        edit.disabled = true;
+        return;
+      }
+      shortened = version(audio, "shortened");
+      shortened.summary = removedSeconds.toFixed(1) + " s saved";
+    }
+    compare.append(shorter);
+    choose(shortened);
+    edit.textContent = "Undo";
+    result.textContent = shortened.summary;
+  });
   const plot = el("div", "plot");
   plot.append(display);
   ctx.show(
     compare,
     transport(player, plot),
-    line(
-      button("Save clean WAV", () => save(clean, "clean.wav"), true),
-      button("Transcribe", () =>
-        ctx.openLocal("transcribe", new File([clean], "clean.wav", { type: "audio/wav" })),
-      ),
-    ),
+    line(edit, result),
+    line(download, button("Transcribe", () => ctx.openLocal("transcribe", selected.file))),
   );
 }
 export async function soundTool(ctx, file) {
@@ -365,6 +394,14 @@ function captions(ctx, file, rows) {
   track.mode = "showing";
   const result = el("div"),
     label = "Send to chat";
+  const saveText = button("Save TXT", () => {
+    const text = rows.map((row) => row.text.trim()).filter(Boolean).join("\n");
+    if (text) return save(new Blob([text], { type: "text/plain" }), "captions.txt");
+  });
+  const updateSaveText = () => {
+    saveText.disabled = !rows.some((row) => row.text.trim());
+  };
+  updateSaveText();
   let send;
   for (const [i, row] of rows.entries()) {
     const time = timestamp(row.start);
@@ -378,6 +415,7 @@ function captions(ctx, file, rows) {
     input.oninput = () => {
       const text = input.value.replace(/\s+/g, " ");
       if (row.text !== text) cue.text = row.text = text;
+      updateSaveText();
       if (send && send.textContent !== label) send.textContent = label;
       if (result.firstElementChild?.tagName === "VIDEO") clearMedia(result);
     };
@@ -403,6 +441,7 @@ function captions(ctx, file, rows) {
         save(new Blob([subtitles(rows, ext === "vtt")], { type: "text/plain" }), "captions." + ext),
       ),
     ),
+    saveText,
   );
   if (!ctx.isStandalone()) {
     send = button(label, async () => {

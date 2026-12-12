@@ -1,6 +1,7 @@
 import { appendShare, el, button, line, actions, editor, save } from "./controls.js";
 import { maskedLines, mask, csv, receipt, tableRows } from "./formats.js";
 import { scanFiles, png } from "./local-vision.js";
+import { quoteReview } from "./quote-review.js";
 
 function liveNote(tag = "div") {
   const note = el(tag, "note");
@@ -36,8 +37,28 @@ function textReview(ctx, text) {
   const custom = el("input");
   custom.placeholder = "Name or phrase to hide";
   custom.setAttribute("aria-label", custom.placeholder);
+  // Keep a manually reviewed copy as the base for additional masking.
+  // Reapply the complete phrase on every input, never the partial keystrokes.
+  let reviewed;
+  const hint = liveNote();
+  const reset = button("Reset manual edits", () => {
+    reviewed = undefined;
+    source.readOnly = false;
+    reset.hidden = true;
+    announce(hint, "Separate names with commas.");
+    update();
+    result.focus();
+  });
+  reset.hidden = true;
+  announce(hint, "Separate names with commas.");
+  result.addEventListener("input", () => {
+    reviewed = result.value.trim() && result.value !== source.value ? result.value : undefined;
+    source.readOnly = !!reviewed;
+    reset.hidden = !reviewed;
+    announce(hint, reviewed ? "New masks apply to your edited copy. Reset to edit the original." : "Separate names with commas.");
+  });
   const update = () => {
-    let s = mask(source.value);
+    let s = reviewed ?? mask(source.value);
     for (const word of custom.value
       .split(",")
       .map((t) => t.trim())
@@ -53,11 +74,8 @@ function textReview(ctx, text) {
     if (e.key === "Enter" && !e.isComposing) result.focus();
   };
   ctx.show(
-    el(
-      "div",
-      "note",
-      "Separate names with commas. Edits here reset the copy below.",
-    ),
+    hint,
+    reset,
     source,
     custom,
     ...reviewActions(ctx, result, "redacted", source, "Review before sharing."),
@@ -101,7 +119,10 @@ function redact(ctx, pages) {
     const current = pages[page];
     preview = null;
     visited.add(page);
-    exportBtn.disabled = !!drag || visited.size < pages.length;
+    const masked = pages.some(p => p.boxes.length);
+    exportBtn.disabled = !!drag || visited.size < pages.length || !masked;
+    guidance.textContent = !masked ? "Add a mask before saving. Tap a word or drag over sensitive details." :
+      "Review every page. Tap a word or mask to toggle it. Drag to cover anything missed.";
     sheet.style.setProperty("--ratio", current.canvas.width / current.canvas.height);
     paint(canvas, current);
     const focused = document.activeElement;
@@ -240,9 +261,10 @@ function redact(ctx, pages) {
       }),
     true,
   );
+  const guidance = liveNote("div");
   draw();
   ctx.show(
-    el("div", "note", "Review every page. Tap a word or mask to toggle it. Drag to cover anything missed."),
+    guidance,
     sheet,
     nav,
     line(undo, exportBtn),
@@ -260,15 +282,15 @@ function spreadsheet(ctx, pages) {
     table = el("table"),
     count = el("div", "note");
   wrap.append(table);
-  const focusCell = (i, j = 0) => (table.rows[i]?.cells[j + 1].firstChild || addRow).focus();
+  const focusCell = (i, j = 0) => (table.rows[i]?.cells[j + 1].lastChild || addRow).focus();
   const addRow = button("+ Row", () => {
     rows.push([]);
-    refresh();
+    refresh(restore);
     focusCell(rows.length - 1);
   });
   const addColumn = button("+ Column", () => {
     width++;
-    refresh();
+    refresh(restore);
     focusCell(0, width - 1);
   });
   const download = button(
@@ -276,7 +298,9 @@ function spreadsheet(ctx, pages) {
     () => save(new Blob(["\ufeff", csv(rows)], { type: "text/csv;charset=utf-8" }), "spreadsheet.csv"),
     true,
   );
-  const bar = line(addRow, addColumn, download);
+  let restore;
+  const undo = button("Undo delete", () => restore?.());
+  const bar = line(addRow, addColumn, undo, download);
   let sending = false;
   const send = button("Send to chat", async () => {
     const text = csv(rows);
@@ -295,7 +319,9 @@ function spreadsheet(ctx, pages) {
     send.disabled = sending || !rows.length;
     announce(count, rows.length + " rows · " + width + " columns" + status);
   };
-  const refresh = () => {
+  const refresh = (undoDelete) => {
+    restore = undoDelete;
+    undo.hidden = !restore;
     update();
     download.disabled = addColumn.disabled = !rows.length;
     table.replaceChildren();
@@ -303,7 +329,11 @@ function spreadsheet(ctx, pages) {
       const tr = table.insertRow();
       const remove = button("−", () => {
         rows.splice(i, 1);
-        refresh();
+        refresh(() => {
+          rows.splice(i, 0, row);
+          refresh();
+          focusCell(i);
+        });
         focusCell(Math.min(i, rows.length - 1));
       });
       remove.setAttribute("aria-label", "Remove row " + (i + 1));
@@ -327,7 +357,26 @@ function spreadsheet(ctx, pages) {
             focusCell(next, j);
           }
         };
-        tr.insertCell().append(field);
+        const cell = tr.insertCell();
+        if (i === 0 && width > 1) {
+          const drop = button("−", () => {
+            const values = rows.map(r => r.splice(j, 1)[0]);
+            width--;
+            refresh(() => {
+              rows.forEach((r, k) => r.splice(j, 0, values[k] ?? ""));
+              width++;
+              refresh();
+              focusCell(0, j);
+            });
+            focusCell(0, Math.min(j, width - 1));
+          });
+          drop.title = "Remove column " + (j + 1);
+          drop.setAttribute("aria-label", drop.title);
+          cell.style.cssText = "position:relative;padding-right:44px";
+          drop.style.cssText = "position:absolute;right:0;top:0";
+          cell.append(drop);
+        }
+        cell.append(field);
       }
     });
   };
@@ -364,6 +413,8 @@ export async function documentTool(ctx, files) {
   if (!pages.some((p) => p.text)) throw new Error("No text found. Try a sharper image of printed English.");
   if (ctx.tool.id === "spreadsheet") return spreadsheet(ctx, pages);
   const area = editor(pages.map((p) => p.text).join("\n\n"), "Extracted text");
+  const review = quoteReview(() => area.value);
+  area.addEventListener("input", () => review.refresh());
   ctx.show(
     ...reviewActions(
       ctx,
@@ -374,6 +425,7 @@ export async function documentTool(ctx, files) {
       button("Read aloud", () => ctx.onOpenInVoice(area.value)),
       button("Redact", () => ctx.openLocal("redact", { text: area.value })),
     ),
+    review,
   );
 }
 export async function bookInput(ctx, file, narrate) {

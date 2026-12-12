@@ -45,6 +45,10 @@ async function connect(page, request, models = false, host = "Claude") {
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
       if (method === "ui/update-model-context") window.sent.push(params);
       if (id == null) return;
+      if (method === "ui/update-model-context" && window.delaySend) {
+        window.confirmSend = () => event.source.postMessage({ jsonrpc: "2.0", id, result: {} }, "*");
+        return;
+      }
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: host, version: "1" },
         hostCapabilities: { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
@@ -184,12 +188,23 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b/is);
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
     if (["transcribe", "redact", "caption", "spreadsheet", "extract"].includes(id)) {
+      if (id === "transcribe") await page.evaluate(() => window.delaySend = true);
       await click("Send to chat");
       await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
       const [sent] = await page.evaluate(() => window.sent);
       expect(sent).not.toHaveProperty("content");
       const text = JSON.stringify(sent.structuredContent);
-      if (id === "transcribe") expect(sent.structuredContent.transcript).toBe(file.text.trim());
+      if (id === "transcribe") {
+        expect(sent.structuredContent.transcript).toBe(file.text.trim());
+        for (const tool of ["voice", "transcribe"]) {
+          await app.locator("#toolSwitch").click();
+          await app.locator(`button.dr-item[data-tool="${tool}"]`).click();
+        }
+        await expect(panel.locator("#tx-sendBtn")).toBeDisabled();
+        await page.evaluate(() => window.confirmSend());
+        await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
+        expect(await page.evaluate(() => window.sent.length)).toBe(1);
+      }
       if (id === "redact") {
         expect(text).not.toContain("alex@example.org");
         expect(file.text).not.toContain("alex@example.org");

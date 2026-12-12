@@ -36,6 +36,8 @@ for (const action of ["paste", "drop"]) {
 
     await sendDocument(studio, "paste", "Booking");
     await expect(count).toHaveText("0 masks", { timeout: 120_000 });
+    const save = studio.getByRole("button", { name: "Save flattened PNG" });
+    await expect(save).toBeDisabled();
     const original = await pixels();
     await canvas.scrollIntoViewIfNeeded();
     const { x, y, width, height } = await canvas.boundingBox();
@@ -44,6 +46,7 @@ for (const action of ["paste", "drop"]) {
     await page.mouse.move(x + width * 0.75, y + height * 0.65, { steps: 4 });
     await page.mouse.up();
     await expect(count).toHaveText("1 mask");
+    await expect(save).toBeEnabled();
     const masked = await pixels();
     expect(masked === original).toBe(false);
 
@@ -54,6 +57,7 @@ for (const action of ["paste", "drop"]) {
     expect(await pixels() === masked).toBe(true);
     await studio.getByRole("button", { name: "Undo mask" }).click();
     await expect(count).toHaveText("0 masks");
+    await expect(save).toBeDisabled();
     expect(await pixels() === original).toBe(true);
 
     await studio.getByRole("button", { name: "Start over" }).click();

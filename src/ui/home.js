@@ -1,0 +1,365 @@
+import { intentFor, fallbackTools } from "../tools/intent.js";
+
+(function () {
+  "use strict";
+  var doc = document;
+  var root = doc.documentElement;
+  var reduce = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  function byId(id) { return doc.getElementById(id); }
+  function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
+  function closest(el, sel) { return el && el.closest ? el.closest(sel) : null; }
+
+  var help = byId("how");
+  all("[data-how]").forEach(function (link) {
+    link.addEventListener("click", function (e) {
+      e.preventDefault();
+      help.showModal();
+    });
+  });
+  help.addEventListener("click", function (e) {
+    if (e.target !== help) return;
+    var box = help.getBoundingClientRect();
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) help.close();
+  });
+  if (location.hash === "#how") help.showModal();
+
+  /* Toast */
+  var toastEl = byId("toast");
+  var toastTimer = 0;
+  function toast(msg) {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove("show"); }, 2400);
+  }
+
+  /* Copy buttons */
+  async function copyText(text) {
+    try {
+      if (navigator.clipboard && window.isSecureContext) return await navigator.clipboard.writeText(text);
+    } catch (e) { /* Try the selection fallback before asking for a manual copy. */ }
+    var active = doc.activeElement;
+    var ta = doc.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    ta.style.opacity = "0";
+    doc.body.appendChild(ta);
+    try {
+      ta.select();
+      if (!doc.execCommand("copy")) throw new Error("copy failed");
+    } finally {
+      doc.body.removeChild(ta);
+      if (active && active.focus) active.focus({ preventScroll: true });
+    }
+  }
+  function flash(btn) {
+    var label = btn.querySelector("[data-label]") || btn;
+    if (!btn.hasAttribute("data-orig")) btn.setAttribute("data-orig", label.textContent);
+    label.textContent = "Copied";
+    btn.classList.add("copied");
+    clearTimeout(btn._tdTimer);
+    btn._tdTimer = setTimeout(function () {
+      label.textContent = btn.getAttribute("data-orig");
+      btn.classList.remove("copied");
+    }, 1600);
+  }
+
+  /* Add Everywhere modal */
+  var modal = byId("addModal");
+  var sheet = modal ? modal.querySelector(".sheet") : null;
+  var lastFocus = null;
+  var closeTimer = 0;
+  var background = all("body > header, body > main, body > footer");
+  function focusables() {
+    if (!sheet) return [];
+    return all('summary, a[href], button:not([disabled]), input, [tabindex]:not([tabindex="-1"])', sheet).filter(function (el) {
+      return el.tabIndex >= 0 && !closest(el, "[hidden],details:not([open]) :not(summary)") && el.getClientRects().length > 0;
+    });
+  }
+  function openModal() {
+    if (!modal) return;
+    clearTimeout(closeTimer);
+    if (help.open) help.close();
+    if (!modal.classList.contains("is-open")) lastFocus = doc.activeElement;
+    modal.hidden = false;
+    modal.inert = false;
+    background.forEach(function (el) { el.inert = true; });
+    sheet.scrollTop = 0;
+    root.classList.add("modal-open");
+    void modal.offsetWidth;
+    modal.classList.add("is-open");
+    var first = sheet.querySelector("[data-autofocus]") || focusables()[0];
+    if (first) { try { first.focus({ preventScroll: true }); } catch (e) { first.focus(); } }
+  }
+  function closeModal() {
+    if (!modal || modal.hidden) return;
+    modal.classList.remove("is-open");
+    modal.inert = true;
+    background.forEach(function (el) { el.inert = false; });
+    root.classList.remove("modal-open");
+    closeTimer = setTimeout(function () { modal.hidden = true; }, reduce ? 0 : 280);
+    if (lastFocus && lastFocus.focus) { try { lastFocus.focus({ preventScroll: true }); } catch (e) {} }
+    if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
+  }
+
+  var addHash = /^#add(?:-(claude|chatgpt))?$/;
+  function syncAddHash() {
+    var match = addHash.exec(location.hash);
+    if (!match) {
+      if (modal.classList.contains("is-open")) closeModal();
+      return;
+    }
+    if (match[1]) setHost(match[1]);
+    openModal();
+  }
+  var tabs = all("[data-host]");
+  function setHost(host, focus) {
+    tabs.forEach(function (t) {
+      var on = t.getAttribute("data-host") === host;
+      t.setAttribute("aria-selected", on ? "true" : "false");
+      t.tabIndex = on ? 0 : -1;
+      if (on && focus) t.focus();
+    });
+    all("[data-panel]").forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== host; });
+    if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", "#add-" + host);
+  }
+  tabs.forEach(function (t, i) {
+    t.addEventListener("click", function () { setHost(t.getAttribute("data-host")); });
+    t.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+      e.preventDefault();
+      var next = tabs[(i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+      setHost(next.getAttribute("data-host"), true);
+    });
+  });
+
+  doc.addEventListener("click", function (e) {
+    var copyBtn = closest(e.target, "[data-copy], [data-copy-open]");
+    if (copyBtn) {
+      // Start the copy during the gesture. Leave navigation to the real link.
+      var open = copyBtn.hasAttribute("data-copy-open");
+      if (!open) e.preventDefault();
+      var key = open ? "mcp" : copyBtn.getAttribute("data-copy");
+      // The hosted chat URL and origin-specific commands are already rendered.
+      var source = sheet.querySelector(key === "mcp" ? "[data-mcp-text]" : '[data-cli-text="' + key + '"]');
+      var text = source && source.textContent;
+      if (!text) return;
+      copyText(text).then(function () {
+        flash(open ? sheet.querySelector('[data-copy="mcp"]') : copyBtn);
+        if (key === "mcp") byId("copyHelp").hidden = true;
+      }, function () {
+        if (key !== "mcp") return toast("Copy did not work here. Select the text and copy it by hand.");
+        byId("copyHelp").hidden = false;
+      });
+      return;
+    }
+    if (closest(e.target, "[data-open-add]")) { e.preventDefault(); openModal(); return; }
+    if (modal && !modal.hidden && closest(e.target, "[data-close]")) { e.preventDefault(); closeModal(); }
+  });
+
+  /* Drawer search and filters */
+  var cards = all("[data-tool-card]");
+  var search = byId("toolSearch");
+  var clear = byId("clearSearch");
+  var pills = all("[data-filter]");
+  var liveGroup = byId("liveGroup");
+  var soonGroup = byId("soonGroup");
+  var emptyEl = byId("drawerEmpty");
+  var emptyQ = byId("emptyQuery");
+  var soonCount = byId("soonCount");
+  var statusEl = byId("drawerStatus");
+  var state = { cat: "all" };
+  function apply() {
+    clear.hidden = !search.value;
+    var query = search.value.trim();
+    var q = query.toLowerCase();
+    var tokens = q ? q.split(/\s+/) : [];
+    var intent = intentFor(q);
+    var live = 0, soon = 0;
+    cards.forEach(function (card) {
+      var hay = card.getAttribute("data-search") || "";
+      var okCat = state.cat === "all" || card.getAttribute("data-cat") === state.cat;
+      var okQ = card.dataset.tool === intent || tokens.every(function (t) { return hay.indexOf(t) !== -1; });
+      var show = okCat && okQ;
+      card.hidden = !show;
+      if (show) { if (card.getAttribute("data-status") === "live") live++; else soon++; }
+    });
+    // Preserve explicit filters and literal matches. Only suggest tools if
+    // the search would otherwise leave the visitor with nothing to open.
+    var guesses = live || soon || state.cat !== "all" ? [] : fallbackTools(q);
+    var hint = byId("suggestionLabel");
+    hint.hidden = !guesses.length;
+    if (guesses.length || liveGroup.dataset.suggested) {
+      var ordered = cards.filter(function (card) { return card.dataset.status === "live"; });
+      if (guesses.length) {
+        var rank = function (card) {
+          var index = guesses.indexOf(card.dataset.tool);
+          return index < 0 ? Infinity : index;
+        };
+        ordered.sort(function (a, b) { return rank(a) - rank(b); });
+        ordered.forEach(function (card) { card.hidden = !guesses.includes(card.dataset.tool); });
+        live = guesses.length;
+      }
+      liveGroup.append.apply(liveGroup, ordered);
+      liveGroup.dataset.suggested = guesses.length ? "1" : "";
+    }
+    if (liveGroup) liveGroup.hidden = live === 0;
+    if (soonGroup) soonGroup.hidden = soon === 0;
+    if (emptyEl) emptyEl.hidden = live + soon > 0;
+    if (emptyQ) emptyQ.textContent = query ? "\u201c" + query + "\u201d" : "that";
+    soonCount.textContent = soon;
+    soonGroup.open = !!q || state.cat !== "all";
+    if (statusEl) {
+      var filtered = q || state.cat !== "all";
+      statusEl.textContent = guesses.length ? live + " suggested tools" : filtered ? live + " available now, " + soon + " in the works" : "";
+    }
+  }
+  if (search) {
+    function clearQuery() {
+      search.value = "";
+      apply();
+      search.focus();
+    }
+    clear.addEventListener("click", clearQuery);
+    search.addEventListener("input", apply);
+    window.addEventListener("pageshow", function () { if (search.value || !clear.hidden) apply(); });
+    search.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.isComposing) {
+        var hits = all("a[data-tool-card]:not([hidden])");
+        var exact = hits.find(function (card) { return card.dataset.tool === search.value.trim().toLowerCase(); });
+        if (exact) exact.click();
+        else if (hits.length === 1) hits[0].click();
+        else { search.blur(); byId("drawer").scrollIntoView(); }
+      }
+      if (e.key === "Escape" && search.value) { e.preventDefault(); clearQuery(); }
+    });
+  }
+  pills.forEach(function (p) {
+    p.addEventListener("keydown", function (e) {
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      var index = pills.indexOf(p);
+      if (e.key === "ArrowLeft") index--;
+      else if (e.key === "ArrowRight") index++;
+      else if (e.key === "Home") index = 0;
+      else if (e.key === "End") index = pills.length - 1;
+      else return;
+      e.preventDefault();
+      var next = pills[(index + pills.length) % pills.length];
+      next.focus();
+      next.click();
+    });
+    p.addEventListener("click", function () {
+      state.cat = p.getAttribute("data-filter");
+      pills.forEach(function (o) { o.setAttribute("aria-pressed", o === p ? "true" : "false"); });
+      apply();
+    });
+  });
+
+  var isMac = /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "");
+  if (!isMac) all("[data-kbd]").forEach(function (el) { el.textContent = "Ctrl K"; });
+  function isTyping(el) {
+    return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
+  }
+  function focusSearch() {
+    search.focus();
+    search.select();
+  }
+  byId("resetSearch").addEventListener("click", function () {
+    search.value = "";
+    pills[0].click();
+    focusSearch();
+  });
+
+  doc.addEventListener("keydown", function (e) {
+    if (help.open) return;
+    if (modal && modal.classList.contains("is-open")) {
+      if (e.key === "Escape") { e.preventDefault(); closeModal(); return; }
+      if (e.key === "Tab") {
+        var f = focusables();
+        if (!f.length) return;
+        var first = f[0], last = f[f.length - 1];
+        if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last.focus(); }
+        else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first.focus(); }
+        else if (!sheet.contains(doc.activeElement)) { e.preventDefault(); first.focus(); }
+      }
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && (e.key === "k" || e.key === "K")) { e.preventDefault(); focusSearch(); return; }
+    if (e.key === "/" && !e.metaKey && !e.ctrlKey && !isTyping(e.target)) { e.preventDefault(); focusSearch(); }
+  });
+
+  /* Drop an audio file anywhere to jump into Transcribe.
+     The file is parked in this browser (IndexedDB "tooldrawer-handoff", store "files", key "audio")
+     and a matching one-time token lets Transcribe pick it up. Nothing is uploaded. */
+  var AUDIO_EXT = /\.(mp3|m4a|wav|ogg|oga|opus|webm|mp4|aac|flac|mov|caf|aiff?)$/i;
+  function hasFiles(e) {
+    var dt = e.dataTransfer;
+    if (!dt || !dt.types) return false;
+    for (var i = 0; i < dt.types.length; i++) if (dt.types[i] === "Files") return true;
+    return false;
+  }
+  function isAudio(f) { return /^(audio|video)\//.test(f.type || "") || AUDIO_EXT.test(f.name || ""); }
+  function stash(file) {
+    return new Promise(function (resolve, reject) {
+      if (!window.indexedDB) { reject(new Error("no idb")); return; }
+      var token = crypto.randomUUID();
+      var expired = false, tx;
+      var timer = setTimeout(function () {
+        expired = true;
+        try { if (tx) tx.abort(); } catch (err) {}
+        reject(new Error("Storage timed out"));
+      }, 30000);
+      var req = indexedDB.open("tooldrawer-handoff", 1);
+      req.onupgradeneeded = function () { req.result.createObjectStore("files"); };
+      req.onerror = function () { clearTimeout(timer); reject(req.error); };
+      req.onsuccess = function () {
+        var db = req.result;
+        try {
+          if (expired) { db.close(); return; }
+          tx = db.transaction("files", "readwrite");
+          tx.objectStore("files").put({ token: token, file: file, name: file.name, type: file.type, savedAt: Date.now() }, "audio");
+          tx.oncomplete = function () { clearTimeout(timer); db.close(); resolve(token); };
+          tx.onabort = function () { clearTimeout(timer); db.close(); reject(tx.error); };
+        } catch (err) { clearTimeout(timer); db.close(); reject(err); }
+      };
+    });
+  }
+  var dragDepth = 0;
+  function endDrag() { dragDepth = 0; root.classList.remove("is-dragging"); }
+  window.addEventListener("dragenter", function (e) {
+    if (!hasFiles(e) || (modal && !modal.hidden)) return;
+    dragDepth++;
+    root.classList.add("is-dragging");
+  });
+  window.addEventListener("dragleave", function (e) {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) root.classList.remove("is-dragging");
+  });
+  window.addEventListener("dragover", function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+  });
+  window.addEventListener("drop", function (e) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    endDrag();
+    var files = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.files) || []);
+    var file = files.filter(isAudio)[0];
+    if (!file) { toast("That one is not audio. Try an MP3, M4A, WAV, or a video clip."); return; }
+    toast("Opening Transcribe with " + file.name);
+    stash(file).then(function (token) {
+      location.href = "/transcribe#handoff=" + token;
+    }, function () {
+      toast("Could not open that file here. Open Transcribe and choose the file directly.");
+    });
+  });
+  window.addEventListener("blur", endDrag);
+
+  window.addEventListener("hashchange", syncAddHash);
+  syncAddHash();
+})();

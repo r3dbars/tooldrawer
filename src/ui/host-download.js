@@ -63,6 +63,7 @@ export function installHostDownloads(app) {
         area.setAttribute("aria-label", "Result to copy");
         area.readOnly = true;
         area.value = await blob.text();
+        if (!dialog.open) return;
         content.insertBefore(area, actions);
       } else {
         message.append("Open the tool in a browser and run it there to save a copy.");
@@ -101,15 +102,17 @@ export function installHostDownloads(app) {
     }
 
     try {
+      // Open before reading the file so navigation can always dismiss it.
+      const closed = new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+      dialog.showModal();
+      close.focus({ preventScroll: true });
       if (app.getHostCapabilities()?.downloadFile) {
         message.textContent = "Allow this chat app to receive the contents of " + name + " for download? ToolDrawer won’t add it to the assistant’s context.";
         actions.append(button("Save via chat app", download, true));
       } else {
         await fallback("This chat cannot save files.");
       }
-      dialog.showModal();
-      close.focus({ preventScroll: true });
-      await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+      await closed;
       return dialog.returnValue === "saved";
     } finally {
       controller.abort();

@@ -1,3 +1,4 @@
+import { intentFor, fallbackTools } from "../tools/intent.js";
 import {
   TOOL_REGISTRY,
   UPCOMING_TOOLS,
@@ -58,6 +59,8 @@ const state = {
   lastFocus: null,
   drawerOpen: false,
   drawerQuery: "",
+  drawerIntent: null,
+  suggestions: [],
   drawerCat: "all",
   drawerKb: -1,
   drawerLastFocus: null,
@@ -210,7 +213,7 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (!tool) return;
   const prevId = state.activeTab;
   if (prevId !== tabId) {
-    state.mountedTools.get(prevId)?.onDeactivate?.();
+    stopActiveTool();
   }
   if (app && prevId !== tabId)
     document.getElementById("hostStatus").textContent = toolById(tabId).label + " opened";
@@ -285,7 +288,7 @@ function ensureTool(id) {
 
 // Compare only the last host prefill, never the user's current edits. Hosts can
 // replay the same invocation as input, structured output and legacy JSON.
-let lastPrefill;
+let lastPrefill, chosePanel = false;
 function applyToolPayload(payload, fallback) {
   const hint = payload?.tab ?? payload?.tool_id ?? fallback;
   const id = typeof hint === "string" && resolveTool(hint)?.id;
@@ -295,10 +298,11 @@ function applyToolPayload(payload, fallback) {
   const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
   const text = id === "voice" ? raw.trim() : raw;
   const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
-  const voice = name && KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id;
+  const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id
+    : id === "voice" && text ? KOKORO_VOICES[0].id : undefined;
   const prev = lastPrefill?.id === id ? lastPrefill : null;
   const input = {};
-  if (text && text !== prev?.text) input.text = text;
+  if (text && (text !== prev?.text || (voice && voice !== prev?.voice))) input.text = text;
   if (voice && voice !== prev?.voice) input.voice = voice;
   if (prev && !input.text && !input.voice) return true;
 
@@ -335,7 +339,7 @@ function applyHostContext(context) {
     const px = safeAreaInsets?.[edge];
     if (Number.isFinite(px)) document.body.style.setProperty("--safe-" + edge, Math.min(100, Math.max(0, px)) + "px");
   }
-  if (!lastPrefill && toolInfo) applyToolPayload({ tab: toolInfo.tool?.name });
+  if (!chosePanel && !lastPrefill && toolInfo) applyToolPayload({ tab: toolInfo.tool?.name });
 }
 
 // Read-only compatibility for widgets without a working MCP Apps bridge.
@@ -366,17 +370,22 @@ function connectHost() {
   app.onhostcontextchanged = applyHostContext;
 
   // A legacy widget may deliver its only globals event during MCP negotiation.
-  let earlyGlobals = {};
+  let earlyGlobals = [];
   const onGlobals = event => {
     if (timer === null) readWidget(event.detail?.globals);
-    else Object.assign(earlyGlobals, event.detail?.globals);
+    // Separate events can refer to different tools. Preserve their order
+    // without retaining an unbounded number of host payloads.
+    else {
+      if (earlyGlobals.length === 16) earlyGlobals.shift();
+      earlyGlobals.push(event.detail?.globals);
+    }
   };
   const fallback = () => {
     if (timer === null) return;
     clearTimeout(timer);
     timer = null;
     readWidget(window.openai);
-    readWidget(earlyGlobals);
+    earlyGlobals.forEach(readWidget);
     earlyGlobals = null;
   };
   // A slow handshake can still succeed. Keep the frame embedded throughout.
@@ -402,8 +411,8 @@ function connectHost() {
     earlyGlobals = null;
     clearTimeout(timer);
     window.removeEventListener("openai:set_globals", onGlobals);
-    state.connected = true;
     applyHostContext(app.getHostContext());
+    state.connected = true;
     for (const tool of state.mountedTools.values()) tool.onHostConnected?.();
   }, fallback);
 }
@@ -463,8 +472,9 @@ function finePointer() {
   return Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches);
 }
 
+const matchesDrawer = t => toolMatchesQuery(t, state.drawerQuery, state.drawerIntent);
 const drawerVisible = (list) =>
-  list.filter((t) => toolInCategory(t, state.drawerCat) && toolMatchesQuery(t, state.drawerQuery));
+  list.filter(t => toolInCategory(t, state.drawerCat) && matchesDrawer(t));
 
 function renderDrawerCats() {
   drawerCats.innerHTML = TOOL_CATEGORIES.map(
@@ -476,10 +486,12 @@ function renderDrawerCats() {
 }
 
 function syncDrawerCats() {
-  const all = [...TOOL_REGISTRY, ...UPCOMING_TOOLS];
+  const all = [...TOOL_REGISTRY, ...UPCOMING_TOOLS].filter(matchesDrawer);
+  state.suggestions = all.length ? [] : fallbackTools(state.drawerQuery).map(toolById);
+  all.push(...state.suggestions);
   drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
     const cat = b.dataset.cat;
-    const n = all.filter((t) => toolInCategory(t, cat) && toolMatchesQuery(t, state.drawerQuery)).length;
+    const n = all.filter((t) => toolInCategory(t, cat)).length;
     b.setAttribute("aria-pressed", cat === state.drawerCat ? "true" : "false");
     b.classList.toggle("zero", n === 0);
     const nEl = b.querySelector(".n");
@@ -514,13 +526,15 @@ function soonRow(t) {
 }
 
 function renderDrawerList() {
-  const live = drawerVisible(TOOL_REGISTRY);
+  const live = state.suggestions.length
+    ? state.suggestions.filter(t => toolInCategory(t, state.drawerCat))
+    : drawerVisible(TOOL_REGISTRY);
   const soon = drawerVisible(UPCOMING_TOOLS);
 
   let html = "";
   if (live.length) {
     html += `<section class="dr-sec">
-      <div class="dr-sec-hd"><h3>Ready to use</h3><span>${live.length} on device</span></div>
+      <div class="dr-sec-hd"><h3>${state.suggestions.length ? "Suggested tools" : "Ready to use"}</h3><span>${live.length} on device</span></div>
       <ul class="dr-list">${live.map(liveRow).join("")}</ul>
     </section>`;
   }
@@ -594,6 +608,8 @@ function openDrawer(opener = document.activeElement) {
   state.drawerOpen = true;
   state.drawerLastFocus = opener;
   state.drawerQuery = "";
+  state.drawerIntent = null;
+  state.suggestions = [];
   state.drawerCat = "all";
   drawerSearch.value = "";
   state.drawerKb = Math.max(0, TOOL_REGISTRY.findIndex((t) => t.id === state.activeTab));
@@ -657,12 +673,15 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
 
 function chooseTool(id) {
   if (!toolById(id)) return;
+  chosePanel = true;
   if (id !== state.activeTab) setActiveTab(id, true);
   closeDrawer({ focusSwitcher: true });
 }
 
 function resetDrawerFilters() {
   state.drawerQuery = "";
+  state.drawerIntent = null;
+  state.suggestions = [];
   state.drawerCat = "all";
   state.drawerKb = 0;
   drawerSearch.value = "";
@@ -683,6 +702,7 @@ function setupDrawer() {
 
   drawerSearch.addEventListener("input", () => {
     state.drawerQuery = drawerSearch.value;
+    state.drawerIntent = intentFor(state.drawerQuery);
     state.drawerKb = 0;
     syncDrawerCats();
     renderDrawerList();

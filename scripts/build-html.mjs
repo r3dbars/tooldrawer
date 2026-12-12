@@ -15,6 +15,7 @@ const siteCss = css + "\n" + fs.readFileSync(path.join(root, "src/ui/guides.css"
 const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
 const js = fs.readFileSync(path.join(root, "dist/standalone.js"), "utf8");
 const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
+const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const embedded = fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8");
 const shell = tpl
   .replace("<!--BRAND_MARK-->", () => BRAND.iconSvg)
@@ -31,7 +32,7 @@ const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
-  `export const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+  `export const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
 );
 console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
 console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

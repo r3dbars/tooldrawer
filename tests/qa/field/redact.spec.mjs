@@ -57,3 +57,16 @@ test("@redact blocks unchanged or blank text and locks sharing again after rever
   await expect(result).toHaveValue(text);
   await blocked();
 });
+
+test("@redact adding masking rules preserves manually hidden words", async ({ page }) => {
+  const { result, custom, save } = await review(page, "Orchid in London. alex@example.org");
+  await result.fill("[hidden] in London. [redacted]");
+  await custom.pressSequentially("London");
+  await expect(result).toHaveValue("[hidden] in [redacted]. [redacted]");
+  const bytes = await download(page, save, /^redacted\.txt$/);
+  expect(bytes.toString()).toEqual("[hidden] in [redacted]. [redacted]");
+  await custom.clear();
+  await expect(result).toHaveValue("[hidden] in London. [redacted]");
+  await page.getByRole("button", { name: "Reset manual edits" }).click();
+  await expect(result).toHaveValue("Orchid in London. [redacted]");
+});

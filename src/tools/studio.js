@@ -50,6 +50,7 @@ export function mountDrawer(tool, options) {
   face.append(hero);
   studio.append(pick, face, head, body, info, cancel, retry);
   container.append(studio);
+  let activation = 0;
   let job,
     urls = [],
     disposers = [],
@@ -111,6 +112,7 @@ export function mountDrawer(tool, options) {
     };
     const ctx = {
       ...options,
+      get activation() { return activation; },
       tool,
       body,
       signal,
@@ -253,6 +255,7 @@ export function mountDrawer(tool, options) {
     },
     dispose: reset,
     onDeactivate() {
+      activation++;
       clearTimeout(pickerTimer);
       pick = resetPicker(pick);
       if (notice.querySelector("a")) warn();

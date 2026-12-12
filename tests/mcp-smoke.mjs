@@ -393,10 +393,25 @@ async function launch(name, tab, args) {
 for (const { name, tab } of DRAWERS) {
   await launch(name, tab, name === "read_aloud" ? { text: "Hello" } : {});
 }
-for (const { name } of [...DRAWERS, { name: "open_tool" }]) {
-  const rejected = await rpcResponse("tools/call", { name, arguments: { file: "example.pdf" } });
-  assert(rejected.error?.code === -32602 && !rejected.result, `${name} must reject file arguments`);
+async function expectInvalidParams(name, args, reason) {
+  const rejected = await rpcResponse("tools/call", { name, arguments: args });
+  assert(rejected.error?.code === -32602 && !("result" in rejected), `${name} must reject ${reason} with -32602`);
 }
+await expectInvalidParams("read_aloud", {}, "missing text");
+await expectInvalidParams("open_tool", {}, "missing tool_id");
+await expectInvalidParams("read_aloud", { text: "Hello", voice: "unknown_voice" }, "an unsupported voice");
+for (const { name } of [...DRAWERS, { name: "open_tool" }]) {
+  const args = { file: "example.pdf" };
+  if (name === "read_aloud") args.text = "Hello";
+  if (name === "open_tool") args.tool_id = "voice";
+  await expectInvalidParams(name, args, "file arguments");
+}
+for (const voice of ["Bella", "bf_bella"]) {
+  const payload = await launch("read_aloud", "voice", { text: "Hello", voice });
+  assert(payload.voice === "af_bella", `read_aloud must resolve legacy voice ${voice} to af_bella`);
+}
+const fallback = await launch("open_tool", "voice", { tool_id: "voice", voice: "unknown_voice" });
+assert(fallback.voice === "af_heart", "open_tool must default an unsupported voice to af_heart");
 const voicePayload = await launch("read_aloud", "voice", { text: "Hello ToolDrawer", voice: "af_bella" });
 const voiceUrl = new URL(voicePayload.webUrl);
 assert(!voiceUrl.searchParams.has("text"), "Voice script would be sent in the web request");

@@ -94,7 +94,7 @@ test("@voice @keyboard edit, blanks, decimals, links, copy, error and retry", as
   await page.getByRole("button", { name: "Copy text" }).click();
   expect(await page.evaluate(() => window.copied)).toBe(text);
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("Blocked"); }; });
-  await page.locator("#v-sendBtn").click();
+  await page.getByRole("button", { name: "Copy text" }).click();
   await expect(page.locator("#v-err")).toContainText("blocked");
   await page.locator("#v-editBtn").click();
   await editor.fill("A new script. This one is ready.");

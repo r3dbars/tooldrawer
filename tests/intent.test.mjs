@@ -1,6 +1,39 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
+import { intentFor } from "../src/tools/intent.js";
 import { searchCatalog } from "../src/worker/catalog.js";
+
+// The landing page must be able to run the function without its module scope.
+const serializedIntentFor = runInNewContext(`(${intentFor.toString()})`);
+
+// Keep the drawer searches from qa/swarm/search.spec.mjs and prompts from queries/.
+const searches = [
+  ["remove hiss from my voice memo", "clean-audio"],
+  ["shorten pauses", "clean-audio"],
+  ["check a quote in a PDF", "extract"],
+  ["make this picture a sticker", "cutout"],
+  ["MP4 to text", "transcribe"],
+  ["Can you read this email out loud? I wanna hear if it sounds too harsh.", "voice"],
+  ["How do I get this PDF read aloud without hearing the page header over and over?", "audiobook"],
+  ["Can you turn this photo of a grocery receipt into a CSV file?", "spreadsheet"],
+  ["Can you make English subtitles for this interview?", "caption"],
+  ["Black out my account number on every page of this bank statement PDF.", "redact"],
+  ["I want to trim a podcast recording by searching the transcript for a few words.", "clip"],
+  ["", null],
+  ["Tesseract", null],
+  ["remove background music", null],
+  ["transcribe this interview and make subtitles", null],
+  ["remove hiss and shorten this recording into a sound bite", null],
+];
+
+for (const [name, resolve] of [["module", intentFor], ["serialized", serializedIntentFor]]) {
+  for (const [query, expected] of searches) {
+    test(`${name} intentFor("${query}") returns ${expected}`, () => {
+      assert.equal(resolve(query), expected);
+    });
+  }
+}
 
 for (const [query, expected] of [
   ["Where can I transcribe an M4A in my browser without uploading it?", "transcribe_audio"],

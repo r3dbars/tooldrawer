@@ -1,4 +1,5 @@
 import { DRAWERS } from "./drawers.js";
+import { intentFor } from "./intent.js";
 import { mountDrawer } from "./studio.js";
 import { createVoiceTool } from "./voice.js";
 import { createTranscribeTool } from "./transcribe.js";
@@ -121,13 +122,14 @@ export function toolInCategory(tool, categoryId) {
   return tool.category === categoryId || (tool.tags || []).includes(categoryId);
 }
 
-/** Live search across name, blurb, description, model, category, and tags. */
-export function toolMatchesQuery(tool, query) {
+/** Match exact tool names, requested outcomes, or words in the tool listing. */
+export function toolMatchesQuery(tool, query, intent = intentFor(query)) {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return true;
+  if (q === tool.id || q === tool.mcpToolName || q === tool.label.toLowerCase()) return true;
   const hay = [tool.label, tool.title, tool.blurb, tool.shortDesc, tool.model, tool.category, ...(tool.tags || [])]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
-  return q.split(/\s+/).every((word) => hay.includes(word));
+  return q.split(/\s+/).every((word) => hay.includes(word)) || intent === tool.id;
 }

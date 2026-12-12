@@ -178,10 +178,11 @@ export function createVoiceTool({
       <div class="row">
         <div class="label"><h2 id="v-stageLabel">Your text</h2></div>
         <div class="row-r">
-          <button type="button" class="act send" id="v-sendBtn" aria-label="Send to chat">
-            <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.2a2.6 2.6 0 0 1 2.6-2.6h9.8a2.6 2.6 0 0 1 2.6 2.6v6.3a2.6 2.6 0 0 1-2.6 2.6h-6L7 19.3v-3.2a2.6 2.6 0 0 1-2.5-2.6z"/><path d="M12 13V7.9M9.8 10 12 7.8l2.2 2.2"/></g></svg>
-            <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            <span class="l-idle" id="v-sendIdle">Send<span class="long"> to chat</span></span><span class="l-done" id="v-sendDone">Sent</span>
+          <button type="button" class="act" id="v-sendBtn" aria-label="Send to chat" hidden>
+            <span class="l-idle">Send<span class="long"> to chat</span></span><span class="l-done">Sent</span>
+          </button>
+          <button type="button" class="act" id="v-copyBtn" aria-label="Copy text">
+            <span class="l-idle">Copy</span><span class="l-done">Copied</span>
           </button>
           <button type="button" class="ghost edit" id="v-editBtn">Edit text</button>
         </div>
@@ -194,6 +195,7 @@ export function createVoiceTool({
           (s) =>
             `<button type="button" class="chip" data-sample="${s.id}" aria-pressed="false">${s.label}</button>`
         ).join("")}
+        <button type="button" class="ghost" id="v-undoSample" aria-label="Undo sample" style="margin:0;min-width:44px" hidden>Undo</button>
       </div>
     </section>
 
@@ -290,8 +292,7 @@ export function createVoiceTool({
   const sendBtn = $("#v-sendBtn");
   let sending = false, sendRevision = 0;
   let locallyEdited = false, narratorChosen = false, receivedHostInput = false;
-  const sendIdle = $("#v-sendIdle");
-  const sendDone = $("#v-sendDone");
+  const copyBtn = $("#v-copyBtn");
   const voiceMeta = $("#v-voiceMeta");
   const keysEl = $("#v-keys");
   const canvas = $("#v-wave");
@@ -335,20 +336,15 @@ export function createVoiceTool({
 
   function resetSend() {
     sendRevision++;
-    clearTimeout(sendBtn._t);
-    sendBtn.classList.remove("done");
+    for (const btn of [copyBtn, sendBtn]) {
+      clearTimeout(btn._t);
+      btn.classList.remove("done");
+    }
   }
 
+  // A late handshake must never turn a pending Copy gesture into a send.
   function syncSendLabel() {
-    resetSend();
-    sendBtn.setAttribute("aria-label", isConnected?.() ? "Send to chat" : "Copy text");
-    if (isConnected?.()) {
-      sendIdle.innerHTML = 'Send<span class="long"> to chat</span>';
-      sendDone.textContent = "Sent";
-    } else {
-      sendIdle.textContent = "Copy";
-      sendDone.textContent = "Copied";
-    }
+    sendBtn.hidden = !isConnected?.();
   }
 
   // ---------- Preview timeline (before synthesis) ----------
@@ -526,7 +522,8 @@ export function createVoiceTool({
       canvas.setAttribute("aria-valuetext", position);
     canvas.tabIndex = state.activeTake ? 0 : -1;
     canvas.setAttribute("aria-disabled", String(!state.activeTake));
-    sendBtn.disabled = sending || !state.text.trim();
+    copyBtn.disabled = !state.text.trim();
+    sendBtn.disabled = sending || copyBtn.disabled;
     playBtn.disabled = state.synthesizing || !state.segs.length;
     wavBtn.disabled = state.synthesizing || !state.segs.length;
     backBtn.disabled = !state.activeTake || state.synthesizing;
@@ -1095,13 +1092,38 @@ export function createVoiceTool({
   }
 
   // ---------- Quick-try samples ----------
+  const undoSample = $("#v-undoSample");
+  let sampleDraft = null, hasTypedText = false;
+
+  function clearSampleDraft() {
+    sampleDraft = null;
+    undoSample.hidden = true;
+  }
+
+  undoSample.addEventListener("click", () => {
+    if (!sampleDraft) return;
+    if (state.editing) exitEdit();
+    setVoiceUI(sampleDraft.voice);
+    state.text = editor.value = sampleDraft.text;
+    hasTypedText = true;
+    clearSampleDraft();
+    invalidateTake();
+    editBtn.focus({ preventScroll: true });
+  });
+
   // Choosing a script is separate from Play. A new choice supersedes any pending run.
   function trySample(sample) {
     locallyEdited = true;
     tick(true);
     if (state.editing) exitEdit();
+    const { text, voice } = state;
+    if (hasTypedText && text.trim() && text !== DEFAULT_TEXT && !SAMPLES.some((s) => s.text === text)) {
+      sampleDraft = { text, voice };
+      undoSample.hidden = false;
+    }
     const v = KOKORO_VOICES.find((x) => x.id === sample.voice);
     if (v && v !== state.voice) setVoiceUI(v);
+    hasTypedText = false;
     state.text = sample.text;
     editor.value = sample.text;
     invalidateTake(true, true);
@@ -1207,13 +1229,18 @@ export function createVoiceTool({
         showError("");
         flashDone(sendBtn);
       } else showError("Couldn’t send to chat. Try again or copy the script from Edit.");
-    } else {
-      try {
-        await navigator.clipboard.writeText(raw);
-        if (revision === sendRevision) flashDone(sendBtn);
-      } catch {
-        if (revision === sendRevision) showError("Clipboard copy blocked by browser.");
-      }
+    }
+  });
+
+  copyBtn.addEventListener("click", async () => {
+    const raw = state.text.trim();
+    if (!raw) return;
+    const revision = sendRevision;
+    try {
+      await navigator.clipboard.writeText(raw);
+      if (revision === sendRevision) flashDone(copyBtn);
+    } catch {
+      if (revision === sendRevision) showError("Clipboard copy blocked by browser.");
     }
   });
 
@@ -1292,6 +1319,8 @@ export function createVoiceTool({
 
   editor.addEventListener("input", () => {
     locallyEdited = true;
+    clearSampleDraft();
+    hasTypedText = true;
     state.text = editor.value;
     invalidateTake(true);
     autosize();
@@ -1427,7 +1456,10 @@ export function createVoiceTool({
       audio.pause();
       if (state.editing) exitEdit();
     },
-    dispose() { engine.clear(); },
+    dispose() {
+      clearSampleDraft();
+      engine.clear();
+    },
     hasAudioWork: () => state.synthesizing || takeCache.size > 0,
     clearCache(deletion) {
       clearing = deletion;
@@ -1458,6 +1490,7 @@ export function createVoiceTool({
       }
       let changed = false;
       if (typeof args?.text === "string" && args.text.trim()) {
+        hasTypedText = false;
         state.text = args.text.trim();
         editor.value = state.text;
         changed = true;
@@ -1471,6 +1504,7 @@ export function createVoiceTool({
         }
       }
       if (changed) {
+        clearSampleDraft();
         if (state.editing) exitEdit();
         invalidateTake(true);
       }

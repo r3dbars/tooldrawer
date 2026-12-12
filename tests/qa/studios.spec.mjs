@@ -68,7 +68,7 @@ for (const { id, path } of DRAWERS) {
       await expect(rows).toHaveCount(3);
     }
     if (id === "extract") {
-      const area = p.locator(".output textarea");
+      const area = p.getByLabel("Extracted text", { exact: true });
       await expect(area).toHaveValue(/lemon/i);
       await area.fill("Two lemons and a lime.");
       await click("Copy");

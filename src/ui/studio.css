@@ -233,7 +233,7 @@
   min-height: 120px;
   max-height: 48vh;
 }
-.studio .output textarea.paper:last-of-type {
+.studio .output > textarea.paper:last-of-type {
   color-scheme: light;
   background: #faf7ee;
   color: #282520;
@@ -241,7 +241,7 @@
   min-height: 220px;
   box-shadow: 0 2px 6px #0003;
 }
-.studio .output textarea.paper:last-of-type::placeholder {
+.studio .output > textarea.paper:last-of-type::placeholder {
   color: #68635c;
 }
 [data-panel="redact"] .studio .output textarea.paper {
@@ -667,3 +667,33 @@
 .host-save textarea.paper { min-height: 76px }
 .host-save .rail { gap: 8px }
 .host-save .rail .note { flex-basis: 100%; text-align: left }
+
+/* Shared by Extract and Transcribe. Keep a quote next to its source. */
+.quote-review {
+  min-width: 0;
+  border-top: 1px solid #ffffff24;
+  color: var(--text);
+  font: 500 15px/1.45 var(--sans);
+}
+.quote-review summary { cursor: pointer; min-height: 44px; padding-block: 12px; font-weight: 600 }
+.quote-review summary::marker { color: #ff7546 }
+.quote-review small { display: block; color: var(--mute); font-size: 13px }
+.quote-review textarea.paper {
+  display: block;
+  width: 100%;
+  min-height: 78px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  font: 400 16px/1.45 var(--sans);
+  border: 1px solid #ffffff30;
+  border-radius: 10px;
+  background: var(--obsidian);
+  color: var(--text);
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.quote-review :focus-visible { outline: 2px solid #ff7546; outline-offset: 2px }
+.quote-result { display: block; font-weight: 650 }
+.quote-context { margin: 6px 0; color: var(--soft); overflow-wrap: anywhere; white-space: pre-wrap; user-select: text }
+.quote-context mark { background: #ffcf99; color: #231b17 }

@@ -207,6 +207,20 @@ export async function scanFiles(ctx, files, visit) {
     worker?.terminate();
   }
 }
+async function flatten(pic, color) {
+  const canvas = el("canvas");
+  try {
+    canvas.width = pic.naturalWidth;
+    canvas.height = pic.naturalHeight;
+    const c = canvas.getContext("2d");
+    c.fillStyle = color;
+    c.fillRect(0, 0, canvas.width, canvas.height);
+    c.drawImage(pic, 0, 0);
+    return await png(canvas);
+  } finally {
+    release(canvas);
+  }
+}
 export async function cutout(ctx, file) {
   const original = await raster(file);
   if (ctx.signal.aborted) {
@@ -250,8 +264,41 @@ export async function cutout(ctx, file) {
   };
   stage.append(pic, before);
   const swatches = ["Transparent", "White", "Dark"].map((text, i) => button(text, () => preview(i)));
+  const feedback = el("div", "note");
+  feedback.setAttribute("role", "status");
+  let color, disposed = false;
+  ctx.cleanup(() => {
+    disposed = true;
+  });
+  const inactive = () => disposed || ctx.signal.aborted;
+  function setSaving(busy) {
+    for (const control of [...swatches, exportButton]) control.disabled = busy;
+  }
+  const exportButton = button("Save with background", async () => {
+    if (!color || exportButton.disabled || inactive()) return;
+    const revision = ctx.activation;
+    const cancelled = () => inactive() || ctx.activation !== revision;
+    setSaving(true);
+    feedback.textContent = "Preparing PNG…";
+    try {
+      await pic.decode();
+      if (cancelled()) return;
+      const result = await flatten(pic, color);
+      if (cancelled()) return;
+      feedback.textContent = "";
+      await save(result, color === "#fff" ? "cutout-white.png" : "cutout-dark.png");
+    } catch {
+      if (!inactive()) feedback.textContent = "Could not save this PNG. Try again.";
+    } finally {
+      if (cancelled()) feedback.textContent = "";
+      if (!inactive()) setSaving(false);
+    }
+  });
   function preview(index) {
-    stage.style.background = ["", "#fff", "#222"][index];
+    color = ["", "#fff", "#222"][index];
+    stage.style.background = color;
+    exportButton.hidden = !color;
+    feedback.textContent = "";
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
   }
   preview(0);
@@ -263,5 +310,7 @@ export async function cutout(ctx, file) {
     line("Cutout", slide, reveal),
     backgrounds,
     button("Save transparent PNG", () => save(blob, "cutout.png"), true),
+    exportButton,
+    feedback,
   );
 }

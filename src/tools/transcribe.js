@@ -1,5 +1,7 @@
+import { mixMono } from "./mono.js";
 import { assetBase } from "./examples.js";
 import { resetPicker, save } from "./controls.js";
+import { quoteReview } from "./quote-review.js";
 import { tick } from "../ui/sfx.js";
 
 import { createEngine, modelError } from "./engine.js";
@@ -48,21 +50,7 @@ async function decodeTo16kMono(arrayBuffer) {
   // full-length offline render. Keep the input private and discard it here.
   const offline = new OfflineAudioContext(1, 1, TARGET_SR);
   const decoded = await offline.decodeAudioData(arrayBuffer);
-  const channels = decoded.numberOfChannels;
-  if (!decoded.length || !channels) throw new Error("No audio");
-  // The decoded buffer is private. Mix into its first channel and keep the
-  // original Float32 rounding after each addition, including the initial zero.
-  const mono = decoded.getChannelData(0);
-  if (channels === 1) return mono;
-  const second = decoded.getChannelData(1);
-  for (let i = 0; i < mono.length; i++) {
-    mono[i] = Math.fround(0 + mono[i] / channels) + second[i] / channels;
-  }
-  for (let c = 2; c < channels; c++) {
-    const channel = decoded.getChannelData(c);
-    for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / channels;
-  }
-  return mono;
+  return mixMono(decoded);
 }
 
 export function createTranscribeTool({
@@ -177,6 +165,8 @@ export function createTranscribeTool({
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
   const outputEl = $("#tx-output");
+  const review = quoteReview(() => lastTranscript);
+  outputEl.after(review);
   const readBtn = $("#tx-readBtn");
   const copyBtn = $("#tx-copyBtn");
   const txtBtn = $("#tx-txtBtn");
@@ -284,6 +274,9 @@ export function createTranscribeTool({
     showError("");
     resetActions();
     resultWrap.hidden = true;
+    review.open = false;
+    review.querySelector("textarea").value = "";
+    review.refresh();
     let failure = source ? "Could not read the file. Try choosing it again." :
       "Could not load the sample. Check your connection or choose a file.";
     const timeout = setTimeout(() => {
@@ -354,6 +347,8 @@ export function createTranscribeTool({
       const words = segments.join(" ").replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
       metaEl.textContent = `${filename} · ${words} words · ${(durationSec / elapsed).toFixed(1)}× live`;
       outputEl.textContent = lastTranscript;
+      review.hidden = !words;
+      review.refresh();
       resultWrap.hidden = false;
       syncHostButton();
       setProgress(100, `Done · ${durationSec.toFixed(1)}s in ${elapsed.toFixed(1)}s`,
@@ -619,7 +614,7 @@ export function createTranscribeTool({
       clearTimeout(pickerTimer);
       fileInput = resetPicker(fileInput);
       if (errEl.querySelector("a")) showError("");
-      resetActions();
+      // Keep a pending send locked until the host replies or a new recording starts.
       cancelJob();
       engine.deactivate();
       stopRecording();

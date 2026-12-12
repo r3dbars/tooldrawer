@@ -79,15 +79,15 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "clean_audio",
-    "Reduce fan noise, hiss and background sounds in speech. Opens a local audio or video picker and exports a mono WAV. For a written transcript use transcribe_audio."
+    "Reduce fan noise, hiss and background sounds in speech. In the local panel, choose audio or video, optionally select Shorten pauses and save a mono WAV. For a transcript use transcribe_audio."
   ),
   drawerTool(
     "cutout",
-    "Remove a photo background and save the subject as a transparent PNG. The user selects a local image. For masking private details use redact."
+    "Remove a photo background locally. Save a transparent PNG or choose White or Dark in the panel and select Save with background for a flattened PNG. For masking private details use redact."
   ),
   drawerTool(
     "extract",
-    "Copy printed text from a screenshot, photo or scanned PDF using local OCR. For rows and columns use spreadsheet."
+    "Copy printed text from a screenshot, photo or scanned PDF using local OCR. In the panel, use Check a quote to compare wording with the extracted text. For rows and columns use spreadsheet."
   ),
   drawerTool(
     "spreadsheet",
@@ -95,7 +95,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "caption",
-    "Create timed English subtitles from local audio or video. Edit and export SRT or WebVTT. For plain text without subtitle timing use transcribe_audio."
+    "Create timed English subtitles from local audio or video. Edit captions in the panel and export SRT or WebVTT, or choose Save TXT for the edited words without timestamps. For transcription alone use transcribe_audio."
   ),
   drawerTool(
     "audiobook",
@@ -137,7 +137,7 @@ const TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio File (Local)",
     description:
-      "Turn recorded speech into plain text or a TXT file. Opens a local file picker or microphone. For timed subtitles use caption. For noise removal use clean_audio.",
+      "Turn a local recording or microphone input into plain text or a TXT file. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -202,24 +202,11 @@ const TOOLS = [
   },
 ];
 
-const VOICE_NAME_ALIASES = {
-  heart: "af_heart",
-  bella: "af_bella",
-  nova: "af_nova",
-  sky: "af_sky",
-  michael: "am_michael",
-  adam: "am_adam",
-  emma: "bf_emma",
-  george: "bm_george",
-};
+const VOICE_NAME_ALIASES = new Map(KOKORO_VOICES.map(id => [id.split("_")[1], id]));
 
-function normalizeVoice(voice) {
-  if (typeof voice !== "string") return DEFAULT_VOICE;
-  const key = voice.trim().toLowerCase();
-  if (!key) return DEFAULT_VOICE;
-  if (KOKORO_VOICES.includes(key)) return key;
-  const alias = VOICE_NAME_ALIASES[key] || VOICE_NAME_ALIASES[key.replace(/^[ab][fm]_/, "")];
-  return alias || DEFAULT_VOICE;
+function normalizeVoice(voice = DEFAULT_VOICE) {
+  // Older clients send display names or a name with a different voice prefix.
+  return VOICE_NAME_ALIASES.get(voice.trim().toLowerCase().replace(/^[ab][fm]_/, ""));
 }
 
 function catalogList() {
@@ -278,7 +265,7 @@ function textResult(payload, withUi = false) {
 function buildLiveToolResult(tool, args, origin) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
-    const voice = normalizeVoice(args.voice);
+    const voice = normalizeVoice(args.voice) ?? DEFAULT_VOICE;
     return textResult(
       {
         tab: "voice",
@@ -517,6 +504,9 @@ async function handleRpc(msg, request) {
 
       const schema = TOOLS.find(tool => tool.name === name)?.inputSchema;
       if (schema) {
+        for (const key of schema.required ?? []) {
+          if (!Object.hasOwn(args, key)) return jsonRpcError(id, -32602, `${name} requires ${key}.`);
+        }
         for (const [key, value] of Object.entries(args)) {
           if (!Object.hasOwn(schema.properties, key))
             return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
@@ -529,6 +519,10 @@ async function handleRpc(msg, request) {
       }
 
       if (name === "read_aloud") {
+        // Only the direct call declares a voice enum. open_tool retains its default fallback.
+        if (args.voice !== undefined && !normalizeVoice(args.voice)) {
+          return jsonRpcError(id, -32602, "Choose a supported Kokoro voice or omit voice for the default.");
+        }
         return jsonRpcOk(id, buildLiveToolResult({ id: "voice" }, args, origin));
       }
 

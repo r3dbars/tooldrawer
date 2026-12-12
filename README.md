@@ -14,10 +14,14 @@ Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-
 
 ## Supported Tools
 
+Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
+
 One hosted connector exposes ten read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
-- **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export.
-- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and a Send to chat button that shares text only when selected (`updateModelContext`).
+- **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
+- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and optional transcript sharing.
+
+In Transcribe and Extract, **Check a quote** highlights a matching passage and flags differences in spacing or quotation marks. Matching is case-sensitive. Verify the passage against the original recording or document because transcription and OCR can introduce errors.
 
 ### File tools
 
@@ -26,10 +30,10 @@ Each tool below has a direct MCP call matching its ID, except that `clean-audio`
 | ID | Input and output |
 | --- | --- |
 | `redact` | Review suggested masks on a screenshot or PDF, tap words or drag to add masks, and save a flattened PNG or multi-page PDF. Pasted text exports as TXT. Check every page manually. |
-| `clean-audio` | Compare the original and RNNoise speech cleanup at the same position. Save a mono WAV or open Transcribe. |
-| `cutout` | Preview an OR-MBG cutout against three backgrounds and save a transparent PNG. |
+| `clean-audio` | Compare the original and cleaned audio, optionally shorten long pauses, then save the selected version as a mono WAV or open it in Transcribe. |
+| `cutout` | Save an OR-MBG cutout as a transparent PNG or export it on a white or dark background. |
 | `extract` | Open a PDF or image, edit the extracted text, save TXT, read aloud or redact. |
-| `spreadsheet` | Check receipt fields or photographed table cells and export CSV. Amounts and column boundaries are estimates. |
+| `spreadsheet` | Edit receipt fields or table cells, undo a row or column deletion, and export CSV. Amounts and column boundaries are estimates. |
 | `caption` | Review English Whisper captions, save SRT/VTT, or render a captioned MP4/WebM in real time on supported browsers. Keep the tab visible. |
 | `audiobook` | Review PDF or pasted text, choose a Kokoro narrator, and generate chapter WAVs or one full WAV. Select up to 30,000 characters per part. |
 | `clip` | Find English speech by phrase, preview and refine the selection, then save a mono WAV. |
@@ -76,14 +80,16 @@ Each live tool has a guide in `src/guides.js`. The Worker renders it before Java
 
 The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 
-- **Inputs**. Files selected in a tool stay on the device for processing. Chat text passed as arguments reaches the hosted server. Avoid private text in shareable URLs.
-- **Sharing**. Send to chat deliberately shares results with the host. Choosing Save via chat app passes the exported file to a host that supports downloads. Use the standalone site to keep files outside chat.
+- **Inputs**. Files selected in a tool stay on the device for processing. Your chat provider receives what you put in chat. The hosted MCP endpoint receives tool arguments, including `find_tool` queries and draft text. Check prefilled links for private text before sharing.
+- **Sharing**. **Send to chat** adds result text and related details to the assistant’s context, sometimes without a visible message. **Save via chat app** gives the host the exported file. **Stop waiting** may leave that transfer running. Use the standalone site to keep files outside chat.
 - **Accounts and measurement**. No ToolDrawer login or API key is required. Cloudflare can collect page performance data. ToolDrawer does not use advertising pixels or session recorders.
 - **Model downloads** come from Cloudflare R2 at `models.tooldrawer.app`. Hugging Face and jsDelivr provide backup downloads. jsDelivr also supplies the runtime modules. The optional sample clip comes from Hugging Face. Browser settings and free space determine whether cached models survive between visits.
-- **Local-only microphone usage:** Microphone permission is requested only when you click Record inside Audio Transcriber. Audio stays strictly in local memory and is never uploaded.
+- **Microphone**. Audio Transcriber requests access when you press **Record** and transcribes the recording on your device.
 - **Contact:** Reach out at `hello@tooldrawer.app` or open an issue at [github.com/r3dbars/tooldrawer/issues](https://github.com/r3dbars/tooldrawer/issues).
 
 ## Audio performance
+
+The [local model benchmark report](docs/model-benchmarks.md) compares download size, latency, memory use and quality for speech, OCR, cutouts and audio cleanup using synthetic samples in desktop Chrome.
 
 Voice starts with the 92 MB CPU model, saving about 234 MB on first use. On capable desktops you can choose the 326 MB WebGPU model for faster repeat playback generation. Voice honors a saved choice first, then reuses cached WebGPU weights when available. Phones, low-memory devices, Data Saver, slower connection types and browsers without hardware WebGPU use the smaller model automatically. Both half-precision variants produced invalid output in testing on Apple Metal. Moonshine uses quantized WebAssembly because it was faster in the sample transcription test.
 
