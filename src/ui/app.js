@@ -1,3 +1,4 @@
+import { setupFinish } from "./tactile.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
@@ -1093,6 +1094,7 @@ function setupResizeObservers() {
 }
 
 export async function boot(host, { syncPage, connectHost }) {
+  setupFinish(appEl);
   state.syncPage = syncPage;
   app = host;
   const embedded = app && window.self !== window.top;

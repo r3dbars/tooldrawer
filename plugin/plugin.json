@@ -21,7 +21,7 @@
           "Open ToolDrawer to remove a photo background.",
           "Open ToolDrawer to reduce noise in a recording."
         ],
-        "brandColor": "#FA500F",
+        "brandColor": "#5421E2",
         "composerIcon": "./assets/tooldrawer.png",
         "logo": "./assets/tooldrawer.png"
       },

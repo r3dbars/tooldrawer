@@ -1,0 +1,104 @@
+.speed-dial { display: none; }
+html[data-feel="tactile"] select.speed-dial-source { display: none !important; }
+
+html[data-feel="tactile"] .speed-dial {
+  display: grid;
+  place-items: center;
+  position: relative;
+  container-type: inline-size;
+  width: var(--dial-size, clamp(60px, 16vw, 72px));
+  aspect-ratio: 1;
+  flex: none;
+  border-radius: 50%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+  background:
+    repeating-conic-gradient(#fff9 0deg, transparent 1.5deg, #201e2945 3.5deg, #fff8 5deg),
+    conic-gradient(#b0aead, #fff 13%, #aaa8a8 22%, #f6f5f2 30%, #939092 42%, #cbc9c5 53%, #837f80 65%, #f9f8f6 78%, #cccac6 89%, #b0aead);
+  box-shadow:
+    inset 0 1px 1px #fff, inset 0 -1px 1px #33283a66,
+    0 1px 0 #8d8986, 0 2px 0 #777274, 0 3px 4px #35213f38, 0 6px 10px #4428271c;
+}
+
+.speed-dial > span {
+  position: absolute;
+  inset: 8% 8% 11%;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  border-radius: 50%;
+  background: linear-gradient(145deg, #fffdf7 14%, #fff8ed 54%, #e8dfd1);
+  box-shadow:
+    0 0 0 1px #fff9ed, 0 0 0 2px #544d4b55, 0 2px 3px 1px #4b413b66,
+    inset 1px 2px 2px white, inset -1px -2px 2px #ad9b852e;
+  color: #241c39;
+  font: 750 20px/1 var(--sans, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.055em;
+  text-shadow: 0 1px 0 white;
+}
+
+/* The pointer turns independently of the type and reflected light. */
+.speed-dial > span::before {
+  content: "";
+  position: absolute;
+  top: 3%;
+  width: 8%;
+  height: 16%;
+  border-radius: 100px;
+  background: linear-gradient(90deg, #ff732c, #ff4212 60%, #e93406);
+  box-shadow: inset 0 1px 1px #a1230080, 0 1px 0 white;
+  transform-origin: 50% 293.75%;
+  transform: rotate(var(--dial-angle));
+  transition: transform 140ms cubic-bezier(.2, .85, .3, 1.2);
+}
+
+.speed-dial:focus-visible { outline: 3px solid #602bfa; outline-offset: 4px; }
+.speed-dial:active { cursor: grabbing; transform: translateY(1px); }
+.speed-dial[aria-disabled="true"] { opacity: .55; cursor: default; }
+@media (prefers-reduced-motion: reduce) {
+  .speed-dial > span::before { transition: none; }
+}
+
+.tool-finish{display:flex;align-items:center;gap:3px;padding:3px 12px 8px;font:600 12px/1 var(--sans,system-ui)}
+.tool-finish button{background:none;color:var(--mute);font:inherit;border:0;cursor:pointer;min-height:44px;border-radius:17px;padding:0 10px}
+.tool-finish [aria-pressed=true]{background:var(--purple-tint);color:var(--purple-ink)}
+.tool-finish #sound{margin-left:auto}
+.tool-finish #sound:before{content:"";display:inline-block;border-radius:50%;width:6px;height:6px;margin-right:6px;background:currentColor}
+.tool-finish #sound[aria-pressed=true]:before{background:#ff591d;box-shadow:0 0 4px #ff581d7a}
+.transport .speed-dial{--dial-size:clamp(48px,12vw,60px)}
+@media(max-width:365px){
+  .tool-finish{padding-inline:3px}
+  .tool-finish button{padding:0 7px}
+}
+html[data-feel=minimal] .transport :is(.play,.skip,.wav),html[data-feel=minimal] .stage #play{box-shadow:none}
+html[data-feel=minimal] :is(.transport .play,.stage #play){background:#fb5219;color:white}
+
+/* A translucent violet key with a dark seat and an inner edge that catches the light. */
+html[data-feel=tactile] :is(.voice-keys button,.transport .skip,.transport .wav,.studio .rail button.studio-btn:not(.primary):not([aria-pressed]),.stage .voice-picker,.instrument .get-track){
+  color:#3c1c9e;position:relative;
+  background:linear-gradient(153deg,#f3edffb5,#aa89ff8f 53%,#8055ee99),#eee5ff;
+  border-radius:14px;border:1px solid #7041cc80;
+  box-shadow:inset 0 0 0 2px #ffffff7d,inset 0 4px 6px #fffd,inset 0 -3px 4px #7040b961,0 3px #825ac1,0 5px #553483,0 6px 2px #36205b,0 8px 9px #391c6d45;
+}
+html[data-feel=tactile] :is(.transport .play,.studio .round,.instrument #listen,.stage #play){
+  color:white;border:1px solid #ff8351;
+  background:linear-gradient(155deg,#ff8b4f 2%,#ff4f20 50%,#ed2b09);
+  box-shadow:inset 0 1px 1px #ffecda,inset 0 -2px 2px #c83807,0 3px #d7360c,0 5px #942908,0 6px 2px #67220f,0 9px 10px #96381345;
+}
+html[data-feel=tactile] .voice-keys button[aria-pressed=true]{color:#fff;background:linear-gradient(#8959fc,#5721d7);border-color:#7545e0;box-shadow:inset 0 1px 2px #c3a9ff,inset 0 -2px 3px #3000af,0 2px #3d128c,0 3px #220e48;transform:translateY(3px)}
+html[data-feel=tactile] :is(.voice-keys button,.transport button,.studio .round,.studio .rail button.studio-btn,.instrument #listen,.instrument .get-track,.stage #play):active{
+  transform:translateY(5px);box-shadow:inset 0 2px 5px #35145050,0 1px 2px #231441;filter:brightness(.93)
+}
+@media(prefers-reduced-motion:no-preference){
+  html[data-feel=tactile] :is(.voice-keys button,.instrument #listen,.instrument .get-track,.transport button){transition:transform 85ms,box-shadow 85ms}
+}
+
+html[data-feel=tactile] .studio button.studio-btn.primary{
+  background:linear-gradient(#7542ef,#501acb);color:#fff;
+  box-shadow:inset 0 1px 1px #c4abff,0 3px #3d128c,0 5px #281257,0 7px 8px #331a6d44;
+}
+html[data-feel=tactile] .studio button.studio-btn.primary:active:enabled{transform:translateY(4px);box-shadow:inset 0 2px 4px #13003d75}

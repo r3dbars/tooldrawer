@@ -1,17 +1,23 @@
-import { initCrew } from "./crew.js";
+import { initLogo, initPlayer } from "./minimal.js";
+import { initStory } from "./story.js";
 
 export function initShowcase() {
-  const settle = initCrew();
+  const settle = initLogo();
+  initPlayer();
+  initStory();
   const film = document.querySelector("#film");
   const video = film.querySelector("video");
-  const audio = document.querySelectorAll(".sample audio");
+  const audio = document.querySelectorAll("audio");
+  document.addEventListener("play", e => {
+    for (const clip of audio) if (clip !== e.target) clip.pause();
+  }, true);
   const error = document.querySelector("#playbackError");
 
   function pauseSamples() {
     for (const clip of audio) clip.pause();
   }
 
-  for (const clip of audio) {
+  for (const clip of document.querySelectorAll(".sample audio")) {
     const button = clip.previousElementSibling;
     const name = button.querySelector(".track").textContent.trim();
     function sync() {

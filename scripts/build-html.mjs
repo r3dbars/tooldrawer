@@ -1,4 +1,5 @@
-import { BRAND } from "../src/worker/catalog.js";
+import { receipt } from "../src/tools/formats.js";
+import { BRAND, TOOLS_CATALOG } from "../src/worker/catalog.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -11,7 +12,16 @@ const root = path.resolve(__dirname, "..");
 const tpl = fs.readFileSync(path.join(root, "src/ui/template.html"), "utf8");
 const styles = fs.readFileSync(path.join(root, "src/ui/studio.css"), "utf8");
 // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
-const css = (tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]+/gm, "");
+const css = (tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles + "\n" + fs.readFileSync(path.join(root, "src/ui/tactile.css"),"utf8")).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]+/gm, "");
+const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
+const samples = [["Sun Grove","06/12/26","Lemons","12.50"],["Ice House","06/13/26","Ice","4.00"],["Cup Shop","06/14/26","Cups","8.25"]];
+const rows = samples.map(([shop,date,item,total]) => receipt({name:item+".txt",text:[shop,date,item,"TOTAL "+total].join("\n")}));
+const storyHtml = ui("story.html")
+  .replace("{{count}}", String(TOOLS_CATALOG.filter(t=>t.status==="live").length))
+  .replace("{{rows}}", JSON.stringify(rows))
+  .replace("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
+  .replace(/{{icon:(.*?)}}/g, (_,name)=>fs.readFileSync(path.join(root,"public/art/apps",name+".svg"),"utf8").replace("<svg ", '<svg aria-hidden="true" '));
+const homeCSS = [ui("story.css"),ui("tactile.css"),ui("minimal.css")].join("\n");
 const siteCss = css + "\n" + fs.readFileSync(path.join(root, "src/ui/guides.css"), "utf8");
 const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
 const guideJs = fs.readFileSync(path.join(root, "dist/guides.js"), "utf8");
@@ -40,7 +50,7 @@ const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 
 const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const embedded = compactMarkup(fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8"));
 const shell = compactMarkup(tpl)
-  .replace("<!--BRAND_MARK-->", () => BRAND.iconSvg)
+  .replaceAll("<!--BRAND_MARK-->", () => BRAND.iconSvg)
   .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg));
 const styleTag = /<style>[\s\S]*?<\/style>/;
 // Keep chat resources self-contained without making the host transfer the
@@ -81,7 +91,7 @@ const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
-  `export const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+  `export const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
 );
 console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
 console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

@@ -290,6 +290,12 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       search.focus();
     }
     clear.addEventListener("click", clearQuery);
+    // An early tap during the long scroll from Tools can leave results below the screen.
+    search.addEventListener("focus", () => {
+      const top = search.getBoundingClientRect().top;
+      if (top < 68 || top > innerHeight * .45)
+        byId("drawer").scrollIntoView({ behavior: "instant" });
+    });
     search.addEventListener("input", apply);
     window.addEventListener("pageshow", function () { if (search.value || !clear.hidden) apply(); });
     search.addEventListener("keydown", function (e) {

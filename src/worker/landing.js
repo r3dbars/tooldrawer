@@ -1,9 +1,8 @@
 // ToolDrawer landing page for GET /.
-// Warm studio paper on the outside, matte black gadgets on the inside.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
-import { hero, samples, film, showcaseCSS } from "./showcase.js";
-import { CLIENT_JS } from "./html.generated.js";
+import { hero, navigation, samples, film, showcaseCSS } from "./showcase.js";
+import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
@@ -51,7 +50,7 @@ function deepLinks(mcpUrl) {
 
 // ---------- Icons ----------
 
-const ACCENT = "#f2542d";
+const ACCENT = "#ff692e";
 const svgOpen = (extra = "") =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>`;
 
@@ -99,8 +98,8 @@ function soonCard(t) {
 
 const CSS = `
 :root{
-  --paper:#f9f8f5;--card:#ffffff;--ink:#141413;--ink-2:#2b2925;--mute:#6b675f;--faint:#99948a;
-  --line:#ebe6dc;--line-2:#d6d3cd;--tray:#f3eee5;--signal:#f2542d;--signal-ink:#c4401d;--led:#1c8552;--gadget:#151513;
+  --paper:#faf9ff;--card:#ffffff;--ink:#201934;--ink-2:#2b2925;--mute:#6b675f;--faint:#99948a;
+  --line:#e6e0f2;--line-2:#dbd3ef;--tray:#f3eee5;--signal:#ff692e;--signal-ink:#5221cb;--led:#1c8552;--gadget:#151513;
   --sans:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
   --serif:"Iowan Old Style","Charter","Palatino Linotype",Palatino,Georgia,serif;
   --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
@@ -119,7 +118,7 @@ button{font-family:inherit}
 /* Buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;height:46px;padding:0 18px;border-radius:13px;border:0;font:650 15px/1 var(--sans);letter-spacing:-.01em;text-decoration:none;cursor:pointer;white-space:nowrap;transition:transform .16s var(--ease),box-shadow .16s var(--ease),background .16s,filter .16s}
 .btn svg{width:17px;height:17px;flex:none}
-.btn-ink{background:linear-gradient(#272623,#141413);color:#fbf9f5;box-shadow:inset 0 0 0 1px #141413,inset 0 2px 0 #ffffff24,0 2px 3px #2a211118,0 6px 12px -6px #2a211135}
+.btn-ink{background:linear-gradient(#272623,#201934);color:#fbf9f5;box-shadow:inset 0 0 0 1px #201934,inset 0 2px 0 #ffffff24,0 2px 3px #2a211118,0 6px 12px -6px #2a211135}
 .btn-signal{background:var(--signal);color:var(--ink);box-shadow:inset 0 1px 0 #ffffff40,inset 0 -2px 0 #76220f38,0 2px 4px #67251012}
 @media(hover:hover){
   .btn-ink:hover,.btn-signal:hover{filter:brightness(1.12);transform:translateY(-1px)}
@@ -154,13 +153,13 @@ button{font-family:inherit}
 .clear{display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:12px;background:none;cursor:pointer;margin-right:-8px;color:var(--mute)}
 .clear svg{width:22px;padding:3px;border-radius:50%;background:#efede8;stroke-width:2.4}
 .clear:is(:hover,:focus-visible) svg{color:white;background:var(--ink)}
-#drawer{scroll-margin-top:12px}
+#drawer{scroll-margin-top:68px}
 .toolbar,.pills,.local{display:flex;align-items:center}
 .toolbar{justify-content:space-between;padding:16px 0 18px}
 .pills{gap:4px}
 .pill-btn{appearance:none;min-width:44px;min-height:44px;border:0;background:none;color:#504f4d;font:550 16px var(--sans);letter-spacing:-.025em;cursor:pointer;padding:0 17px;border-radius:100px;white-space:nowrap;transition:background .18s,color .18s,transform .15s var(--ease)}
 @media(hover:hover){.pill-btn:hover{background:#ebe9e3}}
-.pill-btn[aria-pressed=true]{background:var(--ink);color:#fff;box-shadow:inset 0 1px 0 #ffffff20,0 2px 3px #291b0a12}
+.pill-btn[aria-pressed=true]{background:#5421e2;color:#fff;box-shadow:inset 0 1px 0 #ffffff20,0 2px 3px #291b0a12}
 .pill-btn:active{transform:scale(.96)}
 .local{gap:7px;font-size:15px;color:#484743}
 .local svg{width:20px;stroke-width:1.7;color:var(--ink)}
@@ -170,10 +169,10 @@ button{font-family:inherit}
 .live p{font-size:clamp(15px,1.35vw,17px);line-height:1.38;letter-spacing:-.022em;color:#55534f;margin:7px 0 18px;width:59%;text-wrap:pretty}
 .live img{object-fit:contain;position:absolute;z-index:-1;width:46%;height:93%;right:1%;top:50%;transform:translateY(-49%);transition:transform .45s var(--ease)}
 .live:not([data-tool=voice],[data-tool=transcribe]) img{height:80%;width:38%;right:3%}
-.open{width:36px;height:36px;border:1px solid #cac6bd;background:#fff;border-radius:50%;display:grid;place-items:center;margin-top:auto;box-shadow:0 1px 2px #3728050c;transition:background .18s,color .18s,border-color .18s}
+.open{width:36px;height:36px;border:1px solid #cac6bd;background:#f2ecff;color:#5421e2;border-radius:50%;display:grid;place-items:center;margin-top:auto;box-shadow:0 1px 2px #3728050c;transition:background .18s,color .18s,border-color .18s}
 .open svg{width:26px;stroke-width:1.8;transition:transform .24s var(--ease)}
 @media(hover:hover){
-  .live:hover{transform:translateY(-2px);border-color:#bfb8ae;box-shadow:0 2px 4px #41270c08,0 12px 22px -12px #41270c2b}
+  .live:hover{transform:translateY(-2px);border-color:#b198ef;box-shadow:0 2px 4px #41270c08,0 12px 22px -12px #41270c2b}
   .live:hover img{transform:translateY(-51%) scale(1.035)}
   .live:hover .open{color:white;background:var(--ink);border-color:var(--ink)}
   .live:hover .open svg{transform:translate(1px,-1px)}
@@ -458,19 +457,20 @@ function landingHtml(site) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
-<link rel="preload" as="image" href="/art/crew.webp" type="image/webp" fetchpriority="high">
+<link rel="preload" as="image" href="/art/minimal/t.webp" type="image/webp" fetchpriority="high">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(site)}/">
 <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
-<meta name="theme-color" content="#f9f8f5">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#5421e2">
 <meta name="color-scheme" content="light">
 <meta property="og:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:url" content="${esc(site)}/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(BRAND.name)}">
-<meta property="og:image" content="${esc(site)}/art/crew.webp">
+<meta property="og:image" content="${esc(site)}/art/minimal/share.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
@@ -478,20 +478,15 @@ function landingHtml(site) {
 <meta name="twitter:description" content="${esc(description)}">
 <script type="application/ld+json">${safeJson(jsonLd)}</script>
 <style>${CSS}${showcaseCSS}</style>
+<link rel="stylesheet" href="/home.css?v=${HOME_VERSION}">
 </head>
 <body>
 
-<header class="wrap top-in">
-  <a class="brand" href="/" aria-label="ToolDrawer home">${BRAND.iconSvg}ToolDrawer</a>
-  <nav class="nav" aria-label="Primary">
-    <a class="lnk" href="#drawer">Browse tools</a>
-    <a class="lnk" href="/docs" data-how>How it works</a>
-    <a class="lnk" href="/docs">Docs</a>
-    <a class="btn btn-ink btn-sm" href="/docs" data-open-add aria-haspopup="dialog">${PLUS}Add ToolDrawer</a>
-  </nav>
-</header>
-<main class="wrap">
+${navigation}
+<main>
   ${hero}
+  ${STORY_HTML}
+  <div class="wrap">
   ${samples}
   <section id="drawer" aria-label="Tool drawer">
     <div class="browse">
@@ -519,12 +514,13 @@ function landingHtml(site) {
       <button type="button" id="resetSearch" class="btn btn-ink">Show all tools</button>
     </div>
   </section>
+  </div>
 </main>
 <footer class="wrap foot">
   <a class="brand" href="/">${BRAND.iconSvg}ToolDrawer</a>
   <span>Free tools that run on your device.</span>
   <nav aria-label="Footer">
-    <a href="/docs" data-how>How it works</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+    <a href="#explainer">How it works</a><a href="/docs">Docs</a><a href="https://github.com/r3dbars/tooldrawer" target="_blank" rel="noopener noreferrer">GitHub (private)</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
   </nav>
 </footer>
 
@@ -616,7 +612,7 @@ ${film(CLOSE)}
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-<script>${CLIENT_JS}</script>
+<script src="/home.js?v=${HOME_VERSION}"></script>
 </body>
 </html>`;
 }

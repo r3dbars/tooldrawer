@@ -8,8 +8,7 @@ export const BRAND = Object.freeze({
   name: "ToolDrawer",
   slogan: "Make voiceovers, clean up audio and edit photos without another subscription.",
   shortTagline: "Turn a script into a voiceover or a photo into a transparent PNG. Free on your device.",
-  // Match the vermilion drawer and metal label pulls in the product artwork.
-  iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" aria-hidden="true"><path d="M2 5Q2 4 4 3L9 1.5h14L28 3q2 1 2 2v23q0 2-2 2H4q-2 0-2-2Z" fill="#141413"/><rect x="5" y="18" width="22" height="9" rx="1.6" fill="#fa500f"/><path stroke="#fff" opacity=".4" d="M5 6h22M5 12h22"/><path stroke="white" stroke-width="2" stroke-linecap="round" d="M13 7.5h6M13 13.5h6M13 21h6"/></svg>`,
+  iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="7.5" fill="#5924E6"/><path fill="#3D13AE" d="M5 11h23l-1 6.5-6.3-.4L20 28l-1 2-7.2-.7L11 17l-6-.5z"/><path fill="#D7CDC8" d="m11.5 13.5 9 1v10.7L19 28l-7.5-1z"/><path fill="#F9F1E5" d="M11.5 14H19v14l-7.5-.5z"/><path fill="#FFFBF3" d="M4 8.5 6 4.8q.3-.6 1-.6L27 5.5q1 .1 1 1v6.4l-2 3.3z"/><path fill="#D8D0DD" d="m26 9 2-3v7l-2 3z"/><path fill="#F4ECDF" d="m4 8 22 1.4v6.2q0 .8-.8.7L5 15q-1-.1-1-1z"/><rect x="11" y="10.5" width="8" height="3.1" rx="1.55" fill="#FF5319" transform="rotate(3.5 15 12)"/></svg>`,
 });
 
 const SEARCH_ALIASES = {

@@ -1,7 +1,7 @@
 import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL } from "../connectors.js";
-import { ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import { HOME_VERSION, HOME_CSS, CLIENT_JS, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -810,9 +810,10 @@ ${urls.join("\n")}
         },
       });
     }
-    if (isReadMethod && ["/tools.css","/tools.js","/guides.js"].includes(url.pathname)) {
+    if (isReadMethod && ["/tools.css","/tools.js","/guides.js","/home.js","/home.css"].includes(url.pathname)) {
       const js = url.pathname.endsWith(".js");
-      const [version, data] = url.pathname === "/guides.js" ? [GUIDE_VERSION,GUIDE_JS] :
+      const [version, data] = url.pathname.startsWith("/home.") ? [HOME_VERSION, js ? CLIENT_JS : HOME_CSS] :
+        url.pathname === "/guides.js" ? [GUIDE_VERSION,GUIDE_JS] :
         js ? [JS_VERSION,TOOLS_JS] : [CSS_VERSION,TOOLS_CSS];
       const current = url.searchParams.get("v") === version;
       return new Response(request.method === "HEAD" ? null : data, {

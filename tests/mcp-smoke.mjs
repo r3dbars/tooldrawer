@@ -217,8 +217,7 @@ console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 // Guard against deploying the shell without its first-party assets.
 assert(landing.text.includes('id="toolSearch"') && landing.text.includes('id="soonGroup"'), "Missing catalog controls");
 for (const asset of [
-  "/art/crew.webp", "/art/crew.mp4", "/art/drawer-shut.webp",
-  "/art/story-0.webp", "/art/story-1.webp", "/art/story-2.webp",
+  "/art/minimal/t.webp", "/art/minimal/drawer.webp", "/examples/grove.webp", "/examples/cutout.webp",
   "/examples/headphones.webp", "/examples/headphones-cutout.webp",
   "/art/voice.webp", "/art/transcribe.webp", "/fonts/inter.woff2",
 ]) {
@@ -325,8 +324,8 @@ for (const [route, marker] of [
   assert(page.text.includes(marker), `${route} missing expected content: ${marker}`);
   assert(page.text.includes('href="/"'), `${route} missing link back to /`);
   assert(!page.text.includes("\u2014"), `${route} must not contain em dashes`);
-  assert(page.text.includes("#faf8f4"), `${route} should use the ToolDrawer paper canvas`);
-  assert(page.text.includes("<svg"), `${route} should render the ToolDrawer brand icon`);
+  assert(page.text.includes("#fffaf0"), `${route} should use the ToolDrawer paper canvas`);
+  assert(page.text.includes("/art/minimal/t.webp"), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of CLI_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");

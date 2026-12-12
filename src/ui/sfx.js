@@ -1,6 +1,7 @@
 let ac = null;
 
 function getAudioContext() {
+  if (document.documentElement.dataset.sound === "off") return null;
   try {
     if (!ac) {
       const Ctx = window.AudioContext || window.webkitAudioContext;

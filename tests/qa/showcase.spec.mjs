@@ -35,8 +35,8 @@ test("@showcase real audio, background slider and captioned film lead into setup
   const requests = [];
   page.on("request", r => requests.push(r.url()));
   await page.goto("/");
-  expect(requests.filter(url => !url.endsWith("/art/crew.mp4") && /\.(mp4|mp3)$/.test(url))).toEqual([]);
-  const slider = page.getByRole("slider");
+  expect(requests.filter(url => /\.(mp4|mp3)$/.test(url))).toEqual([]);
+  const slider = page.getByRole("slider", { name: "Show original photo" });
   await slider.press("End");
   await expect(slider).toHaveAttribute("aria-valuetext", "100% original");
   await expect.poll(() => page.locator(".wipe img").evaluateAll(images => images.map(i => i.naturalWidth))).toEqual([824, 824]);
@@ -44,8 +44,8 @@ test("@showcase real audio, background slider and captioned film lead into setup
   await expect(slider).toHaveAttribute("aria-valuetext", "0% original");
 
   for (const name of ["Voiceover", "Original", "Cleaned"]) {
-    await page.getByRole("button", { name: "Play " + name }).click();
-    await expect(page.getByRole("button", { name: "Pause " + name })).toBeVisible();
+    await page.getByRole("button", { name: "Play " + name, exact: true }).click();
+    await expect(page.getByRole("button", { name: "Pause " + name, exact: true })).toBeVisible();
     await expect.poll(() => page.locator(".playing + audio").evaluate(a => a.currentTime)).toBeGreaterThan(0);
     expect(await page.locator("audio").evaluateAll(els => els.filter(a => !a.paused).length)).toBe(1);
   }
@@ -85,49 +85,74 @@ test("@showcase personal agent instructions and handoff to ChatGPT setup", async
   expect(await page.locator(".sheet").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });
 
-test("@showcase intro finishes once, scroll interrupts replay and the slider directs the scene", async ({ page }) => {
-  const requests = [];
-  page.on("request", r => requests.push(r.url()));
+test("@showcase drawer opens once, replay stops on scroll and the chat connects", async ({ page }) => {
   await page.goto("/");
-  const intro = page.locator(".photo video");
-  await expect.poll(() => intro.evaluate(v => v.muted && v.currentTime > 0)).toBe(true);
-  await expect(page.locator(".hero .install")).toBeInViewport({ ratio: 1 });
-  await expect(page.locator(".robot").first()).toBeVisible();
-  expect(await intro.evaluate(v => [v.ended, v.loop, v.duration])).toEqual([true, false, 5]);
+  const canvas = page.locator(".word canvas");
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toBeHidden();
   await page.locator("#intro").tap();
-  await expect.poll(() => intro.evaluate(v => !v.paused && v.currentTime < 5)).toBe(true);
-  const scene = page.locator(".scene img").nth(1);
-  // Centering the demo can leave the bottom of the crew visible on tall screens.
-  await scene.evaluate(el => el.parentElement.scrollIntoView({ block: "start", behavior: "instant" }));
-  await expect(page.locator(".crew")).not.toBeInViewport();
-  await expect.poll(() => intro.evaluate(v => v.paused && !v.ended)).toBe(true);
-  const slider = page.getByRole("slider");
-  await slider.press("End");
-  const pose = () => scene.evaluate(el => el.style.transform);
-  await expect.poll(pose).toContain("-50%, -25%");
-  await slider.press("Home");
-  await expect.poll(pose).toContain("-75%");
-  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
-  await expect(page.locator("#intro")).toHaveAccessibleName("Replay intro");
-  expect(requests.filter(url => /\.mp3$|\/examples\/.*\.mp4$|models\.tooldrawer\.app/.test(url))).toEqual([]);
+  await expect(canvas).toBeVisible();
+  await page.locator(".see").click();
+  await expect(canvas).toBeHidden();
+  await expect(page.locator(".opening")).toHaveClass(/ready/);
+  await page.locator(".bridge").click();
+  await expect(page.locator(".connect")).toHaveText("ToolDrawer connected");
+  await expect(page.locator("#voice")).toHaveClass(/shown/);
+  await page.locator("#voice-choice").selectOption("george");
+  await page.locator("#play").click();
+  await expect.poll(() => page.locator("#voice audio").last().evaluate(a => a.currentTime)).toBeGreaterThan(0);
+  await page.locator(".compare").click();
+  await expect(page.locator(".compare")).toHaveText("Show cutout");
+  await expect(page.locator("#download-lemon")).toHaveAttribute("href", /^blob:/);
+  await expect(page.locator(".csv")).toHaveAttribute("href", /^data:text\/csv/);
+  await page.locator(".restart").click();
+  await expect(page.locator(".opening")).toBeInViewport();
+  await expect(canvas).toBeHidden();
 });
 
-test("@showcase reduced motion skips the intro download and four robots open the right setup", async ({ page }) => {
+test("@showcase switches finish on the same sample and remembers the speed control in Voice", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","false");
+  await page.locator("#sound").tap();
+  await page.locator('[data-take="heart"]').tap();
+  await page.locator("#listen").tap();
+  const track = page.locator(".instrument audio").last();
+  await expect.poll(() => track.evaluate(a => a.currentTime)).toBeGreaterThan(0);
+  await page.locator('[data-mode="tactile"]').tap();
+  await expect(track).toHaveJSProperty("paused", false);
+  const dial = page.locator(".speed-dial");
+  await dial.press("ArrowRight");
+  await expect(track).toHaveJSProperty("playbackRate", 1.25);
+  await page.locator("#listen").tap();
+  await page.locator('[data-mode="minimal"]').tap();
+  await expect(page.locator("#sample-speed")).toHaveValue("1.25");
+  await expect(page.locator(".get-track")).toHaveAttribute("download", "heart.mp3");
+  await page.locator('[data-mode="tactile"]').tap();
+  await page.goto("/voice");
+  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","true");
+  await page.locator("#sound").tap();
+  await dial.tap();
+  await expect(page.locator("#v-speed")).toHaveValue("1.25");
+  await page.locator('[data-mode="minimal"]').tap();
+  await expect(page.locator("#v-speed")).toBeVisible();
+  await page.goto("/");
+  await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","false");
+});
+
+test("@showcase reduced motion skips the intro download and four shortcuts open the right setup", async ({ page }) => {
   const requests = [];
   page.on("request", r => requests.push(r.url()));
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
-  await page.locator("#names").tap();
-  await expect(page.locator(".robot span:visible")).toHaveCount(4);
-  const bots = page.locator(".robot");
-  await expect(bots).toHaveText(["ChatGPT", "Claude", "Codex", "Grok Bot"]);
+  const shortcuts = page.locator(".hosts [data-app]");
+  await expect(shortcuts).toHaveText(["ChatGPT", "Claude", "Codex", "Grok Bot"]);
   for (const [i, host] of ["chatgpt", "claude", "code", "agents"].entries()) {
-    const bot = bots.nth(i);
-    const app = await bot.getAttribute("data-app");
-    const { width, height } = await bot.boundingBox();
+    const shortcut = shortcuts.nth(i);
+    const app = await shortcut.getAttribute("data-app");
+    const { width, height } = await shortcut.boundingBox();
     expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
-    await bot.press("Enter");
+    await shortcut.press("Enter");
     await expect(page).toHaveURL("/#add-" + host);
     await expect(page.locator("#panel-" + host)).toBeVisible();
     if (host === "agents") {
@@ -141,45 +166,20 @@ test("@showcase reduced motion skips the intro download and four robots open the
       expect(await page.evaluate(() => window.copied)).toBe("codex mcp add tooldrawer --url https://tooldrawer.app/mcp");
     }
     await page.keyboard.press("Escape");
-    await expect(bot).toBeFocused();
+    await expect(shortcut).toBeFocused();
   }
-  await page.getByRole("slider").press("End");
-  await expect(page.locator(".scene img").nth(1)).toHaveJSProperty("complete", true);
-  expect(await page.locator(".scene img").nth(1).evaluate(el => el.style.transform)).not.toContain("-25%");
-  expect(requests.filter(url => url.endsWith("/art/crew.mp4"))).toEqual([]);
-});
-
-test("@showcase autoplay denial leaves setup and manual playback available", async ({ page }) => {
-  await page.addInitScript(() => {
-    const play = HTMLMediaElement.prototype.play;
-    let blocked = false;
-    HTMLMediaElement.prototype.play = function () {
-      if (!blocked && this.matches(".photo video")) {
-        blocked = true;
-        return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
-      }
-      return play.call(this);
-    };
-  });
-  await page.goto("/");
-  await expect(page.locator(".robot").first()).toBeVisible();
-  await expect(page.locator("#playbackError")).toBeEmpty();
-  await page.locator("#intro").tap();
-  await expect.poll(() => page.locator(".photo video").evaluate(v => v.currentTime)).toBeGreaterThan(0);
-  await page.getByRole("button", { name: "Skip intro" }).tap();
-  await page.locator('.robot[data-app="Grok Bot"]').tap();
-  await expect(page.locator("#panel-agents details[open] summary")).toHaveText("Grok Bot");
+  expect(requests.filter(url => url.endsWith("/art/minimal/drawer.webp"))).toEqual([]);
 });
 
 test("@showcase a slow intro never blocks setup or starts behind the dialog", async ({ page }) => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  await page.route("**/art/crew.mp4", async route => { await gate; await route.continue(); });
-  const request = page.waitForRequest("**/art/crew.mp4");
+  await page.route("**/art/minimal/drawer.webp", async route => { await gate; await route.continue(); });
+  const request = page.waitForRequest("**/art/minimal/drawer.webp");
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await request;
   try {
-    await expect(page.locator(".robot").first()).toBeVisible();
+    await expect(page.locator(".hosts [data-app]").first()).toBeVisible();
     await page.locator(".hero .install").tap();
     await expect(page.locator("#addModal")).toBeVisible();
   } finally {
@@ -187,35 +187,33 @@ test("@showcase a slow intro never blocks setup or starts behind the dialog", as
   }
   await page.keyboard.press("Escape");
   await expect(page.locator("#intro")).toHaveAccessibleName("Replay intro");
-  expect(await page.locator(".photo video").evaluate(v => v.paused)).toBe(true);
+  await expect(page.locator(".word canvas")).toBeHidden();
 });
 
-test("@showcase failed sample recovers on retry and animates its own scene", async ({ page }) => {
+test("@showcase failed sample recovers on retry and plays", async ({ page }) => {
   await page.route("**/examples/spot.mp3", route => route.abort(), { times: 1 });
   await page.goto("/");
-  const play = page.getByRole("button", { name: "Play Voiceover" });
+  const play = page.getByRole("button", { name: "Play Voiceover", exact: true });
   await play.click();
   await expect(page.locator("#playbackError")).toContainText("Try again");
   await play.click();
   await expect(page.locator("#playbackError")).toBeEmpty();
-  await expect(page.getByRole("button", { name: "Pause Voiceover" })).toBeVisible();
-  const image = page.locator(".scene img").first();
-  const pose = () => image.evaluate(el => el.style.transform);
-  await expect.poll(pose).not.toEqual(await pose());
+  await expect(page.getByRole("button", { name: "Pause Voiceover", exact: true })).toBeVisible();
+  await expect.poll(() => play.or(page.getByRole("button", { name: "Pause Voiceover", exact: true })).evaluate(el => el.nextElementSibling.currentTime)).toBeGreaterThan(0);
 });
 
-test("@showcase keyboard visits the four faces in order and focus returns after a tap", async ({ page }) => {
+test("@showcase keyboard visits the four shortcuts in order and focus returns after a tap", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  await page.locator(".more-agents").focus();
+  await page.locator(".nav .btn").focus();
   for (const app of ["ChatGPT", "Claude", "Codex", "Grok Bot"]) {
     await page.keyboard.press("Tab");
-    await expect(page.locator(`.robot[data-app="${app}"]`)).toBeFocused();
+    await expect(page.locator(`.hosts [data-app="${app}"]`)).toBeFocused();
   }
   await page.keyboard.press("Tab");
-  await expect(page.locator("#names")).toBeFocused();
+  await expect(page.locator(".more-agents")).toBeFocused();
 
-  const chat = page.locator('.robot[data-app="ChatGPT"]');
+  const chat = page.locator('.hosts [data-app="ChatGPT"]');
   // Simulate a browser that does not focus the button on pointer down.
   await chat.evaluate(el => el.addEventListener("mousedown", e => e.preventDefault(), { once: true }));
   await chat.tap();
@@ -228,4 +226,32 @@ test("@showcase keyboard visits the four faces in order and focus returns after 
   }
   await page.keyboard.press("Escape");
   await expect(chat).toBeFocused();
+});
+
+test("@showcase dragging the dial changes speed, and sound effects stay opt-in", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.addInitScript(() => {
+    window.cues = [];
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function(...args) {
+      window.cues.push(this.buffer.getChannelData(0).some(v => Math.abs(v) > .005));
+      return start.apply(this,args);
+    };
+  });
+  await page.goto("/");
+  await page.locator('[data-mode=tactile]').tap();
+  const dial = page.locator(".speed-dial");
+  const { x,y,width,height } = await dial.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2, y + height / 2 - 36, { steps: 8 });
+  await page.mouse.up();
+  await expect(dial).toHaveAttribute("aria-valuenow", "1.5");
+  expect(await page.evaluate(() => window.cues)).toEqual([]);
+  await page.locator("#sound").tap();
+  await dial.press("ArrowLeft");
+  expect(await page.evaluate(() => window.cues)).toEqual([true,true,true]);
+  await page.locator("#sound").tap();
+  await dial.tap();
+  expect(await page.evaluate(() => window.cues)).toHaveLength(3);
 });
