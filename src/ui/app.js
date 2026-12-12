@@ -1,3 +1,4 @@
+import { workflowIntent } from "../tools/workflow-intent.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
 import {
   TOOL_REGISTRY,
@@ -689,7 +690,7 @@ function setupDrawer() {
 
   drawerSearch.addEventListener("input", () => {
     state.drawerQuery = drawerSearch.value;
-    state.drawerIntent = intentFor(state.drawerQuery);
+    state.drawerIntent = workflowIntent(state.drawerQuery) || intentFor(state.drawerQuery);
     state.drawerKb = 0;
     syncDrawerCats();
     renderDrawerList();

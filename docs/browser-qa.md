@@ -80,3 +80,9 @@ Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1
 ## Inspect the interface
 
 Run `QA_DESIGN=1 QA_MODEL_CACHE=1 npm run qa -- 'design/'` to exercise phone and desktop layouts, keyboard controls, reduced motion and missing assets. Open the local report with `npm run qa:report`. The screenshots under `@design` cover the homepage, drawer, setup, documentation and each tool. The `@results` cases run real models with built-in examples and capture the loaded editors at 320, 390 and 1280 pixels. Check the actual images for visual quality. Automated checks catch overflow and clipping but cannot judge composition. Keep test reports local.
+
+## Multi-file and review workflows
+
+Run `QA_MODEL_CACHE=1 npm run qa -- workflows.spec.mjs --fully-parallel --workers=2` for the 20 standalone workflows and a two-form ZIP round trip. Add `QA_DESIGN=1` to retain the synthetic result screens. Run `npm run qa -- embedded.spec.mjs` for simulated chat calls, download consent and explicit text sharing. The isolated model cache covers the mirrored weights. Translation, speaker segmentation, handwriting, sound and face detection still need their upstream model hosts.
+
+The fixtures test output formats, control flow and specific content. They do not establish accuracy on arbitrary voices, faces, receipts or handwriting. Verify important output against the original. Real Claude and ChatGPT sessions and physical mobile devices require separate checks.

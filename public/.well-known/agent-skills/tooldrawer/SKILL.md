@@ -9,6 +9,26 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 
 | Desired result | Tool ID | Direct MCP call |
 | --- | --- | --- |
+| Find exact passages and related wording with page references. | `find-source` | `find_source` |
+| Replace names and contact details with consistent aliases across files. | `private-copy` | `private_copy` |
+| Find a spoken promise and save the quote with surrounding audio. | `clip-proof` | `clip_proof` |
+| Match receipts to a card statement and flag unmatched charges. | `missing-receipts` | `missing_receipts` |
+| Hide faces in a set of photos and choose who stays visible. | `blur-faces` | `blur_faces` |
+| Turn screenshots into ordered steps and an editable bug report. | `support-ticket` | `support_ticket` |
+| Check competing bids for missing work and exclusions. | `compare-estimates` | `compare_estimates` |
+| Review speaker turns and keep just one side of a conversation. | `speaker-turns` | `speaker_turns` |
+| Center products on matching white squares for a shop. | `product-photos` | `product_photos` |
+| Combine scans into a PDF with selectable words. | `searchable-pdf` | `searchable_pdf` |
+| Mute or bleep sensitive words in a recording. | `bleep` | `bleep` |
+| Merge duplicate contacts and choose which details to keep. | `clean-contacts` | `clean_contacts` |
+| Group survey responses and keep the original row numbers and quotes. | `feedback` | `feedback` |
+| Translate Spanish captions into English without changing cue times. | `translate-subtitles` | `translate_subtitles` |
+| Cross out words to cut false starts and fillers from audio. | `edit-audio` | `edit_audio` |
+| Reuse answers across fillable PDF forms. | `fill-forms` | `fill_forms` |
+| Search screenshots by visible words and related phrases. | `find-screenshot` | `find_screenshot` |
+| Read handwritten lines and correct the text beside the photo. | `handwriting` | `handwriting` |
+| Choose sections from several documents and hear them in order. | `listening-queue` | `listening_queue` |
+| Locate applause, laughter and other sounds on a timeline. | `find-sound` | `find_sound` |
 | Hear a short text aloud | `voice` | `read_aloud` |
 | Transcribe a recording or microphone input | `transcribe` | `transcribe_audio` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |

@@ -1,3 +1,4 @@
+import { workflowIntent } from "../tools/workflow-intent.js";
 import { DRAWERS } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
@@ -144,6 +145,7 @@ const outcomes = {
 };
 
 function outcomeScore(id, phrase) {
+  if (id === "audiobook" && /\.md\b.*\b(wav|audio|listen)\b/.test(phrase)) return 24;
   if (id === "upscale" && /\b(?:enlarge|upscal\w*|larger|super resolution)\b/.test(phrase)) return 26;
   if (id === "extract" && /\b(?:scans?|scanned)\b/.test(phrase) && /\b(?:plain text|get the text)\b/.test(phrase)) return 24;
   if (id === "trace" && /\b(?:colou?ring|tracing|outline|stencil|line art|drawing)\b/.test(phrase)) return 32;
@@ -245,7 +247,7 @@ export function searchCatalog(query) {
   const base = { query: raw, totalLive: live.length, totalCatalog: TOOLS_CATALOG.length };
 
   // An exact MCP name identifies one drawer, even when its words match other tools.
-  const direct = live.find((entry) => entry.mcpToolName === phrase);
+  const direct = live.find((entry) => entry.mcpToolName === phrase || entry.name.toLowerCase() === phrase);
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [] };
 
   const tokens = [...new Set(tokenize(expandPhrases(raw)))].map((token) => ({ token, root: stem(token) }));
@@ -255,10 +257,16 @@ export function searchCatalog(query) {
   }
 
   searchIndex ??= TOOLS_CATALOG.map(indexTool);
-  const scored = searchIndex.map((tool) => scoreTool(tool, tokens, phrase));
+  const preferred = workflowIntent(raw);
+  const scored = searchIndex.map(tool => {
+    const match = scoreTool(tool, tokens, phrase);
+    if (tool.entry.id === preferred) match.score += 35;
+    else if (tool.entry.workflow) match.score *= .5;
+    return match;
+  });
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
-  const floor = Math.max(2, top * 0.4);
+  const floor = Math.max(2, top * (preferred ? 0.21 : 0.4));
   const rank = (status) =>
     scored
       .filter((r) => (status === "live" ? r.entry.status === "live" : r.entry.status !== "live"))

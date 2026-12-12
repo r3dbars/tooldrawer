@@ -1,9 +1,7 @@
 import { test, expect } from "../fixture.mjs";
 
-const panels = [
-  "voice", "transcribe", "redact", "clean-audio", "cutout",
-  "extract", "spreadsheet", "caption", "audiobook", "clip",
-];
+import {TOOL_REGISTRY} from "../../../src/tools/registry.js";
+const panels=TOOL_REGISTRY.map(tool=>tool.id);
 
 const interactive = [
   "a[href]", "button", "input", "select", "textarea", "summary",

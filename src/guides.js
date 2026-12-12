@@ -1,8 +1,10 @@
+import { workflowGuides } from "./workflow-guides.js";
 import { examples } from "./examples.js";
 
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
+  ...workflowGuides,
   upscale: {
     input: "Small JPG, PNG or WebP",
     output: "PNG at three times the width and height",

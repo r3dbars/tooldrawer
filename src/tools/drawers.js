@@ -1,3 +1,4 @@
+import { workflows } from "./workflow-list.js";
 // Shared by the website, MCP discovery, and the in-app switcher.
 function drawer(id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats) {
   return {
@@ -220,4 +221,5 @@ export const DRAWERS = [
     ),
     size: "18 MB",
   },
+  ...workflows,
 ];

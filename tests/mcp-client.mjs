@@ -18,9 +18,49 @@ const tabs = {
   dumpling: "dumpling",
   upscale: "upscale",
   cluster: "cluster",
+  find_source: "find-source",
+  private_copy: "private-copy",
+  clip_proof: "clip-proof",
+  missing_receipts: "missing-receipts",
+  blur_faces: "blur-faces",
+  support_ticket: "support-ticket",
+  compare_estimates: "compare-estimates",
+  speaker_turns: "speaker-turns",
+  product_photos: "product-photos",
+  searchable_pdf: "searchable-pdf",
+  bleep: "bleep",
+  clean_contacts: "clean-contacts",
+  feedback: "feedback",
+  translate_subtitles: "translate-subtitles",
+  edit_audio: "edit-audio",
+  fill_forms: "fill-forms",
+  find_screenshot: "find-screenshot",
+  handwriting: "handwriting",
+  listening_queue: "listening-queue",
+  find_sound: "find-sound",
 };
 // These exercise ToolDrawer discovery, separate from a chat model choosing a tool.
 const prompts = {
+  "find-source": "Which of these PDFs says installation is included? Show me the page.",
+  "private-copy": "Hide client names and contact details across these files but keep the same aliases throughout.",
+  "clip-proof": "Find where we promised Friday in this call and give me the audio with a few seconds of context.",
+  "missing-receipts": "Match my receipts to this card CSV and show what is missing.",
+  "blur-faces": "Blur everyone except the person I select in these photos.",
+  "support-ticket": "Turn these screenshots into a bug report and cover my account details.",
+  "compare-estimates": "Which of these three bids left out cleanup or delivery?",
+  "speaker-turns": "Pull out only the customer's comments from this recording.",
+  "product-photos": "Put all these product photos on a white background at the same size.",
+  "searchable-pdf": "Make these scanned pages into one PDF where I can search and copy words.",
+  "bleep": "Mute every time I say my address in this recording.",
+  "clean-contacts": "Find duplicate contacts in my CSV even if the company name is spelled differently.",
+  "feedback": "Group these survey replies by complaint and show me the quotes behind each group.",
+  "translate-subtitles": "Turn this Spanish clip into English subtitles and keep the timing.",
+  "edit-audio": "Delete my false starts and keep the good take.",
+  "fill-forms": "Fill the same details into these five PDF forms and let me review them.",
+  "find-screenshot": "Find the screenshot with a blue chart about renewals in these images.",
+  "handwriting": "Turn this photo of my handwritten recipe into editable text.",
+  "listening-queue": "Read these selected sections from three PDFs as one chaptered recording.",
+  "find-sound": "Find every burst of applause in this recording.",
   upscale: "Enlarge this tiny photo",
   cluster: "Sort my ideas by topic",
   trace: "Make a coloring sheet from my toy photo",
@@ -99,7 +139,7 @@ try {
       for (const [key, value] of Object.entries(args)) assert.equal(output[key], value);
     }
   }
-  console.log("SDK verified discovery, all 18 direct and 18 routed calls, and", uri);
+  console.log("SDK verified discovery, all 38 direct and 38 routed calls, and", uri);
 } finally {
   await client.close();
 }

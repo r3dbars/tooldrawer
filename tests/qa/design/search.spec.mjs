@@ -37,7 +37,7 @@ test.describe("@design @site @mobile home catalog search", () => {
     const images = page.getByRole("button", { name: "Images", exact: true });
     const links = page.locator("#liveGroup").getByRole("link");
     await search.fill("Tesseract");
-    await expect(links).toHaveCount(3);
+    await expect(links).toHaveCount(TOOL_REGISTRY.filter(t => t.model === "Tesseract").length);
     await images.tap();
     await expect(links).toHaveCount(1);
     await expect(links).toHaveAttribute("href", "/extract");

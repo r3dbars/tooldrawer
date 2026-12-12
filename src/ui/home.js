@@ -1,3 +1,4 @@
+import { workflowIntent } from "../tools/workflow-intent.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
 
 (function () {
@@ -177,7 +178,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     var query = search.value.trim();
     var q = query.toLowerCase();
     var tokens = q ? q.split(/\s+/) : [];
-    var intent = intentFor(q);
+    var intent = workflowIntent(q) || intentFor(q);
     var live = 0, soon = 0;
     cards.forEach(function (card) {
       var hay = card.getAttribute("data-search") || "";

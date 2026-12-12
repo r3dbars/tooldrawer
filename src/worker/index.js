@@ -1,3 +1,4 @@
+import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL } from "../connectors.js";
 import { GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
@@ -22,6 +23,7 @@ const SERVER_INFO = {
 
 const CSP_CONFIG = {
   connectDomains: [
+    "https://storage.googleapis.com",
     "https://models.tooldrawer.app",
     "https://huggingface.co",
     "https://*.huggingface.co",
@@ -30,6 +32,7 @@ const CSP_CONFIG = {
     "https://cdn.jsdelivr.net",
   ],
   resourceDomains: [
+    "https://storage.googleapis.com",
     "https://models.tooldrawer.app",
     "https://cdn.jsdelivr.net",
     "https://huggingface.co",
@@ -72,6 +75,7 @@ function drawerTool(name, description, textDescription) {
 }
 
 const DRAWER_TOOLS = [
+  ...workflows.map(t => drawerTool(t.mcpToolName, t.tagline + " Pick " + t.formats + " locally. " + guides[t.id].limit)),
   drawerTool(
     "redact",
     "Mask sensitive details in an image, PDF or text before sharing. Open the local review panel and ask the user to check every page. For private text, omit text and paste in the panel.",

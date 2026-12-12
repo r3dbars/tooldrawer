@@ -16,7 +16,7 @@ Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-
 
 Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
 
-One hosted connector exposes eighteen read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
+One hosted connector exposes 38 read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
 - **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and optional transcript sharing.
@@ -29,6 +29,26 @@ For these file tools, replace hyphens in the ID with underscores to get the dire
 
 | ID | Input and output |
 | --- | --- |
+| `find-source` | Find exact passages and related wording with page references. Quoted passages with source labels. Related wording can disagree with your question. Read the entire passage. |
+| `private-copy` | Replace names and contact details with consistent aliases across files. Editable copy with aliases. Names can be missed. The restore key disappears when you start over. |
+| `clip-proof` | Find a spoken promise and save the quote with surrounding audio. WAV and a timestamped quote. English speech. Listen to the original before citing a quote. |
+| `missing-receipts` | Match receipts to a card statement and flag unmatched charges. Exceptions CSV. Use Date, Merchant and Amount headers. Use one currency or specify a Currency column. |
+| `blur-faces` | Hide faces in a set of photos and choose who stays visible. Flattened PNG copies. Inspect every photo. Use solid blocks for sensitive material. |
+| `support-ticket` | Turn screenshots into ordered steps and an editable bug report. Text report. Only text is included. Check account details before sharing. |
+| `compare-estimates` | Check competing bids for missing work and exclusions. Scope comparison with source lines. Review two to four estimates. Unclear items may have a cost. |
+| `speaker-turns` | Review speaker turns and keep just one side of a conversation. Speaker transcript. Two speakers, short English clips. Speaker labels are estimates and can switch. |
+| `product-photos` | Center products on matching white squares for a shop. 1200 × 1200 PNGs. One product per photo. Check transparent items and fine edges. |
+| `searchable-pdf` | Combine scans into a PDF with selectable words. PDF with a text layer. English OCR may miss words. This preserves visible content and is unsuitable for redaction. |
+| `bleep` | Mute or bleep sensitive words in a recording. Edited WAV. Review the full audio before sharing. Automatic timing may miss speech. |
+| `clean-contacts` | Merge duplicate contacts and choose which details to keep. Cleaned CSV and merge history. Use a header row with a name or email column. Suggestions may refer to different people. |
+| `feedback` | Group survey responses and keep the original row numbers and quotes. Grouped quotes with counts. Use 2 to 120 English responses, one per line. |
+| `translate-subtitles` | Translate Spanish captions into English without changing cue times. Timed SRT or VTT. Use Spanish SRT or WebVTT with up to 150 cues. Review any idioms. |
+| `edit-audio` | Cross out words to cut false starts and fillers from audio. Edited WAV. English only. Check the joins around short or overlapping words. |
+| `fill-forms` | Reuse answers across fillable PDF forms. Completed PDFs. Standard text fields only. Signatures, scanned forms and submission are excluded. |
+| `find-screenshot` | Search screenshots by visible words and related phrases. Selected text excerpts. Search uses recognized English text. Colors and shapes alone are insufficient. |
+| `handwriting` | Read handwritten lines and correct the text beside the photo. Editable text. Use clear English handwriting. Crop one horizontal line at a time. |
+| `listening-queue` | Choose sections from several documents and hear them in order. Narrated WAV chapters. English speech. Keep each section short for faster playback. |
+| `find-sound` | Locate applause, laughter and other sounds on a timeline. WAV clips. Sound labels are predictions. Check by ear before using a clip. |
 | `redact` | Review suggested masks on a screenshot or PDF, tap words or drag to add masks, and save a flattened PNG or multi-page PDF. Pasted text exports as TXT. Check every page manually. |
 | `clean-audio` | Compare the original and cleaned audio, optionally shorten long pauses, then save the selected version as a mono WAV or open it in Transcribe. |
 | `cutout` | Save an OR-MBG cutout as a transparent PNG or export it on a white or dark background. |

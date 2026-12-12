@@ -13,7 +13,7 @@ for (const surface of ["home", "drawer"]) {
     const items = page.locator(home ? "#liveGroup a[data-tool]:visible" : "#drawerList button[data-tool]:visible");
     const visible = () => items.evaluateAll(els => els.map(el => el.dataset.tool));
     const initial = await visible();
-    expect(initial).toHaveLength(18);
+    expect(initial).toHaveLength(38);
     await search.fill("How do I get my iPhone to read directions I copied at half speed?");
     await expect(page.getByText("Suggested tools", { exact: true })).toBeVisible();
     expect((await visible())[0]).toBe("voice");

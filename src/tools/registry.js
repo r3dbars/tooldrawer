@@ -69,7 +69,7 @@ export const TOOL_REGISTRY = [
   },
   ...DRAWERS.map(tool => ({
     ...tool, label: tool.name, title: tool.name, category: tool.category.toLowerCase(),
-    icon: tool.id, blurb: tool.tagline.slice(0,-1), shortDesc: tool.description,
+    icon: tool.art, blurb: tool.tagline.slice(0,-1), shortDesc: tool.description,
     mount: options => mountDrawer(tool, options),
   })),
 ];

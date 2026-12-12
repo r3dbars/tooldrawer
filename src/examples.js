@@ -1,4 +1,6 @@
+import { workflows } from "./tools/workflow-list.js";
 export const examples = {
+  ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),
   upscale: "Enlarge a tiny product photo for a craft fair flyer. Inspect the stitching at full size and save the 3× PNG.",
   cluster: "Group a week of support notes by topic. Rename the headings for billing, travel and sign-in, then save the list as TXT.",
   "trace": "Make a coloring sheet from my toy photo and save the result for review.",

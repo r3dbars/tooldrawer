@@ -5,7 +5,7 @@ const otherPrivateText =
 const privateText = new RegExp(email.source + "|" + otherPrivateText.source, "gi");
 
 // Without @, skip retrying the email pattern at every suffix of long OCR tokens.
-const maskPattern = (text) => (text.includes("@") ? privateText : otherPrivateText);
+export const maskPattern = (text) => (text.includes("@") ? privateText : otherPrivateText);
 export const mask = (text) => text.replace(maskPattern(text), "[redacted]");
 export function csv(rows) {
   return rows

@@ -48,6 +48,26 @@ async function getRoute(pathname) {
 
 // Independent release contract. MCP names, payload tabs and web paths can differ.
 const FILE_DRAWERS = [
+  { name: "find_source", tab: "find-source" },
+  { name: "private_copy", tab: "private-copy" },
+  { name: "clip_proof", tab: "clip-proof" },
+  { name: "missing_receipts", tab: "missing-receipts" },
+  { name: "blur_faces", tab: "blur-faces" },
+  { name: "support_ticket", tab: "support-ticket" },
+  { name: "compare_estimates", tab: "compare-estimates" },
+  { name: "speaker_turns", tab: "speaker-turns" },
+  { name: "product_photos", tab: "product-photos" },
+  { name: "searchable_pdf", tab: "searchable-pdf" },
+  { name: "bleep", tab: "bleep" },
+  { name: "clean_contacts", tab: "clean-contacts" },
+  { name: "feedback", tab: "feedback" },
+  { name: "translate_subtitles", tab: "translate-subtitles" },
+  { name: "edit_audio", tab: "edit-audio" },
+  { name: "fill_forms", tab: "fill-forms" },
+  { name: "find_screenshot", tab: "find-screenshot" },
+  { name: "handwriting", tab: "handwriting" },
+  { name: "listening_queue", tab: "listening-queue" },
+  { name: "find_sound", tab: "find-sound" },
   { name: "redact", tab: "redact", fields: ["text"] },
   { name: "clean_audio", tab: "clean-audio" },
   { name: "cutout", tab: "cutout" },
@@ -256,7 +276,7 @@ for (const tab of TABS) {
     route + " missing deferred versioned module in head");
   const js = await getToolAsset(script[1], /^(?:text|application)\/javascript\b/);
   const bytes = Buffer.byteLength(page.text) + Buffer.byteLength(js);
-  assert(bytes < 200_000, `${route} HTML and JS should omit the chat SDK and stay under 200000 bytes, got ${bytes}`);
+  assert(!js.includes("ui/notifications/tool-input") && bytes < 245_000, `${route} HTML and JS should omit the chat SDK and stay under 245000 bytes, got ${bytes}`);
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);
 }
@@ -362,7 +382,7 @@ const current = readCurrent.contents?.[0];
 assert(current?.uri === uiUri && current.mimeType === UI_MIME, "resources/read must return the listed MCP App");
 const currentHtml = current.text || "";
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
-assert(Buffer.byteLength(currentHtml) < 500_000, "Embedded UI must stay under 500000 bytes");
+assert(Buffer.byteLength(currentHtml) < 535_000, "Embedded UI must stay under 535000 bytes");
 assert(
   /<script\b[^>]*>\s*[^\s<]/i.test(currentHtml) && !/<script\b[^>]*\ssrc\s*=/i.test(currentHtml),
   "Embedded UI must keep scripts inline"

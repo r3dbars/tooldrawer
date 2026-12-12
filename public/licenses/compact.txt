@@ -1,7 +1,7 @@
 ToolDrawer local browser tools
 
 These models and libraries load from their publishers. This file lists the
-sources and notices for the eight additional tools. Apache License 2.0 text
+sources and notices for additional tools. Apache License 2.0 text
 is available at /licenses/kokoro.txt and https://www.apache.org/licenses/LICENSE-2.0
 
 What Changed? — all-MiniLM-L6-v2 (Apache-2.0)
@@ -27,7 +27,27 @@ Dumpling Double — Google MediaPipe Face Landmarker (Apache-2.0)
 https://huggingface.co/litert-community/MediaPipe-FaceLandmarker
 https://github.com/google-ai-edge/mediapipe
 
+Who Said What — pyannote segmentation
+https://huggingface.co/onnx-community/pyannote-segmentation-3.0/tree/733a93b6473d019a773298e08cefa686894b1854
+https://huggingface.co/pyannote/segmentation-3.0
+
+Read Handwriting — TrOCR Small
+https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b
+https://huggingface.co/microsoft/trocr-small-handwritten
+
+Translate Subtitles — OPUS-MT Spanish to English
+https://huggingface.co/Xenova/opus-mt-es-en/tree/eadfd7c658a9d8929ac3b8e996b68a68e2c7d480
+https://huggingface.co/Helsinki-NLP/opus-mt-es-en
+
+Find a Sound and Blur Faces — Google MediaPipe models
+https://developers.google.com/edge/mediapipe/solutions/audio/audio_classifier
+https://developers.google.com/edge/mediapipe/solutions/vision/face_detector
+https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite
+https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite
+
 Additional runtimes
+Transformers.js https://github.com/huggingface/transformers.js
+fflate https://github.com/101arrowz/fflate/blob/master/LICENSE
 ONNX Runtime Web (MIT) https://github.com/microsoft/onnxruntime/blob/main/LICENSE
 Hugging Face Tokenizers (Apache-2.0) https://github.com/huggingface/tokenizers.js
 pdf-lib (MIT) https://github.com/Hopding/pdf-lib/blob/master/LICENSE.md

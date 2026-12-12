@@ -44,12 +44,12 @@ function clearMedia(output) {
   }
   output.replaceChildren();
 }
-function wav(samples, rate) {
+export function wav(samples, rate) {
   const out = new Int16Array(samples.length);
   for (let i = 0; i < samples.length; i++) out[i] = Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
   return encodeWav([out], rate);
 }
-async function mono(file, rate) {
+export async function mono(file, rate) {
   const decoder = new OfflineAudioContext(1, 1, rate);
   let buffer;
   try {

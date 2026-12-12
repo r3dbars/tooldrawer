@@ -20,7 +20,8 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
   await page.locator("#resetSearch").click();
   await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(TOOL_REGISTRY.length);
   await page.locator("#toolSearch").fill("receipts");
-  await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("href", "/spreadsheet");
+  expect(await page.locator("a[data-tool-card]:visible").evaluateAll(nodes => nodes.map(n => n.pathname)))
+    .toEqual(["/spreadsheet", "/missing-receipts"]);
   await page.locator("[data-how]:visible").first().click();
   await expect(page.locator("#how")).toBeVisible();
   await page.keyboard.press("Escape");

@@ -102,7 +102,7 @@ export async function png(canvas, releaseAfter = false) {
 }
 export async function scanFiles(ctx, files, visit) {
   let worker, currentName;
-  const redact = ctx.tool.id === "redact";
+  const redact = ["redact", "searchable-pdf"].includes(ctx.tool.id);
   const retained = [];
   async function scan(source, name) {
     ctx.signal.throwIfAborted();

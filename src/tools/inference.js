@@ -1,3 +1,4 @@
+import {workflowModels} from "./workflow-models.js";
 import {compactWorker} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
 import models from "./model-files.json" with { type: "json" };
@@ -90,6 +91,8 @@ function inference(model, join) {
 // Reuse the immutable script, but give each job its own cancellable worker.
 const scripts = new Map();
 function workerScript(type) {
+  if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
+    return new Blob(["(",workflowModels.toString(),")()"],{type:"text/javascript"});
   if (type !== "speech" && type !== "cutout") {
     return new Blob(["(", compactWorker.toString(), ")()"], { type: "text/javascript" });
   }

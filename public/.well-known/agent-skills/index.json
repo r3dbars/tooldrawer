@@ -6,7 +6,7 @@
       "description": "Open local ToolDrawer panels for speech, audio editing, captions, image editing, stickers, redaction, OCR, receipt extraction, document comparison, client names, thread excerpts, photo enlargement or note grouping.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:93d00476a0e42a08abaca361dbc5c8d7d786955d29a2cb879811a13ba705291f"
+      "digest": "sha256:6043f25c62ba97b9528ec810d40ec8c3328a190e383eeb54f8e8869eb68e7a79"
     }
   ]
 }

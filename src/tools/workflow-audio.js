@@ -1,0 +1,396 @@
+import { button, editor, el, line, playFile, save, select } from "./controls.js";
+import { field, note, report } from "./workflow-kit.js";
+import { timestamp, phrases } from "./formats.js";
+import { mono, wav } from "./sound.js";
+import { infer } from "./inference.js";
+const rate = 16000;
+export function parseCues(text) {
+  const cues = [];
+  for (const block of text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r/g, "")
+    .trim()
+    .split(/\n[ \t]*\n/)) {
+    const lines = block.split("\n");
+    if (/^(WEBVTT|NOTE|STYLE|REGION)\b/.test(lines[0])) continue;
+    const id = lines[0].includes("-->") ? "" : lines.shift();
+    const timing = lines.shift();
+    if (
+      !timing?.match(/^(?:\d+:)?\d\d:\d\d[.,]\d{3}\s+-->\s+(?:\d+:)?\d\d:\d\d[.,]\d{3}/) ||
+      !lines.join("").trim()
+    )
+      throw Error("Check caption timing and blank lines between cues.");
+    cues.push({ id, timing, text: lines.join(" ") });
+  }
+  if (!cues.length || cues.length > 150) throw Error("Select 1 to 150 timed Spanish captions.");
+  return cues;
+}
+export function exportCues(cues, vtt) {
+  return (
+    (vtt ? "WEBVTT\n\n" : "") +
+    cues
+      .map(({ id, timing, text }, i) => {
+        const stamp = timing.replace(/(\d+):(\d\d)[.,](\d{3})/g, "$1:$2" + (vtt ? "." : ",") + "$3");
+        const times = vtt
+          ? stamp
+          : stamp
+              .split(/\s+-->\s+/)
+              .map((s) => s.split(" ")[0])
+              .map((s) => (s.split(":").length === 2 ? "00:" + s : s))
+              .join(" --> ");
+        return [id || String(i + 1), times, text].join("\n");
+      })
+      .join("\n\n") +
+    "\n"
+  );
+}
+export async function subtitlesWorkflow(ctx, file) {
+  const cues = parseCues(await file.text());
+  if (cues.some((c) => c.text.length > 500)) throw Error("Split long captions into cues under 500 characters.");
+  const english = await infer(
+    ctx,
+    "translate-subtitles",
+    cues.map((c) => c.text),
+  );
+  const list = el("div", "wf-list");
+  function download(vtt) {
+    save(
+      new Blob([exportCues(cues, vtt)], { type: vtt ? "text/vtt" : "text/plain" }),
+      vtt ? "english.vtt" : "english.srt",
+    );
+  }
+  const bar = line(
+    button("Save SRT", () => download(false), true),
+    button("Save VTT", () => download(true)),
+  );
+  for (const [i, cue] of cues.entries()) {
+    const box = editor(english[i], "English cue " + (i + 1));
+    const card = el("section", "wf-card");
+    card.append(note(cue.timing), el("div", "", cue.text), box);
+    cue.text = box.value;
+    box.oninput = () => {
+      cue.text = box.value.trim();
+      for (const b of bar.children) b.disabled = cues.some((c) => !c.text);
+    };
+    list.append(card);
+  }
+  ctx.show(list, bar);
+}
+export function editPCM(pcm, words, mode) {
+  const copy = pcm.slice();
+  const ranges = [];
+  for (const word of words) {
+    const pad = mode === "cut" ? 0 : 1280;
+    const start = Math.max(0, Math.floor(word.start * rate) - pad);
+    const end = Math.min(copy.length, Math.ceil(word.end * rate) + pad);
+    if (end <= start) continue;
+    if (ranges.length && ranges.at(-1)[1] >= start) ranges.at(-1)[1] = Math.max(end, ranges.at(-1)[1]);
+    else ranges.push([start, end]);
+  }
+  let from = 0,
+    to = 0;
+  for (const [a, b] of ranges) {
+    if (mode === "cut") {
+      for (let j = 0; j < 64; j++) {
+        if (a - 1 - j >= from) copy[a - 1 - j] *= j / 64;
+        if (b + j < copy.length) copy[b + j] *= j / 64;
+      }
+      copy.copyWithin(to, from, a);
+      to += a - from;
+      from = b;
+    } else
+      for (let i = a; i < b; i++)
+        copy[i] =
+          mode === "mute"
+            ? 0
+            : 0.18 * Math.sin(((i - a) * Math.PI) / 8) * Math.min(1, (i - a) / 80, (b - i - 1) / 80);
+  }
+  copy.copyWithin(to, from);
+  return copy.subarray(0, to + copy.length - from);
+}
+function modify(ctx, pcm, words) {
+  const cut = ctx.tool.id === "edit-audio";
+  const original = playFile(ctx, wav(pcm, rate));
+  const choices = el("div", "wf-words"),
+    out = el("div"),
+    find = field("Mark a word or phrase");
+  const mode = select("Replacement", { bleep: "Bleep", mute: "Mute" });
+  const marked = new Set();
+  const preview = button(
+    "Preview edit",
+    () => {
+      clear();
+      const audio = editPCM(
+        pcm,
+        words.filter((w) => marked.has(w)),
+        cut ? "cut" : mode.value,
+      );
+      if (!audio.length) return out.append(note("Keep some of the recording."));
+      const result = wav(audio, rate);
+      original.pause();
+      const player = playFile(ctx, result);
+      original.onplay = () => player.pause();
+      player.onplay = () => original.pause();
+      out.append(player, line(button("Save WAV", () => save(result, ctx.tool.id + ".wav"), true)));
+    },
+    true,
+  );
+  function clear() {
+    original.onplay = null;
+    const player = out.querySelector("audio");
+    if (player) {
+      player.pause();
+      URL.revokeObjectURL(player.src);
+    }
+    out.replaceChildren();
+  }
+  const count = note("");
+  function refresh() {
+    clear();
+    [...choices.children].forEach((b, i) => b.setAttribute("aria-pressed", String(marked.has(words[i]))));
+    count.textContent = marked.size + " words marked";
+    preview.disabled = !marked.size;
+  }
+  mode.onchange = refresh;
+  for (const w of words) {
+    const b = button(w.text, () => {
+      if (marked.has(w)) marked.delete(w);
+      else marked.add(w);
+      refresh();
+    });
+    b.title = timestamp(w.start);
+    choices.append(b);
+  }
+  const mark = button("Mark all", () => {
+    const clean = (s) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+    const q = find.value.trim().split(/\s+/).map(clean);
+    if (!q[0]) return;
+    words.forEach((_, i) => {
+      if (q.every((t, j) => words[i + j] && clean(words[i + j].text) === t))
+        q.forEach((_, j) => marked.add(words[i + j]));
+    });
+    refresh();
+  });
+  const suggest = button(cut ? "Suggest fillers" : "Mark numbers", () => {
+    for (const w of words)
+      if (
+        (cut ? /^(uh+|um+|erm+|ah+)\b/i : /\d|\b(one|two|three|four|five|six|seven|eight|nine|zero)\b/i).test(
+          w.text,
+        )
+      )
+        marked.add(w);
+    refresh();
+  });
+  ctx.show(
+    note(
+      cut
+        ? "Tap words to remove them. Check the joins before saving."
+        : "Tap sensitive words. Listen for missed speech before sharing.",
+    ),
+    original,
+    find,
+    line(mark, suggest),
+    choices,
+    count,
+    line(
+      ...(cut ? [] : [mode]),
+      button("Reset", () => {
+        marked.clear();
+        refresh();
+      }),
+      preview,
+    ),
+    out,
+  );
+  refresh();
+}
+async function sounds(ctx, pcm) {
+  const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/";
+  const { AudioClassifier, FilesetResolver } = await import(cdn + "audio_bundle.mjs");
+  const model = await AudioClassifier.createFromOptions(await FilesetResolver.forAudioTasks(cdn + "wasm"), {
+    baseOptions: {
+      modelAssetPath:
+        "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite",
+    },
+    maxResults: 4,
+  });
+  const events = [];
+  try {
+    for (let i = 0; i < pcm.length; i += rate) {
+      ctx.status("Listening for sounds…", i / pcm.length);
+      const frame = new Float32Array(rate);
+      frame.set(pcm.subarray(i, i + rate));
+      const [prediction] = model.classify(frame, rate);
+      const labels = prediction.classifications[0].categories;
+      events.push({
+        start: i / rate,
+        end: Math.min(i + rate, pcm.length) / rate,
+        text: labels.map((c) => c.categoryName).join(" · "),
+      });
+      if (events.length % 5 === 0) await new Promise((r) => setTimeout(r, 0));
+    }
+  } finally {
+    model.close();
+  }
+  return events;
+}
+function clips(ctx, pcm, events, sound, words = events) {
+  const q = field(sound ? "Search sound labels" : "Search the transcript"),
+    list = el("div", "wf-list"),
+    out = el("div");
+  const source = playFile(ctx, wav(pcm, rate));
+  const start = field("Start seconds"),
+    end = field("End seconds");
+  start.inputMode = end.inputMode = "decimal";
+  function show() {
+    const old = out.querySelector("audio");
+    if (old) {
+      old.pause();
+      URL.revokeObjectURL(old.src);
+    }
+    out.replaceChildren();
+    const a = Number(start.value.replace(",", ".")),
+      b = Number(end.value.replace(",", "."));
+    if (
+      !start.value ||
+      !Number.isFinite(a) ||
+      !Number.isFinite(b) ||
+      !(a >= 0 && b > a && b <= pcm.length / rate + 0.001)
+    )
+      return out.append(note("Check start and end seconds."));
+    const blob = wav(pcm.subarray(Math.floor(a * rate), Math.ceil(b * rate)), rate);
+    const quote = words
+      .filter((e) => e.end > a && e.start < b)
+      .map((e) => e.text)
+      .join(" ");
+    const player = playFile(ctx, blob);
+    source.onplay = () => player.pause();
+    player.onplay = () => source.pause();
+    out.append(
+      player,
+      line(button("Save WAV", () => save(blob, "excerpt.wav"), true)),
+      report(ctx, timestamp(a) + " – " + timestamp(b) + "\n" + quote),
+    );
+  }
+  function filter() {
+    list.replaceChildren();
+    const target = q.value.toLowerCase().trim();
+    const matches = events.filter((e) => e.text.toLowerCase().includes(target));
+    if (!sound && !matches.length && target) {
+      const clean = (s) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+      const terms = target.split(/\s+/).map(clean);
+      for (let i = 0; i <= words.length - terms.length; i++) {
+        if (!terms.every((t, j) => clean(words[i + j].text) === t)) continue;
+        const excerpt = words.slice(i, i + terms.length);
+        matches.push({
+          start: excerpt[0].start,
+          end: excerpt.at(-1).end,
+          text: excerpt.map((w) => w.text).join(" "),
+        });
+      }
+    }
+    if (!matches.length) list.append(note("No match. Try a shorter phrase."));
+    for (const e of matches) {
+      const b = button(timestamp(e.start).slice(0, 8) + " · " + e.text, () => {
+        source.pause();
+        start.value = Math.max(0, e.start - (sound ? 0 : 2)).toFixed(3);
+        end.value = Math.min(pcm.length / rate, e.end + (sound ? 0 : 2)).toFixed(3);
+        show();
+      });
+      list.append(b);
+    }
+  }
+  start.onchange = end.onchange = show;
+  start.oninput = end.oninput = () => {
+    const audio = out.querySelector("audio");
+    if (audio) {
+      audio.pause();
+      URL.revokeObjectURL(audio.src);
+    }
+    out.replaceChildren();
+  };
+  q.oninput = filter;
+  list.style.cssText = "max-height:32vh;overflow:auto";
+  ctx.show(
+    note(
+      sound
+        ? "Predicted sounds · tap a second to check it."
+        : "Tap a passage for two seconds of context on each side.",
+    ),
+    source,
+    q,
+    list,
+    line(note("Start (s)"), start, note("End (s)"), end),
+    out,
+  );
+  filter();
+}
+async function speakers(ctx, pcm, words) {
+  const turns = await infer(ctx, "speaker-turns", pcm);
+  const list = el("div", "wf-list"),
+    out = el("div");
+  const names = [field("Speaker A", "Speaker A"), field("Speaker B", "Speaker B")];
+  const filter = select("Keep turns", { all: "Both speakers", 0: "A only", 1: "B only" });
+  const blocks = [];
+  const player = playFile(ctx, wav(pcm, rate));
+  for (const w of words) {
+    const mid = (w.start + w.end) / 2;
+    const t = turns.find((t) => t.start <= mid && t.end >= mid);
+    const id = t?.id ?? blocks.at(-1)?.id ?? 0;
+    const last = blocks.at(-1);
+    if (!last || last.id !== id || w.start - last.end > 1.2 || w.start - last.start > 10)
+      blocks.push({ ...w, id });
+    else {
+      last.text += " " + w.text;
+      last.end = w.end;
+    }
+  }
+  function refresh() {
+    out.replaceChildren(
+      report(
+        ctx,
+        blocks
+          .filter((b) => filter.value === "all" || filter.value == b.pick.value)
+          .map((b) => timestamp(b.start) + " " + names[b.pick.value].value + " · " + b.area.value)
+          .join("\n"),
+      ),
+    );
+  }
+  for (const b of blocks) {
+    b.pick = select("Speaker at " + timestamp(b.start), { 0: "A", 1: "B" });
+    b.pick.value = String(b.id % 2);
+    b.area = editor(b.text, "Words at " + timestamp(b.start));
+    list.append(
+      line(
+        button(timestamp(b.start), () => {
+          player.currentTime = b.start;
+          player.play().catch(() => {});
+        }),
+        b.pick,
+      ),
+      b.area,
+    );
+  }
+  list.oninput = filter.onchange = names[0].oninput = names[1].oninput = refresh;
+  ctx.show(
+    note("Estimated A/B labels can switch. Replay each turn and correct before sharing."),
+    player,
+    line(...names),
+    list,
+    filter,
+    out,
+  );
+  refresh();
+}
+export async function audioWorkflow(ctx, file) {
+  const pcm = await mono(file, rate),
+    id = ctx.tool.id;
+  if (!pcm.length || pcm.length > rate * (id === "speaker-turns" ? 120 : 600))
+    throw Error("Choose up to 2 minutes for speakers or 10 minutes for audio edits.");
+  if (id === "find-sound") return clips(ctx, pcm, await sounds(ctx, pcm), true);
+  const words = await infer(ctx, "speech", pcm.slice());
+  if (!words.length) throw Error("No clear speech found.");
+  if (id === "speaker-turns") return speakers(ctx, pcm, words);
+  if (id === "clip-proof") return clips(ctx, pcm, phrases(words), false, words);
+  modify(ctx, pcm, words);
+}

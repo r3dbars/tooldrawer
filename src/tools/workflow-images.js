@@ -1,0 +1,374 @@
+import { el, button, line, save, select } from "./controls.js";
+import { report, check, ordered, field, note, downloadBatch, pdfLib } from "./workflow-kit.js";
+import { infer } from "./inference.js";
+import { raster, png, scanFiles } from "./local-vision.js";
+
+export async function formSample() {
+  const { PDFDocument } = await pdfLib();
+  const pdf = await PDFDocument.create(),
+    page = pdf.addPage();
+  page.drawText("Guest name", { x: 50, y: 730 });
+  pdf.getForm().createTextField("Guest name").addToPage(page, { x: 50, y: 680, width: 240, height: 32 });
+  return new File([await pdf.save()], "Guest.pdf", { type: "application/pdf" });
+}
+export async function forms(ctx, files) {
+  const { PDFDocument, PDFTextField, PDFSignature } = await pdfLib();
+  const items = [],
+    fields = new Map();
+  for (const file of files) {
+    const bytes = await file.arrayBuffer();
+    const pdf = await PDFDocument.load(bytes);
+    const form = pdf.getForm();
+    if (form.getFields().some((f) => f instanceof PDFSignature && f.acroField.getValue()))
+      throw Error("Choose an unsigned copy. Editing would invalidate an existing signature.");
+    const refs = [];
+    for (const f of form.getFields()) {
+      if (!(f instanceof PDFTextField) || f.isReadOnly() || f.isPassword()) continue;
+      const name = f.getName();
+      if (/signature|signedby/i.test(name)) continue;
+      const key = name.toLowerCase().replace(/[\s_.-]/g, "");
+      if (!fields.has(key)) fields.set(key, { name, input: field(name), targets: [] });
+      const group = fields.get(key);
+      const ref = { group, name, selected: false };
+      ref.box = check(
+        file.name + " · " + name + (f.getText() ? " (replace existing answer)" : ""),
+        (v) => (ref.selected = v),
+      );
+      group.targets.push(ref.box);
+      refs.push(ref);
+    }
+    if (!refs.length) throw Error(file.name + " has no editable text fields. Choose a fillable PDF.");
+    items.push({ bytes, refs });
+  }
+  const cards = el("div", "wf-list");
+  for (const { name, input, targets } of fields.values()) {
+    const card = el("section", "wf-card");
+    card.append(el("strong", "", name), input, ...targets);
+    cards.append(card);
+  }
+  const go = button(
+    "Save filled forms",
+    () =>
+      ctx.run(async (job) => {
+        const results = [];
+        for (const { bytes, refs } of items) {
+          const pdf = await PDFDocument.load(bytes);
+          for (const r of refs) if (r.selected) pdf.getForm().getTextField(r.name).setText(r.group.input.value);
+          results.push(new Blob([await pdf.save()], { type: "application/pdf" }));
+        }
+        await downloadBatch(job, results, "filled");
+      }),
+    true,
+  );
+  go.disabled = true;
+  cards.onchange = () => (go.disabled = !items.some((i) => i.refs.some((r) => r.selected)));
+  ctx.show(
+    note(
+      "Check each destination to apply your answer. Unchecked fields stay as they are. Review the PDFs before sending.",
+    ),
+    cards,
+    line(go),
+  );
+}
+
+export async function searchable(ctx, files) {
+  const { PDFDocument, degrees } = await pdfLib();
+  const pages = [];
+  await scanFiles(ctx, files, async ({ canvas, name, lines }) => {
+    if (!canvas) throw Error("Select an image or scanned PDF.");
+    const { width, height } = canvas;
+    if (pages.length === 40) throw Error("Use up to 40 pages per searchable PDF.");
+    const blob = await png(canvas, true);
+    pages.push({ name, width, height, blob, words: lines.flatMap((l) => l.words), rotation: 0 });
+  });
+  if (!pages.some((p) => p.words.length)) throw Error("No words found. Choose a clearer scan.");
+  const list = ordered(pages, (p) => {
+    const img = el("img", "wf-preview");
+    img.src = p.url ??= ctx.url(p.blob);
+    img.alt = p.name;
+    const angle = note("");
+    const rotate = button("Rotate", () => {
+      p.rotation = (p.rotation + 90) % 360;
+      update();
+    });
+    function update() {
+      img.style.transform =
+        "rotate(" +
+        p.rotation +
+        "deg) scale(" +
+        (p.rotation % 180 ? Math.min(p.width / p.height, p.height / p.width) : 1) +
+        ")";
+      angle.textContent = p.words.length + " words · " + p.rotation + "°";
+    }
+    update();
+    return [img, line(angle, rotate)];
+  });
+  const go = button(
+    "Save PDF",
+    () =>
+      ctx.run(async (job) => {
+        const pdf = await PDFDocument.create();
+        const font = await pdf.embedFont("Helvetica");
+        const supported = new Set(font.getCharacterSet());
+        for (const { width, height, blob, words, rotation } of pages) {
+          job.signal.throwIfAborted();
+          const page = pdf.addPage([width, height]);
+          page.setRotation(degrees(rotation));
+          page.drawImage(await pdf.embedPng(await blob.arrayBuffer()), { x: 0, y: 0, width, height });
+          for (const { text, bbox: b } of words) {
+            const clean = Array.from(text)
+              .filter((c) => supported.has(c.codePointAt(0)))
+              .join("")
+              .trim();
+            if (!clean) continue;
+            const size = Math.min(b.y1 - b.y0, (b.x1 - b.x0) / font.widthOfTextAtSize(clean, 1));
+            if (size > 0) page.drawText(clean, { x: b.x0, y: height - b.y1, font, size, opacity: 0 });
+          }
+        }
+        const result = new Blob([await pdf.save()], { type: "application/pdf" });
+        job.signal.throwIfAborted();
+        await save(result, "searchable.pdf");
+      }),
+    true,
+  );
+  ctx.show(note("Check page order and orientation. This copy retains all visible content."), list, line(go));
+}
+function crop(ctx, canvas) {
+  const preview = el("canvas", "wf-preview");
+  preview.width = canvas.width;
+  const controls = ["Top", "Bottom"].map((name, i) => {
+    const range = el("input");
+    range.type = "range";
+    range.min = 0;
+    range.max = canvas.height;
+    range.value = canvas.height * i;
+    range.setAttribute("aria-label", name);
+    range.oninput = draw;
+    range.style.width = "100%";
+    return range;
+  });
+  const result = report(ctx, "");
+  const go = button(
+    "Read line",
+    () =>
+      ctx.run(async (job) => {
+        const value = await infer(job, "handwriting", job.url(await png(preview)));
+        job.signal.throwIfAborted();
+        if (!value.trim()) throw Error("Try a tighter crop around one line.");
+        const area = result.querySelector("textarea");
+        area.value = [area.value, value.trim()].filter(Boolean).join("\n");
+        area.oninput();
+      }),
+    true,
+  );
+  function draw() {
+    const [top, bottom] = controls.map((c) => Number(c.value));
+    preview.height = Math.max(1, bottom - top);
+    go.disabled = bottom <= top;
+    preview.getContext("2d").drawImage(canvas, 0, -top);
+  }
+  draw();
+  ctx.show(
+    note("Adjust top and bottom to isolate one line. Each reading is appended below."),
+    controls[0],
+    preview,
+    controls[1],
+    line(go),
+    result,
+  );
+}
+async function product(ctx, file) {
+  const pic = await raster(await infer(ctx, "cutout", ctx.url(file)));
+  const { width: w, height: h } = pic;
+  const data = pic.getContext("2d").getImageData(0, 0, w, h).data;
+  let l = w,
+    t = h,
+    r = 0,
+    b = 0;
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      if (data[(y * w + x) * 4 + 3] > 70) {
+        l = Math.min(x, l);
+        r = Math.max(x, r);
+        t = Math.min(y, t);
+        b = Math.max(y, b);
+      }
+  if (r <= l || b <= t) throw Error("No product found. Try a clearer photo.");
+  const scale = 1056 / Math.max(r - l, b - t);
+  const canvas = el("canvas", "wf-preview");
+  canvas.width = canvas.height = 1200;
+  const g = canvas.getContext("2d");
+  g.fillStyle = "white";
+  g.fillRect(0, 0, 1200, 1200);
+  g.drawImage(pic, 600 - ((l + r) * scale) / 2, 600 - ((t + b) * scale) / 2, w * scale, h * scale);
+  pic.width = 0;
+  return canvas;
+}
+function maskEditor(original, boxes) {
+  const canvas = el("canvas", "wf-preview"),
+    g = canvas.getContext("2d");
+  canvas.width = original.width;
+  canvas.height = original.height;
+  const style = select("Mask style", { solid: "Solid", blur: "Blur" });
+  const count = note("");
+  function draw() {
+    g.drawImage(original, 0, 0);
+    for (const [x, y, w, h] of boxes) {
+      if (style.value === "solid") g.fillRect(x, y, w, h);
+      else {
+        g.save();
+        g.beginPath();
+        g.rect(x, y, w, h);
+        g.clip();
+        g.filter = "blur(" + Math.ceil(w / 6) + "px)";
+        if (g.filter?.startsWith("blur")) g.drawImage(original, 0, 0);
+        else g.fillRect(x, y, w, h);
+        g.restore();
+      }
+    }
+    count.textContent = boxes.length + (boxes.length === 1 ? " mask" : " masks");
+  }
+  style.onchange = draw;
+  const point = (e) => {
+    const rect = canvas.getBoundingClientRect();
+    return [
+      ((e.clientX - rect.left) * canvas.width) / rect.width,
+      ((e.clientY - rect.top) * canvas.height) / rect.height,
+    ];
+  };
+  let start, moved;
+  canvas.onpointerdown = (e) => {
+    if (!e.isPrimary) {
+      start = null;
+      draw();
+      return;
+    }
+    moved = false;
+    canvas.setPointerCapture(e.pointerId);
+    start = point(e);
+  };
+  canvas.onpointermove = (e) => {
+    if (!start || !e.isPrimary) return;
+    const [x, y] = point(e);
+    if (Math.max(Math.abs(x - start[0]), Math.abs(y - start[1])) > canvas.width * 0.018) moved = true;
+    if (!moved) return;
+    draw();
+    g.save();
+    g.strokeStyle = "#ff7546";
+    g.lineWidth = Math.max(2, canvas.width / 160);
+    g.strokeRect(...start, x - start[0], y - start[1]);
+    g.restore();
+  };
+  canvas.onpointercancel = () => {
+    start = null;
+    draw();
+  };
+  canvas.onpointerup = (e) => {
+    if (!e.isPrimary || !start) return;
+    const [x, y] = point(e),
+      [a, b] = start;
+    start = null;
+    const w = Math.abs(x - a),
+      h = Math.abs(y - b);
+    if (Math.max(w, h) < canvas.width * 0.018) {
+      if (moved) return draw();
+      const i = boxes.findLastIndex(([l, t, w, h]) => l <= x && l + w >= x && t <= y && t + h >= y);
+      if (i >= 0) boxes.splice(i, 1);
+    } else if (w && h) boxes.push([Math.min(x, a), Math.min(y, b), w, h]);
+    draw();
+  };
+  draw();
+  return {
+    canvas,
+    tools: line(
+      count,
+      style,
+      button("Undo last mask", () => {
+        boxes.pop();
+        draw();
+      }),
+    ),
+  };
+}
+export async function images(ctx, files) {
+  if (ctx.tool.id === "handwriting") return crop(ctx, await raster(files[0], true));
+  const faces = ctx.tool.id === "blur-faces";
+  const list = el("div", "wf-list"),
+    results = [];
+  let model;
+  if (faces) {
+    const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/";
+    const { FilesetResolver, FaceDetector } = await import(cdn + "vision_bundle.mjs");
+    model = await FaceDetector.createFromOptions(await FilesetResolver.forVisionTasks(cdn + "wasm"), {
+      baseOptions: {
+        modelAssetPath:
+          "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+      },
+      minDetectionConfidence: 0.45,
+    });
+  }
+  try {
+    let pixels = 0;
+    for (const file of files) {
+      ctx.status("Preparing " + file.name);
+      const card = el("section", "wf-card");
+      if (faces) {
+        const original = await raster(file, true);
+        pixels += original.width * original.height;
+        if (pixels > 25000000) throw Error("Choose a smaller batch of photos.");
+        const boxes = model
+          .detect(original)
+          .detections.map(({ boundingBox: b }) => [
+            b.originX - b.width * 0.15,
+            b.originY - b.height * 0.2,
+            b.width * 1.3,
+            b.height * 1.4,
+          ]);
+        const { canvas, tools } = maskEditor(original, boxes);
+        results.push(canvas);
+        card.append(canvas, tools);
+      } else {
+        const canvas = await product(ctx, file);
+        results.push(canvas);
+        card.append(canvas);
+      }
+      list.append(card);
+    }
+  } finally {
+    model?.close();
+  }
+  const go = button(
+    results.length > 1 ? "Save ZIP" : "Save PNG",
+    () =>
+      ctx.run(async (job) => {
+        const blobs = [];
+        for (const c of results) {
+          job.signal.throwIfAborted();
+          blobs.push(await png(c));
+        }
+        await downloadBatch(job, blobs, faces ? "masked" : "product");
+      }),
+    true,
+  );
+  const review = check("I checked every photo", (v) => (go.disabled = !v));
+  if (faces) {
+    go.disabled = true;
+    list.onpointerdown =
+      list.onchange =
+      list.onclick =
+        () => {
+          go.disabled = true;
+          review.firstChild.checked = false;
+        };
+  }
+  ctx.show(
+    note(
+      faces
+        ? "Drag to cover missed faces. Tap a mask to reveal it. Use solid blocks for sensitive images."
+        : "1200 × 1200 · check the edges before saving.",
+    ),
+    list,
+    ...(faces ? [review] : []),
+    line(go),
+  );
+}

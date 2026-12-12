@@ -8,7 +8,7 @@ for (const { path, label } of TOOL_REGISTRY) {
     // Catch worker requests and failed attempts before any weights transfer.
     await context.route(url =>
       /(^|\.)(models\.tooldrawer\.app|huggingface\.co|hf\.co)$/i.test(url.hostname) ||
-      /\.(onnx(?:_data)?|bin|safetensors|gguf|traineddata(?:\.gz)?)$/i.test(url.pathname),
+      /\.(onnx(?:_data)?|bin|tflite|safetensors|gguf|traineddata(?:\.gz)?)$/i.test(url.pathname),
     route => {
       const request = route.request();
       if (request.method() !== "GET") return route.continue();

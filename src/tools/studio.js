@@ -1,3 +1,4 @@
+import { runWorkflow } from "./workflows.js";
 import { sortNotes } from "./notes.js";
 import { trace, erase, upscale } from "./photos.js";
 import { samples, openReview } from "./review.js";
@@ -35,7 +36,7 @@ export function mountDrawer(tool, options) {
     clear = button("Start over", reset);
   pick.type = "file";
   pick.accept = tool.accept;
-  pick.multiple = tool.id === "spreadsheet";
+  pick.multiple = !!tool.multiple || tool.id === "spreadsheet";
   pick.hidden = true;
   const art = el("img");
   art.alt = "";
@@ -181,6 +182,7 @@ export function mountDrawer(tool, options) {
     };
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
+      if (tool.workflow) return runWorkflow(ctx, files, sample);
       if (sample) {
         ctx.status("Opening example…");
         files = samples[tool.id]
@@ -212,7 +214,7 @@ export function mountDrawer(tool, options) {
       }
     });
   };
-  if (samples[tool.id] || tool.id === "redact" || tool.id === "audiobook") {
+  if (["private-copy", "feedback", "support-ticket", "listening-queue"].includes(tool.id) || samples[tool.id] || tool.id === "redact" || tool.id === "audiobook") {
     const [hint, action] = {
       cluster: ["Or paste notes, one per line…", "Continue"],
       redact: ["Or paste text to redact…", "Review text"],

@@ -1,0 +1,368 @@
+import { el, editor, button, line } from "./controls.js";
+import { field, note, check, report, ordered } from "./workflow-kit.js";
+import { mask, maskPattern } from "./formats.js";
+import { readPDF, raster, png } from "./local-vision.js";
+import { infer } from "./inference.js";
+import { groupNotes, groupedText, noteLines } from "./notes.js";
+import { narrate } from "./sound.js";
+
+export function substitute(text, names) {
+  const map = new Map();
+  let number = 1;
+  const terms = [...new Set(names.map((s) => s.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
+  const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
+  const contacts = maskPattern(text).source;
+  const pattern = new RegExp([contacts, ...terms.map(esc)].join("|"), "gi");
+  const copy = text.replace(pattern, (match) => {
+    const key = match.toLowerCase();
+    if (!map.has(key)) {
+      while (text.includes("[Private " + number + "]")) number++;
+      map.set(key, { alias: "[Private " + number + "]", match });
+      number++;
+    }
+    return map.get(key).alias;
+  });
+  return { copy, changes: [...map.values()] };
+}
+async function privateCopy(ctx, pages) {
+  const text = pages.map((p) => p.text).join("\n\n");
+  const detected = await infer(
+    ctx,
+    "client-check",
+    pages.map((p) => p.text),
+  ).catch(() => {
+    ctx.signal.throwIfAborted();
+    return null;
+  });
+  const names = editor([...new Set(detected?.flat())].join("\n"), "Names to hide, one per line");
+  const results = el("div", "wf-list");
+  names.oninput = () => results.replaceChildren();
+  function review() {
+    const { copy, changes } = substitute(text, names.value.split("\n"));
+    if (!changes.length) return results.replaceChildren(note("No replacements yet. Add a name above."));
+    const key = el("details");
+    key.append(el("summary", "", changes.length + " replacements · kept here"));
+    for (const m of changes) key.append(el("p", "", m.alias + " = " + m.match));
+    const reply = editor("", "Paste the rewritten reply here");
+    const restore = button("Restore names locally", () => {
+      const lookup = new Map(changes.map((m) => [m.alias, m.match]));
+      reply.value = reply.value.replace(/\[Private \d+\]/g, (m) => lookup.get(m) || m);
+    });
+    results.replaceChildren(key, report(ctx, copy, true), reply, line(restore));
+  }
+  ctx.show(
+    note(
+      detected === null
+        ? "Name detection unavailable. Enter the names to replace manually."
+        : "Check suggested organizations and add names the detector missed. Email and phone masking runs automatically.",
+    ),
+    names,
+    line(button("Review replacements", review, true)),
+    results,
+  );
+  review();
+}
+
+export function compareLines(pages, items, suggestions) {
+  return items
+    .map((term) => {
+      const tokens = term.toLowerCase().split(/\s+/);
+      return [
+        term,
+        ...pages.map((p) => {
+          const lines = p.text.split(/\n/).filter((l) => tokens.every((t) => l.toLowerCase().includes(t)));
+          const suggested = suggestions?.get(term)?.get(p);
+          if (!lines.length && suggested) return p.name + " — Possible match · " + suggested;
+          return (
+            p.name +
+            " — " +
+            (lines.length
+              ? lines
+                  .map((l) => {
+                    const status = /\b(exclud\w*|not included|not covered|by owner|omit\w*|extra)\b/i.test(l)
+                      ? "Excluded or extra"
+                      : /(?:\d|included|covered)/i.test(l)
+                        ? "Listed"
+                        : "Unclear";
+                    return status + " · " + l.trim();
+                  })
+                  .join("\n")
+              : "Unclear")
+          );
+        }),
+      ].join("\n");
+    })
+    .join("\n\n");
+}
+function estimates(ctx, pages) {
+  const defaults = pages
+    .flatMap((p) => p.text.split("\n"))
+    .filter((l) => /[$€£\d]|includ|exclud/i.test(l))
+    .map((l) =>
+      l
+        .split(/[-:$€£\d]| (?:not |exclud|includ|extra)/i)[0]
+        .trim()
+        .toLowerCase(),
+    )
+    .filter(Boolean);
+  const terms = editor([...new Set(defaults)].slice(0, 24).join("\n"), "Items to compare, one per line");
+  const result = el("div");
+  function compare() {
+    const items = terms.value
+      .split("\n")
+      .map((t) => t.trim())
+      .filter(Boolean);
+    result.replaceChildren(...(items.length ? [report(ctx, compareLines(pages, items))] : []));
+  }
+  const related = button("Related wording", () =>
+    ctx.run(async (job) => {
+      const items = terms.value
+        .split("\n")
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const lines = pages
+        .flatMap((p) => p.text.split("\n").map((text) => ({ p, text: text.trim() })))
+        .filter((l) => l.text);
+      if (!items.length || items.length + lines.length > 320)
+        throw Error("Enter some items and keep the comparison below 320 lines.");
+      const vectors = await infer(job, "cluster", [...items, ...lines.map((l) => l.text)]);
+      job.signal.throwIfAborted();
+      const matches = new Map();
+      items.forEach((term, i) => {
+        const byPage = new Map(),
+          scores = new Map();
+        lines.forEach(({ p, text }, j) => {
+          const score = vectors[i].reduce((sum, v, k) => sum + v * vectors[items.length + j][k], 0);
+          if (score > (scores.get(p) ?? 0.56)) {
+            scores.set(p, score);
+            byPage.set(p, text);
+          }
+        });
+        matches.set(term, byPage);
+      });
+      result.replaceChildren(report(ctx, compareLines(pages, items, matches)));
+    }),
+  );
+  terms.oninput = () => result.replaceChildren();
+  ctx.show(
+    note("Check each line and its units. A missing price is unknown. Use one item per line."),
+    terms,
+    line(button("Compare items", compare, true), related),
+    result,
+  );
+  compare();
+}
+
+function assemble(ctx, pages) {
+  const ticket = ctx.tool.id === "support-ticket";
+  for (const p of pages) {
+    p.keep = true;
+    p.area = editor(ticket ? mask(p.text) : p.text, p.name);
+  }
+  const result = el("div");
+  const list = ordered(pages, (p) => [check("Include", (v) => (p.keep = v), p.keep), p.area]);
+  list.oninput = list.onclick = () => result.replaceChildren();
+  const go = button(
+    ticket ? "Build report" : "Set up chapters",
+    () => {
+      const chosen = pages.filter((p) => p.keep && p.area.value.trim());
+      if (!chosen.length) return result.replaceChildren(note("Include at least one nonempty section."));
+      if (!ticket)
+        return narrate(ctx, chosen.map((p, i) => "Chapter " + (i + 1) + ".\n" + p.area.value).join("\n\n"));
+      const steps = chosen.map((p, i) => i + 1 + ". " + p.area.value);
+      const errors = steps
+        .join("\n")
+        .split("\n")
+        .filter((s) => /error|fail|exception|denied|timeout/i.test(s));
+      result.replaceChildren(
+        report(
+          ctx,
+          "Steps to reproduce\n" + steps.join("\n\n") + "\n\nObserved\n" + errors.join("\n") + "\n\nExpected\n",
+          true,
+        ),
+      );
+    },
+    true,
+  );
+  ctx.show(
+    note(
+      ticket
+        ? "Replace screen text with steps. Check suggested masks and add the expected behavior."
+        : "Trim each section before narration. Up to 30,000 characters.",
+    ),
+    list,
+    line(go),
+    result,
+  );
+}
+export async function feedback(ctx, text) {
+  const notes = noteLines(text);
+  const positions = text.split(/\r\n?|\n/).flatMap((row, i) => (row.trim() ? [i + 1] : []));
+  const groups = groupNotes(await infer(ctx, "cluster", notes));
+  const out = el("div"),
+    list = el("div", "wf-list");
+  const enabled = notes.map(() => true);
+  const labels = groups.map((g, i) => {
+    const title = field("Theme " + (i + 1), groupedText(notes, [g]).split("\n")[0].slice(2));
+    const card = el("section", "wf-card");
+    card.append(
+      title,
+      ...g.map((j) => check("Row " + positions[j] + " · " + notes[j], (on) => (enabled[j] = on), true)),
+    );
+    list.append(card);
+    return title;
+  });
+  function refresh() {
+    const merged = new Map();
+    groups.forEach((group, i) => {
+      const name = labels[i].value.trim() || "Theme " + (i + 1);
+      merged.set(name, [...(merged.get(name) || []), ...group]);
+    });
+    const text = [...merged]
+      .map(([title, rows]) => {
+        const quotes = rows.filter((j) => enabled[j]);
+        return quotes.length
+          ? [
+              title + " · " + rows.length + " responses",
+              ...quotes.map((j) => "Row " + positions[j] + " · " + notes[j]),
+            ].join("\n")
+          : "";
+      })
+      .filter(Boolean)
+      .join("\n\n");
+    out.replaceChildren(...(text ? [report(ctx, text)] : []));
+  }
+  list.onchange = refresh;
+  list.oninput = () => out.replaceChildren();
+  ctx.show(
+    note("Use the same title to merge groups. Counts include all responses. Only checked quotes appear below."),
+    list,
+    out,
+  );
+  refresh();
+}
+function search(ctx, pages) {
+  const query = field("Search for words or ask a question"),
+    list = el("div", "wf-list"),
+    out = el("div");
+  // Overlap adjacent chunks so a match across a boundary remains quotable.
+  const passages = [];
+  for (const p of pages) {
+    for (let i = 0; i < p.text.length; i += 540) {
+      const text = p.text.slice(i, i + 640).trim();
+      if (text) passages.push({ ...p, text });
+      if (i + 640 >= p.text.length) break;
+    }
+  }
+  let vectors;
+  const find = async (job, semantic) => {
+    const q = query.value.toLowerCase().trim();
+    if (!q) throw Error("Enter a search phrase.");
+    const terms =
+      q
+        .match(/[\p{L}\d]+/gu)
+        ?.filter(
+          (w) =>
+            !["which", "of", "these", "is", "what", "the", "in", "and", "to", "a", "my", "does", "where"].includes(
+              w,
+            ),
+        ) || [];
+    let target;
+    if (semantic) {
+      if (passages.length > 250)
+        throw Error("Use exact search or select fewer than 250 passages for related wording.");
+      vectors ??= await infer(
+        job,
+        "cluster",
+        passages.map((p) => p.text),
+      );
+      [target] = await infer(job, "cluster", [q]);
+    }
+    const ranked = passages
+      .map((p, i) => {
+        const s = p.text.toLowerCase();
+        const score = semantic
+          ? vectors[i].reduce((sum, v, j) => sum + v * target[j], 0)
+          : s.includes(q)
+            ? 2
+            : terms.filter((t) => s.includes(t)).length / Math.max(terms.length, 1);
+        return { ...p, score };
+      })
+      .filter((p) => p.score >= (semantic ? 0.35 : 0.4))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 25);
+    const selection = new Map();
+    list.replaceChildren(
+      note(
+        ranked.length
+          ? "Read each match in context. Select passages for your reply."
+          : "No close match. Try another phrase.",
+      ),
+    );
+    out.replaceChildren();
+    for (const hit of ranked) {
+      const card = el("section", "wf-card");
+      if (hit.preview) {
+        const image = el("img", "wf-preview");
+        image.src = hit.preview;
+        image.alt = hit.name;
+        card.append(image);
+      }
+      if (hit.pageFile) {
+        const open = button("View source page", () =>
+          ctx.run(async (child) => {
+            await readPDF(hit.pageFile, child, async (page, i) => {
+              if (i !== hit.pageIndex) return;
+              const image = el("img", "wf-preview");
+              image.src = child.url(await png(await raster(page, true), true));
+              image.alt = hit.name;
+              open.replaceWith(image);
+            });
+          }),
+        );
+        card.append(open);
+      }
+      const label = hit.name + "\n" + hit.text;
+      card.append(
+        check(label, (yes) => {
+          if (yes) selection.set(hit, label);
+          else selection.delete(hit);
+          out.replaceChildren(...(selection.size ? [report(ctx, [...selection.values()].join("\n\n"))] : []));
+        }),
+      );
+      list.append(card);
+    }
+  };
+  query.oninput = () => {
+    list.replaceChildren();
+    out.replaceChildren();
+  };
+  const go = button("Search", () => ctx.run((job) => find(job, false)), true);
+  query.onkeydown = (e) => {
+    if (e.key === "Enter" && !e.isComposing) go.click();
+  };
+  ctx.show(
+    note(pages.length + " pages · search visible words or try related wording"),
+    query,
+    line(
+      go,
+      button("Related wording", () => ctx.run((job) => find(job, true))),
+    ),
+    list,
+    out,
+  );
+}
+export async function textWorkflow(ctx, pages) {
+  if (!pages.some((p) => p.text.trim())) throw Error("No readable words. Try a clearer page.");
+  switch (ctx.tool.id) {
+    case "private-copy":
+      return privateCopy(ctx, pages);
+    case "compare-estimates":
+      return estimates(ctx, pages);
+    case "support-ticket":
+    case "listening-queue":
+      return assemble(ctx, pages);
+    default:
+      return search(ctx, pages);
+  }
+}

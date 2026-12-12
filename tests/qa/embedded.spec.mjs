@@ -1,3 +1,4 @@
+import { workflows } from "../../src/tools/workflow-list.js";
 import { devices } from "@playwright/test";
 import { test, expect, rpc, wav } from "./fixture.mjs";
 
@@ -85,7 +86,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
       const uri = await connect(page, request, false, host);
       const app = page.frameLocator("iframe");
       const panel = app.getByRole("main");
-      for (const [name, id, label, action, args = {}] of calls) {
+      for (const [name, id, label, action, args = {}] of [...calls, ...workflows.map(t=>[t.mcpToolName,t.id,t.name,t.pick])]) {
         await test.step(name, async () => {
           const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...args } } : { name, arguments: args };
           if (routed) {
@@ -130,7 +131,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
 }
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
-for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")) {
+for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflows.map(t=>[t.mcpToolName,t.id])]) {
   test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
     const result = await rpc(request, "tools/call", { name, arguments: args });
@@ -141,7 +142,40 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     const panel = app.getByRole("main");
     const click = name => panel.getByRole("button", { name, exact: true }).click();
     await expect(panel).toHaveAttribute("data-panel", id);
-    if (id === "transcribe") {
+    if(workflows.some(t=>t.id===id)){
+      const ready=async()=>{
+        await expect(panel.locator("progress")).toBeHidden({timeout:150000});
+        await expect(panel.locator(".readout")).toHaveText("");
+      };
+      await click("Try a sample");
+      await ready();
+      if(id==="find-source"||id==="find-screenshot"){
+        await panel.locator(".wf-input").fill(id==="find-source"?"delivery":"lemon");
+        await click("Search");
+        await panel.getByRole("checkbox").first().check();
+      }
+      if(id==="fill-forms")await panel.locator(".wf-input").fill("Cedar");
+      if(id==="support-ticket")await click("Build report");
+      if(["private-copy","support-ticket","blur-faces","fill-forms"].includes(id))
+        await panel.getByRole("checkbox").last().check();
+      if(id==="handwriting")await click("Read line");
+      if(id==="listening-queue"){
+        await click("Set up chapters");await click("Make audiobook");
+      }
+      if(id==="bleep"||id==="edit-audio"){
+        await panel.locator(".wf-words button").first().click();
+        await click("Preview edit");
+      }
+      if(id==="find-sound"||id==="clip-proof")await panel.locator(".wf-list button").first().click();
+      await ready();
+      const label={
+        "searchable-pdf":"Save PDF","fill-forms":"Save filled forms",
+        "blur-faces":"Save PNG","product-photos":"Save PNG","missing-receipts":"Save exceptions",
+        "clean-contacts":"Save CSV","translate-subtitles":"Save SRT",
+        "clip-proof":"Save WAV","listening-queue":"Save WAV","find-sound":"Save WAV",bleep:"Save WAV","edit-audio":"Save WAV",
+      }[id]||"Save TXT";
+      await panel.getByRole("button",{name:label,exact:true}).first().click();
+    } else if (id === "transcribe") {
       const picker = page.waitForEvent("filechooser");
       await panel.locator("#tx-pickBtn").click();
       await (await picker).setFiles("public/examples/story.mp4");
@@ -180,9 +214,10 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     await app.getByRole("button", { name: "Save via chat app" }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
     const file = await page.evaluate(() => window.saves[0]);
-    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif)$/i);
+    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif|pdf)$/i);
     if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
-    else if (["upscale","trace","erase","dumpling"].includes(id)) {
+    else if (file.uri.endsWith(".pdf")) expect(Buffer.from(file.blob,"base64").toString("ascii",0,4)).toBe("%PDF");
+    else if (["blur-faces","product-photos","upscale","trace","erase","dumpling"].includes(id)) {
       const bytes = Buffer.from(file.blob, "base64");
       expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
       expect(bytes.length).toBeGreaterThan(1000);
@@ -210,6 +245,20 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     if (id === "extract") expect(file.text).toMatch(/Lemon dressing/i);
     if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b/is);
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
+    if(workflows.some(t=>t.id===id)&&file.uri.endsWith(".txt")){
+      const area=panel.locator(".wf-report .paper");
+      const approved=await area.inputValue();
+      if(id==="private-copy"||id==="support-ticket"){
+        await area.fill(approved+" (reviewed)");
+        await expect(panel.getByRole("button",{name:"Send to chat"})).toBeDisabled();
+        await panel.getByRole("checkbox").last().check();
+      }
+      await click("Send to chat");
+      await expect.poll(()=>page.evaluate(()=>window.sent.length)).toBe(1);
+      const shared=await page.evaluate(()=>window.sent[0].structuredContent);
+      expect(shared).toEqual({text:await area.inputValue()});
+      if(id==="private-copy"||id==="support-ticket")expect(shared.text).not.toMatch(/@example\.com/);
+    }
     if (["transcribe", "redact", "caption", "spreadsheet", "extract", "fit-thread", "client-check", "compare", "cluster"].includes(id)) {
       if (id === "transcribe") await page.evaluate(() => window.delaySend = true);
       await click("Send to chat");
