@@ -24,9 +24,11 @@ export function receipt({ name, text }) {
     .split(/\n/)
     .map((s) => s.trim())
     .filter(Boolean);
-  const total = lines
-    .filter((s) => /\b(total|amount due|balance due)\b/i.test(s) && !/\b(sub\s*total|tax|savings)\b/i.test(s))
-    .at(-1);
+  // A settled receipt often ends with an outstanding balance of zero.
+  const amounts = lines.filter(s => /[\d,]+\.\d{2}\b/.test(s) && !/\b(sub\s*total|tax|savings)\b/i.test(s));
+  const total = amounts.findLast(s => /\btotal\b/i.test(s) && !/\b(?:balance|amount) due\b/i.test(s))
+    ?? amounts.findLast(s => /\b(?:paid|total|amount due|balance due)\b/i.test(s) && !/\bbalance due/i.test(s))
+    ?? amounts.findLast(s => /\bbalance due\b/i.test(s));
   const date = text.match(/\b\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}\b/)?.[0] || "";
   return [name, lines[0] || "", date, total?.match(/[\d,]+\.\d{2}\b/g)?.at(-1) || ""];
 }

@@ -14,7 +14,7 @@ import { searchCatalog } from "../src/worker/catalog.js";
 import { DRAWERS } from "../src/tools/drawers.js";
 import { resolveTool, toolByPath } from "../src/tools/registry.js";
 
-test("all eight tools are discoverable with outcome keywords and open from the same URL", () => {
+test("all file tools are discoverable with outcome keywords and open from the same URL", () => {
   for (const tool of DRAWERS) {
     assert.equal(searchCatalog(tool.name).liveMatches[0].id, tool.id);
     assert.equal(resolveTool(tool.id).id, toolByPath(tool.path).id);

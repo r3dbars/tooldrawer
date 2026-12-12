@@ -63,6 +63,8 @@ test("@site @desktop keyboard search, switch through every registered tool and e
     await expect(page).toHaveURL(new RegExp(tool.path + "$"));
     await expect(page.locator("main:visible")).toHaveCount(1);
     await expect(page.locator("#toolSwitchName")).toHaveText(tool.label);
+    await expect(page.locator("#tool-guide")).toHaveAttribute("data-tool", tool.id);
+    await expect(page.locator("#tool-guide")).toBeVisible();
   }
   await page.locator("#toolSwitch").click();
   await page.keyboard.press("Escape");

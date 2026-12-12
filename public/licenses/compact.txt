@@ -1,0 +1,108 @@
+ToolDrawer local browser tools
+
+These models and libraries load from their publishers. This file lists the
+sources and notices for the six additional tools. Apache License 2.0 text
+is available at /licenses/kokoro.txt and https://www.apache.org/licenses/LICENSE-2.0
+
+What Changed? — all-MiniLM-L6-v2 (Apache-2.0)
+https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2
+https://huggingface.co/Xenova/all-MiniLM-L6-v2
+
+Fit This Thread — IBM Granite Embedding 30M English (Apache-2.0)
+https://huggingface.co/ibm-granite/granite-embedding-30m-english
+https://huggingface.co/onnx-community/granite-embedding-30m-english-ONNX
+
+Wrong Client Check — Ettin 32M Nemotron PII (MIT)
+Ettin encoder by Johns Hopkins CLSP, fine-tuning by Kalyan KS, ONNX export
+by bakshinghampalace. MIT permission and warranty terms are reproduced below.
+https://huggingface.co/jhu-clsp/ettin-encoder-32m
+https://huggingface.co/kalyan-ks/ettin-32m-nemotron-pii
+https://huggingface.co/bakshinghampalace/ettin-32m-nemotron-pii-onnx
+Training data credit: NVIDIA Nemotron-PII (CC BY 4.0)
+https://huggingface.co/datasets/nvidia/Nemotron-PII
+https://creativecommons.org/licenses/by/4.0/
+ToolDrawer uses the fine-tuned model. It does not distribute the dataset.
+
+Dumpling Double — Google MediaPipe Face Landmarker (Apache-2.0)
+https://huggingface.co/litert-community/MediaPipe-FaceLandmarker
+https://github.com/google-ai-edge/mediapipe
+
+Additional runtimes
+ONNX Runtime Web (MIT) https://github.com/microsoft/onnxruntime/blob/main/LICENSE
+Hugging Face Tokenizers (Apache-2.0) https://github.com/huggingface/tokenizers.js
+pdf-lib (MIT) https://github.com/Hopding/pdf-lib/blob/master/LICENSE.md
+
+Trace My Toy — TEED
+https://huggingface.co/Shaboomi/teed-onnx/raw/21b62020eba372c54ef1d9c07f9a3eb8adc364ab/LICENSE
+
+MIT License
+
+Copyright (c) 2022 Xavier Soria Poma
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+Erase a Distraction — MI-GAN
+https://huggingface.co/andraniksargsyan/migan/raw/406830d0fa60666da0071c342ad2fbc8f30c5c64/LICENSE
+
+MIT License
+
+Copyright (c) 2024 Picsart AI Research (PAIR)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Dumpling Double — gifenc
+https://cdn.jsdelivr.net/npm/gifenc@1.0.3/LICENSE.md
+
+The MIT License (MIT)
+Copyright (c) 2017 Matt DesLauriers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+OR OTHER DEALINGS IN THE SOFTWARE.

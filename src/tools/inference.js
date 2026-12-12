@@ -1,8 +1,34 @@
+import {compactWorker} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
 import models from "./model-files.json" with { type: "json" };
 
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
-function inference(model) {
+export function joinWindow(words, windowWords, boundary) {
+  // Anchor the splice to the closest shared word. Keep each window intact
+  // on its side of that word, even when their clocks straddle the seam.
+  let best = Infinity, left, right;
+  for (let j = 0; j < windowWords.length; j++) {
+    const b = windowWords[j];
+    if (b.start > boundary + 1) break;
+    for (let i = words.length - 1; i >= 0; i--) {
+      const a = words[i];
+      if (a.start < boundary - 1) break;
+      const delta = Math.abs(a.start - b.start);
+      if (delta > 0.18 || a.text.toLowerCase() !== b.text.toLowerCase()) continue;
+      const score = delta + Math.abs(boundary - (a.start + b.start) / 2);
+      if (score < best) { best = score; left = i; right = j; }
+    }
+  }
+  if (left !== undefined) {
+    words.length = left;
+    words.push(...windowWords.slice(right));
+  } else {
+    while (words.length && words.at(-1).start >= boundary) words.pop();
+    words.push(...windowWords.filter(w => w.start >= boundary));
+  }
+}
+
+function inference(model, join) {
   self.onmessage = async ({ data: { type, input } }) => {
     try {
       const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
@@ -42,6 +68,7 @@ function inference(model) {
           const first = Math.max(0, i - 32000),
             last = Math.min(input.length, i + 26 * 16000);
           const { chunks } = await pipe(input.subarray(first, last), { return_timestamps: "word" });
+          const windowWords = [];
           for (const {
             text,
             timestamp: [s, e],
@@ -49,9 +76,9 @@ function inference(model) {
             if (s == null || !text.trim()) continue;
             const start = first / 16000 + s,
               end = Math.min(input.length / 16000, first / 16000 + Math.max(s + 0.04, e ?? s + 0.4));
-            if (start >= i / 16000 && start < i / 16000 + 24 && end > start)
-              words.push({ start, end, text: text.trim() });
+            if (end > start) windowWords.push({ start, end, text: text.trim() });
           }
+          join(words, windowWords, i / 16000);
         }
         self.postMessage({ result: words });
       }
@@ -63,12 +90,15 @@ function inference(model) {
 // Reuse the immutable script, but give each job its own cancellable worker.
 const scripts = new Map();
 function workerScript(type) {
+  if (type !== "speech" && type !== "cutout") {
+    return new Blob(["(", compactWorker.toString(), ")()"], { type: "text/javascript" });
+  }
   const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
   if (!scripts.has(key)) {
     const entry = models[key];
     const model = entry.repo || "onnx-community/" + key;
     const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self);
-      (${inference.toString()})(${JSON.stringify(model)});`;
+      (${inference.toString()})(${JSON.stringify(model)}, ${joinWindow.toString()});`;
     scripts.set(key, new Blob([script], { type: "text/javascript" }));
   }
   return scripts.get(key);

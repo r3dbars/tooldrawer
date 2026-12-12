@@ -71,6 +71,12 @@ const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 
 // ---------- Tool icons (keyed by registry `icon`) ----------
 const TOOL_ICONS = {
+  trace: '<path d="M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4"/>',
+  erase: '<path d="M3 14L14 3l7 7-10 10H8zM8 9l7 7M11 20h10"/>',
+  compare: '<path d="M3 3h7v18H3zM14 3h7v18h-7zM5 9h3M16 9h3M17.5 7.5v3"/>',
+  "client-check": '<circle cx="9" cy="7" r="4"/><path d="M2 21c0-9 10-10 13-6m-2 3 3 3 6-7"/>',
+  "fit-thread": '<path d="M3 4h18v12H9l-6 5zM7 8h10M7 12h6"/>',
+  dumpling: '<path d="M2 14c0-5 7-6 10-11 3 5 10 6 10 11 0 8-20 8-20 0zM8 12v1m8-1v1m-6 2q2 2 4 0"/>',
   voice: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/>',
   transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
   cutout:
@@ -294,7 +300,7 @@ function applyToolPayload(payload, fallback) {
   const id = typeof hint === "string" && resolveTool(hint)?.id;
   if (!id || !toolById(id)) return false;
 
-  const acceptsText = ["voice", "redact", "audiobook"].includes(id);
+  const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread"].includes(id);
   const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
   const text = id === "voice" ? raw.trim() : raw;
   const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
@@ -1106,7 +1112,7 @@ function setupStandalone() {
     clearCacheBtn.textContent = "Clearing...";
     try {
       const deletion = (async () => {
-        const owned = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1"]);
+        const owned = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", "tooldrawer-compact-v1"]);
         const names = (await caches.keys()).filter(name => owned.has(name));
         await Promise.all(names.map(n => caches.delete(n)));
       })().catch(() => {}); // Private browsing may disable Cache Storage.

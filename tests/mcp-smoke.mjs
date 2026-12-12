@@ -56,6 +56,12 @@ const FILE_DRAWERS = [
   { name: "caption", tab: "caption" },
   { name: "audiobook", tab: "audiobook", fields: ["text"] },
   { name: "clip", tab: "clip" },
+  { name: "trace", tab: "trace" },
+  { name: "erase", tab: "erase" },
+  { name: "compare", tab: "compare", fields: ["text"] },
+  { name: "client_check", tab: "client-check", fields: ["text"] },
+  { name: "fit_thread", tab: "fit-thread", fields: ["text"] },
+  { name: "dumpling", tab: "dumpling" },
 ];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },

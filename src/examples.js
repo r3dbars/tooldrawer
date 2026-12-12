@@ -1,4 +1,10 @@
 export const examples = {
+  "trace": "Make a coloring sheet from my toy photo and save the result for review.",
+  "erase": "Erase a leash from my photo and save the result for review.",
+  "compare": "Compare two versions of an estimate and save the result for review.",
+  "client-check": "Check a proposal for the wrong client and save the result for review.",
+  "fit-thread": "Find relevant messages in a long thread and save the result for review.",
+  "dumpling": "Make a dumpling reaction GIF from my selfie and save the result for review.",
   voice: "Paste the welcome script for the Maple Street Art Fair and save the narration as a WAV file for the opening slideshow.",
   transcribe: "Turn a voice memo about repairs to the theater roof into a TXT transcript you can search for the contractor’s estimate.",
   redact: "Cover the booking code on a train ticket screenshot and save a flattened PNG to share the departure time with friends.",

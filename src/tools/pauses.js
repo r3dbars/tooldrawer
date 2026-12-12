@@ -10,7 +10,7 @@ export function shortenPauses(pcm, rate, { keepMs = 450, minMs = 900 } = {}) {
 
   // A peak guard protects brief consonants that average out over 10 ms.
   const levels = new Float32Array(Math.ceil(pcm.length / frame));
-  let floor = Infinity, loudest = 0, quietestMean = Infinity, sum = 0;
+  let loudest = 0, quietestMean = Infinity, sum = 0;
   for (let i = 0; i < levels.length; i++) {
     const start = i * frame, end = Math.min(start + frame, pcm.length);
     let power = 0, peak = 0;
@@ -22,7 +22,6 @@ export function shortenPauses(pcm, rate, { keepMs = 450, minMs = 900 } = {}) {
     const rms = Math.sqrt(power / (end - start));
     levels[i] = Math.max(rms, peak / 4);
     if (end - start === frame) {
-      floor = Math.min(floor, rms);
       // Average 100 ms so one unusually quiet frame in steady noise
       // doesn't set the more sensitive threshold for soft speech.
       sum += rms;
@@ -37,7 +36,7 @@ export function shortenPauses(pcm, rate, { keepMs = 450, minMs = 900 } = {}) {
   // Require a low noise floor and clear separation from speech, even on
   // very quiet recordings. The absolute ceiling is about -54 dBFS.
   // Protect rises of about 3 dB above sustained room tone.
-  const gate = Math.min(0.002, loudest * 0.04, floor * 2 + 0.00001, Math.max(0.00001, quietestMean * 1.4));
+  const gate = Math.min(0.002, loudest * 0.04, Math.max(0.00001, quietestMean * 1.4));
   const edits = [];
   let removed = 0, start = 0;
   for (let i = 0; i < levels.length; i++) {

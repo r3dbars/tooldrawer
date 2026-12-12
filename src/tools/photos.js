@@ -1,0 +1,195 @@
+import { el, button, line, save } from "./controls.js";
+import { raster, png } from "./local-vision.js";
+import { infer } from "./inference.js";
+
+function canvas(w, h) {
+  const c = el("canvas", "photo-preview");
+  c.width = w;
+  c.height = h;
+  return c;
+}
+function range(label, min, max, value, oninput) {
+  const wrap = el("label", "photo-range", label);
+  const field = el("input");
+  field.type = "range";
+  Object.assign(field, { min, max, value, oninput });
+  wrap.append(field);
+  return { wrap, field };
+}
+function pixels(c) {
+  return c.getContext("2d").getImageData(0, 0, c.width, c.height);
+}
+function fit(original, max, multiple = 1) {
+  const scale = Math.min(1, max / Math.max(original.width, original.height));
+  const size = (n) => multiple * Math.max(1, Math.round((n * scale) / multiple));
+  const photo = canvas(size(original.width), size(original.height));
+  photo.getContext("2d").drawImage(original, 0, 0, photo.width, photo.height);
+  return photo;
+}
+function download(ctx, c, name) {
+  return button(
+    "Save PNG",
+    () =>
+      ctx.run(async (job) => {
+        const file = await png(c);
+        job.signal.throwIfAborted();
+        await save(file, name + ".png");
+      }),
+    true,
+  );
+}
+export async function trace(ctx, file) {
+  const original = await raster(file, true);
+  const photo = fit(original, 512, 8);
+  original.width = 0;
+  const { width, height } = photo;
+  const edges = await infer(ctx, "trace", { width, height, rgb: pixels(photo).data });
+  const outline = canvas(width, height);
+  const g = outline.getContext("2d");
+  const paper = g.createImageData(width, height);
+  const detail = range("Detail", 1, 95, 55, draw),
+    ink = range("Ink", 20, 100, 90, draw);
+  function draw() {
+    const threshold = 0.86 - Number(detail.field.value) * 0.006;
+    for (let i = 0; i < edges.length; i++) {
+      const edge = Math.max(0, Math.min(1, (edges[i] - threshold) * 5));
+      paper.data.fill(255 - edge * Number(ink.field.value) * 2.55, 4 * i, 4 * i + 3);
+      paper.data[4 * i + 3] = 255;
+    }
+    g.putImageData(paper, 0, 0);
+  }
+  draw();
+  const pdf = button("Save PDF", () =>
+    ctx.run(async (job) => {
+      job.status("Preparing a print copy…");
+      const url = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.esm.min.js";
+      const { PDFDocument } = await import(url);
+      const doc = await PDFDocument.create(),
+        page = doc.addPage([612, 792]);
+      for (const [c, maxW, maxH, y] of [
+        [photo, 120, 90, 666],
+        [outline, 540, 600, 38],
+      ]) {
+        const image = await doc.embedPng(await (await png(c)).arrayBuffer());
+        const { width: w, height: h } = image.scaleToFit(maxW, maxH);
+        page.drawImage(image, { x: (612 - w) / 2, y: y + (maxH - h) / 2, width: w, height: h });
+      }
+      const bytes = await doc.save();
+      job.signal.throwIfAborted();
+      await save(new Blob([bytes], { type: "application/pdf" }), "tracing-sheet.pdf");
+    }),
+  );
+  ctx.show(
+    outline,
+    detail.wrap,
+    ink.wrap,
+    line(download(ctx, outline, "outline"), pdf),
+    el("small", "note", "The PDF includes a small color reference above the tracing sheet."),
+  );
+}
+
+// MI-GAN uses a white keep mask. Expand its working area but apply the
+// generated pixels only to the user's original selection, including taps.
+export function composite(data, output, mask) {
+  const n = mask.length / 4;
+  for (let i = 0; i < n; i++)
+    if (mask[i * 4 + 3]) for (let c = 0; c < 3; c++) data[i * 4 + c] = output[i + c * n];
+}
+export async function erase(ctx, file) {
+  const source = await raster(file, true);
+  const photo = fit(source, 1600);
+  source.width = 0;
+  const { width, height } = photo;
+  const preview = canvas(width, height),
+    mask = canvas(width, height);
+  preview.classList.add("brush");
+  preview.setAttribute("aria-label", "Paint over the object to erase");
+  const g = preview.getContext("2d"),
+    m = mask.getContext("2d");
+  const strokes = [];
+  let pointer,
+    finished = false;
+  const size = range("Brush", 1, 80, 20);
+  const undo = button("Undo", () => {
+    strokes.pop();
+    draw();
+  });
+  const clear = button("Clear", () => {
+    strokes.length = 0;
+    draw();
+  });
+  const go = button("Erase", () => ctx.run(apply), true);
+  function draw(extra = 0) {
+    m.clearRect(0, 0, width, height);
+    m.strokeStyle = "#ff582f";
+    m.lineCap = m.lineJoin = "round";
+    for (const { path, r } of strokes) {
+      m.lineWidth = r + extra;
+      m.stroke(path);
+    }
+    if (extra) return;
+    g.drawImage(photo, 0, 0);
+    g.globalAlpha = 0.65;
+    g.drawImage(mask, 0, 0);
+    g.globalAlpha = 1;
+    go.disabled = undo.disabled = clear.disabled = !strokes.length;
+  }
+  function pos(e) {
+    const rect = preview.getBoundingClientRect();
+    return [((e.clientX - rect.left) * width) / rect.width, ((e.clientY - rect.top) * height) / rect.height];
+  }
+  preview.onpointerdown = (e) => {
+    if (finished || pointer != null || e.button !== 0) return;
+    preview.setPointerCapture((pointer = e.pointerId));
+    const path = new Path2D(),
+      [x, y] = pos(e);
+    path.moveTo(x, y);
+    path.lineTo(x + 0.01, y);
+    strokes.push({ path, r: (Number(size.field.value) * width) / preview.getBoundingClientRect().width });
+    draw();
+  };
+  preview.onpointermove = (e) => {
+    if (e.pointerId !== pointer) return;
+    strokes.at(-1).path.lineTo(...pos(e));
+    draw();
+  };
+  preview.onlostpointercapture = () => {
+    pointer = null;
+  };
+  const compare = button("Show original", () => {
+    const original = compare.textContent === "Show original";
+    g.drawImage(original ? photo : mask, 0, 0);
+    compare.textContent = original ? "Show result" : "Show original";
+  });
+  const edit = button("Edit marks", editing);
+  function editing() {
+    finished = false;
+    preview.classList.add("brush");
+    draw();
+    ctx.show(
+      preview,
+      size.wrap,
+      line(undo, clear, go),
+      el("small", "note", "Brush over a small object. Only marked pixels will change. Output up to 1600 px."),
+    );
+  }
+  async function apply(job) {
+    const original = pixels(photo),
+      selection = pixels(mask);
+    draw(Math.max(6, Math.ceil(Math.max(width, height) / 512) * 6));
+    const expanded = pixels(mask).data;
+    const keep = new Uint8Array(width * height);
+    for (let i = 0; i < keep.length; i++) keep[i] = expanded[i * 4 + 3] ? 0 : 255;
+    draw();
+    const result = await infer(job, "erase", { width, height, rgb: original.data, mask: keep });
+    job.signal.throwIfAborted();
+    composite(original.data, result, selection.data);
+    m.putImageData(original, 0, 0);
+    g.drawImage(mask, 0, 0);
+    compare.textContent = "Show original";
+    finished = true;
+    preview.classList.remove("brush");
+    job.show(preview, line(compare, edit), line(download(job, mask, "retouched")));
+  }
+  editing();
+}

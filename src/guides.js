@@ -3,6 +3,126 @@ import { examples } from "./examples.js";
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
 export const guides = {
+  "trace": {
+    "input": "JPG, PNG or WebP",
+    "output": "PNG or printable PDF",
+    "limit": "The model looks at up to 512 pixels per side. Large, distinct shapes work best.",
+    "linkText": "Trace My Toy",
+    "title": "Trace My Toy | PNG or printable PDF",
+    "description": "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Save a PNG or print the PDF with its small reference photo.",
+    "heading": "How to use Trace My Toy",
+    "steps": [
+      "Pick a photo with a simple background.",
+      "Adjust the amount of detail and the ink darkness.",
+      "Save a PNG or print the PDF with its small reference photo."
+    ],
+    "question": "How sharp is the outline?",
+    "answer": "The model looks at up to 512 pixels per side. Large, distinct shapes work best.",
+    "related": [
+      "cutout",
+      "erase"
+    ]
+  },
+  "erase": {
+    "input": "JPG, PNG or WebP",
+    "output": "Retouched PNG",
+    "limit": "The model invents replacement pixels inside your marks. Check textures and edges before sharing. Images are resized to at most 1600 pixels per side.",
+    "linkText": "Erase a Distraction",
+    "title": "Erase a Distraction | Retouched PNG",
+    "description": "Brush away a small object in a photo. Pick a picture and adjust the brush size. Compare the result with the original, then save your PNG.",
+    "heading": "How to use Erase a Distraction",
+    "steps": [
+      "Pick a picture and adjust the brush size.",
+      "Paint over a small distraction and choose Erase.",
+      "Compare the result with the original, then save your PNG."
+    ],
+    "question": "Does this recover hidden detail?",
+    "answer": "The model invents replacement pixels inside your marks. Check textures and edges before sharing. Images are resized to at most 1600 pixels per side.",
+    "related": [
+      "trace",
+      "cutout"
+    ]
+  },
+  "compare": {
+    "input": "TXT, Markdown or PDF or pasted text",
+    "output": "Line-by-line revision report or TXT",
+    "limit": "Similar lines may pair incorrectly. Each side keeps its original line numbers and headings. Check the source layout separately.",
+    "linkText": "What Changed?",
+    "title": "What Changed? | Line-by-line revision report or TXT",
+    "description": "Compare revisions and see exactly what moved. Choose the earlier version or paste its text. Review exact wording, section changes and unmatched lines before saving.",
+    "heading": "How to use What Changed?",
+    "steps": [
+      "Choose the earlier version or paste its text.",
+      "Add the revision and select Compare versions.",
+      "Review exact wording, section changes and unmatched lines before saving."
+    ],
+    "question": "Can the comparison miss a change?",
+    "answer": "Similar lines may pair incorrectly. Each side keeps its original line numbers and headings. Check the source layout separately.",
+    "related": [
+      "client-check",
+      "extract"
+    ]
+  },
+  "client-check": {
+    "input": "TXT, Markdown or PDF or pasted text",
+    "output": "Review list or TXT",
+    "limit": "No. Names, logos and hidden content may be missed. Review the original and actual email recipients before sending.",
+    "linkText": "Wrong Client Check",
+    "title": "Wrong Client Check | Review list or TXT",
+    "description": "Find leftover client names before sending a proposal. Pick a proposal or paste the draft. Check every recipient line, possible company and spelling against the draft.",
+    "heading": "How to use Wrong Client Check",
+    "steps": [
+      "Pick a proposal or paste the draft.",
+      "Enter the intended recipient and choose Check names.",
+      "Check every recipient line, possible company and spelling against the draft."
+    ],
+    "question": "Does this certify my document?",
+    "answer": "No. Names, logos and hidden content may be missed. Review the original and actual email recipients before sending.",
+    "related": [
+      "compare",
+      "redact"
+    ]
+  },
+  "fit-thread": {
+    "input": "TXT, Markdown or PDF or pasted text",
+    "output": "Selected excerpts or TXT",
+    "limit": "Ranking stays local. Only selected lines appear in the export. Read adjacent replies for corrections before you copy or send.",
+    "linkText": "Fit This Thread",
+    "title": "Fit This Thread | Selected excerpts or TXT",
+    "description": "Pick relevant messages for your next chat. Paste the conversation with speaker labels or choose a text file. Check corrections and attribution, then copy only the excerpts you approve.",
+    "heading": "How to use Fit This Thread",
+    "steps": [
+      "Paste the conversation with speaker labels or choose a text file.",
+      "Enter a question and character budget to rank the messages.",
+      "Check corrections and attribution, then copy only the excerpts you approve."
+    ],
+    "question": "What gets shared?",
+    "answer": "Ranking stays local. Only selected lines appear in the export. Read adjacent replies for corrections before you copy or send.",
+    "related": [
+      "client-check",
+      "extract"
+    ]
+  },
+  "dumpling": {
+    "input": "Photo or short video",
+    "output": "Animated GIF",
+    "limit": "The first two seconds are sampled. A single photo becomes an animated reaction. Poor light or occlusion can hide expressions.",
+    "linkText": "Dumpling Double",
+    "title": "Dumpling Double | Animated GIF",
+    "description": "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Save the looping GIF. The sticker contains only the drawing.",
+    "heading": "How to use Dumpling Double",
+    "steps": [
+      "Pick a photo or a short video with one clearly visible face.",
+      "Preview the dumpling acting out your expression.",
+      "Save the looping GIF. The sticker contains only the drawing."
+    ],
+    "question": "How much video is used?",
+    "answer": "The first two seconds are sampled. A single photo becomes an animated reaction. Poor light or occlusion can hide expressions.",
+    "related": [
+      "cutout",
+      "trace"
+    ]
+  },
   voice: {
     input: "Pasted or typed text",
     output: "16-bit mono WAV",

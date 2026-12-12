@@ -13,6 +13,12 @@ const calls = [
   ["caption", "caption", "Caption", "Choose a video"],
   ["audiobook", "audiobook", "Audiobook", "Set up chapters", { text: "Chapter one. The train arrived." }],
   ["clip", "clip", "Clip", "Choose a recording"],
+  ["trace", "trace", "Trace My Toy", "Choose a photo"],
+  ["erase", "erase", "Erase a Distraction", "Choose a photo"],
+  ["compare", "compare", "What Changed?", "Choose the original", {"text": "Sample draft."}],
+  ["client_check", "client-check", "Wrong Client Check", "Choose a proposal", {"text": "Sample draft."}],
+  ["fit_thread", "fit-thread", "Fit This Thread", "Choose a thread", {"text": "Sample draft."}],
+  ["dumpling", "dumpling", "Dumpling Double", "Choose a selfie"],
 ];
 
 
@@ -152,7 +158,15 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
       }
       if (id === "caption") await panel.locator(".cue").first().fill("An edited line.");
       if (id === "spreadsheet") await panel.locator("tr").last().locator("input").last().fill("43.21");
+      if (id === "erase") await panel.locator(".brush").click();
+      const analyze = { erase: "Erase", compare: "Compare versions", "client-check": "Check names", "fit-thread": "Find excerpts" };
+      if (analyze[id]) {
+        await click(analyze[id]);
+        await ready();
+      }
       const save = {
+        trace: "Save PNG", erase: "Save PNG", dumpling: "Save GIF",
+        compare: "Save TXT", "client-check": "Save TXT", "fit-thread": "Save TXT",
         "clean-audio": "Save clean WAV", clip: "Save clip WAV", caption: "Save SRT",
         cutout: "Save transparent PNG", spreadsheet: "Save CSV", extract: "Save TXT",
         redact: "Save TXT", audiobook: "Save WAV",
@@ -163,9 +177,13 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     await app.getByRole("button", { name: "Save via chat app" }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
     const file = await page.evaluate(() => window.saves[0]);
-    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv)$/i);
+    expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv|gif)$/i);
     if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
-    else if (id === "cutout") {
+    else if (["trace","erase","dumpling"].includes(id)) {
+      const bytes = Buffer.from(file.blob, "base64");
+      expect(bytes.toString("ascii",1,4)).toBe(id === "dumpling" ? "IF8" : "PNG");
+      expect(bytes.length).toBeGreaterThan(1000);
+    } else if (id === "cutout") {
       const { clear, solid } = await page.evaluate(async () => {
         const img = new Image();
         img.src = "data:image/png;base64," + window.saves[0].blob;
@@ -187,7 +205,7 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     if (id === "extract") expect(file.text).toMatch(/Lemon dressing/i);
     if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b/is);
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
-    if (["transcribe", "redact", "caption", "spreadsheet", "extract"].includes(id)) {
+    if (["transcribe", "redact", "caption", "spreadsheet", "extract", "fit-thread", "client-check", "compare"].includes(id)) {
       if (id === "transcribe") await page.evaluate(() => window.delaySend = true);
       await click("Send to chat");
       await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
@@ -205,6 +223,8 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
         await expect(panel.locator("#tx-sendBtn")).toBeEnabled();
         expect(await page.evaluate(() => window.sent.length)).toBe(1);
       }
+      if (["fit-thread", "client-check", "compare"].includes(id))
+        expect(sent.structuredContent.text).toBe(file.text);
       if (id === "redact") {
         expect(text).not.toContain("alex@example.org");
         expect(file.text).not.toContain("alex@example.org");

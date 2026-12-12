@@ -124,7 +124,7 @@ body.standalone .switcher{justify-self:start}
 }
 
 .status{
-  justify-self:end;display:flex;align-items:center;gap:8px;min-width:0;
+  justify-self:end;max-width:100%;display:flex;align-items:center;gap:8px;min-width:0;
   font:400 11px/1 var(--mono);color:var(--mute);white-space:nowrap;letter-spacing:.01em;
 }
 .status b{font-weight:400;color:#c4c0b7}
@@ -856,6 +856,7 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   .dr-search input{font-size:16px}
 }
 @media (max-width:460px){
+  .hd:has(+ #hostStatus + #tool-panels :is([data-panel="dumpling"],[data-panel="client-check"],[data-panel="erase"]):not([hidden])) .status b {display:none}
   body:not(.standalone) .hd .brand .wm{display:none}
 }
 @media (max-width:380px){

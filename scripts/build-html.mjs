@@ -13,7 +13,9 @@ const styles = fs.readFileSync(path.join(root, "src/ui/studio.css"), "utf8");
 const css = (tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles).replace(/^[ \t]+/gm, "");
 const siteCss = css + "\n" + fs.readFileSync(path.join(root, "src/ui/guides.css"), "utf8");
 const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
-const js = fs.readFileSync(path.join(root, "dist/standalone.js"), "utf8");
+const guideJs = fs.readFileSync(path.join(root, "dist/guides.js"), "utf8");
+const guideVersion = crypto.createHash("sha256").update(guideJs).digest("hex").slice(0, 12);
+const js = fs.readFileSync(path.join(root, "dist/standalone.js"), "utf8").replace("__GUIDE_VERSION__",guideVersion);
 const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
 const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const embedded = fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8");
@@ -32,7 +34,7 @@ const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
-  `export const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+  `export const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
 );
 console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
 console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

@@ -9,6 +9,12 @@ export function intentFor(query) {
   const clean = has("denoise|noise|noisy|hiss|hum|buzz|chatter|static|clean (up )?(audio|.*recording)|(trim|cut|shorten|remove|reduce|tighten).*?(pauses?|silence|gaps?|dead air)");
   const read = has("aloud|out loud|listen to(?! .*(recording|meeting|memo|audio|video|article .*pasted))|narrate|read .*to me|(in)?to speech");
   const text = has("(in)?to (plain )?te?xt|write down|type out|transcribe|(check|verify|confirm).*quotes?");
+  if (has("dumpling|animated sticker|reaction gif|selfie.*gif")) return "dumpling";
+  if (has("colou?ring|stencil|tracing|line art")) return "trace";
+  if (has("retouch|inpaint|eraser|leash|(remove|erase).*?(distraction|object)")) return "erase";
+  if (has("compare.*(versions|revisions|estimates|drafts)|what changed")) return "compare";
+  if (has("wrong client|client names?|recipient|proposal")) return "client-check";
+  if (has("thread|chat history|conversation handoff|relevant messages")) return "fit-thread";
   const hits = {
     voice: !has("voicemail") && (has("tts|voice ?over|speak") || read && !book),
     audiobook: has("audio ?book") || book && read,

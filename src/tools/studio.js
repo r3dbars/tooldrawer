@@ -1,3 +1,6 @@
+import { trace, erase } from "./photos.js";
+import { samples, openReview } from "./review.js";
+import { sticker } from "./sticker.js";
 import { examples, assetBase } from "./examples.js";
 import { documentTool, bookInput } from "./documents.js";
 import { soundTool, narrate } from "./sound.js";
@@ -64,7 +67,7 @@ export function mountDrawer(tool, options) {
     progress.hidden = cancel.hidden = !busy;
     face.inert = body.inert = busy;
     info.hidden = !busy && !notice.textContent;
-    onStatusHtml("<b>" + tool.model + "</b> · " + (busy ? "Working" : "Local"));
+    onStatusHtml("<b>" + tool.model + " · </b>" + (busy ? "Working" : "Local"));
   };
   function warn(...message) {
     notice.replaceChildren(...message);
@@ -179,12 +182,20 @@ export function mountDrawer(tool, options) {
     run(async (ctx) => {
       if (sample) {
         ctx.status("Opening example…");
-        files = await examples(tool.id, ctx);
+        files = samples[tool.id]
+          ? [new File([samples[tool.id][0]], "Example.txt", {type:"text/plain"})]
+          : tool.id === "dumpling" ? [{name:"Sample expression"}] : await examples(tool.id, ctx);
         ctx.signal.throwIfAborted();
         fileName.textContent = files.length > 1 ? "Sample receipts" : files[0].name;
       }
       const file = files[0];
       switch (tool.id) {
+        case "trace": return trace(ctx, file);
+        case "erase": return erase(ctx, file);
+        case "dumpling": return sticker(ctx, file, sample);
+        case "compare":
+        case "client-check":
+        case "fit-thread": return openReview(ctx, file, sample);
         case "cutout":
           return cutout(ctx, file);
         case "audiobook":
@@ -198,10 +209,10 @@ export function mountDrawer(tool, options) {
       }
     });
   };
-  if (tool.id === "redact" || tool.id === "audiobook") {
-    paste = editor("", tool.id === "redact" ? "Or paste text to redact…" : "Or paste an article to narrate…");
+  if (samples[tool.id] || tool.id === "redact" || tool.id === "audiobook") {
+    paste = editor("", samples[tool.id] ? "Or paste the source text…" : tool.id === "redact" ? "Or paste text to redact…" : "Or paste an article to narrate…");
     const use = button(
-      tool.id === "redact" ? "Review text" : "Set up chapters",
+      samples[tool.id] ? "Continue" : tool.id === "redact" ? "Review text" : "Set up chapters",
       () => {
         if (paste.value.trim())
           acceptFiles([new File([paste.value], "Pasted text.txt", { type: "text/plain" })]);
