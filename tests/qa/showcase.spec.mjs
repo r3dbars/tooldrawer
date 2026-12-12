@@ -1,10 +1,10 @@
-import { test, expect, fits } from "./fixture.mjs";
+import { test, expect } from "./fixture.mjs";
 
 test("@showcase first screen opens setup for each app on desktop and mobile", async ({ page }) => {
   await page.goto("/");
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: width > 600 ? 800 : 568 });
-    await fits(page);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
     await expect(page.locator(".hero .install")).toBeInViewport({ ratio: 1 });
     for (const [name, host] of [["ChatGPT", "chatgpt"], ["Claude", "claude"], ["Cursor", "code"], ["Codex", "code"]]) {
       const shortcut = page.getByRole("link", { name: "Add to " + name, exact: true });
@@ -36,7 +36,7 @@ test("@showcase real audio, background slider and captioned film lead into setup
   const requests = [];
   page.on("request", r => requests.push(r.url()));
   await page.goto("/");
-  expect(requests.filter(url => /\.(mp4|mp3)$/.test(url))).toEqual([]);
+  expect(requests.filter(url => !url.endsWith("/art/crew.mp4") && /\.(mp4|mp3)$/.test(url))).toEqual([]);
   const slider = page.getByRole("slider");
   await slider.press("End");
   await expect(slider).toHaveAttribute("aria-valuetext", "100% original");
@@ -84,4 +84,120 @@ test("@showcase personal agent instructions and handoff to ChatGPT setup", async
   await expect(page.getByRole("tab", { name: "ChatGPT" })).toBeFocused();
   await expect(page.locator("#panel-chatgpt")).toBeVisible();
   expect(await page.locator(".sheet").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test("@showcase intro finishes once, scroll interrupts replay and the slider directs the scene", async ({ page }) => {
+  const requests = [];
+  page.on("request", r => requests.push(r.url()));
+  await page.goto("/");
+  const intro = page.locator(".photo video");
+  await expect.poll(() => intro.evaluate(v => v.muted && v.currentTime > 0)).toBe(true);
+  await expect(page.locator(".hero .install")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator(".robot").first()).toBeVisible();
+  expect(await intro.evaluate(v => [v.ended, v.loop, v.duration])).toEqual([true, false, 5]);
+  await page.locator("#intro").tap();
+  await expect.poll(() => intro.evaluate(v => !v.paused && v.currentTime < 5)).toBe(true);
+  const scene = page.locator(".scene img").nth(1);
+  await scene.evaluate(el => el.parentElement.scrollIntoView({ block: "center", behavior: "instant" }));
+  await expect.poll(() => intro.evaluate(v => v.paused)).toBe(true);
+  const slider = page.getByRole("slider");
+  await slider.press("End");
+  const pose = () => scene.evaluate(el => el.style.transform);
+  await expect.poll(pose).toContain("-50%, -25%");
+  await slider.press("Home");
+  await expect.poll(pose).toContain("-75%");
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+  await expect(page.locator("#intro")).toHaveAccessibleName("Replay intro");
+  expect(requests.filter(url => /\.mp3$|\/examples\/.*\.mp4$|models\.tooldrawer\.app/.test(url))).toEqual([]);
+});
+
+test("@showcase reduced motion skips the intro download and six robots open the right setup", async ({ page }) => {
+  const requests = [];
+  page.on("request", r => requests.push(r.url()));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/");
+  await page.locator("#names").tap();
+  await expect(page.locator(".robot span:visible")).toHaveCount(6);
+  const bots = page.locator(".robot");
+  for (const [i, host] of ["chatgpt", "claude", "agents", "code", "agents", "agents"].entries()) {
+    const bot = bots.nth(i);
+    const app = await bot.getAttribute("data-app");
+    const { width, height } = await bot.boundingBox();
+    expect(Math.min(width, height)).toBeGreaterThanOrEqual(44);
+    await bot.press("Enter");
+    await expect(page).toHaveURL("/#add-" + host);
+    await expect(page.locator("#panel-" + host)).toBeVisible();
+    if (host === "agents") {
+      await expect(page.locator("#panel-agents details[open] summary")).toHaveText(app);
+      await expect(page.locator("#panel-agents :focus")).toHaveText(app);
+    }
+    if (host === "code") {
+      const copy = page.locator('[data-copy="codex"]');
+      await expect(copy).toBeFocused();
+      await copy.tap();
+      expect(await page.evaluate(() => window.copied)).toBe("codex mcp add tooldrawer --url https://tooldrawer.app/mcp");
+    }
+    await page.keyboard.press("Escape");
+    await expect(bot).toBeFocused();
+  }
+  await page.getByRole("slider").press("End");
+  await expect(page.locator(".scene img").nth(1)).toHaveJSProperty("complete", true);
+  expect(await page.locator(".scene img").nth(1).evaluate(el => el.style.transform)).not.toContain("-25%");
+  expect(requests.filter(url => url.endsWith("/art/crew.mp4"))).toEqual([]);
+});
+
+test("@showcase autoplay denial leaves setup and manual playback available", async ({ page }) => {
+  await page.addInitScript(() => {
+    const play = HTMLMediaElement.prototype.play;
+    let blocked = false;
+    HTMLMediaElement.prototype.play = function () {
+      if (!blocked && this.matches(".photo video")) {
+        blocked = true;
+        return Promise.reject(new DOMException("Blocked", "NotAllowedError"));
+      }
+      return play.call(this);
+    };
+  });
+  await page.goto("/");
+  await expect(page.locator(".robot").first()).toBeVisible();
+  await expect(page.locator("#playbackError")).toBeEmpty();
+  await page.locator("#intro").tap();
+  await expect.poll(() => page.locator(".photo video").evaluate(v => v.currentTime)).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Skip intro" }).tap();
+  await page.locator('.robot[data-app="Meta Muse"]').tap();
+  await expect(page.locator("#panel-agents details[open] summary")).toHaveText("Meta Muse");
+});
+
+test("@showcase a slow intro never blocks setup or starts behind the dialog", async ({ page }) => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route("**/art/crew.mp4", async route => { await gate; await route.continue(); });
+  const request = page.waitForRequest("**/art/crew.mp4");
+  await page.goto("/", { waitUntil: "domcontentloaded" });
+  await request;
+  try {
+    await expect(page.locator(".robot").first()).toBeVisible();
+    await page.locator(".hero .install").tap();
+    await expect(page.locator("#addModal")).toBeVisible();
+  } finally {
+    release();
+  }
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#intro")).toHaveAccessibleName("Replay intro");
+  expect(await page.locator(".photo video").evaluate(v => v.paused)).toBe(true);
+});
+
+test("@showcase failed sample recovers on retry and animates its own scene", async ({ page }) => {
+  await page.route("**/examples/spot.mp3", route => route.abort(), { times: 1 });
+  await page.goto("/");
+  const play = page.getByRole("button", { name: "Play Voiceover" });
+  await play.click();
+  await expect(page.locator("#playbackError")).toContainText("Try again");
+  await play.click();
+  await expect(page.locator("#playbackError")).toBeEmpty();
+  await expect(page.getByRole("button", { name: "Pause Voiceover" })).toBeVisible();
+  const image = page.locator(".scene img").first();
+  const pose = () => image.evaluate(el => el.style.transform);
+  await expect.poll(pose).not.toEqual(await pose());
 });

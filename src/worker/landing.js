@@ -437,7 +437,7 @@ function landingHtml(site) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
-<link rel="preload" as="image" href="/art/agent-mic.webp" type="image/webp" fetchpriority="high">
+<link rel="preload" as="image" href="/art/crew.webp" type="image/webp" fetchpriority="high">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(site)}/">
@@ -449,7 +449,7 @@ function landingHtml(site) {
 <meta property="og:url" content="${esc(site)}/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(BRAND.name)}">
-<meta property="og:image" content="${esc(site)}/art/agent-mic.webp">
+<meta property="og:image" content="${esc(site)}/art/crew.webp">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
@@ -554,17 +554,17 @@ ${film(CLOSE)}
 
     <div data-panel="agents" id="panel-agents" role="tabpanel" aria-label="Personal agents" hidden>
       <p class="step-tx"><span>These setup steps are experimental. We haven’t tested them in these apps yet.</span></p>
-      <details name="agent" open>
+      <details data-app="Grok Bot" name="agent" open>
         <summary>Grok Bot</summary>
         <p>In the desktop app, open Connect apps → Add a custom connector. Name it ToolDrawer, pick Remote HTTPS and paste the URL above. Choose Add plugin.</p>
         <p>Or ask your bot to add the MCP server using that URL. <a href="https://docs.grok.com/grok-bot/computer-and-apps" target="_blank" rel="noopener noreferrer">Grok Bot guide</a></p>
       </details>
-      <details name="agent">
+      <details data-app="Meta Muse" name="agent">
         <summary>Meta Muse</summary>
         <p>Ask Muse to create a custom connector for ToolDrawer. Give it the MCP URL above. If Muse asks for credentials, stop. ToolDrawer has no sign-in.</p>
         <p>We haven’t confirmed that Muse accepts this kind of connection. <a href="https://www.meta.com/en-gb/help/superintelligence/1687253048996149/" target="_blank" rel="noopener noreferrer">Muse guide</a></p>
       </details>
-      <details name="agent">
+      <details data-app="ChatGPT Dots" name="agent">
         <summary>ChatGPT Dots</summary>
         <p>Dots can use <a href="https://help.openai.com/en/articles/20001529-dots-privacy-security-and-safety-faqs" target="_blank" rel="noopener noreferrer">your existing ChatGPT connections</a>. If you already added ToolDrawer there, ask your dot to open Voice.</p>
         <button type="button" class="btn btn-ink" data-switch-chatgpt>Show ChatGPT setup</button>

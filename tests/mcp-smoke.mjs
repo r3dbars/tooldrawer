@@ -216,10 +216,15 @@ console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
 assert(landing.text.includes('id="toolSearch"') && landing.text.includes('id="soonGroup"'), "Missing catalog controls");
-for (const asset of ["/art/agent-mic.webp", "/examples/headphones.webp", "/examples/headphones-cutout.webp", "/art/voice.webp", "/art/transcribe.webp", "/fonts/inter.woff2"]) {
+for (const asset of [
+  "/art/crew.webp", "/art/crew.mp4", "/art/drawer-shut.webp",
+  "/art/story-0.webp", "/art/story-1.webp", "/art/story-2.webp",
+  "/examples/headphones.webp", "/examples/headphones-cutout.webp",
+  "/art/voice.webp", "/art/transcribe.webp", "/fonts/inter.woff2",
+]) {
   assert(landing.text.includes(asset), `Missing homepage reference to ${asset}`);
   const response = await fetch(BASE + asset);
-  const mime = asset.endsWith(".woff2") ? "font/woff2" : "image/webp";
+  const mime = asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp4") ? "video/mp4" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
   assert((await response.arrayBuffer()).byteLength > 0, `Empty asset ${asset}`);
 }

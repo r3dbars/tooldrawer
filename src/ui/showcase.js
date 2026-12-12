@@ -1,4 +1,7 @@
+import { initCrew } from "./crew.js";
+
 export function initShowcase() {
+  const settle = initCrew();
   const film = document.querySelector("#film");
   const video = film.querySelector("video");
   const audio = document.querySelectorAll(".sample audio");
@@ -16,18 +19,33 @@ export function initShowcase() {
       button.setAttribute("aria-label", (clip.paused ? "Play " : "Pause ") + name);
       button.style.setProperty("--progress", (clip.currentTime / clip.duration || 0) * 100 + "%");
     }
+    function reportError() {
+      clip.pause();
+      sync();
+      error.classList.remove("sr");
+      error.textContent = "Couldn’t play this sample. Try again or open the tool below it.";
+    }
+    clip.addEventListener("error", reportError);
     for (const event of ["playing", "timeupdate", "pause"]) clip.addEventListener(event, sync);
     button.addEventListener("click", () => {
       error.textContent = "";
+      error.classList.add("sr");
       const start = clip.paused;
+      settle();
       pauseSamples();
+      if (clip.error) clip.load();
       if (start) clip.play().catch(e => {
-        if (e.name === "AbortError") return;
-        error.classList.remove("sr");
-        error.textContent = "Couldn’t play this sample. Try again or open the tool below it.";
+        if (e.name !== "AbortError") reportError();
       });
     });
   }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      pauseSamples();
+      video.pause();
+    }
+  });
 
   const slider = document.querySelector(".wipe input");
   slider.addEventListener("input", () => {
@@ -35,6 +53,7 @@ export function initShowcase() {
     slider.setAttribute("aria-valuetext", slider.value + "% original");
   });
   document.querySelector("#watch").addEventListener("click", () => {
+    settle();
     pauseSamples();
     film.showModal();
     video.play().catch(() => {}); // Native controls remain available.
@@ -48,6 +67,7 @@ export function initShowcase() {
   });
 
   return function stopDemo() {
+    settle();
     pauseSamples();
     if (film.open) film.close();
   };

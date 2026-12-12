@@ -102,6 +102,16 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     var first = sheet.querySelector("[data-host][aria-selected=true]") || focusables()[0];
     if (first) { try { first.focus({ preventScroll: true }); } catch (e) { first.focus(); } }
   }
+  // scrollIntoView also scrolls the page behind an opening sheet in embeds.
+  function revealInSheet(item, focus = item) {
+    focus.focus({ preventScroll: true });
+    const top = item.getBoundingClientRect().top - sheet.getBoundingClientRect().top;
+    const overflow = top + item.offsetHeight - sheet.clientHeight;
+    if (overflow > 0) {
+      const header = sheet.querySelector(".sheet-head").offsetHeight;
+      sheet.scrollTop += Math.max(0, Math.min(overflow + 12, top - header - 8));
+    }
+  }
   function closeModal() {
     if (!modal || modal.hidden) return;
     modal.classList.remove("is-open");
@@ -175,11 +185,14 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       openModal();
       const target = opener.dataset.app === "Codex" ? '[data-copy="codex"]'
         : opener.dataset.app === "Cursor" ? '[data-deeplink="cursor"]' : null;
-      if (target) {
-        const action = sheet.querySelector(target);
-        action.focus({ preventScroll: true });
-        action.scrollIntoView({ block: "nearest", behavior: "instant" });
+      if (opener.dataset.setup === "agents" && opener.dataset.app) {
+        const agent = all("details[data-app]", sheet).find(el => el.dataset.app === opener.dataset.app);
+        if (agent) {
+          agent.open = true;
+          revealInSheet(agent, agent.querySelector("summary"));
+        }
       }
+      if (target) revealInSheet(sheet.querySelector(target));
       return;
     }
     if (modal && !modal.hidden && closest(e.target, "[data-close]")) { e.preventDefault(); closeModal(); }
