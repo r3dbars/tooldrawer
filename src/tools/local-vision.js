@@ -229,6 +229,7 @@ export async function cutout(ctx, file) {
     release(original);
     ctx.signal.throwIfAborted();
   }
+  const { width, height } = original;
   const url = ctx.url(await png(original, true));
   const blob = await infer(ctx, "cutout", url);
   const stage = el("div", "checker"),
@@ -304,6 +305,34 @@ export async function cutout(ctx, file) {
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
   }
   preview(0);
+  // The upscaler has a strict input budget. Show the actual conversion before
+  // the user commits and keep the full transparent PNG available separately.
+  const scale = Math.min(1, 1024 / Math.max(width, height), Math.sqrt(600000 / (width * height)));
+  const w = Math.max(1, Math.floor(width * scale)), h = Math.max(1, Math.floor(height * scale));
+  const upscale = button(scale === 1 ? "Upscale cutout" : "Resize to " + w + " × " + h + " and upscale", async () => {
+    const revision = ctx.activation;
+    upscale.disabled = true;
+    try {
+      let input = blob;
+      if (scale < 1) {
+        await pic.decode();
+        if (inactive() || revision !== ctx.activation) return;
+        const canvas = el("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const g = canvas.getContext("2d");
+        g.imageSmoothingQuality = "high";
+        g.drawImage(pic, 0, 0, w, h);
+        input = await png(canvas, true);
+      }
+      if (inactive() || revision !== ctx.activation) return;
+      ctx.openLocal("upscale", new File([input], "cutout.png", { type: "image/png" }));
+    } catch {
+      if (!inactive()) feedback.textContent = "Could not resize this image. Save the transparent PNG instead.";
+    } finally {
+      upscale.disabled = false;
+    }
+  });
   const backgrounds = line(...swatches);
   backgrounds.setAttribute("role", "group");
   backgrounds.setAttribute("aria-label", "Preview background");
@@ -312,6 +341,7 @@ export async function cutout(ctx, file) {
     line("Cutout", slide, reveal),
     backgrounds,
     button("Save transparent PNG", () => save(blob, "cutout.png"), true),
+    upscale,
     exportButton,
     feedback,
   );

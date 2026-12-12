@@ -80,6 +80,7 @@ export async function sortNotes(ctx, file) {
       count.add(new Option(labelFor(i), i));
     const output = editor("", "Grouped notes");
     const { bar, resetFeedback } = actions(ctx, output, "grouped-notes");
+    bar.append(button("Redact", () => ctx.openLocal("redact", { text: output.value })));
     const drafts = new Map();
     function feedback() {
       resetFeedback();

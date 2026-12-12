@@ -1,3 +1,6 @@
+import { library, remember } from "./library.js";
+import { diagnostics } from "../tools/capabilities.js";
+import { directoryBuild } from "../edition.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { takeAudio } from "./handoff.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
@@ -202,7 +205,7 @@ function syncUrl(tabId) {
     const params = new URLSearchParams(window.location.search);
     ["tab", "text", "voice"].forEach((k) => params.delete(k));
     const qs = params.toString();
-    const next = def.path + (qs ? `?${qs}` : "") + window.location.hash;
+    const next = (directoryBuild ? "/claude" : "") + def.path + (qs ? `?${qs}` : "") + window.location.hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
     if (next !== cur) history.pushState(null, "", next);
   } catch {
@@ -213,7 +216,8 @@ function syncUrl(tabId) {
 function initialTab() {
   const q = new URLSearchParams(window.location.search).get("tab");
   if (q && toolById(q)) return { id: q, explicit: true };
-  const byPath = toolByPath(window.location.pathname);
+  if (directoryBuild && location.pathname === "/claude/home") return { id: "home", explicit: true };
+  const byPath = toolByPath(directoryBuild ? location.pathname.replace(/^\/claude/, "") : location.pathname);
   if (byPath) return { id: byPath.id, explicit: true };
   return { id: TOOL_REGISTRY[0].id, explicit: false };
 }
@@ -225,6 +229,7 @@ function hostNotice(message, error = false) {
 }
 
 function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
+  if (tabId === "home") return showLibrary();
   const tool = ensureTool(tabId);
   if (!tool) return;
   const prevId = state.activeTab;
@@ -234,6 +239,7 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (app && prevId !== tabId)
     hostNotice(toolById(tabId).label + " opened");
   state.activeTab = tabId;
+  if ((directoryBuild && state.standalone) || (app && (prevId !== tabId || state.connected))) remember(tabId);
   if (playSound) tick(true);
 
   syncSwitcher(tabId);
@@ -284,10 +290,14 @@ function ensureTool(id) {
       openLocal(id, payload) {
         setActiveTab(id, true);
         const target = state.mountedTools.get(id);
-        if (payload instanceof File) target.transcribeFile(payload);
+        if (!target) return;
+        if (payload instanceof File) {
+          if (target.transcribeFile) target.transcribeFile(payload);
+          else target.acceptFiles?.([payload]);
+        }
         else target.applyInput(payload);
       },
-      onOpenInVoice: (text) => {
+      onOpenInVoice: !toolById("voice") ? null : (text) => {
         setActiveTab("voice", false);
         state.mountedTools.get("voice")?.applyInput?.({ text });
         document.getElementById("v-playBtn")?.focus();
@@ -381,7 +391,7 @@ function renderDrawerCats() {
 
 function syncDrawerCats() {
   const all = TOOL_REGISTRY.filter(matchesDrawer);
-  state.suggestions = all.length ? [] : fallbackTools(state.drawerQuery).map(toolById);
+  state.suggestions = all.length ? [] : fallbackTools(state.drawerQuery).map(toolById).filter(Boolean);
   all.push(...state.suggestions);
   drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
     const cat = b.dataset.cat;
@@ -450,7 +460,7 @@ function setDrawerKb(i, { focusItem = false, scroll = true } = {}) {
 
 function syncDrawerBrowse() {
   const web = state.standalone && /^https?:$/.test(window.location.protocol);
-  drawerBrowse.href = web ? "/" : `${FALLBACK_ORIGIN}/`;
+  drawerBrowse.href = directoryBuild ? FALLBACK_ORIGIN + "/claude/home" : web ? "/" : `${FALLBACK_ORIGIN}/`;
   if (web) {
     drawerBrowse.removeAttribute("target");
     drawerBrowse.removeAttribute("rel");
@@ -545,6 +555,60 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
     if (document.activeElement === prev) return;
   }
   switchBtn.focus({ preventScroll: true });
+}
+
+const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", "tooldrawer-compact-v1"]);
+
+async function clearDownloads(control) {
+  if (state.mountedTools.get("voice")?.hasAudioWork() &&
+      !window.confirm("Clear downloaded models and discard Voice audio? Save any WAV you want to keep first. Models will download again when needed.")) return;
+  tick(true);
+  const label = control.textContent;
+  control.disabled = true;
+  control.textContent = "Clearing…";
+  try {
+    let denied = false;
+    const deletion = (async () => {
+      const names = (await caches.keys()).filter(name => ownedCaches.has(name));
+      await Promise.all(names.map(name => caches.delete(name)));
+    })().catch(() => { denied = true; });
+    for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
+    await Promise.all([deletion, takeAudio(null, true).catch(() => {})]);
+    await refreshCacheInfo();
+    return denied ? "Cache unavailable here." : "Cleared. Models download again when needed.";
+  } finally {
+    control.textContent = label;
+    control.disabled = false;
+  }
+}
+
+function showLibrary() {
+  if (state.mountedTools.get(state.activeTab)?.isRecording) {
+    hostNotice("Finish recording before switching tools.", true);
+    return;
+  }
+  stopActiveTool();
+  if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+  let home = state.mountedTools.get("home");
+  if (!home) {
+    const panel = document.createElement("main");
+    panel.dataset.panel = "home";
+    panelsEl.append(panel);
+    home = library(panel, id => {
+      chooseTool(id);
+      switchBtn.focus({ preventScroll: true });
+    }, copyText, () => diagnostics(state.connected, canSendContext()), clearDownloads,
+    id => state.mountedTools.get(id)?.modelReady);
+    state.mountedTools.set("home", home);
+  }
+  state.activeTab = "home";
+  panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
+  switchNameEl.textContent = "All tools";
+  switchIconEl.innerHTML = iconSvg("tool");
+  switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
+  setStatusHtml("<b>" + TOOL_REGISTRY.length + " tools</b> · Local");
+  hostNotice("ToolDrawer opened");
+  home.onActivate();
 }
 
 function chooseTool(id) {
@@ -947,32 +1011,11 @@ function setupStandalone() {
   state.standalone = true;
   document.body.classList.add("standalone");
   for (const tool of state.mountedTools.values()) tool.onStandaloneReady?.();
-  topbarEl.hidden = false;
-  introEl.hidden = false;
-  standaloneBar.hidden = false;
+  topbarEl.hidden = directoryBuild;
+  introEl.hidden = directoryBuild;
+  standaloneBar.hidden = directoryBuild;
 
-  clearCacheBtn.addEventListener("click", async () => {
-    if (state.mountedTools.get("voice")?.hasAudioWork() &&
-        !window.confirm("Clear downloaded models and discard Voice audio? Save any WAV you want to keep first. Models will download again when needed.")) return;
-    tick(true);
-    clearCacheBtn.disabled = true;
-    clearCacheBtn.textContent = "Clearing...";
-    try {
-      const deletion = (async () => {
-        const owned = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", "tooldrawer-compact-v1"]);
-        const names = (await caches.keys()).filter(name => owned.has(name));
-        await Promise.all(names.map(n => caches.delete(n)));
-      })().catch(() => {}); // Private browsing may disable Cache Storage.
-      for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
-      await Promise.all([deletion, takeAudio(null, true).catch(() => {})]);
-      await refreshCacheInfo();
-    } catch {
-      // Cache Storage may be unavailable; nothing to clear.
-    } finally {
-      clearCacheBtn.textContent = "Clear cache";
-      clearCacheBtn.disabled = false;
-    }
-  });
+  clearCacheBtn.addEventListener("click", () => clearDownloads(clearCacheBtn));
 
   setupModal();
   setupPageDrop();
@@ -1026,7 +1069,7 @@ function setupStandalone() {
   if (token !== null && state.activeTab === "transcribe") void pickupAudioHandoff(token);
   else void takeAudio().catch(() => {});
   window.addEventListener("hashchange", () => {
-    if (new URLSearchParams(location.hash.slice(1)).has("text")) applyQueryPrefill(initialTab());
+    if (!directoryBuild && new URLSearchParams(location.hash.slice(1)).has("text")) applyQueryPrefill(initialTab());
   });
   // Header layout shifts once the standalone chrome appears.
   requestAnimationFrame(() => {
@@ -1069,10 +1112,27 @@ export async function boot(host, { syncPage, connectHost }) {
   });
   setupDrawer();
   setupResizeObservers();
+  if (embedded || directoryBuild) {
+    const brand = appEl.querySelector(".hd .brand");
+    const home = document.createElement("button");
+    home.className = "brand";
+    home.type = "button";
+    home.setAttribute("aria-label", "Open ToolDrawer home");
+    home.title = "All tools, favorites and recent tools";
+    home.append(...brand.childNodes);
+    brand.replaceWith(home);
+    home.onclick = () => {
+      if (state.activeTab === "home") return;
+      state.chosePanel = true;
+      state.panelRevision = (state.panelRevision || 0) + 1;
+      if (directoryBuild && state.standalone) history.pushState(null, "", "/claude/home");
+      showLibrary();
+    };
+  }
   if (embedded) {
     connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse });
   } else {
-    applyQueryPrefill(route);
+    if (!directoryBuild) applyQueryPrefill(route);
     setupStandalone();
   }
 

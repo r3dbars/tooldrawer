@@ -1,3 +1,4 @@
+import { remember } from "./library.js";
 import { resolveTool, toolById } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/voice.js";
 
@@ -42,6 +43,21 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   function applyToolPayload(payload, fallback, source) {
     if (payload?.isError || payload?.status === "not_found" || payload?.status === "soon") return launchFailed();
     const hint = payload?.tab ?? payload?.tool_id ?? fallback;
+    if (hint === "home") {
+      if (source === "input") track({ id: "home" });
+      if (source === "result") {
+        const i = pending.findIndex(item => item.id === "home");
+        if (i >= 0) {
+          const [item] = pending.splice(i, 1);
+          if (item.stale || item.revision !== state.panelRevision) return true;
+        }
+      }
+      if (lastPrefill?.id !== "home" || source === "input") {
+        lastPrefill = { id: "home" };
+        setActiveTab("home");
+      }
+      return true;
+    }
     const id = typeof hint === "string" && resolveTool(hint)?.id;
     if (!id || !toolById(id)) {
       if (source === "input" && typeof payload.text === "string") track({ text: payload.text });
@@ -79,6 +95,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     if (state.activeTab !== id) setActiveTab(id);
+    else remember(id);
     if (input.text || input.voice) {
       const applied = state.mountedTools.get(id).applyInput?.(input, { host: true });
       if (applied !== false) hostNotice(toolById(id).label + " updated");

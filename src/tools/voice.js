@@ -1,3 +1,4 @@
+import { canCompile, recordBlock } from "./capabilities.js";
 import { save } from "./controls.js";
 import { tick, chime } from "../ui/sfx.js";
 
@@ -145,6 +146,7 @@ export function createVoiceTool({
   onResult,
   isConnected,
   isStandalone,
+  browserLink,
 }) {
   const engine = createEngine("voice");
   const takeCache = new Map();
@@ -823,6 +825,12 @@ export function createVoiceTool({
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
     const raw = state.text.trim();
     if (!raw || state.synthesizing) return null;
+    if (!isStandalone() && !canCompile()) {
+      recordBlock("voice", "wasm-blocked");
+      showError("This chat blocks local speech. Open ");
+      errEl.append(browserLink(), " and paste your draft there.");
+      return null;
+    }
 
     const key = takeKeyFor(state.voice.id, raw);
     const cached = takeCache.get(key);
@@ -1449,6 +1457,7 @@ export function createVoiceTool({
 
   return {
     id: "voice",
+    get modelReady() { return engine.ready; },
     onActivate() {
       choice ??= prepareChoice();
       const token = preferenceRevision;

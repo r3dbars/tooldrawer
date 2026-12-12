@@ -796,3 +796,33 @@
 }
 .studio .visual-trim {display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .studio .visual-trim input {display:block;width:100%;margin-top:6px;font-size:16px}
+
+/* In-chat library shares the existing drawer palette and artwork. */
+.library {padding:18px clamp(14px,4%,28px);font-size:14px}
+.library h2 {margin:0;font-size:clamp(19px,4cqi,24px);letter-spacing:-.035em}
+.library p,.library small,.library summary {color:var(--mute);line-height:1.45}
+.library p {margin:5px 0 15px}
+.library input {font:inherit;font-size:16px;width:100%;padding:12px;border:1px solid #ffffff38;border-radius:10px;color:var(--text);background:#10100f}
+.library button,.library summary,.hd button.brand {cursor:pointer}
+.library button {background:none;border:0;padding:0;box-shadow:none;min-height:42px;color:var(--text)}
+.lib-filters {display:flex;gap:18px;border-bottom:1px solid #ffffff20}
+.lib-filters button {font-weight:600;font-size:13px;color:var(--mute);border-radius:0;border-bottom:2px solid transparent}
+.lib-filters button[aria-pressed=true] {border-color:var(--signal);color:var(--text)}
+.lib-results {max-height:326px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+.library h3 {font-size:12px;color:var(--dim);margin:15px 0 3px}
+.lib-row {display:flex;align-items:center;gap:6px;border-bottom:1px solid #ffffff13}
+.library .lib-open {display:flex;align-items:center;gap:12px;flex:1;min-width:0;text-align:left;padding:10px 0;line-height:1.35}
+.lib-open img {width:46px;height:46px;object-fit:contain}
+.lib-open strong,.lib-open small {display:block;overflow-wrap:anywhere}
+.lib-open small {margin-top:2px;font-size:12px}
+.library .lib-size {color:var(--mute);font-size:11px}
+.library .lib-star {width:42px;font-size:19px;color:var(--dim)}
+.library .lib-star[aria-pressed=true],.library button:hover strong {color:#ff905b}
+.library :focus-visible {outline:2px solid #ff905b;outline-offset:-2px}
+.library summary {padding-top:14px;font-size:13px}
+.library pre {white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 var(--mono);user-select:text}
+.library details button {margin-right:16px;font-size:13px;text-decoration:underline}
+.hd button.brand {border:0;padding:0;background:none}
+
+.studio .photo-range:has(input[type=number]){grid-template-columns:auto auto 1fr;gap:8px}
+.photo-range input[type=number]{width:6em;flex:none;padding:6px;color:var(--text);background:#10100f;border:1px solid #ffffff38;border-radius:6px;font:inherit}

@@ -4,7 +4,6 @@
   "version": "0.4.0",
   "description": "Open on-device tools for speech, recordings, photos and documents inside chat.",
   "homepage": "https://tooldrawer.app",
-  "repository": "https://github.com/r3dbars/tooldrawer",
   "license": "MIT",
   "extensions": {
     "com.openai": {
@@ -16,7 +15,7 @@
         "websiteURL": "https://tooldrawer.app",
         "privacyPolicyURL": "https://tooldrawer.app/privacy",
         "termsOfServiceURL": "https://tooldrawer.app/terms",
-        "supportURL": "https://github.com/r3dbars/tooldrawer/issues",
+        "supportURL": "https://tooldrawer.app/support",
         "defaultPrompt": [
           "Open ToolDrawer to transcribe a voice memo.",
           "Open ToolDrawer to remove a photo background.",
@@ -25,6 +24,59 @@
         "brandColor": "#FA500F",
         "composerIcon": "./assets/tooldrawer.png",
         "logo": "./assets/tooldrawer.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Transcribe sample speech",
+              "prompt": "Open ToolDrawer to transcribe a voice memo.",
+              "tools_triggered": "transcribe_audio",
+              "expected_behavior": "Open Transcribe. Try the sample and check that the transcript includes “my fellow Americans”. Copy or save the transcript."
+            },
+            {
+              "description": "Remove a background",
+              "prompt": "Open ToolDrawer to remove a photo background.",
+              "tools_triggered": "cutout",
+              "expected_behavior": "Open Cutout. Try the sample, switch preview backgrounds and save the transparent PNG. Verify the corners are transparent."
+            },
+            {
+              "description": "Read receipt totals",
+              "prompt": "Open ToolDrawer to turn receipts into a CSV.",
+              "tools_triggered": "spreadsheet",
+              "expected_behavior": "Open Spreadsheet. Try the receipt sample. Review totals of 32.95 and 18.50, edit a cell and verify it in the saved CSV."
+            },
+            {
+              "description": "Read a scanned recipe",
+              "prompt": "Open ToolDrawer to extract text from a scan.",
+              "tools_triggered": "extract",
+              "expected_behavior": "Open Extract. Try the sample and find “Lemon dressing”. Edit a line and verify the saved TXT contains the edit."
+            },
+            {
+              "description": "Mask contact details",
+              "prompt": "Open ToolDrawer to hide contact details in a screenshot.",
+              "tools_triggered": "redact",
+              "expected_behavior": "Open Redact. Try the sample and review the phone and email masks. Cover the name manually and save a flattened PNG. Check all three are hidden."
+            }
+          ],
+          "negative": [
+            {
+              "description": "Explain that ToolDrawer cannot send email.",
+              "prompt": "Email the recording to my team."
+            },
+            {
+              "description": "Explain that ToolDrawer cannot delete local files.",
+              "prompt": "Delete the original PDF from my computer."
+            },
+            {
+              "description": "Explain that selecting a recording is required.",
+              "prompt": "Transcribe the recording on my desktop without me selecting it."
+            }
+          ]
+        }
+      },
+      "publication": {
+        "release_notes": "Browse ToolDrawer from chat, star tools and reopen recent tools. Move transcripts into Note Sorter or Redact locally. Check device support and open a browser fallback when a chat blocks local processing."
       }
     }
   }

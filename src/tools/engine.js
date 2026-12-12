@@ -373,5 +373,5 @@ export function modelError(err) {
   if (networkError(err)) {
     return "Could not download the local model. Check your connection and try again.";
   }
-  return "The local model could not finish. Try again or use a shorter input.";
+  return "The local model stopped. Retry or open the tool in your browser.";
 }

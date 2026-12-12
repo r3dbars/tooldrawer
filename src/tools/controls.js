@@ -1,3 +1,4 @@
+import { directoryBuild } from "../edition.js";
 export function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -115,7 +116,7 @@ export function actions(ctx, area, name) {
 
 // Only pass a tool path to the host, never the selected file or editor contents.
 export function browserLink(app, id) {
-  const link = el("a", "note", "tooldrawer.app/" + id);
+  const link = el("a", "note", "tooldrawer.app/" + (directoryBuild ? "claude/" : "") + id);
   link.href = "https://" + link.textContent;
   link.target = "_blank";
   link.rel = "noopener noreferrer";

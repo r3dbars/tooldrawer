@@ -22,8 +22,8 @@ function assertNoUnpkg(domains, label) {
   }
 }
 
-async function rpcResponse(method, params = {}, id = 1, extraHeaders = {}) {
-  const res = await fetch(`${BASE}/mcp`, {
+async function rpcResponse(method, params = {}, id = 1, extraHeaders = {}, path = "/mcp") {
+  const res = await fetch(BASE + path, {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -575,4 +575,23 @@ assert(
 );
 console.log("tools/call open_tool(unknown) OK: suggested", openMissingPayload.suggestions.map((t) => t.id).join(", "));
 
+const support = await getRoute("/support");
+assert(support.status === 200 && support.text.includes("mailto:hello@tooldrawer.app"), "support contact");
+const homeCall = { name: "open_tool", arguments: { tool_id: "home" } };
+assert((await rpc("tools/call", homeCall)).structuredContent.tab === "home", "full library");
+const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
+const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
+deepStrictEqual(list.sort(), [
+  "transcribe_audio", "extract", "spreadsheet", "redact", "compare", "client_check",
+  "fit_thread", "cluster", "clean_contacts", "missing_receipts", "find_source", "private_copy",
+  "support_ticket", "compare_estimates", "feedback", "fill_forms", "open_tool", "find_tool",
+].sort());
+const focusedHome = (await focused("tools/call", homeCall)).result;
+assert(focusedHome.structuredContent.webUrl === ORIGIN + "/claude/home", "focused library fallback");
+const focusedUri = focusedHome._meta.ui.resourceUri;
+assert(focusedUri.startsWith("ui://tooldrawer/claude-"), "focused resource");
+const focusedApp = (await focused("resources/read", { uri: focusedUri })).result.contents[0];
+assert(focusedApp.text.includes("<script") && Buffer.byteLength(focusedApp.text) < 535000, "focused app HTML");
+for (const call of [{ name: "read_aloud" }, { name: "open_tool", arguments: { tool_id: "voice" } }])
+  assert((await focused("tools/call", call)).error?.code === -32602, "focused server must reject narration");
 console.log("ALL TOOLDRAWER SMOKE CHECKS PASSED");

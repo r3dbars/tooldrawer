@@ -518,7 +518,7 @@ function landingHtml(site) {
   <a class="brand" href="/">${BRAND.iconSvg}ToolDrawer</a>
   <span>A small collection of local AI utilities.</span>
   <nav aria-label="Footer">
-    <a href="/docs" data-how>How it works</a><a href="/docs">Docs</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+    <a href="/docs" data-how>How it works</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
   </nav>
 </footer>
 

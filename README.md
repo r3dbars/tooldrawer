@@ -16,12 +16,14 @@ Read the product thesis and verified MCP App / WebGPU findings in [`docs/VISION-
 
 Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
 
-One hosted connector exposes 38 read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
+One hosted connector exposes 43 read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
 - **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and optional transcript sharing.
 
 In Transcribe and Extract, **Check a quote** highlights a matching passage and flags differences in spacing or quotation marks. Matching is case-sensitive. Verify the passage against the original recording or document because transcription and OCR can introduce errors.
+
+For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The library supports search, favorites and recent tools. Use the logo to return to it. The focused directory candidate at `https://tooldrawer.app/mcp/claude` uses the same protocol with 16 tools plus search and routing. Public directory approval is separate from hosting.
 
 ### File tools
 
@@ -117,7 +119,7 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 - **Accounts and measurement**. No ToolDrawer login or API key is required. Cloudflare can collect page performance data. ToolDrawer does not use advertising pixels or session recorders.
 - **Model downloads** come from Cloudflare R2 at `models.tooldrawer.app`. Hugging Face and jsDelivr provide backup downloads. jsDelivr also supplies the runtime modules. The optional sample clip comes from Hugging Face. Browser settings and free space determine whether cached models survive between visits.
 - **Microphone**. Audio Transcriber requests access when you press **Record** and transcribes the recording on your device.
-- **Contact:** Reach out at `hello@tooldrawer.app` or open an issue at [github.com/r3dbars/tooldrawer/issues](https://github.com/r3dbars/tooldrawer/issues).
+- **Contact:** Reach out at `hello@tooldrawer.app` or visit [ToolDrawer support](https://tooldrawer.app/support).
 
 ## Audio performance
 

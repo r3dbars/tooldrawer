@@ -1,3 +1,4 @@
+import { canCompile, recordBlock } from "./capabilities.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./examples.js";
 import { resetPicker, save } from "./controls.js";
@@ -63,6 +64,7 @@ export function createTranscribeTool({
   browserLink,
   isStandalone,
   onOpenInVoice,
+  openLocal,
   onResult,
   isConnected,
 }) {
@@ -173,6 +175,19 @@ export function createTranscribeTool({
   const review = quoteReview(() => lastTranscript);
   outputEl.after(review);
   const readBtn = $("#tx-readBtn");
+  if (!onOpenInVoice) readBtn.remove();
+  for (const [label, id] of [["Redact", "redact"], ["Sort notes", "cluster"]]) {
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "act";
+    next.textContent = label;
+    next.onclick = () => {
+      if (!lastTranscript) return;
+      const text = id === "cluster" ? lastTranscript.replace(/([.!?])\s+/g, "$1\n") : lastTranscript;
+      openLocal(id, { text });
+    };
+    $("#tx-result").append(next);
+  }
   const copyBtn = $("#tx-copyBtn");
   const txtBtn = $("#tx-txtBtn");
   const sendBtn = $("#tx-sendBtn");
@@ -202,15 +217,11 @@ export function createTranscribeTool({
   // A chat can expose WebAssembly while forbidding compilation. Check a valid
   // empty module before requesting the mic, reading a file or fetching weights.
   function canTranscribeHere() {
-    if (isStandalone()) return true;
-    try {
-      new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
-      return true;
-    } catch {
-      showError("This chat blocks local transcription. Open ");
-      errEl.append(browserLink(), " in your browser to record or choose audio there.");
-      return false;
-    }
+    if (isStandalone() || canCompile()) return true;
+    recordBlock("transcribe", "wasm-blocked");
+    showError("This chat blocks local transcription. Open ");
+    errEl.append(browserLink(), " in your browser to record or choose audio there.");
+    return false;
   }
 
   function announce(message) {
@@ -397,7 +408,9 @@ export function createTranscribeTool({
       if (job !== current) return;
       setProgress(null);
       keepTake(take);
+      if (!failure) recordBlock("transcribe", "model-run");
       showError(failure || modelError(err));
+      if (!failure && !isStandalone()) errEl.append(" Open ", browserLink(), " to try in a browser.");
     } finally {
       clearTimeout(timeout);
       if (job === current) {
@@ -647,6 +660,7 @@ export function createTranscribeTool({
 
   return {
     id: "transcribe",
+    get modelReady() { return engine.ready; },
     onActivate() {
       void engine.warm();
       onStatusHtml?.(engine.ready ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");

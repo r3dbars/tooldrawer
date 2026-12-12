@@ -438,7 +438,7 @@ export async function documentTool(ctx, files) {
       "extracted",
       null,
       pages.length + " page" + (pages.length === 1 ? "" : "s") + " · Review the extracted text",
-      button("Read aloud", () => ctx.onOpenInVoice(area.value)),
+      ...(ctx.onOpenInVoice ? [button("Read aloud", () => ctx.onOpenInVoice(area.value))] : []),
       button("Redact", () => ctx.openLocal("redact", { text: area.value })),
     ),
     review,

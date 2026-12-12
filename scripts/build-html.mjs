@@ -40,7 +40,12 @@ const styleTag = /<style>[\s\S]*?<\/style>/;
 // Keep chat resources self-contained without making the host transfer the
 // full stylesheet as JSON. Older webviews can request the same versioned CSS.
 const packed = gzipSync(css, { level: 9 }).toString("base64");
-const html = shell
+const directory = await Bun.build({
+  entrypoints: [path.join(root, "src/ui/embedded.js")],
+  target: "browser", minify: true, write: false, define: { __DIRECTORY_BUILD__: "true" },
+});
+if (!directory.success) throw new AggregateError(directory.logs, "Directory bundle failed");
+const makeHtml = source => shell
   .replace(styleTag, () => `<style id="app-style">body{visibility:hidden}</style>
 <script>
 (async () => {
@@ -58,7 +63,10 @@ const html = shell
   }
 })();
 </script>`)
-  .replace("/*__INLINE_APP_JS__*/", () => embedded);
+  .replace("/*__INLINE_APP_JS__*/", () => source);
+const html = makeHtml(embedded);
+const directoryHtml = makeHtml(compactMarkup(await directory.outputs[0].text()));
+const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
 const standalone = shell
   .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}">
 <script type="module" src="/tools.js?v=${jsVersion}"></script>`)
@@ -67,7 +75,7 @@ const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
-  `export const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+  `export const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
 );
 console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
 console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

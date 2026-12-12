@@ -52,3 +52,20 @@ test("plugin starters and CLI examples match the submission and setup guides", a
     assert.equal(start.includes("voice memo"), tool.id === "transcribe");
   }
 });
+
+test("submission cases match live tool names and the ToolDrawer support route", async () => {
+  const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
+  const { review, publication } = plugin.extensions["com.openai"];
+  assert.equal(ui.supportURL, plugin.homepage + "/support");
+  assert.ok(publication.release_notes.trim());
+  const { positive, negative } = review.test_cases;
+  assert.equal(positive.length, 5);
+  assert.equal(negative.length, 3);
+  for (const example of [...positive, ...negative]) {
+    assert.ok(example.description.trim() && example.prompt.trim());
+  }
+  for (const example of positive) {
+    assert.ok(TOOL_REGISTRY.some(t => t.mcpToolName === example.tools_triggered));
+    assert.ok(example.expected_behavior.trim());
+  }
+});

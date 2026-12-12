@@ -1,3 +1,4 @@
+import { canCompile, recordBlock } from "./capabilities.js";
 import { sortNotes } from "./notes.js";
 import { samples, openReview } from "./review.js";
 import { sticker } from "./sticker.js";
@@ -8,6 +9,17 @@ import { executionBlocked } from "./inference.js";
 import { cutout } from "./local-vision.js";
 
 import { el, button, line, editor, select, resetPicker } from "./controls.js";
+export function downloadHint(tool) {
+  if (tool.id === "clean-contacts") return "CSV · no model download";
+  if (tool.size) return "Model · " + tool.size;
+  return ({
+    Tesseract: "Scans · ~3 MB English model",
+    "OR-MBG": "Model · ~44 MB",
+    "Whisper Tiny": "Model · ~43 MB",
+    "Kokoro 82M": "Model · 92 / 326 MB",
+  })[tool.model];
+}
+
 export function mountDrawer(tool, options) {
   const { container, onStatusHtml } = options;
   let pick = el("input"), pickerTimer;
@@ -44,6 +56,8 @@ export function mountDrawer(tool, options) {
   art.height = 116;
   const label = el("span");
   label.append(el("strong", "", tool.pick), el("small", "", tool.formats));
+  const modelSize = downloadHint(tool);
+  if (modelSize) label.append(el("small", "", modelSize));
   hero.className = "pick";
   art.onerror = () => { art.hidden = true; };
   hero.append(art, label);
@@ -79,14 +93,16 @@ export function mountDrawer(tool, options) {
     warn(message, options.browserLink(), " in your browser.");
   }
   function canOpen() {
-    if (!tool.visual || options.isStandalone()) return true;
-    try {
-      new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
-      return true;
-    } catch {
-      unavailable("This chat blocks on-device processing. Open ");
-      return false;
-    }
+    if (options.isStandalone() || canCompile()) return true;
+    // Preserve text-only paths and tools that work without a WASM runtime.
+    if (!tool.visual && !["cutout", "clean-audio", "clip", "caption", "extract",
+      "spreadsheet", "cluster", "upscale", "erase", "audiobook", "listening-queue",
+      "compare", "client-check", "fit-thread", "feedback", "trace", "product-photos", "edit-audio",
+      "bleep", "speaker-turns", "clip-proof", "find-sound", "translate-subtitles",
+      "blur-faces", "handwriting", "find-screenshot", "searchable-pdf"].includes(tool.id)) return true;
+    recordBlock(tool.id, "wasm-blocked");
+    unavailable("This chat blocks on-device processing. Open ");
+    return false;
   }
   function stop() {
     job?.abort();
@@ -167,6 +183,7 @@ export function mountDrawer(tool, options) {
     } catch (e) {
       if (!signal.aborted) {
         local.abort();
+        recordBlock(tool.id, executionBlocked(e) ? "runtime-blocked" : "processing");
         if (executionBlocked(e)) unavailable("Local processing blocked. Open ");
         else if (e?.name === "EncodingError") {
           notice.textContent = e.message;

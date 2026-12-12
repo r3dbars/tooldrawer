@@ -1,9 +1,11 @@
+import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL } from "../connectors.js";
-import { CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import { DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
+  renderSupportPage,
   renderPrivacyPage,
   renderTermsPage,
 } from "./pages.js";
@@ -197,7 +199,7 @@ const TOOLS = [
     name: "open_tool",
     title: "Open a ToolDrawer Tool",
     description:
-      "Opens any ready ToolDrawer local AI tool inside chat by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
+      "For requests to open or browse ToolDrawer use tool_id home. For a specific task open a local panel by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -205,7 +207,7 @@ const TOOLS = [
       properties: {
         tool_id: {
           type: "string",
-          description: "Tool ID from find_tool (e.g. 'voice' or 'transcribe').",
+          description: "Use home for the interactive library, or a tool ID from find_tool.",
         },
         text: {
           type: "string",
@@ -225,6 +227,26 @@ const TOOLS = [
     _meta: { ...UI_TOOL_META },
   },
 ];
+
+const directoryUri = `ui://tooldrawer/claude-${DIRECTORY_HASH}.html`;
+const directoryMeta = {
+  ui: { resourceUri: directoryUri }, "ui/resourceUri": directoryUri,
+};
+const directoryNames = new Set(directoryIds.map(id => getToolById(id).mcpToolName));
+const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || ["open_tool", "find_tool"].includes(t.name))
+  .map(t => {
+    if (t.name === "find_tool") return t;
+    const entry = { ...t, _meta: directoryMeta };
+    if (t.name === "open_tool") {
+      entry.description = "Open ToolDrawer with tool_id home to browse, or open a document or transcription tool from find_tool.";
+      entry.inputSchema = { ...t.inputSchema, properties: {
+        tool_id: { type: "string", enum: ["home", ...directoryIds] },
+        text: { type: "string", description: "Optional text for a panel that accepts pasted text." },
+        hint: t.inputSchema.properties.hint,
+      }};
+    }
+    return entry;
+  });
 
 const VOICE_NAME_ALIASES = new Map(KOKORO_VOICES.map(id => [id.split("_")[1], id]));
 
@@ -326,9 +348,14 @@ function buildLiveToolResult(tool, args, origin) {
   return textResult(payload, true);
 }
 
-function buildFindToolResult(args, origin) {
+function buildFindToolResult(args, origin, focused) {
   const query = typeof args.query === "string" ? args.query.trim() : "";
   const result = searchCatalog(query) || {};
+  if (focused) {
+    result.liveMatches = result.liveMatches.filter(t => directoryIds.includes(t.id));
+    result.upcomingMatches = [];
+    result.totalLive = result.totalCatalog = directoryIds.length;
+  }
   const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
   const upcomingMatches = Array.isArray(result.upcomingMatches) ? result.upcomingMatches : [];
   const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : liveCatalogTools().length;
@@ -409,7 +436,7 @@ function resourceHost(request) {
 
 async function buildUiMeta(request, host) {
   const origin = new URL(request.url).origin;
-  const mcpUrl = new URL("/mcp", request.url).toString();
+  const mcpUrl = new URL(request.url).origin + new URL(request.url).pathname;
   const meta = {
     prefersBorder: true,
     csp: {
@@ -500,7 +527,18 @@ async function handleRpc(msg, request) {
   }
 
   const origin = new URL(request.url).origin;
-  const host = resourceHost(request);
+  const focused = new URL(request.url).pathname === "/mcp/claude";
+  const host = focused ? "claude" : resourceHost(request);
+  const tools = focused ? directoryTools : TOOLS;
+  const resultFor = (value) => {
+    if (!focused) return jsonRpcOk(id, value);
+    const data = value.structuredContent;
+    const link = entry => { entry.webUrl = origin + "/claude/" + (entry.id || entry.tab); };
+    if (data.webUrl) link(data);
+    if (data.readyNow) data.readyNow.forEach(link);
+    if (data.note) data.note = data.note.replace(origin + "/#drawer", origin + "/claude/home");
+    return jsonRpcOk(id, { ...textResult(data), ...(value._meta ? { _meta: directoryMeta } : {}) });
+  };
   const resourceMeta = method === "resources/read" || method === "resources/list"
     ? buildResourceMeta(await buildUiMeta(request, host), host === "openai") : undefined;
 
@@ -525,7 +563,7 @@ async function handleRpc(msg, request) {
       return jsonRpcOk(id, {});
 
     case "tools/list":
-      return jsonRpcOk(id, { tools: TOOLS });
+      return jsonRpcOk(id, { tools });
 
     case "tools/call": {
       const name = params?.name;
@@ -534,20 +572,19 @@ async function handleRpc(msg, request) {
         return jsonRpcError(id, -32602, "Expected a tool name and an object of arguments.");
       }
 
-      const schema = TOOLS.find(tool => tool.name === name)?.inputSchema;
-      if (schema) {
-        for (const key of schema.required ?? []) {
-          if (!Object.hasOwn(args, key)) return jsonRpcError(id, -32602, `${name} requires ${key}.`);
-        }
-        for (const [key, value] of Object.entries(args)) {
-          if (!Object.hasOwn(schema.properties, key))
-            return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
-          if (typeof value !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
-        }
+      const schema = tools.find(tool => tool.name === name)?.inputSchema;
+      if (!schema) return jsonRpcError(id, -32602, "Unknown tool.");
+      for (const key of schema.required ?? []) {
+        if (!Object.hasOwn(args, key)) return jsonRpcError(id, -32602, `${name} requires ${key}.`);
+      }
+      for (const [key, value] of Object.entries(args)) {
+        if (!Object.hasOwn(schema.properties, key))
+          return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
+        if (typeof value !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
       }
       const drawer = DRAWER_TOOLS.find((tool) => tool.name === name);
       if (drawer) {
-        return jsonRpcOk(id, buildOpenToolResult({ ...args, tool_id: name }, origin));
+        return resultFor(buildOpenToolResult({ ...args, tool_id: name }, origin));
       }
 
       if (name === "read_aloud") {
@@ -559,19 +596,25 @@ async function handleRpc(msg, request) {
       }
 
       if (name === "transcribe_audio") {
-        return jsonRpcOk(id, buildLiveToolResult({ id: "transcribe" }, args, origin));
+        return resultFor(buildLiveToolResult({ id: "transcribe" }, args, origin));
       }
 
       if (name === "find_tool") {
-        return jsonRpcOk(id, buildFindToolResult(args, origin));
+        return resultFor(buildFindToolResult(args, origin, focused));
       }
 
       if (name === "open_tool") {
         const tool = getToolById(args.tool_id.trim().toLowerCase());
-        const direct = TOOLS.find(t => t.name === tool?.mcpToolName);
+        if (args.tool_id.trim().toLowerCase() === "home") {
+          if (Object.keys(args).length !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.");
+          return resultFor(textResult({ tab: "home", webUrl: origin + "/",
+            note: "Browse ToolDrawer and choose a tool or search for a task. No files were accessed." }, true));
+        }
+        if (focused && !directoryIds.includes(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.");
+        const direct = tools.find(t => t.name === tool?.mcpToolName);
         if (direct && Object.keys(args).some(key => key !== "tool_id" && !Object.hasOwn(direct.inputSchema.properties, key)))
           return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.");
-        return jsonRpcOk(id, buildOpenToolResult(args, origin));
+        return resultFor(buildOpenToolResult(args, origin));
       }
 
       return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
@@ -581,9 +624,9 @@ async function handleRpc(msg, request) {
       return jsonRpcOk(id, {
         resources: [
           {
-            uri: UI_RESOURCE_URI,
+            uri: focused ? directoryUri : UI_RESOURCE_URI,
             name: "ToolDrawer Interactive App",
-            description: "ToolDrawer's local on-device MCP App (Kokoro Voice, Audio Transcriber, and every ready tool in the drawer).",
+            description: focused ? "ToolDrawer local document and transcription tools." : "ToolDrawer's local on-device MCP App (Kokoro Voice, Audio Transcriber, and every ready tool in the drawer).",
             mimeType: RESOURCE_MIME_TYPE,
             _meta: resourceMeta,
           },
@@ -591,7 +634,7 @@ async function handleRpc(msg, request) {
       });
 
     case "resources/read": {
-      if (!isSupportedUiUri(params?.uri)) {
+      if (focused ? params?.uri !== directoryUri : !isSupportedUiUri(params?.uri)) {
         return jsonRpcError(id, -32602, `Unknown resource: ${params?.uri}`);
       }
       return jsonRpcOk(id, {
@@ -599,7 +642,7 @@ async function handleRpc(msg, request) {
           {
             uri: params.uri,
             mimeType: RESOURCE_MIME_TYPE,
-            text: UI_HTML,
+            text: focused ? DIRECTORY_HTML : UI_HTML,
             _meta: resourceMeta,
           },
         ],
@@ -778,6 +821,13 @@ ${urls.join("\n")}
       );
     }
 
+    if (url.pathname === "/support" && isReadMethod) {
+      return htmlResponse(request.method, renderSupportPage(site), "public, max-age=300");
+    }
+    if (isReadMethod && url.pathname.startsWith("/claude/") &&
+        ["home", ...directoryIds].includes(url.pathname.slice(8))) {
+      return htmlResponse(request.method, DIRECTORY_HTML, "no-store");
+    }
     if (url.pathname === "/docs" && isReadMethod) {
       return htmlResponse(request.method, renderDocsPage(site), "public, max-age=300");
     }
@@ -806,7 +856,7 @@ ${urls.join("\n")}
           live: liveCatalogTools().map((t) => t.id),
           total: catalogList().length,
         },
-        routes: [...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt", "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json", "/health", "/mcp"],
+        routes: [...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt", "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json", "/health", "/mcp", "/mcp/claude", "/support"],
       });
       return new Response(request.method === "HEAD" ? null : payload, {
         status: 200,
@@ -814,7 +864,7 @@ ${urls.join("\n")}
       });
     }
 
-    if (url.pathname === "/mcp") {
+    if (url.pathname === "/mcp" || url.pathname === "/mcp/claude") {
       if (request.method === "GET") {
         return new Response("Method Not Allowed (use POST /mcp)", {
           status: 405,

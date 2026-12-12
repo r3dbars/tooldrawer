@@ -224,11 +224,38 @@ export async function upscale(ctx, file) {
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
       viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
     });
-    const saveButton = download(ctx, photo, "enlarged-3x");
+    const dimensions = el("label", "photo-range", "Export width");
+    const widthField = el("input");
+    widthField.type = "number";
+    widthField.min = 1;
+    widthField.max = widthField.value = photo.width;
+    widthField.required = true;
+    const heightLabel = el("span");
+    dimensions.append(widthField, heightLabel);
+    const outputHeight = () => Math.max(1, Math.round(widthField.valueAsNumber * photo.height / photo.width));
+    const saveButton = button("Save PNG", () => ctx.run(async job => {
+      const w = widthField.valueAsNumber;
+      let file;
+      if (w === photo.width) file = await png(photo);
+      else {
+        const resized = canvas(w, outputHeight());
+        const context = resized.getContext("2d");
+        context.imageSmoothingQuality = "high";
+        context.drawImage(photo, 0, 0, w, resized.height);
+        file = await png(resized, true);
+      }
+      job.signal.throwIfAborted();
+      await save(file, w === photo.width ? "enlarged-3x.png" : "resized.png");
+    }), true);
+    widthField.oninput = () => {
+      saveButton.disabled = widthField.disabled || !widthField.validity.valid;
+      heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";
+    };
     function show(original) {
       before.setAttribute("aria-pressed", original);
       after.setAttribute("aria-pressed", !original);
-      saveButton.disabled = detail.field.disabled = original;
+      widthField.disabled = detail.field.disabled = original;
+      widthField.oninput();
       g.putImageData(original ? base : adjusted, 0, 0);
     }
     function draw() {
@@ -250,7 +277,7 @@ export async function upscale(ctx, file) {
     ctx.show(line(before, after), viewport, detail.wrap,
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
         " px. Check fine edges and lettering at full size."),
-      line(zoom, saveButton));
+      dimensions, line(zoom, saveButton));
     ctx.cleanup(() => { photo.width = 0; });
   } finally {
     source.width = 0;

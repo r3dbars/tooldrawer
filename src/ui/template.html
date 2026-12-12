@@ -70,7 +70,8 @@ body.standalone .app{
 .brand svg{width:22px;height:22px;flex:none;display:block}
 .wm{font-size:14px;font-weight:600;letter-spacing:-.012em;white-space:nowrap}
 .wm span{font-weight:500;color:#a9a59c}
-body.standalone .hd .brand{display:none}
+body.standalone .hd .brand:not(button),body.standalone .hd button.brand .wm{display:none}
+body.standalone .hd:has(button.brand){grid-template-columns:auto auto minmax(0,1fr)}
 body.standalone .hd{grid-template-columns:auto minmax(0,1fr);padding:15px 18px}
 body.standalone .switcher{justify-self:start}
 .seg{

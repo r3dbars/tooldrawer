@@ -1,3 +1,4 @@
+import { inEdition } from "../edition.js";
 import { DRAWERS } from "./drawers.js";
 import { intentFor } from "./intent.js";
 import { mountDrawer } from "./studio.js";
@@ -72,7 +73,7 @@ export const TOOL_REGISTRY = [
     icon: tool.art, blurb: tool.tagline.slice(0,-1), shortDesc: tool.description,
     mount: options => mountDrawer(tool, options),
   })),
-];
+].filter(t => inEdition(t.id));
 
 export function toolById(id) {
   return TOOL_REGISTRY.find((t) => t.id === id) || null;

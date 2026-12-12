@@ -247,6 +247,7 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);padding:
       <a href="/">Home</a>
       <a href="/docs">Docs</a>
       <a href="/privacy">Privacy</a>
+      <a href="/support">Support</a>
       <a href="/terms">Terms</a>
       <a href="/llms.txt">llms.txt</a>
     </div>
@@ -300,9 +301,10 @@ export function renderDocsPage(origin) {
     <h3>Claude</h3>
     <p>On the web or desktop, open <strong>Customize → Connectors</strong>. Choose <strong>Add custom connector</strong>, paste the URL and select <strong>No sign-in</strong>. Enable ToolDrawer in chat. Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>.</p>
     <p>Claude Free allows one custom connector. Team and Enterprise workspaces may need an owner to add it. <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Claude setup guide</a></p>
+    <p>For a smaller set of transcription and document tools, use <code>https://tooldrawer.app/mcp/claude</code> instead. Ask Claude to open ToolDrawer home to browse the tools.</p>
     <h3>ChatGPT</h3>
     <p>On the web, open <strong>Plugins</strong>, select <strong>+</strong> and choose <strong>Add custom MCP server</strong>. Name it ToolDrawer, paste the URL, choose no authentication and review the permissions before creating the plugin. Install it, then type <strong>@</strong> in a new chat and select ToolDrawer.</p>
-    <p>OpenAI supports custom MCP connections on the web for Business, Enterprise and Edu. A Business admin or owner must set up the connection. Enterprise and Edu can also authorize members to do this. <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt">ChatGPT setup and availability</a></p>
+    <p>Availability depends on your account and workspace settings. Your workspace administrator may need to enable custom connections. <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt">ChatGPT setup and availability</a></p>
     <p>If your chat can’t show a tool, open its link in your browser or choose a tool below.</p>
 
     <div class="callout">
@@ -367,6 +369,23 @@ export function renderDocsPage(origin) {
   });
 }
 
+export function renderSupportPage(origin) {
+  return renderShell({
+    title: "Support | ToolDrawer", description: "Help with ToolDrawer, private files, downloads and chat connectors.",
+    pathname: "/support", origin, activeNav: "support",
+    bodyHtml: `<h1>ToolDrawer support</h1>
+    <p>For help, privacy requests or a security concern, email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a>. Include the tool name, device and the step that failed. Keep recordings, private documents and account details out of your message.</p>
+    <h2>Get started in chat</h2>
+    <p><a href="/docs">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
+    <h2>A tool will not start</h2>
+    <p>First use downloads a model. Keep the panel open until it finishes. If the chat blocks local processing, <a href="/">open the same tool in your browser</a> and choose the file again. Your file does not move between the two.</p>
+    <h2>I cannot save or share a result</h2>
+    <p>Use Copy if the host blocks a download. Send to chat shares a reviewed result where supported. A successful send can update the assistant’s context without a new message.</p>
+    <h2>Check your device</h2>
+    <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it. No report is sent automatically.</p>`,
+  });
+}
+
 export function renderPrivacyPage(origin) {
   const bodyHtml = `
     <p class="eyebrow">Privacy Policy</p>
@@ -394,6 +413,7 @@ export function renderPrivacyPage(origin) {
     <h2>5. Browser cache storage</h2>
     <p>Your browser can save model files, voice presets and the public sample clip locally. Your browser may remove them to free up space. This data stays on your device and can be deleted at any time using the Clear Cache button inside ToolDrawer or your browser's site data settings.</p>
 
+    <p>The tool library stores favorite and recent tool IDs on this device where allowed. You can remove stars and clear recent tools under Device &amp; privacy. Clearing site data also removes these preferences. Copy diagnostics includes capability flags and the last recorded issue category, never your file contents.</p>
     <h2>6. Local-only microphone usage</h2>
     <p>Microphone access is only requested if you explicitly press Record inside the Audio Transcriber. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
 
@@ -404,7 +424,7 @@ export function renderPrivacyPage(origin) {
     <p>The static web shell and stateless MCP endpoint (<code>${escapeHtml(origin)}/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>
 
     <h2>9. Contact</h2>
-    <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or open an issue on <a href="https://github.com/r3dbars/tooldrawer/issues" rel="noopener noreferrer">GitHub</a>.</p>
+    <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
   `;
 
   return renderShell({
@@ -431,7 +451,7 @@ export function renderTermsPage(origin) {
     <p class="slogan"><strong>${escapeHtml(BRAND_NAME)}:</strong> ${escapeHtml(BRAND_SLOGAN)}</p>
 
     <h2>1. Open-source license</h2>
-    <p>ToolDrawer's source code is released under the <strong>MIT License</strong> and is publicly available at <a href="https://github.com/r3dbars/tooldrawer" rel="noopener noreferrer">github.com/r3dbars/tooldrawer</a>. The open-weight models loaded by your browser (${modelList}) remain subject to their own open-source model licenses.</p>
+    <p>ToolDrawer's source code is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${modelList}) remain subject to their own open-source model licenses.</p>
 
     <h2>2. Provided as is</h2>
     <p>ToolDrawer is provided free of charge on an "as is" and "as available" basis, without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy of transcriptions or speech, or uninterrupted availability. Tools marked "coming soon" are plans, not promises.</p>
@@ -446,7 +466,7 @@ export function renderTermsPage(origin) {
     <p>To the maximum extent permitted by law, ToolDrawer and its maintainers are not liable for any direct, indirect, incidental, or consequential damages arising out of your use of, or inability to use, the site, MCP connector, or locally cached models.</p>
 
     <h2>6. Changes and contact</h2>
-    <p>We may update these terms as new local tools are added to the drawer. Continued use after an update means you accept the updated terms. Questions? Reach out at <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or via <a href="https://github.com/r3dbars/tooldrawer/issues" rel="noopener noreferrer">GitHub Issues</a>.</p>
+    <p>We may update these terms as new local tools are added to the drawer. Continued use after an update means you accept the updated terms. Questions? Reach out at <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
   `;
 
   return renderShell({
