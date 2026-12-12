@@ -30,6 +30,9 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
     await modal.locator('[data-host="' + host + '"]').click();
     await expect(modal).toContainText(host === "claude" ? /Confirm in Claude/i : /Paste it in ChatGPT/i, { useInnerText: true });
   }
+  await expect(page).toHaveURL(/#add-claude$/);
+  await page.reload();
+  await expect(modal.getByRole("tab", { name: "Claude", selected: true })).toBeVisible();
   await expect(modal.locator(".cli")).toBeHidden();
   await modal.locator("summary").press("Enter");
   await expect(modal.locator(".cli")).toBeVisible();
@@ -193,9 +196,11 @@ test("@site @connect hosted setup links, URL copy and dismissal on home and in a
     expect(destination.searchParams.get("connectorName")).toBe("ToolDrawer");
     expect(destination.searchParams.get("connectorUrl")).toBe(url);
     await modal.getByRole("tab", { name: "ChatGPT" }).click();
+    await modal.locator('[data-copy="mcp"]').click();
+    await expect.poll(() => page.evaluate(() => window.copied)).toBe(url);
     const [popup] = await Promise.all([
       page.waitForEvent("popup", { timeout: 8000 }),
-      modal.getByRole("link", { name: /Copy URL & open ChatGPT/i }).click(),
+      modal.getByRole("link", { name: /Open ChatGPT/i }).click(),
     ]);
     await expect(popup).toHaveURL("https://chatgpt.com/plugins");
     await popup.close();

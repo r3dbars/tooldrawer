@@ -24,7 +24,7 @@ const calls = [
 ];
 
 
-async function connect(page, request, models = false, host = "Claude") {
+async function connect(page, request, models = false, host = "Claude", earlyOutput) {
   const headers = { "User-Agent": host + "-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
   const { uri } = resources[0];
@@ -41,7 +41,7 @@ async function connect(page, request, models = false, host = "Claude") {
   });
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe></iframe>`);
-  await page.evaluate(({ html, host }) => {
+  await page.evaluate(({ html, host, earlyOutput }) => {
     const frame = document.querySelector("iframe");
     window.methods = [];
     window.saves = [];
@@ -57,6 +57,11 @@ async function connect(page, request, models = false, host = "Claude") {
         window.confirmSend = () => event.source.postMessage({ jsonrpc: "2.0", id, result: {} }, "*");
         return;
       }
+      if (method === "ui/initialize" && earlyOutput) {
+        event.source.dispatchEvent(new event.source.CustomEvent("openai:set_globals", {
+          detail: { globals: { toolOutput: earlyOutput } },
+        }));
+      }
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: host, version: "1" },
         hostCapabilities: { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
@@ -64,7 +69,7 @@ async function connect(page, request, models = false, host = "Claude") {
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     });
     frame.srcdoc = html;
-  }, { html: contents[0].text, host });
+  }, { html: contents[0].text, host, earlyOutput });
   await page.waitForFunction(() => window.methods.includes("ui/notifications/initialized"), null, { timeout: 8000 });
   return uri;
 }
@@ -240,5 +245,27 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
       }
       if (id === "spreadsheet") expect(text).toContain("43.21");
     }
+  });
+}
+
+for (const host of ["Claude", "ChatGPT"]) {
+  test(`@mcp @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, async ({ page, request }) => {
+    const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+    // ChatGPT may send the only panel selection before MCP initialization completes.
+    const uri = await connect(page, request, true, host, host === "ChatGPT" ? result.structuredContent : null);
+    expect(uri).toBe(result._meta.ui.resourceUri);
+    if (host === "Claude") {
+      await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+        jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+      }, "*"), result);
+    }
+    const panel = page.frameLocator("iframe").getByRole("main");
+    await expect(panel).toHaveAttribute("data-panel", "transcribe");
+    await panel.locator("#tx-sampleBtn").click();
+    const output = panel.locator("#tx-output");
+    await expect(output).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+    await panel.locator("#tx-copyBtn").click();
+    await expect.poll(() => panel.evaluate(() => window.copied)).toBe(await output.innerText());
+    expect(await page.evaluate(() => window.sent)).toEqual([]);
   });
 }

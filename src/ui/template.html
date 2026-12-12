@@ -1144,10 +1144,10 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
 
     <div class="sh-body">
       <section class="sh-sec">
-        <div class="row"><div class="label"><h3>Your MCP URL</h3></div></div>
+        <div class="row"><div class="label"><h3>Streamable HTTP · No authentication</h3></div></div>
         <div class="screen">
           <i class="led"></i>
-          <code id="mcpUrlText"></code>
+          <code id="mcpUrlText" tabindex="0"></code>
           <button type="button" class="hw-btn primary" data-copy="mcp" data-step="1">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             <span data-label>Copy</span>
@@ -1156,6 +1156,7 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
       </section>
 
       <section class="sh-sec">
+        <p class="step-tx"><span id="connectorPrivacy"></span></p>
         <div class="seg host-seg" id="hostSeg" role="tablist" aria-label="Chat app">
           <i class="thumb"></i>
           <button type="button" role="tab" aria-controls="hostPanel" aria-selected="true" data-host="claude">Claude</button>

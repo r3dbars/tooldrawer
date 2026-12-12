@@ -398,10 +398,16 @@ function captions(ctx, file, rows) {
     const text = rows.map((row) => row.text.trim()).filter(Boolean).join("\n");
     if (text) return save(new Blob([text], { type: "text/plain" }), "captions.txt");
   });
-  const updateSaveText = () => {
-    saveText.disabled = !rows.some((row) => row.text.trim());
+  const timed = ["srt", "vtt"].map((ext) =>
+    button("Save " + ext.toUpperCase(), () =>
+      save(new Blob([subtitles(rows, ext === "vtt")], { type: "text/plain" }), "captions." + ext),
+    ),
+  );
+  const updateExports = () => {
+    const empty = !rows.some((row) => row.text.trim());
+    for (const control of [...timed, saveText]) control.disabled = empty;
   };
-  updateSaveText();
+  updateExports();
   let send;
   for (const [i, row] of rows.entries()) {
     const time = timestamp(row.start);
@@ -415,7 +421,7 @@ function captions(ctx, file, rows) {
     input.oninput = () => {
       const text = input.value.replace(/\s+/g, " ");
       if (row.text !== text) cue.text = row.text = text;
-      updateSaveText();
+      updateExports();
       if (send && send.textContent !== label) send.textContent = label;
       if (result.firstElementChild?.tagName === "VIDEO") clearMedia(result);
     };
@@ -435,14 +441,7 @@ function captions(ctx, file, rows) {
       entry.classList.remove("current");
     };
   }
-  const bar = line(
-    ...["srt", "vtt"].map((ext) =>
-      button("Save " + ext.toUpperCase(), () =>
-        save(new Blob([subtitles(rows, ext === "vtt")], { type: "text/plain" }), "captions." + ext),
-      ),
-    ),
-    saveText,
-  );
+  const bar = line(...timed, saveText);
   if (!ctx.isStandalone()) {
     send = button(label, async () => {
       const text = subtitles(rows);

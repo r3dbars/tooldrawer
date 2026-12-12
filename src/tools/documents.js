@@ -91,6 +91,20 @@ function redact(ctx, pages) {
     drag,
     preview;
   const visited = new Set();
+  const review = el("input");
+  review.type = "checkbox";
+  const confirmation = el("label", "note");
+  confirmation.append(review, " I reviewed every page and checked the masks.");
+  const updateExport = () => {
+    const unmasked = pages.flatMap((p, i) => p.boxes.length ? [] : [i + 1]);
+    const masked = unmasked.length < pages.length;
+    review.disabled = !!drag || !masked || visited.size < pages.length;
+    exportBtn.disabled = review.disabled || (pages.length > 1 && !review.checked);
+    guidance.textContent = !masked ? "Add a mask before saving. Tap a word or drag over sensitive details." :
+      pages.length > 1 && unmasked.length ? "Pages without masks: " + unmasked.join(", ") + ". Check these before saving." :
+      "Tap a word or mask to toggle it. Drag to cover anything missed.";
+  };
+  review.onchange = updateExport;
   const prev = button("Previous", () => {
       page--;
       draw();
@@ -100,6 +114,7 @@ function redact(ctx, pages) {
       draw();
     });
   const undo = button("Undo mask", () => {
+    review.checked = false;
     pages[page].boxes.pop();
     draw();
   });
@@ -119,10 +134,7 @@ function redact(ctx, pages) {
     const current = pages[page];
     preview = null;
     visited.add(page);
-    const masked = pages.some(p => p.boxes.length);
-    exportBtn.disabled = !!drag || visited.size < pages.length || !masked;
-    guidance.textContent = !masked ? "Add a mask before saving. Tap a word or drag over sensitive details." :
-      "Review every page. Tap a word or mask to toggle it. Drag to cover anything missed.";
+    updateExport();
     sheet.style.setProperty("--ratio", current.canvas.width / current.canvas.height);
     paint(canvas, current);
     const focused = document.activeElement;
@@ -215,6 +227,7 @@ function redact(ctx, pages) {
   };
   canvas.onpointerup = (e) => {
     if (drag?.pointerId !== e.pointerId) return;
+    review.checked = false;
     const { boxes, lines } = pages[page];
     if (drag.exceedsSlop(e)) {
       const box = rectangle(e);
@@ -267,6 +280,7 @@ function redact(ctx, pages) {
     guidance,
     sheet,
     nav,
+    ...(pages.length > 1 ? [confirmation] : []),
     line(undo, exportBtn),
   );
 }

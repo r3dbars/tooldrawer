@@ -18,9 +18,9 @@
         "termsOfServiceURL": "https://tooldrawer.app/terms",
         "supportURL": "https://github.com/r3dbars/tooldrawer/issues",
         "defaultPrompt": [
-          "Use ToolDrawer to read this draft aloud.",
-          "Open ToolDrawer so I can transcribe a recording.",
-          "Help me hide personal details in a screenshot with ToolDrawer."
+          "Open ToolDrawer to transcribe a voice memo.",
+          "Open ToolDrawer to remove a photo background.",
+          "Open ToolDrawer to turn receipts into a CSV."
         ],
         "brandColor": "#FA500F",
         "composerIcon": "./assets/tooldrawer.png",

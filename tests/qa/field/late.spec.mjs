@@ -114,9 +114,15 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await expect(app.locator("#v-reader")).toHaveText(args.text);
   await expect(app.locator("#v-voiceMeta")).toContainText("Bella");
 
-  const next = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text: "A different script." } });
+  await app.getByRole("button", { name: "Restore my draft" }).click();
+  await expect(app.locator("#v-reader")).toHaveText(edited);
+  await expect(app.locator("#v-voiceMeta")).toContainText("George");
+
+  // A different script with the same requested narrator must restore that narrator too.
+  const next = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text: "A different script.", voice: "af_bella" } });
   await page.evaluate(result => window.notify("tool-result", result), next);
   await expect(app.locator("#v-reader")).toHaveText("A different script.");
+  await expect(app.locator("#v-voiceMeta")).toContainText("Bella");
 
   await page.evaluate(args => window.notify("tool-input", { arguments: args }), args);
   await expect(app.locator("#v-voiceMeta")).toContainText("Nova");

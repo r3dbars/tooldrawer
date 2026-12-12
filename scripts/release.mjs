@@ -54,9 +54,10 @@ async function release() {
   }
   requireState(live, "Cloudflare deployment could not be verified. Check production before retrying.");
   run("node", "tests/mcp-smoke.mjs", site);
-  run("git", "tag", "-a", tag, sha, "-m", "Verified on " + site + " at " + new Date().toISOString());
+  run("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString());
   run("git", "push", "origin", "refs/tags/" + tag);
-  console.log("Verified " + tag + " on " + site + ". Still on dev.");
+  console.log("Health and MCP checks passed for " + tag + ". Still on dev.");
+  console.log("Signed-in host checks are pending. Run npm run verify:connectors with Claude and ChatGPT before declaring connector acceptance.");
 }
 
 release().catch(error => {

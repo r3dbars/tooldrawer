@@ -115,3 +115,11 @@ test("natural discovery questions list the drawer and prioritize the requested o
     ["Extract this text from a screenshot", "extract"],
   ]) assert.equal(searchCatalog(query).liveMatches[0]?.id, id, query);
 });
+
+test("spoken words from a video route to speech recognition, scanned text to Extract", () => {
+  for (const query of ["Extract spoken words from an MP4", "Extract spoken words from a video", "Transcribe a voice memo"])
+    assert.equal(searchCatalog(query).liveMatches[0]?.id, "transcribe", query);
+  assert.equal(searchCatalog("Extract text from a PDF").liveMatches[0]?.id, "extract");
+  for (const id of ["Clean Audio", "clean audio", "clean_audio", "clean-audio"])
+    assert.equal(getToolById(id)?.id, "clean-audio", id);
+});

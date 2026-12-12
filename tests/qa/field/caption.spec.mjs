@@ -37,6 +37,10 @@ test("@caption sample stays editable and exports subtitles without MediaRecorder
   await captions.nth(1).clear();
   expect(await download(page, button("Save TXT"), /^captions\.txt$/)).toEqual(txt);
   for (const caption of await captions.all()) await caption.clear();
-  await expect(button("Save TXT")).toBeDisabled();
+  for (const type of ["TXT", "SRT", "VTT"]) await expect(button("Save " + type)).toBeDisabled();
+  await first.fill("Only this cue");
+  for (const type of ["TXT", "SRT", "VTT"]) await expect(button("Save " + type)).toBeEnabled();
+  const restored = await download(page, button("Save SRT"), /^captions\.srt$/);
+  expect(restored.toString()).toMatch(/^1\n[^\n]+\nOnly this cue\n$/);
   expect(txt.toString()).not.toMatch(/-->|\d{2}:\d{2}:\d{2}/);
 });

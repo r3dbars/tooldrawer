@@ -4,15 +4,13 @@ import {
   TOOL_CATEGORIES,
   toolById,
   toolByPath,
-  resolveTool,
   toolInCategory,
   toolMatchesQuery,
 } from "../tools/registry.js";
-import { KOKORO_VOICES } from "../tools/voice.js";
 import { browserLink } from "../tools/controls.js";
 import { tick } from "./sfx.js";
 
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP } from "../connectors.js";
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
 
 const MCP_NAME = "tooldrawer";
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
@@ -291,135 +289,9 @@ function ensureTool(id) {
   }
 }
 
-// Compare only the last host prefill, never the user's current edits. Hosts can
-// replay the same invocation as input, structured output and legacy JSON.
-let lastPrefill, chosePanel = false;
-function applyToolPayload(payload, fallback) {
-  const hint = payload?.tab ?? payload?.tool_id ?? fallback;
-  const id = typeof hint === "string" && resolveTool(hint)?.id;
-  if (!id || !toolById(id)) return false;
-
-  const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
-  const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
-  const text = id === "voice" ? raw.trim() : raw;
-  const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
-  const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id
-    : id === "voice" && text ? KOKORO_VOICES[0].id : undefined;
-  const prev = lastPrefill?.id === id ? lastPrefill : null;
-  const input = {};
-  if (text && (text !== prev?.text || (voice && voice !== prev?.voice))) input.text = text;
-  if (voice && voice !== prev?.voice) input.voice = voice;
-  if (prev && !input.text && !input.voice) return true;
-
-  lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
-  if (state.drawerOpen) closeDrawer({ restoreFocus: false });
-  if (state.activeTab !== id) setActiveTab(id);
-  if (input.text || input.voice) state.mountedTools.get(id).applyInput?.(input, { host: true });
-  return true;
-}
-
-function handleToolInput({ arguments: args } = {}) {
-  if (!args) return;
-  // Several tools accept text. Wait for the result when the target is ambiguous.
-  const tool = app.getHostContext()?.toolInfo?.tool?.name;
-  applyToolPayload(args, tool ?? (typeof args.voice === "string" ? "voice" : undefined));
-}
-
-function handleToolResult(result) {
-  if (result?.isError) return;
-  if (applyToolPayload(result?.structuredContent)) return true;
-  if (!Array.isArray(result?.content)) return;
-  for (const block of result.content) {
-    if (block?.type !== "text" || typeof block.text !== "string") continue;
-    let payload;
-    try { payload = JSON.parse(block.text); } catch { continue; }
-    if (applyToolPayload(payload)) return true;
-  }
-}
-
-function applyHostContext(context) {
-  const { toolInfo, theme, safeAreaInsets } = context ?? {};
-  if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  for (const edge of ["top", "right", "bottom", "left"]) {
-    const px = safeAreaInsets?.[edge];
-    if (Number.isFinite(px)) document.body.style.setProperty("--safe-" + edge, Math.min(100, Math.max(0, px)) + "px");
-  }
-  if (!chosePanel && !lastPrefill && toolInfo) applyToolPayload({ tab: toolInfo.tool?.name });
-}
-
-// Read-only compatibility for widgets without a working MCP Apps bridge.
-function readWidget(globals) {
-  if (!globals) return;
-  applyHostContext({ theme: globals.theme, safeAreaInsets: globals.safeArea?.insets });
-  const { toolOutput, toolInput } = globals;
-  if (toolOutput?.isError) return;
-  // Some widgets include the previous output alongside a new, unambiguous input.
-  const output = toolOutput?.structuredContent ?? toolOutput;
-  if (toolInput && lastPrefill && output?.tab === lastPrefill.id && output.text === lastPrefill.text &&
-      (toolInput.tool_id || toolInput.voice)) {
-    handleToolInput({ arguments: toolInput });
-    return;
-  }
-  if (applyToolPayload(toolOutput) || handleToolResult(toolOutput)) return;
-  if (toolInput) handleToolInput({ arguments: toolInput });
-}
-
 function stopActiveTool() {
   document.querySelector("dialog.host-save[open]")?.close();
   state.mountedTools.get(state.activeTab)?.onDeactivate?.();
-}
-
-function connectHost() {
-  app.ontoolinput = handleToolInput;
-  app.ontoolresult = handleToolResult;
-  app.onhostcontextchanged = applyHostContext;
-
-  // A legacy widget may deliver its only globals event during MCP negotiation.
-  let earlyGlobals = [];
-  const onGlobals = event => {
-    if (timer === null) readWidget(event.detail?.globals);
-    // Separate events can refer to different tools. Preserve their order
-    // without retaining an unbounded number of host payloads.
-    else {
-      if (earlyGlobals.length === 16) earlyGlobals.shift();
-      earlyGlobals.push(event.detail?.globals);
-    }
-  };
-  const fallback = () => {
-    if (timer === null) return;
-    clearTimeout(timer);
-    timer = null;
-    readWidget(window.openai);
-    earlyGlobals.forEach(readWidget);
-    earlyGlobals = null;
-  };
-  // A slow handshake can still succeed. Keep the frame embedded throughout.
-  let timer = setTimeout(fallback, 2500);
-  window.addEventListener("openai:set_globals", onGlobals);
-  let closed = false;
-  app.addEventListener("toolcancelled", stopActiveTool);
-  app.onteardown = () => {
-    closed = true;
-    document.querySelector("dialog.host-save[open]")?.close();
-    clearTimeout(timer);
-    timer = null;
-    window.removeEventListener("openai:set_globals", onGlobals);
-    state.connected = false;
-    for (const tool of state.mountedTools.values()) {
-      tool.onDeactivate?.();
-      tool.dispose?.();
-    }
-    return {};
-  };
-  app.connect().then(() => {
-    if (closed) return;
-    earlyGlobals = null;
-    clearTimeout(timer);
-    window.removeEventListener("openai:set_globals", onGlobals);
-    applyHostContext(app.getHostContext());
-    state.connected = true;
-    for (const tool of state.mountedTools.values()) tool.onHostConnected?.();
-  }, fallback);
 }
 
 // New links keep scripts in the fragment. Accept older query links too.
@@ -660,7 +532,7 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
 
 function chooseTool(id) {
   if (!toolById(id)) return;
-  chosePanel = true;
+  state.chosePanel = true;
   if (id !== state.activeTab) setActiveTab(id, true);
   closeDrawer({ focusSwitcher: true });
 }
@@ -818,18 +690,10 @@ const HOSTS = {
   chatgpt: {
     name: "ChatGPT",
     settings: CHATGPT_PLUGINS_URL,
-    action: "Copy URL & open ChatGPT",
+    action: "Open ChatGPT",
     ...SETUP.chatgpt,
   },
 };
-
-function cliCommands(url) {
-  return [
-    { id: "claude-code", name: "Claude Code", cmd: `claude mcp add --transport http --scope user ${MCP_NAME} ${url}` },
-    { id: "codex", name: "Codex CLI", cmd: `codex mcp add ${MCP_NAME} --url ${url}` },
-    { id: "gemini", name: "Gemini CLI", cmd: `gemini mcp add --transport http ${MCP_NAME} ${url}` },
-  ];
-}
 
 const COPY_ICON =
   '<svg class="i-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
@@ -844,12 +708,13 @@ function renderHostPanel() {
     <a class="hw-btn primary wide" style="margin-top:12px" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener noreferrer" data-open-host>${escapeHtml(h.action)} ${OUT_ICON}</a>
     <p class="step-tx" role="status"></p>
     <p class="step-tx" style="margin-top:12px"><span>${escapeHtml(h.steps)}</span></p>
-    <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(h.start)}</span></p>`;
+    <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(firstRun(state.modalHost, toolById(state.activeTab)))}</span></p>`;
 }
 
 function renderModalStatic() {
   const url = HOSTED_MCP_URL;
   mcpUrlText.textContent = url;
+  document.getElementById("connectorPrivacy").textContent = PRIVACY_TIP;
 
   document.getElementById("lnkCursor").href =
     `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_NAME}&config=${b64json({ type: "http", url })}`;
@@ -858,7 +723,7 @@ function renderModalStatic() {
   document.getElementById("lnkLmstudio").href =
     `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url }))}`;
 
-  cliList.innerHTML = cliCommands(url)
+  cliList.innerHTML = CLI_COMMANDS
     .map(
       (c) => `
       <div class="cli-row">
@@ -979,22 +844,18 @@ function setupModal() {
     if (copyBtn) {
       const id = copyBtn.dataset.copy;
       const url = HOSTED_MCP_URL;
-      const text = id === "mcp" ? url : cliCommands(url).find((c) => c.id === id)?.cmd;
+      const text = id === "mcp" ? url : CLI_COMMANDS.find((c) => c.id === id)?.cmd;
       if (!text) return;
       if (await copyText(text)) {
         flashCopied(copyBtn);
+        hostPanel.querySelector('[role="status"]').textContent = "";
       } else {
+        if (id === "mcp" && !modalEl.hidden) selectForCopy(mcpUrlText);
         hostPanel.querySelector('[role="status"]').textContent = "Copy blocked. Select the text above to copy it manually.";
       }
       return;
     }
     if (e.target.closest(".app-key,[data-open-host]")) tick(true);
-    if (e.target.closest("[data-open-host]") && state.modalHost === "chatgpt") {
-      // Leave navigation on the original gesture so mobile popup blockers do not intercept it.
-      if (await copyText(HOSTED_MCP_URL)) flashCopied(modalEl.querySelector('[data-copy="mcp"]'));
-      else if (state.modalHost === "chatgpt")
-        hostPanel.querySelector('[role="status"]').textContent = "Copy blocked. Select the URL above, then paste it into Plugins.";
-    }
   });
 
   document.addEventListener(
@@ -1203,7 +1064,7 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, syncPage) {
+export async function boot(host, { syncPage, connectHost }) {
   state.syncPage = syncPage;
   app = host;
   const embedded = app && window.self !== window.top;
@@ -1223,7 +1084,7 @@ export async function boot(host, syncPage) {
   setupDrawer();
   setupResizeObservers();
   if (embedded) {
-    connectHost();
+    connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool });
   } else {
     applyQueryPrefill(route);
     setupStandalone();

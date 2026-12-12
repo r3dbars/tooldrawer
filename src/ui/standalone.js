@@ -31,4 +31,4 @@ async function syncPage(id) {
   guide.dataset.tool = id;
 }
 
-boot(null, syncPage);
+boot(null, { syncPage });

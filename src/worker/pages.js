@@ -1,5 +1,5 @@
 import { pageData, renderGuide } from "../guides.js";
-import { HOSTED_MCP_URL } from "../connectors.js";
+import { HOSTED_MCP_URL, CLI_COMMANDS } from "../connectors.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const EM_DASH = /\u2014/g;
@@ -281,7 +281,6 @@ function copyBlock(value, kind) {
 }
 
 export function renderDocsPage(origin) {
-  const mcpUrl = `${origin}/mcp`;
   const live = liveTools();
   const upcoming = upcomingTools();
   const drawerCards = [...live, ...upcoming].map(renderCatalogCard).join("\n      ");
@@ -331,9 +330,8 @@ export function renderDocsPage(origin) {
     <p>Your browser downloads the model a tool needs and can reuse it on later visits. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
 
     <h2>Other MCP clients</h2>
-    <p>In Cursor, VS Code, LM Studio or a terminal client, add the URL above as a remote HTTP MCP server. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
-    <h3>Claude Code</h3>
-    ${copyBlock("claude mcp add --transport http tooldrawer " + mcpUrl, "command")}
+    <p>In Cursor, VS Code, LM Studio or a terminal client, add the URL above with Streamable HTTP and no authentication. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
+    ${CLI_COMMANDS.map(({ name, cmd }) => `<h3>${name}</h3>${copyBlock(cmd, "command")}`).join("")}
     <script>
       for (const button of document.querySelectorAll(".copy")) {
         const code = button.previousElementSibling;
