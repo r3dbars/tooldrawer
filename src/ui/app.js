@@ -9,9 +9,10 @@ import {
   toolMatchesQuery,
 } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/voice.js";
+import { browserLink } from "../tools/controls.js";
 import { tick } from "./sfx.js";
 
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL } from "../connectors.js";
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP } from "../connectors.js";
 
 const MCP_NAME = "tooldrawer";
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
@@ -149,18 +150,20 @@ async function refreshCacheInfo() {
 }
 
 function canSendContext() {
-  return state.connected && !!app.getHostCapabilities()?.updateModelContext?.text;
+  const formats = state.connected && app.getHostCapabilities()?.updateModelContext;
+  return !!(formats?.text || formats?.structuredContent);
 }
 
 async function sendSilentContext({ summary, structured }) {
   if (!canSendContext()) return false;
   try {
     // Silent handoff: adds context for the model without posting a chat message.
-    await app.updateModelContext({
-      content: [{ type: "text", text: summary }],
-      structuredContent: structured,
-    });
-    return true;
+    const formats = app.getHostCapabilities().updateModelContext;
+    const result = await app.updateModelContext({
+      ...(formats.text && { content: [{ type: "text", text: summary }] }),
+      ...(formats.structuredContent && { structuredContent: structured }),
+    }, { timeout: 15000 });
+    return !result.isError;
   } catch {
     return false;
   }
@@ -209,6 +212,8 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (prevId !== tabId) {
     state.mountedTools.get(prevId)?.onDeactivate?.();
   }
+  if (app && prevId !== tabId)
+    document.getElementById("hostStatus").textContent = toolById(tabId).label + " opened";
   state.activeTab = tabId;
   if (playSound) tick(true);
 
@@ -252,6 +257,7 @@ function ensureTool(id) {
       onBusyChange: setBusy,
       onCacheChanged: refreshCacheInfo,
       onSendToHost: sendSilentContext,
+      browserLink: () => browserLink(app, def.id),
       onResult: nudge,
       openLocal(id, payload) {
         setActiveTab(id, true);
@@ -299,7 +305,7 @@ function applyToolPayload(payload, fallback) {
   lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
   if (state.drawerOpen) closeDrawer({ restoreFocus: false });
   if (state.activeTab !== id) setActiveTab(id);
-  if (input.text || input.voice) state.mountedTools.get(id).applyInput?.(input);
+  if (input.text || input.voice) state.mountedTools.get(id).applyInput?.(input, { host: true });
   return true;
 }
 
@@ -335,12 +341,22 @@ function applyHostContext(context) {
 // Read-only compatibility for widgets without a working MCP Apps bridge.
 function readWidget(globals) {
   if (!globals) return;
+  applyHostContext({ theme: globals.theme, safeAreaInsets: globals.safeArea?.insets });
   const { toolOutput, toolInput } = globals;
-  if (toolOutput?.isError || applyToolPayload(toolOutput) || handleToolResult(toolOutput)) return;
+  if (toolOutput?.isError) return;
+  // Some widgets include the previous output alongside a new, unambiguous input.
+  const output = toolOutput?.structuredContent ?? toolOutput;
+  if (toolInput && lastPrefill && output?.tab === lastPrefill.id && output.text === lastPrefill.text &&
+      (toolInput.tool_id || toolInput.voice)) {
+    handleToolInput({ arguments: toolInput });
+    return;
+  }
+  if (applyToolPayload(toolOutput) || handleToolResult(toolOutput)) return;
   if (toolInput) handleToolInput({ arguments: toolInput });
 }
 
 function stopActiveTool() {
+  document.querySelector("dialog.host-save[open]")?.close();
   state.mountedTools.get(state.activeTab)?.onDeactivate?.();
 }
 
@@ -349,20 +365,28 @@ function connectHost() {
   app.ontoolresult = handleToolResult;
   app.onhostcontextchanged = applyHostContext;
 
-  const onGlobals = event => readWidget(event.detail?.globals);
+  // A legacy widget may deliver its only globals event during MCP negotiation.
+  let earlyGlobals = {};
+  const onGlobals = event => {
+    if (timer === null) readWidget(event.detail?.globals);
+    else Object.assign(earlyGlobals, event.detail?.globals);
+  };
   const fallback = () => {
     if (timer === null) return;
     clearTimeout(timer);
     timer = null;
-    window.addEventListener("openai:set_globals", onGlobals);
     readWidget(window.openai);
+    readWidget(earlyGlobals);
+    earlyGlobals = null;
   };
   // A slow handshake can still succeed. Keep the frame embedded throughout.
   let timer = setTimeout(fallback, 2500);
+  window.addEventListener("openai:set_globals", onGlobals);
   let closed = false;
   app.addEventListener("toolcancelled", stopActiveTool);
   app.onteardown = () => {
     closed = true;
+    document.querySelector("dialog.host-save[open]")?.close();
     clearTimeout(timer);
     timer = null;
     window.removeEventListener("openai:set_globals", onGlobals);
@@ -375,6 +399,7 @@ function connectHost() {
   };
   app.connect().then(() => {
     if (closed) return;
+    earlyGlobals = null;
     clearTimeout(timer);
     window.removeEventListener("openai:set_globals", onGlobals);
     state.connected = true;
@@ -559,8 +584,9 @@ function fitDrawer() {
     drawerEl.style.removeProperty("bottom");
     return;
   }
-  drawerEl.style.top = view.offsetTop + "px";
-  drawerEl.style.bottom = Math.max(0, window.innerHeight - view.height - view.offsetTop) + "px";
+  const bottom = Math.max(0, window.innerHeight - view.height - view.offsetTop);
+  drawerEl.style.top = `max(var(--safe-top, 0px), ${view.offsetTop}px)`;
+  drawerEl.style.bottom = `max(var(--safe-bottom, 0px), ${bottom}px)`;
 }
 
 function openDrawer(opener = document.activeElement) {
@@ -577,11 +603,9 @@ function openDrawer(opener = document.activeElement) {
   tick(true);
   drawerEl.hidden = false;
   drawerEl.inert = false;
-  if (document.body.classList.contains("standalone")) {
-    fitDrawer();
-    window.visualViewport?.addEventListener("resize", fitDrawer);
-    window.visualViewport?.addEventListener("scroll", fitDrawer);
-  }
+  fitDrawer();
+  window.visualViewport?.addEventListener("resize", fitDrawer);
+  window.visualViewport?.addEventListener("scroll", fitDrawer);
   document.body.classList.add("modal-open");
   switchBtn?.setAttribute("aria-expanded", "true");
   requestAnimationFrame(() => {
@@ -713,21 +737,18 @@ function setupDrawer() {
     // Inside a chat host, ask the host to open the site instead of navigating the sandbox.
     e.preventDefault();
     const url = `${FALLBACK_ORIGIN}/`;
-    Promise.resolve()
-      .then(() => app.openLink({ url }))
-      .catch(() => {
-        try {
-          window.open(url, "_blank", "noopener");
-        } catch {
-          // ignore
-        }
-      });
+    app.openLink({ url }, { timeout: 8000 }).catch(() => ({ isError: true })).then(result => {
+      if (result.isError) {
+        drawerBrowse.textContent = url;
+        drawerBrowse.style.userSelect = "text";
+      }
+    });
   });
 
   document.addEventListener(
     "keydown",
     (e) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (e.isComposing || e.keyCode === 229 || document.querySelector("dialog[open]")) return;
       const isK =
         (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K");
 
@@ -785,13 +806,13 @@ const HOSTS = {
     name: "Claude",
     settings: CLAUDE_CONNECTORS_URL,
     action: "Connect Claude",
-    where: "Check the prefilled URL. Choose Continue → No sign-in → Add. If the form is blank, copy the URL above.",
+    ...SETUP.claude,
   },
   chatgpt: {
     name: "ChatGPT",
     settings: CHATGPT_PLUGINS_URL,
     action: "Copy URL & open ChatGPT",
-    where: "On web, choose + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose no authentication. Review and install if your workspace allows it.",
+    ...SETUP.chatgpt,
   },
 };
 
@@ -811,9 +832,12 @@ const OUT_ICON =
 
 function renderHostPanel() {
   const h = HOSTS[state.modalHost];
+  hostPanel.setAttribute("aria-label", h.name + " setup");
   hostPanel.innerHTML = `
     <a class="hw-btn primary wide" style="margin-top:12px" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener noreferrer" data-open-host>${escapeHtml(h.action)} ${OUT_ICON}</a>
-    <p class="step-tx" role="status" style="margin-top:12px"><span>${escapeHtml(h.where)}</span></p>`;
+    <p class="step-tx" role="status"></p>
+    <p class="step-tx" style="margin-top:12px"><span>${escapeHtml(h.steps)}</span></p>
+    <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(h.start)}</span></p>`;
 }
 
 function renderModalStatic() {
@@ -845,6 +869,7 @@ function setHost(host) {
   if (!HOSTS[host]) return;
   state.modalHost = host;
   hostSeg.querySelectorAll("button[data-host]").forEach((b) => {
+    b.tabIndex = b.dataset.host === host ? 0 : -1;
     b.setAttribute("aria-selected", b.dataset.host === host ? "true" : "false");
   });
   moveThumb(hostSeg);
@@ -872,14 +897,14 @@ function flashCopied(btn) {
 function focusables() {
   return Array.from(
     modalEl.querySelectorAll('summary,a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])')
-  ).filter((el) => el.offsetParent !== null && (el.matches("summary") || !el.closest("details:not([open])")));
+  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && (el.matches("summary") || !el.closest("details:not([open])")));
 }
 
 function openAddModal() {
   if (state.modalOpen) return;
   if (state.drawerOpen) closeDrawer({ restoreFocus: false });
   state.modalOpen = true;
-  state.lastFocus = document.activeElement;
+  state.lastFocus = document.activeElement === document.body ? document.querySelector(".topbar [data-open-add]") : document.activeElement;
   tick(true);
   renderModalStatic();
   renderHostPanel();
@@ -922,6 +947,14 @@ function setupModal() {
       openAddModal();
     })
   );
+
+  hostSeg.addEventListener("keydown", e => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    setHost(e.key === "Home" ? "claude" : e.key === "End" ? "chatgpt" :
+      state.modalHost === "claude" ? "chatgpt" : "claude");
+    hostSeg.querySelector('[aria-selected="true"]').focus();
+  });
 
   hostSeg.addEventListener("click", (e) => {
     const b = e.target.closest("button[data-host]");
@@ -1176,7 +1209,7 @@ export async function boot(host, syncPage) {
   });
   window.addEventListener("paste", event => {
     const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
-    if (state.modalOpen || state.drawerOpen || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
+    if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
     event.preventDefault();
     state.mountedTools.get(state.activeTab)?.acceptFiles(files);
   });

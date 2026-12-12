@@ -299,10 +299,10 @@ export function renderDocsPage(origin) {
     <p>Use ToolDrawer’s remote MCP server URL. ToolDrawer needs no account or API key.</p>
     ${copyBlock(HOSTED_MCP_URL, "URL")}
     <h3>Claude</h3>
-    <p>On the web or desktop, open <strong>Plugins</strong> (formerly <strong>Customize</strong>) and find <strong>Connectors</strong>. Choose <strong>Add custom connector</strong>, paste the URL and select <strong>No sign-in</strong>. Enable ToolDrawer in chat. Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>.</p>
+    <p>On the web or desktop, open <strong>Customize → Connectors</strong>. Choose <strong>Add custom connector</strong>, paste the URL and select <strong>No sign-in</strong>. Enable ToolDrawer in chat. Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>.</p>
     <p>Claude Free allows one custom connector. Team and Enterprise workspaces may need an owner to add it. <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Claude setup guide</a></p>
     <h3>ChatGPT</h3>
-    <p>On the web, open <strong>Plugins</strong>, select <strong>+</strong> and choose <strong>Add custom MCP server</strong>. Name it ToolDrawer, paste the URL, choose no authentication and review the permissions before creating the plugin.</p>
+    <p>On the web, open <strong>Plugins</strong>, select <strong>+</strong> and choose <strong>Add custom MCP server</strong>. Name it ToolDrawer, paste the URL, choose no authentication and review the permissions before creating the plugin. Install it, then type <strong>@</strong> in a new chat and select ToolDrawer.</p>
     <p>OpenAI supports custom MCP connections on the web for Business, Enterprise and Edu. A Business admin or owner must set up the connection. Enterprise and Edu can also authorize members to do this. <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt">ChatGPT setup and availability</a></p>
     <p>If your chat can’t show a tool, open its link in your browser or choose a tool below.</p>
 
@@ -400,7 +400,7 @@ export function renderPrivacyPage(origin) {
     <p>Microphone access is only requested if you explicitly press Record inside the Audio Transcriber. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
 
     <h2>7. Sharing results with chat</h2>
-    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as a recording’s filename, to the assistant’s context. You may see no new message in the conversation. Your provider’s privacy policy applies to what you share.</p>
+    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected Voice narrator, to the assistant’s context. You may see no new message in the conversation. Your provider’s privacy policy applies to what you share.</p>
 
     <h2>8. Infrastructure</h2>
     <p>The static web shell and stateless MCP endpoint (<code>${escapeHtml(origin)}/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>

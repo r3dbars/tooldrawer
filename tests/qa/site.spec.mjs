@@ -122,7 +122,7 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
       if (id == null) return;
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: "local-qa", version: "1" },
-        hostCapabilities: { updateModelContext: { text: {} }, downloadFile: {} }, hostContext: {},
+        hostCapabilities: { updateModelContext: { text: {}, structuredContent: {} }, downloadFile: {} }, hostContext: {},
       } : {};
       e.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     });
@@ -141,6 +141,12 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   await expect.poll(() => page.evaluate(() =>
     window.messages.find(m => m.method === "ui/update-model-context")?.params.structuredContent))
     .toMatchObject({ text, voice: "af_nova" });
+  await app.locator('[data-sample="draft"]').click();
+  await app.locator("#v-playBtn").click();
+  await expect(app.locator("#v-cancel")).toBeVisible();
+  await app.locator('[data-sample="pitch"]').click();
+  await app.locator("#v-playBtn").click();
+  await expect(app.locator("#v-cancel")).toBeVisible();
   await app.locator('[data-sample="story"]').click();
   await app.locator("#v-playBtn").click();
   await notify("ui/notifications/tool-result", await rpc(request, "tools/call", {
@@ -148,6 +154,8 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   }));
   await expect(app.locator("#v-reader")).toContainText("lighthouse");
   await expect(app.locator("#v-playBtn")).toHaveAccessibleName("Pause", { timeout: 120_000 });
+  await expect.poll(() => app.locator("#v-playBtn").evaluate(() =>
+    !player.paused && player.currentSrc.startsWith("blob:") && player.currentTime > 0.1)).toBe(true);
   await app.locator("#v-playBtn").click();
   await app.locator("#v-wavBtn").click();
   await app.getByRole("button", { name: "Close", exact: true }).last().click();
@@ -157,6 +165,11 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   await page.waitForFunction(() => window.messages.some(m => m.method === "ui/download-file"), null, { timeout: 10000 });
   const file = await page.evaluate(() => window.messages.find(m => m.method === "ui/download-file").params.contents[0].resource);
   expect(file.uri).toContain("bm_george.wav");
+  expect(await app.locator("#v-playBtn").evaluate(async () => {
+    const bytes = await (await fetch(player.currentSrc)).arrayBuffer();
+    const hash = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(hash)];
+  })).toEqual([...new Uint8Array(await crypto.subtle.digest("SHA-256", Buffer.from(file.blob, "base64")))]);
   expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(1);
   const result = await rpc(request, "tools/call", { name: "open_tool", arguments: { tool_id: "redact", text: "Test note" } });
   await notify("ui/notifications/tool-result", result);

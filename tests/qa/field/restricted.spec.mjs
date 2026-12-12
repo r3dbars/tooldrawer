@@ -2,14 +2,14 @@ import { test, expect, rpc } from "../fixture.mjs";
 
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-async function openRedact(page, request, supportsDownload) {
+async function openRedact(page, request, supportsDownload, delayed = false, sandbox = false) {
   const tool = await rpc(request, "tools/call", { name: "redact", arguments: {} });
   const { contents } = await rpc(request, "resources/read", { uri: tool._meta.ui.resourceUri });
   await page.goto("/health");
   await page.route("**/*", route => route.abort());
   await page.setContent(`<meta name="viewport" content="width=device-width,initial-scale=1">
-    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe></iframe>`);
-  await page.evaluate(({ html, supportsDownload }) => {
+    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${sandbox ? 'sandbox="allow-scripts"' : ""}></iframe>`);
+  await page.evaluate(({ html, supportsDownload, delayed }) => {
     const frame = document.querySelector("iframe");
     window.exportsToHost = [];
     window.addEventListener("message", event => {
@@ -23,16 +23,33 @@ async function openRedact(page, request, supportsDownload) {
       if (method === "ui/initialize") {
         reply.result = {
           protocolVersion: params.protocolVersion, hostInfo: { name: "restricted", version: "1" },
-          hostCapabilities: { updateModelContext: { text: {} }, ...(supportsDownload && { downloadFile: {} }) },
-          hostContext: { platform: "mobile" },
+          hostCapabilities: { openLinks: {}, updateModelContext: { text: {} }, ...(supportsDownload && { downloadFile: {} }) },
+          hostContext: { platform: "mobile", safeAreaInsets: { top: 20, bottom: 28, left: 32, right: 32 } },
         };
+        if (delayed) {
+          window.finishHandshake = () => event.source.postMessage(reply, "*");
+          return;
+        }
+      } else if (method === "ui/update-model-context" && window.delayShare) {
+        window.finishShare = () => event.source.postMessage({ ...reply, result: {} }, "*");
+        return;
+      } else if (method === "ui/open-link") {
+        window.opened = params.url;
+        reply.result = { isError: true };
+      } else if (method === "ui/download-file" && window.stall) {
+        window.finishSave = () => event.source.postMessage({ ...reply, result: {} }, "*");
+        return;
       } else if (method === "ui/download-file" && !window.allowDownload) {
         reply.error = { code: -32000, message: "Download refused" };
       } else reply.result = {};
       event.source.postMessage(reply, "*");
     });
     frame.srcdoc = html;
-  }, { html: contents[0].text, supportsDownload });
+  }, { html: contents[0].text, supportsDownload, delayed });
+  if (delayed) {
+    await page.waitForFunction(() => !!window.finishHandshake);
+    return page.frameLocator("iframe");
+  }
   await page.waitForFunction(() => window.ready, null, { timeout: 8000 });
   await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
     jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
@@ -100,3 +117,149 @@ for (const mode of ["missing", "refused"]) {
     expect(downloads).toEqual([]);
   });
 }
+
+test("@mcp @embedded local TXT reviewed before initialization can be shared after connecting", async ({ page, request }) => {
+  const app = await openRedact(page, request, false, true);
+  await app.locator("#toolSwitch").tap();
+  await app.locator('[data-tool="redact"]').tap();
+  const panel = app.getByRole("main");
+  const picker = page.waitForEvent("filechooser");
+  await panel.getByRole("button", { name: "Choose a file" }).tap();
+  await (await picker).setFiles({
+    name: "local.txt", mimeType: "text/plain", buffer: Buffer.from("Write to test@example.org tomorrow."),
+  });
+  const output = panel.getByLabel("Review redacted text");
+  await expect(output).toHaveValue("Write to [redacted] tomorrow.");
+  const send = panel.getByRole("button", { name: "Send to chat" });
+  await expect(send).toBeHidden();
+  await page.evaluate(() => window.finishHandshake());
+  await page.waitForFunction(() => window.ready);
+  await expect(send).toBeVisible({ timeout: 2000 });
+  await output.fill("Write to [redacted] today.");
+  expect(await page.evaluate(() => window.exportsToHost)).toEqual([]);
+  await page.evaluate(() => { window.delayShare = true; });
+  await send.tap();
+  await expect.poll(() => page.evaluate(() => window.exportsToHost)).toEqual([{
+    method: "ui/update-model-context",
+    params: { content: [{ type: "text", text: "Write to [redacted] today." }] },
+  }]);
+  await output.fill("A later local edit.");
+  await page.evaluate(() => window.finishShare());
+  await expect(send).toHaveAttribute("aria-busy", "false");
+  await expect(send).toHaveText("Send to chat");
+  expect(await page.evaluate(() => window.exportsToHost)).toHaveLength(1);
+});
+
+test("@mcp @embedded Duo interrupted save leaves edits usable and ignores late success", async ({ page, request }) => {
+  const app = await openRedact(page, request, true);
+  const panel = app.getByRole("main");
+  await page.setViewportSize({ width: 466, height: 678 });
+  await panel.getByRole("textbox").fill("Email alex@example.org.");
+  await panel.getByRole("button", { name: "Review text" }).tap();
+  const output = panel.getByLabel("Review redacted text");
+  await output.fill("Email [redacted] today.");
+  const save = panel.getByRole("button", { name: "Save TXT" });
+  const dialog = app.getByRole("dialog", { name: "Save file" });
+  const confirm = dialog.getByRole("button", { name: "Save via chat app" });
+  await save.tap();
+  for (const [width, height] of [[951, 669], [320, 280], [466, 678]]) {
+    await page.setViewportSize({ width, height });
+    const box = await dialog.boundingBox();
+    expect.soft(box.x).toBeGreaterThanOrEqual(32);
+    expect.soft(box.x + box.width).toBeLessThanOrEqual(width - 32);
+    expect.soft(box.y).toBeGreaterThanOrEqual(20);
+    expect.soft(box.y + box.height).toBeLessThanOrEqual(height - 28);
+  }
+  expect(await page.evaluate(() => window.exportsToHost)).toEqual([]);
+  await page.evaluate(() => { window.stall = true; });
+  await confirm.tap();
+  await page.waitForFunction(() => !!window.finishSave);
+  await dialog.getByRole("button", { name: "Stop waiting" }).tap({ timeout: 2000 });
+  await expect(dialog).toHaveCount(0);
+  await expect(output).toHaveValue("Email [redacted] today.");
+  await output.fill("Email [redacted] again.");
+  await save.tap();
+  await page.evaluate(() => { window.stall = false; window.allowDownload = true; window.finishSave(); });
+  await expect(confirm).toBeVisible();
+  expect(await page.evaluate(() => window.exportsToHost)).toHaveLength(1);
+  await confirm.tap();
+  await expect(dialog).toHaveCount(0);
+  expect(await page.evaluate(() => window.exportsToHost.map(m => m.params.contents[0].resource.text)))
+    .toEqual(["Email [redacted] today.", "Email [redacted] again."]);
+});
+
+test("@mcp @keyboard held Enter and drawer shortcuts never consent to a host save", async ({ page, request }) => {
+  const app = await openRedact(page, request, true, false, true);
+  const panel = app.getByRole("main");
+  await panel.getByRole("textbox").fill("Email alex@example.org.");
+  await panel.getByRole("button", { name: "Review text" }).click();
+  const save = panel.getByRole("button", { name: "Save TXT" });
+  const dialog = app.getByRole("dialog", { name: "Save file" });
+  await save.focus();
+  await page.keyboard.down("Enter");
+  await expect(dialog.getByRole("button", { name: "Close" })).toBeFocused();
+  await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(dialog).toBeHidden();
+  await save.press("Enter");
+  await page.keyboard.press("Control+k");
+  await expect(app.locator("#toolDrawer")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  expect(await page.evaluate(() => window.exportsToHost)).toEqual([]);
+});
+
+test("@mcp @embedded host cancellation discards a late file and blocked navigation shows a clean URL", async ({ page, request }) => {
+  const app = await openRedact(page, request, false);
+  const panel = app.getByRole("main");
+  const pick = panel.getByRole("button", { name: "Choose a file" });
+  const chooser = page.waitForEvent("filechooser");
+  await pick.click();
+  const stale = (await chooser).element();
+  await page.evaluate(() => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-cancelled", params: { reason: "Cancelled" },
+  }, "*"));
+  await expect.poll(() => stale.evaluate(input => input.isConnected)).toBe(false);
+  await stale.evaluate(input => {
+    const data = new DataTransfer();
+    data.items.add(new File(["Old test@example.org"], "old.txt", { type: "text/plain" }));
+    input.files = data.files;
+    input.dispatchEvent(new Event("change"));
+  });
+  await expect(pick).toBeVisible();
+  await panel.locator('input[type="file"]').evaluate(input => { input.click = () => {}; });
+  await pick.click();
+  await panel.getByRole("link", { name: "tooldrawer.app/redact" }).click();
+  await expect(panel.getByText(/Copy this address/)).toContainText("https://tooldrawer.app/redact");
+  expect(await page.evaluate(() => window.opened)).toBe("https://tooldrawer.app/redact");
+  await panel.locator('input[type="file"]').setInputFiles({
+    name: "fresh.txt", mimeType: "text/plain", buffer: Buffer.from("New sample@example.org"),
+  });
+  await expect(panel.getByLabel("Review redacted text")).toHaveValue("New [redacted]");
+  expect(await page.evaluate(() => window.exportsToHost)).toEqual([]);
+});
+
+test("@mcp @embedded Duo protects a focused draft and selection from delayed Voice prefill", async ({ page, request }) => {
+  await page.setViewportSize({ width: 466, height: 678 });
+  const app = await openRedact(page, request, false, true);
+  await app.locator("#v-editBtn").tap();
+  const editor = app.locator("#v-editor");
+  await editor.fill("The blue kite landed.");
+  await editor.evaluate(el => el.setSelectionRange(4, 8));
+  await page.setViewportSize({ width: 951, height: 669 });
+  await page.evaluate(() => window.finishHandshake());
+  await page.waitForFunction(() => window.ready);
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text: "The old draft.", voice: "af_nova" } });
+  await page.evaluate(result => {
+    const notify = (method, params) => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc: "2.0", method: "ui/notifications/" + method, params,
+    }, "*");
+    notify("tool-input", { arguments: { text: result.structuredContent.text, voice: result.structuredContent.voice } });
+    notify("tool-result", result);
+    notify("host-context-changed", { theme: "dark" });
+  }, result);
+  await expect(app.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(editor).toHaveValue("The blue kite landed.");
+  await expect(editor).toBeFocused();
+  expect(await editor.evaluate(el => [el.selectionStart, el.selectionEnd])).toEqual([4, 8]);
+});

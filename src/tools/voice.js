@@ -288,6 +288,8 @@ export function createVoiceTool({
   const speed = $("#v-speed");
   const wavBtn = $("#v-wavBtn");
   const sendBtn = $("#v-sendBtn");
+  let sending = false, sendRevision = 0;
+  let locallyEdited = false, narratorChosen = false, receivedHostInput = false;
   const sendIdle = $("#v-sendIdle");
   const sendDone = $("#v-sendDone");
   const voiceMeta = $("#v-voiceMeta");
@@ -331,7 +333,14 @@ export function createVoiceTool({
     if (label) deckLeft.textContent = label;
   }
 
+  function resetSend() {
+    sendRevision++;
+    clearTimeout(sendBtn._t);
+    sendBtn.classList.remove("done");
+  }
+
   function syncSendLabel() {
+    resetSend();
     sendBtn.setAttribute("aria-label", isConnected?.() ? "Send to chat" : "Copy text");
     if (isConnected?.()) {
       sendIdle.innerHTML = 'Send<span class="long"> to chat</span>';
@@ -517,7 +526,7 @@ export function createVoiceTool({
       canvas.setAttribute("aria-valuetext", position);
     canvas.tabIndex = state.activeTake ? 0 : -1;
     canvas.setAttribute("aria-disabled", String(!state.activeTake));
-    sendBtn.disabled = !state.text.trim();
+    sendBtn.disabled = sending || !state.text.trim();
     playBtn.disabled = state.synthesizing || !state.segs.length;
     wavBtn.disabled = state.synthesizing || !state.segs.length;
     backBtn.disabled = !state.activeTake || state.synthesizing;
@@ -975,6 +984,9 @@ export function createVoiceTool({
   }
 
   function invalidateTake(morphWave = true, keepLoad = false) {
+    resetSend();
+    clearTimeout(wavBtn._t);
+    wavBtn.classList.remove("done");
     cancelSynthesis(keepLoad);
     clearTimeout(progressTimer);
     setProgress(null);
@@ -1077,6 +1089,7 @@ export function createVoiceTool({
   function selectVoice(v, playSound) {
     if (playSound) chime(v.hz);
     if (v === state.voice) return;
+    narratorChosen = true;
     setVoiceUI(v);
     invalidateTake(true);
   }
@@ -1084,6 +1097,7 @@ export function createVoiceTool({
   // ---------- Quick-try samples ----------
   // Choosing a script is separate from Play. A new choice supersedes any pending run.
   function trySample(sample) {
+    locallyEdited = true;
     tick(true);
     if (state.editing) exitEdit();
     const v = KOKORO_VOICES.find((x) => x.id === sample.voice);
@@ -1172,7 +1186,9 @@ export function createVoiceTool({
   sendBtn.addEventListener("click", async () => {
     const raw = state.text.trim();
     if (!raw) return;
+    const revision = sendRevision;
     if (isConnected?.()) {
+      sending = sendBtn.disabled = true;
       const ok = await onSendToHost?.({
         tool: "read_aloud",
         summary: `ToolDrawer read-aloud script, Kokoro voice ${state.voice.name} (${state.voice.id}), ${fmt(state.total)}:\n\n${raw}`,
@@ -1184,7 +1200,9 @@ export function createVoiceTool({
           text: raw,
         },
       });
-      if (raw !== state.text.trim()) return;
+      sending = false;
+      updateTime();
+      if (revision !== sendRevision) return;
       if (ok) {
         showError("");
         flashDone(sendBtn);
@@ -1192,9 +1210,9 @@ export function createVoiceTool({
     } else {
       try {
         await navigator.clipboard.writeText(raw);
-        flashDone(sendBtn);
+        if (revision === sendRevision) flashDone(sendBtn);
       } catch {
-        showError("Clipboard copy blocked by browser.");
+        if (revision === sendRevision) showError("Clipboard copy blocked by browser.");
       }
     }
   });
@@ -1273,6 +1291,7 @@ export function createVoiceTool({
   });
 
   editor.addEventListener("input", () => {
+    locallyEdited = true;
     state.text = editor.value;
     invalidateTake(true);
     autosize();
@@ -1431,7 +1450,12 @@ export function createVoiceTool({
     onHostConnected() {
       syncSendLabel();
     },
-    applyInput(args) {
+    applyInput(args, { host = false } = {}) {
+      if (host && !receivedHostInput) {
+        receivedHostInput = true;
+        if (locallyEdited) return;
+        if (narratorChosen) args = { text: args.text };
+      }
       let changed = false;
       if (typeof args?.text === "string" && args.text.trim()) {
         state.text = args.text.trim();

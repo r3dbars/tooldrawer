@@ -1,7 +1,7 @@
 import { transport } from "./transport.js";
 import { createEngine } from "./engine.js";
 import { encodeWav, splitSentences } from "./voice.js";
-import { el, line, button, select, editor, playFile, save } from "./controls.js";
+import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
 import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
@@ -404,7 +404,7 @@ function captions(ctx, file, rows) {
       ),
     ),
   );
-  if (ctx.isConnected()) {
+  if (!ctx.isStandalone()) {
     send = button(label, async () => {
       const text = subtitles(rows);
       if (!text) return (send.textContent = "No captions");
@@ -418,7 +418,7 @@ function captions(ctx, file, rows) {
       send.disabled = false;
       if (text === subtitles(rows)) send.textContent = ok ? "Sent" : "Retry send";
     });
-    bar.append(send);
+    appendShare(ctx, bar, send);
   }
   if (video && window.MediaRecorder && HTMLCanvasElement.prototype.captureStream) {
     bar.prepend(

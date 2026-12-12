@@ -20,7 +20,7 @@ const SEARCH_ALIASES = {
   extract: ["digitize", "printed", "selectable", "worksheet", "newspaper", "txt"],
   spreadsheet: ["google sheets", "cells", "line items", "tabular", "totals"],
   caption: ["subtitle track", "dialogue", "subtitling", "hardcode"],
-  audiobook: ["md", "txt", "narrator"],
+  audiobook: ["md", "txt", "narrator", "ebook"],
   clip: ["passage", "segment", "highlight", "sound bite", "portion"],
 };
 
@@ -103,6 +103,7 @@ const STOPWORDS = new Set([
   "a", "an", "and", "any", "are", "can", "do", "does", "for", "from", "get", "have", "help",
   "i", "in", "is", "it", "me", "my", "of", "on", "or", "please", "so", "some", "something",
   "that", "the", "this", "to", "tool", "tools", "tooldrawer", "with", "you", "your", "want",
+  "list", "all", "available", "ready", "show", "now",
   "need", "there", "what", "which", "who", "how", "into", "out", "up", "be", "has", "got",
 ]);
 
@@ -128,7 +129,7 @@ const PHRASES = [
   [/\bextract\s+(?:an?\s+)?(tables?|receipts?|invoices?)\b/g, " $1 "],
   [/\bout[\s-]*loud\b/g, " aloud "],
   [/\bvoice[\s-]*notes?\b/g, " memo "],
-  [/\bbackground[\s-]+noise\b/g, " denoise "],
+  [/\bbackground[\s-]+(?:noise|chatter|hiss)\b/g, " denoise "],
   [/\bno[\s-]*background\b/g, " cutout "],
 ];
 
@@ -154,7 +155,7 @@ function stem(word) {
 // Requested outputs carry more information than incidental input words.
 // For example "fan noise in a voice memo" has both Voice and Transcribe tags.
 const outcomes = {
-  voice: /\b(?:tts|voiceover|voice over|read (?:\w+ ){0,3}aloud|speak|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
+  voice: /\b(?:tts|voiceover|voice over|recording that says|read (?:\w+ ){0,3}aloud|speak|^say|hear (?:\w+ ){0,3}(?:sentence|paragraph|draft)|spoken version|reading (?:a|my|the|this)|(?:american|british) accent|listen to (?:\w+ ){0,3}pasted)\b/,
   transcribe: /\b(?:stt|transcri\w*|dictat\w*|voicemail|into writing|write (?:out|down)|type up)\b/,
   redact: /\b(?:redact\w*|mask\w*|censor\w*|scrub|hide|obscure|cover|blur|black out|block(?:ed|ing)? out|anonym\w*)\b/,
   "clean-audio": /\b(?:denoise|noise|noisy|hiss\w*|buzz\w*|static|hum|humming|rumble|chatter|keyboard clicks|muffle\w*|clean up)\b/,
@@ -162,16 +163,23 @@ const outcomes = {
   extract: /\b(?:ocr|digitize|selectable|(?:copy|extract|grab) (?:\w+ ){0,3}(?:words|text))\b/,
   spreadsheet: /\b(?:spreadsheet|csv|excel|sheets?|tabular|grid|columns|rows)\b/,
   caption: /\b(?:srt|(?:web)?vtt|subtitl\w*|caption\w*|words on (?:the )?screen)\b/,
-  audiobook: /\b(?:chapters?|novel|audiobook|narrator|markdown)\b/,
+  audiobook: /\b(?:chapters?|novel|audiobooks?|narrator|markdown)\b/,
   clip: /\b(?:trim\w*|snippets?|excerpts?|sound ?bites?|segment|portion|shorten|cut (?:\w+ ){0,3}(?:down|off|section|part|from)|find (?:\w+ ){0,2}(?:part|quote|moment)|keep (?:just|only))\b/,
 };
 
 function outcomeScore(id, phrase) {
   // Disambiguate by medium. "Transcribe" can refer to a scan, and
   // "transcript" may be how to find a clip rather than the desired result.
+  // Editing pauses takes precedence over the generic request to trim a clip.
+  if (id === "clean-audio" && /\b(?:shorten|trim|reduce|remove|cut|tighten) (?:\w+ ){0,3}(?:pauses?|silences?|gaps?|dead air)\b/.test(phrase)) return 30;
+  if ((id === "extract" || id === "transcribe") && /\b(?:check|verify|confirm|compare) (?:\w+ ){0,3}(?:quotes?|quotations?)\b/.test(phrase)) {
+    if (id === "extract" && /\b(?:documents?|pdfs?|scans?|scanned|screenshots?|images?|photos?|pages?)\b/.test(phrase)) return 22;
+    if (id === "transcribe" && /\b(?:transcripts?|transcription|audio|recordings?|interviews?|meetings?|video|voice memo)\b/.test(phrase)) return 22;
+  }
+  if (id === "spreadsheet" && /\b(?:receipts?|invoices?)\b/.test(phrase) && /\btotals?\b/.test(phrase)) return 20;
   if (id === "transcribe" && /\b(?:audio|speech|recording|mp3|wav|m4a)\b/.test(phrase) &&
       /\b(?:extract|copy|get) (?:\w+ ){0,2}(?:text|words)\b/.test(phrase)) return 22;
-  if (id === "clip" && /\b(?:trim|trimming|make a clip|save a clip)\b/.test(phrase)) return 22;
+  if (id === "clip" && /\b(?:trim|trimming|make a clip|save a clip|(?:find|save|clip|cut) (?:\w+ ){0,3}quotes?)\b/.test(phrase)) return 22;
   if (id === "extract" && /\b(?:printed|scan(?:ned)?|photo|pdf|screenshot)\b/.test(phrase) &&
       /\b(?:transcribe|copy(?! of)|type out|reading order)\b/.test(phrase)) return 19;
   if (id === "clean-audio" && /\b(?:reduce|turn down|cut down|soften|suppress|tone down)\b/.test(phrase) &&

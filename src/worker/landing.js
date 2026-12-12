@@ -6,7 +6,7 @@ import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL } from "../connectors.js";
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP } from "../connectors.js";
 
 const CLI_COMMANDS = [
   { id: "claude-code", name: "Claude Code", template: "claude mcp add --transport http --scope user {name} {url}" },
@@ -796,6 +796,10 @@ function landingHtml(site) {
           <span class="step-n">2</span>
           <div class="step-tx"><b>${key === "claude" ? "Confirm in Claude" : "Paste it in ChatGPT"}</b><span>${esc(where)}</span></div>
         </li>
+        <li class="step">
+          <span class="step-n">3</span>
+          <div class="step-tx"><b>Try a sample</b><span>${esc(SETUP[key].start)}</span></div>
+        </li>
       </ol>
     </div>`;
 
@@ -910,10 +914,10 @@ function landingHtml(site) {
     </div>
     ${hostPanel("claude", "Claude", CLAUDE_CONNECTORS_URL,
       "Free allows one custom connector. On Team or Enterprise, ask an owner to add it first.",
-      "Check the prefilled name and URL, then choose Continue → No sign-in → Add. If the form is blank, copy the URL above.")}
+      SETUP.claude.steps)}
     ${hostPanel("chatgpt", "ChatGPT", CHATGPT_PLUGINS_URL,
       "Web only. Your plan and workspace must allow custom MCP servers.",
-      "Plugins → + → Add custom MCP server. Name it ToolDrawer. Paste the URL under Connection and choose no authentication. Review the warning, then Create as a plugin. Check the tools and install.")}
+      SETUP.chatgpt.steps)}
 
     <details>
       <summary>Desktop apps &amp; command line</summary>

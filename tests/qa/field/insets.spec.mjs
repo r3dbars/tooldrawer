@@ -118,3 +118,28 @@ for (const [width, height, insets] of [
     await expect(drawer).toBeHidden();
   });
 }
+
+test("@mobile @mcp @keyboard Duo embedded search fits between the keyboard and host chrome", async ({ page, request }) => {
+  await page.setViewportSize({ width: 466, height: 678 });
+  const app = await connect(page, request, portrait);
+  await app.locator("#toolSwitch").tap();
+  const search = app.getByRole("searchbox");
+  await search.fill("extract");
+  for (const width of [466, 951]) {
+    await page.setViewportSize({ width, height: 669 });
+    await search.evaluate(() => {
+      Object.defineProperties(visualViewport, {
+        height: { configurable: true, value: 200 },
+        offsetTop: { configurable: true, value: 30 },
+      });
+      visualViewport.dispatchEvent(new Event("resize"));
+    });
+    for (const control of [search, app.locator('.dr-cat[aria-pressed="true"]'), app.locator('.dr-item[data-tool="extract"]'), app.locator(".dr-x")]) {
+      const box = await control.boundingBox();
+      expect(box.y).toBeGreaterThanOrEqual(47);
+      expect(box.y + box.height).toBeLessThanOrEqual(230);
+    }
+  }
+  await app.locator('.dr-item[data-tool="extract"]').tap();
+  await expect(app.getByRole("main")).toHaveAttribute("data-panel", "extract");
+});

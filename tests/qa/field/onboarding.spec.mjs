@@ -67,3 +67,18 @@ for (const path of ["/", "/voice"]) {
     });
   }
 }
+
+test("@connect @keyboard setup tabs point to the first usable sample", async ({ page }) => {
+  await page.goto("/voice#add-claude");
+  const modal = page.locator("#addModal");
+  const claude = modal.getByRole("tab", { name: "Claude" });
+  const gpt = modal.getByRole("tab", { name: "ChatGPT" });
+  await expect(modal.getByRole("tabpanel")).toContainText("Enable ToolDrawer in chat");
+  await claude.press("ArrowRight");
+  await expect(gpt).toBeFocused();
+  await expect(modal.getByRole("tabpanel")).toContainText("type @ and select ToolDrawer");
+  await page.keyboard.press("Tab");
+  await expect(modal.getByRole("link", { name: /Copy URL & open/ })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".topbar [data-open-add]")).toBeFocused();
+});

@@ -3,16 +3,21 @@ import { documentTool, bookInput } from "./documents.js";
 import { soundTool, narrate } from "./sound.js";
 import { cutout } from "./local-vision.js";
 
-import { el, button, line, editor, select } from "./controls.js";
+import { el, button, line, editor, select, resetPicker } from "./controls.js";
 export function mountDrawer(tool, options) {
   const { container, onStatusHtml } = options;
+  let pick = el("input"), pickerTimer;
   const studio = el("div", "studio"),
-    pick = el("input"),
     hero = button("", () => {
       // Some chat hosts silently ignore the native chooser.
       try {
         pick.click();
-        if (!options.isStandalone() && !job) unavailable();
+        if (!options.isStandalone()) {
+          clearTimeout(pickerTimer);
+          pickerTimer = setTimeout(() => {
+            if (!job && !container.hidden && !face.hidden && !notice.textContent) unavailable();
+          }, 1000);
+        }
       } catch {
         unavailable();
       }
@@ -65,11 +70,7 @@ export function mountDrawer(tool, options) {
     view();
   }
   function unavailable(message = "No file picker? Open ") {
-    const link = el("a", "note", "tooldrawer.app" + tool.path);
-    link.href = "https://" + link.textContent;
-    link.target = "_blank";
-    link.rel = "noreferrer";
-    warn(message, link, " in your browser.");
+    warn(message, options.browserLink(), " in your browser.");
   }
   function stop() {
     job?.abort();
@@ -223,8 +224,13 @@ export function mountDrawer(tool, options) {
   const sample = button("Try a sample", () => acceptFiles([], true));
   sample.className = "example";
   face.append(sample);
+  pick.oncancel = () => {
+    clearTimeout(pickerTimer);
+    if (notice.querySelector("a")) warn();
+  };
   pick.onchange = () => {
-    acceptFiles([...(pick.files || [])]);
+    clearTimeout(pickerTimer);
+    if (!container.hidden && pick.files?.length) acceptFiles([...pick.files]);
     pick.value = "";
   };
   view();
@@ -240,8 +246,16 @@ export function mountDrawer(tool, options) {
       if (!art.hasAttribute("src")) art.src = assetBase + "/art/" + tool.art + ".webp";
       view();
     },
+    onHostConnected() {
+      if (options.isConnected()) {
+        for (const button of body.querySelectorAll("[data-share]")) button.hidden = false;
+      }
+    },
     dispose: reset,
     onDeactivate() {
+      clearTimeout(pickerTimer);
+      pick = resetPicker(pick);
+      if (notice.querySelector("a")) warn();
       if (job) stop();
       body.querySelectorAll("video,audio").forEach((m) => m.pause());
     },

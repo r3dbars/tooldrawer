@@ -44,6 +44,17 @@ export function save(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   return true;
 }
+// A native chooser can return after host cancellation or a panel switch.
+// Detach that chooser and keep a fresh input for the next selection.
+export function resetPicker(input) {
+  const next = input.cloneNode();
+  next.onchange = input.onchange;
+  next.oncancel = input.oncancel;
+  input.onchange = input.oncancel = null;
+  input.replaceWith(next);
+  return next;
+}
+
 export function playFile(ctx, blob, video = false) {
   const media = el(video ? "video" : "audio");
   media.controls = true;
@@ -51,8 +62,16 @@ export function playFile(ctx, blob, video = false) {
   media.src = ctx.url(blob);
   return media;
 }
+// Results may be ready before a slow host advertises text sharing.
+export function appendShare(ctx, bar, send) {
+  if (ctx.isStandalone()) return;
+  send.dataset.share = "";
+  send.hidden = !ctx.isConnected();
+  bar.append(send);
+}
+
 export function actions(ctx, area, name) {
-  let revision = 0, timer, send;
+  let revision = 0, timer;
   function resetCopy() {
     revision++;
     clearTimeout(timer);
@@ -76,17 +95,40 @@ export function actions(ctx, area, name) {
     button("Save TXT", () => save(new Blob([area.value], { type: "text/plain" }), name + ".txt"), true),
     copy,
   );
-  if (ctx.isConnected()) {
-    send = button("Send to chat", async () => {
-      const text = area.value;
-      const ok = await ctx.onSendToHost({ summary: text, structured: { text } });
-      if (text !== area.value) return;
-      send.textContent = ok ? "Sent" : "Use Copy";
-    });
-    bar.append(send);
-  }
+  const send = button("Send to chat", async () => {
+    if (send.ariaBusy === "true") return;
+    send.ariaBusy = "true";
+    send.textContent = "Sending…";
+    const text = area.value;
+    const ok = await ctx.onSendToHost({ summary: text, structured: { text } });
+    send.ariaBusy = "false";
+    if (text !== area.value) return;
+    send.textContent = ok ? "Sent" : "Use Copy";
+  });
+  appendShare(ctx, bar, send);
   return { bar, resetFeedback() {
     resetCopy();
-    if (send) send.textContent = "Send to chat";
+    send.textContent = "Send to chat";
   } };
+}
+
+// Only pass a tool path to the host, never the selected file or editor contents.
+export function browserLink(app, id) {
+  const link = el("a", "note", "tooldrawer.app/" + id);
+  link.href = "https://" + link.textContent;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.onclick = async event => {
+    if (!app?.getHostCapabilities()?.openLinks) return;
+    event.preventDefault();
+    try {
+      const result = await app.openLink({ url: link.href }, { timeout: 8000 });
+      if (!result.isError) return;
+    } catch { /* Sandboxes can deny navigation. Leave a selectable URL. */ }
+    const address = el("span", "note", "Copy this address into your browser. " + link.href);
+    address.setAttribute("role", "status");
+    address.style.userSelect = "text";
+    link.replaceWith(address);
+  };
+  return link;
 }

@@ -820,6 +820,19 @@ button.dr-item:hover,.dr-item.kb{
   .apps{gap:5px}
   .app-key{padding:9px 9px 10px}
 }
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.drawer{container:drawer / size}
+@container drawer (max-height:260px){
+  .dr-sheet .dr-grip,.dr-sheet .dr-sec-hd{display:none}
+  .dr-sheet .dr-cats{padding-block:3px}
+  .dr-sheet .dr-top{padding-top:4px}
+  .dr-sheet .dr-ft{padding-block:5px}
+  .dr-sheet .dr-sec{padding-top:0}
+}
+@container drawer (max-height:190px){
+  .dr-sheet:focus-within .dr-ft{display:none}
+  .dr-sheet .dr-body{padding-block:0}
+}
 /* Fixed overlays need the same safe edges as the document. */
 body:not(.standalone){
   --safe-top:0px;--safe-right:0px;--safe-bottom:0px;--safe-left:0px;
@@ -1064,6 +1077,7 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
     </div>
   </header>
 
+  <div id="hostStatus" role="status" class="sr-only"></div>
   <div id="tool-panels"></div>
 </div>
 
@@ -1146,10 +1160,10 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
       <section class="sh-sec">
         <div class="seg host-seg" id="hostSeg" role="tablist" aria-label="Chat app">
           <i class="thumb"></i>
-          <button type="button" role="tab" aria-selected="true" data-host="claude">Claude</button>
-          <button type="button" role="tab" aria-selected="false" data-host="chatgpt">ChatGPT</button>
+          <button type="button" role="tab" aria-controls="hostPanel" aria-selected="true" data-host="claude">Claude</button>
+          <button type="button" role="tab" aria-controls="hostPanel" aria-selected="false" tabindex="-1" data-host="chatgpt">ChatGPT</button>
         </div>
-        <div id="hostPanel"></div>
+        <div id="hostPanel" role="tabpanel"></div>
       </section>
 
       <details class="advanced">

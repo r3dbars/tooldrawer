@@ -1,4 +1,4 @@
-import { el, button, line, actions, editor, save } from "./controls.js";
+import { appendShare, el, button, line, actions, editor, save } from "./controls.js";
 import { maskedLines, mask, csv, receipt, tableRows } from "./formats.js";
 import { scanFiles, png } from "./local-vision.js";
 
@@ -289,7 +289,7 @@ function spreadsheet(ctx, pages) {
     sending = false;
     update(text !== csv(rows) ? "" : ok ? " · Sent" : " · Chat unavailable. Use Save CSV.");
   });
-  if (ctx.isConnected()) bar.append(send);
+  appendShare(ctx, bar, send);
   count.setAttribute("role", "status");
   const update = (status = "") => {
     send.disabled = sending || !rows.length;

@@ -117,6 +117,7 @@ const TOOLS = [
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       properties: {
         text: {
           type: "string",
@@ -140,6 +141,7 @@ const TOOLS = [
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       properties: {
         hint: {
           type: "string",
@@ -158,6 +160,7 @@ const TOOLS = [
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       properties: {
         query: {
           type: "string",
@@ -174,6 +177,7 @@ const TOOLS = [
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
+      additionalProperties: false,
       properties: {
         tool_id: {
           type: "string",
@@ -281,7 +285,7 @@ function buildLiveToolResult(tool, args, origin) {
         text,
         voice,
         webUrl: buildVoiceWebUrl(origin, text, voice),
-        note: "ToolDrawer Voice is ready. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
+        note: `ToolDrawer Voice is ready. ${text.trim() ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If no panel appears, share the webUrl.${text.trim().length > 1200 ? " Paste the long script again in the browser." : ""}`,
       },
       true
     );
@@ -293,16 +297,18 @@ function buildLiveToolResult(tool, args, origin) {
         tab: "transcribe",
         hint: typeof args.hint === "string" ? args.hint : "",
         webUrl: new URL("/transcribe", origin).toString(),
-        note: "ToolDrawer Transcribe is ready. Ask the user to drop an audio file or record from their mic, then click Send to Chat when finished. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
+        note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
       },
       true
     );
   }
 
   const payload = { tab: tool.id, webUrl: toolWebUrl(tool, origin) };
-  if (typeof args.text === "string" && args.text) payload.text = args.text;
-  if (typeof args.hint === "string" && args.hint) payload.hint = args.hint;
-  payload.note = `ToolDrawer ${tool.name || tool.id} is ready. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.`;
+  if (["redact", "audiobook"].includes(tool.id) && typeof args.text === "string" && args.text) payload.text = args.text;
+  const next = payload.text?.trim()
+    ? "Review the prefilled text and select " + (tool.id === "redact" ? "Review text." : "Set up chapters.")
+    : "Select “" + tool.pick + "” inside the panel or try a sample.";
+  payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.`;
   return textResult(payload, true);
 }
 
@@ -509,16 +515,16 @@ async function handleRpc(msg, request) {
         return jsonRpcError(id, -32602, "Expected a tool name and an object of arguments.");
       }
 
+      const schema = TOOLS.find(tool => tool.name === name)?.inputSchema;
+      if (schema) {
+        for (const [key, value] of Object.entries(args)) {
+          if (!Object.hasOwn(schema.properties, key))
+            return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
+          if (typeof value !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
+        }
+      }
       const drawer = DRAWER_TOOLS.find((tool) => tool.name === name);
       if (drawer) {
-        const { properties } = drawer.inputSchema;
-        if (Object.keys(args).some((key) => !Object.hasOwn(properties, key))) {
-          const allowed = properties.text ? "only optional text" : "no arguments";
-          return jsonRpcError(id, -32602, `${name} accepts ${allowed}. Choose files in the local panel.`);
-        }
-        if (args.text !== undefined && typeof args.text !== "string") {
-          return jsonRpcError(id, -32602, "text must be a string.");
-        }
         return jsonRpcOk(id, buildOpenToolResult({ ...args, tool_id: name }, origin));
       }
 
