@@ -8,9 +8,26 @@ import {
   CLI_COMMANDS,
   SETUP,
 } from "../../src/connectors.js";
+import { receipt, csv } from "../../src/tools/formats.js";
+
+const receipts = [
+  ["Sun Grove", "06/12/26", "Lemons", "12.50"],
+  ["Ice House", "06/13/26", "Ice", "4.00"],
+  ["Cup Shop", "06/14/26", "Cups", "8.25"],
+];
+const slips = receipts
+  .map(
+    ([shop, date, item, total]) =>
+      `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL $${total}</span><i></i></div>`,
+  )
+  .join("");
+const rows = receipts.map(([shop, date, item, total]) =>
+  receipt({ name: item + ".txt", text: [shop, date, item, "TOTAL $" + total].join("\n") }),
+);
 const base = fileURLToPath(new URL("./", import.meta.url));
 const read = (file) => readFileSync(base + file, "utf8");
 const config = {
+  rows,
   url: HOSTED_MCP_URL,
   chatgpt: CHATGPT_PLUGINS_URL,
   claude: CLAUDE_CONNECTORS_URL,
@@ -20,7 +37,11 @@ const config = {
 const type = { woff2: "font/woff2", webp: "image/webp", png: "image/png", mp3: "audio/mpeg" };
 const page = read("index.html")
   .replace("/* styles */", () => read("chat.css"))
-  .replace("/* script */", () => "const config = " + JSON.stringify(config) + ";\n" + read("story.js"))
+  .replace(
+    "/* script */",
+    () => "const config = " + JSON.stringify(config) + ";\n" + csv.toString() + "\n" + read("story.js"),
+  )
+  .replace("{{receipts}}", () => slips)
   .replaceAll("{{question}}", () => read("question.html"))
   .replace(/{{icon:(.*?)}}/g, (_, name) =>
     read("../../public/art/apps/" + name + ".svg").replace("<svg ", '<svg aria-hidden="true" '),

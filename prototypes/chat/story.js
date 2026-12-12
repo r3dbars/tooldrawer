@@ -1,77 +1,239 @@
 const $ = (s) => document.querySelector(s);
 const all = (s) => [...document.querySelectorAll(s)];
 const main = $("main");
+const stage = $(".stage");
+const opening = $(".opening");
 const bridge = $(".bridge");
 const motion = matchMedia("(prefers-reduced-motion: reduce)");
 const entries = all(".enter");
 const tape = $(".tape");
-const wipe = $(".wipe");
-const slider = $("#reveal");
-const outline = $(".outline");
 const check = $(".checker");
 const original = $(".compare");
-const boot = $("#boot .answer");
 const scroll = (top) => main.scrollTo({ top, behavior: motion.matches ? "instant" : "smooth" });
-let joined = false;
-let advancing = false;
-let comparing = false;
-
-function join(value) {
-  if (joined === value) return;
-  joined = value;
-  bridge.classList.toggle("on", value);
-  $(".connect b").textContent = value ? "ToolDrawer connected" : "Scroll to connect ToolDrawer";
-  $(".connect use").setAttribute("href", value ? "#tick" : "#next");
+const go = (el) => scroll(main.scrollTop + el.getBoundingClientRect().top - main.getBoundingClientRect().top - 12);
+const swatches = all("#palette button");
+function palette(open) {
+  $("#palette").hidden = !open;
+  $("#colors").setAttribute("aria-expanded", open);
 }
-function split(value, animate = false) {
-  slider.value = value;
-  wipe.style.setProperty("--time", animate ? ".52s" : "0s");
-  wipe.style.setProperty("--split", 100 - value + "%");
-  $(".divider").hidden = value === 0 || value === 100;
-  outline.textContent = value === 0 ? "Compare photo" : "Show drawing";
-  slider.setAttribute("aria-valuetext", value + "% photo");
+$("#colors").onclick = () => palette($("#palette").hidden);
+swatches.forEach(
+  (button) =>
+    (button.onclick = () => {
+      stage.dataset.theme = button.dataset.theme;
+      swatches.forEach((s) => s.setAttribute("aria-pressed", s === button));
+      palette(false);
+      $("#colors").focus();
+    }),
+);
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".controls")) palette(false);
+});
+document.addEventListener("focusin", (e) => {
+  if (!e.target.closest(".controls")) palette(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#palette").hidden) {
+    palette(false);
+    $("#colors").focus();
+  }
+});
+
+// Sound is opt-in, created in the button gesture, and independent of the recording.
+let context,
+  sound = false;
+function tone(from, to, duration, volume, delay = 0) {
+  if (!sound || document.hidden || $("dialog").open || !active.paused) return;
+  const t = context.currentTime + delay;
+  const oscillator = context.createOscillator(),
+    gain = context.createGain();
+  oscillator.frequency.setValueAtTime(from, t);
+  oscillator.frequency.exponentialRampToValueAtTime(to, t + duration);
+  gain.gain.setValueAtTime(0.0001, t);
+  gain.gain.exponentialRampToValueAtTime(volume, t + 0.003);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + duration);
+  oscillator.connect(gain).connect(context.destination);
+  oscillator.start(t);
+  oscillator.stop(t + duration + 0.01);
+}
+function pop() {
+  tone(425, 795, 0.13, 0.045);
+}
+function click() {
+  tone(1640, 122, 0.042, 0.125);
+  tone(290, 65, 0.085, 0.11, 0.024);
+  tone(880, 880, 0.25, 0.042, 0.08);
+  tone(1320, 1320, 0.31, 0.032, 0.145);
+}
+$("#sound").onclick = async () => {
+  try {
+    context ??= new AudioContext();
+    await context.resume();
+    sound = !sound;
+    $("#sound").setAttribute("aria-pressed", sound);
+    $("#sound").title = sound ? "Mute sound effects" : "Play with sound";
+    if (sound && main.scrollTop < 15 && !motion.matches) replay();
+    else if (sound) pop();
+  } catch {
+    $("#sound").title = "Sound unavailable here";
+    $("#sound").disabled = true;
+  }
+};
+const pending = new Set();
+function later(wait, fn) {
+  const id = setTimeout(() => {
+    pending.delete(id);
+    fn();
+  }, wait);
+  pending.add(id);
+  return id;
+}
+function cancelTimers() {
+  pending.forEach(clearTimeout);
+  pending.clear();
+}
+for (let i = 0; i < 18; i++) {
+  const spark = document.createElement("i");
+  spark.style.setProperty("--a", i * 137 + "deg");
+  spark.style.setProperty("--d", 1.7 + (i % 5) * 0.56 + "em");
+  spark.style.setProperty("--delay", (i % 4) * 21 + "ms");
+  $(".sparks").append(spark);
+}
+// Reserve each line from the beginning, including the file. Revealing letters never moves the scroll target.
+for (const el of all(".type")) {
+  const line = el.textContent;
+  const label = document.createElement("span");
+  label.className = "reader";
+  label.textContent = line;
+  const glyphs = document.createElement("span");
+  glyphs.setAttribute("aria-hidden", "true");
+  for (const letter of line) {
+    const glyph = document.createElement("span");
+    glyph.textContent = letter;
+    glyphs.append(glyph);
+  }
+  el.replaceChildren(label, glyphs);
+}
+function type(el, ms, done) {
+  const bubble = el.closest(".ask");
+  const glyphs = el.lastChild.children;
+  let index = 0;
+  const start = performance.now();
+  el.classList.add("typing");
+  function advance() {
+    const count = Math.min(glyphs.length, 1 + Math.floor((performance.now() - start) / ms));
+    while (index < count) glyphs[index++].className = "ink";
+    if (index % 2 === 1 && inView(bubble)) tone(470 + (index % 5) * 88, 95, 0.037, 0.037);
+    if (index < glyphs.length) later(ms, advance);
+    else {
+      el.classList.remove("typing");
+      bubble.classList.add("sent");
+      if (inView(bubble)) tone(350, 101, 0.095, 0.09);
+      later(170, done);
+    }
+  }
+  advance();
+}
+function inView(el) {
+  const bounds = el.getBoundingClientRect(),
+    viewport = main.getBoundingClientRect();
+  return bounds.top < viewport.bottom && bounds.bottom > viewport.top;
+}
+function intro() {
+  if (motion.matches) {
+    finishIntro();
+    return;
+  }
+  opening.classList.add("intro");
+  type($(".opening .type"), 43, () => {
+    opening.classList.add("waiting");
+    later(1260, () => {
+      opening.classList.add("replied");
+      pop();
+      later(540, finishIntro);
+    });
+  });
+}
+function finishIntro() {
+  opening.classList.remove("intro", "waiting", "replied");
+  opening.classList.add("ready");
+}
+let joined = false;
+let advanceTimer;
+function connect() {
+  if (joined) return;
+  joined = true;
+  if (opening.classList.contains("intro")) {
+    cancelTimers();
+    $(".opening .type").classList.remove("typing");
+    finishIntro();
+  }
+  bridge.classList.add("on");
+  const contact = () => {
+    if (inView(bridge)) click();
+    bridge.classList.add("lit");
+    $(".connect b").textContent = "ToolDrawer connected";
+    $(".connect use").setAttribute("href", "#tick");
+    frame();
+  };
+  if (motion.matches) contact();
+  else later(320, contact);
+}
+function reveal(item) {
+  item.classList.add("shown");
+  const prompt = item.querySelector(".type");
+  if (prompt && !motion.matches && inView(item)) {
+    item.classList.add("writing");
+    type(prompt, item.closest("#again") ? 34 : 27, () => {
+      item.classList.remove("writing");
+      frame();
+    });
+  }
+  if (item.classList.contains("answer") && !motion.matches) {
+    later(830, () => {
+      if (inView(item)) pop();
+    });
+  }
 }
 function frame() {
   const { top, bottom, height } = main.getBoundingClientRect();
   const progress = main.scrollTop;
   main.classList.toggle("scrolled", progress > 16);
-  if (progress > Math.min(80, height * 0.12)) advancing = false;
-  join(advancing || progress > Math.min(80, height * 0.12));
-  // Let the cable stay in view while the conversation moves behind it.
   const hold = motion.matches ? 0 : Math.min(125, height * 0.16);
   main.style.setProperty("--hold-space", hold + "px");
   bridge.style.setProperty("--hold", Math.min(progress * 0.58, hold) + "px");
+  if (progress > Math.min(80, height * 0.12)) connect();
   for (const item of entries) {
-    if (!item.classList.contains("shown") && item.getBoundingClientRect().top < bottom - 36)
-      item.classList.add("shown");
+    if (item.classList.contains("shown")) continue;
+    const y = item.getBoundingClientRect().top;
+    if (y >= bottom - 50) continue;
+    if (y > top && !motion.matches) {
+      if (item.closest("#again") && !bridge.classList.contains("lit")) continue;
+      if (item.previousElementSibling?.classList.contains("writing")) continue;
+    }
+    reveal(item);
   }
   if (motion.matches) return;
   const rect = tape.getBoundingClientRect();
   if (rect.bottom > top && rect.top < bottom)
     tape.style.setProperty("--drift", Math.round(((rect.top + rect.bottom - top - bottom) / height) * 15) + "px");
-  if (!comparing && boot.classList.contains("shown")) {
-    const ratio = Math.min(1, Math.max(0, (bottom - wipe.getBoundingClientRect().top) / (height * 0.53)));
-    split(Math.round(100 - ratio * 58));
-  }
 }
 main.addEventListener("scroll", frame, { passive: true });
-main.addEventListener("scrollend", () => {
-  advancing = false;
-  frame();
-});
-new ResizeObserver(frame).observe(main);
-motion.addEventListener("change", () => {
-  if (!comparing) split(42);
-  frame();
+main.addEventListener("focusin", (e) => {
+  const item = e.target.closest(".enter");
+  if (item && !item.classList.contains("shown")) item.classList.add("shown");
 });
 bridge.onclick = () => {
-  advancing = !joined;
-  join(true);
-  scroll(main.scrollTop + $("#again").getBoundingClientRect().top - main.getBoundingClientRect().top - 12);
+  connect();
+  clearTimeout(advanceTimer);
+  if (motion.matches || bridge.classList.contains("lit")) go($("#again"));
+  else advanceTimer = later(820, () => go($("#again")));
 };
+// A swipe or wheel takes priority over the optional tap-to-advance.
+for (const event of ["wheel", "touchstart", "keydown"])
+  main.addEventListener(event, () => clearTimeout(advanceTimer), { passive: true });
+$(".learn").onclick = () => go($("#how"));
 $(".checker .original").src = $("#lemon .photo img").src;
-$(".wipe .original").src = $("#boot .photo img").src;
-$("#download-boot").href = $(".wipe img").src;
 check.onclick = original.onclick = () => {
   const show = check.getAttribute("aria-pressed") === "false";
   check.setAttribute("aria-pressed", show);
@@ -91,18 +253,44 @@ async function exportLemon() {
   });
 }
 exportLemon();
-slider.oninput = () => {
-  comparing = true;
-  split(+slider.value);
-};
-slider.onpointerdown = () => {
-  comparing = true;
-};
-outline.onclick = () => {
-  comparing = true;
-  split(+slider.value === 0 ? 50 : 0, true);
-};
-
+const amounts = config.rows.map(([, shop, date, total]) => {
+  const row = $("tbody").insertRow();
+  row.insertCell().textContent = shop;
+  row.insertCell().textContent = date.slice(0, 5);
+  const field = document.createElement("input");
+  field.inputMode = "decimal";
+  field.setAttribute("aria-label", shop + " amount in dollars");
+  field.value = total;
+  field.maxLength = 7;
+  field.oninput = updateSheet;
+  field.onchange = () => {
+    if (field.getAttribute("aria-invalid") === "false") field.value = Number(field.value).toFixed(2);
+  };
+  row.insertCell().append(field);
+  return field;
+});
+function updateSheet() {
+  let cents = 0;
+  const rows = config.rows.map(([source, shop, date], i) => {
+    const field = amounts[i];
+    const valid = /^\d{1,4}(\.\d{0,2})?$/.test(field.value);
+    field.setAttribute("aria-invalid", !valid);
+    const value = valid ? Number(field.value) : NaN;
+    cents += Math.round(value * 100);
+    return [source, shop, date, value.toFixed(2)];
+  });
+  const valid = Number.isFinite(cents);
+  $("#sum").textContent = valid ? "$" + (cents / 100).toFixed(2) : "—";
+  $("#amount-error").textContent = valid ? "" : "Enter an amount from 0 to 9999.99.";
+  const link = $(".csv");
+  link.setAttribute("aria-disabled", !valid);
+  if (valid)
+    link.href =
+      "data:text/csv;charset=utf-8," +
+      encodeURIComponent("\ufeff" + csv([["Source", "Merchant", "Date", "Total"], ...rows]));
+  else link.removeAttribute("href");
+}
+updateSheet();
 const takes = all("audio");
 const choices = all(".voices button");
 const play = $("#play");
@@ -184,19 +372,40 @@ seek.oninput = () => {
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) active.pause();
 });
-$(".restart").onclick = () => {
+function replay() {
+  cancelTimers();
   active.pause();
   select(0);
   if (check.getAttribute("aria-pressed") === "true") check.click();
-  comparing = false;
-  split(42);
-  advancing = false;
+  amounts.forEach((field, i) => (field.value = config.rows[i][3]));
+  updateSheet();
+  joined = false;
+  bridge.classList.remove("on", "lit");
+  $(".connect b").textContent = "Scroll to connect ToolDrawer";
+  $(".connect use").setAttribute("href", "#next");
   main.scrollTop = 0;
-  main.focus({ preventScroll: true });
-  entries.forEach((el) => el.classList.remove("shown"));
+  opening.classList.remove("ready", "waiting", "replied");
+  entries.forEach((el) => el.classList.remove("shown", "writing"));
+  all(".typing,.ink,.sent").forEach((el) => el.classList.remove("typing", "ink", "sent"));
+  intro();
   frame();
+}
+$(".restart").onclick = () => {
+  main.focus({ preventScroll: true });
+  replay();
 };
-
+motion.addEventListener("change", () => {
+  if (motion.matches) {
+    cancelTimers();
+    finishIntro();
+    all(".typing,.writing").forEach((el) => el.classList.remove("typing", "writing"));
+    if (joined && !bridge.classList.contains("lit")) {
+      joined = false;
+      connect();
+    }
+  }
+  frame();
+});
 const dialog = $("dialog");
 const copy = $("#copy");
 const openHost = $("#setup a");
@@ -246,3 +455,5 @@ dialog.onclick = (e) => {
     dialog.close();
 };
 frame();
+new ResizeObserver(frame).observe(main);
+intro();
