@@ -2,6 +2,8 @@
 
 Keep the defaults. **Test Tesseract Fast on more receipts and screenshots first.** It read the small email address correctly where the shipped recognizer missed two characters. Kitten is worth a listening test for smaller downloads. Neither has passed the device or quality gates below.
 
+See the [offline audit](model-benchmark-audit.md) for reproducible scoring failures and limits on interpreting these results.
+
 ## Reproduce
 
 Use Node 24, npm and installed Google Chrome. From the repository root run these commands on an idle machine.
