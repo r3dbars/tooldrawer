@@ -26,6 +26,10 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
     window.addEventListener("message", event => {
       if (event.source === frame.contentWindow && event.data?.jsonrpc === "2.0")
         window.methods.push(event.data.method);
+      if (event.source === frame.contentWindow && event.data?.method === "ui/initialize")
+        frame.contentWindow.dispatchEvent(new frame.contentWindow.CustomEvent("openai:set_globals", {
+          detail: { globals: { safeArea: { insets: { left: 14 } } } },
+        }));
     });
     frame.srcdoc = html;
   }, contents[0].text);
@@ -35,6 +39,7 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
   const methods = () => page.evaluate(() => window.methods);
   await expect.poll(methods).toContain("ui/initialize");
   await expect(panel).toHaveAttribute("data-panel", "redact");
+  await expect(app.locator("body")).toHaveCSS("padding-left", "14px");
   const editor = panel.getByRole("textbox");
   await expect(editor).toHaveValue(text);
 
@@ -42,11 +47,13 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
     window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals } }));
   }, globals);
   await editor.fill("A local edit.");
-  await notify({ toolOutput: result });
+  await notify({ toolOutput: result, theme: "dark", safeArea: { insets: { top: 32, bottom: 20 } } });
+  await expect(app.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(app.locator("body")).toHaveCSS("padding-top", "32px");
   await expect(editor).toHaveValue("A local edit.");
 
   const voice = { text: "A second kite joined it.", voice: "af_nova" };
-  await notify({ toolInput: voice });
+  await notify({ toolInput: voice, toolOutput: result.structuredContent });
   await expect(panel).toHaveAttribute("data-panel", "voice");
   await expect(panel.locator("#v-reader")).toHaveText(voice.text);
   await expect(panel.locator("#v-voiceMeta")).toContainText("Nova");

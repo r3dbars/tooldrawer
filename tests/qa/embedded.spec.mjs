@@ -1,5 +1,5 @@
 import { devices } from "@playwright/test";
-import { test, expect, rpc } from "./fixture.mjs";
+import { test, expect, rpc, wav } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
@@ -16,21 +16,24 @@ const calls = [
 ];
 
 
-async function connect(page, request, models = false) {
-  const { resources } = await rpc(request, "resources/list");
+async function connect(page, request, models = false, host = "Claude") {
+  const headers = { "User-Agent": host + "-local-QA" };
+  const { resources } = await rpc(request, "resources/list", {}, headers);
   const { uri } = resources[0];
-  const { contents } = await rpc(request, "resources/read", { uri });
+  const { contents } = await rpc(request, "resources/read", { uri }, headers);
+  if (host === "ChatGPT") expect(contents[0]._meta.ui.domain).toBe("https://tooldrawer.app");
+  else expect(contents[0]._meta.ui.domain).toMatch(/\.claudemcpcontent\.com$/);
   await page.goto("/health");
   // The embedded bundle is self-contained. Serve its artwork locally and block model downloads.
   await page.route("**/*", async route => {
     const { pathname } = new URL(route.request().url());
     if (/^\/(art|examples)\/[a-z0-9.-]+$/.test(pathname))
       return route.fulfill({ response: await request.get(pathname) });
-    return models ? route.continue() : route.abort();
+    return models ? route.fallback() : route.abort();
   });
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe></iframe>`);
-  await page.evaluate(html => {
+  await page.evaluate(({ html, host }) => {
     const frame = document.querySelector("iframe");
     window.methods = [];
     window.saves = [];
@@ -40,16 +43,16 @@ async function connect(page, request, models = false) {
       const { method, params, id } = event.data;
       window.methods.push(method);
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
-      if (method === "ui/update-model-context") window.sent.push(params.structuredContent);
+      if (method === "ui/update-model-context") window.sent.push(params);
       if (id == null) return;
       const result = method === "ui/initialize" ? {
-        protocolVersion: params.protocolVersion, hostInfo: { name: "local-qa", version: "1" },
-        hostCapabilities: { updateModelContext: { text: {} }, downloadFile: {} }, hostContext: {},
+        protocolVersion: params.protocolVersion, hostInfo: { name: host, version: "1" },
+        hostCapabilities: { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
       } : {};
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
     });
     frame.srcdoc = html;
-  }, contents[0].text);
+  }, { html: contents[0].text, host });
   await page.waitForFunction(() => window.methods.includes("ui/notifications/initialized"), null, { timeout: 8000 });
   return uri;
 }
@@ -57,18 +60,29 @@ async function connect(page, request, models = false) {
 for (const [profile, { defaultBrowserType, ...options }] of [
   ["@mobile 320", { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true }],
   ["@mobile 390", { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }],
+  ["@mobile @iphone Duo cover", { viewport: { width: 466, height: 678 }, isMobile: true, hasTouch: true }],
+  ["@mobile @iphone Duo open", { viewport: { width: 951, height: 669 }, isMobile: true, hasTouch: true }],
   ["@mobile @android 412", devices["Pixel 7"]],
   ["@desktop 1280", devices["Desktop Chrome"]],
 ]) {
   test.describe(profile, () => {
     test.use(options);
-    test("@mcp @embedded direct tool results open accessible panels without sending context", async ({ page, request }) => {
-      const uri = await connect(page, request);
+    const routed = profile.includes("Duo cover");
+    const host = routed || profile.includes("1280") || profile.includes("390") ? "ChatGPT" : "Claude";
+    test(`@mcp @embedded ${host} ${routed ? "routed" : "direct"} results open accessible panels without sending context`, async ({ page, request }) => {
+      const uri = await connect(page, request, false, host);
       const app = page.frameLocator("iframe");
       const panel = app.getByRole("main");
       for (const [name, id, label, action, args = {}] of calls) {
         await test.step(name, async () => {
-          const result = await rpc(request, "tools/call", { name, arguments: args });
+          const invocation = routed ? { name: "open_tool", arguments: { tool_id: id, ...args } } : { name, arguments: args };
+          if (routed) {
+            await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+              jsonrpc: "2.0", method: "ui/notifications/tool-input", params,
+            }, "*"), invocation);
+            await expect(panel).toHaveAttribute("data-panel", id);
+          }
+          const result = await rpc(request, "tools/call", invocation);
           expect(result._meta.ui.resourceUri).toBe(uri);
           expect(result.structuredContent.tab).toBe(id);
           await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
@@ -116,8 +130,10 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     const click = name => panel.getByRole("button", { name, exact: true }).click();
     await expect(panel).toHaveAttribute("data-panel", id);
     if (id === "transcribe") {
-      await panel.locator("#tx-sampleBtn").click();
-      await expect(panel.locator("#tx-output")).toContainText(/fellow Americans/i, { timeout: 120_000 });
+      const picker = page.waitForEvent("filechooser");
+      await panel.locator("#tx-pickBtn").click();
+      await (await picker).setFiles("public/examples/story.mp4");
+      await expect(panel.locator("#tx-output")).toContainText(/red kite flew across the sky\b.*hear the ocean\b/is, { timeout: 120_000 });
       await panel.locator("#tx-txtBtn").click();
     } else {
       const ready = async () => {
@@ -144,18 +160,44 @@ for (const [name, id, , , args = {}] of calls.filter(([, id]) => id !== "voice")
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
     const file = await page.evaluate(() => window.saves[0]);
     expect(file.uri).toMatch(/^file:\/\/\/.+\.(wav|txt|png|srt|csv)$/i);
-    if (file.blob) expect(file.blob.length).toBeGreaterThan(1024);
-    else expect(file.text.trim().length).toBeGreaterThan(5);
+    if (file.uri.endsWith(".wav")) expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(0.1);
+    else if (id === "cutout") {
+      const { clear, solid } = await page.evaluate(async () => {
+        const img = new Image();
+        img.src = "data:image/png;base64," + window.saves[0].blob;
+        await img.decode();
+        const ctx = new OffscreenCanvas(img.width, img.height).getContext("2d");
+        ctx.drawImage(img, 0, 0);
+        const pixels = ctx.getImageData(0, 0, img.width, img.height).data;
+        let clear = 0, solid = 0;
+        for (let i = 3; i < pixels.length; i += 4) {
+          if (!pixels[i]) clear++;
+          if (pixels[i] >= 240) solid++;
+        }
+        return { clear, solid };
+      });
+      expect(clear).toBeGreaterThan(1000);
+      expect(solid).toBeGreaterThan(1000);
+    } else expect(file.text.trim().length).toBeGreaterThan(5);
+    if (id === "spreadsheet") expect(file.text).toMatch(/^\ufeff[\s\S]*43\.21/);
+    if (id === "extract") expect(file.text).toMatch(/Lemon dressing/i);
+    if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b/is);
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
     if (["transcribe", "redact", "caption", "spreadsheet", "extract"].includes(id)) {
       await click("Send to chat");
       await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
-      const text = await page.evaluate(() => JSON.stringify(window.sent[0]));
+      const [sent] = await page.evaluate(() => window.sent);
+      expect(sent).not.toHaveProperty("content");
+      const text = JSON.stringify(sent.structuredContent);
+      if (id === "transcribe") expect(sent.structuredContent.transcript).toBe(file.text.trim());
       if (id === "redact") {
         expect(text).not.toContain("alex@example.org");
         expect(file.text).not.toContain("alex@example.org");
       }
-      if (id === "caption") expect(text).toContain("An edited line.");
+      if (id === "caption") {
+        expect(text).toContain("An edited line.");
+        expect(sent.structuredContent).toEqual({ text: file.text });
+      }
       if (id === "spreadsheet") expect(text).toContain("43.21");
     }
   });

@@ -77,3 +77,33 @@ test("outcome searches distinguish similar audio and document tasks", () => {
     assert.equal(new Set(liveMatches.map((entry) => entry.id)).size, liveMatches.length);
   }
 });
+
+test("natural discovery questions list the drawer and prioritize the requested outcome", () => {
+  for (const query of ["Which ToolDrawer tools are ready?", "List all available tools", "What can ToolDrawer do?"]) {
+    const result = searchCatalog(query);
+    assert.equal(result.liveMatches.length, result.totalLive, query);
+    assert.equal(result.upcomingMatches.length, 2);
+  }
+  for (const [query, id] of [
+    ["Read this quote aloud", "voice"],
+    ["Read this ebook aloud", "audiobook"],
+    ["Remove background chatter from my voice memo", "clean-audio"],
+    ["Make subtitles for my meeting recording", "caption"],
+    ["Make an SRT from a voice memo", "caption"],
+    ["Subtitle my clip", "caption"],
+    ["Extract the totals from these receipt photos", "spreadsheet"],
+    ["Extract this spreadsheet from a photo", "spreadsheet"],
+    ["Read the text in this image", "extract"],
+    ["Trim the first ten seconds from my voice memo", "clip"],
+    ["Can you find a quote in my voice memo?", "clip"],
+    ["Turn this voice memo into a transcript", "transcribe"],
+    ["Remove background noise from my video", "clean-audio"],
+    ["Open ToolDrawer to subtitle an English video", "caption"],
+    ["Can you read this draft aloud?", "voice"],
+    ["Read my PDF aloud in chapters", "audiobook"],
+    ["Make a transparent PNG from this photo", "cutout"],
+    ["Hide contact details in my screenshot", "redact"],
+    ["Turn scanned receipts into a CSV", "spreadsheet"],
+    ["Extract this text from a screenshot", "extract"],
+  ]) assert.equal(searchCatalog(query).liveMatches[0]?.id, id, query);
+});

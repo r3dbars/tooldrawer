@@ -362,7 +362,7 @@ async function launch(name, tab, args) {
 for (const { name, tab } of DRAWERS) {
   await launch(name, tab, name === "read_aloud" ? { text: "Hello" } : {});
 }
-for (const { name } of FILE_DRAWERS) {
+for (const { name } of [...DRAWERS, { name: "open_tool" }]) {
   const rejected = await rpcResponse("tools/call", { name, arguments: { file: "example.pdf" } });
   assert(rejected.error?.code === -32602 && !rejected.result, `${name} must reject file arguments`);
 }

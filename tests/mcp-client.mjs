@@ -11,6 +11,19 @@ const tabs = {
   cutout: "cutout", extract: "extract", spreadsheet: "spreadsheet", caption: "caption",
   audiobook: "audiobook", clip: "clip",
 };
+// These exercise ToolDrawer discovery, separate from a chat model choosing a tool.
+const prompts = {
+  voice: "Read my draft aloud",
+  transcribe: "Turn this voice memo into a transcript",
+  redact: "Hide contact details in a screenshot",
+  "clean-audio": "Remove background chatter from my voice memo",
+  cutout: "Turn this photo into a transparent PNG",
+  extract: "Read the text in this image",
+  spreadsheet: "Extract the totals from these receipts",
+  caption: "Subtitle my clip",
+  audiobook: "Read this ebook aloud",
+  clip: "Find a quote in my voice memo",
+};
 const inputs = {
   read_aloud: { text: "The red kite flew home.", voice: "af_bella" },
   transcribe_audio: { hint: "Synthetic transcript" },
@@ -39,15 +52,17 @@ try {
     }
     return result.structuredContent;
   }
-  const catalog = await call("find_tool", {});
+  const catalog = await call("find_tool", { query: "Which ToolDrawer tools are ready?" });
   assert.deepEqual(catalog.readyNow.map(t => t.id).sort(), Object.values(tabs).sort());
   for (const [name, tab] of Object.entries(tabs)) {
     const args = inputs[name] || {};
-    const entry = catalog.readyNow.find(t => t.id === tab);
+    const { readyNow: [entry] } = await call("find_tool", { query: prompts[tab] });
+    assert.equal(entry?.id, tab, prompts[tab]);
     assert.equal(entry.webUrl, endpoint.origin + "/" + tab);
     for (const method of [name, "open_tool"]) {
-      const output = await call(method, method === name ? args : { tool_id: tab, ...args });
+      const output = await call(method, method === name ? args : { tool_id: entry.id, ...args });
       assert.equal(output.tab, tab);
+      assert.match(output.note, /press Play|sample|Review text|Set up chapters/, method);
       const fallback = new URL(output.webUrl);
       assert.equal(fallback.origin + fallback.pathname, entry.webUrl);
       for (const [key, value] of Object.entries(args)) assert.equal(output[key], value);

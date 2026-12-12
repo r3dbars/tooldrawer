@@ -27,6 +27,7 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
       if (method === "ui/update-model-context" || method === "ui/message") window.sent.push({ method, params });
       if (id == null) return;
       const reply = result => event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
+      if (method === "ui/update-model-context" && window.dropSend) return;
       if (method === "ui/update-model-context" && window.refuseSend) {
         return event.source.postMessage({ jsonrpc: "2.0", id, error: { code: -32000, message: "Refused" } }, "*");
       }
@@ -35,7 +36,7 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
       window.connectHost = () => reply({
         protocolVersion: params.protocolVersion,
         hostInfo: { name: "late-desktop-qa", version: "1" },
-        hostCapabilities: { updateModelContext: { text: {} } },
+        hostCapabilities: { updateModelContext: { text: {}, structuredContent: {} } },
         hostContext: { theme: "light" },
       });
     });
@@ -82,7 +83,16 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await send.click();
   await expect(app.locator("#v-err")).toContainText("Couldn’t send to chat");
   await expect(app.locator("#v-reader")).toHaveText(edited);
-  await page.evaluate(() => { window.refuseSend = false; window.sent = []; });
+  await page.clock.install();
+  await page.evaluate(() => { window.refuseSend = false; window.dropSend = true; window.sent = []; });
+  await send.click();
+  await expect(send).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => window.sent.length)).toBe(1);
+  await page.clock.fastForward(15100);
+  await expect(send).toBeEnabled();
+  await expect(app.locator("#v-err")).toContainText("Couldn’t send to chat");
+  await expect(app.locator("#v-reader")).toHaveText(edited);
+  await page.evaluate(() => { window.dropSend = false; window.sent = []; });
   await send.click();
   await expect(app.locator("#v-err")).toBeHidden();
   await expect.poll(() => page.evaluate(() => window.sent)).toMatchObject([{

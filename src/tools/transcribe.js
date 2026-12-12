@@ -1,5 +1,5 @@
 import { assetBase } from "./examples.js";
-import { save } from "./controls.js";
+import { resetPicker, save } from "./controls.js";
 import { tick } from "../ui/sfx.js";
 
 import { createEngine, modelError } from "./engine.js";
@@ -65,6 +65,8 @@ export function createTranscribeTool({
   onBusyChange,
   onCacheChanged,
   onSendToHost,
+  browserLink,
+  isStandalone,
   onOpenInVoice,
   onResult,
   isConnected,
@@ -88,7 +90,7 @@ export function createTranscribeTool({
   container.innerHTML = `
     <div class="tx">
       <div class="tx-hero" id="tx-drop">
-        <input id="tx-file" type="file" accept="audio/*,video/mp4,video/webm,video/quicktime,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
+        <input id="tx-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
         <button type="button" class="tx-input" id="tx-browse" aria-labelledby="tx-prompt" aria-describedby="tx-formats">
           ${icon("M2 11v2m3-6v10M8 4v16m4-12v8m4-14v20m3-15v10m3-6v2", "tx-wave")}
           <strong id="tx-prompt">Choose or drop an audio file</strong>
@@ -148,7 +150,7 @@ export function createTranscribeTool({
 
   const $ = (s) => container.querySelector(s);
   const dropEl = $("#tx-drop");
-  const fileInput = $("#tx-file");
+  let fileInput = $("#tx-file"), pickerTimer;
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
   const meterEl = $("#tx-meter");
@@ -493,22 +495,35 @@ export function createTranscribeTool({
 
   recBtn.addEventListener("click", toggleRecording);
 
+  function pickerHelp() {
+    showError("No file picker? Open ");
+    errEl.append(browserLink(), " in your browser.");
+  }
   function chooseAudio() {
     tick(true);
+    clearTimeout(pickerTimer);
     try {
       fileInput.click();
+      if (!isStandalone()) pickerTimer = setTimeout(() => {
+        if (!busy && !recorder && !container.hidden && errEl.hidden) pickerHelp();
+      }, 1000);
     } catch {
-      showError("File picker blocked. Open ToolDrawer in your browser to choose audio.");
+      pickerHelp();
     }
   }
+  fileInput.oncancel = () => {
+    clearTimeout(pickerTimer);
+    if (errEl.querySelector("a")) showError("");
+  };
   browseBtn.addEventListener("click", chooseAudio);
   pickBtn.addEventListener("click", chooseAudio);
 
-  fileInput.addEventListener("change", () => {
+  fileInput.onchange = () => {
+    clearTimeout(pickerTimer);
     const file = fileInput.files?.[0];
     fileInput.value = "";
     if (file && !container.hidden) handleFile(file);
-  });
+  };
 
   dropEl.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -593,6 +608,9 @@ export function createTranscribeTool({
       syncHostButton();
     },
     onDeactivate() {
+      clearTimeout(pickerTimer);
+      fileInput = resetPicker(fileInput);
+      if (errEl.querySelector("a")) showError("");
       resetActions();
       cancelJob();
       engine.deactivate();

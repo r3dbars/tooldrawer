@@ -1,82 +1,102 @@
-// Loaded only by the MCP document. Do not send a local result through a host
-// without an explicit choice. A refused request must not start a second save.
-import { el, button, line, setHostSave } from "../tools/controls.js";
+// Only installed in the MCP frame. A host save shares file contents, even
+// when it posts no chat message. Never retry it without another confirmation.
+import { el, button, line, setHostSave, browserLink } from "../tools/controls.js";
 
-function base64(blob) {
+function base64(blob, signal) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(reader.error);
+    reader.onabort = () => reject(signal.reason);
+    signal.addEventListener("abort", () => reader.abort(), { once: true });
     reader.onload = () => resolve(reader.result.split(",")[1]);
     reader.readAsDataURL(blob);
   });
 }
 
 export function installHostDownloads(app) {
-  let pending = false;
+  let pending;
   setHostSave(async (blob, name) => {
     if (pending) return false;
-    pending = true;
-    const dialog = el("dialog");
+    const dialog = pending = el("dialog", "host-save");
     const content = el("div", "studio");
-    dialog.style.cssText = "margin:auto;max-width:min(340px,94vw);background:#22221f;color:#fff;padding:16px;border:1px solid #666;border-radius:14px";
-    const message = el("p", "note");
-    message.style.overflowWrap = "anywhere";
-    const cancel = button("Close", () => dialog.close());
-    const actions = line(cancel);
+    const message = el("div", "note");
+    message.setAttribute("role", "status");
+    const close = button("Close", () => dialog.close());
+    // Keep Close first. Sandboxed frames may block the autofocus attribute,
+    // and holding Enter on Save must never grant consent.
+    message.id = "save-explanation";
+    dialog.setAttribute("aria-describedby", message.id);
+    const actions = line(close);
     dialog.append(content);
     content.append(message, actions);
     dialog.setAttribute("aria-label", "Save file");
     document.body.append(dialog);
     const isText = blob.type.startsWith("text/");
-    try {
-      if (!app.getHostCapabilities()?.downloadFile) {
-        message.textContent = isText ? "Select and copy your result." :
-          "This chat cannot save files. Open the tool in a browser and run it there to save a copy.";
-        if (isText) {
-          const area = el("textarea", "paper");
-          area.readOnly = true;
-          area.value = await blob.text();
-          content.insertBefore(area, actions);
-        } else {
-          const link = el("a", "studio-btn primary", "Open tool");
-          link.href = "https://tooldrawer.app/" + document.querySelector("main:not([hidden])").dataset.panel;
-          link.target = "_blank";
-          link.rel = "noopener noreferrer";
-          if (app.getHostCapabilities()?.openLinks) link.onclick = event => {
-            event.preventDefault();
-            app.openLink({ url: link.href }).catch(() => { message.textContent = link.href; });
-          };
-          actions.prepend(link);
-        }
+    const controller = new AbortController();
+    const { signal } = controller;
+
+    async function fallback(reason) {
+      actions.replaceChildren(close);
+      close.textContent = "Close";
+      message.textContent = reason + " ";
+      if (isText) {
+        message.append("Select and copy your result.");
+        const area = el("textarea", "paper");
+        area.setAttribute("aria-label", "Result to copy");
+        area.readOnly = true;
+        area.value = await blob.text();
+        content.insertBefore(area, actions);
       } else {
-        message.textContent = "Allow this chat app to receive the contents of " + name + " for download? No message will be posted.";
-        actions.prepend(button("Save via chat app", () => dialog.close("save"), true));
+        message.append("Open the tool in a browser and run it there to save a copy.");
+        const id = document.querySelector("main:not([hidden])").dataset.panel;
+        const link = browserLink(app, id);
+        link.className = "studio-btn primary";
+        link.textContent = "Open tool";
+        actions.prepend(link);
+        if (!app.getHostCapabilities()?.openLinks) {
+          message.append(" ", link.href);
+          message.style.userSelect = "text";
+        }
       }
-      async function choose() {
-        dialog.showModal();
-        await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+    }
+
+    async function download() {
+      actions.replaceChildren(close);
+      close.textContent = "Stop waiting";
+      close.focus();
+      message.textContent = "Waiting for the chat app. The file may still save if you stop waiting.";
+      try {
+        const resource = { uri: "file:///" + encodeURIComponent(name), mimeType: blob.type.split(";")[0] || "application/octet-stream" };
+        // Preserve the CSV byte order mark for spreadsheets opened in Excel.
+        if (isText) resource.text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await blob.arrayBuffer());
+        else resource.blob = await base64(blob, signal);
+        if (!dialog.open) return;
+        const result = await app.downloadFile({ contents: [{ type: "resource", resource }] }, { signal, timeout: 60000 });
+        if (!dialog.open) return;
+        if (!result.isError) return dialog.close("saved");
+      } catch (error) {
+        if (!dialog.open) return;
+        if (error.code === -32001 || /timed? ?out/i.test(error.message))
+          return fallback("The chat app did not confirm the save. Check Downloads before retrying.");
       }
-      await choose();
-      if (dialog.returnValue !== "save") return false;
-      const resource = { uri: "file:///" + name, mimeType: blob.type.split(";")[0] || "application/octet-stream" };
-      if (isText) resource.text = await blob.text();
-      else resource.blob = await base64(blob);
-      const result = await app.downloadFile({ contents: [{ type: "resource", resource }] }, { timeout: 600000 })
-        .catch(() => ({ isError: true }));
-      if (!result.isError) return true;
-      message.textContent = "Download did not finish. You can try again.";
-      actions.replaceChildren(cancel);
-      await choose();
-      return false;
-    } catch {
-      message.textContent = "Could not prepare this download. Try the tool in your browser.";
-      actions.replaceChildren(cancel);
-      if (!dialog.open) dialog.showModal();
+      await fallback("Download did not finish. You can try again.");
+    }
+
+    try {
+      if (app.getHostCapabilities()?.downloadFile) {
+        message.textContent = "Allow this chat app to receive the contents of " + name + " for download? ToolDrawer won’t add it to the assistant’s context.";
+        actions.append(button("Save via chat app", download, true));
+      } else {
+        await fallback("This chat cannot save files.");
+      }
+      dialog.showModal();
+      close.focus({ preventScroll: true });
       await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
-      return false;
+      return dialog.returnValue === "saved";
     } finally {
-      pending = false;
+      controller.abort();
       dialog.remove();
+      pending = null;
     }
   });
 }

@@ -90,6 +90,7 @@ const STOPWORDS = new Set([
   "a", "an", "and", "any", "are", "can", "do", "does", "for", "from", "get", "have", "help",
   "i", "in", "is", "it", "me", "my", "of", "on", "or", "please", "so", "some", "something",
   "that", "the", "this", "to", "tool", "tools", "tooldrawer", "with", "you", "your", "want",
+  "list", "all", "available", "ready", "show", "now",
   "need", "there", "what", "which", "who", "how", "into", "out", "up", "be", "has", "got",
 ]);
 
@@ -104,7 +105,7 @@ const PHRASES = [
   [/\bextract\s+(?:an?\s+)?(tables?|receipts?|invoices?)\b/g, " $1 "],
   [/\bout[\s-]*loud\b/g, " aloud "],
   [/\bvoice[\s-]*notes?\b/g, " memo "],
-  [/\bbackground[\s-]+noise\b/g, " denoise "],
+  [/\bbackground[\s-]+(?:noise|chatter|hiss)\b/g, " denoise "],
   [/\bno[\s-]*background\b/g, " cutout "],
 ];
 
@@ -196,11 +197,22 @@ export function searchCatalog(query) {
     return { ...base, liveMatches: [...live], upcomingMatches: [...soon] };
   }
 
+  // A requested output usually matters more than the source format. Keep
+  // secondary matches for genuinely multi-step tasks.
+  const outcome = [
+    ["caption", /\b(?:subtitles?|srt|vtt|captions?)\b/],
+    ["clip", /\b(?:trim|soundbite)\b|\b(?:find|save|clip|cut)\b.*\bquotes?\b/],
+    ["spreadsheet", /\b(?:csv|spreadsheet|excel)\b|\b(?:receipts?|invoices?)\b.*\btotals?\b|\btotals?\b.*\b(?:receipts?|invoices?)\b/],
+    ["audiobook", /\b(?:ebooks?|audiobooks?)\b/],
+    ["extract", /\bread (?:the )?(?:text|words) (?:in|on|from) (?:this |the |an? )?(?:image|photo|screenshot)\b/],
+  ].find(([, pattern]) => pattern.test(phrase))?.[0];
   const scored = TOOLS_CATALOG.map((entry, index) => ({
     entry,
     index,
     ...scoreTool(entry, tokens, phrase),
   }));
+  const preferred = scored.find(row => row.entry.id === outcome);
+  if (preferred) preferred.score += 8;
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
   const floor = Math.max(2, top * 0.4);
