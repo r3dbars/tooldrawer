@@ -44,20 +44,47 @@ test("@showcase the three tool icons peek out, then the drawer becomes the first
   const center = mark.x + mark.width / 2;
   expect(first.x).toBeGreaterThan(center);
   expect(first.x).toBeLessThan(center + mark.width * 71 / 840);
-  await page.clock.fastForward(740);
-  const landing = await page.locator(".landing-mark").boundingBox();
-  const dock = await page.locator(".home-mark > svg").boundingBox();
-  for (const key of ["x", "y", "width", "height"])
-    expect(Math.abs(landing[key] - dock[key])).toBeLessThan(1);
-  await page.clock.fastForward(100);
-  await expect(page.locator(".landing-mark")).toHaveCount(0);
+  await page.clock.fastForward(400);
+  const exit = await canvas.boundingBox();
+  expect(exit.x).toBeCloseTo(mark.x, 1);
+  expect(exit.y).toBeCloseTo(mark.y, 1);
+  await page.clock.fastForward(440);
+  await expect(page.locator(".opening")).toBeVisible();
+  await expect(page.locator(".home-mark")).toBeHidden();
   await expect(canvas).toBeHidden();
+});
+
+test("@showcase only sound and Skip tour appear in the header until the homepage", async ({ page }) => {
+  await pauseIntro(page);
+  const nav = page.locator(".mast .nav");
+  const sound = nav.getByRole("button", { name: "Sound effects" });
+  const skip = nav.getByRole("link", { name: "Skip tour" });
+  const checkHeader = async () => {
+    await expect(nav.locator(":scope > :visible")).toHaveCount(2);
+    await expect(sound).toBeInViewport();
+    await expect(skip).toBeInViewport();
+    expect((await sound.boundingBox()).x).toBeGreaterThan(page.viewportSize().width / 2);
+  };
+  await checkHeader();
+  await sound.click();
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator(".word.running")).toBeVisible();
+  await page.clock.fastForward(5700);
+  await expect(page.locator(".opening")).toBeVisible();
+  await checkHeader();
+  await sound.click();
+  await expect(sound).toHaveAttribute("aria-pressed", "false");
+  await skip.click();
+  await expect(nav.locator(".home-mark .td-wordmark")).toBeVisible();
+  await expect(page.locator(".welcome h1")).toHaveText("Give your AI a tool drawer.");
+  await expect(sound).toBeHidden();
+  await expect(skip).toBeHidden();
 });
 
 test("@showcase the title and square drawer icons share rounded outer corners", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#story");
-  const marks = page.locator(".home-mark > svg, .stage .drawer-t, .stage .app-t");
+  const marks = page.locator(".stage .drawer-t, .stage .app-t");
   await expect(page.locator(".kit .drawer-t")).toHaveCount(1);
   await expect(page.locator(".stage .drawer-t rect")).toHaveCount(0);
   await expect(page.locator(".stage .app-t")).toHaveCount(3);

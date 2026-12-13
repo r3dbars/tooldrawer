@@ -1,4 +1,4 @@
-import { iconSvg, wordmarkSvg } from "../brand.js";
+import { wordmarkSvg } from "../brand.js";
 
 const hosts = [
   ["ChatGPT", "openai", "chatgpt"],
@@ -9,8 +9,7 @@ const glyph = path => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 export const navigation = `
 <header class="mast">
  <nav class="nav" aria-label="Primary">
-  <a class="home-mark" href="/" aria-label="ToolDrawer home">${iconSvg}<span class="catalog-only">${wordmarkSvg}</span></a>
-  <span class="demo-label">Demo</span>
+  <a class="home-mark catalog-only" href="/" aria-label="ToolDrawer home"><span>${wordmarkSvg}</span></a>
   <div class="catalog-only catalog-links">
     <a href="#drawer">Tools</a>
     <a href="#faq">Q&amp;A</a>

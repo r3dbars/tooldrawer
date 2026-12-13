@@ -4,8 +4,7 @@
 .nav{display:flex;align-items:center;position:relative;width:min(90%,1140px);height:var(--mast-height);margin:auto;gap:24px;font:630 16px/1 var(--sans);letter-spacing:-.03em}
 .nav a,.nav button{display:inline-flex;align-items:center;justify-content:center;min-height:44px;text-decoration:none;cursor:pointer}
 .home-mark{margin-right:auto}
-.home-mark>svg{width:44px;height:44px}
-.nav #sound{border:none;background:none;color:var(--signal-ink);min-width:44px;border-radius:24px}
+.nav #sound{margin-left:auto;border:none;background:none;color:var(--signal-ink);min-width:44px;border-radius:24px}
 #sound svg{width:22px}
 #sound[aria-pressed=true]{background:#5421e210}
 #sound[aria-pressed=false] .audible,#sound[aria-pressed=true] .muted{display:none}
@@ -145,12 +144,11 @@
 .stage .restart{margin-inline:auto}
 .stage .ask :focus-visible{outline-color:#fffaf0}
 html:not([data-arrival]) :is(.hero,#story),
-html:is(:not([data-arrival]),[data-at-tools]) :is(.home-mark>svg,#sound,.skip),
+html:is(:not([data-arrival]),[data-at-tools]) :is(#sound,.skip),
 [data-arrival]:not([data-at-tools]) .catalog-only,
 [data-arrival=splash] :is(main>.wrap,.welcome,.foot),
 [data-arrival=tour] .hero{display:none}
 [data-arrival=splash] .mast{background:transparent;z-index:11}
-[data-arrival]:not([data-at-tools]) .nav{border-color:transparent}
 [data-arrival=tour]:not([data-at-tools]) .mast{background:#f1ecff}
 [data-arrival=tour] .opening.intro .question{animation:appear .38s both}
 [data-arrival=tour] .opening.intro .file{animation:appear .4s .28s both}
@@ -160,8 +158,7 @@ html:is(:not([data-arrival]),[data-at-tools]) :is(.home-mark>svg,#sound,.skip),
  [data-arrival=tour] .opening.intro :is(.question,.file){animation:none}
 }
 [data-arrival=splash],[data-arrival=splash] body{background:#5421e2}
-[data-arrival=splash] .skip{color:white}
-[data-arrival=splash] :is(.home-mark,#sound,#story),
+[data-arrival=splash] .nav :is(.skip,#sound){color:var(--intro-controls,white)}
 [data-arrival=splash] .word:not(.running) :is(.initial,.spelling){visibility:hidden}
 [data-arrival=splash] #story{display:none}
 .hero{position:absolute;inset:0;height:100dvh;z-index:10;display:grid;place-items:center;color:#fffaf0;background:#5421e2;overflow:clip;pointer-events:none}
@@ -171,12 +168,8 @@ html:is(:not([data-arrival]),[data-at-tools]) :is(.home-mark>svg,#sound,.skip),
 .word canvas{position:absolute;left:0;top:50%;translate:-50% -50%;visibility:hidden}
 .word.running .initial{visibility:hidden}
 .word.running canvas{visibility:visible}
-.word .landing-mark{position:absolute;left:0;top:50%;translate:-50% -50%;width:44px;height:44px}
 
 .word .tagline{position:absolute;top:104%;left:0;width:100%;text-align:center;font:570 clamp(17px,3.7cqw,32px)/1.15 var(--sans);letter-spacing:-.04em;opacity:var(--tagline,0)}
-.demo-label{display:none}
-[data-arrival=tour]:not([data-at-tools]) .demo-label{display:block;margin-right:auto;color:#655c79}
-[data-arrival=tour]:not([data-at-tools]) .home-mark{margin-right:0}
 .stage #again{padding-top:clamp(12px,3svh,32px);gap:clamp(25px,4svh,42px)}
 .stage #voice{width:min(100%,495px);margin-inline:auto}
 .stage #voice .tool{width:100%}
