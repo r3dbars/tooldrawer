@@ -144,6 +144,23 @@ test("@showcase first visit docks the drawer before typing and reveals navigatio
   expect(frames).toHaveLength(count);
 });
 
+test("@showcase @iphone Duo chat clears the purple intro from the viewport edges", async ({ page }) => {
+  // The screenshot has a 1127 × 1711 content area, with ~2.95 pixels per CSS pixel.
+  await page.setViewportSize({ width: 382, height: 580 });
+  await page.goto("/");
+  await expect(page.locator(".word.running")).toBeVisible();
+  const cover = page.locator(".hero");
+  // Safari can keep tinting its bars from a fixed cover even after it is clipped.
+  await expect(cover).toHaveCSS("position", "absolute");
+  expect(await cover.boundingBox()).toMatchObject({ x: 0, y: 0, width: 382, height: 580 });
+  await expect(page.locator(".opening")).toHaveClass(/ready/);
+  for (const selector of ["html", "body", ".mast", "#story"])
+    await expect(page.locator(selector)).toHaveCSS("background-color", "rgb(241, 236, 255)");
+  await expect(page.locator(".bridge")).toBeInViewport({ratio:.99});
+  await expect(page.locator(".connect")).toHaveText("Scroll to connect ToolDrawer");
+  await expect(page.locator(".tools-nav")).toBeHidden();
+});
+
 test("@showcase scrolling the short phone intro skips straight to chat and connects on scroll", async ({ page }) => {
   await page.setViewportSize({width:320,height:568});
   await page.goto("/");

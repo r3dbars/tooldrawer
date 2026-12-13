@@ -63,7 +63,7 @@ export function initLogo(startStory) {
   document.addEventListener("focusin", settle, options);
   document.addEventListener("visibilitychange", () => { if (document.hidden) settle(); }, options);
   reduced.addEventListener("change", skip, options);
-  if (!ctx || getComputedStyle(cover).position !== "fixed" || reduced.matches || location.hash || scrollY > 0 || document.hidden) {
+  if (!ctx || getComputedStyle(cover).position !== "absolute" || reduced.matches || location.hash || scrollY > 0 || document.hidden) {
     skip();
     return settle;
   }

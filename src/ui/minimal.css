@@ -131,11 +131,11 @@ main :focus-visible{scroll-margin-top:78px}
 .mast :focus-visible,.hero :focus-visible,.stage .ask :focus-visible{outline-color:#fffaf0}
 .instrument :focus-visible,.wrap :focus-visible{outline-color:#5421e2}
 
-/* The cover never occupies scroll space. The chat and the dock are at their
-   final coordinates throughout, including when a visitor skips the intro. */
+/* iOS Safari can keep a fixed cover’s purple tint on the browser bars after
+   the cover disappears. Anchor it to the page instead. Scrolling ends the intro. */
 html[data-arrival=splash],html[data-arrival=splash] body{background:#5421e2}
 html[data-arrival=chat],html[data-arrival=chat] body{background:#f1ecff}
-[data-arrival] .hero{position:fixed;inset:0;z-index:10;display:grid;align-items:center;padding:0;pointer-events:none}
+[data-arrival] .hero{position:absolute;inset:0;height:100dvh;z-index:10;display:grid;align-items:center;padding:0;pointer-events:none}
 [data-arrival] .showroom>:not(.word){display:none}
 [data-arrival] .showroom{width:min(89%,880px,300svh);max-width:none}
 [data-arrival=splash] .word:not(.running) .spelling,
