@@ -415,6 +415,18 @@ export function createTranscribeTool({
     onResult?.({ tool: "transcribe" });
   }
 
+  // Only an intentional paste starts lookup. Chat input, deep links and
+  // typed edits remain previews until the user explicitly submits them.
+  link.addEventListener("paste", event => {
+    const id = youtubeId(event.clipboardData?.getData("text/plain"));
+    if (!id || busy || recorder) return;
+    event.preventDefault();
+    event.stopPropagation();
+    link.value = videoUrl(id);
+    link.blur();
+    form.requestSubmit();
+  });
+
   // A complete timestamped paste is already ready to review.
   form.addEventListener("paste", event => {
     const text = event.clipboardData?.getData("text/plain");
@@ -473,6 +485,7 @@ export function createTranscribeTool({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.cues?.length) {
+        if (data?.error === "busy") failure = "Too many requests. Try again in a minute.";
         if (data?.error === "lookup_blocked") failure = "YouTube blocked the lookup. Try an option below.";
         if (data?.error === "no_captions") failure = "No public captions found. Choose Audio to transcribe your own file.";
         if (data?.error === "video_unavailable") failure = "YouTube couldn’t open this video. Check the link.";

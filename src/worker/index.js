@@ -732,7 +732,7 @@ export default {
 
     if (url.pathname.startsWith("/api/youtube/")) {
       if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
-      return youtubeResponse(url.pathname.slice("/api/youtube/".length));
+      return youtubeResponse(url.pathname.slice("/api/youtube/".length), fetch, env);
     }
 
     if (url.pathname === "/.well-known/openai-apps-challenge" && isReadMethod) {

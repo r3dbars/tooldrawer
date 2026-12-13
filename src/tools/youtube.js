@@ -9,7 +9,7 @@ export const youtubeForm = `
   <form id="yt-form" hidden>
     <label for="yt-url">YouTube video link</label>
     <input type="url" id="yt-url" placeholder="https://youtu.be/…" autocomplete="off" maxlength="2048" required>
-    <small>ToolDrawer sends the video ID to YouTube for public captions. No video download.</small>
+    <small>Paste a link to get public captions from YouTube. Only the video ID is sent.</small>
     <button id="yt-submit">Get transcript</button>
     <p id="yt-issue" role="alert" hidden></p>
     <details id="yt-import">

@@ -130,6 +130,7 @@ test("@youtube tab chooser rejects missing audio and windows, and releases late 
   await page.goto("/transcribe#youtube=" + id);
   const choose = async mode => {
     await page.evaluate(mode => { window.choice = mode; }, mode);
+    if (!await page.locator("#yt-share").isVisible()) await page.locator(".tab-guide summary").click();
     await page.locator("#yt-share").click();
   };
   const stopped = () => expect.poll(() => page.evaluate(() => window.tracks())).toEqual(["ended", "ended"]);
@@ -153,4 +154,33 @@ test("@youtube tab chooser rejects missing audio and windows, and releases late 
     await expect(page.locator("#yt-share")).toBeEnabled();
     await expect(page.locator("#tx-result")).toBeHidden();
   }
+});
+
+test("@youtube one paste requests only the public ID and exports the whole video without playback", async ({ page }) => {
+  const lookups = [], media = [];
+  page.on("request", r => {
+    if (r.resourceType() === "media" || /googlevideo|models\.tooldrawer/.test(r.url())) media.push(r.url());
+  });
+  await page.route("https://i.ytimg.com/**", route => route.abort());
+  const lines = Array.from({ length: 125 }, (_, i) => ({ ms: i * 12000, text: "Line " + i }));
+  await page.route("**/api/youtube/**", route => {
+    lookups.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search);
+    return route.fulfill({ json: { title: "Public talk", language: "en", cues: lines } });
+  });
+  await page.goto("/transcribe");
+  await page.locator("#tx-youtube").click();
+  const paste = text => page.locator("#yt-url").evaluate((input, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, text);
+  await paste("https://youtube.com.invalid/watch?v=" + id);
+  await paste(" https://youtu.be/" + id + "?si=do-not-forward&t=55 ");
+  await expect(page.locator(".yt-view")).toContainText("125 captions");
+  await expect(page.locator("#yt-url")).toHaveValue("https://www.youtube.com/watch?v=" + id);
+  const bytes = await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/);
+  expect(bytes.toString().trim().split("\n")).toHaveLength(125);
+  expect(bytes.toString()).toContain("[24:48] Line 124");
+  expect(lookups).toEqual(["/api/youtube/" + id]);
+  expect(media).toEqual([]);
 });

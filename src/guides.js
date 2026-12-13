@@ -290,7 +290,7 @@ export const guides = {
       "Check names and numbers against the recording, then copy the transcript or save it as TXT.",
     ],
     question: "Can I get a YouTube transcript?",
-    answer: "Choose YouTube, paste a link and select Get transcript. If that fails, copy the text from Show transcript on YouTube and paste it here. On desktop Chrome or Edge, you can also choose a tab and share its audio. Play the part you want, then stop sharing. Your device transcribes the English speech.",
+    answer: "Choose YouTube and paste a link. ToolDrawer looks for public captions automatically. If that fails, copy the text from Show transcript on YouTube and paste it here. On desktop Chrome or Edge, you can also choose a tab and share its audio. Play the part you want, then stop sharing. Your device transcribes the English speech.",
     related: ["caption", "clean-audio"],
   },
   redact: {

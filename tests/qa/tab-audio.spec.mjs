@@ -19,6 +19,7 @@ test("@youtube @transcribe capture speech from another tab and export it locally
   page.on("request", r => { if (/youtube|youtu\.be/.test(r.url().split("#")[0])) requests.push(r.url()); });
   await page.goto(route);
   await expect(page.locator(".tab-guide a")).toHaveAttribute("href", "https://www.youtube.com/watch?v=abcDE123_-4");
+  if (!await page.locator("#yt-share").isVisible()) await page.locator(".tab-guide summary").click();
   await page.locator("#yt-share").click();
   await expect(page.locator("#yt-finish")).toBeVisible();
   await expect(page.locator(".tab-live [role=timer]")).toHaveText(/0:0[1-9]/);
@@ -41,6 +42,7 @@ test("@youtube closing a silent shared tab stops capture without inventing speec
   await source.setContent("<title>ToolDrawer recording test 8613</title>");
   await page.bringToFront();
   await page.goto(route);
+  if (!await page.locator("#yt-share").isVisible()) await page.locator(".tab-guide summary").click();
   await page.locator("#yt-share").click();
   await expect(page.locator(".tab-live [role=timer]")).toHaveText(/0:0[1-9]/);
   await source.close();

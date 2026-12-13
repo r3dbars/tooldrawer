@@ -11,8 +11,18 @@ class CaptionError extends Error {
 
 // Bound decoded bytes even for chunked or compressed responses. Never follow
 // a redirect, carry user headers or return upstream URLs/errors to the client.
-async function read(request, url, options, limit) {
+async function read(request, url, options, limit, internal = false) {
   const res = await request(url, { ...options, redirect: "manual" });
+  if (internal && !res.ok) {
+    // Only the caption server can identify a missing track. An upstream
+    // gateway or a misconfigured secret can also produce a 404.
+    const code = res.headers.get("x-tooldrawer-caption-error");
+    if (res.status === 404 && code === "no_captions") throw new CaptionError(code, 404);
+    if (res.status === 422 && code === "video_unavailable") throw new CaptionError(code, 422);
+    if (res.status === 429) throw new CaptionError("busy", 503);
+    if (res.status === 503 && code === "lookup_blocked") throw new CaptionError(code, 503);
+    throw Error("Caption server unavailable");
+  }
   if ([403, 429].includes(res.status)) throw new CaptionError("lookup_blocked", 503);
   if (!res.ok || !res.body) throw Error("Unavailable");
   const reader = res.body.getReader(), decoder = new TextDecoder();
@@ -74,15 +84,38 @@ async function lookup(id, request, signal) {
     language: track.languageCode, automatic: !manual(track), cues };
 }
 
-export async function youtubeResponse(id, request = fetch) {
+// When configured, the same ToolDrawer lookup runs on our private caption
+// origin. Never forward request headers, user URLs or credentials to YouTube.
+async function fromOrigin(id, request, signal, env) {
+  const origin = new URL(env.CAPTION_ORIGIN);
+  if (origin.protocol !== "https:" || origin.origin !== env.CAPTION_ORIGIN ||
+      !/^[a-f0-9]{64}$/.test(env.CAPTION_TOKEN || "")) throw Error("Invalid caption configuration");
+  const data = JSON.parse(await read(request, origin.origin + "/captions/" + id, {
+    signal, headers: { authorization: "Bearer " + env.CAPTION_TOKEN },
+  }, 4000000, true));
+  const { title, language, automatic, cues } = data;
+  if (typeof title !== "string" || typeof language !== "string" || typeof automatic !== "boolean" ||
+      !Array.isArray(cues) || !cues.length || cues.length > 15000) throw Error("Bad caption data");
+  let remaining = 500000;
+  return { title: title.slice(0, 200), language: language.slice(0, 32), automatic,
+    cues: cues.map(({ ms, text }) => {
+      if (!Number.isSafeInteger(ms) || ms < 0 || typeof text !== "string" || !text.trim() ||
+          (remaining -= text.length) < 0) throw Error("Invalid caption");
+      return { ms, text };
+    }) };
+}
+
+export async function youtubeResponse(id, request = fetch, env = {}) {
   const headers = { "cache-control": "no-store", "access-control-allow-origin": "*",
     "cross-origin-resource-policy": "cross-origin", "x-content-type-options": "nosniff" };
   const reply = (data, status) => Response.json(data, { status, headers });
   if (!validVideoId(id)) return reply({ error: "invalid" }, 400);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const hosted = !!(env.CAPTION_ORIGIN || env.CAPTION_TOKEN);
+  const timer = setTimeout(() => controller.abort(), hosted ? 15000 : 12000);
   try {
-    const result = await lookup(id, request, controller.signal);
+    const result = hosted ? await fromOrigin(id, request, controller.signal, env)
+      : await lookup(id, request, controller.signal);
     return reply(result, 200);
   } catch (err) {
     if (err instanceof CaptionError) return reply({ error: err.message }, err.status);

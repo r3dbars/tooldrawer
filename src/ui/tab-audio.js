@@ -5,13 +5,13 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
   const box = document.createElement("div");
   box.className = "tab-audio";
   box.innerHTML = `
-    <div class="tab-guide">
-      <strong>Transcribe a playing tab</strong>
+    <details class="tab-guide">
+      <summary>Record tab audio instead</summary>
       <small><a target="_blank" rel="noopener noreferrer">Open video on YouTube ↗</a>
       Choose the video tab and turn on <b>Share tab audio</b>. Play the part you want, then stop sharing.</small>
       <button type="button" class="hw-btn" id="yt-share">Choose tab</button>
       <small>Only tab audio is recorded. It stays on this device. English, up to 30 minutes. First use downloads a 50 MB model.</small>
-    </div>
+    </details>
     <div class="tab-live" hidden>
       <strong role="status"></strong>
       <span role="timer"></span>
@@ -20,7 +20,7 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
       <button type="button" class="ghost" id="yt-discard">Discard</button>
     </div>
     <small role="alert" hidden></small>`;
-  importer.before(box);
+  importer.after(box);
   const $ = selector => box.querySelector(selector);
   const start = $("#yt-share"), error = $('[role="alert"]'), time = $('[role="timer"]');
   const finish = $("#yt-finish"), discard = $("#yt-discard");
@@ -141,6 +141,7 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
     },
     update(id, disabled) {
       start.disabled = disabled;
+      if (disabled && !active) guide.open = false;
       open.hidden = !id;
       if (id) open.href = videoUrl(id);
       else open.removeAttribute("href");
