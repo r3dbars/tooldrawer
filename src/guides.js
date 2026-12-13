@@ -290,7 +290,7 @@ export const guides = {
       "Check names and numbers against the recording, then copy the transcript or save it as TXT.",
     ],
     question: "Can I get a YouTube transcript?",
-    answer: "Choose YouTube, paste a public video link and select Get transcript. Search the captions and select a time to open that moment. If captions are unavailable, choose Audio and use a video or audio file you have permission to transcribe.",
+    answer: "Choose YouTube, paste a link and select Get transcript. If that fails, copy the text from Show transcript on YouTube and paste it here. On desktop Chrome or Edge, you can also choose a tab and share its audio. Play the part you want, then stop sharing. Your device transcribes the English speech.",
     related: ["caption", "clean-audio"],
   },
   redact: {
@@ -466,4 +466,21 @@ export function renderGuide(id) {
     </details>
     <nav aria-label="Related tools">${related.map(key =>
       `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`).join("")}</nav>`;
+}
+
+// Only needed after the first tool switch, when the guide module loads.
+export function updateGuide(guide, id) {
+  guide.hidden = false;
+  const canonical = document.querySelector('link[rel="canonical"]');
+  const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
+  document.title = title;
+  canonical.href = url;
+  document.querySelector('link[type="text/markdown"]').href = url + ".md";
+  document.querySelector('meta[name="description"]').content = description;
+  for (const [key, value] of Object.entries({ title, description, url, image })) {
+    document.querySelector('meta[property="og:' + key + '"]').content = value;
+  }
+  document.querySelector('script[type="application/ld+json"]').textContent = JSON.stringify(schema);
+  guide.innerHTML = renderGuide(id);
+  guide.dataset.tool = id;
 }

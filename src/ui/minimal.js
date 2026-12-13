@@ -17,7 +17,7 @@ export function initLogo(startStory) {
   const canvas = word.querySelector("canvas");
   const ctx = canvas.getContext("2d");
   const letters = word.querySelectorAll(".spelling path");
-  const dock = document.querySelector(".home-mark svg");
+  const dock = document.querySelector(".home-mark > svg");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let raf, landing, finished = false;
   // A suspended frame or a drawing failure must never strand the cover.

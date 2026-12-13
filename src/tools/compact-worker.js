@@ -118,6 +118,30 @@ export function compactWorker() {
         ner ? {} : await (await asset("tokenizer_config.json")).json(),
       );
       const labels = ner ? (await (await asset("config.json")).json()).id2label : null;
+      // Ettin labels subwords. Recover the rest of each word from the
+      // original token stream, including across overlapping inference windows.
+      function companyName(ids, start, end) {
+        // Bound context to the window overlap even for a single very long line.
+        let before = start > 1 ? tokenizer.decode(ids.slice(Math.max(1, start - 32), start)) : "";
+        let name = tokenizer.decode(ids.slice(start, end));
+        if (/^[\p{L}\p{M}\p{N}]/u.test(name)) {
+          const fragment = before.match(/[\p{L}\p{M}\p{N}'’-]+$/u)?.[0] ?? "";
+          name = fragment + name;
+          before = before.slice(0, before.length - fragment.length);
+        }
+        if (end < ids.length - 1 && /[\p{L}\p{M}\p{N}]$/u.test(name)) {
+          const after = tokenizer.decode(ids.slice(end, Math.min(ids.length - 1, end + 32)));
+          name += after.match(/^[\p{L}\p{M}\p{N}'’-]+/u)?.[0] ?? "";
+        }
+        name = name.trim();
+        // An isolated legal suffix can be the only labeled token.
+        if (/^(?:corporation|corp|inc|llc|ltd|limited|gmbh|plc)\.?$/i.test(name)) {
+          const prefix = before.match(/(?:^|\s)(\p{Lu}[\p{L}\p{M}\p{N}'’-]*,?)\s*$/u);
+          if (prefix) name = prefix[1] + " " + name;
+        }
+        return name;
+      }
+
       const result = [];
       for (const [i, line] of input.entries()) {
         tell(ner ? "Checking names…" : "Reading passages…", i / input.length);
@@ -145,7 +169,10 @@ export function compactWorker() {
               const sensitive = tag?.endsWith("-company_name") ||
                 (privateCopy && /-(?:first_name|last_name|user_name|street_address|customer_id|employee_id)$/.test(tag));
               if (start !== -1 && !sensitive) {
-                matches.add(tokenizer.decode(part.slice(start, j)).trim());
+                const offset = pos - 1;
+                matches.add(privateCopy
+                  ? tokenizer.decode(part.slice(start, j)).trim()
+                  : companyName(ids, offset + start, offset + j));
                 start = -1;
               }
               if (start === -1 && sensitive) start = j;

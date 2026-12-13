@@ -11,19 +11,27 @@ export const youtubeForm = `
     <input type="url" id="yt-url" placeholder="https://youtu.be/…" autocomplete="off" maxlength="2048" required>
     <small>ToolDrawer sends the video ID to YouTube for public captions. No video download.</small>
     <button id="yt-submit">Get transcript</button>
+    <p id="yt-issue" role="alert" hidden></p>
+    <details id="yt-import">
+      <summary>Paste a transcript</summary>
+      <small><span id="yt-open"></span> In the video description, choose Show transcript. Copy the text with timestamps and paste it here. It stays on your device.</small>
+      <textarea id="yt-paste" rows="4" aria-label="Transcript text" placeholder="0:00 Welcome…" spellcheck="false"></textarea>
+      <button type="button" class="hw-btn" id="yt-use">Use pasted transcript</button>
+    </details>
   </form>`;
 
-export function captionView(id, { title, cues, language, automatic }, browserLink) {
+export function captionView(id, { title, cues, language, automatic, pasted }, browserLink) {
   const view = el("div", "yt-view");
   const image = el("img");
   image.alt = "";
   image.referrerPolicy = "no-referrer";
   image.onerror = () => image.remove();
-  image.src = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
+  if (!pasted) image.src = "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg";
   const heading = el("div", "yt-heading");
   const info = el("div");
-  info.append(el("strong", "", title), el("small", "", [language, automatic ? "Auto captions" : "YouTube captions"].join(" · ")));
-  heading.append(image, info);
+  info.append(el("strong", "", title), el("small", "", pasted ? "Pasted on this device" : [language, automatic ? "Auto captions" : "YouTube captions"].filter(Boolean).join(" · ")));
+  if (!pasted) heading.append(image);
+  heading.append(info);
   const search = el("input");
   search.type = "search";
   search.placeholder = "Search transcript";
@@ -39,6 +47,11 @@ export function captionView(id, { title, cues, language, automatic }, browserLin
     for (; index < end; index++) {
       const { ms, text, time } = filtered[index];
       const row = el("div");
+      if (ms == null) {
+        row.textContent = text;
+        list.append(row);
+        continue;
+      }
       const link = browserLink();
       link.href = videoUrl(id) + "&t=" + Math.floor(ms / 1000) + "s";
       link.textContent = time;
@@ -51,7 +64,9 @@ export function captionView(id, { title, cues, language, automatic }, browserLin
   more.onclick = () => {
     const next = list.childElementCount;
     append();
-    list.children[next]?.firstChild.focus();
+    const row = list.children[next];
+    row.tabIndex = -1;
+    (row.querySelector("a") || row).focus();
   };
   search.oninput = () => {
     const phrase = search.value.trim().toLowerCase();

@@ -64,9 +64,11 @@ Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, micropho
 
 ## Voice inside a chat
 
-Run `npm run qa -- --grep 'restricted Voice|real embedded resource'`. The T3 Code case uses a sandbox with scripts and forms enabled and an opaque origin. It checks the playback clock and decodes the exported Nova WAV. The other cases cover a normal origin, a refused frame, a mismatched frame identity and a local device voice. A device preview cannot export a Kokoro WAV.
+Run `npm run qa -- --grep 'restricted Voice|real embedded resource|Grok Bot simulation'`. The T3 Code case uses a sandbox with scripts and forms enabled and an opaque origin. It checks the playback clock and decodes the exported Nova WAV. The other cases cover a normal origin, a refused frame, a mismatched frame identity and a local device voice. A device preview cannot export a Kokoro WAV.
 
-For client acceptance, use the full `https://tooldrawer.app/mcp` endpoint in T3 Code, Codex, Claude and ChatGPT. Record the client version and release for each test. Start a fresh conversation and ask “Use ToolDrawer to read ‘The red kite sailed over the dunes.’ with Nova.” Verify that the panel shows the sentence and Nova, press Play, listen to the line and check the WAV. Record tool access, inline rendering, speech and export separately. If playback fails, record the visible message and use Device & privacy → Copy diagnostics. Keep drafts out of reports.
+The Grok Bot simulations use a scripts-only sandbox. One delays the player for six seconds and checks inline playback. The other interrupts startup, checks that only a user click opens the original chat draft, and verifies that Michael plays and exports a non-silent WAV in the browser. Private edits must stay out of the link. A browser export counts separately from inline playback.
+
+For client acceptance, use the full `https://tooldrawer.app/mcp` endpoint in T3 Code, Codex, Grok Bot, Claude and ChatGPT. Record the client version and release for each test. Start a fresh conversation and ask “Use ToolDrawer to read ‘The red kite sailed over the dunes.’ with Nova.” Verify that the panel shows the sentence and Nova, press Play, listen to the line and check the WAV. Record tool access, inline rendering, speech and export separately. If playback fails, record the visible message and use Device & privacy → Copy diagnostics. Keep drafts out of reports.
 
 ## Reproduce a Voice complaint
 

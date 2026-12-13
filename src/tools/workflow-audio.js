@@ -310,7 +310,7 @@ function clips(ctx, pcm, events, sound, words = events) {
     out.replaceChildren();
   };
   q.oninput = filter;
-  list.style.cssText = "max-height:32vh;overflow:auto";
+  list.style.cssText = "max-height:32vh;overflow:auto;grid-auto-rows:max-content";
   ctx.show(
     note(
       sound

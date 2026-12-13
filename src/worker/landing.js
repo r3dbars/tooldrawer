@@ -84,7 +84,6 @@ function liveCard(t, index) {
   return `<a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-status="live" data-cat="${esc(t.category.toLowerCase())}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.fullName)}">
   <h2>${esc(t.name)}</h2>
   <p>${esc(t.tagline)}</p>
-  <span class="open">${OUT}</span>
   ${art}
 </a>`;
 }
@@ -162,20 +161,15 @@ button{font-family:inherit}
 .local{gap:7px;font-size:15px;color:#484743}
 .local svg{width:20px;stroke-width:1.7;color:var(--ink)}
 .grid-live,.grid-soon{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-.live{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:start;text-decoration:none;background:linear-gradient(115deg,#fff 15%,#fdfbf7);overflow:hidden;border:1px solid #d7d3ca;border-radius:20px;padding:clamp(20px,2vw,26px);min-height:clamp(180px,15vw,195px);box-shadow:inset 0 0 0 1px #ffffffb3,0 1px 2px #37280508,0 6px 14px -9px #37280512;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
-.live h2{font-size:clamp(26px,2.85vw,37px);font-weight:750;letter-spacing:-.055em;line-height:1.12;margin:0}
-.live p{font-size:clamp(15px,1.35vw,17px);line-height:1.38;letter-spacing:-.022em;color:#55534f;margin:7px 0 18px;width:59%;text-wrap:pretty}
+.live{position:relative;isolation:isolate;display:flex;justify-content:center;flex-direction:column;align-items:start;text-decoration:none;background:linear-gradient(115deg,#fff 15%,#fdfbf7);overflow:hidden;border:1px solid #d7d3ca;border-radius:20px;padding:clamp(20px,2vw,26px);min-height:clamp(154px,13vw,168px);box-shadow:inset 0 0 0 1px #ffffffb3,0 1px 2px #37280508,0 6px 14px -9px #37280512;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
+.live h2{max-width:59%;text-wrap:balance;font-size:clamp(26px,2.85vw,37px);font-weight:750;letter-spacing:-.055em;line-height:1.12;margin:0}
+.live p{font-size:clamp(15px,1.35vw,17px);line-height:1.38;letter-spacing:-.022em;color:#55534f;margin:7px 0 0;width:59%;text-wrap:pretty}
 .live img{object-fit:contain;position:absolute;z-index:-1;width:46%;height:93%;right:1%;top:50%;transform:translateY(-49%);transition:transform .45s var(--ease)}
 .live:not([data-tool=voice],[data-tool=transcribe]) img{height:80%;width:38%;right:3%}
-.open{width:36px;height:36px;border:1px solid #cac6bd;background:#f2ecff;color:#5421e2;border-radius:50%;display:grid;place-items:center;margin-top:auto;box-shadow:0 1px 2px #3728050c;transition:background .18s,color .18s,border-color .18s}
-.open svg{width:26px;stroke-width:1.8;transition:transform .24s var(--ease)}
 @media(hover:hover){
   .live:hover{transform:translateY(-2px);border-color:#b198ef;box-shadow:0 2px 4px #41270c08,0 12px 22px -12px #41270c2b}
   .live:hover img{transform:translateY(-51%) scale(1.035)}
-  .live:hover .open{color:white;background:var(--ink);border-color:var(--ink)}
-  .live:hover .open svg{transform:translate(1px,-1px)}
 }
-.live:is(:focus-visible,:active) .open{background:var(--signal);border-color:var(--signal);color:var(--ink)}
 .live:active{transform:translateY(1px);box-shadow:none}
 #soonGroup{margin-top:22px;border-top:1px solid var(--line-2)}
 summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;font-weight:570;letter-spacing:-.02em;padding:17px 4px}
@@ -298,7 +292,7 @@ html.is-dragging .drop-veil{display:grid}
 @media(max-width:760px){
   .local{display:none}
   .grid-live{grid-template-columns:1fr}
-  .live{min-height:156px}
+  .live{min-height:134px}
   .live img{width:43%;max-width:212px;right:2%}
   .search{height:48px;padding-left:13px}
   .search kbd{display:none}
@@ -312,11 +306,9 @@ html.is-dragging .drop-veil{display:grid}
   .pills{width:100%;justify-content:space-between;gap:0}
   .pill-btn{padding:0 min(2vw,12px);font-size:clamp(13px,3.65vw,15px)}
   .grid-live{gap:11px}
-  .live{padding:15px 17px;min-height:142px;border-radius:17px}
+  .live{padding:15px 17px;border-radius:17px}
   .live h2{font-size:clamp(23px,7vw,29px)}
-  .live p{font-size:15px;margin:5px 0 10px;text-wrap:balance}
-  .open{width:33px;height:33px}
-  .open svg{width:22px}
+  .live p{font-size:15px;margin:5px 0 0;text-wrap:balance}
   .live img{width:45%;right:1%;max-width:206px}
   .foot{flex-direction:column;gap:13px}
   .foot nav{margin:0;gap:16px;flex-wrap:wrap;justify-content:center}
@@ -468,8 +460,12 @@ ${iconLinks}
 <script>
 // Decide before first paint. Without storage or JavaScript, keep the standard homepage.
 try {
-  if (!location.hash && !matchMedia("(prefers-reduced-motion: reduce)").matches &&
-      !localStorage.getItem("td-intro-seen") && performance.getEntriesByType("navigation")[0]?.type !== "back_forward") {
+  if (localStorage.getItem("td-intro-seen")) {
+    // Story fragments still open the full walkthrough. Setup opens over the catalog.
+    if (!location.hash || /^#(drawer|how|add(-[a-z]+)?)$/.test(location.hash))
+      document.documentElement.dataset.catalog = "";
+  } else if (!location.hash && !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+      performance.getEntriesByType("navigation")[0]?.type !== "back_forward") {
     document.documentElement.dataset.arrival = "splash";
     // A failed bundle must never leave the site behind a cover.
     window.tdIntroTimeout = setTimeout(() => {
@@ -487,8 +483,9 @@ ${navigation}
   ${hero}
   ${STORY_HTML}
   <div class="wrap">
-  ${samples}
   <section id="drawer" aria-label="Tool drawer">
+    <h1 class="catalog-only sr">ToolDrawer</h1>
+    ${samples}
     <div class="browse">
       <h2>Use the tools here</h2>
       <div class="search" role="search">

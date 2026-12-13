@@ -12,7 +12,8 @@ const add = `<a class="btn btn-signal install" tabindex="0" data-open-add aria-h
 export const navigation = `
 <header class="mast">
  <nav class="nav" aria-label="Primary">
-  <a class="home-mark" href="/" aria-label="ToolDrawer home">${BRAND.iconSvg}</a>
+  <a class="home-mark" href="/" aria-label="ToolDrawer home">${BRAND.iconSvg}<span class="catalog-only">${BRAND.wordmarkSvg}</span></a>
+  <a class="catalog-only tour" href="#story" aria-label="Take a tour">Tour</a>
   <a aria-label="View tools" href="#drawer" class="tools-nav">Tools</a>
   <button id="sound" type="button" aria-label="Sound effects" title="Turn on sound effects" aria-pressed="false">
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h4l5-4v14l-5-4H2z"/><path class="muted" d="m16 10 5 5m0-5-5 5"/><path class="audible" d="M15 9q3 3 0 6m3-9q6 6 0 12"/></svg>
@@ -69,79 +70,159 @@ function player(id, label) {
   return `<div class="sample">
     <button type="button" data-sample aria-label="Play ${label}">
       <span class="transport">${play}</span>
-      <span class="track">${label}
+      <span class="track"><span>${label}</span>
         <svg aria-hidden="true" viewBox="0 0 260 104" preserveAspectRatio="none">
           <use href="#wave-${id}" stroke="currentColor"/>
           <use href="#wave-${id}" stroke="#ff6332"/>
           <defs><path id="wave-${id}" d="${bars}"/></defs>
         </svg>
       </span>
+      <span class="duration" aria-hidden="true">${id === "spot" ? "0:06" : "0:05"}</span>
     </button>
     <audio preload="none" src="/examples/${id}.mp3"></audio>
   </div>`;
 }
 
 export const samples = `
-<section class="examples" aria-labelledby="tryTitle">
-  <h2 id="tryTitle">Try it in your browser</h2>
+<section class="examples" aria-label="Try the tools" aria-roledescription="carousel">
+  <button class="demo-timer" type="button" aria-label="Pause automatic rotation" hidden>
+    ${glyph("M8 5v14M16 5v14")}${play}
+  </button>
+  <div class="demo-nav" role="tablist" aria-label="Examples">
+    <button type="button" role="tab" id="tab-voice" aria-controls="demo-voice" aria-selected="true" aria-label="Voice"></button>
+    <button type="button" role="tab" id="tab-photo" aria-controls="demo-photo" aria-selected="false" aria-label="Cutout" tabindex="-1"></button>
+    <button type="button" role="tab" id="tab-noise" aria-controls="demo-noise" aria-selected="false" aria-label="Clean Audio" tabindex="-1"></button>
+  </div>
   <div class="demos">
-    <article>
-      <h3>“Read this ad aloud.”</h3>
+    <article class="voice-demo" id="demo-voice" role="tabpanel" aria-labelledby="tab-voice">
+      <h2><a href="/voice">Turn a script into a voiceover<span class="sr"> with Voice</span></a></h2>
       <div class="result">
-        <p>Meet the headphones made for quiet mornings, long flights, and everything in between.</p>
+        <p>“Meet the headphones made for quiet mornings, long flights, and everything in between.”</p>
         ${player("spot", "Voiceover")}
       </div>
-      <a href="/voice">Try your own script <span aria-hidden="true">↗</span></a>
+      <img class="demo-art" src="/examples/headphones-cutout.webp" loading="lazy" alt="" width="824" height="824">
     </article>
-    <article>
-      <h3>“Remove the background.”</h3>
+    <article class="photo-demo" id="demo-photo" role="tabpanel" aria-labelledby="tab-photo" hidden>
+      <h2><a href="/cutout">Remove a photo background<span class="sr"> with Cutout</span></a></h2>
       <div class="wipe">
         <img src="/examples/headphones-cutout.webp" loading="lazy" alt="Orange headphones on a transparent background" width="824" height="824">
         <img src="/examples/headphones.webp" loading="lazy" alt="The same headphones by a pool" width="824" height="824">
         <span aria-hidden="true"></span>
         <input type="range" min="0" max="100" value="50" aria-label="Show original photo" aria-valuetext="50% original">
       </div>
-      <a href="/cutout">Try your own photo <span aria-hidden="true">↗</span></a>
     </article>
-    <article>
-      <h3>“Cut the street noise.”</h3>
+    <article class="noise-demo" id="demo-noise" role="tabpanel" aria-labelledby="tab-noise" hidden>
+      <h2><a href="/clean-audio">Cut street noise from a recording<span class="sr"> with Clean Audio</span></a></h2>
       <div class="result">
         ${player("original", "Original")}
         ${player("clean", "Cleaned")}
       </div>
-      <a href="/clean-audio">Try your own recording <span aria-hidden="true">↗</span></a>
+      <img class="demo-art" src="/art/clean-audio.webp" loading="lazy" alt="" width="640" height="427">
     </article>
   </div>
-  <p class="sr" id="playbackError" role="status"></p>
-</section>`;
+</section>
+<p class="sr" id="playbackError" role="status"></p>`;
 
 export const showcaseCSS = `
-.examples{border-block:1px solid var(--line-2);padding:42px 0 50px}
-.examples h2,.browse h2{margin:0;font-size:clamp(32px,3.6vw,46px);line-height:1.08;font-weight:740;letter-spacing:-.057em}
-.demos{margin-top:26px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.demos article{display:grid;grid-template-rows:auto 1fr auto;gap:16px;min-width:0;background:#fff;padding:22px 20px 6px;border:1px solid #dfd8f1;border-radius:22px;box-shadow:0 3px 6px #391e0805}
-.demos h3{font-size:clamp(17px,1.72vw,22px);font-weight:660;line-height:1.22;letter-spacing:-.044em;margin:0}
-.demos a{font-size:15px;font-weight:590;letter-spacing:-.02em;display:flex;align-items:center;justify-content:space-between;min-height:44px;text-decoration:none}
-.demos a span{color:var(--signal-ink);font-size:21px}
-.result,.wipe{min-height:208px;border-radius:13px;position:relative;overflow:hidden}
-.result{padding:18px;background:#f1ecff;color:var(--ink);display:flex;flex-direction:column;justify-content:space-evenly;gap:15px}
-.result p{font:600 clamp(18px,1.7vw,22px)/1.24 var(--sans);letter-spacing:-.035em;margin:0}
-.sample+.sample{border-top:1px solid #d9cfef;padding-top:16px}
-.sample button{display:flex;align-items:center;gap:14px;width:100%;padding:0;background:none;border:0;color:inherit;cursor:pointer}
-.sample .transport{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:50%;background:#ff5428;color:#fff}
-.sample .transport svg{width:21px}
+.browse h2{margin:0;font-size:clamp(32px,3.6vw,46px);line-height:1.08;font-weight:740;letter-spacing:-.057em}
+.examples{position:relative;margin:4px 0 14px;touch-action:pan-y pinch-zoom}
+.demos article{
+  display:grid;grid-template-columns:34% minmax(0,1fr) 20%;
+  column-gap:2%;align-items:center;min-height:196px;padding:16px 3% 36px;
+  color:var(--ink);background:linear-gradient(110deg,#eee9ff,#dfd3ff);border-radius:22px;
+}
+.demos .photo-demo{background:linear-gradient(110deg,#dff5f0,#bce9e4)}
+.demos .noise-demo{background:linear-gradient(110deg,#fff0dc,#ffddbe)}
+.demos h2{font-size:clamp(28px,3vw,40px);font-weight:760;line-height:1.04;letter-spacing:-.055em;margin:0;text-wrap:balance}
+.demos a{color:inherit;text-decoration:none}
+.demos a:hover{color:var(--signal-ink)}
+.demo-nav{position:absolute;bottom:0;left:50%;transform:translateX(-50%);display:flex}
+.demo-nav button,.demo-timer{display:grid;place-items:center;border:none;background:none;width:32px;height:36px;padding:0;cursor:pointer;border-radius:8px}
+.demo-timer{position:absolute;bottom:0;right:8px;width:40px;color:#554e69}
+.demo-timer svg{width:15px;stroke-width:3}
+.demo-timer:hover{color:var(--signal-ink)}
+.examples[data-auto] .demo-timer svg:last-child,.examples:not([data-auto]) .demo-timer svg:first-child{display:none}
+.demo-nav button:before{content:"";width:7px;height:7px;border-radius:9px;background:#766d87}
+.demo-nav button:hover:before{background:var(--signal-ink)}
+.demo-nav button[aria-selected=true]:before{width:26px;background:#4622ae55;grid-area:1/1}
+.demo-nav button[aria-selected=true]:after{
+  content:"";grid-area:1/1;width:26px;height:7px;border-radius:9px;background:#4622ae;
+  animation:demoTimer 8s linear both paused;
+}
+@keyframes demoTimer{from{clip-path:inset(0 80% 0 0 round 9px)}to{clip-path:inset(0 round 9px)}}
+.examples[data-auto][data-visible] .demo-nav button[aria-selected=true]:after{animation-play-state:running}
+html.modal-open .examples .demo-nav button:after,
+body:has(dialog[open]) .examples .demo-nav button:after,
+.examples:is(:active,:has(.playing,.demos :focus-visible,.demo-nav :focus-visible)) .demo-nav button:after{animation-play-state:paused!important}
+@media(hover:hover){
+ .examples:has(.demos:hover,.demo-nav:hover) .demo-nav button:after{animation-play-state:paused!important}
+}
+.result,.wipe{grid-column:2;border-radius:16px;position:relative;min-width:0}
+.result{padding:14px 18px;background:#ffffffd9;display:grid;gap:8px}
+.result p{font:500 clamp(15px,1.5vw,17px)/1.35 var(--sans);letter-spacing:-.025em;margin:0}
+.demo-art{grid-column:3;width:100%;height:144px;object-fit:contain;transform:rotate(10deg) scale(1.24);filter:drop-shadow(0 8px 6px #4f1c341c);pointer-events:none}
+.noise-demo .demo-art{transform:rotate(6deg) scale(1.1)}
+.sample+.sample{border-top:1px solid var(--line);padding-top:12px}
+.sample button{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0;background:none;border:0;color:inherit;cursor:pointer}
+.sample .transport{display:grid;place-items:center;flex:none;width:26px;height:44px;color:var(--signal-ink)}
+.sample .transport svg{width:23px}
+.sample button:hover .transport{color:var(--ink)}
+.voice-demo .track span{display:none}
+.voice-demo .track svg{margin:0}
 .sample .playing .transport svg{display:none}
 .sample .playing .transport:after{content:"";width:13px;height:16px;border-inline:4px solid}
-.track{flex:1;min-width:0;font:580 14px/1 var(--sans);text-align:left}
-.track svg{display:block;margin-top:6px;width:100%;height:39px;stroke-width:3;stroke-linecap:round;color:#5421e2}
+.track{flex:1;min-width:0;font:620 14px/1 var(--sans);text-align:left}
+.track svg{display:block;margin-top:3px;width:100%;height:30px;stroke-width:3;stroke-linecap:round;color:#714ad8}
 .track use+use{clip-path:inset(0 calc(100% - var(--progress,0%)) 0 0)}
+.duration{font:550 14px var(--sans);font-variant-numeric:tabular-nums}
+.demos .wipe{grid-column:2/4;overflow:hidden;height:144px;width:min(100%,280px);justify-self:center}
 .wipe{--split:50%;background:repeating-conic-gradient(#ebeae7 0% 25%,#faf9f6 0% 50%) 0/24px 24px}
 .wipe img,.wipe input{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .wipe img+img{clip-path:inset(0 calc(100% - var(--split)) 0 0)}
 .wipe span{position:absolute;left:var(--split);height:100%;width:2px;background:white;transform:translateX(-50%)}
-.wipe span:after{content:"↔";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:white;border-radius:50%;width:40px;height:40px;display:grid;place-items:center;font:600 22px/1 var(--sans);box-shadow:0 1px 7px #0003}
+.wipe span:after{content:"↔";position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);background:white;border-radius:50%;width:28px;height:28px;display:grid;place-items:center;font:600 16px/1 var(--sans);box-shadow:0 1px 5px #0002}
 .wipe input{margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
 .wipe:focus-within{outline:3px solid var(--signal);outline-offset:2px}
-.browse{justify-content:space-between;gap:22px;padding:46px 0 12px}
+.browse{justify-content:space-between;gap:22px;padding:8px 0 12px}
 .browse .search{width:min(47%,465px)}
+.search{scroll-margin-top:92px}
+@media(max-width:1000px){
+ .demos article{grid-template-columns:minmax(312px,44%) minmax(0,1fr)}
+ .demo-art{display:none}
+ .demos .wipe{grid-column:2}
+ .result{padding:14px}
+}
+@media(max-width:760px),(max-width:1000px) and (max-height:440px){
+ .demos article{grid-template-columns:minmax(0,1fr) 24%;grid-template-rows:1fr auto;padding:12px 16px 44px;row-gap:8px;min-height:196px;border-radius:18px}
+ .demo-nav button,.demo-timer{width:44px;height:44px;-webkit-tap-highlight-color:#5421e20d}
+ .demos h2{font-size:clamp(23px,6vw,28px)}
+ .demos .result{grid-row:2;grid-column:1/-1;width:100%}
+ .demos .photo-demo{grid-template-columns:minmax(0,1fr) min(46%,140px)}
+ .demos .wipe{grid-row:1/3;grid-column:2;width:100%;height:auto;aspect-ratio:1}
+ .demos .photo-demo h2{grid-row:1/3;font-size:clamp(20px,6vw,28px)}
+ .result{padding:6px 12px;gap:4px;border-radius:12px}
+ .result p{display:none}
+ .demo-art{display:block;grid-column:2;grid-row:1;height:66px}
+ .noise-demo .result{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+ .sample+.sample{padding:0;border:none}
+ .sample button{gap:10px}
+ .track svg{height:26px}
+ .noise-demo .duration{display:none}
+ .examples{margin-bottom:10px}
+}
+@media(max-width:380px){
+ .demos article{padding-inline:12px;row-gap:6px;min-height:188px}
+ .demos .photo-demo{grid-template-columns:minmax(0,1fr) min(46%,132px)}
+ .result{padding:6px 10px}
+ .duration{font-size:12px}
+}
+@media(min-width:560px) and (max-width:1000px) and (max-height:440px){
+ html[data-catalog] .mast .nav{padding-block:6px}
+ .examples{margin-bottom:6px}
+ .demos article,.demos .photo-demo{grid-template-columns:42% minmax(0,1fr);grid-template-rows:auto;min-height:158px;padding:10px 3% 44px}
+ .demos h2,.demos .photo-demo h2{grid-row:1;font-size:24px}
+ .demos .result,.demos .wipe{grid-row:1;grid-column:2}
+ .demos .wipe{height:104px;width:180px}
+ .demo-art{display:none}
+}
 `;

@@ -1,3 +1,4 @@
+import { pastedCaptions } from "../src/tools/pasted-captions.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { videoUrl, youtubeId } from "../src/youtube.js";
@@ -67,14 +68,41 @@ test("stop at missing, restricted, or untrusted caption tracks", async () => {
     [[{ ...en, baseUrl: baseUrl.replace(id, "zzzzzzzzzzz") }]],
     [[{ ...en, baseUrl: baseUrl.replace("timedtext", "other") }]]]) {
     const { calls, request } = fakePlayer(tracks, status);
-    assert.equal((await youtubeResponse(id, request)).status, 404);
+    const response = await youtubeResponse(id, request);
+    const expected = status === "LOGIN_REQUIRED" ? "lookup_blocked" : tracks.length ? "unavailable" : "no_captions";
+    assert.equal(response.status, expected === "no_captions" ? 404 : 503);
+    assert.deepEqual(await response.json(), { error: expected });
     assert.equal(calls.length, 2);
   }
-  for (const upstream of [Response.redirect("https://example.org/"), new Response("private", { status: 429 }),
+  for (const upstream of [Response.redirect("https://example.org/"),
     new Response("x".repeat(4000001))]) {
     const res = await youtubeResponse(id, async () => upstream);
     assert.equal(res.status, 503);
     assert.deepEqual(await res.json(), { error: "unavailable" });
   }
   assert.throws(() => parseCaptions({ events: [{ tStartMs: 1, segs: [{ utf8: "x".repeat(500001) }] }] }));
+});
+
+test("YouTube challenges do not masquerade as missing captions or expose upstream details", async () => {
+  for (const status of [403, 429]) {
+    const res = await youtubeResponse(id, async () => new Response("internal details", { status }));
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), { error: "lookup_blocked" });
+  }
+  const { request } = fakePlayer([], "UNPLAYABLE");
+  const privateVideo = await youtubeResponse(id, request);
+  assert.equal(privateVideo.status, 422);
+  assert.deepEqual(await privateVideo.json(), { error: "video_unavailable" });
+});
+
+test("paste handles YouTube's split and inline timestamps, subtitles and plain text", () => {
+  assert.deepEqual(pastedCaptions("0:00\r\nFirst line\r\nstill talking\n0:59 Next\n[1:01:28] Late"), [
+    { ms: 0, text: "First line still talking" }, { ms: 59000, text: "Next" }, { ms: 3688000, text: "Late" },
+  ]);
+  assert.deepEqual(pastedCaptions("WEBVTT\n\n1\n00:00:01.123 --> 00:00:02.000\nStart\n2\n00:00:02,300 --> 00:00:03,000\nEnd"), [
+    { ms: 1123, text: "Start" }, { ms: 2300, text: "End" },
+  ]);
+  assert.deepEqual(pastedCaptions("No time here."), [{ ms: null, text: "No time here." }]);
+  assert.deepEqual(pastedCaptions("0:00\n0:05"), []);
+  assert.deepEqual(pastedCaptions("x".repeat(500001)), []);
 });

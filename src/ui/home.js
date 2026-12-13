@@ -14,7 +14,32 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   function closest(el, sel) { return el && el.closest ? el.closest(sel) : null; }
 
-  const stopDemo = initShowcase();
+  // The story measures the chat and starts media controls on initialization.
+  // Wait until it has a layout, including on same-page links from the catalog.
+  const { startTour, stopDemo } = initShowcase();
+  if (root.hasAttribute("data-catalog")) {
+    // A reload can restore a scroll offset from the much longer first visit.
+    if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
+      // Browsers can restore the old position after pageshow dispatch.
+      window.addEventListener("pageshow", () => {
+        requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "instant" }));
+      }, { once: true });
+    }
+    window.addEventListener("hashchange", function () {
+      const target = doc.querySelector(":target");
+      const catalog = !location.hash || location.hash === "#drawer";
+      if (!catalog && !target?.closest(".hero, #story")) return;
+      if (catalog === root.hasAttribute("data-catalog")) return;
+      root.toggleAttribute("data-catalog", catalog);
+      stopDemo();
+      if (!catalog) startTour();
+      // Native fragment navigation ran against the previous layout.
+      const section = target || byId("drawer");
+      if (section.tabIndex < 0) section.tabIndex = -1;
+      section.focus({ preventScroll: true });
+      section.scrollIntoView({ behavior: "instant" });
+    });
+  }
   var help = byId("how");
   all("[data-how]").forEach(function (link) {
     link.addEventListener("click", function (e) {
@@ -293,8 +318,8 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     // An early tap during the long scroll from Tools can leave results below the screen.
     search.addEventListener("focus", () => {
       const top = search.getBoundingClientRect().top;
-      if (top < 68 || top > innerHeight * .45)
-        byId("drawer").scrollIntoView({ behavior: "instant" });
+      if (top < 80 || top > innerHeight * .45)
+        search.scrollIntoView({ behavior: "instant" });
     });
     search.addEventListener("input", apply);
     window.addEventListener("pageshow", function () { if (search.value || !clear.hidden) apply(); });
@@ -304,7 +329,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
         var exact = hits.find(function (card) { return card.dataset.tool === search.value.trim().toLowerCase(); });
         if (exact) exact.click();
         else if (hits.length === 1) hits[0].click();
-        else { search.blur(); byId("drawer").scrollIntoView(); }
+        else { search.blur(); search.scrollIntoView(); }
       }
       if (e.key === "Escape" && search.value) { e.preventDefault(); clearQuery(); }
     });

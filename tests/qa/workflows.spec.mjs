@@ -71,16 +71,12 @@ for (const tool of workflows)
         await click("Merge pair");
         expect((await get("Save CSV", /csv$/)).toString().split("\n")).toHaveLength(3);
         break;
-      case "handwriting": {
+      case "handwriting":
         await click("Read line");
         await finish();
-        const reading = (await txt()).trim();
-        expect(reading.length).toBeGreaterThan(1);
-        if (process.env.QA_SAMPLE_AUDIT === "1") {
-          expect(reading).toBe("Bread and butter");
-        }
+        await expect(panel.locator(".wf-report textarea")).toHaveValue("Bread and butter");
+        expect((await txt()).trim()).toBe("Bread and butter");
         break;
-      }
       case "product-photos":
       case "blur-faces": {
         if (tool.id === "blur-faces") {
@@ -146,7 +142,7 @@ for (const tool of workflows)
       case "find-sound":
         await panel.locator(".wf-list button").first().click();
         expect(wav(await get("Save WAV", /wav$/))).toBeGreaterThan(0.1);
-        if (tool.id === "find-sound" && process.env.QA_SAMPLE_AUDIT === "1") {
+        if (tool.id === "find-sound") {
           await page.evaluate(() => document.fonts.ready);
           const overflow = await panel.locator(".wf-list button").evaluateAll(buttons =>
             buttons.filter(button => button.scrollHeight > button.clientHeight + 1)

@@ -149,6 +149,7 @@ export function createVoiceTool({
   isConnected,
   isStandalone,
   browserLink,
+  voiceLinkOpener,
 }) {
   const restricted = self !== top && !canCompile();
   const engine = createEngine("voice", { frame: restricted ? voiceFrame : null });
@@ -324,13 +325,14 @@ export function createVoiceTool({
 
   const alternate = $("#v-alternate");
   const deck = $(".deck"), transport = $(".transport");
-  let device;
+  let device, chatDraft;
   function alternatePlayback(show, error) {
     alternate.hidden = !show;
     deck.hidden = transport.hidden = show;
     if (show) {
       const reasons = {
         FrameDenied: ["frame-blocked", "This chat won’t let Voice open its player."],
+        VoiceFrameTimeout: ["frame-timeout", "The Kokoro player didn’t respond in this chat."],
         VoiceHandshakeError: ["frame-unverified", "Voice couldn’t verify its connection to the player."],
         CompileError: ["wasm-blocked", "This chat won’t let Kokoro run."],
         VoiceLoadError: ["model-load", "The Kokoro model couldn’t load."],
@@ -341,6 +343,9 @@ export function createVoiceTool({
       $("#v-alternate .reason").textContent = message;
       device ??= deviceSpeech(alternate, {
         draft: () => state.text,
+        chatDraft: () => chatDraft,
+        narrator: () => state.voice,
+        voiceLinkOpener,
         browserLink,
         retry() {
           alternatePlayback(false);
@@ -1574,6 +1579,7 @@ export function createVoiceTool({
       if (typeof args?.text === "string" && args.text.trim()) {
         hasTypedText = false;
         state.text = args.text.trim();
+        chatDraft = host ? state.text : undefined;
         editor.value = state.text;
         changed = true;
       }

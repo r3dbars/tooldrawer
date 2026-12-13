@@ -1,9 +1,34 @@
 // Runs in a disposable worker. Only public runtime and pinned model URLs leave the device.
 export function workflowModels() {
+  // TrOCR resizes the whole crop to a square. A large blank margin can
+  // compress the writing into a small fraction of the encoder input.
+  function trimLine(image) {
+    const { data, width, height, channels } = image;
+    let left = width, top = height, right = -1, bottom = -1;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = (y * width + x) * channels;
+        if (data[i] >= 245 && data[i + 1] >= 245 && data[i + 2] >= 245) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = y;
+      }
+    }
+    if (right < left) return image;
+    const margin = Math.round((bottom - top + 1) / 2);
+    if (left <= margin && top <= margin && right + margin >= width - 1 && bottom + margin >= height - 1)
+      return image;
+    return image.crop([
+      Math.max(0, left - margin), Math.max(0, top - margin),
+      Math.min(width - 1, right + margin), Math.min(height - 1, bottom + margin),
+    ]);
+  }
+
   self.onmessage = async ({ data: { type, input } }) => {
     try {
       const cdn = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
-      const { env, pipeline, AutoProcessor, AutoModelForAudioFrameClassification } = await import(cdn);
+      const { env, pipeline, RawImage, AutoProcessor, AutoModelForAudioFrameClassification } = await import(cdn);
       env.allowLocalModels = false;
       env.backends.onnx.wasm.numThreads = 1;
       const tell = (status, fraction) => self.postMessage({ status, fraction });
@@ -21,7 +46,8 @@ export function workflowModels() {
           revision: "02bea33ca09a70e2e2d91140a7e6e1a729606a5b",
         });
         tell("Reading line…");
-        result = (await read(input, { max_new_tokens: 96 }))[0].generated_text;
+        const line = await trimLine(await RawImage.read(input));
+        result = (await read(line, { max_new_tokens: 96 }))[0].generated_text;
       } else if (type === "translate-subtitles") {
         const translate = await pipeline("translation", "Xenova/opus-mt-es-en", {
           ...opts,
