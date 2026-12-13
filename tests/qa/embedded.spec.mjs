@@ -288,6 +288,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     if (id === "upscale") expect(Buffer.from(file.blob, "base64").readUInt32BE(16)).toBe(768);
     if (id === "spreadsheet") expect(file.text).toMatch(/^\ufeff[\s\S]*43\.21/);
     if (id === "extract") expect(file.text).toMatch(/Lemon dressing/i);
+    if (id === "handwriting") expect(file.text.trim()).toBe("Bread and butter");
     if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b/is);
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
     if(workflows.some(t=>t.id===id)&&file.uri.endsWith(".txt")){

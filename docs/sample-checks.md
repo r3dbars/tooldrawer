@@ -6,10 +6,10 @@ The December 12, 2026 audit of `live-20261212-fb0dc6e` covered 38 tools and 40 s
 
 ## Reproduce the three audit findings
 
-Run these stricter checks on the local Worker. They exercise real models and fail when the observed defect recurs. The standard workflow tests also exercise file creation, reset and layout.
+These checks run in the standard browser suite. To run just the three regressions against the local Worker with real models, use the following command.
 
 ```sh
-QA_SAMPLE_AUDIT=1 npm run qa -- workflows.spec.mjs compact.spec.mjs --grep 'workflow (handwriting|find-sound)$|client-check exports complete'
+npm run qa -- workflows.spec.mjs compact.spec.mjs --grep 'workflow (handwriting|find-sound)$|client-check exports complete'
 ```
 
 - **Read Handwriting** — Choose Try a sample, leave the crop at full height, select Read line and save TXT. Compare the text with “Bread and butter”. The audited build returned “Bread-conditioned”, which passed the minimum-length check.
