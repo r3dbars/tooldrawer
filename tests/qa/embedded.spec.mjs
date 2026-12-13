@@ -48,7 +48,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
     return models ? route.fallback() : route.abort();
   });
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${host === "Grok Bot" ? 'sandbox="allow-scripts"' : opaque ? 'sandbox="allow-scripts allow-forms"' : ""}></iframe>`);
+    <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${["Grok Bot", "Links only"].includes(host) ? 'sandbox="allow-scripts"' : opaque ? 'sandbox="allow-scripts allow-forms"' : ""}></iframe>`);
   await page.evaluate(({ html, host, earlyOutput }) => {
     const frame = document.querySelector("iframe");
     window.methods = [];
@@ -78,7 +78,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
       }
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: host, version: "1" },
-        hostCapabilities: host === "Grok Bot" ? { openLinks: {} } :
+        hostCapabilities: ["Grok Bot", "Links only"].includes(host) ? { openLinks: {} } :
           { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
       } : {};
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
@@ -470,8 +470,54 @@ for (const opaque of [true, false]) test("@voice @mcp restricted Voice uses the 
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
-test("@voice @mcp Grok Bot simulation plays inline when the engine takes six seconds to open", async ({ page, request }) => {
-  const frame = await restrictedVoice(page, request, true, true, "Grok Bot");
+test("@voice @mcp Grok Bot plays real Michael in a scripts-only card without a child frame", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  const text = "The red kite sailed over the dunes.";
+  const calls = [];
+  const domains = "https://tooldrawer.app https://models.tooldrawer.app https://cdn.jsdelivr.net https://fastly.jsdelivr.net";
+  await page.context().route("https://tooldrawer.app/kokoro-local-*.js", async route => {
+    const url = new URL(route.request().url());
+    expect(url.search).toBe("");
+    const response = await request.get(url.pathname);
+    expect(response.headers()["access-control-allow-origin"]).toBe("*");
+    await route.fulfill({ response });
+  });
+  page.context().on("request", req => calls.push(req.url()));
+  await connect(page, request, true, "Grok Bot", null,
+    `default-src 'none'; script-src 'self' 'unsafe-inline' ${domains}; style-src 'self' 'unsafe-inline' ${domains}; connect-src 'self' ${domains}; img-src 'self' data: ${domains}; font-src 'self' ${domains}; media-src 'self' data: ${domains}; worker-src 'self' blob:; frame-src 'none'; object-src 'none'; base-uri 'self'`, true);
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "am_michael" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Michael");
+  await expect(frame.locator("#v-wavBtn")).toBeHidden();
+  await frame.locator("body").evaluate(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+      if (this.src.startsWith("data:audio/wav") && this.src.length > 1000) window.take = this;
+      return play.call(this);
+    };
+  });
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(() => frame.locator("body").evaluate(() => {
+    const error = document.querySelector("#v-err").textContent;
+    if (error || !document.querySelector("#v-alternate").hidden) throw Error(error || "Unexpected alternate player");
+    return window.take?.currentTime || 0;
+  }), { timeout: 260_000 }).toBeGreaterThan(0.05);
+  const uri = await frame.locator("body").evaluate(() => window.take.src);
+  const bytes = Buffer.from(uri.split(",")[1], "base64");
+  expect(wav(bytes)).toBeGreaterThan(1);
+  await test.info().attach("Michael-red-kite.wav", { body: bytes, contentType: "audio/wav" });
+  await expect(frame.locator("#v-stageLabel")).toHaveText("Follow along");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  expect(calls.some(url => url.includes("voice-engine") || url.includes(".wasm"))).toBe(false);
+  expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
+});
+
+test("@voice @mcp Links-only host plays inline when the engine takes six seconds to open", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, true, "Links only");
   await page.route("https://tooldrawer.app/voice-engine.html*", async route => {
     await new Promise(resolve => setTimeout(resolve, 6000));
     await route.fallback();
@@ -485,10 +531,10 @@ test("@voice @mcp Grok Bot simulation plays inline when the engine takes six sec
   expect(await page.evaluate(() => window.opened)).toEqual([]);
 });
 
-test("@voice @mcp Grok Bot simulation recovers when the speech frame never answers", async ({ page, request }) => {
+test("@voice @mcp Links-only host recovers when the speech frame never answers", async ({ page, request }) => {
   const text = "The red kite sailed over the dunes.";
   const voice = "am_michael";
-  await connect(page, request, true, "Grok Bot", null,
+  await connect(page, request, true, "Links only", null,
     "script-src 'unsafe-inline' https:; frame-src https://tooldrawer.app", true);
   await page.route("https://tooldrawer.app/voice-engine.html*", route => route.abort());
   const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice } });

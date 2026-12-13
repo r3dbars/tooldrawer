@@ -286,6 +286,8 @@ function ensureTool(id) {
       onCacheChanged: refreshCacheInfo,
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id),
+      grokVoice: state.grokVoice,
+      canDownload: () => !!app?.getHostCapabilities()?.downloadFile,
       voiceLinkOpener: () => app?.getHostCapabilities()?.openLinks
         ? url => app.openLink({ url }, { timeout: 8000 }) : null,
       onResult() {
@@ -1104,10 +1106,11 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { syncPage, connectHost, mountTabAudio }) {
+export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice }) {
   setupSound();
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
+  state.grokVoice = grokVoice;
   app = host;
   const embedded = app && window.self !== window.top;
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();

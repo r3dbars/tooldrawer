@@ -32,7 +32,7 @@ const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
 // Bundle only the chunks for this build, without scanning stale files in dist.
 const site = await Bun.build({
   entrypoints: [path.join(root,"src/ui/standalone.js")],
-  target: "browser", minify: true, splitting: true, write: false,
+  target: "browser", minify: true, splitting: true, write: false, define: { __SITE_BUILD__: "true" },
 });
 const voiceEngine = await Bun.build({
   entrypoints: [path.join(root, "src/ui/voice-engine.js")], target: "browser", minify: true, write: false,
@@ -40,7 +40,13 @@ const voiceEngine = await Bun.build({
 if (!voiceEngine.success) throw new AggregateError(voiceEngine.logs, "Voice engine build failed");
 const engineJs = await voiceEngine.outputs[0].text();
 const enginePath = "/voice-engine-" + crypto.createHash("sha256").update(engineJs).digest("hex").slice(0, 12) + ".js";
-const chunks = { [enginePath]: engineJs };
+const localVoice = await Bun.build({
+  entrypoints: [path.join(root, "src/tools/kokoro-js/worker.js")], target: "browser", minify: true, write: false,
+});
+if (!localVoice.success) throw new AggregateError(localVoice.logs, "Local voice worker build failed");
+const localJs = await localVoice.outputs[0].text();
+const localPath = "/kokoro-local-" + crypto.createHash("sha256").update(localJs).digest("hex").slice(0, 12) + ".js";
+const chunks = { [enginePath]: engineJs, [localPath]: localJs };
 const entry = site.outputs.find(o => o.kind === "entry-point");
 const js = compactMarkup(await entry.text()).replace("__GUIDE_VERSION__", guideVersion);
 for (const chunk of site.outputs) {
@@ -50,8 +56,7 @@ const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 
 const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const embedded = compactMarkup(fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8"));
 const shell = compactMarkup(tpl)
-  .replaceAll("<!--BRAND_MARK-->", () => BRAND.iconSvg)
-  .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg));
+  .replaceAll("<!--BRAND_MARK-->", () => BRAND.iconSvg);
 const styleTag = /<style>[\s\S]*?<\/style>/;
 // Keep chat resources self-contained without making the host transfer the
 // full stylesheet as JSON. Older webviews can request the same versioned CSS.
@@ -79,11 +84,12 @@ const makeHtml = source => shell
   }
 })();
 </script>`)
-  .replace("/*__INLINE_APP_JS__*/", () => source);
+  .replace("/*__INLINE_APP_JS__*/", () => source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", crypto.createHash("sha256").update(localJs).digest("base64")));
 const html = makeHtml(embedded);
 const directoryHtml = makeHtml(compactMarkup(await directory.outputs[0].text()));
 const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
-const standalone = shell
+const standalone = shell.replace(/>\n(?=<\/?(?:div|section|header|button|svg|footer)\b)/g, ">")
+  .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
   .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}">
 <script type="module" src="/tools.js?v=${jsVersion}"></script>`)
   .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
