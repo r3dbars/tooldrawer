@@ -1,6 +1,6 @@
 // Package the demo as a single offline document, including the two actual voice takes.
 import { execFileSync } from "node:child_process";
-import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
+import { BRAND, TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -58,6 +58,9 @@ const config = {
 };
 const type = { woff2: "font/woff2", webp: "image/webp", png: "image/png", mp3: "audio/mpeg" };
 const page = read("index.html")
+  .replace("{{wordmark}}", () => BRAND.wordmarkSvg)
+  .replaceAll("{{drawer-t}}", () => BRAND.markSvg)
+  .replaceAll("{{app-t}}", () => BRAND.iconSvg)
   .replace("/* styles */", () => read("chat.css"))
   .replace(
     "/* script */",

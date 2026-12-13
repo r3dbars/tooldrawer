@@ -1,3 +1,4 @@
+import { wordWidth } from "../src/brand.js";
 import { receipt } from "../src/tools/formats.js";
 import { BRAND, TOOLS_CATALOG } from "../src/worker/catalog.js";
 import fs from "node:fs";
@@ -17,6 +18,8 @@ const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
 const samples = [["Sun Grove","06/12/26","Lemons","12.50"],["Ice House","06/13/26","Ice","4.00"],["Cup Shop","06/14/26","Cups","8.25"]];
 const rows = samples.map(([shop,date,item,total]) => receipt({name:item+".txt",text:[shop,date,item,"TOTAL "+total].join("\n")}));
 const storyHtml = ui("story.html")
+  .replaceAll("{{drawer-t}}", () => BRAND.markSvg)
+  .replaceAll("{{app-icon}}", () => BRAND.iconSvg.replace("<svg ", '<svg class="app-t" '))
   .replace("{{count}}", String(TOOLS_CATALOG.filter(t=>t.status==="live").length))
   .replace("{{rows}}", () => JSON.stringify(rows))
   .replace("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
@@ -50,6 +53,8 @@ const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 
 const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const embedded = compactMarkup(fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8"));
 const shell = compactMarkup(tpl)
+  .replaceAll("{{word-width}}", String(wordWidth))
+  .replace("<!--WORDMARK-->", () => BRAND.wordmarkSvg)
   .replaceAll("<!--BRAND_MARK-->", () => BRAND.iconSvg)
   .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg));
 const styleTag = /<style>[\s\S]*?<\/style>/;

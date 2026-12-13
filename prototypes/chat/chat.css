@@ -95,8 +95,14 @@
 }
 .stage h1 {
   font-size: clamp(21px, 5.9vw, 32px);
-  font-weight: 830;
-  letter-spacing: -0.065em;
+}
+.stage h1 svg {
+  display: block;
+  width: 5.5em;
+  height: auto;
+}
+.stage h1 .td-handle {
+  stroke-width: 8;
 }
 .stage .primary {
   display: inline-flex;
@@ -254,9 +260,6 @@
 .author svg {
   width: 1.33em;
   height: 1.33em;
-}
-.answer:not(.opening .answer) .author svg {
-  color: var(--accent-ink);
 }
 .reply {
   --fill: #fff;
@@ -1374,9 +1377,9 @@
     0 0.35em 0.45em #0002;
   color: #fff;
 }
-.chip svg {
-  width: 60%;
-  height: 60%;
+.stage .drawer-t {
+  width: 90%;
+  height: 90%;
 }
 .signal {
   width: 3.5em;

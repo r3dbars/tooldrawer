@@ -9,7 +9,6 @@
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
-  <symbol id="drawer" viewBox="0 0 40 40"><path fill="currentColor" fill-rule="evenodd" d="M6 5h28q3 0 3 3v9H3V8q0-3 3-3Zm9 5v2q0 1 2 1h6q2 0 2-1v-2ZM3 20h34v12q0 3-3 3H6q-3 0-3-3Zm12 4v2q0 1 2 1h6q2 0 2-1v-2Z"/></symbol>
   <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12Q12-4 22 12 12 28 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/></symbol>
   <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
@@ -20,7 +19,7 @@
 </svg>
 <div class="stage">
   <header>
-    <h1>ToolDrawer</h1>
+    <h1 aria-label="ToolDrawer">{{wordmark}}</h1>
 
     <nav class="controls" aria-label="Main">
       <button id="sound" aria-label="Demo sound" aria-pressed="false" title="Play with sound">
@@ -42,7 +41,7 @@
         <button class="bridge" aria-label="Connect ToolDrawer MCP in the demo and try again">
           <span class="kit" aria-hidden="true">
             <span class="half left"><span class="key">{{icon:openai}}</span><i class="cord"></i><i class="plug"></i></span>
-            <span class="half right"><span class="key"><svg><use href="#drawer"/></svg></span><i class="cord"></i><i class="plug"></i></span>
+            <span class="half right"><span class="key">{{drawer-t}}</span><i class="cord"></i><i class="plug"></i></span>
             <span class="pulse"></span><span class="sparks"></span>
           </span>
           <span class="connect" role="status"><svg class="icon"><use href="#next"/></svg><b>Scroll to connect ToolDrawer</b></span>
@@ -51,7 +50,7 @@
       <section id="again" aria-label="With ToolDrawer">
         <div class="enter">{{question}}</div>
         <div class="answer enter" id="voice">
-          <div class="author"><svg><use href="#drawer"/></svg> ToolDrawer <span>· Voice</span></div>
+          <div class="author">{{app-t}} ToolDrawer <span>· Voice</span></div>
           <div class="bubble reply tool">
             <div class="row"><strong>Here’s your voiceover.</strong><a class="save" id="download-audio" aria-label="Save voiceover MP3"><svg class="icon"><use href="#save"/></svg></a></div>
             <div class="tape"><img alt="See-through orange ToolDrawer cassette" src="{{file:tape.webp}}"></div>
@@ -73,7 +72,7 @@
       <section id="lemon" aria-label="Removing a background">
         <div class="bubble ask photo enter"><img src="{{file:grove.webp}}" alt="A sunlit lemon in a green orchard"><span class="type">Just the lemon, please.</span></div>
         <div class="answer enter">
-          <div class="author"><svg><use href="#drawer"/></svg> ToolDrawer <span>· Cutout</span></div>
+          <div class="author">{{app-t}} ToolDrawer <span>· Cutout</span></div>
           <div class="bubble reply tool">
             <div class="loading" aria-hidden="true"><span class="scan"></span>Removing the background…</div><button class="checker" aria-label="Show original lemon photo" aria-pressed="false"><img alt="Lemon with the background removed" src="{{file:cutout.webp}}"><img class="original" alt=""></button>
             <div class="row"><button class="compare">Show original</button><a class="save" id="download-lemon" download="lemon.png" aria-label="Save transparent lemon PNG"><svg class="icon"><use href="#save"/></svg></a></div>
@@ -87,7 +86,7 @@
           <span class="type">Put these receipts in a spreadsheet.</span>
         </div>
         <div class="answer enter">
-          <div class="author"><svg><use href="#drawer"/></svg> ToolDrawer <span>· Spreadsheet</span></div>
+          <div class="author">{{app-t}} ToolDrawer <span>· Spreadsheet</span></div>
           <div class="bubble reply tool">
             <div class="loading" aria-hidden="true"><span class="scan"></span>Reading the receipts…</div>
             <div class="row"><strong>Here’s what you spent.</strong></div>
@@ -138,7 +137,7 @@
             <div class="inside">
               <div class="host">{{icon:claude-color}} Claude</div>
               <div class="panel">
-                <svg aria-hidden="true"><use href="#drawer"/></svg> ToolDrawer Voice
+                {{app-t}} ToolDrawer Voice
                 <button id="sample" aria-label="Play lemonade ad">
                   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <path class="start" d="M6 3Q6 1 8 2L22 11Q23 12 22 13L8 22Q6 23 6 21Z"/>
@@ -155,7 +154,7 @@
           <h3 class="bubble ask enter">Who actually reads my script?</h3>
           <div class="bubble reply enter">
             <div class="device" aria-hidden="true">
-              <div class="chip"><svg><use href="#drawer"/></svg></div>
+              <div class="chip">{{drawer-t}}</div>
               <div class="signal"></div><div class="phone"><div class="equalizer"><i></i><i></i><i></i><i></i><i></i></div></div>
             </div>
             <p>Your phone or computer does. It runs <a href="https://huggingface.co/hexgrad/Kokoro-82M" target="_blank" rel="noopener noreferrer">Kokoro</a>, a small AI model trained to turn written words into speech.</p>

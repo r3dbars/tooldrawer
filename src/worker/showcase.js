@@ -26,9 +26,8 @@ export const hero = `
 <section class="hero" aria-label="ToolDrawer">
  <div class="showroom">
   <h1 class="word" aria-label="ToolDrawer">
-   <img class="initial" src="/art/minimal/t.webp" alt="" width="432" height="432">
-   <canvas data-frames="/art/minimal/drawer.webp" aria-hidden="true" width="432" height="432"></canvas>
-   <span class="spelling" aria-hidden="true">${[..."oolDrawer"].map(c=>`<span>${c}</span>`).join("")}</span>
+   ${BRAND.wordmarkSvg}
+   <canvas aria-hidden="true"></canvas>
   </h1>
   <div class="tagline">Make voiceovers, cut out photos and turn receipts into spreadsheets. Right in chat.</div>
   <div class="hosts" aria-label="Setup shortcuts" role="group">
@@ -113,24 +112,10 @@ export const samples = `
       <a href="/clean-audio">Try your own recording <span aria-hidden="true">↗</span></a>
     </article>
   </div>
-  <div class="invite">
-    <p><button class="watch" type="button" id="watch">${play} Watch trailer <small>0:24</small></button></p>
-    ${add}
-  </div>
   <p class="sr" id="playbackError" role="status"></p>
 </section>`;
 
-export function film(closeIcon) {
-  return `<dialog id="film" aria-label="The Answer, a ToolDrawer trailer">
-    <video controls playsinline preload="none" width="1600" height="680" src="/examples/tooldrawer.mp4">
-      <track label="English" kind="captions" srclang="en" default src="/examples/tooldrawer.vtt">
-    </video>
-    <div>${add}<form method="dialog"><button class="x" aria-label="Close">${closeIcon}</button></form></div>
-  </dialog>`;
-}
 export const showcaseCSS = `
-.invite{display:flex;align-items:center;justify-content:center;gap:22px;margin-top:36px}
-.invite p{font-size:clamp(20px,2.2vw,28px);font-weight:670;letter-spacing:-.045em;line-height:1.2;margin:0}
 .examples{border-block:1px solid var(--line-2);padding:42px 0 50px}
 .examples h2,.browse h2{margin:0;font-size:clamp(32px,3.6vw,46px);line-height:1.08;font-weight:740;letter-spacing:-.057em}
 .demos{margin-top:26px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
@@ -139,16 +124,16 @@ export const showcaseCSS = `
 .demos a{font-size:15px;font-weight:590;letter-spacing:-.02em;display:flex;align-items:center;justify-content:space-between;min-height:44px;text-decoration:none}
 .demos a span{color:var(--signal-ink);font-size:21px}
 .result,.wipe{min-height:208px;border-radius:13px;position:relative;overflow:hidden}
-.result{padding:18px;background:#241946;color:white;display:flex;flex-direction:column;justify-content:space-evenly;gap:15px}
-.result p{font:italic 500 clamp(18px,1.7vw,22px)/1.24 var(--serif);letter-spacing:-.018em;margin:0}
-.sample+.sample{border-top:1px solid #ffffff38;padding-top:16px}
-.sample button{display:flex;align-items:center;gap:14px;width:100%;padding:0;background:none;border:0;color:#fff;cursor:pointer}
-.sample .transport{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:50%;background:#ff6530;color:var(--ink)}
+.result{padding:18px;background:#f1ecff;color:var(--ink);display:flex;flex-direction:column;justify-content:space-evenly;gap:15px}
+.result p{font:600 clamp(18px,1.7vw,22px)/1.24 var(--sans);letter-spacing:-.035em;margin:0}
+.sample+.sample{border-top:1px solid #d9cfef;padding-top:16px}
+.sample button{display:flex;align-items:center;gap:14px;width:100%;padding:0;background:none;border:0;color:inherit;cursor:pointer}
+.sample .transport{display:grid;place-items:center;flex:none;width:46px;height:46px;border-radius:50%;background:#ff5428;color:#fff}
 .sample .transport svg{width:21px}
 .sample .playing .transport svg{display:none}
 .sample .playing .transport:after{content:"";width:13px;height:16px;border-inline:4px solid}
 .track{flex:1;min-width:0;font:580 14px/1 var(--sans);text-align:left}
-.track svg{display:block;margin-top:6px;width:100%;height:39px;stroke-width:3;stroke-linecap:round;color:#d8ccff}
+.track svg{display:block;margin-top:6px;width:100%;height:39px;stroke-width:3;stroke-linecap:round;color:#5421e2}
 .track use+use{clip-path:inset(0 calc(100% - var(--progress,0%)) 0 0)}
 .wipe{--split:50%;background:repeating-conic-gradient(#ebeae7 0% 25%,#faf9f6 0% 50%) 0/24px 24px}
 .wipe img,.wipe input{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -159,12 +144,4 @@ export const showcaseCSS = `
 .wipe:focus-within{outline:3px solid var(--signal);outline-offset:2px}
 .browse{justify-content:space-between;gap:22px;padding:46px 0 12px}
 .browse .search{width:min(47%,465px)}
-#film{padding:0;width:min(96vw,1220px);max-width:96vw;background:#0a0b0e}
-#film::backdrop{background:#04060ae0}
-#film video{display:block;width:100%;height:auto;max-height:calc(92dvh - 74px);object-fit:contain;background:#000}
-@media(max-width:1000px) and (min-height:480px){
-  #film video:not(:fullscreen){height:calc(40.8vw + 68px);object-position:top}
-}
-#film>div{justify-content:space-between;padding:14px 18px}
-#film .btn{margin:0;height:46px;font-size:16px}
 `;

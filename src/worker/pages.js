@@ -1,5 +1,6 @@
 import { pageData, renderGuide } from "../guides.js";
 import { HOSTED_MCP_URL, CLI_COMMANDS } from "../connectors.js";
+import { iconLinks, shareImage } from "../brand.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const EM_DASH = /\u2014/g;
@@ -22,10 +23,6 @@ const BRAND_SLOGAN =
   typeof BRAND?.slogan === "string" && BRAND.slogan
     ? clean(BRAND.slogan)
     : "Your AI is the brain. ToolDrawer is the hands.";
-const BRAND_MARK_VIOLET =
-  '<img class="brand-mark" src="/art/minimal/t.webp" alt="" width="30" height="30" decoding="async">';
-const BRAND_MARK_LIGHT =
-  '<img class="foot-mark" src="/favicon.png" alt="" width="22" height="22" decoding="async">';
 
 function catalog() {
   return Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG.filter(Boolean) : [];
@@ -59,7 +56,7 @@ export function injectAppRouteMeta(html, pathname, origin) {
   // The embedded MCP document never passes through this renderer.
   return html
     .replace(/<title>.*?<\/title>\s*<meta name="description"[^>]*>/, () => head)
-    .replace(/<link rel="icon"[^>]*>/, '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">')
+    .replace(/<link rel="icon"[^>]*>/, iconLinks)
     .replace("<body>", '<body class="standalone">')
     .replace('id="topbar" aria-label="ToolDrawer" hidden', 'id="topbar" aria-label="ToolDrawer"')
     .replace('class="intro" id="intro" hidden', `class="intro${tool.id === "voice" ? " speaker" : ""}" id="intro"`)
@@ -100,12 +97,12 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
 <meta property="og:url" content="${escapeHtml(canonicalUrl)}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ToolDrawer">
-<meta property="og:image" content="${escapeHtml(origin)}/art/minimal/share.png">
+<meta property="og:image" content="${escapeHtml(origin)}${shareImage}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
 <meta name="twitter:title" content="${escapeHtml(title)}">
 <meta name="twitter:description" content="${escapeHtml(description)}">
-<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
+${iconLinks}
 <style>
 @font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{
@@ -162,7 +159,8 @@ a:hover{color:var(--violet-deep);text-decoration-color:var(--signal);text-decora
   font-size:1.375rem;font-weight:820;letter-spacing:-.046em;font-feature-settings:"ss01";text-decoration:none;
 }
 .brand:hover{color:#fffaf0}
-.brand-mark{width:30px;height:30px;object-fit:contain;flex:none;display:block;filter:drop-shadow(0 2px 4px rgba(44,18,114,.36))}
+.brand .td-handle{stroke-width:8}
+.brand .td-wordmark{width:6.7em;height:auto;display:block}
 .nav,.foot-links{display:flex;align-items:center;flex-wrap:wrap;gap:0 clamp(14px,2vw,24px)}
 .nav a,.foot-links a{
   display:inline-flex;align-items:center;min-height:44px;
@@ -257,7 +255,7 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
 }
 .foot-inner{padding:18px 0 26px;font-size:.8125rem;color:var(--mute)}
 .foot-brand{display:inline-flex;align-items:center;gap:10px}
-.foot-mark{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:none;display:block;box-shadow:0 1px 3px rgba(67,18,198,.22)}
+.foot-brand svg{width:22px;height:22px;border-radius:6px;object-fit:cover;flex:none;display:block;box-shadow:0 1px 3px rgba(67,18,198,.22)}
 .foot-links a{color:var(--mute);font-size:inherit}
 .foot-links a:hover{color:var(--violet-ink);text-decoration:underline 1.5px var(--signal);text-underline-offset:5px}
 @media (max-width:720px){
@@ -286,8 +284,7 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="/" aria-label="${escapeHtml(BRAND_NAME)} home">
-      ${BRAND_MARK_VIOLET}
-      <span>${escapeHtml(BRAND_NAME)}</span>
+      ${BRAND.wordmarkSvg}
     </a>
     <nav class="nav" aria-label="Primary">${navLinks}</nav>
   </div>
@@ -297,7 +294,7 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
 </main>
 <footer class="foot">
   <div class="foot-inner">
-    <span class="foot-brand">${BRAND_MARK_LIGHT}<span>${escapeHtml(BRAND_SLOGAN)}</span></span>
+    <span class="foot-brand">${BRAND.iconSvg}<span>${escapeHtml(BRAND_SLOGAN)}</span></span>
     <div class="foot-links">
       <a href="/">Home</a>
       <a href="/docs">Docs</a>

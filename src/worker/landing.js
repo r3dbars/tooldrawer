@@ -1,8 +1,9 @@
 // ToolDrawer landing page for GET /.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
-import { hero, navigation, samples, film, showcaseCSS } from "./showcase.js";
+import { hero, navigation, samples, showcaseCSS } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
+import { iconLinks, shareImage } from "../brand.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
@@ -101,7 +102,6 @@ const CSS = `
   --paper:#faf9ff;--card:#ffffff;--ink:#201934;--ink-2:#2b2925;--mute:#6b675f;--faint:#99948a;
   --line:#e6e0f2;--line-2:#dbd3ef;--tray:#f3eee5;--signal:#ff692e;--signal-ink:#5221cb;--led:#1c8552;--gadget:#151513;
   --sans:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
-  --serif:"Iowan Old Style","Charter","Palatino Linotype",Palatino,Georgia,serif;
   --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
   --ease:cubic-bezier(.2,.8,.2,1);
 }
@@ -126,17 +126,15 @@ button{font-family:inherit}
 .btn:active{transform:translateY(1px) scale(.985)}
 .btn-sm{height:38px;padding:0 14px;font-size:14px;border-radius:11px}
 .btn-sm svg{width:15px;height:15px}
-/* Cabinet and catalog */
+/* Catalog */
 @font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 .wrap{width:min(90%,1140px);margin-inline:auto}
-.top-in{display:flex;align-items:center;justify-content:space-between;height:80px;border-bottom:1px solid var(--line-2)}
-.brand{display:inline-flex;min-height:44px;align-items:center;gap:10px;text-decoration:none;font-weight:810;font-size:26px;letter-spacing:-.064em}
-.brand svg{width:35px;height:35px;transition:transform .25s var(--ease)}
-@media(hover:hover){.brand:hover svg{transform:rotate(-5deg)}}
+.brand{display:inline-flex;min-height:44px;align-items:center}
+.foot .td-handle{stroke-width:8}
 .nav,.foot nav{display:flex;align-items:center;gap:32px}
-.lnk,.foot nav a,.local{font-weight:500;text-decoration:none;letter-spacing:-.025em}
-.lnk:hover,.foot nav a:hover,.local:hover{color:var(--signal-ink)}
-.nav .lnk,.local,.foot nav a{display:inline-flex;align-items:center;min-height:44px;border-radius:5px;transition:color .16s}
+.foot nav a,.local{font-weight:500;text-decoration:none;letter-spacing:-.025em}
+.foot nav a:hover,.local:hover{color:var(--signal-ink)}
+.local,.foot nav a{display:inline-flex;align-items:center;min-height:44px;border-radius:5px;transition:color .16s}
 .nav .btn{height:44px;font-size:15px;padding:0 17px;gap:7px;font-weight:600}
 .nav .btn svg{color:#ff8057;width:18px;height:18px}
 .search{position:relative;display:flex;align-items:center;gap:12px;width:94%;max-width:500px;height:54px;background:var(--card);border:1px solid #c3bfb6;border-radius:15px;padding:0 12px 0 17px;box-shadow:0 2px 3px #31261008,0 5px 12px -6px #31261010;transition:border-color .2s,box-shadow .2s}
@@ -194,8 +192,8 @@ details[open] summary:before{transform:translateY(2px) rotate(225deg)}
 .empty button{margin-top:14px}
 .empty b{display:block;letter-spacing:-.025em;font-size:18px}
 .foot{display:flex;align-items:center;gap:20px;border-top:1px solid var(--line-2);padding:22px 0 32px;font-size:13px;color:#595854}
-.foot .brand{font-size:17px;gap:7px;color:var(--ink)}
-.foot .brand svg{width:23px;height:23px}
+.foot .brand{color:var(--ink)}
+.foot .brand svg{width:122px;height:auto}
 .foot span{border-left:1px solid var(--line-2);padding-left:20px}
 .foot nav{margin-left:auto;gap:20px}
 dialog{width:min(92vw,480px);padding:30px;border-radius:22px;background:var(--paper);border:0;color:inherit;box-shadow:0 24px 64px #17120c36}
@@ -298,9 +296,6 @@ html.is-dragging .drop-veil{display:grid}
   .nav{gap:20px}
 }
 @media(max-width:760px){
-  .top-in{height:68px}
-  .brand{font-size:22px;gap:7px}
-  .brand svg{width:29px;height:29px}
   .local{display:none}
   .grid-live{grid-template-columns:1fr}
   .live{min-height:156px}
@@ -310,7 +305,6 @@ html.is-dragging .drop-veil{display:grid}
 }
 @media(max-width:620px){
   .wrap{width:calc(100% - 36px)}
-  .nav .lnk{display:none}
   .nav .btn{height:44px;font-size:14px;padding:0 13px}
   .search{width:100%;max-width:none;gap:10px;border-radius:13px}
   .search input{font-size:16px}
@@ -346,7 +340,6 @@ html.is-dragging .drop-veil{display:grid}
 }
 @media(max-width:360px){
   .wrap{width:calc(100% - 26px)}
-  .brand{font-size:19px}
   .pill-btn{padding-inline:1.45vw}
   .nav .btn{padding-inline:10px}
   .sheet-head h2{font-size:20px}
@@ -354,11 +347,7 @@ html.is-dragging .drop-veil{display:grid}
 }
 .modal{inset:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 .modal .sheet{max-height:min(92dvh,100%)}
-@media(max-height:710px) and (max-width:620px){
-  .top-in{height:56px}
-}
 @media(min-width:621px) and (max-height:710px){
-  .top-in{height:58px}
   .toolbar{padding-block:10px}
   .local{display:none}
 }
@@ -457,12 +446,10 @@ function landingHtml(site) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
-<link rel="preload" as="image" href="/art/minimal/t.webp" type="image/webp" fetchpriority="high">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(description)}">
 <link rel="canonical" href="${esc(site)}/">
-<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+${iconLinks}
 <meta name="theme-color" content="#5421e2">
 <meta name="color-scheme" content="light">
 <meta property="og:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">
@@ -470,7 +457,7 @@ function landingHtml(site) {
 <meta property="og:url" content="${esc(site)}/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(BRAND.name)}">
-<meta property="og:image" content="${esc(site)}/art/minimal/share.png">
+<meta property="og:image" content="${esc(site)}${shareImage}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
@@ -530,14 +517,13 @@ ${navigation}
   </div>
 </main>
 <footer class="wrap foot">
-  <a class="brand" href="/">${BRAND.iconSvg}ToolDrawer</a>
+  <a class="brand" href="/" aria-label="ToolDrawer">${BRAND.wordmarkSvg}</a>
   <span>Free tools that run on your device.</span>
   <nav aria-label="Footer">
     <a href="#explainer">How it works</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
   </nav>
 </footer>
 
-${film(CLOSE)}
 <dialog id="how" aria-labelledby="howTitle">
   <form method="dialog"><button class="x" aria-label="Close">${CLOSE}</button></form>
   ${BRAND.iconSvg}

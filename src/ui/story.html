@@ -23,7 +23,7 @@
         <button class="bridge">
           <span class="kit" aria-hidden="true">
             <span class="half left"><span class="key">{{icon:openai}}</span><i class="cord"></i><i class="plug"></i></span>
-            <span class="half right"><span class="key"><img class="drawer-t" alt="" src="/art/minimal/t.webp"></span><i class="cord"></i><i class="plug"></i></span>
+            <span class="half right"><span class="key">{{drawer-t}}</span><i class="cord"></i><i class="plug"></i></span>
             <span class="pulse"></span><span class="sparks"></span>
           </span>
           <span class="connect"><svg class="icon" aria-hidden="true"><use href="#next"/></svg><b>Scroll to connect ToolDrawer</b></span>
@@ -40,7 +40,7 @@
   </button>
 </div></div>
         <div class="answer enter" id="voice">
-          <div class="author"><img class="app-t" alt="" src="/favicon.png"> ToolDrawer <span>· Voice</span></div>
+          <div class="author">{{app-icon}} ToolDrawer <span>· Voice</span></div>
           <div class="bubble reply tool">
             <p class="voice-copy">Here’s your voiceover.</p>
             <div class="voice-panel">
@@ -73,7 +73,7 @@
       <section id="lemon" aria-label="Removing a background">
         <div class="bubble ask photo enter"><img src="/examples/grove.webp" width="840" height="560" alt="A sunlit lemon in a green orchard"><span class="type">Just the lemon, please.</span></div>
         <div class="answer enter">
-          <div class="author"><img class="app-t" alt="" src="/favicon.png"> ToolDrawer <span>· Cutout</span></div>
+          <div class="author">{{app-icon}} ToolDrawer <span>· Cutout</span></div>
           <div class="bubble reply tool">
             <div class="loading" aria-hidden="true"><span class="scan"></span>Removing the background…</div><button class="checker" aria-label="Show original lemon photo" aria-pressed="false"><img alt="Lemon with the background removed" src="/examples/cutout.webp" width="840" height="560"><img class="original" alt=""></button>
             <div class="row"><button class="compare">Show original</button><a class="save" id="download-lemon" download="lemon.png" aria-label="Save transparent lemon PNG"><svg class="icon" aria-hidden="true"><use href="#save"/></svg></a></div>
@@ -87,7 +87,7 @@
           <span class="type">Put these receipts in a spreadsheet.</span>
         </div>
         <div class="answer enter">
-          <div class="author"><img class="app-t" alt="" src="/favicon.png"> ToolDrawer <span>· Spreadsheet</span></div>
+          <div class="author">{{app-icon}} ToolDrawer <span>· Spreadsheet</span></div>
           <div class="bubble reply tool">
             <div class="loading" aria-hidden="true"><span class="scan"></span>Reading the receipts…</div>
             <div class="row"><strong>Here’s what you spent.</strong></div>
@@ -138,7 +138,7 @@
             <div class="inside">
               <div class="host">{{icon:claude-color}} Claude</div>
               <div class="panel">
-                <img class="app-t" alt="" src="/favicon.png"> ToolDrawer Voice
+                {{app-icon}} ToolDrawer Voice
                 <button id="sample" aria-label="Play lemonade ad">
                   <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                     <path class="start" d="M6 3Q6 1 8 2L22 11Q23 12 22 13L8 22Q6 23 6 21Z"/>
@@ -155,7 +155,7 @@
           <h3 class="bubble ask enter">Who actually reads my script?</h3>
           <div class="bubble reply enter">
             <div class="device" aria-hidden="true">
-              <div class="chip"><img class="app-t" alt="" src="/favicon.png"></div>
+              <div class="chip">{{drawer-t}}</div>
               <div class="signal"></div><div class="phone"><div class="equalizer"><i></i><i></i><i></i><i></i><i></i></div></div>
             </div>
             <p>Your phone or computer does. It runs <a href="https://huggingface.co/hexgrad/Kokoro-82M" target="_blank" rel="noopener noreferrer">Kokoro</a>, a small AI model trained to turn written words into speech.</p>

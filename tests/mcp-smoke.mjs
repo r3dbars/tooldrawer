@@ -1,3 +1,4 @@
+import { wordmarkSvg, iconSvg } from "../src/brand.js";
 import { CLI_COMMANDS } from "../src/connectors.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
@@ -216,8 +217,11 @@ console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
 assert(landing.text.includes('id="toolSearch"') && landing.text.includes('id="soonGroup"'), "Missing catalog controls");
+assert(/<h1 class="word"[^>]*>[^]*?<canvas\b/.test(landing.text), "Missing opening drawer canvas");
+assert(landing.text.includes(wordmarkSvg) && landing.text.includes(iconSvg), "Missing shared ToolDrawer artwork");
+assert(!landing.text.includes("/art/minimal/drawer.webp"), "The opening should not download the old sprite sheet");
 for (const asset of [
-  "/art/minimal/t.webp", "/art/minimal/drawer.webp", "/examples/grove.webp", "/examples/cutout.webp",
+  "/examples/grove.webp", "/examples/cutout.webp",
   "/examples/headphones.webp", "/examples/headphones-cutout.webp",
   "/art/voice.webp", "/art/transcribe.webp", "/fonts/inter.woff2",
 ]) {
@@ -309,6 +313,7 @@ for (const tab of TABS) {
     if (dynamic !== "(") bytes += Buffer.byteLength(toolAssets.get(name));
   }
   assert(!js.includes("ui/notifications/tool-input") && bytes < 245_000, `${route} HTML and JS should omit the chat SDK and stay under 245000 bytes, got ${bytes}`);
+  assert(page.text.includes(wordmarkSvg) && page.text.includes(iconSvg), route + " missing shared brand artwork");
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);
 }
@@ -325,7 +330,7 @@ for (const [route, marker] of [
   assert(page.text.includes('href="/"'), `${route} missing link back to /`);
   assert(!page.text.includes("\u2014"), `${route} must not contain em dashes`);
   assert(page.text.includes("#fffaf0"), `${route} should use the ToolDrawer paper canvas`);
-  assert(page.text.includes("/art/minimal/t.webp"), `${route} should render the ToolDrawer brand icon`);
+  assert(page.text.includes(wordmarkSvg) && page.text.includes(iconSvg), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of CLI_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
@@ -447,6 +452,7 @@ const readCurrent = await rpc("resources/read", { uri: uiUri }, 5);
 const current = readCurrent.contents?.[0];
 assert(current?.uri === uiUri && current.mimeType === UI_MIME, "resources/read must return the listed MCP App");
 const currentHtml = current.text || "";
+assert(currentHtml.includes(wordmarkSvg) && currentHtml.includes(iconSvg), "Missing embedded ToolDrawer artwork");
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
 assert(Buffer.byteLength(currentHtml) < 535_000, "Embedded UI must stay under 535000 bytes");
 assert(

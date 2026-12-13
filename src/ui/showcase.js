@@ -4,8 +4,6 @@ import { initStory } from "./story.js";
 export function initShowcase() {
   initPlayer();
   const settle = initLogo(initStory);
-  const film = document.querySelector("#film");
-  const video = film.querySelector("video");
   const audio = document.querySelectorAll("audio");
   document.addEventListener("play", e => {
     settle();
@@ -47,10 +45,7 @@ export function initShowcase() {
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      pauseSamples();
-      video.pause();
-    }
+    if (document.hidden) pauseSamples();
   });
 
   const slider = document.querySelector(".wipe input");
@@ -58,23 +53,9 @@ export function initShowcase() {
     slider.parentElement.style.setProperty("--split", slider.value + "%");
     slider.setAttribute("aria-valuetext", slider.value + "% original");
   });
-  document.querySelector("#watch").addEventListener("click", () => {
-    settle();
-    pauseSamples();
-    film.showModal();
-    video.play().catch(() => {}); // Native controls remain available.
-  });
-  film.addEventListener("close", () => {
-    video.pause();
-    video.currentTime = 0;
-  });
-  film.addEventListener("click", event => {
-    if (event.target === film) film.close();
-  });
 
   return function stopDemo() {
     settle();
     pauseSamples();
-    if (film.open) film.close();
   };
 }

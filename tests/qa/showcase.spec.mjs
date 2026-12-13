@@ -4,6 +4,34 @@ async function returningVisitor(page) {
   await page.addInitScript(() => localStorage.setItem("td-intro-seen", "1"));
 }
 
+test("@showcase the title, app icons and connection diagrams share a square T", async ({ page }) => {
+  await returningVisitor(page);
+  await page.goto("/");
+  const marks = page.locator(".home-mark svg, .word .initial, .foot .initial, .stage .drawer-t, .stage .app-t");
+  await expect(page.locator(".bridge .drawer-t, .device .drawer-t")).toHaveCount(2);
+  await expect(page.locator(".stage .drawer-t rect")).toHaveCount(0);
+  await expect(page.locator(".stage .app-t")).toHaveCount(4);
+  for (const mark of await marks.all()) {
+    const { width, height, centered } = await mark.evaluate(el => {
+      const t = el.querySelector("path").getBBox();
+      const pull = el.querySelector(".td-handle").getBBox();
+      return { width: t.width, height: t.height, centered: t.x + t.width/2 === pull.x + pull.width/2 };
+    });
+    expect(width).toBeGreaterThan(0);
+    expect(width).toEqual(height);
+    expect(centered).toBe(true);
+  }
+  const title = page.locator(".word .initial path").first();
+  const capital = page.locator(".word .spelling path").nth(3);
+  for (const width of [320, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    const t = await title.boundingBox();
+    const d = await capital.boundingBox();
+    expect(t.y).toBeCloseTo(d.y, 1);
+    expect(t.height).toBeCloseTo(d.height, 1);
+  }
+});
+
 test("@showcase return screen opens setup for each app on desktop and mobile", async ({ page }) => {
   await returningVisitor(page);
   await page.goto("/");
@@ -36,7 +64,7 @@ test("@showcase return screen opens setup for each app on desktop and mobile", a
   await expect(page.locator("#panel-claude")).toBeVisible();
 });
 
-test("@showcase real audio, background slider and captioned film lead into setup", async ({ page }) => {
+test("@showcase audio and photo samples lead directly to setup", async ({ page }) => {
   const requests = [];
   page.on("request", r => requests.push(r.url()));
   await page.goto("/");
@@ -55,21 +83,10 @@ test("@showcase real audio, background slider and captioned film lead into setup
     await expect.poll(() => page.locator(".playing + audio").evaluate(a => a.currentTime)).toBeGreaterThan(0);
     expect(await page.locator("audio").evaluateAll(els => els.filter(a => !a.paused).length)).toBe(1);
   }
-  await page.getByRole("button", { name: /Watch trailer/ }).click();
-  await expect(page.locator(".playing")).toHaveCount(0);
-  const video = page.locator("#film video");
-  await expect.poll(() => video.evaluate(v => v.currentTime)).toBeGreaterThan(0);
-  expect(await video.evaluate(v => v.duration)).toBeCloseTo(24, 1);
-  expect(await video.evaluate(v => [v.videoWidth, v.videoHeight])).toEqual([1600, 680]);
-  await video.evaluate(v => { v.textTracks[0].mode = "showing"; });
-  await expect.poll(() => video.evaluate(v => v.textTracks[0].cues?.length)).toBeGreaterThan(5);
-  const lines = await video.evaluate(v => Array.from(v.textTracks[0].cues, cue => cue.text));
-  expect(lines).toContain("Turn my script into a voiceover.");
-  expect(lines).toContain("they answered.");
-  await page.locator("#film .install").click();
+  await expect(page.locator("video")).toHaveCount(0);
+  await page.locator(".nav .btn").click();
   await expect(page.locator("#addModal")).toBeVisible();
-  await expect(page.locator("#film")).toBeHidden();
-  await expect.poll(() => video.evaluate(v => v.paused && v.currentTime === 0)).toBe(true);
+  await expect(page.locator(".playing")).toHaveCount(0);
   expect(requests.filter(url => url.includes("models.tooldrawer.app"))).toEqual([]);
 });
 
@@ -102,7 +119,7 @@ test("@showcase first visit docks the drawer before typing and reveals navigatio
   await expect(page.locator(".hero")).toHaveCSS("background-color", "rgb(84, 33, 226)");
   await expect(page.locator(".nav :visible, .hero button:visible, .hero a:visible, .opening:visible")).toHaveCount(0);
   await expect(page.locator(".opening")).not.toHaveClass(/intro|ready/);
-  await expect(page.locator(".spelling span").last()).toHaveCSS("opacity", "1");
+  await expect(page.locator(".spelling path").last()).toHaveCSS("opacity", "1");
   await expect(canvas).toBeHidden();
   await expect(page.locator(".home-mark")).toBeInViewport();
   await expect(page.locator(".opening .type")).toHaveClass(/typing/);
@@ -136,12 +153,15 @@ test("@showcase first visit docks the drawer before typing and reveals navigatio
   await expect(page.locator(".opening")).toBeInViewport();
   await expect(canvas).toBeHidden();
   await expect(page.locator(".tools-nav")).toBeInViewport();
-  const count = frames.length;
+
   await page.reload();
   await expect(page.locator(".hero .install")).toBeInViewport();
   await expect(page.locator(".tools-nav")).toBeInViewport();
   await expect(canvas).toBeHidden();
-  expect(frames).toHaveLength(count);
+  await expect(page.locator(".word .initial")).toBeVisible();
+  await expect(page.locator(".word .spelling path")).toHaveCount(9);
+  await expect(page.locator(".home-mark .td-handle")).toBeVisible();
+  expect(frames).toHaveLength(0);
 });
 
 test("@showcase @iphone Duo chat clears the purple intro from the viewport edges", async ({ page }) => {
@@ -203,7 +223,7 @@ test("@showcase uses native speed controls and remembers sound in Voice", async 
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","false");
 });
 
-test("@showcase reduced motion skips the intro download and four shortcuts open the right setup", async ({ page }) => {
+test("@showcase reduced motion skips the intro and four shortcuts open the right setup", async ({ page }) => {
   const requests = [];
   page.on("request", r => requests.push(r.url()));
   await page.emulateMedia({ reducedMotion: "reduce" });
@@ -235,21 +255,58 @@ test("@showcase reduced motion skips the intro download and four shortcuts open 
   expect(requests.filter(url => url.endsWith("/art/minimal/drawer.webp"))).toEqual([]);
 });
 
-test("@showcase a slow intro never blocks setup or starts behind the dialog", async ({ page }) => {
-  let release;
-  const gate = new Promise(resolve => { release = resolve; });
-  await page.route("**/art/minimal/drawer.webp", async route => { await gate; await route.continue(); });
-  const request = page.waitForRequest("**/art/minimal/drawer.webp");
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  await request;
-  try {
-    await page.keyboard.press("Tab");
-    await expect(page.locator(".home-mark")).toBeFocused();
-    await page.locator(".nav .btn").tap();
-    await expect(page.locator("#addModal")).toBeVisible();
-  } finally {
-    release();
-  }
+async function pauseIntro(page) {
+  await page.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
+  await page.goto("/");
+  await expect(page.locator(".word.running")).toBeVisible();
+}
+
+test("@showcase the three tool icons peek out, then the drawer becomes the first letter", async ({ page }) => {
+  await pauseIntro(page);
+  const canvas = page.locator(".word canvas");
+  await page.clock.fastForward(1190);
+  // Sample the painted pixels, so an empty drawer or missing icons fail the test.
+  const tiles = await canvas.evaluate(el => {
+    const { width, height } = el;
+    const { data } = el.getContext("2d").getImageData(0, 0, width, height);
+    const counts = [0, 0, 0];
+    for (let p = 0; p < data.length; p += 4) {
+      if (data[p+3] < 240) continue;
+      const x = (p / 4 % width) / width;
+      const [r, g, b] = [data[p], data[p+1], data[p+2]];
+      if (x < .35 && b > 200 && g > 100 && r < 140) counts[0]++;
+      if (x > .35 && x < .6 && b > 180 && g < 120 && r < 160) counts[1]++;
+      if (x > .6 && g > 85 && r < 50 && b < g) counts[2]++;
+    }
+    return counts;
+  });
+  for (const count of tiles) expect(count).toBeGreaterThan(100);
+  await page.clock.fastForward(3070);
+  await expect(page.locator(".spelling path").last()).toHaveCSS("opacity", "1");
+  const mark = await canvas.boundingBox();
+  const first = await page.locator(".spelling path").first().boundingBox();
+  // The first o tucks under the right end of the crossbar.
+  const center = mark.x + mark.width / 2;
+  expect(first.x).toBeGreaterThan(center);
+  expect(first.x).toBeLessThan(center + mark.width * 71 / 840);
+  await page.clock.fastForward(1330);
+  const landing = await page.locator(".landing-mark").boundingBox();
+  const dock = await page.locator(".home-mark svg").boundingBox();
+  for (const key of ["x", "y", "width", "height"])
+    expect(Math.abs(landing[key] - dock[key])).toBeLessThan(1);
+  await page.clock.fastForward(100);
+  await expect(page.locator(".landing-mark")).toHaveCount(0);
+  await expect(canvas).toBeHidden();
+});
+
+test("@showcase a paused intro never blocks setup or starts behind the dialog", async ({ page }) => {
+  await pauseIntro(page);
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".home-mark")).toBeFocused();
+  await page.clock.resume();
+  await page.locator(".nav .btn").tap();
+  await expect(page.locator("#addModal")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator(".word canvas")).toBeHidden();
   await expect(page.locator(".tools-nav")).toBeInViewport();
@@ -316,7 +373,12 @@ test("@showcase sound effects stay opt-in and work without persistent storage", 
 });
 
 test("@showcase a failed intro leaves the chat and navigation usable", async ({ page }) => {
-  await page.route("**/art/minimal/drawer.webp", route => route.abort());
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (...args) {
+      return this.closest(".word") ? null : getContext.apply(this, args);
+    };
+  });
   await page.goto("/");
   await expect(page.locator(".tools-nav")).toBeInViewport();
   await expect(page.locator(".opening")).toBeInViewport();

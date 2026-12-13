@@ -239,9 +239,6 @@
   width: 1.33em;
   height: 1.33em;
 }
-.answer:not(.opening .answer) .author svg {
-  color: var(--accent-ink);
-}
 .reply {
   --fill: #fff;
   text-wrap: balance;
@@ -1335,10 +1332,6 @@
     0 0.2em var(--depth),
     0 0.35em 0.45em #0002;
   color: #fff;
-}
-.chip svg {
-  width: 60%;
-  height: 60%;
 }
 .signal {
   width: 3.5em;

@@ -1,3 +1,4 @@
+import { iconSvg, wordmarkSvg, markSvg } from "../brand.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { DRAWERS } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
@@ -8,7 +9,7 @@ export const BRAND = Object.freeze({
   name: "ToolDrawer",
   slogan: "Make voiceovers, clean up audio and edit photos without another subscription.",
   shortTagline: "Turn a script into a voiceover or a photo into a transparent PNG. Free on your device.",
-  iconSvg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none" aria-hidden="true"><rect width="32" height="32" rx="7.5" fill="#5924E6"/><path fill="#3D13AE" d="M5 11h23l-1 6.5-6.3-.4L20 28l-1 2-7.2-.7L11 17l-6-.5z"/><path fill="#D7CDC8" d="m11.5 13.5 9 1v10.7L19 28l-7.5-1z"/><path fill="#F9F1E5" d="M11.5 14H19v14l-7.5-.5z"/><path fill="#FFFBF3" d="M4 8.5 6 4.8q.3-.6 1-.6L27 5.5q1 .1 1 1v6.4l-2 3.3z"/><path fill="#D8D0DD" d="m26 9 2-3v7l-2 3z"/><path fill="#F4ECDF" d="m4 8 22 1.4v6.2q0 .8-.8.7L5 15q-1-.1-1-1z"/><rect x="11" y="10.5" width="8" height="3.1" rx="1.55" fill="#FF5319" transform="rotate(3.5 15 12)"/></svg>`,
+  iconSvg, wordmarkSvg, markSvg,
 });
 
 const SEARCH_ALIASES = {
