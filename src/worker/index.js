@@ -169,7 +169,7 @@ const TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio or Get YouTube Captions",
     description:
-      "Open a panel for local audio transcription or a searchable YouTube transcript. Pass youtube_url for a public video. The user selects Get transcript to look up existing captions, then can send them to chat. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
+      "Open a panel for local audio transcription or a searchable YouTube transcript. Pass youtube_url for a public video. The user selects Get transcript to check for captions. If YouTube blocks lookup, they can paste the transcript from the video description. Sharing with chat is optional. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -340,7 +340,7 @@ function buildLiveToolResult(tool, args, origin) {
     if (id) return textResult({
       tab: "transcribe", youtube_url: videoUrl(id),
       webUrl: new URL("/transcribe#youtube=" + id, origin).toString(),
-      note: "The video link is ready. Select Get transcript in the panel to check for public captions. If no panel appears, share the webUrl. No transcript has been fetched yet.",
+      note: "The video link is ready. Select Get transcript in the panel. If YouTube blocks the lookup, paste the text from Show transcript in the video description. If no panel appears, share the webUrl. No transcript has been fetched yet.",
     }, true);
     return textResult(
       {

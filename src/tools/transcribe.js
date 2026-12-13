@@ -1,3 +1,4 @@
+import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
@@ -157,6 +158,7 @@ export function createTranscribeTool({
   const $ = (s) => container.querySelector(s);
   const dropEl = $("#tx-drop");
   const audioTab = $("#tx-audio"), youtubeTab = $("#tx-youtube");
+  const pasted = $("#yt-paste"), importer = $("#yt-import"), issue = $("#yt-issue");
   const form = $("#yt-form"), link = $("#yt-url"), submit = $("#yt-submit");
   let fileInput = $("#tx-file"), pickerTimer;
   const recBtn = $("#tx-recBtn");
@@ -285,7 +287,7 @@ export function createTranscribeTool({
     browseBtn.disabled = pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
-    audioTab.disabled = youtubeTab.disabled = link.disabled = submit.disabled = on || !!recorder;
+    $("#yt-use").disabled = pasted.disabled = audioTab.disabled = youtubeTab.disabled = link.disabled = submit.disabled = on || !!recorder;
     onBusyChange?.(on);
   }
 
@@ -328,7 +330,29 @@ export function createTranscribeTool({
   function syncResult() {
     resultWrap.hidden = !lastTranscript || (form.hidden ? !!video : !video || youtubeId(link.value) !== youtubeId(video));
   }
-  link.oninput = () => { showError(""); syncResult(); };
+  let importId;
+  function syncLink() {
+    issue.hidden = true;
+    const id = youtubeId(link.value);
+    if (importId !== id) {
+      if (importId) {
+        pasted.value = "";
+        importer.open = false;
+      }
+      importId = id;
+      const slot = $("#yt-open");
+      slot.replaceChildren();
+      if (id) {
+        const open = browserLink();
+        open.href = videoUrl(id);
+        open.textContent = "Open video on YouTube";
+        slot.append(open);
+      }
+    }
+    showError("");
+    syncResult();
+  }
+  link.oninput = syncLink;
 
   function sourceMode(youtube) {
     dropEl.hidden = youtube;
@@ -342,6 +366,51 @@ export function createTranscribeTool({
   audioTab.onclick = () => sourceMode(false);
   youtubeTab.onclick = () => { sourceMode(true); link.focus(); };
 
+  function displayCaptions(id, data) {
+    importer.open = false;
+    issue.hidden = true;
+    showError("");
+    for (const cue of data.cues) if (cue.ms != null) cue.time = fmtPad(cue.ms / 1000);
+    const view = captionView(id, data, browserLink);
+    video = videoUrl(id);
+    lastFilename = id;
+    lastTranscript = data.cues.map(c => c.time ? `[${c.time}] ${c.text}` : c.text).join("\n");
+    outputEl.textContent = lastTranscript;
+    outputEl.hidden = true;
+    $(".yt-view")?.remove();
+    outputEl.before(view);
+    metaEl.textContent = "Full transcript";
+    review.open = false;
+    review.querySelector("textarea").value = "";
+    review.hidden = false;
+    review.refresh();
+    resultWrap.hidden = false;
+    syncHostButton();
+    announce("Transcript ready");
+    onResult?.({ tool: "transcribe" });
+  }
+
+  $("#yt-use").onclick = () => {
+    if (busy || recorder) return;
+    const id = youtubeId(link.value);
+    if (!id) {
+      showError("Enter the video link first.");
+      link.focus();
+      return;
+    }
+    const cues = pastedCaptions(pasted.value);
+    if (!cues.length) {
+      issue.textContent = "Paste transcript text up to 500,000 characters.";
+      issue.hidden = false;
+      pasted.focus();
+      return;
+    }
+    resetActions();
+    displayCaptions(id, { title: "YouTube transcript", pasted: true, cues });
+    $(".yt-view input").focus({ preventScroll: true });
+    resultWrap.scrollIntoView({ block: "nearest" });
+  };
+
   form.onsubmit = async event => {
     event.preventDefault();
     if (busy || recorder) return;
@@ -352,6 +421,7 @@ export function createTranscribeTool({
       return;
     }
     link.value = videoUrl(id);
+    syncLink();
     const current = job = new AbortController();
     clearTimeout(progressTimer);
     setBusy(true);
@@ -361,36 +431,27 @@ export function createTranscribeTool({
     setProgress(0, "Looking for captions…");
     progPct.hidden = true;
     const timeout = setTimeout(() => current.abort(), 18000);
-    let failure = "Couldn’t reach YouTube. Try again.";
+    let failure = "Couldn’t load captions. Try again or paste the transcript below.";
     try {
       const response = await fetch(assetBase + "/api/youtube/" + id, {
         signal: current.signal, credentials: "omit", referrerPolicy: "no-referrer",
       });
-      if (response.status === 404) failure = "No public captions available for this video.";
-      if (!response.ok) throw Error();
-      const data = await response.json();
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.cues?.length) {
+        if (data?.error === "lookup_blocked") failure = "YouTube blocked the automatic lookup. You can still paste the transcript below.";
+        if (data?.error === "no_captions") failure = "No public captions found. Choose Audio to transcribe your own file.";
+        if (data?.error === "video_unavailable") failure = "YouTube couldn’t open this video. Check the link.";
+        throw Error();
+      }
       if (job !== current) return;
       if (current.signal.aborted) throw Error();
-      for (const cue of data.cues) cue.time = fmtPad(cue.ms / 1000);
-      const view = captionView(id, data, browserLink);
-      video = videoUrl(id);
-      lastFilename = id;
-      lastTranscript = data.cues.map(c => `[${c.time}] ${c.text}`).join("\n");
-      outputEl.textContent = lastTranscript;
-      outputEl.hidden = true;
-      $(".yt-view")?.remove();
-      outputEl.before(view);
-      metaEl.textContent = "Full transcript";
-      review.open = false;
-      review.querySelector("textarea").value = "";
-      review.hidden = false;
-      review.refresh();
-      resultWrap.hidden = false;
-      syncHostButton();
-      announce("Transcript ready");
-      onResult?.({ tool: "transcribe" });
+      displayCaptions(id, data);
     } catch {
-      if (job === current) showError(failure + " Choose Audio to transcribe your own file.");
+      if (job === current) {
+        issue.textContent = failure;
+        issue.hidden = false;
+        importer.open = true;
+      }
     } finally {
       clearTimeout(timeout);
       if (job === current) {
@@ -778,7 +839,7 @@ export function createTranscribeTool({
         if (busy || recorder) return false;
         sourceMode(true);
         link.value = text;
-        syncResult();
+        syncLink();
       }
       syncHostButton();
     },

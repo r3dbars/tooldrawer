@@ -626,6 +626,8 @@ for (const host of ["Claude", "ChatGPT"]) {
     let hits = 0;
     await page.route("https://tooldrawer.app/api/youtube/abcDE123_-4", route => {
       hits++;
+      if (hits > 1) return route.fulfill({ status: 503, headers: { "access-control-allow-origin": "*" },
+        json: { error: "lookup_blocked" } });
       return route.fulfill({ headers: { "access-control-allow-origin": "*" },
         json: { title: "Field notes", language: "en", cues: [{ ms: 2900, text: "Lemon trees." }] } });
     });
@@ -645,5 +647,15 @@ for (const host of ["Claude", "ChatGPT"]) {
     await panel.locator("#tx-sendBtn").click();
     await expect.poll(() => page.evaluate(() => window.sent[0]?.structuredContent))
       .toMatchObject({ video, transcript: "[00:02] Lemon trees." });
+    await panel.locator("#yt-submit").click();
+    await expect(panel.locator("#yt-issue")).toContainText("blocked");
+    await panel.locator("#yt-paste").fill("0:04\nA second passage.");
+    await panel.locator("#yt-use").click();
+    await expect(panel.locator(".yt-list")).toHaveText("00:04A second passage.");
+    expect(await page.evaluate(() => window.sent.length)).toBe(1);
+    await panel.locator("#tx-sendBtn").click();
+    await expect.poll(() => page.evaluate(() => window.sent[1]?.structuredContent))
+      .toMatchObject({ video, transcript: "[00:04] A second passage." });
+    expect(hits).toBe(2);
   });
 }

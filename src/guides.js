@@ -290,7 +290,7 @@ export const guides = {
       "Check names and numbers against the recording, then copy the transcript or save it as TXT.",
     ],
     question: "Can I get a YouTube transcript?",
-    answer: "Choose YouTube, paste a public video link and select Get transcript. Search the captions and select a time to open that moment. If captions are unavailable, choose Audio and use a video or audio file you have permission to transcribe.",
+    answer: "Choose YouTube, paste a public video link and select Get transcript. Search the captions and select a time to open that moment. If YouTube blocks the lookup, open the video description, select Show transcript and paste the text here. Without captions, choose Audio and select your own file.",
     related: ["caption", "clean-audio"],
   },
   redact: {
