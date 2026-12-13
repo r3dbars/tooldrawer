@@ -396,6 +396,11 @@ test("@showcase the wordmark shrinks and setup takes Tour’s place until scroll
     await expect(add).toHaveCSS("background-color", "rgb(255, 99, 43)");
     await expect(add.locator("svg")).toHaveCount(0);
     const initial = await mark.boundingBox();
+    // The drawer passes behind the solid toolbar without a purple wash.
+    await page.locator(".welcome").evaluate(el => scrollTo({ top: el.offsetHeight * .68, behavior: "instant" }));
+    await expect.poll(async () => (await mark.boundingBox()).width).toBeLessThan(initial.width);
+    await expect(page.locator(".open-drawer")).toHaveCSS("opacity", "1");
+    expect(await page.locator(".mast").evaluate(el => getComputedStyle(el, "::before").backgroundImage)).toBe("none");
     await page.locator("#drawer").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
     await expect.poll(async () => (await mark.boundingBox()).width).toBeLessThan(initial.width * .7);
     await expect(tour).toBeVisible();
@@ -421,4 +426,49 @@ test("@showcase the wordmark shrinks and setup takes Tour’s place until scroll
     await expect(tour).toBeVisible();
     await expect.poll(async () => (await mark.boundingBox()).width).toBeCloseTo(initial.width, 0);
   }
+});
+
+test("@showcase the drawer responds to each tap, closes on scroll and reopens on return", async ({ page }) => {
+  await returningVisitor(page);
+  await page.clock.install();
+  await page.goto("/");
+  const art = page.locator(".drawer-art");
+  const controls = art.getByRole("button");
+  await expect(controls).toHaveCount(4);
+  // Sample the painted canvas, independent of hover/focus styles on the hit areas.
+  const pixels = () => art.locator("canvas").evaluate(canvas => {
+    const sample = document.createElement("canvas");
+    sample.width = sample.height = 150;
+    const ctx = sample.getContext("2d");
+    ctx.drawImage(canvas, 0, 0, 150, 150);
+    return sample.toDataURL();
+  });
+  const open = await pixels();
+  for (const control of await controls.all()) {
+    await control.tap();
+    await page.clock.runFor(175);
+    expect(await pixels()).not.toEqual(open);
+    await page.clock.runFor(650);
+    expect(await pixels()).toEqual(open);
+  }
+  const scroll = async fraction => {
+    await page.locator(".welcome").evaluate((el, fraction) => {
+      scrollTo({ top: el.offsetHeight * fraction, behavior: "instant" });
+    }, fraction);
+    await page.clock.runFor(50);
+  };
+  await scroll(.23);
+  await expect(controls).toHaveCount(1);
+  const tucked = await pixels();
+  expect(tucked).not.toEqual(open);
+  await scroll(.45);
+  await expect(controls).toHaveAccessibleName("Nudge drawer");
+  expect(await pixels()).not.toEqual(tucked);
+  await scroll(0);
+  await expect(controls).toHaveCount(4);
+  expect(await pixels()).toEqual(open);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await controls.first().press("Enter");
+  await scroll(.35);
+  expect(await pixels()).toEqual(open);
 });

@@ -25,7 +25,7 @@ export function createDrawer(ctx, width) {
     ctx.roundRect(x, y, w, h, r);
     ctx.fill();
   }
-  function tile(i, t) {
+  function tile(i, t, pulse = 0) {
     // Local origin is the bottom centre, which stays behind the drawer lip.
     ctx.translate(0, 2);
     const rect = (x, y, w, h, r, c) => box(x - 20, y - 40, w, h, r, c);
@@ -54,12 +54,21 @@ export function createDrawer(ctx, width) {
     if (voice) {
       [8, 17, 26, 14, 21, 12, 6].forEach((h, j) => {
         // Keep the waveform subtle while the three tiles rise and settle.
-        const hh = h * (0.9 + 0.0483 * Math.sin((t - 800) * 0.009 + j * 1.63));
+        const ripple = Math.sin(pulse * Math.PI) * Math.sin(12 * pulse - j * 1.2);
+        const hh = h * (0.9 + 0.0483 * Math.sin((t - 800) * 0.009 + j * 1.63) + .13 * ripple);
         rect(5.9 + 4.25 * j, 20 - hh / 2, 2.95, hh, 1.475, "#fffaf1");
       });
     } else if (sheet) {
       rect(5.3, 5.2, 29.4, 29.6, 3.4, grad("#29af85", "#008566", "#046043"));
       rect(7.4, 12.5, 25.2, 20.2, 1.25, "#f2fff2");
+      if (pulse) {
+        ctx.save();
+        for (let row = 0; row < 3; row++) {
+          ctx.globalAlpha = .72 * Math.sin(Math.PI * clamp((pulse - row * .19) / .6));
+          rect(7.5, 12.5 + row * 7.1, 25, 6, 1, "#4be3a4");
+        }
+        ctx.restore();
+      }
       for (const y of [18.45, 25.65]) rect(7, y, 26, 1.95, 0, "#168663");
       rect(15, 12.1, 2, 21, 0, "#158664");
       rect(7.6, 7.9, 8.3, 1.8, 0.9, "#b3ffe4");
@@ -67,7 +76,8 @@ export function createDrawer(ctx, width) {
       rect(4.7, 4.9, 30.6, 30.2, 4, grad("#85d2ff", "#299bf2", "#3c68ed"));
       ctx.save();
       ctx.clip();
-      rect(9, 9, 7.9, 7.9, 4, "#ffdf77");
+      const sun = Math.sin(Math.PI * pulse);
+      rect(9 + 2 * sun, 9 - 2.5 * sun, 7.9 + sun, 7.9 + sun, 5, "#ffdf77");
       poly(
         [
           [3, 28],
@@ -100,7 +110,7 @@ export function createDrawer(ctx, width) {
       ctx.restore();
     }
   }
-  return function draw({ size, angle, open, stem, flat, time, waveTime, compact }) {
+  return function draw({ size, angle, open, stem, flat, time, waveTime, compact, effects, target }) {
     const depth = 76;
     ctx.save();
     ctx.clearRect(-420, -420, 840, 840);
@@ -313,11 +323,14 @@ export function createDrawer(ctx, width) {
           ctx.lineTo(m + 175 * ca, -160);
           ctx.closePath();
           ctx.clip();
-          ctx.translate(u, v);
-          ctx.rotate(0.068 + i * 0.165 * lift);
+          const effect = effects?.[i + 1];
+          const bounce = (effect?.lift || 0) * lift;
+          ctx.translate(u, v - bounce);
+          ctx.rotate(0.068 + i * 0.165 * lift + (i || -0.4) * bounce * .009);
           const side = (i ? 35 : 40) * (0.77 + 0.23 * lift);
           ctx.scale(side / 40, side / 40);
-          tile(i, waveTime);
+          if (lift > .6) target?.(i + 1, 0, -19, 40, 38);
+          tile(i, waveTime, effect?.pulse);
           ctx.restore();
         }
       }
@@ -348,6 +361,7 @@ export function createDrawer(ctx, width) {
     const handleW = mix(40, 48, flat),
       handleH = mix(8.7, 12, flat);
     solid(handleW, handleH, pullZ - 5, 5, 15 - flat, handleH / 2, "#ff7b51", "#c43c1a", (w, h, r) => {
+      target?.(3, w / 2, h / 2, w + 4, 17);
       box(0, 0, w, h, r, orange);
       if (flat < 1) {
         ctx.save();

@@ -22,14 +22,18 @@
 .home-mark span{width:min(40vw,184px)}
 .home-mark .td-wordmark,.logo-space svg{display:block;width:100%;height:auto}
 .mast[data-catalog] .home-mark{position:absolute;top:50%;left:0;min-height:0;transform-origin:0 0}
-.mast[data-catalog]::before{content:"";position:absolute;inset:100% 0 auto;height:32px;background:linear-gradient(#5421e2,transparent);opacity:var(--fade);pointer-events:none}
 .mast[data-catalog]+main .logo-space{visibility:hidden}
-.welcome{background:#5421e2;overflow:clip;margin-bottom:var(--catalog-gap)}
+.welcome{position:relative;background:#5421e2;overflow:clip;margin-bottom:var(--catalog-gap)}
 .welcome .wrap{display:grid;grid-template-columns:55% 45%;align-items:center;padding:clamp(30px,3.2vw,50px) 0 clamp(65px,7vw,110px)}
 .logo-space{width:96%;margin-bottom:clamp(16px,2vw,28px)}
 .welcome h1{margin:0;font:630 clamp(24px,3.2vw,44px)/1.1 var(--sans);letter-spacing:-.048em;outline:none}
 .open-drawer{position:relative;aspect-ratio:1.45;pointer-events:none}
-.open-drawer canvas{position:absolute;width:108%;height:auto;left:52%;top:44%;transform:translate(-50%,-50%);filter:drop-shadow(0 24px 18px #23006052)}
+.drawer-art{position:absolute;width:108%;aspect-ratio:1;left:52%;top:44%;transform:translate(-50%,-50%)}
+.drawer-art canvas{display:block;width:100%;height:auto;filter:drop-shadow(0 24px 18px #23006052)}
+.drawer-art button{position:absolute;transform:translate(-50%,-50%) rotate(var(--tilt));min-width:42px;min-height:40px;pointer-events:auto;cursor:pointer;touch-action:manipulation;border:0;border-radius:22%;background:transparent;padding:0;scroll-margin-top:calc(var(--mast-height) + 18px)}
+.drawer-art button:last-child{border-radius:99px}
+.drawer-art button:focus-visible{outline:3px solid #321484;outline-offset:2px;box-shadow:0 0 0 6px #fffaf0}
+.drawer-art button:active{background:#ffffff22}
 .welcome:not(:has(canvas[data-painted])) .wrap{display:block;text-align:center}
 .welcome:not(:has(canvas[data-painted])) .logo-space{width:min(100%,550px);margin-inline:auto}
 .welcome:not(:has(canvas[data-painted])) .open-drawer{display:none}
@@ -107,7 +111,7 @@
  .logo-space{max-width:420px;margin:0 auto 16px}
  .welcome h1{font-size:clamp(21px,6.6vw,30px)}
  .open-drawer{width:72%;max-width:285px;margin:22px auto 0;aspect-ratio:1.6}
- .open-drawer canvas{top:42%;left:51%}
+ .drawer-art{top:42%;left:51%}
  .action-track .btn{font-size:14px;padding-inline:16px}
  #drawer>h2{font-size:clamp(23px,6.95vw,34px)}
  .browse{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:21px 0 13px}

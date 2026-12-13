@@ -44,6 +44,14 @@ export const welcome = `
       <div class="logo-space" aria-hidden="true">${wordmarkSvg}</div>
       <h1 tabindex="-1">Give your AI a tool drawer.</h1>
     </div>
-    <div class="open-drawer" aria-hidden="true"><canvas></canvas></div>
+    <div class="open-drawer">
+      <div class="drawer-art" role="group" aria-label="Play with the drawer">
+        <canvas aria-hidden="true"></canvas>
+        <button type="button" aria-label="Animate photo"></button>
+        <button type="button" aria-label="Animate waveform"></button>
+        <button type="button" aria-label="Animate spreadsheet"></button>
+        <button type="button" aria-label="Nudge drawer"></button>
+      </div>
+    </div>
   </div>
 </section>`;

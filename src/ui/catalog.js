@@ -1,4 +1,4 @@
-import { createDrawer } from "./intro-drawer.js";
+import { initDrawerPlay } from "./drawer-play.js";
 
 const clamp = value => Math.max(0, Math.min(1, value));
 
@@ -13,22 +13,11 @@ export function initCatalog() {
   const welcome = document.querySelector(".welcome");
   const heading = welcome.querySelector("h1");
   const artwork = document.querySelector(".open-drawer");
-  const canvas = artwork.querySelector("canvas");
   const track = document.querySelector(".action-track");
   const button = track.querySelector(".btn");
   const count = document.querySelector("#drawer > h2");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  let layout, previous;
-
-  // The same open pose as the tour, drawn once. The catalog works without canvas.
-  function draw() {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    const paint = createDrawer(ctx, 1100);
-    paint({ size: 4.33, open: 1, stem: 0, compact: 0, time: 1180, waveTime: 1180, angle: 1, flat: 0 });
-    canvas.style.removeProperty("width");
-    canvas.dataset.painted = "";
-  }
+  let layout, previous, setDrawerProgress;
 
   function update() {
     if (!layout) return;
@@ -60,10 +49,10 @@ export function initCatalog() {
     word.style.transform = "translate3d(" + x * left + "px," + dy + "px,0) scale(" + scale + ") translateY(-50%)";
     const gap = title - distance - Math.max(half, dy + height * scale / 2);
     heading.style.opacity = clamp((gap - 3) / 13);
-    const opening = dock - start - half - buttonHeight / 2;
-    mast.style.setProperty("--fade", clamp((opening - distance) / 48));
-    artwork.style.transform = reduced.matches ? "none" : "translateY(" + distance * .13 + "px)";
-    artwork.style.opacity = reduced.matches ? 1 : 1 - clamp((distance / opening - .47) / .48);
+    // Give the drawer enough room to close before it passes under the mast.
+    const closing = reduced.matches ? 0 : clamp(distance / layout.closeDistance);
+    artwork.style.transform = "translateY(" + closing * layout.drift + "px)";
+    setDrawerProgress?.(closing);
   }
 
   function measure() {
@@ -75,7 +64,7 @@ export function initCatalog() {
       word.style.removeProperty("clip-path");
       heading.style.removeProperty("opacity");
       artwork.style.removeProperty("transform");
-      artwork.style.removeProperty("opacity");
+      setDrawerProgress?.(0);
       return;
     }
     const box = nav.getBoundingClientRect();
@@ -85,7 +74,10 @@ export function initCatalog() {
     const width = Math.min(184, box.width * .403, room - 18);
     const shift = button.offsetWidth - tour.offsetWidth;
     const start = welcome.getBoundingClientRect().top + scrollY - box.bottom;
+    const closeDistance = welcome.offsetHeight * .42;
     layout = {
+      closeDistance,
+      drift: Math.max(0, closeDistance - artwork.offsetTop - artwork.offsetHeight * .11),
       start, half, shift, height: origin.height, buttonHeight: button.offsetHeight,
       width: width / origin.width,
       shrink: Math.max(0, width + shift + 13 - room) / origin.width,
@@ -103,7 +95,11 @@ export function initCatalog() {
   for (const node of [nav, links, slot, button, count, document.querySelector("#story")]) resize.observe(node);
   new MutationObserver(measure).observe(root, { attributeFilter: ["data-arrival", "data-at-tools"] });
   window.addEventListener("scroll", update, { passive: true });
+  try {
+    setDrawerProgress = initDrawerPlay(artwork, reduced);
+  } catch {
+    // Keep the wordmark and catalog usable if canvas drawing is unavailable.
+  }
   reduced.addEventListener("change", measure);
-  try { draw(); } catch { /* Keep the wordmark if canvas drawing is unavailable. */ }
   measure();
 }
