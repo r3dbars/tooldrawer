@@ -4,9 +4,73 @@ async function returningVisitor(page) {
   await page.addInitScript(() => localStorage.setItem("td-intro-seen", "1"));
 }
 
-test("@showcase return screen opens setup for each app on desktop and mobile", async ({ page }) => {
+test("@showcase returning visitors can search, add and revisit the tour on desktop and mobile", async ({ page }) => {
+  await returningVisitor(page);
+  const tour = page.getByRole("link", { name: "Take a tour" });
+  const search = page.getByRole("searchbox", { name: "Search tools" });
+  const add = page.getByRole("link", { name: "Add ToolDrawer", exact: true });
+  for (const [width, height] of [[1280, 800], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("ToolDrawer");
+    await expect(page.locator(".hero:visible, #story:visible, .invite:visible")).toHaveCount(0);
+    await expect(page.locator("[data-open-add]:visible")).toHaveCount(1);
+    for (const control of [tour, add, page.locator(".examples"), search, page.locator("#liveGroup a").first()])
+      await expect(control).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await add.press("Enter");
+    await expect(page.locator("#addModal")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(add).toBeFocused();
+    for (const name of ["Pause automatic rotation", "Voice", /Turn a script into a voiceover/, "Play Voiceover"]) {
+      await page.keyboard.press("Tab");
+      await expect(page.locator(":focus")).toHaveAccessibleName(name);
+    }
+    await page.keyboard.press("Tab");
+    await expect(search).toBeFocused();
+    await search.fill("make a voiceover");
+    await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("href", "/voice");
+    await tour.press("Enter");
+    await expect(page.locator("#story")).toBeFocused();
+    await expect(page.locator(".opening")).toBeInViewport();
+    await page.locator(".tools-nav").click();
+    await expect(tour).toBeVisible();
+    await expect(page.locator(".examples")).toBeInViewport({ ratio: 1 });
+    await expect(search).toBeInViewport({ ratio: 1 });
+    await expect(search).toHaveValue("make a voiceover");
+    await search.press("Enter");
+    await expect(page).toHaveURL("/voice");
+  }
+});
+
+test("@showcase tour and footer support history and direct links after the intro", async ({ page }) => {
+  await returningVisitor(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#drawer");
+  const search = page.locator("#toolSearch");
+  await expect(search).toBeInViewport();
+  await page.locator('.foot a[href="#explainer"]').click();
+  await expect(page.locator("#explainer")).toBeInViewport();
+  await page.goBack();
+  await expect(search).toBeInViewport();
+  await page.goForward();
+  await expect(page.locator("#explainer")).toBeInViewport();
+  await page.reload();
+  await expect(page.locator("#explainer")).toBeInViewport();
+  await page.goto("/#story");
+  await expect(page.locator(".opening")).toBeInViewport();
+  await page.goto("/#add-chatgpt");
+  await page.reload();
+  await expect(page.locator("#panel-chatgpt")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(search).toBeInViewport();
+});
+
+test("@showcase tour opens setup for each app on desktop and mobile", async ({ page }) => {
   await returningVisitor(page);
   await page.goto("/");
+  await page.locator(".tour").click();
+  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: width > 600 ? 800 : 568 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
@@ -36,11 +100,101 @@ test("@showcase return screen opens setup for each app on desktop and mobile", a
   await expect(page.locator("#panel-claude")).toBeVisible();
 });
 
+test("@showcase carousel timer advances, pauses and resumes without stealing focus", async ({ page }) => {
+  await returningVisitor(page);
+  await page.goto("/");
+  const carousel = page.locator(".examples");
+  const timer = carousel.locator(".demo-timer");
+  const selected = carousel.getByRole("tab", { selected: true });
+  const clock = () => selected.evaluate(tab => {
+    const animation = tab.getAnimations({ subtree: true }).find(a => a.animationName === "demoTimer");
+    return animation?.playState;
+  });
+  await expect(selected).toHaveAccessibleName("Voice");
+  await expect.poll(clock).toBe("running");
+  await timer.tap();
+  await expect(timer).toHaveAccessibleName("Start automatic rotation");
+  await expect.poll(clock).toBe("paused");
+  await timer.tap();
+  await expect.poll(clock).toBe("running");
+  await expect(selected).toHaveAccessibleName("Cutout", { timeout: 14000 });
+  await expect(selected).not.toBeFocused();
+  await selected.press("ArrowRight");
+  await expect(selected).toHaveAccessibleName("Clean Audio");
+  await expect.poll(clock).toBe("paused");
+  await page.locator("#toolSearch").focus();
+  await expect.poll(clock).toBe("running");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(clock).toBe("paused");
+  await expect(timer).toHaveAccessibleName("Start automatic rotation");
+});
+
+test("@showcase the carousel pauses on navigation and leaves photo slider keys alone", async ({ page }) => {
+  await returningVisitor(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#drawer");
+  const carousel = page.getByRole("region", { name: "Try the tools" });
+  await expect(carousel.getByRole("button", { name: "Start automatic rotation" })).toBeVisible();
+  const tab = name => carousel.getByRole("tab", { name, exact: true });
+  await expect(tab("Voice")).toHaveAttribute("aria-selected", "true");
+  const open = carousel.getByRole("link");
+  const audio = carousel.locator("audio").first();
+  await expect(open).toHaveAttribute("href", "/voice");
+  await carousel.getByRole("button", { name: "Play Voiceover" }).tap();
+  await expect.poll(() => audio.evaluate(el => el.currentTime)).toBeGreaterThan(0);
+  await tab("Voice").press("ArrowRight");
+  await expect(tab("Cutout")).toBeFocused();
+  await expect(tab("Cutout")).toHaveAttribute("aria-selected", "true");
+  await expect(audio).toHaveJSProperty("paused", true);
+  await expect(open).toHaveAttribute("href", "/cutout");
+  const slider = carousel.getByRole("slider");
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveValue("51");
+  await tab("Cutout").press("End");
+  await expect(open).toHaveAttribute("href", "/clean-audio");
+  await tab("Clean Audio").press("ArrowRight");
+  await expect(open).toHaveAttribute("href", "/voice");
+  await tab("Clean Audio").tap();
+  await open.tap();
+  await expect(page).toHaveURL("/clean-audio");
+});
+
+test("@showcase @mobile swipe between examples without stealing the photo drag", async ({ page }) => {
+  await returningVisitor(page);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/");
+  const client = await page.context().newCDPSession(page);
+  async function drag(locator, from, to) {
+    const { x, y, width, height } = await locator.boundingBox();
+    const point = fraction => ({ x: x + width * fraction, y: y + height / 2 });
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point(from)] });
+    await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point(to)] });
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  }
+  const title = page.locator(".examples h2:visible");
+  const search = page.locator("#toolSearch");
+  const top = (await search.boundingBox()).y;
+  await drag(title, .9, .1);
+  const slider = page.getByRole("slider", { name: "Show original photo" });
+  await expect(slider).toBeInViewport({ ratio: 1 });
+  await drag(slider, .5, .92);
+  await expect.poll(() => slider.evaluate(input => input.valueAsNumber)).toBeGreaterThan(80);
+  await expect(title).toContainText("background");
+  await drag(title, .9, .1);
+  await expect(title).toContainText("street noise");
+  await expect(page.locator("#liveGroup a").first()).toBeInViewport({ ratio: 1 });
+  expect((await search.boundingBox()).y).toBe(top);
+  await drag(title, .1, .9);
+  await expect(slider).toBeVisible();
+});
+
 test("@showcase real audio, background slider and captioned film lead into setup", async ({ page }) => {
   const requests = [];
   page.on("request", r => requests.push(r.url()));
   await page.goto("/");
   expect(requests.filter(url => /\.(mp4|mp3)$/.test(url))).toEqual([]);
+  const tab = name => page.getByRole("tab", { name, exact: true });
+  await tab("Cutout").click();
   const slider = page.getByRole("slider", { name: "Show original photo" });
   await slider.press("End");
   await expect(slider).toHaveAttribute("aria-valuetext", "100% original");
@@ -48,7 +202,9 @@ test("@showcase real audio, background slider and captioned film lead into setup
   await slider.press("Home");
   await expect(slider).toHaveAttribute("aria-valuetext", "0% original");
 
-  for (const name of ["Voiceover", "Original", "Cleaned"]) {
+  await tab("Clean Audio").click();
+  for (const name of ["Original", "Cleaned", "Voiceover"]) {
+    if (name === "Voiceover") await tab("Voice").click();
     await page.getByRole("button", { name: "Play " + name, exact: true }).click();
     await expect(page.getByRole("button", { name: "Pause " + name, exact: true })).toBeVisible();
     await expect(page.locator(".sample .playing .transport svg")).toBeHidden();
@@ -77,6 +233,7 @@ test("@showcase personal agent instructions and handoff to ChatGPT setup", async
   await returningVisitor(page);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
+  await page.locator(".tour").click();
   await page.getByRole("link", { name: "More agents" }).click();
   await expect(page).toHaveURL("/#add-agents");
   await page.reload();
@@ -131,6 +288,7 @@ test("@showcase first visit docks the drawer before typing and reveals navigatio
   await expect(page.locator("#addModal")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.locator(".tools-nav").click();
+  await expect(page.locator(".examples")).toBeInViewport({ ratio: 1 });
   await expect(page.locator("#toolSearch")).toBeInViewport();
   await page.locator(".restart").click();
   await expect(page.locator(".opening")).toBeInViewport();
@@ -138,8 +296,9 @@ test("@showcase first visit docks the drawer before typing and reveals navigatio
   await expect(page.locator(".tools-nav")).toBeInViewport();
   const count = frames.length;
   await page.reload();
-  await expect(page.locator(".hero .install")).toBeInViewport();
-  await expect(page.locator(".tools-nav")).toBeInViewport();
+  await expect(page.locator(".hero")).toBeHidden();
+  await expect(page.locator(".tour")).toBeInViewport();
+  await expect(page.locator("#toolSearch")).toBeInViewport();
   await expect(canvas).toBeHidden();
   expect(frames).toHaveLength(count);
 });
@@ -179,6 +338,7 @@ test("@showcase uses native speed controls and remembers sound in Voice", async 
   await returningVisitor(page);
   await page.addInitScript(() => localStorage.setItem("td-finish", JSON.stringify(["tactile",true])));
   await page.goto("/");
+  await page.locator(".tour").click();
   await expect(page.locator("[data-mode], .speed-dial")).toHaveCount(0);
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","false");
   await page.locator("#sound").tap();
@@ -200,6 +360,7 @@ test("@showcase uses native speed controls and remembers sound in Voice", async 
   await expect(page.locator("#v-speed")).toHaveValue("1.25");
   await expect(page.locator("#v-speed")).toBeVisible();
   await page.goto("/");
+  await page.locator(".tour").click();
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed","false");
 });
 
@@ -324,9 +485,10 @@ test("@showcase a failed intro leaves the chat and navigation usable", async ({ 
   await expect(page.locator("#toolSearch")).toBeInViewport();
 });
 
-test("@showcase seek before play on the return page", async ({ page }) => {
+test("@showcase seek before play in the tour", async ({ page }) => {
   await returningVisitor(page);
   await page.goto("/");
+  await page.locator(".tour").click();
   for (const [range,play,track] of [
     [".peaks input", "#listen", ".instrument audio"],
     ["#seek", "#play", "#voice audio"],

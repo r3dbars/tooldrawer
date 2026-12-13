@@ -59,7 +59,6 @@
 .stage .restart{margin-inline:auto}
 .stage .pitch{text-align:center}
 @media(max-width:760px){
- .demos{grid-template-columns:1fr}
  .browse,.invite{flex-direction:column;align-items:stretch}
  .browse .search{width:100%}
  .mast .nav{gap:8px}
@@ -130,6 +129,33 @@ html:has(#drawer:target){scroll-behavior:auto}
 main :focus-visible{scroll-margin-top:78px}
 .mast :focus-visible,.hero :focus-visible,.stage .ask :focus-visible{outline-color:#fffaf0}
 .instrument :focus-visible,.wrap :focus-visible{outline-color:#5421e2}
+
+/* A saved intro changes the next homepage, never the running story. */
+html:not([data-catalog]) .catalog-only,
+[data-catalog] :is(.hero,#story,.invite,.tools-nav,#sound,.browse h2){display:none}
+[data-catalog] .mast{background:var(--paper);color:var(--ink)}
+[data-catalog] .mast .nav{width:min(90%,1140px);gap:24px;padding:18px 0}
+[data-catalog] .mast :focus-visible{outline-color:var(--signal-ink)}
+[data-catalog] .home-mark{font-size:28px;font-weight:810;letter-spacing:-.065em}
+[data-catalog] .tour{color:var(--mute);min-width:44px;padding:0 4px}
+[data-catalog] .mast .nav .btn{background:none;color:var(--signal-ink);padding:0;font-weight:650}
+[data-catalog] .mast .nav .btn svg{color:inherit;stroke-width:2.3;margin-left:4px}
+[data-catalog] #drawer{scroll-margin-top:80px}
+[data-catalog] .browse{padding:4px 0 0}
+[data-catalog] .browse .search{width:100%;max-width:none;border-color:#cfc5e6}
+[data-catalog] .search:focus-within{border-color:var(--signal-ink);box-shadow:0 0 0 4px #5421e21a}
+@media(max-width:620px){
+ [data-catalog] .mast .nav{width:calc(100% - 36px);gap:12px;padding:10px 0}
+ [data-catalog] .home-mark{font-size:22px}
+ [data-catalog] .home-mark svg{width:34px;height:34px}
+ [data-catalog] .mast .tour{font-size:14px}
+ [data-catalog] .mast .btn span{display:none}
+ [data-catalog] .toolbar{padding:12px 0}
+}
+@media(max-width:360px){
+ [data-catalog] .mast .nav{width:calc(100% - 26px);gap:6px}
+ [data-catalog] .home-mark{font-size:19px}
+}
 
 /* iOS Safari can keep a fixed cover’s purple tint on the browser bars after
    the cover disappears. Anchor it to the page instead. Scrolling ends the intro. */

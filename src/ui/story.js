@@ -141,6 +141,11 @@ export function initStory() {
     }
   }
   function frame() {
+    // A hidden walkthrough has zero-size rectangles, not visible messages.
+    if (main.hasAttribute("data-catalog")) {
+      clearTimeout(advanceTimer);
+      return;
+    }
     const top = mast.offsetHeight, bottom = innerHeight, height = bottom - top;
     if (main.dataset.arrival === "chat" && pitch.getBoundingClientRect().top < bottom - 50) showTools();
     const progress = Math.max(0, top - opening.getBoundingClientRect().top);
