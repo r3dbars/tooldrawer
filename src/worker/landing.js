@@ -1,7 +1,7 @@
 // ToolDrawer landing page for GET /.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
-import { hero, navigation, shortcuts } from "./showcase.js";
+import { hero, navigation, shortcuts, welcome } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
 import { iconLinks, shareImage, iconSvg, wordmarkSvg } from "../brand.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
@@ -129,13 +129,6 @@ button{font-family:inherit}
 @font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 .wrap{width:min(90%,1140px);margin-inline:auto}
 .brand{display:inline-flex;min-height:44px;align-items:center}
-.foot .td-handle{stroke-width:8}
-.foot nav{display:flex;align-items:center;gap:32px}
-.foot nav a,.local{font-weight:500;text-decoration:none;letter-spacing:-.025em}
-.foot nav a:hover,.local:hover{color:var(--signal-ink)}
-.local,.foot nav a{display:inline-flex;align-items:center;min-height:44px;border-radius:5px;transition:color .16s}
-.nav .btn{height:44px;font-size:15px;padding:0 17px;gap:7px;font-weight:600}
-.nav .btn svg{color:#ff8057;width:18px;height:18px}
 .search{position:relative;display:flex;align-items:center;gap:12px;width:94%;max-width:500px;height:54px;background:var(--card);border:1px solid #c3bfb6;border-radius:15px;padding:0 12px 0 17px;box-shadow:0 2px 3px #31261008,0 5px 12px -6px #31261010;transition:border-color .2s,box-shadow .2s}
 .search:focus-within{border-color:var(--signal-ink);box-shadow:0 0 0 4px #ef490e1a}
 .mag{width:22px;flex:none;stroke-width:1.9;pointer-events:none}
@@ -151,15 +144,11 @@ button{font-family:inherit}
 .clear svg{width:22px;padding:3px;border-radius:50%;background:#efede8;stroke-width:2.4}
 .clear:is(:hover,:focus-visible) svg{color:white;background:var(--ink)}
 #drawer{scroll-margin-top:68px}
-.toolbar,.pills,.local{display:flex;align-items:center}
-.toolbar{justify-content:space-between;padding:16px 0 18px}
 .pills{gap:4px}
 .pill-btn{appearance:none;min-width:44px;min-height:44px;border:0;background:none;color:#504f4d;font:550 16px var(--sans);letter-spacing:-.025em;cursor:pointer;padding:0 17px;border-radius:100px;white-space:nowrap;transition:background .18s,color .18s,transform .15s var(--ease)}
 @media(hover:hover){.pill-btn:hover{background:#ebe9e3}}
 .pill-btn[aria-pressed=true]{background:#5421e2;color:#fff;box-shadow:inset 0 1px 0 #ffffff20,0 2px 3px #291b0a12}
 .pill-btn:active{transform:scale(.96)}
-.local{gap:7px;font-size:15px;color:#484743}
-.local svg{width:20px;stroke-width:1.7;color:var(--ink)}
 .grid-live,.grid-soon{display:grid;gap:16px}
 .grid-live{grid-template-columns:repeat(4,minmax(0,1fr))}
 .live{display:flex;flex-direction:column;text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:22px;padding:20px 21px 24px;box-shadow:0 3px 0 #43277108;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
@@ -185,11 +174,6 @@ details[open] summary:before{transform:translateY(2px) rotate(225deg)}
 .empty{text-align:center;padding:40px 0 64px;overflow-wrap:anywhere}
 .empty button{margin-top:14px}
 .empty b{display:block;letter-spacing:-.025em;font-size:18px}
-.foot{display:flex;align-items:center;gap:20px;border-top:1px solid var(--line-2);padding:22px 0 32px;font-size:13px;color:#595854}
-.foot .brand{color:var(--ink)}
-.foot .brand svg{width:122px;height:auto}
-.foot span{border-left:1px solid var(--line-2);padding-left:20px}
-.foot nav{margin-left:auto;gap:20px}
 dialog{width:min(92vw,480px);padding:30px;border-radius:22px;background:var(--paper);border:0;color:inherit;box-shadow:0 24px 64px #17120c36}
 dialog::backdrop{background:#15141066;backdrop-filter:blur(4px)}
 dialog form{float:right}
@@ -284,25 +268,18 @@ html.is-dragging .drop-veil{display:grid}
 @media(max-width:930px){
   .grid-live{grid-template-columns:repeat(3,minmax(0,1fr))}
   .grid-live{gap:12px}
-  .foot span{display:none}
-  .foot nav{gap:14px}
   .pill-btn{font-size:15px;padding-inline:13px}
   .grid-soon{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-@media(max-width:760px){
-  .local{display:none}
-  .foot{flex-wrap:wrap;justify-content:center}
-  .foot nav{margin:0}
+@media(max-width:650px){
   .grid-live{grid-template-columns:repeat(2,minmax(0,1fr))}
   .search{height:48px;padding-left:13px}
   .search kbd{display:none}
 }
 @media(max-width:620px){
   .wrap{width:calc(100% - 36px)}
-  .nav .btn{height:44px;font-size:14px;padding:0 13px}
   .search{width:100%;max-width:none;gap:10px;border-radius:13px}
   .search input{font-size:16px}
-  .toolbar{padding:0 0 12px}
   .pills{width:100%;justify-content:space-between;gap:0}
   .pill-btn{padding:0 min(2vw,12px);font-size:clamp(13px,3.65vw,15px)}
   .grid-live{gap:11px}
@@ -310,8 +287,6 @@ html.is-dragging .drop-veil{display:grid}
   .live h2{font-size:clamp(16px,4.9vw,22px)}
   .live p{font-size:14px;margin:4px 0 0}
   .live img{width:80px;height:58px;margin:0 0 8px -6px}
-  .foot{flex-direction:column;gap:8px}
-  .foot nav{margin:0;gap:0 16px;flex-wrap:wrap;justify-content:center}
   .grid-soon{grid-template-columns:1fr;gap:0}
   dialog{padding:22px}
   .sheet{padding-inline:14px}
@@ -330,19 +305,14 @@ html.is-dragging .drop-veil{display:grid}
   .sheet-head{position:static;padding-block:12px}
   .sheet{scroll-padding-top:8px}
 }
-@media(max-width:360px){
+@media(max-width:365px){
   .wrap{width:calc(100% - 26px)}
   .pill-btn{padding-inline:1.45vw}
-  .nav .btn{padding-inline:10px}
   .sheet-head h2{font-size:20px}
   .app{font-size:13px}
 }
 .modal{inset:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
 .modal .sheet{max-height:min(92dvh,100%)}
-@media(min-width:621px) and (max-height:710px){
-  .toolbar{padding-block:10px}
-  .local{display:none}
-}
 @media(hover:none){.search kbd{display:none}}
 @media(prefers-reduced-motion:reduce){
   html{scroll-behavior:auto}
@@ -457,7 +427,7 @@ ${iconLinks}
 <meta name="twitter:description" content="${esc(description)}">
 <script type="application/ld+json">${safeJson(jsonLd)}</script>
 <style>${CSS}</style>
-<noscript><style>.mast .tour,.browse .search,.pills,.foot [data-how]{display:none}</style></noscript>
+<noscript><style>.mast .tour,.browse .search,.pills,.foot [data-how],.foot button{display:none}.action-track{position:static}</style></noscript>
 <script>
 // Keep the catalog usable with no script, a failed bundle or blocked storage.
 try {
@@ -479,26 +449,25 @@ try {
 </script>
 <link rel="stylesheet" href="/home.css?v=${HOME_VERSION}">
 </head>
-<body>
+<body id="top">
 
 ${navigation}
 <main>
   ${hero}
   ${STORY_HTML}
+  ${welcome}
+  <div class="wrap action-track"><a class="btn" href="/docs" data-open-add aria-haspopup="dialog">Add to your AI</a></div>
   <div class="wrap">
   <section id="drawer" aria-label="Tool drawer">
+    <h2>${live.length} free tools</h2>
     <div class="browse">
-      <h1 tabindex="-1">What do you want to do?</h1>
       <div class="search" role="search">
         <label class="search-hit" for="toolSearch"><span class="sr">Search tools</span></label>${MAG}
-        <input id="toolSearch" type="search" placeholder="Search ${live.length} tools" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-controls="drawer">
+        <input id="toolSearch" type="search" placeholder="Search tools" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-controls="drawer">
         <kbd data-kbd aria-hidden="true">&#8984;K</kbd>
         <button type="button" id="clearSearch" class="clear" aria-label="Clear search" hidden>${CLOSE}</button>
       </div>
-    </div>
-    <div class="toolbar">
       <div class="pills" role="group" aria-label="Filter by category">${pills}</div>
-      <a class="local" href="/privacy">${svgOpen()}<path d="M12 2c3 2 6 3 9 3.5V11q0 7-9 11-9-4-9-11V5.5Q8 4.5 12 2Z"/><path d="m8 12 2.7 2.7 5.3-5.4"/></svg>Runs on your device</a>
     </div>
     <p class="sr" id="drawerStatus" role="status"></p>
     <p id="suggestionLabel" hidden>Suggested tools</p>
@@ -512,14 +481,44 @@ ${navigation}
       <button type="button" id="resetSearch" class="btn btn-ink">Show all tools</button>
     </div>
   </section>
+  <section id="faq" aria-labelledby="faqTitle">
+    <h2 id="faqTitle">Q&amp;A</h2>
+    <div>
+      <details>
+        <summary>How do I add ToolDrawer to my AI app?</summary>
+        <p>Choose <strong>Add to your AI</strong>. Select your app and follow the instructions. Then ask, “Use ToolDrawer to read my draft aloud.”</p>
+      </details>
+      <details>
+        <summary>Do I need to connect each time?</summary>
+        <p>No. Once you’ve added ToolDrawer, just ask for what you need in your usual chat app.</p>
+      </details>
+      <details>
+        <summary>Can I use the tools without a chat app?</summary>
+        <p>Yes. Pick a tool above to use it here. For example, open <a href="/voice">Voice</a>, paste your text, choose a voice, and save the audio.</p>
+      </details>
+      <details>
+        <summary>Where do my files go?</summary>
+        <p>Files you open inside a tool stay on your device. ${esc(PRIVACY_TIP)} Some features need an internet connection. For example, Transcribe sends the video ID to ToolDrawer to find YouTube captions. <a href="/privacy">Read the privacy policy</a>.</p>
+      </details>
+      <details>
+        <summary>Is ToolDrawer free?</summary>
+        <p>Yes. You can use these tools without a ToolDrawer account. Your chat app may require a paid plan to add tools.</p>
+      </details>
+    </div>
+  </section>
+  <section class="pro-preview" aria-label="ToolDrawer Pro">${wordmarkSvg}<b>Pro</b><span>Coming soon</span></section>
   </div>
 </main>
-<footer class="wrap foot">
-  <a class="brand" href="/" aria-label="ToolDrawer">${wordmarkSvg}</a>
-  <span>Free tools that run on your device.</span>
-  <nav aria-label="Footer">
-    <a href="#how" data-how>How it works</a><a href="/pro">Pro</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
-  </nav>
+<footer class="foot">
+  <div class="wrap">
+    <nav aria-label="Footer">
+      <a class="brand" href="#top" aria-label="ToolDrawer">${wordmarkSvg}</a>
+      <div><b>Product</b><a href="#drawer">All tools</a><a href="/?tour=1">Replay tour</a><a href="/pro">Pro</a><button type="button" data-open-add aria-haspopup="dialog">Add to your AI</button></div>
+      <div><b>Help</b><a href="#faq">Q&amp;A</a><a href="#how" data-how>How it works</a><a href="/docs">Docs</a><a href="/support">Support</a></div>
+      <div><b>ToolDrawer</b><a href="mailto:hello@tooldrawer.app">Contact</a><a href="mailto:hello@tooldrawer.app?subject=Tool%20idea">Suggest a tool</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
+    </nav>
+    <div class="foot-end"><span>© ${new Date().getUTCFullYear()} ToolDrawer</span><a href="#top">Back to top ↑</a></div>
+  </div>
 </footer>
 
 <dialog id="how" aria-labelledby="howTitle">

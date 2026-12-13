@@ -1,3 +1,4 @@
+import { initCatalog } from "./catalog.js";
 import { initShowcase } from "./showcase.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { selectForCopy } from "../connectors.js";
@@ -15,6 +16,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   function closest(el, sel) { return el && el.closest ? el.closest(sel) : null; }
 
   const { finishTour, stopDemo } = initShowcase();
+  initCatalog();
   var help = byId("how");
   all("[data-how]").forEach(function (link) {
     link.addEventListener("click", function (e) {

@@ -38,7 +38,7 @@ export function initShowcase() {
     home();
     if (focus) {
       if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-      document.querySelector(".browse h1").focus({ preventScroll: true });
+      document.querySelector(".welcome h1").focus({ preventScroll: true });
     }
   }
   for (const link of document.querySelectorAll('.skip, .home-mark, #story a[href="#drawer"]')) {
@@ -60,8 +60,17 @@ export function initShowcase() {
       startTour(target);
       target.tabIndex = -1;
       target.focus({ preventScroll: true });
-    } else if (root.dataset.arrival) home();
+    } else if (root.dataset.arrival) {
+      home();
+      if (target?.matches("#drawer, #faq")) target.scrollIntoView({ behavior: "instant" });
+    }
   }
+  document.querySelector(".home-mark").addEventListener("click", event => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    window.scrollTo({ top: 0 });
+  });
   // The same Tour link also appears when the visitor scrolls into the catalog.
   document.querySelector(".tour").onclick = event => {
     if (location.hash !== "#story" || event.ctrlKey || event.metaKey || event.shiftKey) return;

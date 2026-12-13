@@ -5,7 +5,7 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
   await page.goto("/");
   await fits(page);
   await page.locator(".skip").click();
-  await expect(page.locator(".browse h1")).toHaveText("What do you want to do?");
+  await expect(page.locator(".welcome h1")).toHaveText("Give your AI a tool drawer.");
   await page.locator("#toolSearch").fill("make a voiceover");
   await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("href", "/voice");
   await page.locator("#clearSearch").click();

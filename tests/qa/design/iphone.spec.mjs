@@ -109,7 +109,7 @@ test("@mobile @iphone Duo catalog and connection sheet reflow without losing a s
     await expect(page.locator("#toolSearch")).toHaveValue("voice");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(size.width);
   }
-  await page.locator(".nav .btn").tap();
+  await page.locator(".action-track .btn").tap();
   const sheet = page.locator(".modal .sheet");
   await expect(sheet).toBeVisible();
   await page.setViewportSize(inner);

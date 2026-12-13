@@ -8,7 +8,7 @@ export function initStory(onComplete) {
   const main = document.scrollingElement;
   const mast = document.querySelector(".mast");
   const pitch = $(".pitch");
-  const drawer = document.getElementById("drawer");
+  const welcome = document.querySelector(".welcome");
   let completed = false;
   const config = { rows: JSON.parse(stage.querySelector(".slips").dataset.rows) };
   const opening = $(".opening");
@@ -147,7 +147,7 @@ export function initStory(onComplete) {
       completed = true;
       onComplete();
     }
-    const atTools = drawer.getBoundingClientRect().top <= top + height * .35;
+    const atTools = welcome.getBoundingClientRect().top <= top + 1;
     main.toggleAttribute("data-at-tools", atTools);
     const progress = Math.max(0, top - opening.getBoundingClientRect().top);
     if (!started && opening.getBoundingClientRect().top < bottom - Math.min(180, height * .3)) {

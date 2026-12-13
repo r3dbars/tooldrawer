@@ -35,7 +35,7 @@ test("@showcase the three tool icons peek out, then the drawer becomes the first
   for (const count of await countTiles()) expect(count).toBeGreaterThan(100);
   await page.clock.fastForward(1780);
   await expect(page.locator(".tagline")).toHaveCSS("opacity", "1");
-  await page.clock.fastForward(450);
+  await page.clock.fastForward(1450);
   await expect(page.locator(".tagline")).toHaveCSS("opacity", "1");
   await expect(page.locator(".word .spelling path").last()).toHaveCSS("opacity", "1");
   const mark = await canvas.boundingBox();
@@ -89,12 +89,13 @@ test("@showcase the title and square drawer icons share rounded outer corners", 
     });
   });
   for (const corner of corners) expect(corner).toEqual([false, false, true, true]);
-  const title = page.locator(".home-mark .initial path").first();
-  const capital = page.locator(".home-mark .spelling path").nth(3);
+  const mark = page.locator(".home-mark .td-wordmark");
   for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 800 });
-    const t = await title.boundingBox();
-    const d = await capital.boundingBox();
+    // Measure both letters in one frame, even when resize moves the wordmark.
+    const [t, d] = await mark.evaluate(svg => [
+      svg.querySelector(".initial path"), svg.querySelectorAll(".spelling path")[3],
+    ].map(path => path.getBoundingClientRect().toJSON()));
     expect(t.y).toBeCloseTo(d.y, 1);
     expect(t.height).toBeCloseTo(d.height, 1);
   }
@@ -103,13 +104,13 @@ test("@showcase the title and square drawer icons share rounded outer corners", 
 test("@showcase the logo alone does not count as a completed visit", async ({ page }) => {
   await pauseIntro(page);
   await expect(page.locator(".skip")).toBeInViewport();
-  await page.clock.fastForward(4650);
+  await page.clock.fastForward(5650);
   await expect(page.locator(".opening")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBeNull();
   await page.reload();
   await expect(page.locator(".word.running")).toBeVisible();
   await page.locator(".skip").press("Enter");
-  await expect(page.locator(".browse h1")).toBeFocused();
+  await expect(page.locator(".welcome h1")).toBeFocused();
   await page.reload();
   await expect(page.locator("#toolSearch")).toBeInViewport();
   await expect(page.locator(".hero, #story").filter({ visible: true })).toHaveCount(0);
@@ -169,8 +170,8 @@ test("@showcase returning visitors can search and connect with no demo playback 
     await page.goto("/");
     const add = page.getByRole("link", { name: "Add to your AI" });
     const search = page.getByRole("searchbox", { name: "Search tools" });
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("What do you want to do?");
-    for (const control of [page.locator(".tour"), add, search, page.locator("#liveGroup a").first()])
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Give your AI a tool drawer.");
+    for (const control of [page.locator(".tour"), add, search])
       await expect(control).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await add.press("Enter");
@@ -195,7 +196,7 @@ test.describe("@showcase @mobile phone opening", () => {
     await pauseIntro(page);
     await page.evaluate(() => window.dispatchEvent(new Event("resize")));
     await expect(page.locator(".word.running")).toBeVisible();
-    await page.clock.fastForward(4600);
+    await page.clock.fastForward(5600);
     await expect(page.locator(".opening .type")).toHaveClass(/typing/);
     await page.clock.runFor(3400);
     await expect(page.locator(".opening .answer")).toBeInViewport();
@@ -251,8 +252,9 @@ test("@showcase @mobile the chat and setup fit through the whole scroll", async 
   }
 });
 
-test("@showcase direct links, browser history, and Pro in the footer only", async ({ page }) => {
+test("@showcase direct links, browser history, and Pro preview with a footer link", async ({ page }) => {
   await page.goto("/#drawer");
+  await expect(page.locator(".pro-preview")).toContainText("Coming soon");
   await expect(page.locator("header a[href='/pro'],main a[href='/pro']")).toHaveCount(0);
   await page.locator(".tour").click();
   await expect(page.locator(".opening")).toBeVisible();
@@ -350,7 +352,7 @@ test("@showcase example links, setup and a forced replay on a return visit", asy
   await page.locator(".skip").click();
   await page.reload();
   await expect(page.locator("#toolSearch")).toBeInViewport();
-  await page.locator(".mast .btn").click();
+  await page.locator(".action-track .btn").click();
   await page.getByRole("button", {name:"Other apps"}).click();
   await page.getByText("ChatGPT Dots", {exact:true}).click();
   await page.getByRole("button", {name:"Show ChatGPT setup"}).click();
@@ -379,4 +381,44 @@ test("@showcase personal agent instructions and handoff to ChatGPT setup", async
   await expect(page.getByRole("tab", { name: "ChatGPT" })).toBeFocused();
   await expect(page.locator("#panel-chatgpt")).toBeVisible();
   expect(await page.locator(".sheet").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test("@showcase the wordmark shrinks and setup takes Tour’s place until scrolling back", async ({ page }) => {
+  await returningVisitor(page);
+  for (const [width, height] of [[320, 568], [728, 800], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    const mark = page.locator(".home-mark .td-wordmark");
+    const tour = page.locator(".tour");
+    const add = page.locator(".action-track .btn");
+    await expect(tour).toBeVisible();
+    await expect(add).toHaveText("Add to your AI");
+    await expect(add).toHaveCSS("background-color", "rgb(255, 99, 43)");
+    await expect(add.locator("svg")).toHaveCount(0);
+    const initial = await mark.boundingBox();
+    await page.locator("#drawer").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
+    await expect.poll(async () => (await mark.boundingBox()).width).toBeLessThan(initial.width * .7);
+    await expect(tour).toBeVisible();
+    await page.locator("#liveGroup").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
+    await expect(tour).toBeHidden();
+    const button = await add.boundingBox();
+    const bar = await page.locator(".mast").boundingBox();
+    const faq = await page.locator('.nav a[href="#faq"]').boundingBox();
+    expect(button.y + button.height / 2).toBeCloseTo(bar.y + bar.height / 2, 0);
+    expect(faq.x + faq.width).toBeLessThan(button.x);
+    await add.click();
+    await expect(page.locator("#addModal")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(add).toBeFocused();
+    await page.locator('.nav a[href="#faq"]').click();
+    await expect(page.locator("#faqTitle")).toBeInViewport();
+    await page.locator("#faq summary").first().click();
+    await expect(page.locator("#faq details").first()).toHaveAttribute("open", "");
+    await page.evaluate(() => scrollTo({ top: document.body.scrollHeight, behavior: "instant" }));
+    await expect(add).toBeInViewport({ ratio: 1 });
+    await expect(tour).toBeHidden();
+    await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+    await expect(tour).toBeVisible();
+    await expect.poll(async () => (await mark.boundingBox()).width).toBeCloseTo(initial.width, 0);
+  }
 });

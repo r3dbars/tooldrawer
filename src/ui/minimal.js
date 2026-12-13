@@ -68,7 +68,9 @@ export function initLogo(startStory) {
   const start = performance.now();
   const playbackRate = 0.85;
   const motionDuration = 2850;
-  const titleHold = 350;
+  // Together with the still frames around the pause, the tagline stays
+  // fully visible for about 1.7 seconds at this playback rate.
+  const titleHold = 1200;
   let lastCompact;
   function render(now) {
     const time = Math.max(0, now - start);
