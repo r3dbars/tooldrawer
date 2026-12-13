@@ -102,8 +102,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   await page.goto("/");
   await expect(page.locator(".hero")).toBeHidden();
   await expect(page.locator(".opening")).toBeVisible();
-  const next = page.locator(".forward");
-  await next.click();
+  await page.locator("#voice").scrollIntoViewIfNeeded();
   await page.locator("#seek").press("ArrowRight");
   await page.locator("#voice-choice").selectOption("george");
   const mp3 = await download(page, page.locator("#download-audio"), /george\.mp3$/);
@@ -111,7 +110,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   expect(mp3.equals(await original.body())).toBe(true);
   await page.locator("#play").click();
   await expect.poll(() => page.locator("#voice audio").last().evaluate(a => a.currentTime)).toBeGreaterThan(0);
-  await next.click();
+  await page.locator(".wipe").scrollIntoViewIfNeeded();
   await expect.poll(() => page.locator("#voice audio").last().evaluate(a => a.paused)).toBe(true);
   const slider = page.locator(".wipe input");
   await slider.press("ArrowRight");
@@ -120,7 +119,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   const png = await download(page, page.locator("#download-lemon"), /lemon\.png$/);
   expect(png.toString("hex", 0, 8)).toBe("89504e470d0a1a0a");
   expect(png[25]).toBe(6); // RGBA
-  await next.click();
+  await page.locator("#sum").scrollIntoViewIfNeeded();
   await expect(page.locator("#sum")).toHaveText("$24.75");
   const amount = page.getByLabel("Sun Grove amount in dollars");
   await amount.fill("bad");
@@ -129,8 +128,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   await expect(page.locator("#sum")).toHaveText("$27.25");
   const csv = await download(page, page.locator(".csv"), /lemonade\.csv$/);
   expect(csv.toString()).toMatch(/Sun Grove.*15\.00/);
-  await next.click();
-  await expect(page.locator(".finish")).toBeVisible();
+  await page.locator(".pitch").scrollIntoViewIfNeeded();
   await page.locator(".explore").click();
   await expect(page.locator("#toolSearch")).toBeInViewport();
   const home = await page.locator("#drawer").innerText();
@@ -138,7 +136,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   expect(await page.locator("#drawer").innerText()).toEqual(home);
   await page.locator(".tour").click();
   await expect(page.locator(".opening")).toBeVisible();
-  await page.getByRole("button", { name: /4 of 5/ }).click();
+  await page.locator("#sum").scrollIntoViewIfNeeded();
   await expect(page.locator("#sum")).toHaveText("$24.75");
   await page.locator(".skip").click();
   await expect(page.locator("#toolSearch")).toBeVisible();
@@ -172,17 +170,62 @@ test("@showcase returning visitors can search and connect with no demo playback 
   expect(assets).toEqual([]);
 });
 
-test("@showcase @mobile each step fits and the primary action lands on setup over Home", async ({ page }) => {
+test.describe("@showcase @mobile phone opening", () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 393, height: 852 } });
+
+  test("an initial resize preserves the logo and the chat starts on its own", async ({ page }) => {
+    await pauseIntro(page);
+    await page.evaluate(() => window.dispatchEvent(new Event("resize")));
+    await expect(page.locator(".word.running")).toBeVisible();
+    await page.clock.fastForward(5700);
+    await expect(page.locator(".opening .type")).toHaveClass(/typing/);
+    await page.clock.runFor(3400);
+    await expect(page.locator(".opening .answer")).toBeInViewport();
+    await expect(page.locator(".bridge")).toBeInViewport();
+  });
+});
+
+test("@showcase the question types, the reply arrives and scrolling connects the demo", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.locator(".word.running")).toBeVisible();
+  await page.mouse.wheel(0, 30);
+  await expect(page.locator(".opening .type")).toHaveClass(/typing/);
+  await expect(page.locator(".opening .answer")).toBeHidden();
+  await expect(page.locator(".opening .thinking")).toBeVisible();
+  await expect(page.locator(".opening .answer")).toBeInViewport();
+  await expect(page.locator(".connect")).toHaveText("Scroll to connect ToolDrawer");
+  await expect(page.locator(".bridge")).toBeInViewport({ ratio: .98 });
+  await page.mouse.wheel(0, 170);
+  await expect(page.locator(".bridge")).toHaveClass(/lit/);
+  await expect(page.locator(".connect")).toHaveText("ToolDrawer connected");
+  await page.mouse.wheel(0, 620);
+  await expect(page.locator("#again .question")).toHaveClass(/sent/);
+  await expect(page.locator("#voice")).toHaveClass(/shown/);
+  expect(await page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBeNull();
+  for (const section of ["#lemon", "#receipts", ".pitch"]) {
+    await page.locator(section).evaluate(el => el.scrollIntoView({ behavior: "instant" }));
+    await expect(page.locator(section === ".pitch" ? section : section + " .ask")).toHaveClass(/shown/);
+  }
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBe("1");
+  await page.locator("#drawer").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
+  await expect(page.locator(".tour")).toBeInViewport();
+  await expect(page.locator("#toolSearch")).toBeInViewport();
+  await page.reload();
+  await expect(page.locator("#story")).toBeHidden();
+  await expect(page.locator("#toolSearch")).toBeInViewport();
+});
+
+test("@showcase @mobile the chat and setup fit through the whole scroll", async ({ page }) => {
   for (const [width, height] of [[320, 568], [390, 844], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/#story");
-    for (let i = 0; i < 4; i++) {
-      await expect(page.locator(".forward")).toBeInViewport({ ratio: 1 });
+    for (const selector of [".opening", "#voice", ".wipe", "#receipts", "#connect"]) {
+      await page.locator(selector).evaluate(el => el.scrollIntoView({ behavior: "instant" }));
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-      await page.locator(".forward").click();
     }
+    await expect(page.locator(".pitch")).toHaveClass(/shown/);
     await expect(page.locator(".explore")).toBeInViewport({ ratio: 1 });
-    await page.locator(".finish").click();
+    await page.locator(".pitch .primary").click();
     await expect(page.locator("#addModal")).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.locator(".mast .btn")).toBeFocused();
@@ -213,7 +256,7 @@ test("@showcase direct links, browser history, and Pro in the footer only", asyn
 test("@showcase on a failed canvas the tour still works", async ({ page }) => {
   await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
   await page.goto("/");
-  await expect(page.locator("#welcome")).toBeVisible();
+  await expect(page.locator(".opening")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#toolSearch")).toBeVisible();
 });

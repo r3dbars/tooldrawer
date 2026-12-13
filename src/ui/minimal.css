@@ -39,12 +39,27 @@
  .mast .nav .btn{font-size:13px;padding-inline:11px}
  .mast .nav .btn svg{display:none}
 }
-html:not([data-arrival]) :is(.hero,#story,.home-mark>svg,#sound,.skip),
-[data-arrival] :is(.catalog-only,main>.wrap,.foot),
+#story,#again,#voice,#lemon,#receipts,#connect,#explainer,#more-tools{scroll-margin-top:78px}
+#story{outline:none}
+.stage .app-t{width:max(20px,1.25em);height:auto;flex:none}
+.stage .drawer-t{width:90%;height:90%}
+.stage .restart{margin-inline:auto}
+.stage .ask :focus-visible{outline-color:#fffaf0}
+html:not([data-arrival]) :is(.hero,#story),
+html:is(:not([data-arrival]),[data-at-tools]) :is(.home-mark>svg,#sound,.skip),
+[data-arrival]:not([data-at-tools]) .catalog-only,
+[data-arrival=splash] :is(main>.wrap,.foot),
 [data-arrival=tour] .hero{display:none}
-[data-arrival] .mast{background:transparent;position:relative;z-index:11}
-[data-arrival] .nav{border-color:transparent}
-[data-arrival=tour],[data-arrival=tour] body{background:#f1ecff}
+[data-arrival=splash] .mast{background:transparent;z-index:11}
+[data-arrival]:not([data-at-tools]) .nav{border-color:transparent}
+[data-arrival=tour]:not([data-at-tools]) .mast{background:#f1ecff}
+[data-arrival=tour] .opening.intro .question{animation:appear .38s both}
+[data-arrival=tour] .opening.intro .file{animation:appear .4s .28s both}
+[data-arrival=tour] .stage{background:#f1ecff}
+[data-arrival=tour] body{background:linear-gradient(#f1ecff 80px,var(--paper) 80px)}
+@media(prefers-reduced-motion:reduce){
+ [data-arrival=tour] .opening.intro :is(.question,.file){animation:none}
+}
 [data-arrival=splash],[data-arrival=splash] body{background:#5421e2}
 [data-arrival=splash] .skip{color:white}
 [data-arrival=splash] :is(.home-mark,#sound,#story),

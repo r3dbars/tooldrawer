@@ -1,61 +1,23 @@
 import { initLogo } from "./minimal.js";
 import { initStory } from "./story.js";
-import { cue, setupSound } from "./sfx.js";
+import { setupSound } from "./sfx.js";
 
 export function initShowcase() {
   const root = document.documentElement;
   const stage = document.getElementById("story");
-  const scenes = [...stage.querySelectorAll(".scenes > section")];
-  const forward = stage.querySelector(".forward");
-  const finish = stage.querySelector(".finish");
-  const explore = stage.querySelector(".explore");
-  const skip = document.querySelector(".skip");
-  const labels = ["Welcome", "Voice", "Cutout", "Spreadsheet", "Connect"];
-  const actions = ["Start the demo", "Try a photo", "Try receipts", "Finish tour"];
-  const dots = labels.map((name, i) => {
-    const dot = document.createElement("button");
-    dot.setAttribute("aria-label", `${i + 1} of ${scenes.length}, ${name}`);
-    dot.onclick = () => show(i, true);
-    stage.querySelector(".steps-tour").append(dot);
-    return dot;
-  });
-  let demo, settle, current;
+  let demo, settle;
   setupSound();
 
   function remember() {
     try { localStorage.setItem("td-intro-seen", "1"); } catch {}
   }
 
-  function show(index, focus = false) {
-    demo.pause();
-    current = index;
-    scenes.forEach((scene, i) => {
-      scene.hidden = i !== index;
-      if (i === index) dots[i].setAttribute("aria-current", "step");
-      else dots[i].removeAttribute("aria-current");
-    });
-    if (scenes[index].id === "lemon") demo.prepareLemon();
-    const last = index === scenes.length - 1;
-    forward.hidden = last;
-    if (!last) forward.querySelector("span").textContent = actions[index];
-    finish.hidden = explore.hidden = !last;
-    skip.textContent = last ? "Home" : "Skip tour";
-    if (last) remember();
-    window.scrollTo({ top: 0, behavior: "instant" });
-    if (focus) {
-      cue("tick");
-      const heading = scenes[index].querySelector("h1,h2");
-      heading.tabIndex = -1;
-      heading.focus({ preventScroll: true });
-    }
-  }
-  forward.onclick = () => show(current + 1, true);
-
-  function startTour(index = 0, focus = false) {
-    if (!demo) demo = initStory(stage);
-    else demo.reset();
+  function startTour(target = stage) {
     root.dataset.arrival = "tour";
-    show(index, focus);
+    window.scrollTo({ top: 0, behavior: "instant" });
+    if (!demo) demo = initStory(remember);
+    else demo.replay();
+    if (target !== stage) target.scrollIntoView({ behavior: "instant" });
   }
 
   function stopDemo() {
@@ -64,8 +26,10 @@ export function initShowcase() {
   }
 
   function home() {
-    stopDemo();
+    settle?.();
+    demo?.stop();
     delete root.dataset.arrival;
+    delete root.dataset.atTools;
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
@@ -77,7 +41,7 @@ export function initShowcase() {
       document.querySelector(".browse h1").focus({ preventScroll: true });
     }
   }
-  for (const link of [skip, explore, document.querySelector(".home-mark")]) {
+  for (const link of document.querySelectorAll('.skip, .home-mark, #story a[href="#drawer"]')) {
     link.onclick = event => {
       if (!root.dataset.arrival || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
@@ -86,20 +50,35 @@ export function initShowcase() {
   }
   document.addEventListener("keydown", event => {
     if (!root.dataset.arrival || event.defaultPrevented || event.target.matches("input,select")) return;
-    if (event.key === "Escape") finishTour();
+    if (event.key === "Escape" && !document.querySelector("dialog[open], #addModal.is-open")) finishTour();
   });
 
-  // Older shared links land on their corresponding demo, bypassing the logo.
   function followLink() {
     settle?.();
-    const target = location.hash === "#again" ? "#voice" : location.hash;
-    const index = scenes.findIndex(scene => target === "#" + (scene.id || "story"));
-    if (index >= 0) startTour(index, true);
-    else if (root.dataset.arrival) home();
+    const target = document.getElementById(location.hash.slice(1));
+    if (target?.closest("#story") && target.tagName !== "DIALOG") {
+      startTour(target);
+      target.tabIndex = -1;
+      target.focus({ preventScroll: true });
+    } else if (root.dataset.arrival) home();
   }
+  // The same Tour link also appears when the visitor scrolls into the catalog.
+  document.querySelector(".tour").onclick = event => {
+    if (location.hash !== "#story" || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    followLink();
+  };
   window.addEventListener("hashchange", followLink);
   if (root.dataset.arrival) settle = initLogo(() => startTour());
   else if (location.hash) followLink();
+  // A reload after the tour can restore a scroll offset longer than the whole catalog.
+  // Let Back/Forward restore the visitor’s place in a list of results.
+  if ((!location.hash || location.hash === "#drawer") &&
+      performance.getEntriesByType("navigation")[0]?.type === "reload") {
+    window.addEventListener("pageshow", () => {
+      requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "instant" }));
+    }, { once: true });
+  }
   clearTimeout(window.tdIntroTimeout);
   return { finishTour, stopDemo };
 }

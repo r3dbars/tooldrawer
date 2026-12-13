@@ -44,6 +44,8 @@ export function initLogo(startStory) {
   }, options);
   window.addEventListener("hashchange", settle, options);
   window.addEventListener("pagehide", settle, options);
+  window.addEventListener("wheel", settle, { ...options, passive:true });
+  window.addEventListener("touchmove", settle, { ...options, passive:true });
   window.addEventListener("scroll", () => { if (scrollY > 0) settle(); }, { ...options, passive:true });
   document.addEventListener("focusin", settle, options);
   document.addEventListener("visibilitychange", () => { if (document.hidden) settle(); }, options);
@@ -114,7 +116,11 @@ export function initLogo(startStory) {
     }
     raf = requestAnimationFrame(render);
   }
-  window.addEventListener("resize", settle, options);
+  // Mobile browsers can report the initial viewport after the first frame.
+  const width = innerWidth, height = innerHeight;
+  window.addEventListener("resize", () => {
+    if (innerWidth !== width || innerHeight !== height) settle();
+  }, options);
   render(start);
   return settle;
 }

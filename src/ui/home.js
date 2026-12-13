@@ -29,7 +29,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) help.close();
   });
   function showHelp() {
-    if (["#how", "#explainer"].includes(location.hash) && !help.open) help.showModal();
+    if (location.hash === "#how" && !help.open) help.showModal();
   }
   window.addEventListener("hashchange", showHelp);
   showHelp();
