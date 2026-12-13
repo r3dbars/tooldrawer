@@ -29,7 +29,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) help.close();
   });
   function showHelp() {
-    if (location.hash === "#how" && !help.open) help.showModal();
+    if (["#how", "#explainer"].includes(location.hash) && !help.open) help.showModal();
   }
   window.addEventListener("hashchange", showHelp);
   showHelp();
@@ -83,6 +83,47 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   var sheet = modal ? modal.querySelector(".sheet") : null;
   var lastFocus = null;
   var closeTimer = 0;
+  const title = byId("addTitle");
+  const chooser = sheet.querySelector(".hosts");
+  const back = sheet.querySelector(".choose-again");
+  const promptCard = sheet.querySelector(".first-prompt");
+  const copyPrompt = promptCard.querySelector("button");
+  function chooseApp() {
+    sheet.dataset.view = "choose";
+    title.textContent = "Where do you chat?";
+    sheet.scrollTop = 0;
+    if (!modal.hidden) chooser.querySelector("button").focus({ preventScroll: true });
+  }
+  back.onclick = chooseApp;
+  for (const choice of chooser.querySelectorAll("button")) {
+    choice.onclick = () => {
+      const host = choice.dataset.setup;
+      sheet.dataset.view = host;
+      setHost(host);
+      byId("copyHelp").hidden = true;
+      title.textContent = host === "agents" ? "Other apps" : "Add to " + choice.dataset.app;
+      promptCard.querySelector("h3").textContent = host === "agents" ? "Try it in your chat" : "Try it in " + choice.dataset.app;
+      promptCard.querySelector("p").hidden = host !== "chatgpt";
+      promptCard.querySelector(".copy-help").hidden = true;
+      clearTimeout(copyPrompt._tdTimer);
+      copyPrompt.classList.remove("copied");
+      copyPrompt.textContent = "Copy prompt";
+      sheet.scrollTop = 0;
+      back.focus({ preventScroll: true });
+    };
+  }
+  copyPrompt.onclick = async () => {
+    const request = promptCard.querySelector("blockquote");
+    const manual = promptCard.querySelector(".copy-help");
+    try {
+      await copyText(request.textContent);
+      manual.hidden = true;
+      flash(copyPrompt);
+    } catch {
+      manual.hidden = false;
+      if (!modal.hidden) selectForCopy(request);
+    }
+  };
   var background = all("body > header, body > main, body > footer");
   function focusables() {
     if (!sheet) return [];
@@ -107,18 +148,8 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     root.classList.add("modal-open");
     void modal.offsetWidth;
     modal.classList.add("is-open");
-    var first = sheet.querySelector("[data-host][aria-selected=true]") || focusables()[0];
+    var first = sheet.dataset.view ? chooser.querySelector("button") : sheet.querySelector("[data-host][aria-selected=true]");
     if (first) { try { first.focus({ preventScroll: true }); } catch (e) { first.focus(); } }
-  }
-  // scrollIntoView also scrolls the page behind an opening sheet in embeds.
-  function revealInSheet(item, focus = item) {
-    focus.focus({ preventScroll: true });
-    const top = item.getBoundingClientRect().top - sheet.getBoundingClientRect().top;
-    const overflow = top + item.offsetHeight - sheet.clientHeight;
-    if (overflow > 0) {
-      const header = sheet.querySelector(".sheet-head").offsetHeight;
-      sheet.scrollTop += Math.max(0, Math.min(overflow + 12, top - header - 8));
-    }
   }
   function closeModal() {
     if (!modal || modal.hidden) return;
@@ -128,7 +159,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     root.classList.remove("modal-open");
     closeTimer = setTimeout(function () { modal.hidden = true; }, reduce ? 0 : 280);
     if (lastFocus && lastFocus.focus) { try { lastFocus.focus({ preventScroll: true }); } catch (e) {} }
-    if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", location.pathname + location.search);
+    if (addHash.test(location.hash)) history.replaceState(null, "", location.pathname + location.search);
   }
 
   var addHash = /^#add(?:-(claude|chatgpt|agents|code))?$/;
@@ -138,6 +169,8 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       if (modal.classList.contains("is-open")) closeModal();
       return;
     }
+    delete sheet.dataset.view;
+    title.textContent = "Add ToolDrawer via MCP";
     if (match[1]) setHost(match[1]);
     openModal();
   }
@@ -150,12 +183,19 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       if (on && focus) t.focus();
     });
     all("[data-panel]").forEach(function (p) { p.hidden = p.getAttribute("data-panel") !== host; });
-    if (addHash.test(location.hash) && history.replaceState) history.replaceState(null, "", "#add-" + host);
+    if (addHash.test(location.hash)) history.replaceState(null, "", "#add-" + host);
   }
   sheet.querySelector("[data-switch-chatgpt]").addEventListener("click", function () {
-    setHost("chatgpt", true);
+    if (sheet.dataset.view) chooser.querySelector('[data-setup="chatgpt"]').click();
+    else setHost("chatgpt", true);
     sheet.scrollTop = 0;
   });
+  sheet.querySelector("[data-all-code]").onclick = () => {
+    delete sheet.dataset.view;
+    title.textContent = "Add ToolDrawer via MCP";
+    setHost("code", true);
+    sheet.scrollTop = 0;
+  };
   tabs.forEach(function (t, i) {
     t.addEventListener("click", function () { setHost(t.getAttribute("data-host")); });
     t.addEventListener("keydown", function (e) {
@@ -213,21 +253,8 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     const opener = closest(e.target, "[data-open-add]");
     if (opener) {
       e.preventDefault();
-      if (opener.dataset.setup) setHost(opener.dataset.setup);
-      const selected = sheet.querySelector('[data-host][aria-selected="true"]');
-      if (history.replaceState) history.replaceState(null, "", "#add-" + selected.dataset.host);
-      if (opener.closest("#story")) {
-        finishTour(false);
-        openModal(doc.querySelector(".mast [data-open-add]"));
-      } else openModal(opener);
-      if (opener.dataset.app === "Codex") revealInSheet(sheet.querySelector('[data-copy="codex"]'));
-      if (opener.dataset.setup === "agents" && opener.dataset.app) {
-        const agent = all("details[data-app]", sheet).find(el => el.dataset.app === opener.dataset.app);
-        if (agent) {
-          agent.open = true;
-          revealInSheet(agent, agent.querySelector("summary"));
-        }
-      }
+      chooseApp();
+      openModal(opener);
       return;
     }
     if (modal && !modal.hidden && closest(e.target, "[data-close]")) { e.preventDefault(); closeModal(); }

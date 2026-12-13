@@ -40,7 +40,7 @@
  .mast .nav .btn svg{display:none}
 }
 #story,#again,#voice,#lemon,#receipts,#connect,#explainer,#more-tools{scroll-margin-top:78px}
-#story{outline:none}
+#story,#story [tabindex="-1"]:is(section,div){outline:none}
 .stage .app-t{width:max(20px,1.25em);height:auto;flex:none}
 .stage .drawer-t{width:90%;height:90%}
 .stage .restart{margin-inline:auto}
@@ -73,3 +73,60 @@ html:is(:not([data-arrival]),[data-at-tools]) :is(.home-mark>svg,#sound,.skip),
 .word.running .initial{visibility:hidden}
 .word.running canvas{visibility:visible}
 .word .landing-mark{position:absolute;left:0;top:50%;translate:-50% -50%;width:44px;height:44px}
+
+.word .tagline{position:absolute;top:104%;left:0;width:100%;text-align:center;font:570 clamp(17px,3.7cqw,32px)/1.15 var(--sans);letter-spacing:-.04em;opacity:var(--tagline,0)}
+.demo-label{display:none}
+[data-arrival=tour]:not([data-at-tools]) .demo-label{display:block;margin-right:auto;color:#655c79}
+[data-arrival=tour]:not([data-at-tools]) .home-mark{margin-right:0}
+.stage #again{padding-top:clamp(12px,3svh,32px);gap:clamp(25px,4svh,42px)}
+.stage #voice{width:min(100%,495px);margin-inline:auto}
+.stage #voice .tool{width:100%}
+.stage .try-voice{transition:opacity .4s ease}
+.stage #voice:not(.shown):not(:focus-within)+.try-voice:not(:focus-within){opacity:0;pointer-events:none}
+#how{max-height:88dvh;overscroll-behavior:contain}
+#how details{border-bottom:1px solid var(--line-2)}
+#how details:first-of-type{margin-top:16px}
+#how summary{font:650 15px/1.35 var(--sans);letter-spacing:-.025em;padding:13px 0;cursor:pointer}
+#how details p{padding-bottom:14px}
+#how .btn,.sheet[data-view] .btn{background:#5421e2;color:white;border-radius:22px;box-shadow:none}
+.sheet:not([data-view]) :is(.hosts,.choose-again,.first-prompt),
+.sheet[data-view=choose]>:not(.hosts,.sheet-head),
+.sheet[data-view] :is(.tabs,.library-step,.sheet-head p,.sheet-fine),
+.sheet[data-view]:not([data-view=choose]) .hosts,
+.sheet[data-view=code] :is(.url,.sub,.apps,.cli-row:not(:has([data-copy=codex])),#panel-code>.step-tx),
+.sheet:not([data-view]) :is(.codex-tip,[data-all-code]){display:none}
+.sheet[data-view] .sheet-head{align-items:center;border:none;padding-bottom:8px}
+.sheet[data-view] .sheet-head h2{font-weight:770;letter-spacing:-.055em}
+.sheet[data-view=choose]{max-width:420px}
+.sheet[data-view=choose] .sheet-head{padding:24px 0 15px}
+.sheet[data-view=choose] .sheet-head h2{font-size:clamp(24px,6.4vw,30px)}
+.sheet[data-view] .x{margin-left:auto;background:#eee9fd;color:#5421e2}
+.sheet .hosts{display:grid;gap:9px}
+.sheet .hosts button,.sheet .choose-again{display:flex;align-items:center;gap:14px;min-height:58px;padding:12px 17px;border:1px solid #ded8f2;border-radius:16px;background:#fff;box-shadow:0 2px 0 #eae5fa;font:680 17px/1.2 var(--sans);letter-spacing:-.03em;color:var(--ink);cursor:pointer}
+.sheet .hosts button:hover{border-color:#9271ff;background:#faf8ff}
+.sheet .hosts svg{width:20px;margin-left:auto;color:#5421e2}
+.sheet .hosts button:last-child,.sheet .choose-again{background:none;color:#5421e2;border:none;box-shadow:none;font-size:15px;min-height:44px}
+.sheet .hosts button:last-child{justify-content:center;gap:6px}
+.sheet .hosts button:last-child svg{margin:0;width:16px}
+.sheet .choose-again{padding-left:0}
+.sheet[data-view] .url{margin-top:3px}
+.sheet[data-view] .url .led{display:none}
+.sheet[data-view] .step-n{background:#efeaff;color:#5421e2}
+.sheet .first-prompt{background:#eee9ff;border-radius:18px;padding:18px;margin:16px 0}
+.first-prompt h3{font-size:20px;letter-spacing:-.045em;margin:0}
+.first-prompt p,.sheet[data-view]>.step-tx span{font-size:14px;color:#655c79;margin:5px 0}
+.first-prompt blockquote{font:570 17px/1.35 var(--sans);letter-spacing:-.03em;color:#35148e;margin:12px 0;user-select:all}
+.sheet .first-prompt .btn{font-size:15px;min-height:44px}
+@media(max-width:340px){
+ .sheet[data-view] .url code{grid-column:1/-1}
+ .sheet[data-view=choose] .sheet-head h2{font-size:22px}
+}
+@media(prefers-reduced-motion:reduce){.stage .try-voice{transition:none}}
+
+.sheet[data-view] .url{display:flex;flex-wrap:wrap;padding:6px 6px 6px 12px}
+.sheet[data-view] .url .copy{min-width:auto;background:#eee9ff;color:#4921c6;border-radius:99px}
+.sheet[data-view] .url code{font-size:12px;flex:1 1 auto}
+.sheet[data-view] .step-tx .btn{align-self:flex-start}
+.sheet[data-view] .codex-tip{margin:6px 0;font-size:15px}
+.sheet[data-view] [data-all-code]{background:none;color:#5421e2;padding-left:0}
+@media(max-width:360px){.sheet[data-view] .url .copy{width:100%}}

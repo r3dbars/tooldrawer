@@ -412,7 +412,7 @@ function landingHtml(site) {
           <span class="step-n">2</span>
           <div class="step-tx"><b>${key === "claude" ? "Confirm in Claude" : "Paste it in ChatGPT"}</b><span>${esc(where)}</span></div>
         </li>
-        <li class="step">
+        <li class="step library-step">
           <span class="step-n">3</span>
           <div class="step-tx">
             <b>Open the drawer</b>
@@ -462,7 +462,13 @@ ${iconLinks}
 // Keep the catalog usable with no script, a failed bundle or blocked storage.
 try {
   const root = document.documentElement;
-  if (!location.hash && !localStorage.getItem("td-intro-seen") &&
+  const url = new URL(location.href);
+  const replay = url.searchParams.get("tour") === "1";
+  if (replay) {
+    url.searchParams.delete("tour");
+    history.replaceState(null, "", url);
+  }
+  if (!location.hash && (replay || !localStorage.getItem("td-intro-seen")) &&
       performance.getEntriesByType("navigation")[0]?.type !== "back_forward") {
     root.dataset.arrival = matchMedia("(prefers-reduced-motion: reduce)").matches ? "tour" : "splash";
     window.tdIntroTimeout = setTimeout(() => {
@@ -478,7 +484,7 @@ try {
 ${navigation}
 <main>
   ${hero}
-  ${STORY_HTML.replace("{{shortcuts}}", () => shortcuts)}
+  ${STORY_HTML}
   <div class="wrap">
   <section id="drawer" aria-label="Tool drawer">
     <div class="browse">
@@ -526,6 +532,10 @@ ${navigation}
   <p>Try “Open ToolDrawer Voice to read this ad aloud.” Choose a voice, press Play and save the audio. If your app can’t show the tool in chat, open it in your browser.</p>
   <h3>Your device does the work</h3>
   <p>Some tools download an AI model the first time you use them. Files you open in a tool stay on your device. ${esc(PRIVACY_TIP)} <a href="/privacy">Read our privacy policy</a>.</p>
+  <details><summary>What are MCP and MCP apps?</summary><p>MCP lets your assistant find and open tools. An MCP app gives you controls in the conversation, like a voice picker and a Play button.</p></details>
+  <details><summary>Who reads my script?</summary><p>Voice uses Kokoro, an open-weight speech model, on your device. Your chat service still sees what you type in chat. To keep a draft private, paste it directly into Voice.</p></details>
+  <details><summary>Do I download a model every time?</summary><p>Usually only once. The smaller Voice model is about 92 MB. Your browser may need to download it again if you clear its cache or switch devices.</p></details>
+  <details><summary>What does it cost?</summary><p>ToolDrawer is free. Your chat app’s own plan limits still apply.</p></details>
   <button class="btn btn-ink" data-open-add>${PLUS}Add ToolDrawer</button>
 </dialog>
 
@@ -540,6 +550,8 @@ ${navigation}
       <button type="button" class="x" data-close aria-label="Close">${CLOSE}</button>
     </div>
 
+    ${shortcuts}
+    <button class="choose-again" type="button">← All apps</button>
     <div class="tabs" role="tablist" aria-label="Choose an app">
       <button type="button" class="tab" role="tab" data-host="claude" aria-controls="panel-claude" aria-selected="true">Claude</button>
       <button type="button" class="tab" role="tab" data-host="chatgpt" aria-controls="panel-chatgpt" aria-selected="false" tabindex="-1">ChatGPT</button>
@@ -577,6 +589,7 @@ ${navigation}
         <p>Dots can use <a href="https://help.openai.com/en/articles/20001529-dots-privacy-security-and-safety-faqs" target="_blank" rel="noopener noreferrer">your existing ChatGPT connections</a>. If you already added ToolDrawer there, ask your dot to open Voice.</p>
         <button type="button" class="btn btn-ink" data-switch-chatgpt>Show ChatGPT setup</button>
       </details>
+      <button class="btn btn-ink" data-all-code>More coding apps</button>
       <p class="step-tx"><span>Try “Open ToolDrawer Voice.” If no player appears, ask for the browser link or <a href="/voice">open Voice here</a>.</span></p>
     </div>
     <div data-panel="code" id="panel-code" role="tabpanel" aria-label="Coding tools" hidden>
@@ -588,10 +601,18 @@ ${navigation}
       </div>
 
       <p class="sub">Command line &middot; copy and paste</p>
+      <p class="codex-tip">Run this command in Terminal, then open a new Codex session.</p>
       <div class="cli">
         ${cliRows}
       </div>
       <p class="step-tx"><span>Ask your agent to open ToolDrawer Voice. If it can’t show the tool, follow its link to your browser.</span></p>
+    </div>
+    <div class="first-prompt">
+      <h3>Try it in your chat</h3>
+      <p>Open a new chat and select @ToolDrawer.</p>
+      <blockquote tabindex="-1">Open ToolDrawer Voice and read “Fresh lemonade, ice cold, just a little fizzy.”</blockquote>
+      <button type="button" class="btn btn-ink" data-copy-prompt aria-live="polite">Copy prompt</button>
+      <p class="copy-help" role="status" hidden>Select the prompt above and copy it.</p>
     </div>
     <p class="step-tx"><span>${esc(PRIVACY_TIP)}</span></p>
     <p class="sheet-fine"><a href="/docs">Read the docs</a>.</p>

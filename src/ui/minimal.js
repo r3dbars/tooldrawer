@@ -66,9 +66,20 @@ export function initLogo(startStory) {
   const ease = t => t*t*t*(10+t*(-15+t*6));
   const mix = (a,b,t) => a+(b-a)*t;
   const start = performance.now();
+  const playbackRate = 0.85;
+  const motionDuration = 2850;
+  const titleHold = 350;
   let lastCompact;
   function render(now) {
-    const ms = Math.max(0, now - start);
+    const time = Math.max(0, now - start);
+    // Stretch the 500 ms drawer reveal to 800 ms, then linger with all three
+    // icons up. Keep the waveform moving and the closing sequence at its old pace.
+    const reveal = Math.max(0, Math.min(1, (time - 90) / 800));
+    const iconHold = Math.min(500, Math.max(0, time - 920));
+    const elapsed = (time - reveal * 300 - iconHold) * playbackRate;
+    // Pause once every letter is still, before the T flies to the header.
+    const held = Math.min(titleHold, Math.max(0, elapsed - 2150));
+    const ms = (elapsed - held) * (5620 / motionDuration);
     if (ms >= 5620) return settle();
     const span = (from,to) => Math.max(0, Math.min(1, (ms-from)/(to-from)));
     const open = ease(span(150,765)) * (1-ease(span(1690,2150)));
@@ -79,7 +90,7 @@ export function initLogo(startStory) {
     // Adjust the weight and optical centre as the T leaves the title.
     const compact = ease(span(4780,5180));
     if (slide < 1 || compact !== lastCompact) {
-      draw({ size, open, stem, compact, time:ms, angle:1-ease(span(2530,3470)), flat });
+      draw({ size, open, stem, compact, time:ms, waveTime:time*playbackRate*(5620/motionDuration), angle:1-ease(span(2530,3470)), flat });
       if (slide === 1) lastCompact = compact;
     }
 
@@ -100,6 +111,7 @@ export function initLogo(startStory) {
       el.style.opacity = ease(Math.min(1,appear*1.5))*(1-fade);
       el.style.transform = `translate(${9*offset}%,${15*offset-14*fade}%)`;
     });
+    word.style.setProperty("--tagline", ease(span(3520,4050)) * (1-ease(span(4490,4800))));
     if (fly > 0) {
       cover.style.backgroundColor = `rgb(${84+157*fly} ${33+203*fly} ${226+29*fly})`;
       // Match the real header artwork before the cover disappears.

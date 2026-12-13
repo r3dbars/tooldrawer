@@ -14,9 +14,9 @@ async function pauseIntro(page) {
 test("@showcase the three tool icons peek out, then the drawer becomes the first letter", async ({ page }) => {
   await pauseIntro(page);
   const canvas = page.locator(".word canvas");
-  await page.clock.fastForward(1190);
+  await page.clock.fastForward(930);
   // Sample the painted pixels, so an empty drawer or missing icons fail the test.
-  const tiles = await canvas.evaluate(el => {
+  const countTiles = () => canvas.evaluate(el => {
     const { width, height } = el;
     const { data } = el.getContext("2d").getImageData(0, 0, width, height);
     const counts = [0, 0, 0];
@@ -30,8 +30,13 @@ test("@showcase the three tool icons peek out, then the drawer becomes the first
     }
     return counts;
   });
-  for (const count of tiles) expect(count).toBeGreaterThan(100);
-  await page.clock.fastForward(3070);
+  for (const count of await countTiles()) expect(count).toBeGreaterThan(100);
+  await page.clock.fastForward(640);
+  for (const count of await countTiles()) expect(count).toBeGreaterThan(100);
+  await page.clock.fastForward(1780);
+  await expect(page.locator(".tagline")).toHaveCSS("opacity", "1");
+  await page.clock.fastForward(450);
+  await expect(page.locator(".tagline")).toHaveCSS("opacity", "1");
   await expect(page.locator(".word .spelling path").last()).toHaveCSS("opacity", "1");
   const mark = await canvas.boundingBox();
   const first = await page.locator(".word .spelling path").first().boundingBox();
@@ -39,7 +44,7 @@ test("@showcase the three tool icons peek out, then the drawer becomes the first
   const center = mark.x + mark.width / 2;
   expect(first.x).toBeGreaterThan(center);
   expect(first.x).toBeLessThan(center + mark.width * 71 / 840);
-  await page.clock.fastForward(1330);
+  await page.clock.fastForward(740);
   const landing = await page.locator(".landing-mark").boundingBox();
   const dock = await page.locator(".home-mark > svg").boundingBox();
   for (const key of ["x", "y", "width", "height"])
@@ -49,28 +54,41 @@ test("@showcase the three tool icons peek out, then the drawer becomes the first
   await expect(canvas).toBeHidden();
 });
 
-test("@showcase the title, app icons and connection diagrams share a square T", async ({ page }) => {
+test("@showcase the title and square drawer icons share rounded outer corners", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#story");
   const marks = page.locator(".home-mark > svg, .stage .drawer-t, .stage .app-t");
   await expect(page.locator(".kit .drawer-t")).toHaveCount(1);
   await expect(page.locator(".stage .drawer-t rect")).toHaveCount(0);
-  await expect(page.locator(".stage .app-t")).toHaveCount(4);
+  await expect(page.locator(".stage .app-t")).toHaveCount(3);
   for (const mark of await marks.all()) {
     // Hidden SVG roots have no layout. Inspect each symbol in a temporary visible SVG.
-    const { width, height, centered } = await mark.evaluate(el => {
+    const { width, height, centered, rounded } = await mark.evaluate(el => {
       const svg = el.cloneNode(true);
       document.body.append(svg);
-      const t = svg.querySelector("path").getBBox();
+      const path = svg.querySelector("path");
+      const t = path.getBBox();
+      const rounded = !path.isPointInFill(new DOMPoint(t.x + 1, t.y + 1)) &&
+        path.isPointInFill(new DOMPoint(t.x + 5, t.y + 5));
       const pull = svg.querySelector(".td-handle").getBBox();
       svg.remove();
-      return { width: t.width, height: t.height, centered: t.x + t.width/2 === pull.x + pull.width/2 };
+      return { width: t.width, height: t.height, rounded, centered: t.x + t.width/2 === pull.x + pull.width/2 };
     });
     expect(width).toBeGreaterThan(0);
     expect(width).toEqual(height);
     expect(centered).toBe(true);
+    expect(rounded).toBe(true);
   }
   await page.locator(".skip").click();
+  // The T, l and D have the same corner profile, even at small display sizes.
+  const corners = await page.locator(".home-mark .td-wordmark").evaluate(svg => {
+    const letters = svg.querySelectorAll(".spelling path");
+    return [svg.querySelector(".initial path"), letters[2], letters[3]].map(path => {
+      const { x, y } = path.getBBox();
+      return [0.5, 1, 3, 6].map(d => path.isPointInFill(new DOMPoint(x + d, y + d)));
+    });
+  });
+  for (const corner of corners) expect(corner).toEqual([false, false, true, true]);
   const title = page.locator(".home-mark .initial path").first();
   const capital = page.locator(".home-mark .spelling path").nth(3);
   for (const width of [320, 1280]) {
@@ -85,7 +103,7 @@ test("@showcase the title, app icons and connection diagrams share a square T", 
 test("@showcase the logo alone does not count as a completed visit", async ({ page }) => {
   await pauseIntro(page);
   await expect(page.locator(".skip")).toBeInViewport();
-  await page.clock.fastForward(5900);
+  await page.clock.fastForward(4650);
   await expect(page.locator(".opening")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBeNull();
   await page.reload();
@@ -177,7 +195,7 @@ test.describe("@showcase @mobile phone opening", () => {
     await pauseIntro(page);
     await page.evaluate(() => window.dispatchEvent(new Event("resize")));
     await expect(page.locator(".word.running")).toBeVisible();
-    await page.clock.fastForward(5700);
+    await page.clock.fastForward(4600);
     await expect(page.locator(".opening .type")).toHaveClass(/typing/);
     await page.clock.runFor(3400);
     await expect(page.locator(".opening .answer")).toBeInViewport();
@@ -193,13 +211,13 @@ test("@showcase the question types, the reply arrives and scrolling connects the
   await expect(page.locator(".opening .answer")).toBeHidden();
   await expect(page.locator(".opening .thinking")).toBeVisible();
   await expect(page.locator(".opening .answer")).toBeInViewport();
-  await expect(page.locator(".connect")).toHaveText("Scroll to connect ToolDrawer");
+  await expect(page.locator(".connect")).toHaveText("Scroll to see how");
   await expect(page.locator(".bridge")).toBeInViewport({ ratio: .98 });
   await page.mouse.wheel(0, 170);
   await expect(page.locator(".bridge")).toHaveClass(/lit/);
-  await expect(page.locator(".connect")).toHaveText("ToolDrawer connected");
+  await expect(page.locator(".connect")).toHaveText("Voice opens in chat.");
   await page.mouse.wheel(0, 620);
-  await expect(page.locator("#again .question")).toHaveClass(/sent/);
+  await expect(page.locator("#story .question")).toHaveCount(1);
   await expect(page.locator("#voice")).toHaveClass(/shown/);
   expect(await page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBeNull();
   for (const section of ["#lemon", "#receipts", ".pitch"]) {
@@ -219,16 +237,16 @@ test("@showcase @mobile the chat and setup fit through the whole scroll", async 
   for (const [width, height] of [[320, 568], [390, 844], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/#story");
-    for (const selector of [".opening", "#voice", ".wipe", "#receipts", "#connect"]) {
+    for (const selector of [".opening", "#voice", "#connect", ".wipe", "#receipts", ".pitch"]) {
       await page.locator(selector).evaluate(el => el.scrollIntoView({ behavior: "instant" }));
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     }
     await expect(page.locator(".pitch")).toHaveClass(/shown/);
     await expect(page.locator(".explore")).toBeInViewport({ ratio: 1 });
-    await page.locator(".pitch .primary").click();
+    await page.locator(".try-voice .primary").click();
     await expect(page.locator("#addModal")).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.locator(".mast .btn")).toBeFocused();
+    await expect(page.locator(".try-voice .primary")).toBeFocused();
     await expect(page.locator("#toolSearch")).toBeVisible();
   }
 });
@@ -286,34 +304,58 @@ test("@showcase a failed voice sample can be retried", async ({ page }) => {
   await expect(page.locator("#voice audio").first()).toHaveJSProperty("paused", true);
 });
 
-test("@showcase tour opens setup for each app on desktop and mobile", async ({ page }) => {
-  await returningVisitor(page);
-  await page.goto("/");
-  await page.locator(".tour").click();
-  await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
+test("@showcase setup offers a first prompt and keeps the visitor’s place", async ({ page }) => {
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: width > 600 ? 800 : 568 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
-    for (const [name, host] of [["ChatGPT", "chatgpt"], ["Claude", "claude"], ["Codex", "code"], ["Grok Bot (experimental)", "agents"]]) {
-      await page.goto("/#connect");
-      const shortcut = page.getByRole("link", { name: "Add to " + name, exact: true });
-      await shortcut.click();
-      await expect(page).toHaveURL("/#add-" + host);
-      await expect(page.locator("#panel-" + host)).toBeVisible();
-      if (host === "agents") {
-        await expect(page.locator("#panel-agents details[open] summary")).toHaveText("Grok Bot");
-      }
-      if (name === "Codex") {
-        await expect(page.locator('[data-deeplink="cursor"]')).toHaveAttribute("href", /^cursor:/);
-        await expect(page.locator('[data-copy="codex"]')).toBeFocused();
-        await page.locator('[data-copy="codex"]').click();
+    await page.goto("/#voice");
+    const setup = page.locator("#connect .primary");
+    await setup.click();
+    const before = await page.evaluate(() => scrollY);
+    const sheet = page.locator(".sheet");
+    await expect(sheet.getByRole("heading", {name:"Where do you chat?"})).toBeVisible();
+    for (const app of ["ChatGPT", "Claude", "Codex", "Other apps"]) {
+      await sheet.getByRole("button", { name: app, exact: true }).click();
+      expect(await sheet.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      if (app === "Codex") {
+        await sheet.locator('[data-copy="codex"]').click();
         expect(await page.evaluate(() => window.copied)).toBe("codex mcp add tooldrawer --url https://tooldrawer.app/mcp");
-      }
-      await page.keyboard.press("Escape");
-      await expect(page.locator("#addModal")).toBeHidden();
-      await expect(page.locator(".mast .btn")).toBeFocused();
+      } else if (app === "Other apps") {
+        await expect(page.locator("#panel-agents details[open] summary")).toHaveText("Grok Bot");
+      } else await expect(sheet.locator("#panel-" + app.toLowerCase())).toBeVisible();
+      await sheet.getByRole("button", { name: "Copy prompt", exact: true }).click();
+      expect(await page.evaluate(() => window.copied)).toContain("Open ToolDrawer Voice and read");
+      await sheet.locator(".choose-again").click();
     }
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#addModal")).toBeHidden();
+    await expect(setup).toBeFocused();
+    expect(await page.evaluate(() => scrollY)).toBe(before);
+    await expect(page).toHaveURL("/#voice");
   }
+});
+
+test("@showcase example links, setup and a forced replay on a return visit", async ({ page }) => {
+  await returningVisitor(page);
+  await page.emulateMedia({ reducedMotion:"reduce" });
+  await page.goto("/?tour=1");
+  await expect(page.locator(".opening")).toBeVisible();
+  await page.locator(".more-examples").click();
+  await expect(page.locator(".previews")).toBeInViewport();
+  await page.locator(".examples [data-how]").click();
+  await page.getByText("What are MCP and MCP apps?").click();
+  await expect(page.locator("#how details").first()).toHaveAttribute("open", "");
+  await page.keyboard.press("Escape");
+  await page.locator(".previews a").last().click();
+  await expect(page.locator("#sum")).toBeInViewport();
+  await page.locator(".skip").click();
+  await page.reload();
+  await expect(page.locator("#toolSearch")).toBeInViewport();
+  await page.locator(".mast .btn").click();
+  await page.getByRole("button", {name:"Other apps"}).click();
+  await page.getByText("ChatGPT Dots", {exact:true}).click();
+  await page.getByRole("button", {name:"Show ChatGPT setup"}).click();
+  await expect(page.locator("#panel-chatgpt")).toBeVisible();
+  await page.keyboard.press("Escape");
   await page.goto("/#add-code");
   await expect(page.locator("#panel-code")).toBeVisible();
   await page.getByRole("tab", {name: "Code"}).press("ArrowRight");
@@ -324,8 +366,7 @@ test("@showcase personal agent instructions and handoff to ChatGPT setup", async
   await returningVisitor(page);
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto("/");
-  await page.goto("/#connect");
-  await page.getByRole("link", { name: "More agents" }).click();
+  await page.goto("/#add-agents");
   await expect(page).toHaveURL("/#add-agents");
   await page.reload();
   const panel = page.getByRole("tabpanel", { name: "Personal agents" });

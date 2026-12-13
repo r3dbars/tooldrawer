@@ -4,13 +4,13 @@ const hosts = [
   ["ChatGPT", "openai", "chatgpt"],
   ["Claude", "claude-color", "claude"],
   ["Codex", "codex-color", "code"],
-  ["Grok Bot", "grok", "agents"],
 ];
 const glyph = path => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="${path}"/></svg>`;
 export const navigation = `
 <header class="mast">
  <nav class="nav" aria-label="Primary">
   <a class="home-mark" href="/" aria-label="ToolDrawer home">${iconSvg}<span class="catalog-only">${wordmarkSvg}</span></a>
+  <span class="demo-label">Demo</span>
   <a class="catalog-only tour" href="#story" aria-label="Take a tour">Tour</a>
   <button id="sound" type="button" aria-label="Sound effects" title="Turn on sound effects" aria-pressed="false">
     <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9h4l5-4v14l-5-4H2z"/><path class="muted" d="m16 10 5 5m0-5-5 5"/><path class="audible" d="M15 9q3 3 0 6m3-9q6 6 0 12"/></svg>
@@ -24,11 +24,12 @@ export const hero = `
 <section class="hero" aria-label="ToolDrawer">
  <h1 class="word" aria-label="ToolDrawer">
   ${wordmarkSvg}
+  <span class="tagline">Give your AI a tool drawer.</span>
   <canvas aria-hidden="true"></canvas>
  </h1>
 </section>`;
 
-export const shortcuts = `<div class="hosts" aria-label="Setup shortcuts" role="group">
-    ${hosts.map(([name, icon, host]) => `<a data-open-add data-setup="${host}" data-app="${name}" aria-haspopup="dialog" aria-label="Add to ${name}${host==="agents"?" (experimental)":""}" href="/docs"><img src="/art/apps/${icon}.svg" alt="" width="20" height="20">${name}</a>`).join("")}
-    <a class="more-agents" data-open-add data-setup="agents" aria-haspopup="dialog" aria-label="More agents" href="/docs">•••</a>
-  </div>`;
+export const shortcuts = `<div class="hosts" aria-label="Choose your app" role="group">
+  ${hosts.map(([name, icon, host]) => `<button type="button" data-setup="${host}" data-app="${name}"><img src="/art/apps/${icon}.svg" alt="" width="26" height="26">${name}${glyph("m9 6 6 6-6 6")}</button>`).join("")}
+  <button type="button" data-setup="agents" data-app="Other apps">Other apps ${glyph("m9 6 6 6-6 6")}</button>
+</div>`;

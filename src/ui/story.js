@@ -7,7 +7,7 @@ export function initStory(onComplete) {
   const stage = document.getElementById("story");
   const main = document.scrollingElement;
   const mast = document.querySelector(".mast");
-  const pitch = $(".pitch h2");
+  const pitch = $(".pitch");
   const drawer = document.getElementById("drawer");
   let completed = false;
   const config = { rows: JSON.parse(stage.querySelector(".slips").dataset.rows) };
@@ -113,8 +113,7 @@ export function initStory(onComplete) {
     const contact = () => {
       if (inView(bridge)) click();
       bridge.classList.add("lit");
-      $(".connect b").textContent = $(".connection-status").textContent = "ToolDrawer connected";
-      $(".connect use").setAttribute("href", "#tick");
+      $(".connect b").textContent = $(".connection-status").textContent = "Voice opens in chat.";
       frame();
     };
     if (motion.matches) contact();
@@ -126,7 +125,7 @@ export function initStory(onComplete) {
     const prompt = item.querySelector(".type");
     if (prompt && !motion.matches && inView(item)) {
       item.classList.add("writing");
-      type(prompt, item.closest("#again") ? 34 : 27, () => {
+      type(prompt, 27, () => {
         item.classList.remove("writing");
         frame();
       });
@@ -186,6 +185,11 @@ export function initStory(onComplete) {
   // A swipe or wheel takes priority over the optional tap-to-advance.
   for (const event of ["wheel", "touchstart", "keydown"])
     main.addEventListener(event, () => clearTimeout(advanceTimer), { passive: true });
+  for (const link of all(".more-examples, .previews a")) link.onclick = event => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    go($(link.hash));
+  };
   const slider = $(".wipe input");
   slider.oninput = () => {
     slider.parentElement.style.setProperty("--split", slider.value + "%");
@@ -286,15 +290,11 @@ export function initStory(onComplete) {
   function playback() {
     const playing = !active.paused;
     $("#voice").classList.toggle("playing", playing);
-    $("#sample").classList.toggle("playing", playing);
-    $("#sample").setAttribute("aria-label", playing ? "Pause lemonade ad" : "Play lemonade ad");
-    $("#sample-error").textContent = error.textContent;
     play.setAttribute("aria-label", playing ? "Pause voiceover" : "Play voiceover");
     time();
   }
   async function start() {
     error.textContent = "";
-    $("#sample-error").textContent = "";
     const track = active;
     if (track.error) track.load();
     try {
@@ -338,7 +338,7 @@ export function initStory(onComplete) {
       if (entry.target === source && !entry.isIntersecting) active.pause();
     }
   });
-  play.onclick = $("#sample").onclick = event => {
+  play.onclick = event => {
     source = event.currentTarget;
     visibility.disconnect();
     visibility.observe(source);
@@ -356,7 +356,6 @@ export function initStory(onComplete) {
   function replay() {
     cancelTimers();
     active.pause();
-    $("#copy-result").textContent = "";
     select(0);
     slider.value = 50;
     slider.oninput();
@@ -365,8 +364,7 @@ export function initStory(onComplete) {
     joined = false;
     bridge.classList.remove("on", "lit");
     $(".connection-status").textContent = "";
-    $(".connect b").textContent = "Scroll to connect ToolDrawer";
-    $(".connect use").setAttribute("href", "#next");
+    $(".connect b").textContent = "Scroll to see how";
     // Reset the viewport before evaluating which messages are already in view.
     window.scrollTo({ top: main.scrollTop + opening.getBoundingClientRect().top - mast.offsetHeight - 6, behavior: "instant" });
     opening.classList.remove("ready", "waiting", "replied");
@@ -391,21 +389,6 @@ export function initStory(onComplete) {
     }
     frame();
   });
-  async function copyText(element, result) {
-    try {
-      await navigator.clipboard.writeText(element.textContent.trim());
-      result.textContent = "Copied.";
-    } catch {
-      element.focus();
-      window.getSelection().selectAllChildren(element);
-      result.textContent = "Copy the selected text to continue.";
-    }
-  }
-
-  for (const button of all(".requests button")) {
-    button.onclick = () => copyText(button, $("#copy-result"));
-  }
-
   const dialog = $("#script");
   for (const button of all(".file")) button.onclick = () => {
     document.querySelectorAll("audio").forEach(clip => clip.pause());

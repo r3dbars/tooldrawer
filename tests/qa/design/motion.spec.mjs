@@ -43,7 +43,7 @@ for (const [path, ready] of [["/", "#toolSearch"], ["/voice", "#v-playBtn"]]) {
 
     const opener = page.locator("[data-open-add]:visible").first();
     await opener.press("Enter");
-    const dialog = page.getByRole("dialog", { name: /Add ToolDrawer/i });
+    const dialog = page.getByRole("dialog", { name: path === "/" ? "Where do you chat?" : /Add ToolDrawer/i });
     await checkDialog(page, dialog, dialog.getByRole("button", { name: "Close", exact: true }), opener);
   });
 }

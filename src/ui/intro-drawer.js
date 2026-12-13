@@ -1,4 +1,4 @@
-import { drawerPose, handlePath, cream, orange, wordWidth } from "../brand.js";
+import { drawerPose, handlePath, cream, orange, wordRadius, wordWidth } from "../brand.js";
 
 // Model coordinates are relative to the middle of the drawer front's top edge.
 // The 142-unit drawer opens in perspective and turns into the square initial.
@@ -100,7 +100,7 @@ export function createDrawer(ctx, width) {
       ctx.restore();
     }
   }
-  return function draw({ size, angle, open, stem, flat, time, compact }) {
+  return function draw({ size, angle, open, stem, flat, time, waveTime, compact }) {
     const depth = 76;
     ctx.save();
     ctx.clearRect(-420, -420, 840, 840);
@@ -197,7 +197,7 @@ export function createDrawer(ctx, width) {
       pullZ = -travel,
       leg = (span - thick) * stem;
     if (leg > 0) {
-      solid(46, leg + 6, depth * 0.29, depth * 0.52, thick - 6, 2 * recessed, "#fcf7ef", "#bcb5bd", (w, h, r) => {
+      solid(46, leg + 6, depth * 0.29, depth * 0.52, thick - 6, mix(2, wordRadius, flat), "#fcf7ef", "#bcb5bd", (w, h, r) => {
         box(
           0,
           0,
@@ -224,7 +224,7 @@ export function createDrawer(ctx, width) {
         );
       });
     }
-    const radius = 2 + 1.3 * recessed;
+    const radius = mix(3.3, wordRadius, flat);
     solid(
       span,
       thick,
@@ -317,7 +317,7 @@ export function createDrawer(ctx, width) {
           ctx.rotate(0.068 + i * 0.165 * lift);
           const side = (i ? 35 : 40) * (0.77 + 0.23 * lift);
           ctx.scale(side / 40, side / 40);
-          tile(i, time);
+          tile(i, waveTime);
           ctx.restore();
         }
       }

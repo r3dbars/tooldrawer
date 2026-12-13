@@ -32,10 +32,12 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
   await page.locator("#how [data-open-add]").click();
   const modal = page.locator("#addModal");
   for (const host of ["chatgpt", "claude"]) {
-    await modal.locator('[data-host="' + host + '"]').click();
+    await modal.locator('[data-setup="' + host + '"]').click();
     await expect(modal).toContainText(host === "claude" ? /Confirm in Claude/i : /Paste it in ChatGPT/i, { useInnerText: true });
+    await modal.locator(".choose-again").click();
   }
-  await expect(page).toHaveURL(/#add-claude$/);
+  await page.keyboard.press("Escape");
+  await page.goto("/#add-claude");
   await page.reload();
   await expect(modal.getByRole("tab", { name: "Claude", selected: true })).toBeVisible();
   await expect(modal.locator(".cli")).toBeHidden();
