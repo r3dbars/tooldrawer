@@ -6,4 +6,21 @@ import { installHostDownloads } from "./host-download.js";
 
 const app = new App({ name: "tooldrawer", version: "0.4.1" }, {});
 if (self !== top) installHostDownloads(app);
-boot(app, { connectHost });
+// Capture needs a top-level browser tab. Pass only the validated video ID.
+async function mountTabAudio({ importer, browserLink }) {
+  if (/Android|iPhone|iPad/.test(navigator.userAgent)) return;
+  const slot = document.createElement("div");
+  importer.before(slot);
+  return {
+    update(id, disabled) {
+      slot.hidden = !id || disabled;
+      if (slot.hidden) return;
+      const link = browserLink();
+      link.href = "https://tooldrawer.app/transcribe#youtube=" + id;
+      link.textContent = "Transcribe tab audio in desktop Chrome or Edge";
+      slot.replaceChildren(link);
+    },
+  };
+}
+
+boot(app, { connectHost, mountTabAudio });

@@ -1,0 +1,149 @@
+// Standalone only. The chat iframe never asks for screen capture.
+// getDisplayMedia always requires video. Only a browser tab with audio is
+// accepted, and the screen track is stopped before the recorder is created.
+export function mountTabAudio({ form, importer, canStart, lock, ready, announce, videoUrl }) {
+  const box = document.createElement("div");
+  box.className = "tab-audio";
+  box.innerHTML = `
+    <div class="tab-guide">
+      <strong>Transcribe a playing tab</strong>
+      <small><a target="_blank" rel="noopener noreferrer">Open video on YouTube ↗</a>
+      Choose the video tab and turn on <b>Share tab audio</b>. Play the part you want, then stop sharing.</small>
+      <button type="button" class="hw-btn" id="yt-share">Choose tab</button>
+      <small>Only tab audio is recorded. It stays on this device. English, up to 30 minutes. First use downloads a 50 MB model.</small>
+    </div>
+    <div class="tab-live" hidden>
+      <strong role="status"></strong>
+      <span role="timer"></span>
+      <small>Play the video in the shared tab. Only what plays while recording will be transcribed.</small>
+      <button type="button" class="hw-btn" id="yt-finish">Stop &amp; transcribe</button>
+      <button type="button" class="ghost" id="yt-discard">Discard</button>
+    </div>
+    <small role="alert" hidden></small>`;
+  importer.before(box);
+  const $ = selector => box.querySelector(selector);
+  const start = $("#yt-share"), error = $('[role="alert"]'), time = $('[role="timer"]');
+  const finish = $("#yt-finish"), discard = $("#yt-discard");
+  const guide = $(".tab-guide"), live = $(".tab-live"), open = $("a");
+  const heading = $('[role="status"]');
+  let active;
+
+  function release(take) {
+    clearInterval(take.timer);
+    clearTimeout(take.timeout);
+    take.stream?.getTracks().forEach(track => track.stop());
+  }
+
+  function reset(take, reason = "") {
+    if (active !== take) return;
+    active = null;
+    if (take.recorder?.state === "recording") take.recorder.stop();
+    release(take);
+    error.textContent = reason;
+    error.hidden = !reason;
+    guide.hidden = false;
+    live.hidden = true;
+    form.classList.remove("sharing-tab");
+    lock(false);
+  }
+
+  function cancel() {
+    if (active) reset(active);
+  }
+
+  function stop(take) {
+    if (active !== take || take.finishing || !take.recorder) return;
+    take.finishing = true;
+    heading.textContent = "Finishing audio…";
+    finish.disabled = true;
+    if (take.recorder.state === "recording") take.recorder.stop();
+    release(take);
+    take.timeout = setTimeout(() => reset(take, "Couldn’t finish the recording. Please try again."), 10000);
+  }
+
+  discard.onclick = () => {
+    cancel();
+    announce("Cancelled");
+    start.focus();
+  };
+  finish.onclick = () => { if (active) stop(active); };
+  start.onclick = async () => {
+    if (active || !canStart()) return;
+    const take = active = {};
+    error.hidden = true;
+    guide.hidden = true;
+    live.hidden = false;
+    form.classList.add("sharing-tab");
+    heading.textContent = "Choose a tab with audio";
+    time.textContent = "";
+    finish.hidden = true;
+    discard.textContent = "Cancel";
+    lock(true);
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: "browser" }, audio: { suppressLocalAudioPlayback: false },
+        selfBrowserSurface: "exclude", surfaceSwitching: "exclude",
+        systemAudio: "exclude", monitorTypeSurfaces: "exclude",
+      });
+      take.stream = stream;
+      if (active !== take) return release(take);
+      const screen = stream.getVideoTracks()[0];
+      if (screen?.getSettings().displaySurface !== "browser")
+        return reset(take, "Choose a browser tab instead of a window or screen.");
+      screen.stop();
+      const [audio] = stream.getAudioTracks();
+      if (!audio || audio.readyState === "ended")
+        return reset(take, "No tab audio shared. Choose the tab again and enable Share tab audio.");
+
+      const chunks = [];
+      const recorder = take.recorder = new MediaRecorder(new MediaStream([audio]));
+      audio.onended = () => stop(take);
+      recorder.ondataavailable = event => {
+        if (active === take && event.data.size) chunks.push(event.data);
+      };
+      recorder.onerror = () => reset(take, "Couldn’t record this tab. Try another tab or paste a transcript.");
+      recorder.onstop = () => {
+        if (active !== take) return;
+        if (!chunks.length) return reset(take, "No audio recorded. Play the video and try again.");
+        const blob = new Blob(chunks, { type: chunks[0].type });
+        reset(take);
+        ready(blob, "tab-audio.webm", "tab");
+      };
+      recorder.start(5000);
+      take.timeout = setTimeout(() => stop(take), 1800000);
+      heading.textContent = "Recording tab audio";
+      finish.hidden = finish.disabled = false;
+      discard.textContent = "Discard";
+      const began = performance.now();
+      const tick = () => {
+        const elapsed = Math.floor((performance.now() - began) / 1000);
+        time.textContent = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
+      };
+      take.timer = setInterval(tick, 1000);
+      tick();
+    } catch (err) {
+      reset(take, err.name === "NotAllowedError" ? "Nothing was shared. Choose a tab when you’re ready."
+        : "Tab audio is unavailable here. Try desktop Chrome or Edge, or paste the transcript.");
+    }
+  };
+
+  return {
+    cancel,
+    // Remove dead air while the user switches tabs. Leave a short margin
+    // around the sound so quiet consonants at either end survive.
+    trim(samples, rate) {
+      const audible = x => Math.abs(x) > 0.0005;
+      const first = samples.findIndex(audible);
+      if (first === -1) return null;
+      const last = samples.findLastIndex(audible);
+      const pad = Math.round(0.12 * rate);
+      return samples.subarray(Math.max(0, first - pad), last + pad + 1);
+    },
+    update(id, disabled) {
+      start.disabled = disabled;
+      open.hidden = !id;
+      if (id) open.href = videoUrl(id);
+      else open.removeAttribute("href");
+    },
+  };
+}

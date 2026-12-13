@@ -277,6 +277,7 @@ function ensureTool(id) {
   try {
     const instance = def.mount({
       container: panel,
+      mountTabAudio: state.mountTabAudio,
       appEl,
       onStatusHtml: (html) => {
         if (state.activeTab === def.id) setStatusHtml(html);
@@ -1103,9 +1104,10 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { syncPage, connectHost }) {
+export async function boot(host, { syncPage, connectHost, mountTabAudio }) {
   setupSound();
   state.syncPage = syncPage;
+  state.mountTabAudio = mountTabAudio;
   app = host;
   const embedded = app && window.self !== window.top;
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();

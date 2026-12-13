@@ -89,3 +89,68 @@ test("@youtube blocked lookup offers local timestamped import, full export and s
   await expect(page.locator("#yt-issue")).toBeHidden();
   await fits(page);
 });
+
+test("@youtube @mobile pasted timestamps become searchable locally without a lookup", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", { value: undefined });
+  });
+  const requests = [];
+  page.on("request", request => {
+    if (/youtube|ytimg|models\.tooldrawer/.test(request.url().split("#")[0])) requests.push(request.url());
+  });
+  await page.goto("/transcribe#youtube=" + id);
+  await page.locator("#yt-import summary").click();
+  await page.locator("#yt-paste").evaluate(el => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "0:00\nTesting.\n1:12\nBlue sky.");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator(".yt-list")).toContainText("Blue sky.");
+  await expect(page.locator(".yt-list a").last()).toHaveAttribute("href", "https://www.youtube.com/watch?v=" + id + "&t=72s");
+  await expect(page.locator("#yt-share")).toHaveCount(0);
+  expect(requests).toEqual([]);
+});
+
+test("@youtube tab chooser rejects missing audio and windows, and releases late grants", async ({ page }) => {
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const source = new AudioContext().createMediaStreamDestination();
+      const screen = document.createElement("canvas").captureStream().getVideoTracks()[0];
+      screen.getSettings = () => ({ displaySurface: window.choice === "window" ? "window" : "browser" });
+      const stream = new MediaStream([screen, ...source.stream.getAudioTracks()]);
+      window.tracks = () => [...stream.getAudioTracks(), screen].map(track => track.readyState);
+      if (window.choice === "silent") {
+        source.stream.getAudioTracks()[0].stop();
+        return new MediaStream([screen]);
+      }
+      if (window.choice === "pending") await new Promise(resolve => { window.grant = resolve; });
+      return stream;
+    };
+  });
+  await page.goto("/transcribe#youtube=" + id);
+  const choose = async mode => {
+    await page.evaluate(mode => { window.choice = mode; }, mode);
+    await page.locator("#yt-share").click();
+  };
+  const stopped = () => expect.poll(() => page.evaluate(() => window.tracks())).toEqual(["ended", "ended"]);
+  await choose("window");
+  await expect(page.locator(".tab-audio [role=alert]")).toContainText("browser tab");
+  await stopped();
+  await choose("silent");
+  await expect(page.locator(".tab-audio [role=alert]")).toContainText("No tab audio");
+  await stopped();
+  await choose("pending");
+  await page.locator("#yt-discard").click();
+  await page.evaluate(() => window.grant());
+  await stopped();
+  for (const action of ["discard", "pagehide"]) {
+    await choose("tab");
+    await expect(page.locator("#yt-finish")).toBeVisible();
+    expect(await page.evaluate(() => window.tracks())).toEqual(["live", "ended"]);
+    if (action === "discard") await page.locator("#yt-discard").click();
+    else await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await stopped();
+    await expect(page.locator("#yt-share")).toBeEnabled();
+    await expect(page.locator("#tx-result")).toBeHidden();
+  }
+});

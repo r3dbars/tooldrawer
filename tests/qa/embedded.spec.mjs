@@ -639,6 +639,9 @@ for (const host of ["Claude", "ChatGPT"]) {
     const panel = page.frameLocator("iframe");
     const video = "https://www.youtube.com/watch?v=abcDE123_-4";
     await expect(panel.locator("#yt-url")).toHaveValue(video);
+    await expect(panel.locator("#yt-share")).toHaveCount(0);
+    await expect(panel.getByText("Transcribe tab audio in desktop Chrome or Edge"))
+      .toHaveAttribute("href", "https://tooldrawer.app/transcribe#youtube=abcDE123_-4");
     expect(hits).toBe(0);
     await panel.locator("#yt-submit").click();
     await expect(panel.locator(".yt-list")).toContainText("Lemon trees.");
