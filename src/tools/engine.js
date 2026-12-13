@@ -1,9 +1,10 @@
+import { packVoice } from "./voice-pcm.js";
 import { installDelivery } from "./delivery.js";
 import modelFiles from "./model-files.json" with { type: "json" };
 
 // Keep this function self-contained. Its source is also the module worker's
 // runtime, so an MCP resource needs no extra script URL or server round-trip.
-function createRuntime(files, startTransfer) {
+function createRuntime(files, startTransfer, pack) {
   let model;
   const validated = new Set();
   async function checkVoice(id) {
@@ -109,24 +110,7 @@ function createRuntime(files, startTransfer) {
     await checkVoice(input.voice);
     if (!current()) return;
     const result = await model.generate(input.text, { voice: input.voice });
-    const pcm = result.audio;
-    let peak = 0;
-    for (let i = 0; i < pcm.length; i++) peak = Math.max(peak, Math.abs(pcm[i]));
-    if (!Number.isFinite(peak) || peak < 0.00001) throw new Error("Invalid voice output");
-    // Pack the WAV payload and waveform in the worker while this sentence
-    // is resident. Avoid retaining or transferring model-owned buffers.
-    const audio = new Uint8Array(pcm.length * 2);
-    const samples = new DataView(audio.buffer);
-    const peaks = new Float32Array(Math.ceil(pcm.length / 96));
-    for (let i = 0; i < pcm.length; i++) {
-      const value = Math.max(-1, Math.min(1, pcm[i]));
-      samples.setInt16(i * 2, value * 0x7fff, true);
-      peaks[Math.floor(i / 96)] += value * value;
-    }
-    for (let i = 0; i < peaks.length; i++) {
-      peaks[i] = Math.sqrt(peaks[i] / Math.min(96, pcm.length - i * 96));
-    }
-    return { audio, peaks, sampling_rate: result.sampling_rate };
+    return pack(result.audio, result.sampling_rate);
   };
 }
 
@@ -146,7 +130,7 @@ function serve(run) {
 function makeWorker() {
   const source = `const files = ${JSON.stringify(modelFiles)};
     const startTransfer = (${installDelivery.toString()})(files,self);
-    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer));`;
+    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()}));`;
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   try {
     return new Worker(url, { type: "module", name: "ToolDrawer inference" });
@@ -212,10 +196,12 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
   }
   function attempt(input, gpu, onProgress) {
     return new Promise((resolve, reject) => {
+      const controller = new AbortController();
       let timer;
       function finish(error, result) {
         if (pending !== finish) return;
         pending = null;
+        controller.abort();
         clearTimeout(timer);
         if (error) {
           // A failed voice pack does not invalidate a healthy GPU session.
@@ -247,7 +233,7 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
         worker = null;
         if (frame) return finish(new Error("Voice frame unavailable"));
         if (input === null) return finish(new Error("No worker for background loading"));
-        direct ||= createRuntime(modelFiles);
+        direct ||= createRuntime(modelFiles, null, packVoice);
         arm(ready ? inferenceMs : stallMs);
         // Unlike a Worker, direct inference cannot be terminated. Wait for a
         // cancelled invocation to unwind before loading another model.
@@ -259,9 +245,15 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
       }
       pending = finish;
       if (direct) return fallback();
-      try {
+      async function start() {
         const starting = !worker;
-        worker ||= frame ? frame() : makeWorker();
+        if (starting && frame) {
+          arm(stallMs);
+          const transport = await frame(controller.signal);
+          if (pending !== finish) return transport.terminate();
+          worker = transport;
+        }
+        worker ||= makeWorker();
         let booted = !starting;
         const send = () => {
           try {
@@ -292,9 +284,8 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
         if (starting && frame) arm(12000, true);
         else arm(starting ? 5000 : ready ? inferenceMs : stallMs);
         if (booted) send();
-      } catch {
-        fallback();
       }
+      start().catch(error => frame ? finish(error) : fallback());
     });
   }
 

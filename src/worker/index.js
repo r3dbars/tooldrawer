@@ -817,7 +817,7 @@ ${urls.join("\n")}
           "content-type": "text/javascript; charset=utf-8",
           "cache-control": "public, max-age=31536000, immutable",
           // A sandboxed module request can come from an opaque origin.
-          ...(url.pathname === ENGINE_PATH && { "access-control-allow-origin": "*" }),
+          ...((url.pathname === ENGINE_PATH || url.pathname.startsWith("/kokoro-local-")) && { "access-control-allow-origin": "*" }),
         },
       });
     }

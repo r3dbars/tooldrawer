@@ -1,3 +1,4 @@
+import { localWorker, dataAudio } from "./grok-voice.js";
 import { connectHost } from "./host-input.js";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { boot } from "./app.js";
@@ -23,4 +24,9 @@ async function mountTabAudio({ importer, browserLink }) {
   };
 }
 
-boot(app, { connectHost, mountTabAudio });
+const grokVoice = {
+  localWorker,
+  dataAudio,
+  matches: () => location.protocol === "sand-mcp-app:" || /^grok([ -]?bot)?$/i.test(app.getHostVersion()?.name),
+};
+boot(app, { connectHost, mountTabAudio, grokVoice });

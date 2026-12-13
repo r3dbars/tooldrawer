@@ -7,7 +7,6 @@
 <meta name="description" content="Run local AI tools in your browser. Files selected in the tool are processed on your device.">
 <meta name="theme-color" content="#fffaf0">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="icon" href="data:image/svg+xml,__FAVICON__">
 <style>
 :root{
   /* Tool surface: cream card, black type, purple controls, orange play. */
@@ -143,9 +142,7 @@ body.standalone .app{
 }
 .brand{display:flex;align-items:center;gap:9px;min-width:0}
 .brand svg{width:22px;height:22px;flex:none;display:block}
-.brand svg.wm{width:104px;height:auto}
-@media(min-width:461px){body:not(.standalone) .hd .brand svg:first-child{display:none}}
-body.standalone .hd .brand:not(button),body.standalone .hd button.brand .wm{display:none}
+body.standalone .hd .brand:not(button){display:none}
 body.standalone .hd:has(button.brand){grid-template-columns:auto auto minmax(0,1fr)}
 body.standalone .hd{grid-template-columns:auto minmax(0,1fr);padding:15px 18px}
 body.standalone .switcher{justify-self:start}
@@ -516,9 +513,7 @@ body.standalone{--sans:InterLocal,-apple-system,BlinkMacSystemFont,"Helvetica Ne
 .topbar{height:80px;max-width:1140px;border-bottom:1px solid #d6d3cd}
 .topbar,.tb-brand,.tb-right,.tb-back,.standalone-bar,.sb-left,.sb-right,.add-btn{display:flex;align-items:center}
 .topbar,.standalone-bar{justify-content:space-between}
-.tb-brand{gap:10px;text-decoration:none;font-size:26px;font-weight:810;letter-spacing:-.064em}
-.tb-brand svg{width:6.5em;height:auto}
-#td-wordmark .td-handle{stroke-width:8}
+.tb-brand{width:6.5em;height:44px;font-size:26px}
 .tb-back,.tb-link{font-size:15px;font-weight:500;letter-spacing:-.025em;text-decoration:none}
 .tb-back{float:right;gap:7px;margin-top:16px}
 .tb-back svg{width:17px;transform:rotate(180deg);order:1}
@@ -842,7 +837,7 @@ button.dr-item:hover,.dr-item.kb{
   body.standalone .reader,body.standalone .editor{font-size:16px;padding:11px 12px}
   body.standalone .tx-actions .hw-btn{font-size:14px;padding-inline:6px}
   .topbar{height:68px;padding:0 5px}
-  .tb-brand{font-size:21px;gap:6px}
+  .tb-brand{font-size:21px}
   .tb-link{display:none}
   .add-btn{height:44px;padding:0 12px;font-size:14px}
   .intro{padding:22px 5px 16px}
@@ -937,7 +932,6 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
 }
 @media (max-width:460px){
   .hd:has(+ #hostStatus + #tool-panels :is([data-panel="attention"],[data-panel="charts"],[data-panel="grab"],[data-panel="whiteboard"],[data-panel="takes"],[data-panel="dumpling"],[data-panel="client-check"],[data-panel="erase"]):not([hidden])) .status b {display:none}
-  body:not(.standalone) .hd .brand .wm{display:none}
 }
 @media (max-width:380px){
   .tb-brand{font-size:18px}
@@ -1121,13 +1115,12 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <path id="td-launch" d="M8 16 16 8M9.5 8H16v6.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-    <symbol id="td-wordmark" viewBox="0 0 {{word-width}} 170"><!--WORDMARK--></symbol>
     <symbol id="td-mark" viewBox="0 0 32 32"><!--BRAND_MARK--></symbol>
   </defs>
 </svg>
 
 <nav class="topbar" id="topbar" aria-label="ToolDrawer" hidden>
-  <a class="tb-brand" href="/" aria-label="ToolDrawer home"><svg aria-hidden="true" viewBox="0 0 {{word-width}} 170"><use href="#td-wordmark" width="{{word-width}}" height="170"/></svg></a>
+  <a class="tb-brand" href="/" aria-label="ToolDrawer home"></a>
   <div class="tb-right">
     <a class="tb-link" href="/docs">Docs</a>
     <button type="button" class="add-btn" data-open-add aria-haspopup="dialog">
@@ -1148,7 +1141,6 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   <header class="hd">
     <div class="brand">
       <svg aria-hidden="true"><use href="#td-mark"/></svg>
-      <svg class="wm" aria-hidden="true" viewBox="0 0 {{word-width}} 170"><use href="#td-wordmark" width="{{word-width}}" height="170"/></svg>
     </div>
     <button type="button" class="switcher" id="toolSwitch" aria-haspopup="dialog" aria-controls="toolDrawer" aria-expanded="false" aria-label="Switch tool. Voice is open.">
       <i class="sw-led" aria-hidden="true"></i>

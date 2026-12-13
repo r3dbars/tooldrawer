@@ -1,4 +1,4 @@
-import { wordmarkSvg, iconSvg } from "../src/brand.js";
+import { wordmarkSvg, toolWordmark, iconSvg } from "../src/brand.js";
 import { CLI_COMMANDS } from "../src/connectors.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
@@ -313,7 +313,7 @@ for (const tab of TABS) {
     if (dynamic !== "(") bytes += Buffer.byteLength(toolAssets.get(name));
   }
   assert(!js.includes("ui/notifications/tool-input") && bytes < 245_000, `${route} HTML and JS should omit the chat SDK and stay under 245000 bytes, got ${bytes}`);
-  assert(page.text.includes(wordmarkSvg) && page.text.includes(iconSvg), route + " missing shared brand artwork");
+  assert(style.includes(encodeURIComponent(toolWordmark)) && page.text.includes(iconSvg), route + " missing shared brand artwork");
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);
 }
@@ -452,7 +452,7 @@ const readCurrent = await rpc("resources/read", { uri: uiUri }, 5);
 const current = readCurrent.contents?.[0];
 assert(current?.uri === uiUri && current.mimeType === UI_MIME, "resources/read must return the listed MCP App");
 const currentHtml = current.text || "";
-assert(currentHtml.includes(wordmarkSvg) && currentHtml.includes(iconSvg), "Missing embedded ToolDrawer artwork");
+assert(currentHtml.includes(iconSvg) && currentHtml.includes('href="#td-mark"'), "Missing embedded ToolDrawer artwork");
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
 assert(Buffer.byteLength(currentHtml) < 535_000, "Embedded UI must stay under 535000 bytes");
 assert(

@@ -1,6 +1,6 @@
-import { wordWidth } from "../src/brand.js";
+import { toolWordmark, iconSvg, markSvg } from "../src/brand.js";
 import { receipt } from "../src/tools/formats.js";
-import { BRAND, TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -18,14 +18,16 @@ const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
 const samples = [["Sun Grove","06/12/26","Lemons","12.50"],["Ice House","06/13/26","Ice","4.00"],["Cup Shop","06/14/26","Cups","8.25"]];
 const rows = samples.map(([shop,date,item,total]) => receipt({name:item+".txt",text:[shop,date,item,"TOTAL "+total].join("\n")}));
 const storyHtml = ui("story.html")
-  .replaceAll("{{drawer-t}}", () => BRAND.markSvg)
-  .replaceAll("{{app-icon}}", () => BRAND.iconSvg.replace("<svg ", '<svg class="app-t" '))
+  .replaceAll("{{drawer-t}}", () => markSvg)
+  .replaceAll("{{app-icon}}", () => iconSvg.replace("<svg ", '<svg class="app-t" '))
   .replace("{{count}}", String(TOOLS_CATALOG.filter(t=>t.status==="live").length))
   .replace("{{rows}}", () => JSON.stringify(rows))
   .replace("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
   .replace(/{{icon:(.*?)}}/g, (_,name)=>fs.readFileSync(path.join(root,"public/art/apps",name+".svg"),"utf8").replace("<svg ", '<svg aria-hidden="true" '));
 const homeCSS = [ui("story.css"),ui("minimal.css")].join("\n");
-const siteCss = css + "\n" + fs.readFileSync(path.join(root, "src/ui/guides.css"), "utf8");
+// Cache the outlined logo once with tool styles. Embedded cards use the compact T.
+const siteCss = css + "\n" + ui("guides.css") +
+  `\n.tb-brand{background:url("data:image/svg+xml,${encodeURIComponent(toolWordmark)}") no-repeat left center/contain}`;
 const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
 const guideJs = fs.readFileSync(path.join(root, "dist/guides.js"), "utf8");
 const guideVersion = crypto.createHash("sha256").update(guideJs).digest("hex").slice(0, 12);
@@ -35,7 +37,7 @@ const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
 // Bundle only the chunks for this build, without scanning stale files in dist.
 const site = await Bun.build({
   entrypoints: [path.join(root,"src/ui/standalone.js")],
-  target: "browser", minify: true, splitting: true, write: false,
+  target: "browser", minify: true, splitting: true, write: false, define: { __SITE_BUILD__: "true" },
 });
 const voiceEngine = await Bun.build({
   entrypoints: [path.join(root, "src/ui/voice-engine.js")], target: "browser", minify: true, write: false,
@@ -43,7 +45,13 @@ const voiceEngine = await Bun.build({
 if (!voiceEngine.success) throw new AggregateError(voiceEngine.logs, "Voice engine build failed");
 const engineJs = await voiceEngine.outputs[0].text();
 const enginePath = "/voice-engine-" + crypto.createHash("sha256").update(engineJs).digest("hex").slice(0, 12) + ".js";
-const chunks = { [enginePath]: engineJs };
+const localVoice = await Bun.build({
+  entrypoints: [path.join(root, "src/tools/kokoro-js/worker.js")], target: "browser", minify: true, write: false,
+});
+if (!localVoice.success) throw new AggregateError(localVoice.logs, "Local voice worker build failed");
+const localJs = await localVoice.outputs[0].text();
+const localPath = "/kokoro-local-" + crypto.createHash("sha256").update(localJs).digest("hex").slice(0, 12) + ".js";
+const chunks = { [enginePath]: engineJs, [localPath]: localJs };
 const entry = site.outputs.find(o => o.kind === "entry-point");
 const js = compactMarkup(await entry.text()).replace("__GUIDE_VERSION__", guideVersion);
 for (const chunk of site.outputs) {
@@ -53,10 +61,7 @@ const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 
 const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
 const embedded = compactMarkup(fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8"));
 const shell = compactMarkup(tpl)
-  .replaceAll("{{word-width}}", String(wordWidth))
-  .replace("<!--WORDMARK-->", () => BRAND.wordmarkSvg)
-  .replaceAll("<!--BRAND_MARK-->", () => BRAND.iconSvg)
-  .replace("__FAVICON__", () => encodeURIComponent(BRAND.iconSvg));
+  .replaceAll("<!--BRAND_MARK-->", () => iconSvg);
 const styleTag = /<style>[\s\S]*?<\/style>/;
 // Keep chat resources self-contained without making the host transfer the
 // full stylesheet as JSON. Older webviews can request the same versioned CSS.
@@ -84,11 +89,12 @@ const makeHtml = source => shell
   }
 })();
 </script>`)
-  .replace("/*__INLINE_APP_JS__*/", () => source);
+  .replace("/*__INLINE_APP_JS__*/", () => source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", crypto.createHash("sha256").update(localJs).digest("base64")));
 const html = makeHtml(embedded);
 const directoryHtml = makeHtml(compactMarkup(await directory.outputs[0].text()));
 const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
-const standalone = shell
+const standalone = shell.replace(/>\n(?=<\/?(?:div|section|header|button|svg|footer)\b)/g, ">")
+  .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
   .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}">
 <script type="module" src="/tools.js?v=${jsVersion}"></script>`)
   .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");

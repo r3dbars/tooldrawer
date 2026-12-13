@@ -3,7 +3,7 @@
 
 import { hero, navigation, samples, showcaseCSS } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
-import { iconLinks, shareImage } from "../brand.js";
+import { iconLinks, shareImage, iconSvg, wordmarkSvg } from "../brand.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
@@ -514,7 +514,7 @@ ${navigation}
   </div>
 </main>
 <footer class="wrap foot">
-  <a class="brand" href="/" aria-label="ToolDrawer">${BRAND.wordmarkSvg}</a>
+  <a class="brand" href="/" aria-label="ToolDrawer">${wordmarkSvg}</a>
   <span>Free tools that run on your device.</span>
   <nav aria-label="Footer">
     <a href="#explainer">How it works</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
@@ -523,7 +523,7 @@ ${navigation}
 
 <dialog id="how" aria-labelledby="howTitle">
   <form method="dialog"><button class="x" aria-label="Close">${CLOSE}</button></form>
-  ${BRAND.iconSvg}
+  ${iconSvg}
   <h2 id="howTitle">How it works</h2>
   <h3>Add ToolDrawer once</h3>
   <p>Choose your app and follow its setup steps. ToolDrawer uses MCP to connect your AI to these tools. You don’t need a ToolDrawer account.</p>

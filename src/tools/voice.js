@@ -149,10 +149,15 @@ export function createVoiceTool({
   isConnected,
   isStandalone,
   browserLink,
+  grokVoice,
+  canDownload,
   voiceLinkOpener,
 }) {
   const restricted = self !== top && !canCompile();
-  const engine = createEngine("voice", { frame: restricted ? voiceFrame : null });
+  // The tool can mount before the MCP handshake completes.
+  const grok = () => restricted && grokVoice?.matches();
+  const engine = createEngine("voice", { frame: restricted ? signal => (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal) : voiceFrame() : null });
+  const backend = () => (typeof __SITE_BUILD__ === "undefined" && grok()) ? "Local JS" : engine.backend;
   const takeCache = new Map();
   let revision = 0, playRevision = 0;
   let progressTimer;
@@ -586,6 +591,7 @@ export function createVoiceTool({
     copyBtn.disabled = !state.text.trim();
     sendBtn.disabled = sending || copyBtn.disabled;
     playBtn.disabled = state.synthesizing || !state.segs.length;
+    wavBtn.hidden = (typeof __SITE_BUILD__ === "undefined" && grok()) && !canDownload?.();
     wavBtn.disabled = state.synthesizing || !state.segs.length;
     backBtn.disabled = !state.activeTake || state.synthesizing;
     fwdBtn.disabled = !state.activeTake || state.synthesizing;
@@ -930,11 +936,13 @@ export function createVoiceTool({
       for (let i = 0; i < sentences.length; i++) {
         const generating = () => {
           setProgress(45 + 55 * i / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
-          onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
+          onStatusHtml?.(`<b>Kokoro</b> · ${backend()}`);
         };
         const report = event => {
           if (job !== revision) return;
-          if (event.phase === "ready") {
+          if (typeof __SITE_BUILD__ === "undefined" && event.phase === "synthesis") {
+            setProgress(45 + 55 * (i + event.fraction) / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
+          } else if (event.phase === "ready") {
             onCacheChanged?.();
             generating();
           } else {
@@ -943,7 +951,7 @@ export function createVoiceTool({
             const mb = Math.round(event.mb || 0);
             setProgress(3 + Math.min(40, mb / size * 40), event.phase === "fallback"
               ? "Switching to CPU…" : mb ? `Loading · ${mb}/~${size} MB` : `Preparing Kokoro · ~${size} MB`);
-            onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
+            onStatusHtml?.(`<b>Kokoro</b> · ${backend()}`);
           }
         };
         const match = reuse.get(sentences[i]);
@@ -1006,14 +1014,15 @@ export function createVoiceTool({
       }
       const total = cursorSec;
       const wavBlob = encodeWav(chunks, sampleRate);
-      const url = URL.createObjectURL(wavBlob);
+      const url = (typeof __SITE_BUILD__ === "undefined" && grok()) ? await grokVoice.dataAudio(wavBlob) : URL.createObjectURL(wavBlob);
+      if (job !== revision) return null;
       const segs = buildRealSegments(segMeta);
 
       const take = {
         url,
         blob: wavBlob,
         model, voice: voice.id,
-        bytes: wavBlob.size + peaks.byteLength,
+        bytes: wavBlob.size + peaks.byteLength + ((typeof __SITE_BUILD__ === "undefined" && grok()) ? url.length : 0),
         peaks,
         sampleRate,
         total,
@@ -1026,7 +1035,7 @@ export function createVoiceTool({
       progressTimer = setTimeout(() => setProgress(null), 420);
 
       applyTake(finalKey, take, true);
-      onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
+      onStatusHtml?.(`<b>Kokoro</b> · ${backend()}`);
       onResult?.({ tool: "voice" });
 
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
@@ -1042,7 +1051,12 @@ export function createVoiceTool({
       setProgress(null);
       syncDeckHeader();
       onStatusHtml?.("<b>Kokoro 82M</b> · Local");
-      if (restricted && state.segs.length) alternatePlayback(true, err);
+      if ((typeof __SITE_BUILD__ === "undefined" && grok())) {
+        recordBlock("voice", "local-speech");
+        showError(/download|fetch/i.test(err.message)
+          ? "Kokoro couldn’t download its files. Check your connection and press Play again."
+          : "Kokoro couldn’t read this draft. Try a short English sentence and press Play again.");
+      } else if (restricted && state.segs.length) alternatePlayback(true, err);
       else showError(modelError(err));
       return null;
     }
@@ -1526,7 +1540,7 @@ export function createVoiceTool({
       choice ??= prepareChoice();
       const token = preferenceRevision;
       choice.then(() => { if (!restricted && token === preferenceRevision && !container.hidden) void engine.warm(); });
-      if (engine.ready) onStatusHtml?.(`<b>Kokoro</b> · ${engine.backend}`);
+      if (engine.ready) onStatusHtml?.(`<b>Kokoro</b> · ${backend()}`);
       else showDownloadSize();
       requestAnimationFrame(() => {
         resize();
@@ -1566,6 +1580,7 @@ export function createVoiceTool({
     onStandaloneReady: buildReader,
     onHostConnected() {
       syncSendLabel();
+      updateTime();
     },
     applyInput(args, { host = false } = {}) {
       if (host && !receivedHostInput) {

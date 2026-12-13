@@ -1,6 +1,6 @@
 import { pageData, renderGuide } from "../guides.js";
 import { HOSTED_MCP_URL, CLI_COMMANDS } from "../connectors.js";
-import { iconLinks, shareImage } from "../brand.js";
+import { iconLinks, shareImage, iconSvg, wordmarkSvg } from "../brand.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const EM_DASH = /\u2014/g;
@@ -284,7 +284,7 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="/" aria-label="${escapeHtml(BRAND_NAME)} home">
-      ${BRAND.wordmarkSvg}
+      ${wordmarkSvg}
     </a>
     <nav class="nav" aria-label="Primary">${navLinks}</nav>
   </div>
@@ -294,7 +294,7 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
 </main>
 <footer class="foot">
   <div class="foot-inner">
-    <span class="foot-brand">${BRAND.iconSvg}<span>${escapeHtml(BRAND_SLOGAN)}</span></span>
+    <span class="foot-brand">${iconSvg}<span>${escapeHtml(BRAND_SLOGAN)}</span></span>
     <div class="foot-links">
       <a href="/">Home</a>
       <a href="/docs">Docs</a>

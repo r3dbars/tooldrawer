@@ -1,4 +1,4 @@
-import { BRAND } from "./catalog.js";
+import { iconSvg, wordmarkSvg } from "../brand.js";
 
 const hosts = [
   ["ChatGPT", "openai", "chatgpt"],
@@ -12,7 +12,7 @@ const add = `<a class="btn btn-signal install" tabindex="0" data-open-add aria-h
 export const navigation = `
 <header class="mast">
  <nav class="nav" aria-label="Primary">
-  <a class="home-mark" href="/" aria-label="ToolDrawer home">${BRAND.iconSvg}<span class="catalog-only">${BRAND.wordmarkSvg}</span></a>
+  <a class="home-mark" href="/" aria-label="ToolDrawer home">${iconSvg}<span class="catalog-only">${wordmarkSvg}</span></a>
   <a class="catalog-only tour" href="#story" aria-label="Take a tour">Tour</a>
   <a aria-label="View tools" href="#drawer" class="tools-nav">Tools</a>
   <button id="sound" type="button" aria-label="Sound effects" title="Turn on sound effects" aria-pressed="false">
@@ -27,7 +27,7 @@ export const hero = `
 <section class="hero" aria-label="ToolDrawer">
  <div class="showroom">
   <h1 class="word" aria-label="ToolDrawer">
-   ${BRAND.wordmarkSvg}
+   ${wordmarkSvg}
    <canvas aria-hidden="true"></canvas>
   </h1>
   <div class="tagline">Make voiceovers, cut out photos and turn receipts into spreadsheets. Right in chat.</div>

@@ -1,4 +1,3 @@
-import { iconSvg, wordmarkSvg, markSvg } from "../brand.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { DRAWERS } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
@@ -9,7 +8,6 @@ export const BRAND = Object.freeze({
   name: "ToolDrawer",
   slogan: "Make voiceovers, clean up audio and edit photos without another subscription.",
   shortTagline: "Turn a script into a voiceover or a photo into a transparent PNG. Free on your device.",
-  iconSvg, wordmarkSvg, markSvg,
 });
 
 const SEARCH_ALIASES = {
