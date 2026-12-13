@@ -15,20 +15,13 @@ async function syncPage(id) {
     document.title = id + " | ToolDrawer";
     return;
   }
-  const { pageData, renderGuide } = module;
-  guide.hidden = false;
-  const canonical = document.querySelector('link[rel="canonical"]');
-  const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
-  document.title = title;
-  canonical.href = url;
-  document.querySelector('link[type="text/markdown"]').href = url + ".md";
-  document.querySelector('meta[name="description"]').content = description;
-  for (const [key, value] of Object.entries({ title, description, url, image })) {
-    document.querySelector('meta[property="og:' + key + '"]').content = value;
-  }
-  document.querySelector('script[type="application/ld+json"]').textContent = JSON.stringify(schema);
-  guide.innerHTML = renderGuide(id);
-  guide.dataset.tool = id;
+  module.updateGuide(guide, id);
 }
 
-boot(null, { syncPage });
+async function mountTabAudio(options) {
+  if (!navigator.mediaDevices?.getDisplayMedia || !window.MediaRecorder ||
+      !/Chrome\//.test(navigator.userAgent) || /Android/.test(navigator.userAgent)) return;
+  return (await import("./tab-audio.js")).mountTabAudio(options);
+}
+
+boot(null, { syncPage, mountTabAudio });
