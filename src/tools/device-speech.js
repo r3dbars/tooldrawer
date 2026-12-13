@@ -1,10 +1,43 @@
+import { buildVoiceWebUrl } from "../voice-url.js";
+import { button } from "./controls.js";
+
 // SpeechSynthesis may list network services. Only offer voices the device
 // explicitly identifies as local. Never substitute a voice on a WAV request.
-export function deviceSpeech(panel, { draft, retry, browserLink }) {
+export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatDraft, voiceLinkOpener }) {
   const preview = panel.querySelector(".preview");
   const note = panel.querySelector(".instructions");
-  const web = browserLink();
-  panel.querySelector(".browser").append(web);
+  const browser = panel.querySelector(".browser");
+  let revision = 0;
+  // A host can see the entire open-link URL, including its fragment. Only
+  // offer a prefill for text already supplied by that host. Never pass edits.
+  function handoff() {
+    const token = ++revision;
+    const web = browserLink();
+    const openVoiceLink = voiceLinkOpener();
+    const { id, name } = narrator();
+    const original = chatDraft();
+    const url = new URL(buildVoiceWebUrl(web.origin, original, id));
+    if (openVoiceLink) web.href = url.origin + url.pathname + url.search;
+    browser.replaceChildren(web);
+    note.textContent = "For a Kokoro WAV, copy your text and open Voice in your browser.";
+    if (!openVoiceLink || !url.hash || draft() !== original) return;
+    const open = button("Open with draft in browser", async () => {
+      if (token !== revision || draft() !== original) return;
+      stop();
+      open.disabled = true;
+      try {
+        const result = await openVoiceLink(url.href);
+        if (result && !result.isError) return;
+      } catch { /* Keep the plain URL and the draft available. */ }
+      finally { open.disabled = false; }
+      if (token === revision) {
+        browser.replaceChildren(web);
+        note.textContent = "Couldn’t open the draft. Copy your text and open Voice in your browser.";
+      }
+    });
+    note.textContent = "For a WAV, open Voice in your browser with " + name + ". The link includes your chat draft.";
+    browser.replaceChildren(open);
+  }
   let synth, current, timer;
   try { synth = window.speechSynthesis; } catch {}
   function localVoice() {
@@ -29,7 +62,7 @@ export function deviceSpeech(panel, { draft, retry, browserLink }) {
   }
   function reset() {
     stop();
-    note.textContent = "Retry here, or copy your text and open Voice in your browser for a WAV.";
+    if (!panel.hidden) handoff();
     refresh();
   }
   preview.onclick = () => {

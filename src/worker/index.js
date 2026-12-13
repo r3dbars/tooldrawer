@@ -1,3 +1,4 @@
+import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeResponse } from "./youtube.js";
 import { directoryIds } from "../edition.js";
@@ -328,7 +329,7 @@ function buildLiveToolResult(tool, args, origin) {
         text,
         voice,
         webUrl,
-        note: `ToolDrawer Voice is ready. ${text.trim() ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If no panel appears, share the webUrl.${text.trim() && !new URL(webUrl).hash ? " Paste the script again in the browser." : ""}`,
+        note: `This opens the Voice player. No audio has been generated yet. ${text.trim() ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${text.trim() && !new URL(webUrl).hash ? " Paste the script again in the browser." : ""}`,
       },
       true
     );
@@ -485,19 +486,6 @@ function buildResourceMeta(uiMeta, isOpenAI) {
         }
       : {}),
   };
-}
-
-function buildVoiceWebUrl(origin, text, voice) {
-  const target = new URL("/voice", origin);
-  const trimmed = typeof text === "string" ? text.trim() : "";
-  if (trimmed && trimmed.length <= 1200) {
-    target.hash = new URLSearchParams({ text: trimmed }).toString();
-  }
-  if (typeof voice === "string" && voice && voice !== "af_heart") {
-    target.searchParams.set("voice", voice);
-  }
-  if (target.href.length > 2048) target.hash = "";
-  return target.toString();
 }
 
 function isSupportedUiUri(uri) {

@@ -285,6 +285,8 @@ function ensureTool(id) {
       onCacheChanged: refreshCacheInfo,
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id),
+      voiceLinkOpener: () => app?.getHostCapabilities()?.openLinks
+        ? url => app.openLink({ url }, { timeout: 8000 }) : null,
       onResult() {
         if (app && state.activeTab === id) hostNotice(def.label + " result ready");
         nudge();

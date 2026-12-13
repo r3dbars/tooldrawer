@@ -226,11 +226,13 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
           resolve(result);
         }
       }
-      function arm(ms) {
+      function arm(ms, connecting = false) {
         clearTimeout(timer);
-        timer = setTimeout(() => finish(new Error(ready
-          ? "Processing stalled. Try again with a shorter clip or passage."
-          : "Model loading stalled. Check your connection and try again.")), ms);
+        timer = setTimeout(() => finish(connecting
+          ? Object.assign(new Error("Voice frame did not respond"), { name: "VoiceFrameTimeout" })
+          : new Error(ready
+            ? "Processing stalled. Try again with a shorter clip or passage."
+            : "Model loading stalled. Check your connection and try again.")), ms);
       }
       function progress(event) {
         if (pending !== finish) return;
@@ -286,7 +288,9 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
         };
         // Wait for startup before detaching PCM. A blocked worker can still
         // fall back to the in-page runtime with the original audio intact.
-        arm(starting ? 5000 : ready ? inferenceMs : stallMs);
+        // Unlike a blob worker, the speech frame needs an HTTPS round trip.
+        if (starting && frame) arm(12000, true);
+        else arm(starting ? 5000 : ready ? inferenceMs : stallMs);
         if (booted) send();
       } catch {
         fallback();
