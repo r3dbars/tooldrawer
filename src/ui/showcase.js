@@ -1,140 +1,105 @@
-import { initLogo, initPlayer } from "./minimal.js";
+import { initLogo } from "./minimal.js";
 import { initStory } from "./story.js";
-
-function initCarousel(pauseSamples, error) {
-  const carousel = document.querySelector(".examples");
-  const tabs = [...carousel.querySelectorAll('[role="tab"]')];
-  const slides = tabs.map(tab => document.getElementById(tab.getAttribute("aria-controls")));
-  let index = 0;
-  function select(next, focus = false, automatic = false) {
-    if (index === next) return;
-    if (!automatic) pauseSamples();
-    error.textContent = "";
-    error.classList.add("sr");
-    const moveFocus = focus || (!automatic && carousel.contains(document.activeElement));
-    slides[index].hidden = true;
-    tabs[index].setAttribute("aria-selected", "false");
-    tabs[index].tabIndex = -1;
-    index = next;
-    slides[index].hidden = false;
-    tabs[index].setAttribute("aria-selected", "true");
-    tabs[index].tabIndex = 0;
-    if (moveFocus) tabs[index].focus({ preventScroll: true });
-  }
-  // The progress animation is the clock. Pausing it preserves the time left.
-  const toggle = carousel.querySelector(".demo-timer");
-  const motion = matchMedia("(prefers-reduced-motion: reduce)");
-  function setAuto(enabled) {
-    carousel.toggleAttribute("data-auto", enabled);
-    toggle.setAttribute("aria-label", enabled ? "Pause automatic rotation" : "Start automatic rotation");
-  }
-  setAuto(!motion.matches);
-  toggle.hidden = false;
-  toggle.onclick = () => setAuto(!carousel.hasAttribute("data-auto"));
-  motion.addEventListener("change", () => { if (motion.matches) setAuto(false); });
-  let inView = false;
-  function updateVisibility() {
-    carousel.toggleAttribute("data-visible", inView && !document.hidden);
-  }
-  new IntersectionObserver(([entry]) => {
-    inView = entry.intersectionRatio >= .5;
-    updateVisibility();
-  }, { threshold: .5 }).observe(carousel);
-  document.addEventListener("visibilitychange", updateVisibility);
-  carousel.addEventListener("animationend", event => {
-    if (event.animationName === "demoTimer" && event.target === tabs[index])
-      select((index + 1) % slides.length, false, true);
-  });
-  tabs.forEach((tab, i) => tab.onclick = () => select(i, true));
-  carousel.addEventListener("keydown", event => {
-    if (event.target.matches("input") || event.altKey || event.ctrlKey || event.metaKey) return;
-    let next;
-    if (event.key === "ArrowRight") next = (index + 1) % slides.length;
-    else if (event.key === "ArrowLeft") next = (index + slides.length - 1) % slides.length;
-    else if (event.key === "Home" && tabs.includes(event.target)) next = 0;
-    else if (event.key === "End" && tabs.includes(event.target)) next = slides.length - 1;
-    else return;
-    event.preventDefault();
-    select(next, true);
-  });
-  // Keep the photo slider's horizontal drag and native vertical scrolling.
-  let start;
-  carousel.addEventListener("touchstart", event => {
-    start = event.touches.length === 1 && !event.target.closest(".wipe") ? event.touches[0] : null;
-  }, { passive: true });
-  carousel.addEventListener("touchend", event => {
-    if (!start) return;
-    const dx = event.changedTouches[0].clientX - start.clientX;
-    const dy = event.changedTouches[0].clientY - start.clientY;
-    start = null;
-    if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-    if (event.cancelable) event.preventDefault();
-    select((index + (dx < 0 ? 1 : -1) + slides.length) % slides.length);
-  });
-}
+import { cue, setupSound } from "./sfx.js";
 
 export function initShowcase() {
-  let settle;
-  function startTour() {
-    if (settle) return;
-    initPlayer();
-    settle = initLogo(initStory);
-  }
-  if (!document.documentElement.hasAttribute("data-catalog")) startTour();
-  const audio = document.querySelectorAll("audio");
-  document.addEventListener("play", e => {
-    settle?.();
-    for (const clip of audio) if (clip !== e.target) clip.pause();
-  }, true);
-  const error = document.querySelector("#playbackError");
+  const root = document.documentElement;
+  const stage = document.getElementById("story");
+  const scenes = [...stage.querySelectorAll(".scenes > section")];
+  const forward = stage.querySelector(".forward");
+  const finish = stage.querySelector(".finish");
+  const explore = stage.querySelector(".explore");
+  const skip = document.querySelector(".skip");
+  const labels = ["Welcome", "Voice", "Cutout", "Spreadsheet", "Connect"];
+  const actions = ["Start the demo", "Try a photo", "Try receipts", "Finish tour"];
+  const dots = labels.map((name, i) => {
+    const dot = document.createElement("button");
+    dot.setAttribute("aria-label", `${i + 1} of ${scenes.length}, ${name}`);
+    dot.onclick = () => show(i, true);
+    stage.querySelector(".steps-tour").append(dot);
+    return dot;
+  });
+  let demo, settle, current;
+  setupSound();
 
-  function pauseSamples() {
-    for (const clip of audio) clip.pause();
+  function remember() {
+    try { localStorage.setItem("td-intro-seen", "1"); } catch {}
   }
-  initCarousel(pauseSamples, error);
 
-  for (const clip of document.querySelectorAll(".sample audio")) {
-    const button = clip.previousElementSibling;
-    const name = button.querySelector(".track").textContent.trim();
-    function sync() {
-      button.classList.toggle("playing", !clip.paused);
-      button.setAttribute("aria-label", (clip.paused ? "Play " : "Pause ") + name);
-      button.style.setProperty("--progress", (clip.currentTime / clip.duration || 0) * 100 + "%");
-    }
-    function reportError() {
-      clip.pause();
-      sync();
-      error.classList.remove("sr");
-      error.textContent = "Couldn’t play this sample. Try again or open the tool.";
-    }
-    clip.addEventListener("error", reportError);
-    for (const event of ["playing", "timeupdate", "pause"]) clip.addEventListener(event, sync);
-    button.addEventListener("click", () => {
-      error.textContent = "";
-      error.classList.add("sr");
-      const start = clip.paused;
-      settle?.();
-      pauseSamples();
-      if (clip.error) clip.load();
-      if (start) clip.play().catch(e => {
-        if (e.name !== "AbortError") reportError();
-      });
+  function show(index, focus = false) {
+    demo.pause();
+    current = index;
+    scenes.forEach((scene, i) => {
+      scene.hidden = i !== index;
+      if (i === index) dots[i].setAttribute("aria-current", "step");
+      else dots[i].removeAttribute("aria-current");
     });
+    if (scenes[index].id === "lemon") demo.prepareLemon();
+    const last = index === scenes.length - 1;
+    forward.hidden = last;
+    if (!last) forward.querySelector("span").textContent = actions[index];
+    finish.hidden = explore.hidden = !last;
+    skip.textContent = last ? "Home" : "Skip tour";
+    if (last) remember();
+    window.scrollTo({ top: 0, behavior: "instant" });
+    if (focus) {
+      cue("tick");
+      const heading = scenes[index].querySelector("h1,h2");
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
   }
+  forward.onclick = () => show(current + 1, true);
 
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) pauseSamples();
-  });
-
-  const slider = document.querySelector(".wipe input");
-  slider.addEventListener("input", () => {
-    slider.parentElement.style.setProperty("--split", slider.value + "%");
-    slider.setAttribute("aria-valuetext", slider.value + "% original");
-  });
+  function startTour(index = 0, focus = false) {
+    if (!demo) demo = initStory(stage);
+    else demo.reset();
+    root.dataset.arrival = "tour";
+    show(index, focus);
+  }
 
   function stopDemo() {
     settle?.();
-    pauseSamples();
+    demo?.pause();
   }
-  return { startTour, stopDemo };
+
+  function home() {
+    stopDemo();
+    delete root.dataset.arrival;
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
+  function finishTour(focus = true) {
+    remember();
+    home();
+    if (focus) {
+      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+      document.querySelector(".browse h1").focus({ preventScroll: true });
+    }
+  }
+  for (const link of [skip, explore, document.querySelector(".home-mark")]) {
+    link.onclick = event => {
+      if (!root.dataset.arrival || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      finishTour();
+    };
+  }
+  document.addEventListener("keydown", event => {
+    if (!root.dataset.arrival || event.defaultPrevented || event.target.matches("input,select")) return;
+    if (event.key === "Escape") finishTour();
+  });
+
+  // Older shared links land on their corresponding demo, bypassing the logo.
+  function followLink() {
+    settle?.();
+    const target = location.hash === "#again" ? "#voice" : location.hash;
+    const index = scenes.findIndex(scene => target === "#" + (scene.id || "story"));
+    if (index >= 0) startTour(index, true);
+    else if (root.dataset.arrival) home();
+  }
+  window.addEventListener("hashchange", followLink);
+  if (root.dataset.arrival) settle = initLogo(() => startTour());
+  else if (location.hash) followLink();
+  clearTimeout(window.tdIntroTimeout);
+  return { finishTour, stopDemo };
 }

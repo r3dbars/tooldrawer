@@ -28,7 +28,7 @@ if (process.env.QA_DESIGN === "1") {
       });
 
       test("home", async ({ page }, info) => {
-        await page.goto("/");
+        await page.goto("/#drawer");
         expect(TOOL_REGISTRY).toHaveLength(43);
         await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(TOOL_REGISTRY.length);
         await capture(page, info, "home");
@@ -60,7 +60,7 @@ if (process.env.QA_DESIGN === "1") {
       });
 
       test("connect", async ({ page }, info) => {
-        await page.goto("/");
+        await page.goto("/#drawer");
         await page.locator("[data-open-add]:visible").first().click();
         const dialog = page.getByRole("dialog", { name: "Add ToolDrawer via MCP", exact: true });
         await expect(dialog.locator("#addTitle")).toBeVisible();

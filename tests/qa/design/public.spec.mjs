@@ -54,6 +54,7 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
     ]) {
       test(`${label} is readable from the landing footer and links home`, async ({ page }) => {
         await page.goto("/");
+        await page.locator(".skip").click();
         await follow(page, page.locator("footer").getByRole("link", { name: label, exact: true }), path);
         await expect(page).toHaveTitle(title);
         const nav = page.getByRole("navigation", { name: "Primary" });

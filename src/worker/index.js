@@ -9,6 +9,7 @@ import {
   injectAppRouteMeta,
   renderDocsPage,
   renderSupportPage,
+  renderProPage,
   renderPrivacyPage,
   renderTermsPage,
 } from "./pages.js";
@@ -852,6 +853,10 @@ ${urls.join("\n")}
           "cross-origin-embedder-policy": "require-corp",
         }
       );
+    }
+
+    if (url.pathname === "/pro" && isReadMethod) {
+      return htmlResponse(request.method, renderProPage(site), "public, max-age=300");
     }
 
     if (url.pathname === "/support" && isReadMethod) {

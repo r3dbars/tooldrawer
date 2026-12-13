@@ -299,6 +299,7 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
       <a href="/">Home</a>
       <a href="/docs">Docs</a>
       <a href="/privacy">Privacy</a>
+      <a href="/pro">Pro</a>
       <a href="/support">Support</a>
       <a href="/terms">Terms</a>
       <a href="/llms.txt">llms.txt</a>
@@ -418,6 +419,19 @@ export function renderDocsPage(origin) {
     origin,
     activeNav: "docs",
     bodyHtml,
+  });
+}
+
+export function renderProPage(origin) {
+  return renderShell({
+    title: "Pro is coming soon | ToolDrawer",
+    description: "More model choices and tools for bigger jobs are in the works.",
+    pathname: "/pro", origin, activeNav: "pro",
+    bodyHtml: `<h1>ToolDrawer Pro is coming soon.</h1>
+    <p>We’re exploring larger AI models, more voices and ways to work on a whole batch of files at once.</p>
+    <h2>You can keep working on your device</h2>
+    <p>The tools you use today are free. You don’t need a ToolDrawer account. If a future option needs cloud processing, you’ll choose whether to send your files.</p>
+    <p><a href="/#drawer">Explore the free tools</a></p>`,
   });
 }
 

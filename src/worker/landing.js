@@ -1,7 +1,7 @@
 // ToolDrawer landing page for GET /.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
-import { hero, navigation, samples, showcaseCSS } from "./showcase.js";
+import { hero, navigation, shortcuts } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
 import { iconLinks, shareImage, iconSvg, wordmarkSvg } from "../brand.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
@@ -130,7 +130,7 @@ button{font-family:inherit}
 .wrap{width:min(90%,1140px);margin-inline:auto}
 .brand{display:inline-flex;min-height:44px;align-items:center}
 .foot .td-handle{stroke-width:8}
-.nav,.foot nav{display:flex;align-items:center;gap:32px}
+.foot nav{display:flex;align-items:center;gap:32px}
 .foot nav a,.local{font-weight:500;text-decoration:none;letter-spacing:-.025em}
 .foot nav a:hover,.local:hover{color:var(--signal-ink)}
 .local,.foot nav a{display:inline-flex;align-items:center;min-height:44px;border-radius:5px;transition:color .16s}
@@ -160,15 +160,15 @@ button{font-family:inherit}
 .pill-btn:active{transform:scale(.96)}
 .local{gap:7px;font-size:15px;color:#484743}
 .local svg{width:20px;stroke-width:1.7;color:var(--ink)}
-.grid-live,.grid-soon{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-.live{position:relative;isolation:isolate;display:flex;justify-content:center;flex-direction:column;align-items:start;text-decoration:none;background:linear-gradient(115deg,#fff 15%,#fdfbf7);overflow:hidden;border:1px solid #d7d3ca;border-radius:20px;padding:clamp(20px,2vw,26px);min-height:clamp(154px,13vw,168px);box-shadow:inset 0 0 0 1px #ffffffb3,0 1px 2px #37280508,0 6px 14px -9px #37280512;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
-.live h2{max-width:59%;text-wrap:balance;font-size:clamp(26px,2.85vw,37px);font-weight:750;letter-spacing:-.055em;line-height:1.12;margin:0}
-.live p{font-size:clamp(15px,1.35vw,17px);line-height:1.38;letter-spacing:-.022em;color:#55534f;margin:7px 0 0;width:59%;text-wrap:pretty}
-.live img{object-fit:contain;position:absolute;z-index:-1;width:46%;height:93%;right:1%;top:50%;transform:translateY(-49%);transition:transform .45s var(--ease)}
-.live:not([data-tool=voice],[data-tool=transcribe]) img{height:80%;width:38%;right:3%}
+.grid-live,.grid-soon{display:grid;gap:16px}
+.grid-live{grid-template-columns:repeat(4,minmax(0,1fr))}
+.live{display:flex;flex-direction:column;text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:22px;padding:20px 21px 24px;box-shadow:0 3px 0 #43277108;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
+.live h2{font-size:clamp(21px,2vw,26px);font-weight:750;letter-spacing:-.05em;line-height:1.12;margin:0;overflow-wrap:anywhere}
+.live p{font-size:16px;line-height:1.35;letter-spacing:-.025em;color:#655e77;margin:6px 0 0;text-wrap:pretty}
+.live img{order:-1;width:110px;height:80px;object-fit:contain;object-position:left center;margin:0 0 14px -6px;transition:transform .32s var(--ease)}
 @media(hover:hover){
-  .live:hover{transform:translateY(-2px);border-color:#b198ef;box-shadow:0 2px 4px #41270c08,0 12px 22px -12px #41270c2b}
-  .live:hover img{transform:translateY(-51%) scale(1.035)}
+  .live:hover{transform:translateY(-2px);border-color:#b198ef;box-shadow:0 7px 14px -7px #43277129}
+  .live:hover img{transform:rotate(-4deg) scale(1.06)}
 }
 .live:active{transform:translateY(1px);box-shadow:none}
 #soonGroup{margin-top:22px;border-top:1px solid var(--line-2)}
@@ -282,18 +282,18 @@ html.is-dragging .drop-veil{display:grid}
   .sheet{padding:0 26px 26px;border-radius:26px;opacity:0;transform:translateY(14px) scale(.98);transition:transform .26s var(--ease),opacity .2s;box-shadow:0 40px 80px -30px rgba(0,0,0,.45)}
 }
 @media(max-width:930px){
-  .live p{width:55%;text-wrap:balance}
+  .grid-live{grid-template-columns:repeat(3,minmax(0,1fr))}
   .grid-live{gap:12px}
   .foot span{display:none}
+  .foot nav{gap:14px}
   .pill-btn{font-size:15px;padding-inline:13px}
   .grid-soon{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .nav{gap:20px}
 }
 @media(max-width:760px){
   .local{display:none}
-  .grid-live{grid-template-columns:1fr}
-  .live{min-height:134px}
-  .live img{width:43%;max-width:212px;right:2%}
+  .foot{flex-wrap:wrap;justify-content:center}
+  .foot nav{margin:0}
+  .grid-live{grid-template-columns:repeat(2,minmax(0,1fr))}
   .search{height:48px;padding-left:13px}
   .search kbd{display:none}
 }
@@ -306,12 +306,12 @@ html.is-dragging .drop-veil{display:grid}
   .pills{width:100%;justify-content:space-between;gap:0}
   .pill-btn{padding:0 min(2vw,12px);font-size:clamp(13px,3.65vw,15px)}
   .grid-live{gap:11px}
-  .live{padding:15px 17px;border-radius:17px}
-  .live h2{font-size:clamp(23px,7vw,29px)}
-  .live p{font-size:15px;margin:5px 0 0;text-wrap:balance}
-  .live img{width:45%;right:1%;max-width:206px}
-  .foot{flex-direction:column;gap:13px}
-  .foot nav{margin:0;gap:16px;flex-wrap:wrap;justify-content:center}
+  .live{padding:13px 14px 17px;border-radius:17px}
+  .live h2{font-size:clamp(16px,4.9vw,22px)}
+  .live p{font-size:14px;margin:4px 0 0}
+  .live img{width:80px;height:58px;margin:0 0 8px -6px}
+  .foot{flex-direction:column;gap:8px}
+  .foot nav{margin:0;gap:0 16px;flex-wrap:wrap;justify-content:center}
   .grid-soon{grid-template-columns:1fr;gap:0}
   dialog{padding:22px}
   .sheet{padding-inline:14px}
@@ -456,20 +456,17 @@ ${iconLinks}
 <meta name="twitter:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">
 <meta name="twitter:description" content="${esc(description)}">
 <script type="application/ld+json">${safeJson(jsonLd)}</script>
-<style>${CSS}${showcaseCSS}</style>
+<style>${CSS}</style>
+<noscript><style>.mast .tour,.browse .search,.pills,.foot [data-how]{display:none}</style></noscript>
 <script>
-// Decide before first paint. Without storage or JavaScript, keep the standard homepage.
+// Keep the catalog usable with no script, a failed bundle or blocked storage.
 try {
-  if (localStorage.getItem("td-intro-seen")) {
-    // Story fragments still open the full walkthrough. Setup opens over the catalog.
-    if (!location.hash || /^#(drawer|how|add(-[a-z]+)?)$/.test(location.hash))
-      document.documentElement.dataset.catalog = "";
-  } else if (!location.hash && !matchMedia("(prefers-reduced-motion: reduce)").matches &&
+  const root = document.documentElement;
+  if (!location.hash && !localStorage.getItem("td-intro-seen") &&
       performance.getEntriesByType("navigation")[0]?.type !== "back_forward") {
-    document.documentElement.dataset.arrival = "splash";
-    // A failed bundle must never leave the site behind a cover.
+    root.dataset.arrival = matchMedia("(prefers-reduced-motion: reduce)").matches ? "tour" : "splash";
     window.tdIntroTimeout = setTimeout(() => {
-      if (document.documentElement.dataset.arrival === "splash") delete document.documentElement.dataset.arrival;
+      delete root.dataset.arrival;
     }, 8500);
   }
 } catch {}
@@ -481,16 +478,14 @@ try {
 ${navigation}
 <main>
   ${hero}
-  ${STORY_HTML}
+  ${STORY_HTML.replace("{{shortcuts}}", () => shortcuts)}
   <div class="wrap">
   <section id="drawer" aria-label="Tool drawer">
-    <h1 class="catalog-only sr">ToolDrawer</h1>
-    ${samples}
     <div class="browse">
-      <h2>Use the tools here</h2>
+      <h1 tabindex="-1">What do you want to do?</h1>
       <div class="search" role="search">
         <label class="search-hit" for="toolSearch"><span class="sr">Search tools</span></label>${MAG}
-        <input id="toolSearch" type="search" placeholder="What do you want to do?" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-controls="drawer">
+        <input id="toolSearch" type="search" placeholder="Search ${live.length} tools" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-controls="drawer">
         <kbd data-kbd aria-hidden="true">&#8984;K</kbd>
         <button type="button" id="clearSearch" class="clear" aria-label="Clear search" hidden>${CLOSE}</button>
       </div>
@@ -517,7 +512,7 @@ ${navigation}
   <a class="brand" href="/" aria-label="ToolDrawer">${wordmarkSvg}</a>
   <span>Free tools that run on your device.</span>
   <nav aria-label="Footer">
-    <a href="#explainer">How it works</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
+    <a href="#how" data-how>How it works</a><a href="/pro">Pro</a><a href="/docs">Docs</a><a href="/support">Support</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a>
   </nav>
 </footer>
 

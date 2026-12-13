@@ -14,32 +14,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   function all(sel, el) { return Array.prototype.slice.call((el || doc).querySelectorAll(sel)); }
   function closest(el, sel) { return el && el.closest ? el.closest(sel) : null; }
 
-  // The story measures the chat and starts media controls on initialization.
-  // Wait until it has a layout, including on same-page links from the catalog.
-  const { startTour, stopDemo } = initShowcase();
-  if (root.hasAttribute("data-catalog")) {
-    // A reload can restore a scroll offset from the much longer first visit.
-    if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
-      // Browsers can restore the old position after pageshow dispatch.
-      window.addEventListener("pageshow", () => {
-        requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "instant" }));
-      }, { once: true });
-    }
-    window.addEventListener("hashchange", function () {
-      const target = doc.querySelector(":target");
-      const catalog = !location.hash || location.hash === "#drawer";
-      if (!catalog && !target?.closest(".hero, #story")) return;
-      if (catalog === root.hasAttribute("data-catalog")) return;
-      root.toggleAttribute("data-catalog", catalog);
-      stopDemo();
-      if (!catalog) startTour();
-      // Native fragment navigation ran against the previous layout.
-      const section = target || byId("drawer");
-      if (section.tabIndex < 0) section.tabIndex = -1;
-      section.focus({ preventScroll: true });
-      section.scrollIntoView({ behavior: "instant" });
-    });
-  }
+  const { finishTour, stopDemo } = initShowcase();
   var help = byId("how");
   all("[data-how]").forEach(function (link) {
     link.addEventListener("click", function (e) {
@@ -53,7 +28,11 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     var box = help.getBoundingClientRect();
     if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) help.close();
   });
-  if (location.hash === "#how") help.showModal();
+  function showHelp() {
+    if (["#how", "#explainer"].includes(location.hash) && !help.open) help.showModal();
+  }
+  window.addEventListener("hashchange", showHelp);
+  showHelp();
 
   /* Toast */
   var toastEl = byId("toast");
@@ -237,7 +216,10 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       if (opener.dataset.setup) setHost(opener.dataset.setup);
       const selected = sheet.querySelector('[data-host][aria-selected="true"]');
       if (history.replaceState) history.replaceState(null, "", "#add-" + selected.dataset.host);
-      openModal(opener);
+      if (opener.closest("#story")) {
+        finishTour(false);
+        openModal(doc.querySelector(".mast [data-open-add]"));
+      } else openModal(opener);
       if (opener.dataset.app === "Codex") revealInSheet(sheet.querySelector('[data-copy="codex"]'));
       if (opener.dataset.setup === "agents" && opener.dataset.app) {
         const agent = all("details[data-app]", sheet).find(el => el.dataset.app === opener.dataset.app);
@@ -283,19 +265,24 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     var guesses = live || soon || state.cat !== "all" ? [] : fallbackTools(q);
     var hint = byId("suggestionLabel");
     hint.hidden = !guesses.length;
-    if (guesses.length || liveGroup.dataset.suggested) {
+    // Put the matching task first (e.g. Cutout before Clean Audio for
+    // “remove background”). Keep other literal matches and the original tab order on reset.
+    var priority = guesses.length ? guesses : intent && live > 1 ? [intent] : [];
+    if (priority.length || liveGroup.dataset.ranked) {
       var ordered = cards.filter(function (card) { return card.dataset.status === "live"; });
-      if (guesses.length) {
+      if (priority.length) {
         var rank = function (card) {
-          var index = guesses.indexOf(card.dataset.tool);
+          var index = priority.indexOf(card.dataset.tool);
           return index < 0 ? Infinity : index;
         };
         ordered.sort(function (a, b) { return rank(a) - rank(b); });
+      }
+      if (guesses.length) {
         ordered.forEach(function (card) { card.hidden = !guesses.includes(card.dataset.tool); });
         live = guesses.length;
       }
       liveGroup.append.apply(liveGroup, ordered);
-      liveGroup.dataset.suggested = guesses.length ? "1" : "";
+      liveGroup.dataset.ranked = priority.length ? "1" : "";
     }
     if (liveGroup) liveGroup.hidden = live === 0;
     if (soonGroup) soonGroup.hidden = soon === 0;
@@ -361,6 +348,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     return !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
   }
   function focusSearch() {
+    if (root.dataset.arrival) finishTour();
     search.focus();
     search.select();
   }

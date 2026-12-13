@@ -222,12 +222,12 @@ assert(landing.text.includes(wordmarkSvg) && landing.text.includes(iconSvg), "Mi
 assert(!landing.text.includes("/art/minimal/drawer.webp"), "The opening should not download the old sprite sheet");
 for (const asset of [
   "/examples/grove.webp", "/examples/cutout.webp",
-  "/examples/headphones.webp", "/examples/headphones-cutout.webp",
+  "/examples/heart.mp3", "/examples/george.mp3",
   "/art/voice.webp", "/art/transcribe.webp", "/fonts/inter.woff2",
 ]) {
   assert(landing.text.includes(asset), `Missing homepage reference to ${asset}`);
   const response = await fetch(BASE + asset);
-  const mime = asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp4") ? "video/mp4" : "image/webp";
+  const mime = asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
   assert((await response.arrayBuffer()).byteLength > 0, `Empty asset ${asset}`);
 }

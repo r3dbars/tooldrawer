@@ -37,6 +37,7 @@ async function checkDialog(page, dialog, first, opener) {
 for (const [path, ready] of [["/", "#toolSearch"], ["/voice", "#v-playBtn"]]) {
   test(`@design @motion ${path} stays still and supports keyboard setup with reduced motion`, async ({ page }) => {
     await page.goto(path);
+    if (path === "/") await page.locator(".skip").click();
     await expect(page.locator(ready)).toBeVisible();
     await expectStillPage(page);
 

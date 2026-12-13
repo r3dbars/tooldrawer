@@ -17,7 +17,7 @@ async function editVoice(page) {
 }
 
 test("@site Back and Forward revisit each tool with drafts intact", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/#drawer");
   await page.locator('a[data-tool-card][href="/voice"]').click();
   await editVoice(page);
   await switchTool(page, "transcribe");

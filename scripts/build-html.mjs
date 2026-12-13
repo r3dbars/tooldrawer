@@ -22,7 +22,6 @@ const storyHtml = ui("story.html")
   .replaceAll("{{app-icon}}", () => iconSvg.replace("<svg ", '<svg class="app-t" '))
   .replace("{{count}}", String(TOOLS_CATALOG.filter(t=>t.status==="live").length))
   .replace("{{rows}}", () => JSON.stringify(rows))
-  .replace("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
   .replace(/{{icon:(.*?)}}/g, (_,name)=>fs.readFileSync(path.join(root,"public/art/apps",name+".svg"),"utf8").replace("<svg ", '<svg aria-hidden="true" '));
 const homeCSS = [ui("story.css"),ui("minimal.css")].join("\n");
 // Cache the outlined logo once with tool styles. Embedded cards use the compact T.
