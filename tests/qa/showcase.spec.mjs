@@ -276,7 +276,7 @@ test("@showcase first visit docks the drawer before typing and reveals navigatio
   await expect(page.locator(".hero")).toHaveCSS("background-color", "rgb(84, 33, 226)");
   await expect(page.locator(".nav :visible, .hero button:visible, .hero a:visible, .opening:visible")).toHaveCount(0);
   await expect(page.locator(".opening")).not.toHaveClass(/intro|ready/);
-  await expect(page.locator(".spelling path").last()).toHaveCSS("opacity", "1");
+  await expect(page.locator(".word .spelling path").last()).toHaveCSS("opacity", "1");
   await expect(canvas).toBeHidden();
   await expect(page.locator(".home-mark")).toBeInViewport();
   await expect(page.locator(".opening .type")).toHaveClass(/typing/);
@@ -443,9 +443,9 @@ test("@showcase the three tool icons peek out, then the drawer becomes the first
   });
   for (const count of tiles) expect(count).toBeGreaterThan(100);
   await page.clock.fastForward(3070);
-  await expect(page.locator(".spelling path").last()).toHaveCSS("opacity", "1");
+  await expect(page.locator(".word .spelling path").last()).toHaveCSS("opacity", "1");
   const mark = await canvas.boundingBox();
-  const first = await page.locator(".spelling path").first().boundingBox();
+  const first = await page.locator(".word .spelling path").first().boundingBox();
   // The first o tucks under the right end of the crossbar.
   const center = mark.x + mark.width / 2;
   expect(first.x).toBeGreaterThan(center);
