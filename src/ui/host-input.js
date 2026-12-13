@@ -1,3 +1,4 @@
+import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./library.js";
 import { resolveTool, toolById } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/voice.js";
@@ -66,7 +67,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
 
     const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
-    const text = id === "voice" ? raw.trim() : raw;
+    const video = id === "transcribe" && youtubeId(payload.youtube_url);
+    const text = video ? videoUrl(video) : id === "voice" ? raw.trim() : raw;
     const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
     const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id
       : id === "voice" && text ? KOKORO_VOICES[0].id : undefined;
@@ -108,7 +110,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     // Several tools accept text. Wait for the result when the target is ambiguous.
     // toolInfo can still describe the previous invocation on a reused frame.
     const initialTool = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
-    return applyToolPayload(args, typeof args.voice === "string" ? "voice" : initialTool, "input");
+    return applyToolPayload(args, args.youtube_url ? "transcribe" : typeof args.voice === "string" ? "voice" : initialTool, "input");
   }
 
   function handleToolResult(result) {

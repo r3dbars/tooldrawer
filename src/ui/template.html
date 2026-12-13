@@ -402,6 +402,20 @@ details.voices{margin:0 16px 12px}
 
 /* ---------- Transcribe Studio (matching hardware craft) ---------- */
 .tx{padding:24px 14px 16px;display:flex;flex-direction:column;gap:16px}
+.tx-source{display:flex;align-self:center;padding:4px;gap:3px;background:var(--well);border-radius:16px}
+.tx-source button,#yt-submit{border:0;border-radius:12px;min-height:44px;padding:0 22px;font:600 15px var(--sans);background:none;color:var(--mute);cursor:pointer}
+.tx-source button[aria-pressed=true]{background:var(--card);color:var(--purple-ink);box-shadow:0 1px 4px #27104720}
+#yt-form,.yt-view{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);font:600 16px/1.35 var(--sans)}
+#yt-form small,.yt-view small{display:block;font:400 13px/1.45 var(--sans);color:var(--mute)}
+#yt-submit{background:#5421e2;color:white}
+#yt-submit:disabled{opacity:.65}
+#yt-form input,.yt-view input{width:100%;min-height:46px;padding:9px 12px;border-radius:12px;border:1px solid var(--line-strong);color:var(--text);background:var(--card);font:400 16px var(--sans)}
+.yt-heading{display:flex;gap:12px;align-items:center;overflow-wrap:anywhere}
+.yt-heading img{width:28%;max-width:116px;border-radius:10px;aspect-ratio:16/9}
+.yt-list{max-height:320px;overflow:auto;user-select:text;-webkit-user-select:text;font:400 16px/1.45 var(--sans)}
+.yt-list>div{display:flex;align-items:baseline;gap:12px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.yt-list a{flex:none;min-height:44px;padding:12px 3px;font:600 14px var(--mono);color:var(--purple-ink)}
+.yt-list a:focus-visible{outline-offset:-2px}
 .tx-hero{
   display:flex;flex-direction:column;align-items:center;text-align:center;
   padding:14px 16px 6px;border-radius:12px;transition:background .2s,box-shadow .2s;

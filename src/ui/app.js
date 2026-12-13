@@ -12,6 +12,7 @@ import {
   toolInCategory,
   toolMatchesQuery,
 } from "../tools/registry.js";
+import { validVideoId, videoUrl } from "../youtube.js";
 import { browserLink } from "../tools/controls.js";
 import { tick, setupSound } from "./sfx.js";
 
@@ -205,7 +206,8 @@ function syncUrl(tabId) {
     const params = new URLSearchParams(window.location.search);
     ["tab", "text", "voice"].forEach((k) => params.delete(k));
     const qs = params.toString();
-    const next = (directoryBuild ? "/claude" : "") + def.path + (qs ? `?${qs}` : "") + window.location.hash;
+    const hash = tabId !== "transcribe" && location.hash.startsWith("#youtube=") ? "" : location.hash;
+    const next = (directoryBuild ? "/claude" : "") + def.path + (qs ? `?${qs}` : "") + hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
     if (next !== cur) history.pushState(null, "", next);
   } catch {
@@ -325,6 +327,12 @@ function stopActiveTool() {
 function applyQueryPrefill(route) {
   const params = new URLSearchParams(window.location.search);
   const fragment = new URLSearchParams(window.location.hash.slice(1));
+  const video = fragment.get("youtube");
+  if (route.id === "transcribe" && validVideoId(video)) {
+    ensureTool("transcribe")?.applyInput({ text: videoUrl(video) });
+    return;
+  }
+  if (directoryBuild) return;
   const text = fragment.get("text") ?? params.get("text");
   if (fragment.has("text") || params.has("text")) {
     const clean = new URL(location.href);
@@ -1069,7 +1077,8 @@ function setupStandalone() {
   if (token !== null && state.activeTab === "transcribe") void pickupAudioHandoff(token);
   else void takeAudio().catch(() => {});
   window.addEventListener("hashchange", () => {
-    if (!directoryBuild && new URLSearchParams(location.hash.slice(1)).has("text")) applyQueryPrefill(initialTab());
+    const fields = new URLSearchParams(location.hash.slice(1));
+    if (fields.has("youtube") || fields.has("text")) applyQueryPrefill(initialTab());
   });
   // Header layout shifts once the standalone chrome appears.
   requestAnimationFrame(() => {
@@ -1133,7 +1142,7 @@ export async function boot(host, { syncPage, connectHost }) {
   if (embedded) {
     connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse });
   } else {
-    if (!directoryBuild) applyQueryPrefill(route);
+    applyQueryPrefill(route);
     setupStandalone();
   }
 

@@ -277,7 +277,7 @@ export const guides = {
     related: ["audiobook", "transcribe"],
   },
   transcribe: {
-    input: "MP3, WAV, M4A, OGG, FLAC, video or microphone",
+    input: "MP3, WAV, M4A, OGG, FLAC, video, microphone or YouTube link",
     output: "Plain text or TXT",
     limit: "Choose one recording at a time. Video requires a browser that can decode its audio.",
     linkText: "Transcribe audio",
@@ -289,8 +289,8 @@ export const guides = {
       "Keep the tab open while Moonshine converts the speech to text on your device. Check a quote compares transcript text only. It’s case-sensitive and flags whitespace or smart quote changes.",
       "Check names and numbers against the recording, then copy the transcript or save it as TXT.",
     ],
-    question: "Can I transcribe a video?",
-    answer: "Yes, if your browser can decode the audio in the MP4 or WebM file. For subtitles that line up with playback, use Caption instead.",
+    question: "Can I get a YouTube transcript?",
+    answer: "Choose YouTube, paste a public video link and select Get transcript. Search the captions and select a time to open that moment. If captions are unavailable, choose Audio and use a video or audio file you have permission to transcribe.",
     related: ["caption", "clean-audio"],
   },
   redact: {

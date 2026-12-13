@@ -22,6 +22,7 @@ export function intentFor(query) {
   if (has("thread|chat history|conversation handoff|relevant messages")) return "fit-thread";
   if (has("upscale|super resolution") || page && has("enlarge|sharpen|bigger|higher resolution|3x")) return "upscale";
   if (has("cluster|by topic|themes") || has("notes|ideas|feedback") && has("group|sort|organi[sz]e")) return "cluster";
+  if (has("youtube") && has("captions?|subtitles?|transcri\\w*")) return "transcribe";
   const hits = {
     voice: !has("voicemail") && (has("tts|voice ?over|speak") || read && !book),
     audiobook: has("audio ?book") || book && read,

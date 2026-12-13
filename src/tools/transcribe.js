@@ -1,3 +1,5 @@
+import { youtubeId, videoUrl } from "../youtube.js";
+import { youtubeForm, captionView } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./examples.js";
@@ -70,6 +72,7 @@ export function createTranscribeTool({
 }) {
   let busy = false;
   let lastTranscript = "";
+  let video;
   let lastFilename = "";
   let recorder = null;
   let recStream = null;
@@ -86,6 +89,7 @@ export function createTranscribeTool({
 
   container.innerHTML = `
     <div class="tx">
+      ${youtubeForm}
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
         <button type="button" class="tx-input" id="tx-browse" aria-labelledby="tx-prompt" aria-describedby="tx-formats">
@@ -152,6 +156,8 @@ export function createTranscribeTool({
 
   const $ = (s) => container.querySelector(s);
   const dropEl = $("#tx-drop");
+  const audioTab = $("#tx-audio"), youtubeTab = $("#tx-youtube");
+  const form = $("#yt-form"), link = $("#yt-url"), submit = $("#yt-submit");
   let fileInput = $("#tx-file"), pickerTimer;
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
@@ -234,6 +240,7 @@ export function createTranscribeTool({
       return;
     }
     progDeck.hidden = false;
+    progPct.hidden = false;
     cancelBtn.hidden = false;
     const c = Math.max(0, Math.min(100, pct));
     progFill.style.width = `${c.toFixed(1)}%`;
@@ -278,6 +285,7 @@ export function createTranscribeTool({
     browseBtn.disabled = pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
+    audioTab.disabled = youtubeTab.disabled = link.disabled = submit.disabled = on || !!recorder;
     onBusyChange?.(on);
   }
 
@@ -303,7 +311,7 @@ export function createTranscribeTool({
     engine.cancel();
     setBusy(false);
     setProgress(null);
-    onStatusHtml?.("<b>Moonshine</b> · Local");
+    sourceStatus();
   }
   cancelBtn.addEventListener("click", () => {
     if (job) cancelJob();
@@ -311,8 +319,95 @@ export function createTranscribeTool({
     announce("Cancelled");
   });
 
+  function sourceStatus() {
+    onStatusHtml?.(!form.hidden ? "<b>YouTube</b> · Online" :
+      engine.ready ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
+  }
+
+  // Never present the previous video's actions under a new link.
+  function syncResult() {
+    resultWrap.hidden = !lastTranscript || (form.hidden ? !!video : !video || youtubeId(link.value) !== youtubeId(video));
+  }
+  link.oninput = () => { showError(""); syncResult(); };
+
+  function sourceMode(youtube) {
+    dropEl.hidden = youtube;
+    form.hidden = !youtube;
+    syncResult();
+    sourceStatus();
+    audioTab.setAttribute("aria-pressed", !youtube);
+    youtubeTab.setAttribute("aria-pressed", youtube);
+    showError("");
+  }
+  audioTab.onclick = () => sourceMode(false);
+  youtubeTab.onclick = () => { sourceMode(true); link.focus(); };
+
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (busy || recorder) return;
+    const id = youtubeId(link.value);
+    if (!id) {
+      showError("Paste an HTTPS link to a YouTube video, Short or live recording.");
+      link.focus();
+      return;
+    }
+    link.value = videoUrl(id);
+    const current = job = new AbortController();
+    clearTimeout(progressTimer);
+    setBusy(true);
+    resetActions();
+    resultWrap.hidden = true;
+    showError("");
+    setProgress(0, "Looking for captions…");
+    progPct.hidden = true;
+    const timeout = setTimeout(() => current.abort(), 18000);
+    let failure = "Couldn’t reach YouTube. Try again.";
+    try {
+      const response = await fetch(assetBase + "/api/youtube/" + id, {
+        signal: current.signal, credentials: "omit", referrerPolicy: "no-referrer",
+      });
+      if (response.status === 404) failure = "No public captions available for this video.";
+      if (!response.ok) throw Error();
+      const data = await response.json();
+      if (job !== current) return;
+      if (current.signal.aborted) throw Error();
+      for (const cue of data.cues) cue.time = fmtPad(cue.ms / 1000);
+      const view = captionView(id, data, browserLink);
+      video = videoUrl(id);
+      lastFilename = id;
+      lastTranscript = data.cues.map(c => `[${c.time}] ${c.text}`).join("\n");
+      outputEl.textContent = lastTranscript;
+      outputEl.hidden = true;
+      $(".yt-view")?.remove();
+      outputEl.before(view);
+      metaEl.textContent = "Full transcript";
+      review.open = false;
+      review.querySelector("textarea").value = "";
+      review.hidden = false;
+      review.refresh();
+      resultWrap.hidden = false;
+      syncHostButton();
+      announce("Transcript ready");
+      onResult?.({ tool: "transcribe" });
+    } catch {
+      if (job === current) showError(failure + " Choose Audio to transcribe your own file.");
+    } finally {
+      clearTimeout(timeout);
+      if (job === current) {
+        job = null;
+        setProgress(null);
+        setBusy(false);
+      }
+    }
+  };
+
   async function transcribe(source, filename, fromMic = false) {
     if (busy || recorder || !canTranscribeHere()) return;
+    sourceMode(false);
+    lastTranscript = "";
+    video = null;
+    $(".yt-view")?.remove();
+    outputEl.hidden = false;
     keepTake(null);
     const take = fromMic ? { blob: source, name: filename } : null;
     const current = job = new AbortController();
@@ -608,7 +703,7 @@ export function createTranscribeTool({
   readBtn.addEventListener("click", () => {
     if (!lastTranscript) return;
     tick(true);
-    const clean = lastTranscript.replace(/\[\d{2}:\d{2}\]\s*/g, "");
+    const clean = lastTranscript.replace(/\[\d{2,}:\d{2}\]\s*/g, "");
     onOpenInVoice?.(clean);
   });
 
@@ -622,13 +717,14 @@ export function createTranscribeTool({
       if (revision === resultRevision) flashDone(copyBtn);
     } catch {
       if (revision !== resultRevision) return;
+      if (video) outputEl.hidden = false;
       window.getSelection()?.selectAllChildren(outputEl);
       showError("Clipboard blocked. Use your device’s Copy command on the transcript.");
     }
   });
 
   txtBtn.addEventListener("click", async () => {
-    if (!lastTranscript) return;
+    if (!lastTranscript || resultWrap.hidden) return;
     try {
       const blob = new Blob([lastTranscript + "\n"], { type: "text/plain;charset=utf-8" });
       const revision = resultRevision;
@@ -648,8 +744,8 @@ export function createTranscribeTool({
     try {
       ok = await onSendToHost?.({
         tool: "transcribe_audio",
-        summary: `Local transcript from ToolDrawer:\n\n${lastTranscript}`,
-        structured: { source: "tooldrawer", tool: "transcribe_audio", transcript: lastTranscript },
+        summary: `${video ? "YouTube captions from " + video : "Local transcript from ToolDrawer"}:\n\n${lastTranscript}`,
+        structured: { source: "tooldrawer", tool: "transcribe_audio", transcript: lastTranscript, ...(video && { video }) },
       });
     } catch { /* Host may reject context updates. */ }
     if (revision !== resultRevision) return;
@@ -662,8 +758,8 @@ export function createTranscribeTool({
     id: "transcribe",
     get modelReady() { return engine.ready; },
     onActivate() {
-      void engine.warm();
-      onStatusHtml?.(engine.ready ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
+      if (form.hidden) void engine.warm();
+      sourceStatus();
       syncHostButton();
     },
     onDeactivate() {
@@ -677,15 +773,21 @@ export function createTranscribeTool({
       announce("");
     },
     onHostConnected: syncHostButton,
-    applyInput() {
+    applyInput({ text } = {}) {
+      if (text && youtubeId(text)) {
+        if (busy || recorder) return false;
+        sourceMode(true);
+        link.value = text;
+        syncResult();
+      }
       syncHostButton();
     },
-    dispose() { keepTake(null); engine.clear(); },
+    dispose() { cancelJob(); keepTake(null); engine.clear(); },
     get isRecording() { return !!recorder || (busy && !job); },
     clearCache() {
       cancelJob();
       engine.clear();
-      onStatusHtml?.("<b>Moonshine</b> · Local");
+      sourceStatus();
     },
     handoffFailed() {
       if (!busy && !recorder) showError("Could not open the dropped audio. Choose the file again here.");

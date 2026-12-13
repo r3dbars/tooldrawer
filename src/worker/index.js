@@ -1,3 +1,5 @@
+import { videoUrl, youtubeId } from "../youtube.js";
+import { youtubeResponse } from "./youtube.js";
 import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL } from "../connectors.js";
@@ -35,6 +37,7 @@ const CSP_CONFIG = {
     "https://fastly.jsdelivr.net",
   ],
   resourceDomains: [
+    "https://i.ytimg.com",
     "https://storage.googleapis.com",
     "https://models.tooldrawer.app",
     "https://cdn.jsdelivr.net",
@@ -163,14 +166,18 @@ const TOOLS = [
   },
   {
     name: "transcribe_audio",
-    title: "Transcribe Audio File (Local)",
+    title: "Transcribe Audio or Get YouTube Captions",
     description:
-      "Turn a local recording or microphone input into plain text or a TXT file. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
+      "Open a panel for local audio transcription or a searchable YouTube transcript. Pass youtube_url for a public video. The user selects Get transcript to look up existing captions, then can send them to chat. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
       additionalProperties: false,
       properties: {
+        youtube_url: {
+          type: "string",
+          description: "Optional HTTPS YouTube video link. Only the video ID is needed for lookup.",
+        },
         hint: {
           type: "string",
           description: "Optional short note about what the user wants to do with the transcript.",
@@ -328,6 +335,12 @@ function buildLiveToolResult(tool, args, origin) {
   }
 
   if (tool.id === "transcribe") {
+    const id = youtubeId(args.youtube_url);
+    if (id) return textResult({
+      tab: "transcribe", youtube_url: videoUrl(id),
+      webUrl: new URL("/transcribe#youtube=" + id, origin).toString(),
+      note: "The video link is ready. Select Get transcript in the panel to check for public captions. If no panel appears, share the webUrl. No transcript has been fetched yet.",
+    }, true);
     return textResult(
       {
         tab: "transcribe",
@@ -538,7 +551,10 @@ async function handleRpc(msg, request) {
     if (!focused) return jsonRpcOk(id, value);
     const data = value.structuredContent;
     const link = entry => { entry.webUrl = origin + "/claude/" + (entry.id || entry.tab); };
-    if (data.webUrl) link(data);
+    if (data.webUrl) {
+      link(data);
+      if (data.youtube_url) data.webUrl += "#youtube=" + youtubeId(data.youtube_url);
+    }
     if (data.readyNow) data.readyNow.forEach(link);
     if (data.note) data.note = data.note.replace(origin + "/#drawer", origin + "/claude/home");
     return jsonRpcOk(id, { ...textResult(data), ...(value._meta ? { _meta: directoryMeta } : {}) });
@@ -600,6 +616,8 @@ async function handleRpc(msg, request) {
       }
 
       if (name === "transcribe_audio") {
+        if (args.youtube_url !== undefined && !youtubeId(args.youtube_url))
+          return jsonRpcError(id, -32602, "Use an HTTPS YouTube video link.");
         return resultFor(buildLiveToolResult({ id: "transcribe" }, args, origin));
       }
 
@@ -722,6 +740,11 @@ export default {
 
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders() });
+    }
+
+    if (url.pathname.startsWith("/api/youtube/")) {
+      if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
+      return youtubeResponse(url.pathname.slice("/api/youtube/".length));
     }
 
     if (url.pathname === "/.well-known/openai-apps-challenge" && isReadMethod) {

@@ -93,7 +93,7 @@ const FILE_DRAWERS = [
 ];
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
-  { name: "transcribe_audio", tab: "transcribe", fields: ["hint"] },
+  { name: "transcribe_audio", tab: "transcribe", fields: ["hint", "youtube_url"] },
   ...FILE_DRAWERS,
 ];
 const CONTRACTS = [
@@ -493,6 +493,15 @@ async function expectInvalidParams(name, args, reason) {
   const rejected = await rpcResponse("tools/call", { name, arguments: args });
   assert(!JSON.stringify(rejected).includes("fixture.invalid"), "Error reflected an unsupported argument");
   assert(rejected.error?.code === -32602 && !("result" in rejected), `${name} must reject ${reason} with -32602`);
+}
+await expectInvalidParams("transcribe_audio", { youtube_url: "https://fixture.invalid/abcDE123_-4" }, "a non-YouTube link");
+for (const path of ["/mcp", "/mcp/claude"]) {
+  const result = await rpc("tools/call", {
+    name: "transcribe_audio", arguments: { youtube_url: "https://youtu.be/abcDE123_-4?si=drop-me" },
+  }, 1, {}, path);
+  const prefix = path === "/mcp" ? "" : "/claude";
+  assert(result.structuredContent.webUrl === ORIGIN + prefix + "/transcribe#youtube=abcDE123_-4", "Video prefill URL");
+  assert(!JSON.stringify(result).includes("drop-me"), "Remove video tracking parameters");
 }
 await expectInvalidParams("read_aloud", {}, "missing text");
 await expectInvalidParams("open_tool", {}, "missing tool_id");

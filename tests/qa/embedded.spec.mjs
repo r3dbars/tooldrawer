@@ -547,3 +547,35 @@ test("@voice @mcp restricted Voice sends no input to an unverified opaque frame"
   await expect(frame.locator("iframe")).toHaveCount(0);
   expect(await page.evaluate(() => window.unexpectedInput)).toBe(false);
 });
+
+for (const host of ["Claude", "ChatGPT"]) {
+  test(`@youtube @mcp simulated ${host} prefills a video and sends only on request`, async ({ page, request }) => {
+    const args = { youtube_url: "https://youtu.be/abcDE123_-4?si=private" };
+    const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: args });
+    expect(result.structuredContent.webUrl).toContain("/transcribe#youtube=abcDE123_-4");
+    expect(JSON.stringify(result)).not.toContain("private");
+    await connect(page, request, false, host);
+    let hits = 0;
+    await page.route("https://tooldrawer.app/api/youtube/abcDE123_-4", route => {
+      hits++;
+      return route.fulfill({ headers: { "access-control-allow-origin": "*" },
+        json: { title: "Field notes", language: "en", cues: [{ ms: 2900, text: "Lemon trees." }] } });
+    });
+    const notify = (method, params) => page.evaluate(([method, params]) =>
+      document.querySelector("iframe").contentWindow.postMessage({ jsonrpc: "2.0", method, params }, "*"),
+      ["ui/notifications/tool-" + method, params]);
+    if (host === "Claude") await notify("input", { arguments: args });
+    await notify("result", result);
+    const panel = page.frameLocator("iframe");
+    const video = "https://www.youtube.com/watch?v=abcDE123_-4";
+    await expect(panel.locator("#yt-url")).toHaveValue(video);
+    expect(hits).toBe(0);
+    await panel.locator("#yt-submit").click();
+    await expect(panel.locator(".yt-list")).toContainText("Lemon trees.");
+    expect(hits).toBe(1);
+    expect(await page.evaluate(() => window.sent)).toEqual([]);
+    await panel.locator("#tx-sendBtn").click();
+    await expect.poll(() => page.evaluate(() => window.sent[0]?.structuredContent))
+      .toMatchObject({ video, transcript: "[00:02] Lemon trees." });
+  });
+}
