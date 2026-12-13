@@ -4,6 +4,8 @@ Use a synthetic reproduction of the complaint. Keep user recordings, documents, 
 
 ## Pick the smallest matching test
 
+For a release sweep, follow the [sample and export checklist](sample-checks.md). It includes the three output and layout checks from the December 12 audit.
+
 ```sh
 npm run qa -- --list
 npm run qa -- --grep "switch samples" --repeat-each=3

@@ -32,6 +32,29 @@ for (const [id, action, expected] of [
   });
 }
 
+if (process.env.QA_SAMPLE_AUDIT === "1") {
+  test("@compact client-check exports complete company names without flagging the recipient", async ({ page }) => {
+    await page.goto("/client-check");
+    const panel = page.getByRole("main");
+    await panel.getByLabel(/Or paste the source text/).fill([
+      "Bill to: Acme Robotics",
+      "This agreement was drafted using a Globex Corporation template.",
+      "Contact Acme Robotics for support.",
+    ].join("\n"));
+    await panel.getByRole("button", { name: "Continue" }).click();
+    await panel.getByLabel("Intended client").fill("Acme Robotics");
+    await panel.getByRole("button", { name: "Check names" }).click();
+    const save = panel.getByRole("button", { name: "Save TXT" });
+    await expect(save).toBeVisible({ timeout: 115000 });
+    const report = (await download(page, save, /\.txt$/)).toString().trim();
+    const [, ...findings] = report.split("\n\n");
+    expect(findings).toEqual([
+      "L1 · Recipient\nBill to: Acme Robotics",
+      "L2 · Check company\nThis agreement was drafted using a Globex Corporation template.\nGlobex Corporation",
+    ]);
+  });
+}
+
 for (const id of ["erase", "trace", "dumpling"]) {
   test("@compact " + id + " sample exports a local file", async ({ page }) => {
     await page.goto("/" + id);
