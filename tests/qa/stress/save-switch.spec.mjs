@@ -37,6 +37,8 @@ test("@voice switching samples during WAV generation discards the old export and
 
   const files = [];
   page.on("download", file => files.push(file.suggestedFilename()));
+  // Bypass prerecorded examples so the worker really delivers the late sentence.
+  await page.route("**/examples/speech/**", route => route.abort());
   await page.goto("/voice");
   const save = page.locator("#v-wavBtn");
   const cancel = page.locator("#v-cancel");
