@@ -47,7 +47,11 @@ test("@voice @desktop @keyboard voice navigation moves focus and selection toget
   }
 
   await page.keyboard.press("Shift+Tab");
+  await expect(group.getByRole("button", {name:"Hear Heart"})).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(summary).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(group.getByRole("button", {name:"Hear Heart"})).toBeFocused();
   await page.keyboard.press("Tab");
   await expectVoice("Bella");
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
