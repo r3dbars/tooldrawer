@@ -269,7 +269,7 @@ export const guides = {
     heading: "How to turn text into speech",
     steps: [
       "Choose Edit text to paste your draft, or open Examples to try a sample.",
-      "Use Change voice to pick a narrator. Press Play to hear the text and follow along.",
+      "Choose a voice under Read by. Press Play to hear the text and follow along.",
       "Select a sentence to hear it again, or save the whole recording as a WAV file.",
     ],
     question: "Does playback speed change my download?",

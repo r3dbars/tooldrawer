@@ -295,6 +295,17 @@ button.brand:hover{background:var(--hover)}
 .play.is-loading .i-spin{opacity:1;transform:none;animation:spin .9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 
+.skip{
+  appearance:none;border:0;cursor:pointer;flex:none;width:44px;height:44px;border-radius:50%;
+  display:grid;place-items:center;color:var(--soft);background:var(--card);
+  box-shadow:inset 0 0 0 1px var(--line-strong),var(--raise);transition:color .15s,background .15s;
+}
+.skip:hover{color:var(--text);background:var(--card-2)}
+.skip:active{background:var(--well);box-shadow:inset 0 0 0 1px var(--line-strong),var(--inset)}
+.skip:disabled{opacity:.35;cursor:default}
+.skip svg{width:20px;height:20px}
+.skip text{font:600 7.4px var(--mono);fill:currentColor}
+
 .time{
   display:flex;justify-content:space-between;margin-top:4px;font:400 12px/1 var(--mono);font-variant-numeric:tabular-nums;
   color:var(--text);white-space:nowrap;letter-spacing:-.01em;
@@ -335,8 +346,7 @@ details.voices{margin:0 var(--pad) 14px}
 .deck:has(#v-cancel:not([hidden])) .deck-top{
   position:absolute;inset:0 14px 18px;z-index:1;color:white;font:600 14px/1.2 var(--sans);letter-spacing:0
 }
-.deck:has(#v-cancel:not([hidden])) .lamp{width:12px;height:12px;border:2px solid white;border-right-color:transparent;background:none;box-shadow:none;animation:none}
-@media(prefers-reduced-motion:no-preference){.deck:has(#v-cancel:not([hidden])) .lamp{animation:spin .85s linear infinite}}
+.deck:has(#v-cancel:not([hidden])) .lamp{display:none}
 .deck:has(#v-cancel:not([hidden])) #v-waveBox:not([hidden]){visibility:hidden;margin-top:0}
 .deck:has(#v-waveBox[hidden]) .deck-top{position:static}
 .deck #v-cancel{font:600 13px/1 var(--sans);text-decoration:underline;text-underline-offset:3px}
@@ -957,7 +967,8 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
 .chip[aria-pressed=true],#v-speed[data-adjusted]{box-shadow:inset 0 0 0 1.5px var(--purple);background-color:var(--purple-tint)}
 .transport .wav{min-width:44px;min-height:44px;justify-content:center;padding-inline:12px;border-radius:12px;background:var(--purple-tint);color:var(--purple-ink);font-weight:660;font-size:14px}
 .transport .wav svg{width:18px;height:18px}
-.play svg{width:23px;height:23px}
+.skip svg,.play svg{width:23px;height:23px}
+.skip:disabled{opacity:.55}
 .advanced{border-top:1px solid var(--line)}
 .advanced summary{font:550 14px/1.4 var(--sans);cursor:pointer;padding:16px 3px}
 .advanced section{margin:10px 0 20px}
@@ -975,6 +986,7 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   .transport{gap:5px;padding:14px var(--pad);flex-wrap:nowrap}
   .transport .play{width:clamp(48px,15vw,80px)}
   .transport .wav{margin:0;padding-inline:8px}
+  .transport .skip{width:44px}
   #v-speed{min-width:0;width:76px}
   .chip{flex:auto;font-size:13px;justify-content:center;padding-inline:6px}
   .dr-cat{min-height:44px}
@@ -985,6 +997,7 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   .transport{gap:4px;padding-inline:12px}
   .transport .wav{width:44px;padding:0}
   .transport .wav svg{width:20px;height:20px}
+  .transport .wav .cap span{display:none!important}
   #v-speed{width:68px}
   .intro p{clear:both}
   .topbar{height:58px}
@@ -1048,6 +1061,42 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
     :where(.standalone) .transport{order:-1}
   }
 }
+@container split-voice (min-width:532px){
+    [data-panel="voice"]{display:grid;grid-template-columns:minmax(0,1fr) max(49%,264px);padding:14px;gap:12px 16px}
+    [data-panel="voice"] .stage{grid-area:1/1/4/2;padding:0;display:flex;flex-direction:column}
+    body.standalone .app .stage{padding:0}
+    #v-reader,#v-editor{flex:1 0 auto;min-height:116px;margin:0;font-size:16px}
+    .chips{margin-top:10px}
+    .chip{flex:auto;padding-inline:5px;justify-content:center}
+    details.voices,.deck{margin:0;min-width:0}
+    .keys{grid-template-columns:repeat(4,minmax(0,1fr))}
+    .transport{padding:0;flex-wrap:nowrap;gap:5px}
+    .transport .play{width:clamp(50px,7vw,70px)}
+    .transport .wav{padding-inline:7px;margin:0}
+    #v-speed{width:70px}
+    #v-err{grid-column:1/-1}
+    #v-waveBox{height:clamp(46px,10dvh,86px)}
+    @media(max-height:365px){
+      :where(.standalone) [data-panel="voice"]{padding:8px 10px;gap:6px 12px}
+      :where(.standalone) :is(#v-reader,#v-editor){min-height:72px;max-height:88px;line-height:1.4;padding:7px}
+      :where(.standalone) #v-waveBox{height:36px}
+      :where(.standalone) .chips{margin-top:6px}
+    }
+    @container (max-width:635px){
+      [data-panel="voice"]{padding-inline:8px;column-gap:8px}
+      .transport{gap:3px}
+      .transport .play{width:46px}
+      .stage .ghost{margin-inline:0;padding-inline:4px}
+      .chip{padding-inline:3px}
+      .key{padding-inline:2px}
+      .keys{grid-template-columns:repeat(3,minmax(0,1fr))}
+    }
+    @container (max-width:735px){
+      .transport .wav{width:44px}
+      .transport .wav .cap span{display:none!important}
+    }
+}
+
 /* Print the tool contents as plain ink on paper. */
 /* Voice shares one workspace across script and document input. */
 #voiceModes{
@@ -1065,6 +1114,10 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
 }
 #voiceModes [aria-pressed=true]{background:var(--card);box-shadow:0 1px 4px #26165c24;color:var(--text)}
 #voiceModes svg{width:18px;height:18px;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#v-quick{padding-inline:var(--pad)}
+#v-quick .instructions:empty{display:none}
+#v-quick .preview:not([hidden]),#v-audition{display:flex;justify-content:center;align-items:center;gap:8px;margin:10px 0 0;width:100%;border-radius:13px;background:var(--purple-tint);color:var(--purple-ink);font-weight:650}
+#v-audition svg{width:18px;height:18px}
 #v-reader,#v-editor{border-radius:16px;line-height:1.52}
 #v-editBtn{color:var(--purple-ink);font-weight:650}
 #v-voiceMeta{font-weight:650}
@@ -1087,7 +1140,7 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
   .app *{box-shadow:none !important;text-shadow:none !important}
   .reader,.editor,#v-reader,#v-editor,.tx-out,.studio textarea,.studio pre,.studio .quotes,.studio .gridwrap{max-height:none !important;overflow:visible !important}
 }
-.transport .wav{box-shadow:inset 0 0 0 1px var(--line)}
+.transport :is(.skip,.wav){box-shadow:inset 0 0 0 1px var(--line)}
 </style>
 </head>
 <body>
@@ -1144,8 +1197,7 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
   <div id="tool-panels"></div>
   <div class="tool-info">
     <div class="status"><i class="led"></i><span id="statusText"></span></div>
-    <button type="button" id="sound" aria-pressed="false" aria-label="Sound effects"><span>Sound effects</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
-<path class="waves" d="M15 9q3 3 0 6m3-9q6 6 0 12"/><path class="mute" d="m16 10 5 5m0-5-5 5"/></svg></button>
+    <button type="button" id="sound" aria-pressed="false">Sound effects</button>
   </div>
 </div>
 

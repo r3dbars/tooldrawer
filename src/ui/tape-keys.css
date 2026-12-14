@@ -22,7 +22,7 @@
   }
   [data-panel=voice] .transport{
     display:grid;
-    grid-template-columns:minmax(96px,1.7fr) minmax(64px,.8fr) minmax(72px,1fr);
+    grid-template-columns:minmax(50px,1.5fr) repeat(2,minmax(44px,1fr)) minmax(64px,1.15fr) minmax(44px,1.2fr);
     margin:12px var(--pad);
     padding:4px;
     gap:3px;
@@ -33,7 +33,7 @@
     --height:62px;
   }
   /* The well and hit targets never move. The top of each key travels alone. */
-  [data-panel=voice] .transport button:is(.speed,.play,.wav){
+  [data-panel=voice] .transport button:is(.skip,.play,.wav){
     --face:#fff7e8;--wall:#bdab95;
     position:relative;display:block;
     min-width:0;width:100%;height:var(--height);margin:0;padding:0;
@@ -42,6 +42,7 @@
   }
   [data-panel=voice] .transport button.play{--face:#ff7927;--wall:#bf460b;color:#321820}
   [data-panel=voice] .transport button.wav{--face:#80469a;--wall:#4c295c;color:white}
+  [data-panel=voice] .transport button.skip{height:calc(var(--height) - 2px);align-self:end}
   [data-panel=voice] .transport button:disabled{opacity:.68;filter:saturate(.4)}
   [data-panel=voice] .transport button::before{
     content:"";position:absolute;inset:var(--travel) 0 0;border-radius:12px;
@@ -60,6 +61,16 @@
     transform:translateY(calc(var(--travel) - 2px));filter:brightness(.92);
     transition:transform 96ms cubic-bezier(.28,.16,.46,1),filter 96ms ease;
   }
+  [data-panel=voice] .transport #v-speed{
+    width:100%;min-width:0;height:calc(var(--height) - var(--travel));align-self:start;
+    background-color:#ecdcf4;color:#321938;border:none;border-radius:12px;
+    box-shadow:inset 0 2px 2px #fffc,inset 0 -2px 3px #2a0a2440,0 var(--travel) #a48ba9;
+  }
+  [data-panel=voice] .transport #v-speed:active{filter:brightness(.91)}
+  [data-panel=voice] .transport{container:tape / inline-size}
+  @container tape (max-width:335px){
+    .transport .wav .cap span{display:none!important}
+  }
   #v-playBtn .cap svg{width:25px;height:25px}
   #v-keys .quick-label{grid-column:1/-1;text-align:left;font-size:14px;font-weight:600;margin-top:6px}
   @container split-voice (min-width:532px){
@@ -68,7 +79,7 @@
   @media(max-height:740px){
     [data-panel=voice] .transport{--height:52px;--travel:7px;margin-block:6px}
   }
-  :is([data-panel=voice] .stage button,[data-panel=voice] .voices :is(button,summary),#voiceModes button,#sound,#v-cancel,#v-alternate button){
+  :is([data-panel=voice] .stage button,[data-panel=voice] .voices :is(button,summary),#voiceModes button,#sound,#v-cancel,#v-quick button,#v-alternate button){
     transition:translate 155ms cubic-bezier(.3,.06,.28,1),filter 155ms ease;
   }
   :is([data-panel=voice],#voiceModes) [data-down]:not(.transport button),.app #sound[data-down]{
@@ -127,41 +138,4 @@
   @media(max-height:680px){
     .app [data-panel=voice] .script-sheet :is(#v-editor,#v-reader){font-size:16px;padding:10px 12px 4px}
   }
-}
-@media screen{
-  .app #sound svg,.app .hd #sound span,.app .hd #sound:after,
-  #sound[aria-pressed=true] .mute,#sound[aria-pressed=false] .waves{display:none}
-  .app .hd #sound{order:2;flex:none;background:none;box-shadow:none;padding:0;width:44px;justify-content:center;color:var(--purple-ink)}
-  .app .hd #sound svg{display:block;width:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-  .app:has([data-panel=voice]:not([hidden])){max-width:540px;margin-inline:auto}
-  .app [data-panel=voice]:not([hidden]){display:block;padding:0}
-  .app [data-panel=voice] .stage{padding:10px var(--pad)}
-  .app [data-panel=voice] .voices summary{padding:8px 13px;border:1px solid var(--line);background:var(--card);box-shadow:0 2px var(--line);min-height:60px;color:var(--purple-ink);font-size:14px}
-  .voices summary #v-voiceMeta{margin:0 auto 0 0;font-size:17px;color:var(--text)}
-  .v-avatar{width:40px;height:40px;flex:none;stroke:white;stroke-width:3;stroke-linecap:round;border-radius:14px;background:#5324df}
-  .v-label{margin-right:auto;color:var(--text)}
-  .v-label small{display:block;color:var(--mute);font-weight:500;font-size:13px}
-  .app .hd button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
-  .voice-row button.hear{border:0}
-  #v-playBtn.play:not(.is-playing) .i-pause,#v-playBtn.play:not(.is-loading) .i-spin,#v-playBtn:is(.is-playing,.is-loading) .i-play{display:none}
-  #v-playBtn.play .cap{background:linear-gradient(#dc4d14,#c54009)}
-  #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-  @container split-voice (max-width:330px){#v-keys{grid-template-columns:1fr}}
-  .voice-row{display:flex;align-items:center;border:1px solid var(--line);border-radius:15px;padding:4px;background:var(--card)}
-  .voice-row:has([aria-checked=true]){border-color:var(--purple-ink);background:var(--purple-tint)}
-  #v-keys .key{flex:1;border:0;box-shadow:none;background:none;min-width:0;padding:5px;text-align:left}
-  .voice-row .hear{display:flex;align-items:center;justify-content:center;gap:2px;width:44px;height:44px;flex:none;border-radius:50%;color:var(--purple-ink);background:var(--purple-tint)}
-  .hear i{width:3px;height:15px;border-radius:3px;background:currentColor}
-  .hear i:nth-child(odd){height:8px;animation-delay:-.3s}
-  .hear i:nth-child(3){height:18px;color:#ff632b}
-  @media(prefers-reduced-motion:no-preference){.hear i{animation:listen .39s ease-in-out infinite alternate}@keyframes listen{to{transform:scaleY(.36)}}}
-  .app [data-panel=voice] :is(.deck,.voices,.transport){margin:14px var(--pad)}
-  .app [data-panel=voice] .deck{touch-action:pan-y;cursor:pointer;border-radius:17px;background:linear-gradient(162deg,#37177d,#5424df 62%,#481ac0);box-shadow:inset 0 0 0 2px #351289,inset 0 5px 8px #24095699}
-  [data-panel=voice] .transport{gap:4px;padding:5px;--travel:8px;--height:60px;background:#2b1e3c;border-radius:17px}
-  [data-panel=voice] .transport button.play{--face:#ff632b;--wall:#e44712;color:white;font-size:18px;font-weight:800}
-  [data-panel=voice] .transport button.wav{--face:#5324df;--wall:#351880}
-  [data-panel=voice] .transport button#v-speed{--face:#fffaf2;--wall:#b9a994;font-size:16px;color:#241c36;box-shadow:none;background:none}
-  .transport #v-playBtn .cap{display:flex}
-  #v-playBtn[aria-label=Play] .cap:after{content:"Play"}
-  #v-playBtn[aria-label=Pause] .cap:after{content:"Pause"}
 }
