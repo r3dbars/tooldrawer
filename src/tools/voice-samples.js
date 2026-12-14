@@ -30,8 +30,11 @@ export async function recordedSpeech(voice, script, count, controller) {
     if (lengths?.length !== count) return;
     const decoded = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(bytes);
     const pcm = decoded.getChannelData(0);
-    if (Math.abs(lengths.reduce((a, b) => a + b, 0) - pcm.length) > 1200) return;
-    let offset = 0;
+    // WebKit keeps the 24 kHz MP3 encoder padding: one 576-sample
+    // frame at the front and one to two at the end. Chrome trims it.
+    const extra = pcm.length - lengths.reduce((a, b) => a + b, 0);
+    if (extra < -1200 || extra > 1728) return;
+    let offset = extra >= 1152 && pcm.length % 576 === 0 ? 576 : 0;
     const clips = lengths.map(n => {
       const start = offset;
       offset += n;
