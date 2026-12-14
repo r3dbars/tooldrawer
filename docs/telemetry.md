@@ -64,3 +64,7 @@ Run `npm run check` and `npm run qa -- --grep @telemetry`. The Worker smoke exer
 The collector accepts at most eight events in 8 KiB, validates IDs, enums, types and numeric limits, and applies a rate limit. The client omits credentials and referrers. The rate limiter uses the connecting IP as a transient key. It is excluded from event payloads. Origin checks and rate limits reduce noise but cannot authenticate public telemetry. A 202 acknowledges acceptance only. Delivery is best effort with no persistent queue. Offline clients, closing tabs, throttling, blockers and vendor outages can drop reports.
 
 Before release, verify the vendor projects and retention settings, confirm synthetic events in each destination, check signed-in host origins and update disclosures for any changes. Keep raw Cloudflare request logging and request bodies out of this pipeline. To roll back collection, turn off the affected switch through an approved release.
+
+## Reusable dashboard
+
+Run `node scripts/telemetry-dashboard.mjs` to print the PostHog dashboard and twelve insight definitions offline. Each insight is limited to a named ToolDrawer event and excludes local releases. On the chosen project, search for the dashboard first. Validate each query with the connector's `query-trends` before creating or updating insights. Attach each new insight to the returned dashboard ID and read the dashboard back. The definitions alone do not create a hosted dashboard. An empty chart before launch is expected.
