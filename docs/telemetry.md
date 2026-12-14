@@ -1,0 +1,66 @@
+# ToolDrawer telemetry
+
+There are three independent kinds of evidence. A client can read the catalog without opening a tool. It can open a panel without running anything. A run can produce a file that the person never saves.
+
+| Question | Where to look | What the signal establishes |
+| --- | --- | --- |
+| When and how did an MCP client use ToolDrawer? | Cloudflare Analytics Engine, `tooldrawer_mcp` | Discovery request, initialization, search, routing, protocol result and resource read. Includes automation and probes. |
+| Did a panel or website visit lead to a result? | PostHog, `td_*` | Opted-in actions, processing, playback and handoff. Follow one random visit and run ID. |
+| Which failures recur after a release? | Sentry, ToolDrawer project | Grouped error categories by tool, surface, stage and release. No stack or raw error string. |
+
+## Enable independently
+
+Both switches in [wrangler.toml](../wrangler.toml) default to `off`. The existing Worker handles all dispatch. There is no new customer account, remote model, recording upload, session replay or analytics SDK on the page.
+
+* `MCP_METRICS=on` writes bounded operational data to the Cloudflare `MCP_USAGE` binding. This is independent of the optional browser reports.
+* `APP_METRICS=on` enables `POST /api/events`. Set the project ingestion token as `POSTHOG_PROJECT_TOKEN`, and `POSTHOG_REGION` to `us` or `eu`. Set `SENTRY_DSN` to the ToolDrawer browser project DSN. Each destination can work alone. Use Worker secrets for the keys. OAuth grants administration access and stays out of the Worker.
+* Local overrides belong in ignored `.dev.vars`. Use the same variable names. Keep live delivery off during ordinary QA. Production changes follow the repository release process and require approval.
+* The web choice is at `/privacy#usage`. The panel choice under **ToolDrawer home → Device & privacy** lasts for one panel. A previous website opt-in never enables a panel. The collector rejects cross-origin reports unless `PANEL_ORIGINS` lists the exact HTTPS origin, comma-separated with no spaces. Leave the list empty until verified against signed-in hosts. Opaque origins are unsupported. Avoid wildcard permissions.
+* A visit uses a random ID. Web loads in the same tab can reuse it within 30 minutes of the last initialization. An active page can stay open longer. A panel gets a fresh ID on opt-in. There is no reliable count of people or installations. No shared token links a protocol request to a browser session.
+
+## MCP activity by hour
+
+Run in Cloudflare Analytics Engine after the first enabled write. Use the [weighted count and time interval syntax](https://developers.cloudflare.com/analytics/analytics-engine/sql-reference/date-time-functions/) to allow for sampling. This query is a template for the live dataset.
+
+```sql
+SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hour,
+       index1 AS edition, blob1 AS method, blob2 AS route,
+       blob3 AS tool, blob4 AS outcome, blob5 AS client,
+       blob6 AS evidence, blob7 AS input_kind, blob8 AS top_match,
+       sum(_sample_interval) AS requests
+FROM tooldrawer_mcp
+WHERE timestamp >= now() - INTERVAL '7' DAY
+GROUP BY hour, edition, method, route, tool, outcome, client, evidence, input_kind, top_match
+ORDER BY hour DESC, requests DESC
+```
+
+* Split public discovery documents from `tools/list`, `tools/call` and `resources/read`. A host can cache a resource, fetch it speculatively or never render it. Batch items count separately. The protocol does not establish who initiated a call, the agent's reasoning, or whether a human was present.
+* For `tools/call`, compare `browse`, `search`, `open` and `direct`. Compare `no_matches`, negative JSON-RPC codes including `-32602`, and `panel_offered`. An HTTP 200 can contain an RPC error. Compare launch, text prefill and video link categories. No search string, link, prompt, tool arguments, conversation ID or result body is stored.
+* Client family comes from the reported client name on initialize or an OpenAI/Claude request header hint. Neither is authenticated. Subsequent calls can be unknown. Do not join them by proximity, network or presumed identity.
+* `blob9` is the release and `blob10` is batch/single or the discovery HTTP method. `double1` is Worker handler elapsed milliseconds, `double2` ready matches, `double3` HTTP status. Discovery-only numeric fields are placeholders. The Worker clock can have zero elapsed time within a compute step. Use browser timings for perceived delay.
+
+## Product and reliability views
+
+The [collector](../src/worker/observability.js) defines the allowed fields. PostHog receives `td_` events with schema version 1, a release and a visit as distinct ID. Person profile processing and GeoIP are disabled in the payload. Filter to ToolDrawer events and exclude release `local` for production views. Keep tests in their own view.
+
+| Event | What to compare |
+| --- | --- |
+| `td_page_viewed`, `td_action_taken`, `td_tool_opened` | Home, web app and panel. Tour skips, live cards, setup, copy-on-open, drawer search hit or miss, switches and library visits. Only instrumented controls count. |
+| `td_host` | Connected host capabilities, input and result notifications, cancel, teardown and context acknowledgment. Inputs and results can describe the same call. Acknowledgment cannot establish model consumption. |
+| `td_run_started`, `td_run_finished` | Group by run. Split sample from script, file, mic, tab, pasted captions or caption lookup. Keep cancellation, failure, timeout, blocked, empty and missing endings visible. Generic drawer steps record `step_complete` even when review is still needed. |
+| `td_playback`, `td_export` | Browser playback accepted, playback blocked, export requested, browser download initiated, chat confirmation, refusal, timeout or unconfirmed. None proves listening or durable disk persistence. |
+| `td_issue` | Script and promise failures and interrupted recordings. Sentry also receives failed, blocked and timeout outcomes. Separate recoverable conditions from crashes. |
+
+For a daily review, count distinct observed starts by release, tool, surface, source and browser. Join endings by run and keep missing ends unknown. Split fallback recoveries from first-try results. Report the median and 95th percentile of successful latency alongside failures. Avoid ranking groups with few samples.
+
+* Text to Speech reports requested and final model when available, warm state, GPU fallback, execution path, first segment time, compute time, sentence count, reuse and output seconds. Playback timing measures the wait until the browser accepts Play. Split recordings and cached audio from fresh synthesis. A mixed take's full duration includes reused segments.
+* Transcribe reports decoding and model stages, source seconds, processed seconds, completed and empty chunks and compute time. Sum processed seconds once per run and divide by 60 for observed minutes. Pasted and fetched captions have no local inference minutes. Processed audio can be silent.
+* GPU availability indicates the WebGPU API exists. Backend is the selected runtime. Neither establishes exact GPU hardware, VRAM, utilization or operator placement. Browser major version, OS family, rounded RAM and core counts, viewport band, touch, isolation, data saver and Worker support help narrow regressions. Missing or zero capability data can mean unavailable.
+
+## Validation and limits
+
+Run `npm run check` and `npm run qa -- --grep @telemetry`. The Worker smoke exercises real routing against an in-memory sink. Browser tests intercept reports locally, verify the web and panel choices separately, reject private canaries and check non-silent WAV output. They do not establish that an authenticated host permits network access.
+
+The collector accepts at most eight events in 8 KiB, validates IDs, enums, types and numeric limits, and applies a rate limit. The client omits credentials and referrers. The rate limiter uses the connecting IP as a transient key. It is excluded from event payloads. Origin checks and rate limits reduce noise but cannot authenticate public telemetry. A 202 acknowledges acceptance only. Delivery is best effort with no persistent queue. Offline clients, closing tabs, throttling, blockers and vendor outages can drop reports.
+
+Before release, verify the vendor projects and retention settings, confirm synthetic events in each destination, check signed-in host origins and update disclosures for any changes. Keep raw Cloudflare request logging and request bodies out of this pipeline. To roll back collection, turn off the affected switch through an approved release.

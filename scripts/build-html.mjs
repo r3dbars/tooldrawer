@@ -84,7 +84,7 @@ async function chatSource(define) {
       setup(build) {
         build.onLoad({ filter: /@modelcontextprotocol\/ext-apps\/dist\/src\/app\.js$/ }, async ({ path }) => {
           const js = await fs.promises.readFile(path, "utf8");
-          return { contents: js.replace(/\.describe\("(?:[^"\\]|\\.)*"\)/g, ""), loader: "js" };
+          return { contents: js.replace(/\.describe\((?:"(?:[^"\\]|\\.)*"|\x60(?:[^\x60$\\]|\\.)*\x60)\)/g, ""), loader: "js" };
         });
       },
     }],
