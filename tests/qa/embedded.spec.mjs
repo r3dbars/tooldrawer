@@ -617,7 +617,7 @@ test("@voice @mcp Links-only host recovers when the speech frame never answers",
   await expect(frame.locator("#v-voiceMeta")).toContainText("Michael");
   await frame.locator("#v-playBtn").click();
   const alt = frame.locator("#v-alternate");
-  await expect(alt.locator(".reason")).toContainText("didn’t respond", { timeout: 16000 });
+  await expect(alt.locator(".reason")).toContainText("Audio took too long to start.", { timeout: 16000 });
   await expect(frame.locator("iframe")).toHaveCount(0);
   await expect(frame.locator("#v-wavBtn")).toBeHidden();
   expect(await page.evaluate(() => window.opened)).toEqual([]);
