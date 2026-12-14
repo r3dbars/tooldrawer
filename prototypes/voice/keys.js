@@ -1,6 +1,9 @@
+const scheme=matchMedia("(prefers-color-scheme: dark)");
+function theme(){document.documentElement.dataset.theme=globalThis.toolDrawerSpeech?.theme || (scheme.matches?"dark":"light")}
+theme();scheme.addEventListener("change",theme);
 import { cue, buttonVolume } from "./feedback.js";
 import { setupSound } from "./sfx.js";
-import { setupTapeKeys } from "./tape-keys.js";
+import { setupTapeKeys, setupSpeedKey } from "./tape-keys.js";
 
 document.body.dataset.panel="voice";
 document.querySelector("textarea").value="ToolDrawer gives your AI tools to read text aloud, clean up audio, and edit photos. Use them in your chat or right here in your browser.";
@@ -29,20 +32,8 @@ play.innerHTML='<span class="cap">▶ Play</span>';
 const speed=document.createElement("button");
 speed.className="speed";
 speed.innerHTML='<span class="cap"></span>';
-const rates=[1,1.25,1.5,0.8];
-let rateIndex=0;
-function setRate(){
-  speed.value=rates[rateIndex];
-  speed.firstChild.textContent=speed.value+"×";
-  speed.setAttribute("aria-label","Playback speed: "+speed.value+"×");
-}
-setRate();
+setupSpeedKey(speed);
 keys.querySelector("select").replaceWith(speed);
-speed.onclick=()=>{
-  rateIndex=(rateIndex+1)%rates.length;
-  setRate();
-  speed.dispatchEvent(new Event("change"));
-};
 const save=document.querySelector("#save");
 save.hidden=true;
 const download=document.createElement("button");

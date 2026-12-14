@@ -2,6 +2,9 @@ import { Scrubber, cue } from "./feedback.js";
 import { Forecast, SpeechQueue } from "./stream.mjs";
 import { encodeWav } from "./encode-wav.js";
 const silence=URL.createObjectURL(encodeWav([new Int16Array(1200)],24000));
+// A local MCP App can supply the finished recording and render edits on the
+// computer running its speech server. The standalone page uses browser workers.
+const host=globalThis.toolDrawerSpeech;
 const voices = [
   ["Heart","Warm","af_heart"],["Bella","Soft","af_bella"],
   ["Michael","Deep","am_michael"],["George","Classic · UK","bm_george"],
@@ -9,9 +12,10 @@ const voices = [
   ["Sky","Airy","af_sky"],["Adam","Crisp","am_adam"],
   ["Luna","Bright","3-f","kitten08"],["Jasper","Relaxed","2-m","kitten08"],
   ["Rosie","Warm","4-f","kitten"],["Bruno","Direct","3-m","kitten"]
-].map(([name,tone,voice,id="kokoro"])=>({name,tone,voice,id,clip:name.toLowerCase()+".mp3"}));
+].map(([name,tone,voice,id="kokoro"])=>({name,tone,voice,id,clip:name.toLowerCase()+".mp3"})).filter(v=>!host || host.samples[v.voice]);
 const $ = s=>document.querySelector(s);
 function clipUrl(v,kind){
+  if(host)return host.samples[v.voice];
   return document.body.dataset.panel==="voice" ? "clips/"+v.name.toLowerCase()+"-"+kind+".mp3" : v.clip;
 }
 const box=$("textarea"),example=box.value, audio=$("audio"), modal=$("dialog"), play=$("#play"), save=$("#save");
@@ -21,7 +25,7 @@ const canvas=$("canvas"),ctx=canvas.getContext("2d"), status=$("#status"), choos
 let selected=voices[0], worker, engine, ready=false, job=0, pending=false, loadingTimer, preview, active, frame, bars=[];
 let resultUrl;
 // Transfers belong to the page, never to the disposable synthesis worker.
-const downloads = new Worker("/downloads.mjs", {type:"module"});
+const downloads = host ? null : new Worker("/downloads.mjs", {type:"module"});
 const progress=new Map();
 const preparing=$("#preparing"),downloadBar=$("#preparing progress");
 let startedAt=0;
@@ -50,12 +54,12 @@ function generationStatus(){
   const message="· "+elapsed;
   if(status.lastElementChild.textContent!==message)status.lastElementChild.textContent=message;
 }
-downloads.onmessage=({data:{id,percent}})=>{
+if(downloads)downloads.onmessage=({data:{id,percent}})=>{
   progress.set(id,percent);
   updateProgress();
 };
-downloads.onerror=()=>{if(pending)fail()};
-if (!navigator.connection?.saveData) downloads.postMessage({preload:true});
+if(downloads)downloads.onerror=()=>{if(pending)fail()};
+if (downloads && !navigator.connection?.saveData) downloads.postMessage({preload:true});
 const fmt=t=>Math.floor(t/60)+":"+String(Math.floor(t%60)).padStart(2,"0");
 const track=$("#track"),reader=$("#reader");
 const scrubber=new Scrubber();
@@ -159,7 +163,7 @@ audio.onpause=()=>{if(!streaming() && audio.paused && !pending)playLabel.textCon
 audio.onloadedmetadata=()=>{
   if(!parts.length && resultUrl && Number.isFinite(audio.duration)){
     duration=audio.duration;
-    if(!timings.length)align(example,0,duration,[]);
+    if(!timings.length)align(box.value.trim(),0,duration,[]);
   }
   draw();
 };
@@ -292,6 +296,7 @@ function cancelWorker(){
   clearTimeout(loadingTimer);worker?.terminate();worker=engine=null;ready=false;updateProgress();
 }
 function reset(){
+  if(pending)host?.cancel();
   $("#note").textContent="";
   ++job;
   scrubber.end(false);demoSamples=null;startedAt=0;
@@ -339,6 +344,7 @@ function start(){
   w.postMessage({id:engine}, [channel.port2]);arm();
 }
 function warm(){
+  if(host)return;
   if(worker && selected.id!==engine)cancelWorker();
   if(!navigator.connection?.saveData&&!document.hidden)start();
 }
@@ -351,16 +357,16 @@ function resume(){
   audio.playbackRate=+speed.value;
   audio.play().catch(()=>{if(job===current&&audio.hasAttribute("src")){playLabel.textContent="▶ Play";status.textContent="Tap Play to listen"}});
 }
-async function show(url){
+async function show(url,autoplay=true,wav=null){
   const current=job;
   resultUrl=url;updateProgress();audio.src=url;
   playLabel.textContent="▶ Play";status.textContent="";
-  save.href=url;save.download="ToolDrawer-"+selected.name+".mp3";
+  save.href=url;save.download="ToolDrawer-"+selected.name+(wav?".wav":".mp3");
   save.removeAttribute("aria-disabled");
   $("#note").textContent="";
-  resume();
+  if(autoplay)resume();
   try{
-    const bytes=await (await fetch(url)).arrayBuffer();
+    const bytes=wav || await (await fetch(url)).arrayBuffer();
     const decoded=await new OfflineAudioContext(1,1,24000).decodeAudioData(bytes);
     if(job!==current)return;
     const pcm=decoded.getChannelData(0),step=Math.ceil(pcm.length/144);
@@ -368,7 +374,7 @@ async function show(url){
     const envelope=new Float32Array(Math.ceil(pcm.length/96));
     for(let i=0;i<pcm.length;i++)envelope[Math.floor(i/96)]+=pcm[i]*pcm[i]/96;
     timings=[];
-    align(example,0,decoded.duration,envelope.map(Math.sqrt));
+    align(box.value.trim(),0,decoded.duration,envelope.map(Math.sqrt));
     for(let i=0;i<pcm.length;i+=step){
       let peak=0;for(const x of pcm.subarray(i,i+step))peak=Math.max(peak,Math.abs(x));
       bars.push(Math.sqrt(peak));
@@ -385,7 +391,7 @@ play.onclick=()=>{
   }
   if(resultUrl){if(audio.ended)audio.currentTime=0;resume();return}
   if(box.value.length>6000){$("#note").textContent="Use up to 6,000 characters at a time. Your full text is still here.";return}
-  if(box.value.trim()===example){show(clipUrl(selected,"intro"));return}
+  if(!host && box.value.trim()===example){show(clipUrl(selected,"intro"));return}
   // Unlock the same audio element during the tap. Mobile Safari may otherwise
   // reject the first play after the worker finishes.
   queue.unlock();
@@ -394,6 +400,18 @@ play.onclick=()=>{
   audio.src=silence;
   audio.play().catch(()=>{});
   playLabel.textContent="Cancel";status.textContent="Preparing "+selected.name+"…";
+  if(host){
+    const current=job;
+    startedAt=performance.now();generationStatus();
+    progressClock=setInterval(generationStatus,250);
+    host.render({text:box.value.trim(),voice:selected.voice}).then(take=>{
+      if(job===current)loadTake(take,true);
+    }).catch(error=>{
+      if(job!==current)return;
+      reset();$("#note").textContent=error.message;
+    });
+    return;
+  }
   start();if(ready)generate();else updateProgress();
 };
 box.oninput=()=>{reset();updateProgress()};
@@ -424,6 +442,7 @@ function select(v){
 }
 for(const [title,hint,items] of [["Studio","Natural narration",voices.slice(0,8)],["Quick","Smaller download",voices.slice(8)]]){
   const group=document.createElement("div");group.className="grid";
+  if(!items.length)continue;
   $("#voices").insertAdjacentHTML("beforeend","<h3>"+title+"<span>"+hint+"</span></h3>");
   $("#voices").append(group);
   for(const v of items){
@@ -458,4 +477,21 @@ $("#close").onclick=()=>modal.close();
 modal.onclose=stopSample;
 window.onpagehide=()=>{stopSample();pause();cancelWorker();if(pending)reset()};
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(!worker)warm();tick()}});
+function loadTake(take,autoplay=false){
+  const narrator=voices.find(v=>v.voice===take.voice);
+  if(!narrator)throw Error("This voice is unavailable.");
+  const bytes=Uint8Array.from(atob(take.audio),c=>c.charCodeAt(0));
+  stopSample();reset();
+  box.value=take.text;select(narrator);reset();
+  show(URL.createObjectURL(new Blob([bytes],{type:"audio/wav"})),autoplay,bytes.buffer);
+}
 select(selected);reset();warm();
+if(host){
+  host.connect(loadTake).catch(()=>{$("#note").textContent="Reconnect ToolDrawer to load this take."});
+  save.onclick=event=>{
+    if(host.canSave()){
+      event.preventDefault();
+      host.save(save.download).catch(()=>{$("#note").textContent="Couldn’t confirm the download. Your WAV is still on the computer."});
+    }
+  };
+}

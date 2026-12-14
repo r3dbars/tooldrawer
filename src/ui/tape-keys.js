@@ -3,14 +3,14 @@
 import { keySound } from "./sfx.js";
 
 const selector = '[data-panel="voice"] :is(button,summary), #voiceModes button, #sound';
-const pitches = { "v-playBtn": .85, "v-wavBtn": 1.05, "v-audition": .94 };
+const pitches = { "v-playBtn": .85, "v-wavBtn": 1.05, play: .85, "v-speed": 1.14 };
 
 export function setupTapeKeys({ useThock = () => true } = {}) {
   const held = new Map();
   const pending = new Map();
   function press(key, input) {
     if (!key || key.disabled || held.has(input) || key.hasAttribute("data-down")) return;
-    const pitch = pitches[key.id] ?? (key.matches(".skip") ? 1.14 : 1);
+    const pitch = pitches[key.id] ?? (key.matches(".speed") ? 1.14 : key.matches(".wav") ? 1.05 : 1);
     const audible = useThock(key) && key.id !== "sound" && document.documentElement.dataset.sound === "on";
     const start = performance.now();
     held.set(input, { key, start, pitch, audible });
@@ -54,4 +54,19 @@ export function setupTapeKeys({ useThock = () => true } = {}) {
   document.addEventListener("contextmenu", e => {
     if (e.pointerType === "touch" && e.target.closest(selector)) e.preventDefault();
   });
+}
+
+// A playback preference only. The exported WAV keeps the original rate.
+export function setupSpeedKey(button) {
+  const rates = [1, 1.25, 1.5, .8];
+  function setRate(rate) {
+    button.value = rate;
+    button.firstChild.textContent = rate + "×";
+    button.setAttribute("aria-label", "Playback speed: " + rate + "×");
+  }
+  setRate(1);
+  button.onclick = () => {
+    setRate(rates[(rates.indexOf(+button.value) + 1) % rates.length]);
+    button.dispatchEvent(new Event("change"));
+  };
 }

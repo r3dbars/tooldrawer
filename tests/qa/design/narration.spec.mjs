@@ -25,16 +25,15 @@ test("@voice all twelve previews play without starting a model download", async 
   });
   await page.goto("/voice");
   await page.locator(".voices summary").click();
-  const voices = page.locator("#v-keys button");
+  const voices = page.locator("#v-keys .key");
   await expect(voices).toHaveCount(12);
   for (const voice of await voices.all()) {
-    await voice.click();
     const name = await voice.locator(".kname").innerText();
-    const sample = page.locator("#v-audition");
-    await expect(sample).toHaveText("Hear " + name);
+    const sample = page.getByRole("button", {name:"Hear " + name});
+    await expect(sample).toHaveAccessibleName("Hear " + name);
     await sample.click();
     await expect.poll(() => page.evaluate(() => window.player.currentTime)).toBeGreaterThan(0.05);
-    await expect.poll(() => page.evaluate(() => window.player.currentSrc)).toContain("/voices/" + name.toLowerCase() + ".mp3");
+    await expect.poll(() => page.evaluate(() => window.player.currentSrc)).toContain("/voices/names/" + name.toLowerCase() + "-name.mp3");
     await sample.click();
     expect(await page.evaluate(() => window.player.paused)).toBe(true);
   }
@@ -96,8 +95,9 @@ test("@voice all 48 built-in takes play while inference is stalled and survive r
   const timings = [];
   for (const id of ["radio", "draft", "pitch", "story"]) {
     if (id !== "radio") await page.locator('[data-sample="' + id + '"]').click();
-    for (const voice of await page.locator("#v-keys button").all()) {
+    for (const voice of await page.locator("#v-keys .key").all()) {
       await voice.click();
+      await page.locator(".voices summary").click();
       const name = (await voice.locator(".kname").innerText()).toLowerCase();
       const key = Object.keys(timing).find(k => k.endsWith("_" + name + "-" + id));
       const result = await page.evaluate(() => new Promise(resolve => {
@@ -123,7 +123,7 @@ test("@voice all 48 built-in takes play while inference is stalled and survive r
   await page.waitForFunction(() => player.currentTime > 0.05, null, { timeout: 5000 });
 });
 
-test("@voice local draft preview stops on edit and never picks a remote voice", async ({ page }) => {
+test("@voice loading a draft never offers or plays another device voice", async ({ page }) => {
   await page.addInitScript(() => {
     window.spoken = [];
     Object.defineProperty(window, "speechSynthesis", { value: {
@@ -138,9 +138,10 @@ test("@voice local draft preview stops on edit and never picks a remote voice", 
     };
   });
   await page.goto("/voice#text=Local%20draft");
-  await page.getByText("Preview with Local").click();
+  await expect(page.locator("#v-reader")).toHaveText("Local draft");
+  await expect(page.getByText(/Preview with Local|Listen now with/)).toHaveCount(0);
   await page.locator("#v-editBtn").click();
-  expect(await page.evaluate(() => spoken)).toEqual([["Local", "Local draft"], "stop"]);
+  expect(await page.evaluate(() => spoken)).toEqual([]);
 });
 
 test("@voice switching samples cancels a pending recording and plays only the latest", async ({ page }) => {
@@ -188,7 +189,7 @@ test("@voice first visit keeps the draft and Play visible with optional controls
   await expect(page.locator("#v-reader")).toHaveText("Here is my text.");
 });
 
-test("@voice preloads the selected example and plays it offline with an icon-only key", async ({ page }) => {
+test("@voice preloads the selected example and plays it offline with a labelled key", async ({ page }) => {
   await page.addInitScript(() => {
     window.Worker = class extends Worker {
       constructor() { super(URL.createObjectURL(new Blob(["postMessage({started:true})"], {type:"text/javascript"}))); }
@@ -207,7 +208,7 @@ test("@voice preloads the selected example and plays it offline with an icon-onl
   const play = page.locator("#v-playBtn");
   for (const label of ["Play", "Pause"]) {
     await expect(play).toHaveAccessibleName(label);
-    expect(await play.locator(".cap").evaluate(el => getComputedStyle(el, "::after").content)).toBe("none");
+    expect(await play.locator(".cap").evaluate(el => getComputedStyle(el, "::after").content)).toBe(JSON.stringify(label));
     await play.click();
   }
   await expect(play).toHaveAccessibleName("Play");

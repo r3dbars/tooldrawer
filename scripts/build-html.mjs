@@ -57,7 +57,7 @@ const chunks = { [enginePath]: engineJs, [localPath]: localJs };
 const entry = site.outputs.find(o => o.kind === "entry-point");
 // Compress the entry before hashing it. Keep Bun's content-addressed chunks intact.
 const entrySource = compactMarkup(await entry.text()).replace("__GUIDE_VERSION__", guideVersion);
-const js = (await minify(entrySource, { module: true, ecma: 2022 })).code;
+const js = (await minify(entrySource, { module: true, ecma: 2022, compress: { passes: 3 } })).code;
 for (const chunk of site.outputs) {
   if (chunk.kind === "chunk") chunks["/" + path.basename(chunk.path)] = await chunk.text();
 }
