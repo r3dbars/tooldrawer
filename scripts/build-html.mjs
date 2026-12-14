@@ -4,6 +4,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { deepStrictEqual } from "node:assert";
 import { minify } from "terser";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
@@ -36,9 +37,38 @@ const guideVersion = crypto.createHash("sha256").update(guideJs).digest("hex").s
 // Remove indentation before markup in multiline UI templates. Keep the
 // whitespace separating inline elements and hash exactly what we serve.
 const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
+// Single-block models repeat the same digest in hex and base64. Ship it
+// once and verify the expanded manifest against every field at build time.
+function expandManifest(manifest) {
+  for (const {files} of Object.values(manifest)) {
+    for (const [name, [bytes, parts, digest]] of Object.entries(files)) {
+      const sha256 = Array.from(atob(digest || parts[0]), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+      files[name] = {bytes, parts, sha256};
+    }
+  }
+  return manifest;
+}
+const compactManifest = {
+  name: "compact-model-manifest",
+  setup(build) {
+    build.onLoad({filter: /\/model-files\.json$/}, async ({path}) => {
+      const modelFiles = JSON.parse(await fs.promises.readFile(path, "utf8"));
+      const packed = structuredClone(modelFiles);
+      for (const {files} of Object.values(packed)) {
+        for (const [name, {bytes, parts, sha256}] of Object.entries(files)) {
+          files[name] = [bytes, parts];
+          if (parts.length !== 1) files[name].push(Buffer.from(sha256, "hex").toString("base64"));
+        }
+      }
+      deepStrictEqual(expandManifest(structuredClone(packed)), modelFiles);
+      return {contents: `export default (${expandManifest})(${JSON.stringify(packed)})`, loader: "js"};
+    });
+  },
+};
 // Bundle only the chunks for this build, without scanning stale files in dist.
 const site = await Bun.build({
   entrypoints: [path.join(root,"src/ui/standalone.js")],
+  plugins: [compactManifest],
   target: "browser", minify: true, splitting: true, write: false, define: { __SITE_BUILD__: "true" },
 });
 const voiceEngine = await Bun.build({
@@ -79,22 +109,9 @@ async function chatSource(define) {
   const bundle = await Bun.build({
     entrypoints: [path.join(root, "src/ui/embedded.js")],
     target: "browser", minify: true, write: false, define,
-    plugins: [{
+    plugins: [compactManifest, {
       name: "compact-mcp-client",
       setup(build) {
-        // Store each digest once. For single-block assets the block hash
-        // and the full SHA-256 are two encodings of exactly the same bytes.
-        build.onLoad({ filter: /model-files\.json$/ }, async ({ path }) => {
-          const lock = JSON.parse(await fs.promises.readFile(path, "utf8"));
-          for (const { files } of Object.values(lock)) for (const file of Object.values(files)) {
-            if (file.parts.length === 1 && Buffer.from(file.parts[0], "base64").toString("hex") === file.sha256)
-              delete file.sha256;
-          }
-          return { loader: "js", contents: `const lock=${JSON.stringify(lock)};
-            for(const {files} of Object.values(lock)) for(const f of Object.values(files))
-              f.sha256 ??= Array.from(atob(f.parts[0]),c=>c.charCodeAt(0).toString(16).padStart(2,"0")).join("");
-            export default lock;` };
-        });
         build.onLoad({ filter: /@modelcontextprotocol\/ext-apps\/dist\/src\/app\.js$/ }, async ({ path }) => {
           const js = await fs.promises.readFile(path, "utf8");
           return { contents: js.replace(/\.describe\((?:"(?:[^"\\]|\\.)*"|\x60(?:[^\x60$\\]|\\.)*\x60)\)/g, ""), loader: "js" };
