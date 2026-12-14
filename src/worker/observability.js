@@ -199,7 +199,7 @@ const actions = {
     "timeout",
     "unsupported",
   ],
-  playback: ["started", "blocked"],
+  playback: ["started", "blocked", "paused", "resumed", "replayed", "seek", "speed", "ended"],
   issue: [
     "script",
     "promise",
@@ -281,6 +281,7 @@ const numeric = {
   files: 1000,
   matches: 1000,
   processed_ms: 86400000,
+  rate_pct: 200,
 };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 

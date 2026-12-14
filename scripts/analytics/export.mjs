@@ -4,7 +4,7 @@ import { MAX_EVENTS } from "./handoffs.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 
 const keys = [
-  "release", "audit_release", "surface", "tool", "action", "run", "workflow", "call_id", "retry_of",
+  "release", "audit_release", "surface", "client", "player", "reused", "chunks", "tool", "action", "run", "workflow", "call_id", "retry_of",
   "session_evidence", "route", "outcome", "top_match", "batch", "intent", "intent_source", "missing_capability",
   "$mcp_session_id", "$mcp_client_name", "$mcp_tool_name", "$mcp_is_error", "$mcp_error_type",
   "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
@@ -30,14 +30,14 @@ export function exportQuery(previous = false) {
 // The PostHog connector can return pipe-delimited rows after taxonomy warnings.
 // This parser accepts only our fixed projection, which contains no free text.
 export const columns = ["uuid", "timestamp", "distinct_id", "event", ...keys];
-export function connectorRows(text) {
+export function connectorRows(text, projection = columns) {
   const lines = text.trimEnd().split(/\r?\n/);
-  const start = lines.indexOf(columns.join("|"));
+  const start = lines.indexOf(projection.join("|"));
   if (start < 0 || lines.length - start - 1 > MAX_EVENTS) throw Error("Invalid connector export");
   return lines.slice(start + 1).map(line => {
     const values = line.split("|");
-    if (values.length !== columns.length) throw Error("Incomplete connector export");
-    return Object.fromEntries(columns.map((key,i) => [key, values[i] === "(null)" ? null : values[i]]));
+    if (values.length !== projection.length) throw Error("Incomplete connector export");
+    return Object.fromEntries(projection.map((key,i) => [key, values[i] === "(null)" ? null : values[i]]));
   });
 }
 
@@ -47,7 +47,7 @@ export function normalizeProperties(properties) {
     let value = properties[key];
     if (value == null) continue;
     if (typeof value === "string") {
-      if (Object.hasOwn(eventSchema.numeric, key) && /^\d+$/.test(value)) value = Number(value);
+      if (Object.hasOwn(eventSchema.numeric, key) && /^\d+(?:\.0+)?$/.test(value)) value = Number(value);
       if ((eventSchema.binary.has(key) || key === "batch" || key === "$mcp_is_error") &&
           /^(true|false)$/i.test(value)) value = value.toLowerCase() === "true";
     }

@@ -191,6 +191,11 @@ export function createVoiceTool({
   // ChatGPT disallows blob: and data: media. Keep its finished takes on
   // the same local Web Audio clock used for streaming. Exports stay WAV.
   let stream;
+  // A transport action can reschedule a Web Audio source without starting a new take.
+  const played = typeof __SITE_BUILD__ === "undefined" ? new WeakSet() : null;
+  function reportControl(action) {
+    if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.()) outcome("playback", "voice")(action, { rate_pct: Math.round(state.speed * 100) });
+  }
   const queue = new SpeechQueue(() => {
     if (!stream) return;
     if (state.synthesizing) {
@@ -200,6 +205,7 @@ export function createVoiceTool({
       playBtn.setAttribute("aria-label", "Buffering");
       return;
     }
+    reportControl("ended");
     stopStream();
     syncUI();
   });
@@ -673,7 +679,7 @@ export function createVoiceTool({
     }
   }
 
-  async function playTake(start) {
+  async function playTake(start, action = "started") {
     stopAudition();
     const take = state.activeTake;
     if (!take) return;
@@ -683,13 +689,12 @@ export function createVoiceTool({
     syncDeckHeader();
     try {
       if (typeof __SITE_BUILD__ === "undefined" && player === "web_audio") {
-        queue.unlock();
-        await pcmReady;
+        await Promise.all([queue.unlock(), pcmReady]);
         if (attempt !== playRevision || take !== state.activeTake) return;
         if (queue.ctx?.state !== "running" || !pcm?.length || take.sampleRate !== 24000) throw Error();
         queue.offset = state.t;
         if (queue.offset >= take.total) return;
-        stream = { parts: [{ bytes: pcm, start: 0, end: take.total }], report, start };
+        stream = { parts: [{ bytes: pcm, start: 0, end: take.total }], report:action && report, start, action, player };
         queue.start(stream.parts, state.speed);
         setPlayingVisual(true);
         return;
@@ -870,8 +875,9 @@ export function createVoiceTool({
     if (state.playing && (state.activeTake || stream)) {
       state.t = stream ? queue.time : clamp(audio.currentTime || 0, 0, state.total);
       // A scheduled source is not playing yet. Observe the audio clock first.
-      if (typeof __SITE_BUILD__ === "undefined" && stream?.report && state.t > queue.offset) {
-        stream.report("started", { player: "web_audio", ms: stream.start == null ? undefined : Math.round(performance.now() - stream.start) });
+      if (stream?.report && state.t > queue.offset) {
+        if (state.activeTake) played?.add(state.activeTake);
+        stream.report(stream.action, { player: stream.player, ms: stream.start == null ? undefined : Math.round(performance.now() - stream.start) });
         stream.report = null;
       }
       // Leave control states and keyboard order alone while the playhead moves.
@@ -1240,7 +1246,7 @@ export function createVoiceTool({
             for (const [n,seg] of buildRealSegments(segMeta.slice(0,i)).entries()) Object.assign(state.segs[n],seg);
             queue.offset = 0;
             queue.start(parts,state.speed);
-            stream = {parts, started: Math.round(performance.now() - start)};
+            stream = {parts, start, report:outcome("playback","voice"), player:"stream", action:"started"};
             playBtn.classList.remove("is-loading");
             playBtn.disabled = false;
             setPlayingVisual(true);
@@ -1309,11 +1315,11 @@ export function createVoiceTool({
         if (queue.playing) {
           state.t = queue.time;
           setPlayingVisual(true);
-          outcome("playback", "voice")("started", {ms:stream.started, player:"stream"});
+          if (!stream.report) played?.add(take);
         } else {
           const resume = stream.stalled && !stream.paused;
           stopStream();
-          if (resume && state.t < state.total) await playTake();
+          if (resume && state.t < state.total) await playTake(undefined,"resumed");
         }
       } else if (autoPlay) {
         await playTake(start);
@@ -1357,6 +1363,7 @@ export function createVoiceTool({
     syncChips();
     if (!audio.paused) audio.pause();
     setPlayingVisual(false);
+    container.querySelector(".td-feedback")?.remove();
     const key = takeKeyFor(state.voice.id, state.text);
     const cached = takeCache.get(key);
     if (cached) {
@@ -1365,6 +1372,7 @@ export function createVoiceTool({
       restoreArtifact(cached);
       return;
     }
+    restoreArtifact(null);
     playRevision++;
     if (audio.hasAttribute("src")) {
       audio.removeAttribute("src");
@@ -1389,7 +1397,8 @@ export function createVoiceTool({
     stopStream();
     state.t = clamp(t, 0, state.total);
     if (state.activeTake) audio.currentTime = state.t;
-    if (resume || (play && audio.paused)) playTake();
+    if (resume || (play && audio.paused)) playTake(undefined,"seek");
+    else if (state.activeTake && !state.dragging && t > 0) reportControl("seek");
     syncUI();
     requestFrame();
   }
@@ -1397,6 +1406,7 @@ export function createVoiceTool({
   async function togglePlay() {
     stopAudition();
     if (stream) {
+      reportControl(queue.playing ? "paused" : "resumed");
       if (!state.synthesizing) return stopStream();
       if (queue.playing) {
         queue.pause();
@@ -1418,7 +1428,7 @@ export function createVoiceTool({
     if (audio.paused || audio.ended) {
       if (state.t >= state.total - 0.06) seek(0);
       audio.playbackRate = state.speed;
-      await playTake();
+      await playTake(undefined, played?.has(state.activeTake) ? (state.t ? "resumed" : "replayed") : "started");
     } else {
       playRevision++;
       audio.pause();
@@ -1581,8 +1591,9 @@ export function createVoiceTool({
   speed.onchange = () => {
     state.speed = Number(speed.value);
     audio.playbackRate = state.speed;
+    reportControl("speed");
     if (queue.playing) {
-      if (state.activeTake) { stopStream(); playTake(); }
+      if (state.activeTake) { stopStream(); playTake(undefined,null); }
       else { queue.pause(); queue.start(stream.parts, state.speed); }
     }
     speed.toggleAttribute("data-adjusted", state.speed !== 1);
@@ -1656,7 +1667,13 @@ export function createVoiceTool({
       await copyResult(raw);
       if (revision === sendRevision) flashDone(copyBtn);
     } catch {
-      if (revision === sendRevision) showError("Clipboard copy blocked by browser.");
+      if (revision !== sendRevision) return;
+      if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.()) {
+        if (!state.editing) enterEdit();
+        editor.focus();
+        editor.select();
+        showError("Copy blocked. Use your device’s Copy command on the selected text.");
+      } else showError("Clipboard copy blocked by browser.");
     }
   });
 
@@ -1808,7 +1825,8 @@ export function createVoiceTool({
     if (!state.dragging) return;
     state.dragging = false;
     scrubber?.end();
-    if (resumeDrag && state.activeTake) void playTake();
+    if (resumeDrag && state.activeTake) void playTake(undefined,"seek");
+    else if (state.activeTake) reportControl("seek");
     if (e.pointerType !== "mouse") {
       state.hoverX = null;
       hideTip();
@@ -1911,6 +1929,7 @@ export function createVoiceTool({
       if (state.editing) exitEdit();
     },
     dispose() {
+      pausePlayback();
       queue.ctx?.close();
       clearTimeout(warmTimer);
       discardRecording();

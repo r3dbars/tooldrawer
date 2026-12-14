@@ -84,7 +84,9 @@ export class SpeechQueue {
   unlock(){
     try{
       this.ctx??=new AudioContext({sampleRate:24000});
-      if(this.ctx.state!=="running")this.ctx.resume().catch(()=>{});
+      if(this.ctx.state!=="running")return Promise.race([
+        this.ctx.resume().catch(()=>{}), new Promise(resolve=>setTimeout(resolve,1000))
+      ]);
     }catch{}
   }
   get time(){
@@ -122,6 +124,11 @@ export class SpeechQueue {
       this.playing=false;
       this.onDrain();
     };
+    // A late chunk can arrive before the previous source's ended callback.
+    // Shift the clock by the gap so the next phrase cannot overlap it.
+    const late=Math.max(0,ctx.currentTime-this.cursor);
+    this.origin+=late;
+    this.cursor+=late;
     node.start(this.cursor,skip);
     this.cursor+=buf.duration-skip;
     this.end=part.end;

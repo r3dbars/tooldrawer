@@ -1,10 +1,14 @@
+import { capture } from "./capture-metrics.mjs";
 import {test,expect,download,wav} from "./fixture.mjs";
 
 // Slow, deterministic sentence boundaries. Keep the real AudioContext,
 // scheduling clock, player, WAV encoder and download path.
+const reports = new WeakMap();
 test.beforeEach(async ({page})=>{
+  reports.set(page, await capture(page));
   await page.addInitScript(()=>{
     localStorage.setItem("td-sound","off");
+    localStorage.setItem("td-metrics-v1","on");
     window.schedule=[];
     window.stops=0;
     const stop=AudioBufferSourceNode.prototype.stop;
@@ -72,7 +76,20 @@ test("@voice cancelling a stream stops every scheduled sentence",async({page})=>
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
   await expect(page.locator("#v-wave")).toHaveAttribute("aria-valuenow","0");
   await page.waitForTimeout(700);
+  await expect.poll(() => reports.get(page).some(e => e.action === "cancelled")).toBe(true);
   const counts=await page.evaluate(()=>[window.schedule.length,window.stops]);
   expect(counts[0]).toBeGreaterThan(0);
   expect(counts[1]).toBe(counts[0]);
+});
+
+test("@voice early stream records clock advance even after pausing before completion", async({page})=>{
+  await page.waitForFunction(()=>Number(document.querySelector("#v-wave").getAttribute("aria-valuenow")) > .05);
+  await page.locator("#v-playBtn").click();
+  await expect(page.locator("#v-wavBtn")).toBeDisabled();
+  const events = reports.get(page);
+  await expect.poll(()=>events.some(e=>e.event==="run_finished")).toBe(true);
+  const starts = events.filter(e=>e.event==="playback" && e.action==="started");
+  expect(starts).toHaveLength(1);
+  expect(starts[0]).toMatchObject({player:"stream",run:events.find(e=>e.event==="run_started").run});
+  expect(starts[0].ms).toBeGreaterThan(0);
 });

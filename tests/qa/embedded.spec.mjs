@@ -591,12 +591,22 @@ test("@voice @mcp ChatGPT plays Nova without blob or data media URLs", async ({ 
   await play.click();
   await expect(play).toHaveAccessibleName("Pause");
   await expect.poll(position).toBeLessThan(paused + .5);
+  await expect.poll(() => events.some(e => e.action === "replayed")).toBe(true);
+  await frame.locator("#v-speed").click();
+  await expect.poll(() => events.some(e => e.action === "speed" && e.rate_pct === 125)).toBe(true);
+  // Verify time stretching separately, then compare unmodified PCM against WAV at 1x.
+  expect(await play.evaluate(() => window.speech.duration)).toBeCloseTo(
+    Number(await frame.locator("#v-wave").getAttribute("aria-valuemax")) / 1.25, 0);
+  for (let i = 0; i < 3; i++) await frame.locator("#v-speed").click();
+  await expect(frame.locator("#v-speed")).toHaveAccessibleName("Playback speed: 1×");
   await frame.locator("#v-editBtn").click();
   await frame.locator("#v-editor").fill("The red kite sailed over the dunes. It landed beside a blue bicycle.");
   await play.click();
   await expect(play).toHaveAccessibleName("Pause", { timeout: 30_000 });
+  await expect.poll(position).toBeGreaterThan(.1);
   await frame.getByRole("button", { name: "Jump to sentence 2" }).click();
   await expect.poll(position).toBeGreaterThan(1);
+  await expect.poll(() => events.some(e => e.action === "seek")).toBe(true);
   await frame.locator("#v-wavBtn").click();
   await frame.getByRole("button", { name: "Save via chat app" }).click();
   await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
@@ -617,12 +627,29 @@ test("@voice @mcp ChatGPT plays Nova without blob or data media URLs", async ({ 
   const ready = events.filter(e => e.event === "run_finished" && e.action === "ready");
   expect(ready).toHaveLength(2);
   expect(ready[1]).toMatchObject({ edited: true, reused: 1 });
+  const controls = events.filter(e => e.event === "playback");
+  expect(controls.filter(e => e.action === "started")).toHaveLength(2);
+  for (const action of ["paused", "resumed", "ended", "replayed", "speed"]) {
+    expect(controls).toContainEqual(expect.objectContaining({action, run:ready[0].run}));
+  }
+  expect(controls).toContainEqual(expect.objectContaining({action:"seek", run:ready[1].run}));
   for (const { run } of ready) {
     expect(events).toContainEqual(expect.objectContaining({
       run, tool: "voice", client: "openai", event: "playback", action: "started", player: "web_audio",
     }));
   }
   expect(events.some(e => e.action === "blocked")).toBe(false);
+  expect(events.every(validEvent)).toBe(true);
+  // A denied clipboard action on a new draft must not refer to the previous result.
+  await frame.locator("#v-editBtn").click();
+  const editor = frame.locator("#v-editor");
+  await editor.fill("A different bicycle.");
+  await editor.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("denied"); }; });
+  await frame.locator("#v-copyBtn").click();
+  await expect(frame.locator("#v-err")).toContainText("selected text");
+  expect(await editor.evaluate(el => el.value.slice(el.selectionStart,el.selectionEnd))).toBe("A different bicycle.");
+  await expect.poll(() => events.some(e => e.action === "copy_failed")).toBe(true);
+  expect(events.find(e => e.action === "copy_failed").run).toBeUndefined();
   expect(events.every(validEvent)).toBe(true);
   expect(JSON.stringify(events)).not.toMatch(/bicycle|kite|dunes/i);
 });
@@ -938,4 +965,65 @@ test("@voice @mcp a built-in story plays and exports without loading the speech 
   const file = await page.evaluate(() => window.saves[0]);
   expect(file.uri).toContain("bm_george.wav");
   expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(10);
+});
+
+test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and context join in the agent report", async ({page,request}) => {
+  // This is a simulated host. Route the real server and panel payloads into memory only.
+  const {default:worker} = await import("../../src/worker/index.js");
+  const {report} = await import("../../scripts/agent-report.mjs");
+  const { randomUUID } = await import("node:crypto");
+  const env = {RELEASE_SHA:"a".repeat(40), APP_METRICS:"on", MCP_POSTHOG:"on",
+    POSTHOG_REGION:"us", POSTHOG_PROJECT_TOKEN:"synthetic", EVENT_LIMIT:{limit:async()=>({success:true})},
+    PANEL_ORIGINS:"https://tooldrawer-app.web-sandbox.oaiusercontent.com"};
+  const rows = [];
+  async function post(path,body) {
+    const jobs = [], previous = globalThis.fetch;
+    try {
+      globalThis.fetch = async (url,opts) => {
+        if (url !== "https://us.i.posthog.com/batch/") throw Error("Unexpected sink");
+        for (const event of JSON.parse(opts.body).batch) rows.push({...event,
+          distinct_id:event.properties.distinct_id, timestamp:new Date().toISOString()});
+        return new Response();
+      };
+      const res = await worker.fetch(new Request("https://tooldrawer.app"+path,{
+        method:"POST",headers:{"content-type":"application/json",origin:env.PANEL_ORIGINS,"user-agent":"OpenAI"},
+        body:JSON.stringify(body)}),env,{waitUntil:task=>jobs.push(task)});
+      await Promise.all(jobs);
+      return res;
+    } finally { globalThis.fetch = previous; }
+  }
+  await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  await frame.getByRole("button",{name:"Open ToolDrawer home"}).click();
+  await frame.getByText("Device & privacy").click();
+  const consent = frame.getByRole("checkbox",{name:/Share tool use/});
+  await expect(consent).not.toBeChecked();
+  await consent.check();
+  const response = await post("/mcp",{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
+    params:{name:"read_aloud",arguments:{voice:"af_nova",text:"A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea."}}});
+  const {result} = await response.json();
+  expect(result._meta["tooldrawer/call"]).toBeTruthy();
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>events.some(e=>e.action==="started")).toBe(true);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button",{name:"Save via chat app"}).click();
+  await frame.locator("#v-sendBtn").click();
+  await expect.poll(()=>events.some(e=>e.action==="context_sent")).toBe(true);
+  expect(wav(Buffer.from(await page.evaluate(()=>window.saves[0].blob),"base64"))).toBeGreaterThan(1);
+  for (let i=0;i<events.length;i+=4) {
+    const batch = events.slice(i,i+4);
+    const accepted = await post("/api/events",batch);
+    expect(accepted.status).toBe(202);
+    expect(Number(accepted.headers.get("x-accepted-events"))).toBe(batch.length);
+  }
+  expect(rows).toHaveLength(events.length+1);
+  expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
+  const summary = report(rows);
+  expect(summary.handoffs).toMatchObject({offered:1,result:1,run_started:1,ended:1,exported:1,context:1});
+  expect(summary.chatgpt_voice).toMatchObject({ready:1,started:1,blocked_without_start:0});
 });

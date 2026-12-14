@@ -116,11 +116,13 @@ async function refreshCacheInfo() {
 }
 
 function canSendContext() {
+  if (typeof __SITE_BUILD__ !== "undefined") return false;
   const formats = state.connected && app.getHostCapabilities()?.updateModelContext;
   return !!(formats?.text || formats?.structuredContent);
 }
 
 async function sendSilentContext({ summary, structured }) {
+  if (typeof __SITE_BUILD__ !== "undefined") return false;
   if (!canSendContext()) return false;
   const report = outcome("host");
   try {
@@ -281,8 +283,8 @@ function ensureTool(id) {
       grokVoice: state.grokVoice,
       isChatGPT: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => !!app && (self.origin === "https://tooldrawer-app.web-sandbox.oaiusercontent.com" ||
         /chatgpt|openai/i.test(app.getHostVersion?.()?.name)),
-      canDownload: () => !!app?.getHostCapabilities()?.downloadFile,
-      voiceLinkOpener: () => app?.getHostCapabilities()?.openLinks
+      canDownload: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => !!app?.getHostCapabilities()?.downloadFile,
+      voiceLinkOpener: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => app?.getHostCapabilities()?.openLinks
         ? url => app.openLink({ url }, { timeout: 8000 }) : null,
       onResult() {
         if (app && state.activeTab === id) hostNotice(def.label + " result ready");

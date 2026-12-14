@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { exportQuery, connectorRows, normalizeProperties } from "./analytics/export.mjs";
+import { voiceSummary } from "./analytics/voice.mjs";
 import { journeys } from "./analytics/journeys.mjs";
 import { scoreRuns } from "./analytics/runs.mjs";
 import { regressions } from "./analytics/regressions.mjs";
@@ -58,7 +59,9 @@ export function report(current, baseline) {
     if (p.outcome === "-32602") row.rejected++;
     if (p.outcome === "panel_offered") row.offered++;
   }
+  const chatgpt_voice = voiceSummary(events);
   const next = [];
+  if (chatgpt_voice.blocked_without_start) next.push("Reproduce ChatGPT Read Aloud playback. " + chatgpt_voice.blocked_without_start + " ready runs reported blocked playback without a start. Check cached panels and the audio context.");
   if (!events.length) next.push("No eligible events. Check the window, release and delivery before interpreting traffic.");
   if (funnel.offered && !funnel.run_started)
     next.push("No linked panel starts. Verify consent, collector origin, call IDs and host delivery before investigating abandonment.");
@@ -73,7 +76,7 @@ export function report(current, baseline) {
   return {
     coverage: { accepted: events.length, skipped, baseline:previous?.events.length ?? null, baseline_skipped:previous?.skipped ?? null },
     next,
-    clients, journeys:activity, handoffs:funnel, runs, quality:results, performance,
+    chatgpt_voice, clients, journeys:activity, handoffs:funnel, runs, quality:results, performance,
     demand, navigation:navigation(events), experiments:experiments(events), regression,
     interpretation:[
       "A session ID groups requests. A visit ID groups opt-in reports. Neither identifies a person.",
