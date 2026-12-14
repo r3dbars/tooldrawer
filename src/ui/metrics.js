@@ -12,7 +12,7 @@ let queue = [],
   timer,
   errors = 0,
   capabilities;
-const runs = new Map();
+const runs = new Map(), workflows = new Map();
 function flush() {
   clearTimeout(timer);
   timer = null;
@@ -40,11 +40,16 @@ function enable(on) {
   timer = visit = null;
   queue = [];
   runs.clear();
-  if (!on) return;
+  workflows.clear();
+  if (!on) {
+    if (!panel) try { sessionStorage.removeItem(key); } catch {}
+    return;
+  }
   try {
     visit = crypto.randomUUID();
     if (!panel) {
-      const prior = JSON.parse(sessionStorage.getItem(key) || "null");
+      let prior;
+      try { prior = JSON.parse(sessionStorage.getItem(key)); } catch {}
       if (
         typeof prior?.id === "string" &&
         /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(prior.id) &&
@@ -52,22 +57,22 @@ function enable(on) {
         Date.now() - prior.time < 1800000
       )
         visit = prior.id;
-      sessionStorage.setItem(key, JSON.stringify({ id: visit, time: Date.now() }));
+      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, time: Date.now() })); } catch {}
     }
     const ua = navigator.userAgent;
-    const match = /Edg\/(\d+)/.exec(ua) || /(?:Firefox|Chrome|Version)\/(\d+)/.exec(ua);
-    const band = (n) => (n ? Math.min(16, 2 ** Math.ceil(Math.log2(n))) : 0);
+    const match = /Edg(?:A|iOS)?\/(\d+)/.exec(ua) || /(?:Firefox|FxiOS|Chrome|CriOS|Version)\/(\d+)/.exec(ua);
+    const band = (n) => (n ? Math.max(1, Math.min(16, 2 ** Math.ceil(Math.log2(n)))) : 0);
     device = {
-      browser: /Edg\//.test(ua)
+      browser: /Edg(?:A|iOS)?\//.test(ua)
         ? "edge"
-        : /Firefox/.test(ua)
+        : /Firefox|FxiOS/.test(ua)
           ? "firefox"
-          : /Chrome/.test(ua)
+          : /Chrome|CriOS/.test(ua)
             ? "chrome"
             : /Safari/.test(ua)
               ? "safari"
               : "other",
-      major: Number(match?.[1]) || 0,
+      major: Math.min(9999, Number(match?.[1]) || 0),
       platform: /Android/.test(ua)
         ? "android"
         : /iPhone|iPad|iPod/.test(ua)
@@ -97,16 +102,16 @@ export function metric(event, action, data = {}) {
   if (!visit) return;
   try {
     queue.push({
+      tool,
+      client,
+      ...device,
+      ...data,
       id: crypto.randomUUID(),
       visit,
       event,
       action,
-      tool,
-      client,
       surface: panel ? "panel" : "web",
       edition: directoryBuild ? "focused" : "full",
-      ...device,
-      ...data,
     });
     if (queue.length >= 8 || event === "run_started") flush();
     else timer ??= setTimeout(flush, 450);
@@ -184,6 +189,8 @@ export function begin(id, action, data = {}) {
     return () => {};
   }
   runs.set(id, run);
+  if (action !== "step" || !workflows.has(id)) workflows.set(id, run);
+  data = { ...data, workflow: workflows.get(id) };
   const start = performance.now();
   metric("run_started", action, { ...data, tool: id, run });
   let done = false;
@@ -191,13 +198,15 @@ export function begin(id, action, data = {}) {
     if (done || active !== visit) return;
     done = true;
     const problem =
-      err &&
+      !err ? undefined :
       ({
         __proto__: null,
         AbortError: "abort",
         QuotaExceededError: "quota",
         SecurityError: "security",
         TimeoutError: "timeout",
+        VoiceFrameTimeout: "timeout",
+        CompileError: "compile",
         NetworkError: "network",
         EncodingError: "encoding",
         NotAllowedError: "permission",
@@ -217,8 +226,9 @@ export function begin(id, action, data = {}) {
 export function outcome(event) {
   const id = tool,
     run = runs.get(id),
+    workflow = workflows.get(id),
     active = visit;
   return (action, data) => {
-    if (active === visit) metric(event, action, { tool: id, run, ...data });
+    if (active === visit) metric(event, action, { tool: id, run, workflow, ...data });
   };
 }

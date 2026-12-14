@@ -75,12 +75,12 @@ export function rpcSummary(msg, response) {
           : "launch";
   return {
     method,
-    mode,
+    mode: outcome === "-32602" ? "rejected" : mode,
     tool: ids.has(id) ? id : "none",
     outcome,
     count,
     first: ids.has(first) ? first : "none",
-    shape,
+    shape: outcome === "-32602" ? "none" : shape,
   };
 }
 
@@ -102,7 +102,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
         reported !== "other" ? "reported" : hostHint ? "hint" : "unknown",
         shape,
         first,
-        env.PROBE === "audit" ? "audit-" + env.RELEASE_SHA : env.RELEASE_SHA || "local",
+        env.PROBE === "audit" ? "audit-" + (env.RELEASE_SHA || "local") : env.RELEASE_SHA || "local",
         batch ? "batch" : "single",
       ],
       doubles: [elapsed, count, response?.status || 500],
@@ -114,6 +114,8 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
 
 // Only allow documented discovery routes, never the raw request path or query.
 const discoveryRoutes = new Map([
+  ["/robots.txt", "robots"],
+  ["/sitemap.xml", "sitemap"],
   ["/tools.json", "catalog"],
   ["/llms.txt", "index"],
   ["/llms-full.txt", "reference"],
@@ -136,7 +138,7 @@ export function observeDiscovery(env, path, method, host, tool) {
         host ? "hint" : "unknown",
         "none",
         "none",
-        env.PROBE === "audit" ? "audit-" + env.RELEASE_SHA : env.RELEASE_SHA || "local",
+        env.PROBE === "audit" ? "audit-" + (env.RELEASE_SHA || "local") : env.RELEASE_SHA || "local",
         method,
       ],
       doubles: [0, 0, 0],
@@ -158,7 +160,9 @@ const actions = {
     "search_empty",
     "search_hit",
     "sample",
-    "cache_clear",
+    "cache_clear", "cache_failed", "favorite", "unfavorite", "recent_clear",
+    "tour_start", "tour_replay", "setup_host", "install_open", "library_filter",
+    "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "picker_cancel",
   ],
   host: [
     "connected",
@@ -169,6 +173,7 @@ const actions = {
     "closed",
     "context_sent",
     "context_failed",
+    "launch_failed",
     "busy",
     "stale",
     "unchanged",
@@ -200,6 +205,8 @@ const actions = {
   ],
 };
 const options = {
+  layout: ["receipts", "table"],
+  target: ["claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
   browser: ["chrome", "safari", "firefox", "edge", "other"],
   platform: ["mac", "windows", "ios", "android", "linux", "other"],
   surface: ["web", "panel"],
@@ -210,7 +217,7 @@ const options = {
   execution: ["main", "worker", "bridge", "unknown"],
   backend: ["webgpu", "wasm", "other"],
   stage: ["load", "read", "decode", "infer", "output", "work"],
-  problem: ["abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
+  problem: ["compile", "abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
   format: ["audio", "video", "image", "text", "application", "other"],
 };
 const binary = new Set([
@@ -240,9 +247,14 @@ const numeric = {
   ram: 16,
   width: 12,
   bytes_mb: 1024,
-  major: 999,
+  major: 9999,
+  files: 1000,
+  matches: 1000,
+  processed_ms: 86400000,
 };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+export const eventSchema = {actions, options, binary, numeric};
 
 export function validEvent(e) {
   if (
@@ -262,7 +274,7 @@ export function validEvent(e) {
   return Object.entries(e).every(([key, value]) => {
     if (["event", "action", "tool"].includes(key)) return true;
     if (key === "call_id" && (e.surface !== "panel" || e.event !== "host")) return false;
-    if (["id", "visit", "run", "call_id"].includes(key)) return typeof value === "string" && uuid.test(value);
+    if (["id", "visit", "run", "workflow", "call_id"].includes(key)) return typeof value === "string" && uuid.test(value);
     if (binary.has(key)) return typeof value === "boolean";
     if (Object.hasOwn(numeric, key)) return Number.isInteger(value) && value >= 0 && value <= numeric[key];
     return Object.hasOwn(options, key) && options[key].includes(value);
@@ -315,12 +327,13 @@ async function deliver(service, build, send) {
       method: "POST",
       body,
       headers: { "Content-Type": service === "posthog" ? "application/json" : "application/x-sentry-envelope" },
-      redirect: "error",
+      // workerd supports manual and follow only. Refuse every redirect via r.ok.
+      redirect: "manual",
       signal: AbortSignal.timeout(3500),
     });
-    if (!r.ok) throw Error();
-  } catch {
-    console.warn("Telemetry delivery failed", service);
+    if (!r.ok) console.warn("Telemetry delivery failed", service, r.status);
+  } catch (err) {
+    console.warn("Telemetry delivery failed", service, err?.name === "TimeoutError" ? "timeout" : "transport");
   }
 }
 
@@ -362,7 +375,7 @@ export async function forward(env, events, send = fetch) {
       send,
     ),
   );
-  if (env.SENTRY_DSN)
+  if (env.PROBE !== "smoke" && env.SENTRY_DSN)
     for (const e of events) {
       if (e.event === "issue" || ["failed", "timeout", "blocked"].includes(e.action))
         jobs.push(deliver("sentry", () => sentry(env, e, release), send));
@@ -411,14 +424,11 @@ export async function collect(request, env, ctx) {
       text += decoder.decode(value, { stream: true });
     }
     const events = JSON.parse(text + decoder.decode());
-    if (
-      !Array.isArray(events) ||
-      !events.length ||
-      events.length > 8 ||
-      events.some((e) => !validEvent(e) || (e.surface === "panel") !== panel)
-    )
-      return reply(400);
-    ctx.waitUntil(forward(env, events));
+    if (!Array.isArray(events) || !events.length || events.length > 8) return reply(400);
+    const accepted = events.filter(e => validEvent(e) && (e.surface === "panel") === panel);
+    if (!accepted.length) return reply(400);
+    headers["X-Accepted-Events"] = String(accepted.length);
+    ctx.waitUntil(forward(env, accepted));
     return reply(202);
   } catch {
     return reply(400);

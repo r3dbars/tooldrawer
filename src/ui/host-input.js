@@ -39,6 +39,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (pending.length > 8) pending.shift();
   }
   function launchFailed() {
+    metric("host", "launch_failed", {tool:"home"});
     hostNotice("Couldn’t open that tool. Use Switch tool to choose another.", true);
     return true;
   }

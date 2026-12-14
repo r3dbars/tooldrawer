@@ -13,7 +13,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     const card = e.target.closest("[data-tool-card]");
     if (card?.dataset.status === "live") metric("action_taken", "tool_card", {tool:card.dataset.tool});
     else if (e.target.closest(".skip")) metric("action_taken","tour_skip");
-    else if (e.target.closest("[data-open-add]")) metric("action_taken","setup");
+    else if (e.target.closest("[data-deeplink]")) metric("action_taken","install_open",{target:e.target.closest("[data-deeplink]").dataset.deeplink});
   });
   void takeAudio().catch(() => {});
   var doc = document;
@@ -128,9 +128,11 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     const manual = promptCard.querySelector(".copy-help");
     try {
       await copyText(firstPrompt.textContent);
+      metric("action_taken", "copied", {target:"prompt"});
       manual.hidden = true;
       flash(copyPrompt);
     } catch {
+      metric("action_taken", "copy_failed", {target:"prompt"});
       manual.hidden = false;
       if (!modal.hidden) selectForCopy(firstPrompt);
     }
@@ -144,6 +146,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   }
   function openModal(opener) {
     if (!modal) return;
+    metric("action_taken", "setup");
     clearTimeout(closeTimer);
     stopDemo();
     firstPrompt.textContent = opener?.closest("#connect, #edit-demo, #how")
@@ -190,6 +193,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   }
   var tabs = all("[data-host]");
   function setHost(host, focus) {
+    metric("action_taken", "setup_host", { target: host });
     tabs.forEach(function (t) {
       var on = t.getAttribute("data-host") === host;
       t.setAttribute("aria-selected", on ? "true" : "false");
@@ -226,9 +230,11 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       const manual = snippet.closest("[data-panel]").querySelector("[data-manual]");
       const value = snippet.dataset.snippet;
       copyText(value).then(() => {
+        metric("action_taken", "copied", {target:"snippet"});
         manual.hidden = true;
         flash(snippet);
       }, () => {
+        metric("action_taken", "copy_failed", {target:"snippet"});
         const field = manual.querySelector(".manual-value");
         field.textContent = value;
         manual.hidden = false;
@@ -255,11 +261,11 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       var text = source && source.textContent;
       if (!text) return;
       copyText(text).then(function () {
-        metric("action_taken","copied");
+        metric("action_taken","copied",{target:key});
         flash(copyBtn);
         if (key === "mcp") byId("copyHelp").hidden = true;
       }, function () {
-        metric("action_taken","copy_failed");
+        metric("action_taken","copy_failed",{target:key});
         if (key !== "mcp") return toast("Copy did not work here. Select the text and copy it by hand.");
         byId("copyHelp").hidden = false;
         if (!modal.hidden) selectForCopy(source);
@@ -352,6 +358,11 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
         search.scrollIntoView({ behavior: "instant" });
     });
     search.addEventListener("input", apply);
+    search.addEventListener("change", () => {
+      if (!search.value.trim()) return;
+      const matches = all("a[data-tool-card]:not([hidden])").length;
+      metric("action_taken", matches ? "search_hit" : "search_empty", {matches});
+    });
     window.addEventListener("pageshow", function () { if (search.value || !clear.hidden) apply(); });
     search.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.isComposing) {
