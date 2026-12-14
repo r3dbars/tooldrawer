@@ -36,9 +36,9 @@ test("@voice @desktop @keyboard voice navigation moves focus and selection toget
     ["ArrowRight", "Bella"],
     ["ArrowDown", "Nova"],
     ["ArrowUp", "Bella"],
-    ["End", "George"],
+    ["End", "Bruno"],
     ["ArrowRight", "Heart"],
-    ["ArrowLeft", "George"],
+    ["ArrowLeft", "Bruno"],
     ["Home", "Heart"],
     ["ArrowDown", "Bella"],
   ]) {

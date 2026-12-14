@@ -1,7 +1,7 @@
+import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
-import { voiceFrame } from "./voice-frame.js";
 import { recordedSpeech } from "./voice-samples.js";
 import { deviceSpeech, localPreview } from "./device-speech.js";
 import { followWords, save } from "./controls.js";
@@ -53,6 +53,16 @@ export const KOKORO_VOICES = [
   { id: "bf_emma", name: "Emma", reg: "UK", tone: "Clear", seed: 71, base: 0.8, varr: 0.18, rough: 0.11, fall: 0.24, syl: 0.34, rate: 0.99, hz: 659.25 },
   { id: "bm_george", name: "George", reg: "UK", tone: "Classic", seed: 89, base: 0.9, varr: 0.14, rough: 0.07, fall: 0.32, syl: 0.26, rate: 0.95, hz: 440.0 },
 ];
+
+// The document reader and restricted speech frame support the original bank.
+const QUICK_VOICES = [
+  ["Luna", "Bright", "kitten08", "3-f", 2],
+  ["Jasper", "Relaxed", "kitten08", "2-m", 4],
+  ["Rosie", "Warm", "kitten", "4-f", 0],
+  ["Bruno", "Direct", "kitten", "3-m", 5],
+].map(([name, tone, quick, speaker, shape]) => ({
+  ...KOKORO_VOICES[shape], name, tone, quick, speaker, id: "quick_" + name.toLowerCase(),
+}));
 
 const CPS = 17.8;
 
@@ -136,6 +146,7 @@ export function createVoiceTool({
   voiceLinkOpener,
 }) {
   const restricted = self !== top && !canCompile();
+  const voices = restricted ? KOKORO_VOICES : [...KOKORO_VOICES, ...QUICK_VOICES];
   // The tool can mount before the MCP handshake completes.
   const grok = () => restricted && grokVoice?.matches();
   const engine = createEngine("voice", { frame: restricted ? signal => (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal) : voiceFrame() : null });
@@ -147,7 +158,7 @@ export function createVoiceTool({
   const MAX_TAKES = 6;
 
   const state = {
-    voice: KOKORO_VOICES[0],
+    voice: voices[0],
     text: DEFAULT_TEXT,
     segs: [],
     total: 0,
@@ -290,6 +301,12 @@ export function createVoiceTool({
     const token = ++preferenceRevision;
     if (clearing) await clearing;
     if (token !== preferenceRevision) return;
+    if (state.voice.quick) {
+      engine.setSmallModel(true);
+      modelSelect.value = "small";
+      options.hidden = modelSelect.hidden = true;
+      return;
+    }
     let saved;
     try { saved = localStorage.getItem("tooldrawer:voice-model"); } catch {}
     if (override) saved = override === "auto" ? null : override;
@@ -630,7 +647,7 @@ export function createVoiceTool({
     quick.hidden = (!preparation?.background && !preview.playing) || state.synthesizing || !!state.activeTake ||
       !!scriptId(state.text.trim()) || !state.text.trim();
     if (!quick.hidden) preview.refresh();
-    if (preparation?.background && !state.synthesizing && !state.activeTake) {
+    if (preparation?.background && !state.synthesizing && !state.activeTake && !scriptId(state.text.trim())) {
       reportLoading(preparation.latest);
       return;
     }
@@ -879,9 +896,33 @@ export function createVoiceTool({
 
   // Keep one script-free model load across quick sample changes. Actual
   // synthesis and explicit cancellation never wait for the next interaction.
-  let preparation, releaseTimer, clipRequest;
+  let preparation, releaseTimer, clipRequest, warmTimer;
+  // Keep only the currently selected example decoded. A tap during the
+  // fetch joins it. Never request an asset derived from a user's draft.
+  let preload;
+  function discardRecording() {
+    preload?.controller.abort();
+    preload = null;
+  }
+  function preloadExample() {
+    const text = state.text.trim();
+    const script = scriptId(text);
+    if (!script || container.hidden || document.hidden || deferVoiceDownload() ||
+        state.activeTake || state.synthesizing || (!isStandalone() && !isConnected?.())) return;
+    const voice = state.voice.id;
+    if (preload?.voice === voice && preload.script === script) return;
+    discardRecording();
+    const controller = new AbortController();
+    const entry = preload = { voice, script, controller };
+    entry.pending = recordedSpeech(voice, script, splitSentences(text).length, controller).then(clips => {
+      if (preload === entry && !clips) preload = null;
+      entry.clips = clips;
+      return clips;
+    });
+  }
+
   function reportLoading(event = {}) {
-    if (preparation?.background && (state.activeTake || state.synthesizing)) return;
+    if (preparation?.background && (state.activeTake || state.synthesizing || scriptId(state.text.trim()))) return;
     const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.gpu ? 326 : 92)));
     const label = event.phase === "fallback" ? "Trying another way…" :
       pct ? "Preparing voice · " + pct + "%" : "Preparing voice…";
@@ -900,7 +941,7 @@ export function createVoiceTool({
     }
     const load = preparation = { report, background };
     if (background) syncDeckHeader();
-    load.done = engine.run({ prepare: true }, event => {
+    load.done = engine.run(state.voice.quick ? { prepare: true, quick: state.voice.quick } : { prepare: true }, event => {
       if (preparation !== load) return;
       if (event.phase === "fallback") fallbackToCPU();
       load.latest = event;
@@ -926,6 +967,7 @@ export function createVoiceTool({
     showVoiceStatus();
   }
   function prepareOnOpen() {
+    preloadExample();
     if (restricted || container.hidden || deferVoiceDownload()) return;
     if (document.hidden) {
       document.addEventListener("visibilitychange", prepareOnOpen, { once: true });
@@ -1013,19 +1055,21 @@ export function createVoiceTool({
     showError("");
     audio.pause();
     setPlayingVisual(false);
-    // Unlock only on a cache miss, never on pause, export, replay or seek.
-    if (autoPlay) unlockAudioGesture();
+    const script = scriptId(raw);
+    const selected = script && preload?.script === script && preload.voice === state.voice.id ? preload : null;
+    preload = null;
+    // With decoded samples the actual play() runs inside the tap, including on iOS.
+    if (autoPlay && !selected?.clips) unlockAudioGesture();
     setSynthesizingVisual(true);
     clearTimeout(releaseTimer);
     const job = ++revision;
 
     try {
-      const script = scriptId(raw);
       const sentences = splitSentences(raw);
-      const request = script && (clipRequest = new AbortController());
-      const recording = script && recordedSpeech(state.voice.id, script, sentences.length, request);
+      const request = script && (clipRequest = selected?.controller ?? new AbortController());
+      const recording = selected?.pending ?? (script && recordedSpeech(state.voice.id, script, sentences.length, request));
       const selection = choice ??= prepareChoice();
-      const clips = await recording;
+      const clips = selected?.clips ?? await recording;
       if (job !== revision) return null;
       clipRequest = null;
       if (!clips) await selection;
@@ -1077,8 +1121,11 @@ export function createVoiceTool({
           out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate };
         } else {
           const started = performance.now();
-          out = await engine.run({ text: sentences[i], voice: voice.id }, report);
-          if (job === revision && model === modelSelect.value && !restricted)
+          const input = voice.quick
+            ? { text: sentences[i], voice: voice.speaker, quick: voice.quick }
+            : { text: sentences[i], voice: voice.id };
+          out = await engine.run(input, report);
+          if (job === revision && model === modelSelect.value && !restricted && !voice.quick)
             recordVoiceSpeed(model, performance.now() - started, out.audio.byteLength / (2 * out.sampling_rate));
         }
         if (job !== revision) return null;
@@ -1166,7 +1213,8 @@ export function createVoiceTool({
     }
   }
 
-  function invalidateTake(morphWave = true, keepLoad = false) {
+  function invalidateTake(morphWave = true, keepLoad = false, preloadAllowed = true) {
+    discardRecording();
     device?.reset();
     resetSend();
     clearTimeout(wavBtn._t);
@@ -1203,6 +1251,7 @@ export function createVoiceTool({
     syncDeckHeader();
     syncUI();
     computeTargets(morphWave);
+    if (preloadAllowed) preloadExample();
   }
 
   function seek(t) {
@@ -1276,7 +1325,7 @@ export function createVoiceTool({
   });
 
   // ---------- Voices ----------
-  const keyEls = KOKORO_VOICES.map((v) => {
+  const keyEls = voices.map((v) => {
     const b = document.createElement("button");
     b.type = "button";
     b.className = "key";
@@ -1286,18 +1335,33 @@ export function createVoiceTool({
       `<span class="krow"><i class="kled"></i><span class="kreg">${v.reg}</span></span>` +
       `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
     b.addEventListener("click", () => selectVoice(v));
+    if (v === QUICK_VOICES[0]) {
+      const label = document.createElement("span");
+      label.className = "quick-label";
+      label.textContent = "Quick voices";
+      keysEl.appendChild(label);
+    }
     keysEl.appendChild(b);
     return b;
   });
 
   function setVoiceUI(v) {
+    const switchModel = state.voice.quick !== v.quick;
     state.voice = v;
+    if (switchModel) {
+      cancelSynthesis();
+      engine.clear();
+      choice = prepareChoice();
+      // Skip intermediate model loads while arrowing through the picker.
+      clearTimeout(warmTimer);
+      warmTimer = setTimeout(prepareOnOpen, 350);
+    }
     stopAudition();
     keyEls.forEach((k, i) => {
-      const on = KOKORO_VOICES[i] === v;
+      const on = voices[i] === v;
       k.setAttribute("aria-checked", on ? "true" : "false");
       k.tabIndex = on ? 0 : -1;
-      k.querySelector(".kreg").textContent = (on ? "✓ " : "") + KOKORO_VOICES[i].reg;
+      k.querySelector(".kreg").textContent = (on ? "✓ " : "") + voices[i].reg;
     });
     voiceMeta.textContent = v.name;
   }
@@ -1341,7 +1405,7 @@ export function createVoiceTool({
       undoSample.setAttribute("aria-label", "Undo sample");
       undoSample.hidden = false;
     }
-    const v = KOKORO_VOICES.find((x) => x.id === sample.voice);
+    const v = voices.find((x) => x.id === sample.voice);
     if (v && v !== state.voice) setVoiceUI(v);
     hasTypedText = false;
     state.text = sample.text;
@@ -1357,16 +1421,16 @@ export function createVoiceTool({
   );
 
   keysEl.addEventListener("keydown", (e) => {
-    const i = KOKORO_VOICES.indexOf(state.voice);
+    const i = voices.indexOf(state.voice);
     let j = -1;
-    if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % KOKORO_VOICES.length;
-    if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + KOKORO_VOICES.length) % KOKORO_VOICES.length;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % voices.length;
+    if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + voices.length) % voices.length;
     if (e.key === "Home") j = 0;
     if (e.key === "End") j = keyEls.length - 1;
     if (j < 0) return;
     e.preventDefault();
     e.stopPropagation();
-    selectVoice(KOKORO_VOICES[j]);
+    selectVoice(voices[j]);
     keySound(.94);
     keyEls[j].focus();
   });
@@ -1434,7 +1498,7 @@ export function createVoiceTool({
       sending = sendBtn.disabled = true;
       const ok = await onSendToHost?.({
         tool: "read_aloud",
-        summary: `ToolDrawer read-aloud script, Kokoro voice ${state.voice.name} (${state.voice.id}), ${fmt(state.total)}:\n\n${raw}`,
+        summary: `ToolDrawer read-aloud script, voice ${state.voice.name} (${state.voice.id}), ${fmt(state.total)}:\n\n${raw}`,
         structured: {
           source: "tooldrawer",
           tool: "read_aloud",
@@ -1693,6 +1757,8 @@ export function createVoiceTool({
       });
     },
     onDeactivate() {
+      clearTimeout(warmTimer);
+      discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
       stopAudition();
       preview.stop();
@@ -1704,6 +1770,8 @@ export function createVoiceTool({
       if (state.editing) exitEdit();
     },
     dispose() {
+      clearTimeout(warmTimer);
+      discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
       stopAudition();
       preview.dispose();
@@ -1713,6 +1781,7 @@ export function createVoiceTool({
     },
     hasAudioWork: () => state.synthesizing || takeCache.size > 0,
     clearCache(deletion) {
+      clearTimeout(warmTimer);
       clearing = deletion;
       preferenceRevision++;
       choice = null;
@@ -1723,7 +1792,7 @@ export function createVoiceTool({
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
-      invalidateTake(false);
+      invalidateTake(false, false, false);
       showVoiceStatus();
     },
     onResize() {
@@ -1756,7 +1825,7 @@ export function createVoiceTool({
       }
       if (args?.voice) {
         const wanted = String(args.voice).trim().toLowerCase();
-        const found = KOKORO_VOICES.find((v) => v.id === wanted || v.name.toLowerCase() === wanted);
+        const found = voices.find((v) => v.id === wanted || v.name.toLowerCase() === wanted);
         if (found && found !== state.voice) {
           setVoiceUI(found);
           changed = true;

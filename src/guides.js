@@ -265,7 +265,7 @@ export const guides = {
     limit: "Playback speed changes do not affect the WAV.",
     linkText: "Read text aloud",
     title: "Free Text to Speech with Kokoro | WAV Download",
-    description: "Read text aloud in eight US and UK voices. Listen to a draft, replay a sentence and download a WAV file. Kokoro runs in your browser without an account.",
+    description: "Choose from 12 voices to hear a draft, replay a sentence or download a WAV file. Your text stays in your browser. No account needed.",
     heading: "How to turn text into speech",
     steps: [
       "Choose Edit text to paste your draft, or open Examples to try a sample.",

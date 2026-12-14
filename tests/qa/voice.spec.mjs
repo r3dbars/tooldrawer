@@ -140,16 +140,16 @@ test("@voice @keyboard rates, waveform, skips, sentence jumps and drawer", async
   await playing(page);
 });
 
-test("@voice export before play, all eight voices, cached selection and clear", async ({ page }) => {
+test("@voice export before play, all twelve voices, cached selection and clear", async ({ page }) => {
   await open(page, "?text=Hello%20from%20the%20sea.&voice=Bella");
   const keys = page.locator("#v-keys .key");
   await expect(page.locator("#v-voiceMeta")).toContainText("Bella");
   await page.locator(".voices summary").click();
-  await expect(keys).toHaveCount(8);
+  await expect(keys).toHaveCount(12);
   await keys.nth(1).press("ArrowLeft");
   await fits(page);
   const urls = new Set();
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     await keys.nth(i).click();
     await expect(keys.nth(i)).toHaveAttribute("aria-checked", "true");
     const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
@@ -158,9 +158,9 @@ test("@voice export before play, all eight voices, cached selection and clear", 
     expect(take.paused).toBe(true);
     urls.add(take.src);
   }
-  expect(urls.size).toBe(8);
-  await keys.nth(6).click();
-  expect((await media(page)).src).toBe([...urls][6]);
+  expect(urls.size).toBe(12);
+  await keys.nth(10).click();
+  expect((await media(page)).src).toBe([...urls][10]);
   await play(page);
   await playing(page);
   await page.locator("#standaloneBar summary").click();
@@ -175,7 +175,7 @@ test("@voice export before play, all eight voices, cached selection and clear", 
     expect(message).toContain("discard Voice audio");
   };
   await clearWith(false);
-  expect((await media(page)).src).toBe([...urls][6]);
+  expect((await media(page)).src).toBe([...urls][10]);
   await clearWith(true);
   await expect(page.locator("#clearCacheBtn")).toBeEnabled();
   expect((await media(page)).src).toBe("");

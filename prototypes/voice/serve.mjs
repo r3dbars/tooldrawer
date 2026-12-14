@@ -12,7 +12,7 @@ const paths = new Map([
   ["worker.mjs", "prototypes/voice/worker.mjs"], ["models.mjs", "scripts/bench/models.mjs"],
   ["inter.woff2", "public/fonts/inter.woff2"], ["app.webp", "public/art/voice.webp"],
 ]);
-for (const name of ["delivery.js", "encode-wav.js", "voice-pcm.js", "model-files.json"])
+for (const name of ["delivery.js", "kitten.js", "encode-wav.js", "voice-pcm.js", "model-files.json"])
   paths.set(name, "src/tools/" + name);
 for (const name of ["heart","bella","nova","sky","michael","adam","emma","george","luna","jasper","rosie","bruno"])
   paths.set(name+".mp3", (["luna","jasper","rosie","bruno"].includes(name) ? "prototypes/voice/" : "public/examples/voices/")+name+".mp3");

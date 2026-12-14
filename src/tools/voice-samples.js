@@ -11,6 +11,8 @@ export async function recordedSpeech(voice, script, count, controller) {
   let cache;
   const pending = [];
   async function load(path) {
+    // Older manifests lack the four quick readers. Keep the original
+    // URL for cached studio recordings, including offline playback.
     const hit = await cache?.match(base + path).catch(() => null);
     if (hit) return hit;
     const response = await fetch(base + path, { signal: controller.signal, priority: "high" });
@@ -21,7 +23,7 @@ export async function recordedSpeech(voice, script, count, controller) {
   try {
     try { cache = await caches.open("tooldrawer-sample-v1"); } catch {}
     const [timings, bytes] = await Promise.all([
-      load("timing.json").then(r => r.json()),
+      load(voice.startsWith("quick_") ? "timing.json?quick=1" : "timing.json").then(r => r.json()),
       load(key + ".mp3").then(r => r.arrayBuffer()),
     ]);
     const lengths = timings[key];

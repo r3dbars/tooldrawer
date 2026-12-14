@@ -16,7 +16,7 @@ test("@voice switching to document and back keeps both drafts", async ({ page })
   await expect(page.getByLabel("Book text")).toHaveValue("Chapter one. A different draft.");
 });
 
-test("@voice all eight previews play without starting a model download", async ({ page }) => {
+test("@voice all twelve previews play without starting a model download", async ({ page }) => {
   // Keep data saver coverage independent of normal automatic preparation.
   await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   const downloads = [];
@@ -26,7 +26,7 @@ test("@voice all eight previews play without starting a model download", async (
   await page.goto("/voice");
   await page.locator(".voices summary").click();
   const voices = page.locator("#v-keys button");
-  await expect(voices).toHaveCount(8);
+  await expect(voices).toHaveCount(12);
   for (const voice of await voices.all()) {
     await voice.click();
     const name = await voice.locator(".kname").innerText();
@@ -57,7 +57,8 @@ test("@voice opening starts one script-free load, editing preserves it and Play 
     };
   });
   await page.goto("/voice");
-  await expect(page.locator("#v-deckLeft")).toHaveText(/Preparing voice.*%/);
+  await expect.poll(() => page.evaluate(() => loads.length)).toBe(1);
+  await expect(page.locator("#v-deckLeft")).toBeHidden();
   const edit = page.locator("#v-editBtn");
   await edit.click();
   await page.locator("#v-editor").fill("The draft stays here.");
@@ -73,7 +74,7 @@ test("@voice opening starts one script-free load, editing preserves it and Play 
   await page.locator("#v-cancel").click();
 });
 
-test("@voice all 32 built-in takes play while inference is stalled and survive reload", async ({ page }) => {
+test("@voice all 48 built-in takes play while inference is stalled and survive reload", async ({ page }) => {
   await page.addInitScript(() => {
     window.jobs = [];
     window.Worker = class extends Worker {
@@ -113,9 +114,9 @@ test("@voice all 32 built-in takes play while inference is stalled and survive r
       timings.push(result[0]);
     }
   }
-  expect(timings).toHaveLength(32);
+  expect(timings).toHaveLength(48);
   console.log("Tap to playing (ms)", timings.sort((a, b) => a - b));
-  expect(await page.evaluate(() => jobs)).toEqual([{ prepare: true }]);
+  expect(await page.evaluate(() => jobs.length > 0 && jobs.every(input => input.prepare && !input.text))).toBe(true);
   await page.route("**/examples/speech/**", route => route.abort());
   await page.reload();
   await page.locator("#v-playBtn").click();
@@ -185,4 +186,29 @@ test("@voice first visit keeps the draft and Play visible with optional controls
   await expect(page.locator("#v-deckLeft")).toContainText("downloads the voice");
   await page.getByRole("button", { name: "Done", exact: true }).tap();
   await expect(page.locator("#v-reader")).toHaveText("Here is my text.");
+});
+
+test("@voice preloads the selected example and plays it offline with an icon-only key", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      constructor() { super(URL.createObjectURL(new Blob(["postMessage({started:true})"], {type:"text/javascript"}))); }
+    };
+  });
+  const first = page.waitForResponse("**/af_heart-radio.mp3");
+  await page.goto("/voice");
+  expect((await first).ok()).toBe(true);
+  await page.locator(".voices summary").click();
+  const ready = page.waitForResponse("**/quick_luna-radio.mp3");
+  await page.getByRole("radio", {name:/^Luna/}).click();
+  expect((await ready).ok()).toBe(true);
+  await expect.poll(() => page.evaluate(async () => !!await caches.match("/examples/speech/v1/quick_luna-radio.mp3"))).toBe(true);
+  await page.route("**/examples/speech/**", route => route.abort());
+  await page.evaluate(() => caches.delete("tooldrawer-sample-v1"));
+  const play = page.locator("#v-playBtn");
+  for (const label of ["Play", "Pause"]) {
+    await expect(play).toHaveAccessibleName(label);
+    expect(await play.locator(".cap").evaluate(el => getComputedStyle(el, "::after").content)).toBe("none");
+    await play.click();
+  }
+  await expect(play).toHaveAccessibleName("Play");
 });

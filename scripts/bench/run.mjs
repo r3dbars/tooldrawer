@@ -56,7 +56,7 @@ async function measure(browser, row, voice) {
     const path = new URL(route.request().url()).pathname.slice(1);
     if (!path) return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
-    if (["delivery.js", "model-files.json"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
+    if (["delivery.js", "kitten.js", "model-files.json"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
     if (["browser", "metrics", "fixtures", "models"].some(n => path === n + ".mjs")) {
       return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
     }

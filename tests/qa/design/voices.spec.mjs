@@ -27,7 +27,7 @@ test("@voice @mobile at 320px all names fit and samples, voices and rates defer 
 
   await page.locator(".voices summary").tap();
   const keys = page.locator("#v-keys");
-  const names = ["Heart", "Bella", "Nova", "Sky", "Michael", "Adam", "Emma", "George"];
+  const names = ["Heart", "Bella", "Nova", "Sky", "Michael", "Adam", "Emma", "George", "Luna", "Jasper", "Rosie", "Bruno"];
   await expect(keys.getByRole("radio")).toHaveCount(names.length);
   await page.evaluate(() => document.fonts.ready);
   for (const name of names) {

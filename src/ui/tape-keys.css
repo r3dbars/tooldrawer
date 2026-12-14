@@ -71,12 +71,8 @@
   @container tape (max-width:335px){
     .transport .wav .cap span{display:none!important}
   }
-  @container tape (min-width:301px){
-    .transport .play .cap{grid-template-columns:21px auto}
-    #v-playBtn .cap::after{content:"Play"}
-    #v-playBtn.is-playing .cap::after{content:"Pause"}
-    #v-playBtn.is-loading .cap::after{content:"Wait"}
-  }
+  #v-playBtn .cap svg{width:25px;height:25px}
+  #v-keys .quick-label{grid-column:1/-1;text-align:left;font-size:14px;font-weight:600;margin-top:6px}
   @container split-voice (min-width:532px){
     [data-panel=voice] .transport{margin:0}
   }
