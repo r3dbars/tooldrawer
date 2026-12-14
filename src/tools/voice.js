@@ -373,9 +373,9 @@ export function createVoiceTool({
     deck.hidden = transport.hidden = show;
     if (show) {
       const reasons = {
-        FrameDenied: ["frame-blocked", "This chat won’t let Voice open its player."],
+        FrameDenied: ["frame-blocked", "This chat won’t let Text to Speech open its player."],
         VoiceFrameTimeout: ["frame-timeout", "Audio took too long to start."],
-        VoiceHandshakeError: ["frame-unverified", "Voice couldn’t verify its connection to the player."],
+        VoiceHandshakeError: ["frame-unverified", "Text to Speech couldn’t verify its connection to the player."],
         CompileError: ["wasm-blocked", "This chat can’t play this voice."],
         VoiceLoadError: ["model-load", "This voice couldn’t load."],
         VoiceSynthesisError: ["synthesis", "This voice couldn’t read the text."],
@@ -396,7 +396,7 @@ export function createVoiceTool({
         },
       });
       device.reset();
-      onStatusHtml?.("Voice unavailable");
+      onStatusHtml?.("Text to Speech unavailable");
       alternate.querySelector(".retry").focus({ preventScroll: true });
     } else {
       showVoiceStatus();
@@ -1498,7 +1498,7 @@ export function createVoiceTool({
       sending = sendBtn.disabled = true;
       const ok = await onSendToHost?.({
         tool: "read_aloud",
-        summary: `ToolDrawer read-aloud script, voice ${state.voice.name} (${state.voice.id}), ${fmt(state.total)}:\n\n${raw}`,
+        summary: `ToolDrawer Text to Speech script, voice ${state.voice.name} (${state.voice.id}), ${fmt(state.total)}:\n\n${raw}`,
         structured: {
           source: "tooldrawer",
           tool: "read_aloud",
@@ -1745,7 +1745,7 @@ export function createVoiceTool({
     get modelReady() { return engine.ready; },
     onActivate() {
       if (!alternate.hidden) {
-        onStatusHtml?.("Voice unavailable");
+        onStatusHtml?.("Text to Speech unavailable");
         device.reset();
         return;
       }

@@ -642,6 +642,10 @@ html[data-arrival=tour]:has(#story :target) {scroll-behavior:auto}
   font-weight: 780;
   letter-spacing: -0.05em;
 }
+@media (max-width: 380px) {
+  .voice-panel strong {font-size: 15px; text-wrap: balance}
+  .voice-panel strong .icon {display: none}
+}
 .voice-panel strong .icon {
   color: var(--accent-ink);
   width: 1em;

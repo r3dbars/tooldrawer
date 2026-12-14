@@ -6,7 +6,7 @@ const longEdit = "W".repeat(4096);
 const actions = {
   redact: ["Copy", "Save TXT"],
   spreadsheet: ["+ Row", "+ Column", "Save CSV"],
-  extract: ["Copy", "Save TXT", "Read aloud", "Redact"],
+  extract: ["Copy", "Save TXT", "Text to Speech", "Redact"],
 };
 
 async function longFile(page, tool) {

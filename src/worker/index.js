@@ -144,7 +144,7 @@ const DRAWER_TOOLS = [
 const TOOLS = [
   {
     name: "read_aloud",
-    title: "Read Aloud (Kokoro Voice)",
+    title: "Text to Speech",
     description:
       "Create a voiceover from a script or read a draft aloud. Preview eight voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
     annotations: { ...TOOL_ANNOTATIONS },
@@ -222,7 +222,7 @@ const TOOLS = [
         },
         text: {
           type: "string",
-          description: "Optional text already in chat for Voice, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
+          description: "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
         },
         voice: {
           type: "string",
@@ -330,7 +330,7 @@ function buildLiveToolResult(tool, args, origin) {
         text,
         voice,
         webUrl,
-        note: `This opens the Voice player. No audio has been generated yet. ${text.trim() ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${text.trim() && !new URL(webUrl).hash ? " Paste the script again in the browser." : ""}`,
+        note: `This opens the Text to Speech player. No audio has been generated yet. ${text.trim() ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${text.trim() && !new URL(webUrl).hash ? " Paste the script again in the browser." : ""}`,
       },
       true
     );
@@ -639,7 +639,7 @@ async function handleRpc(msg, request) {
           {
             uri: focused ? directoryUri : UI_RESOURCE_URI,
             name: "ToolDrawer Interactive App",
-            description: focused ? "ToolDrawer local document and transcription tools." : "ToolDrawer's local on-device MCP App (Kokoro Voice, Audio Transcriber, and every ready tool in the drawer).",
+            description: focused ? "ToolDrawer local document and transcription tools." : "ToolDrawer's local on-device MCP App (Text to Speech, Audio Transcriber, and every ready tool in the drawer).",
             mimeType: RESOURCE_MIME_TYPE,
             _meta: resourceMeta,
           },

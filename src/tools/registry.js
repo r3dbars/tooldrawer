@@ -40,15 +40,15 @@ export const TOOL_REGISTRY = [
   {
     id: "voice",
     mcpToolName: "read_aloud",
-    label: "Voice",
-    title: "Read aloud",
+    label: "Text to Speech",
+    title: "Text to Speech",
     path: "/voice",
     category: "audio",
     model: "Kokoro 82M",
     size: "92 / 326 MB",
     blurb: "Paste text, pick a voice and listen",
     shortDesc: "Read any text aloud in a natural voice (about 92 MB on CPU or 326 MB on WebGPU, cached once)",
-    tags: ["read aloud", "tts", "text to speech", "speech", "narrate", "wav", "kokoro"],
+    tags: ["read aloud", "tts", "voice", "speech", "narrate", "wav", "kokoro"],
     mount: createVoiceTool,
   },
   {

@@ -72,7 +72,7 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
   const canonicalUrl = `${origin}${pathname}`;
   const navLinks = [
     { href: "/", label: "Home", key: "home" },
-    { href: "/voice", label: "Voice", key: "voice" },
+    { href: "/voice", label: "Text to Speech", key: "voice" },
     { href: "/transcribe", label: "Transcribe", key: "transcribe" },
     { href: "/docs", label: "Docs", key: "docs" },
     { href: "/privacy", label: "Privacy", key: "privacy" },
@@ -378,7 +378,7 @@ export function renderDocsPage(origin) {
       <div class="card">
         <span class="tag">open_tool</span>
         <p>Open a ready tool by its <code>tool_id</code>, such as <code>voice</code>.</p>
-        <p class="prompt">"Open ToolDrawer’s voice reader so I can paste my draft."</p>
+        <p class="prompt">"Open Text to Speech in ToolDrawer so I can paste my draft."</p>
       </div>
       ${drawerCards}
     </div>
@@ -488,7 +488,7 @@ export function renderPrivacyPage(origin) {
     <p>Microphone access is only requested if you explicitly press Record inside the Audio Transcriber. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
 
     <h2>7. Sharing results with chat</h2>
-    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected Voice narrator, to the assistant’s context. You may see no new message in the conversation. Your provider’s privacy policy applies to what you share.</p>
+    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. Your provider’s privacy policy applies to what you share.</p>
 
     <h2>8. Infrastructure</h2>
     <p>The static web shell and stateless MCP endpoint (<code>${escapeHtml(origin)}/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>

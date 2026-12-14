@@ -6,7 +6,7 @@ import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
   ["transcribe_audio", "transcribe", "Transcribe", "Start recording"],
-  ["read_aloud", "voice", "Voice", "Play", { text: "A story from chat.", voice: "af_nova" }],
+  ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["redact", "redact", "Redact", "Review text", { text: "Write to alex@example.org." }],
   ["clean_audio", "clean-audio", "Clean Audio", "Choose a recording"],
   ["cutout", "cutout", "Cutout", "Choose a photo"],
@@ -660,7 +660,7 @@ test("@voice @mcp restricted Voice refuses cloud speech and offers an explicit d
   await frame.locator("#v-playBtn").click();
   const alternate = frame.locator("#v-alternate");
   await expect(alternate).toBeVisible();
-  await expect(alternate.getByRole("status")).toContainText("won’t let Voice open");
+  await expect(alternate.getByRole("status")).toContainText("won’t let Text to Speech open");
   await expect(alternate.locator("a")).toHaveAttribute("href", "https://tooldrawer.app/voice");
   await expect(alternate.locator(".preview")).toBeHidden();
   await expect(frame.locator("#v-wavBtn")).toBeHidden();

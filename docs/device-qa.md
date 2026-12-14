@@ -5,11 +5,11 @@ Use synthetic inputs only. Mark each check **Pass / Fail / Blocked / Not run** p
 ## Connect
 
 - [ ] **Android Chrome, local.** Run `npm run dev` on the computer. Enable USB debugging, connect by data cable, unlock and authorize. In desktop Chrome open `chrome://inspect/#devices` → **Discover USB devices** → **Port forwarding**. Map phone port `8787` to `127.0.0.1:8787` (use Wrangler’s port on the right). Enable forwarding → **Done**. Open `http://localhost:8787/voice` on the phone. Check `/health` reports `local`. Remove forwarding and restore debugging settings afterward. [Chrome guide](https://developer.chrome.com/docs/devtools/remote-debugging/local-server)
-- [ ] **Android Chrome and iPhone Safari, hosted.** Match [health](https://tooldrawer.app/health) → `release` to the intended SHA. Open [Voice](https://tooldrawer.app/voice) on each phone. For diagnostics use [Safari Web Inspector](https://webkit.org/web-inspector/enabling-web-inspector/).
+- [ ] **Android Chrome and iPhone Safari, hosted.** Match [health](https://tooldrawer.app/health) → `release` to the intended SHA. Open [Text to Speech](https://tooldrawer.app/voice) on each phone. For diagnostics use [Safari Web Inspector](https://webkit.org/web-inspector/enabling-web-inspector/).
 
 ## Repeat per browser and build
 
-- [ ] **Voice.** Play Draft check, switch mid-generation to Pitch and play again. Hear only Pitch. Pause, resume, save and replay the WAV in Files. Time tap to audible speech before and after reload.
+- [ ] **Text to Speech.** Play Draft check, switch mid-generation to Pitch and play again. Hear only Pitch. Pause, resume, save and replay the WAV in Files. Time tap to audible speech before and after reload.
 - [ ] **Layout.** Edit with keyboard open, rotate, background and return. Verify draft, playback, save and tool switcher remain accessible.
 - [ ] **Transcribe.** Deny microphone access. Run the sample and compare opening words. Allow recording, capture synthetic speech, stop and verify microphone release.
 - [ ] **Redact.** Mask the sample name manually. Reopen the PNG and verify the name stays hidden.

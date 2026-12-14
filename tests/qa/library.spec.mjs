@@ -34,7 +34,7 @@ test("@mcp directory catalog, resources, search and routing share one allowlist"
       expect(new URL(result.structuredContent.webUrl).pathname).toBe("/claude/" + tool.id);
     }
   }
-  for (const hint of ["Voice", "read_aloud", "READ ALOUD", "audiobook", "something-unknown"]) {
+  for (const hint of ["Text to Speech", "Voice", "read_aloud", "READ ALOUD", "audiobook", "something-unknown"]) {
     await invoke("open_tool", { tool_id: hint }, true);
   }
   await invoke("open_tool", { tool_id: "home", text: "private" }, true);
@@ -74,7 +74,7 @@ for (const focused of [true, false]) {
     const icon = main.locator(".lib-open img").first();
     await expect(icon).toHaveAttribute("src", /\/art\/grid\/[^/]+\.webp$/);
     await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(204);
-    await expect(main.getByRole("button", { name: "Favorite Voice", exact: true })).toHaveCount(focused ? 0 : 1);
+    await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(focused ? 0 : 1);
     await expect(main.locator(".lib-open strong").nth(0)).toHaveText(focused ? "Turn a recording into text" : "Make a voiceover from a script");
     await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Remove a photo background");
     await expect(main.locator(".lib-open strong").nth(2)).toHaveText(focused ? "Hide private details before sharing" : "Clean up a noisy recording");

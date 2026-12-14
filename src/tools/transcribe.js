@@ -118,7 +118,7 @@ export function createTranscribeTool({
         <div class="tx-deck-bar">
           <span class="tx-deck-meta" id="tx-meta"></span>
           <div class="tx-deck-acts">
-            <button type="button" class="act" id="tx-readBtn" title="Read transcript aloud in Kokoro Voice">
+            <button type="button" class="act" id="tx-readBtn" title="Open transcript in Text to Speech">
               ${icon("M11 4 6 9H2v6h4l5 5zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12")}
               <span class="l-idle">Read</span>
             </button>

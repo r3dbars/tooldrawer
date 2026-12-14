@@ -74,7 +74,7 @@ for (const { id, path } of DRAWERS) {
       await click("Copy");
       expect(await page.evaluate(() => window.copied)).toBe(await area.inputValue());
       expect((await save("Save TXT", /\.txt$/)).toString()).toBe(await area.inputValue());
-      await click("Read aloud");
+      await click("Text to Speech");
       await expect(page.locator("#v-reader")).toHaveText("Two lemons and a lime.");
       await page.locator("#toolSwitch").click();
       await page.locator('.dr-item[data-tool="extract"]').click();

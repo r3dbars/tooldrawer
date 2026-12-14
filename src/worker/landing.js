@@ -479,7 +479,7 @@ ${navigation}
       </details>
       <details>
         <summary>Can I use the tools without a chat app?</summary>
-        <p>Yes. Pick a tool above to use it here. For example, open <a href="/voice">Voice</a>, paste your text, choose a voice, and save the audio.</p>
+        <p>Yes. Pick a tool above to use it here. For example, open <a href="/voice">Text to Speech</a>, paste your text, choose a voice, and save the audio.</p>
       </details>
       <details>
         <summary>Where do my files go?</summary>
@@ -569,7 +569,7 @@ ${navigation}
       </details>
       <details data-app="ChatGPT Dots" name="agent">
         <summary>ChatGPT Dots</summary>
-        <p>Dots can use <a href="https://help.openai.com/en/articles/20001529-dots-privacy-security-and-safety-faqs" target="_blank" rel="noopener noreferrer">your existing ChatGPT connections</a>. If you already added ToolDrawer there, ask your dot to open Voice.</p>
+        <p>Dots can use <a href="https://help.openai.com/en/articles/20001529-dots-privacy-security-and-safety-faqs" target="_blank" rel="noopener noreferrer">your existing ChatGPT connections</a>. If you already added ToolDrawer there, ask your dot to open Text to Speech.</p>
         <button type="button" class="btn btn-ink" data-switch-chatgpt>Show ChatGPT setup</button>
       </details>
       <button class="btn btn-ink" data-all-code>More coding apps</button>
@@ -593,7 +593,7 @@ ${navigation}
     <div class="first-prompt">
       <h3>Try it in your chat</h3>
       <p>Open a new chat and select @ToolDrawer.</p>
-      <blockquote tabindex="-1">Open ToolDrawer Voice and read “Fresh lemonade, ice cold, just a little fizzy.”</blockquote>
+      <blockquote tabindex="-1">Open ToolDrawer Text to Speech and read “Fresh lemonade, ice cold, just a little fizzy.”</blockquote>
       <button type="button" class="btn btn-ink" data-copy-prompt aria-live="polite">Copy prompt</button>
       <p class="copy-help" role="status" hidden>Select the prompt above and copy it.</p>
     </div>

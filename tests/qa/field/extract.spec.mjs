@@ -8,7 +8,7 @@ test("@extract OCR edits survive denied clipboard access and replace the sample 
   await button("Try a sample").click();
   await expect(text).toHaveValue(/lemon dressing[\s\S]*olive oil/i, { timeout: 120_000 });
 
-  const actions = ["Save TXT", "Copy", "Read aloud", "Redact"];
+  const actions = ["Save TXT", "Copy", "Text to Speech", "Redact"];
   await text.clear();
   for (const name of actions) await expect(button(name)).toBeDisabled();
 

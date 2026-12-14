@@ -4,7 +4,7 @@
 
 ## The first run
 
-A creator asks their assistant to write a 20-second script. After revising the copy, they ask for a voiceover. The assistant opens Voice with the approved script. The creator previews a narrator, changes a line, listens again and saves the WAV from the same panel.
+A creator asks their assistant to write a 20-second script. After revising the copy, they ask for a voiceover. The assistant opens Text to Speech with the approved script. The creator previews a narrator, changes a line, listens again and saves the WAV from the same panel.
 
 For a private script, open the panel empty and paste inside it. Chat messages and tool arguments may reach the provider and ToolDrawer server. File selection and inference happen on the device. Saving through a host or sending a result to the assistant is a separate, explicit action.
 

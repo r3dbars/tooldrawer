@@ -2,7 +2,7 @@
 
 Use the [browser QA setup](browser-qa.md). Record the tested commit, browser and viewport. For production, compare the release and live catalog from `/health` before and after the sweep. Record simulated chat and signed-in client results separately.
 
-The December 12, 2026 audit of `live-20261212-fb0dc6e` covered 38 tools and 40 sample exports, including the three Voice scripts. The checklist below covers those fixtures. Include any additional tools in the target catalog. Use [the visual tests](../tests/qa/visual.spec.mjs) for Attention, Charts, Whiteboard, Grab and Takes.
+The December 12, 2026 audit of `live-20261212-fb0dc6e` covered 38 tools and 40 sample exports, including the three Text to Speech scripts. The checklist below covers those fixtures. Include any additional tools in the target catalog. Use [the visual tests](../tests/qa/visual.spec.mjs) for Attention, Charts, Whiteboard, Grab and Takes.
 
 ## Reproduce the three audit findings
 
@@ -22,7 +22,7 @@ Run each sample, complete the review or edit, then reopen its export. For editab
 
 | Tool | Check |
 | --- | --- |
-| Voice | Play Draft check, Pitch and Story. Export three distinct, non-silent WAVs and compare each with playback. |
+| Text to Speech | Play Draft check, Pitch and Story. Export three distinct, non-silent WAVs and compare each with playback. |
 | Transcribe | Compare the 11-second sample with the displayed transcript and saved TXT, including the closing words. |
 | Redact | Draw a mask, undo and redraw it. Verify the saved PNG has opaque pixels over the selection. |
 | Clean Audio | Switch between the original and cleaned recording, then decode the saved WAV and check its duration and signal. |

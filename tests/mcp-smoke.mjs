@@ -364,6 +364,7 @@ console.log("Initialize OK:", init.serverInfo);
 
 // 6. MCP tools/list + annotations
 const toolsResult = await rpc("tools/list", {}, 2);
+assert(toolsResult.tools.find(t => t.name === "read_aloud")?.title === "Text to Speech", "Text to Speech display name");
 const toolNames = toolsResult.tools.map((t) => t.name);
 deepStrictEqual([...toolNames].sort(), [...EXPECTED_TOOLS].sort(), "tools/list callable names");
 for (const contract of CONTRACTS) {

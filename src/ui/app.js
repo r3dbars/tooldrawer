@@ -555,7 +555,7 @@ const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-
 
 async function clearDownloads(control) {
   if (state.mountedTools.get("voice")?.hasAudioWork() &&
-      !window.confirm("Clear downloaded models and discard Voice audio? Save any WAV you want to keep first. Models will download again when needed.")) return;
+      !window.confirm("Clear downloaded models and discard Text to Speech audio? Save any WAV you want to keep first. Models will download again when needed.")) return;
   tick(true);
   const label = control.textContent;
   control.disabled = true;

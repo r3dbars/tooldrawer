@@ -137,7 +137,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   });
   settings.append(el("summary", "", "Device & privacy"), details, report, clear,
     el("p", "", "Favorites and recent tools store only tool IDs. Models download on first use." +
-      (directoryBuild ? "" : " Clearing downloads also discards unsaved Voice audio.")),
+      (directoryBuild ? "" : " Clearing downloads also discards unsaved Text to Speech audio.")),
     storage, remove);
   settings.ontoggle = () => {
     if (settings.open) {

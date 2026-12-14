@@ -31,9 +31,9 @@ export const TOOLS_CATALOG = Object.freeze([
   tool({
     id: "voice",
     mcpToolName: "read_aloud",
-    name: "Voice",
+    name: "Text to Speech",
     art: "voice",
-    fullName: "Kokoro Voice",
+    fullName: "Text to Speech",
     category: "Audio",
     status: "live",
     path: "/voice",
@@ -120,7 +120,7 @@ function stem(word) {
 }
 
 // Requested outputs carry more information than incidental input words.
-// For example "fan noise in a voice memo" has both Voice and Transcribe tags.
+// For example "fan noise in a voice memo" has both Text to Speech and Transcribe tags.
 const visualOutcomes = {
   attention: /\b(?:heat ?map|attention|saliency|catch(?:es)? (?:the|my) eye|gaze|look first|highlight distracting areas)\b/,
   charts: /\b(?:charts?|figures?|graphs?|plots?|illustrations?|tables? as images)\b/,

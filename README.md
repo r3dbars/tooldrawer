@@ -4,7 +4,7 @@
 
 Use ToolDrawer inside a compatible MCP chat or in your browser. Choose a voice, listen to the result and download a WAV. The audio model runs on your device. No ToolDrawer account or API key is required.
 
-Choose private files inside the panel. Chat text and tool arguments can reach the chat provider and hosted MCP endpoint. For private narration, open Voice first and paste the draft into the panel.
+Choose private files inside the panel. Chat text and tool arguments can reach the chat provider and hosted MCP endpoint. For private narration, open Text to Speech first and paste the draft into the panel.
 
 Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and WebGPU findings](docs/VISION-AND-FINDINGS.md).
 
@@ -14,8 +14,8 @@ Search the home page or tool drawer by task, such as “shorten pauses” or “
 
 One hosted connector exposes 43 read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
-- **Kokoro Voice (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
-- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Kokoro Voice, and optional transcript sharing.
+- **Text to Speech (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
+- **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Text to Speech, and optional transcript sharing.
 
 For YouTube, choose **Transcribe → YouTube**, paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. In chat, pass the link as `youtube_url` to `transcribe_audio`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
 
@@ -96,7 +96,7 @@ Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and
 ### Standalone Web App & Pages
 
 - App home: `https://tooldrawer.app/`
-- Kokoro Voice: `https://tooldrawer.app/voice`
+- Text to Speech: `https://tooldrawer.app/voice`
 - Audio Transcriber: `https://tooldrawer.app/transcribe`
 - Documentation: `https://tooldrawer.app/docs`
 - Privacy Policy: `https://tooldrawer.app/privacy`
@@ -126,9 +126,9 @@ The full live privacy policy is available at `https://tooldrawer.app/privacy`.
 
 The [local model benchmark report](docs/model-benchmarks.md) compares download size, latency, memory use and quality for speech, OCR, cutouts and audio cleanup using synthetic samples in desktop Chrome.
 
-Opening Voice starts preparing speech locally. Data Saver and 2G or 3G connections wait for Play. The panel stays editable during loading. The four built-in scripts have recordings for each of the eight voices. Play uses the matching recording while Kokoro loads. If a clip is unavailable, Play falls back to local synthesis. For custom text, “Listen with” uses a local English system voice when available. Play and WAV export use the selected narrator. Cancel stops the download. Restricted chat frames wait for a user action.
+Opening Text to Speech starts preparing speech locally. Data Saver and 2G or 3G connections wait for Play. The panel stays editable during loading. The four built-in scripts have recordings for each of the eight voices. Play uses the matching recording while Kokoro loads. If a clip is unavailable, Play falls back to local synthesis. For custom text, “Listen with” uses a local English system voice when available. Play and WAV export use the selected narrator. Cancel stops the download. Restricted chat frames wait for a user action.
 
-On capable desktops Voice prefers the 326 MB WebGPU model. Automatic mode reuses cached CPU weights if the GPU model is missing. Phones, tablets, low-memory devices and browsers without hardware WebGPU use the 92 MB CPU version. Advanced settings let people override the default. In automatic mode Voice remembers processing time per second of speech for each version used in that browser. It prefers CPU if measured at least 15% faster and avoids WebGPU for a day after an automatic fallback. These local measurements contain no script or audio. Both half-precision variants produced invalid output in testing on Apple Metal. Moonshine uses quantized WebAssembly because it was faster in the sample transcription test.
+On capable desktops Text to Speech prefers the 326 MB WebGPU model. Automatic mode reuses cached CPU weights if the GPU model is missing. Phones, tablets, low-memory devices and browsers without hardware WebGPU use the 92 MB CPU version. Advanced settings let people override the default. In automatic mode Text to Speech remembers processing time per second of speech for each version used in that browser. It prefers CPU if measured at least 15% faster and avoids WebGPU for a day after an automatic fallback. These local measurements contain no script or audio. Both half-precision variants produced invalid output in testing on Apple Metal. Moonshine uses quantized WebAssembly because it was faster in the sample transcription test.
 
 Editing a passage reuses unchanged sentences from recent takes with the same voice and model. These takes stay in memory for the current page. Switching tools preserves drafts. A full reload clears the takes but can reuse downloaded models.
 
@@ -142,7 +142,7 @@ CPU=1 EDIT=1 node tests/audio-bench.mjs http://127.0.0.1:8787
 MIRROR=1 GPU=1 node tests/audio-bench.mjs http://127.0.0.1:8787
 ```
 
-Use `EDIT=1` to time a one-sentence revision after each Voice run. Compare the same browser, model and machine with other tests stopped. The playback clock starts at Play and stops when the new audio advances. The first run includes downloads. Check transfer bytes before comparing reloads. Run `npm run qa -- 'perf/'` to verify the exact WAV samples, generation count, idle artwork requests, tool switching and mask gestures.
+Use `EDIT=1` to time a one-sentence revision after each Text to Speech run. Compare the same browser, model and machine with other tests stopped. The playback clock starts at Play and stops when the new audio advances. The first run includes downloads. Check transfer bytes before comparing reloads. Run `npm run qa -- 'perf/'` to verify the exact WAV samples, generation count, idle artwork requests, tool switching and mask gestures.
 
 ## Serving model files
 

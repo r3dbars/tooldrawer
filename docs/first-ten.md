@@ -4,7 +4,7 @@ Proposed review order. Keep the existing catalog available. Work through one app
 
 | Order | What the person wants | Existing tool | What to check in the finished work |
 | --- | --- | --- | --- |
-| 1 | Turn my script or document into speech | Voice and Audiobook | Change a line after listening. Reopen the WAV and hear the new line once, in the selected voice. |
+| 1 | Turn my script or document into speech | Text to Speech and Audiobook | Change a line after listening. Reopen the WAV and hear the new line once, in the selected voice. |
 | 2 | Get a set of photos ready for my shop | Product Photos | Inspect each saved square for consistent scale, preserved edges and missing product parts. |
 | 3 | Find the moment we agreed on a date | Clip the Proof | Play the clip against the source. Keep the full quote, context and correct timestamp. |
 | 4 | Make a noisy recording easier to hear | Clean Audio | Compare at equal loudness. Listen for lost consonants and distorted speech. |
@@ -15,7 +15,7 @@ Proposed review order. Keep the existing catalog available. Work through one app
 | 9 | Share a copy without private details | Redact | Check every page visually, then search and extract text from the saved file for seeded personal details. |
 | 10 | Open | To be decided | Pick a task where the interactive app adds something a prompt alone cannot do. |
 
-## First review • Voice
+## First review • Text to Speech
 
 Ask for a short voiceover in chat. The panel should open with the approved script ready to play. Pick a voice, edit one line, replay that line and save. On the web, paste the same script and follow the same steps.
 

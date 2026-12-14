@@ -18,7 +18,7 @@ export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatD
     const url = new URL(buildVoiceWebUrl(web.origin, original, id));
     if (openVoiceLink) web.href = url.origin + url.pathname + url.search;
     browser.replaceChildren(web);
-    note.textContent = "To save audio, copy your text and open Voice in your browser.";
+    note.textContent = "To save audio, copy your text and open Text to Speech in your browser.";
     if (!openVoiceLink || !url.hash || draft() !== original) return;
     const open = button("Open with draft in browser", async () => {
       if (token !== revision || draft() !== original) return;
@@ -31,10 +31,10 @@ export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatD
       finally { open.disabled = false; }
       if (token === revision) {
         browser.replaceChildren(web);
-        note.textContent = "Couldn’t open the draft. Copy your text and open Voice in your browser.";
+        note.textContent = "Couldn’t open the draft. Copy your text and open Text to Speech in your browser.";
       }
     });
-    note.textContent = "For a WAV, open Voice in your browser with " + name + ". The link includes your chat draft.";
+    note.textContent = "For a WAV, open Text to Speech in your browser with " + name + ". The link includes your chat draft.";
     browser.replaceChildren(open);
   }
   const player = localPreview(panel, draft, handoff);
@@ -85,7 +85,7 @@ export function localPreview(panel, draft, handoff, finished) {
     if (finished) note.textContent = "";
     let say;
     try { say = current = new SpeechSynthesisUtterance(draft()); } catch {
-      note.textContent = finished ? "Press Play to use your selected voice." : "This device couldn’t start speech. Copy your text and open Voice in your browser.";
+      note.textContent = finished ? "Press Play to use your selected voice." : "This device couldn’t start speech. Copy your text and open Text to Speech in your browser.";
       return;
     }
     say.voice = voice;
@@ -94,7 +94,7 @@ export function localPreview(panel, draft, handoff, finished) {
     function failed() {
       if (current !== say) return;
       stop();
-      note.textContent = finished ? "Press Play to use your selected voice." : "Device playback failed. Copy your text and open Voice for playback and WAV.";
+      note.textContent = finished ? "Press Play to use your selected voice." : "Device playback failed. Copy your text and open Text to Speech for playback and WAV.";
     }
     timer = setTimeout(failed, 5000);
     say.onstart = () => { if (current === say) clearTimeout(timer); };

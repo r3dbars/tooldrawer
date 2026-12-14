@@ -32,7 +32,7 @@
               "description": "Turn a script into a WAV",
               "prompt": "Make a voiceover in ToolDrawer saying “The red kite sailed over the dunes.”",
               "tools_triggered": "read_aloud",
-              "expected_behavior": "Open Voice with the supplied sentence. Press Play, preview a different voice and save a WAV. Check the sentence and selected voice in the download."
+              "expected_behavior": "Open Text to Speech with the supplied sentence. Press Play, preview a different voice and save a WAV. Check the sentence and selected voice in the download."
             },
             {
               "description": "Remove a background",

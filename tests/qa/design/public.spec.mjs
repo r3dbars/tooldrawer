@@ -70,7 +70,7 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
       await follow(page, page.locator('main a[href="/privacy"]'), "/privacy");
       await follow(page, page.locator('header nav a[href="/terms"]'), "/terms");
       await follow(page, page.locator('footer a[href="/docs"]'), "/docs");
-      for (const [path, label] of [["/voice", "Voice"], ["/transcribe", "Transcribe"]]) {
+      for (const [path, label] of [["/voice", "Text to Speech"], ["/transcribe", "Transcribe"]]) {
         await follow(page, page.locator(`main a[href="${path}"]`), path);
         await expect(page.locator("#toolSwitchName")).toHaveText(label);
         await expect(page.getByRole("main")).toBeVisible();

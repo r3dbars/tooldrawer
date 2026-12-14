@@ -45,7 +45,7 @@ test("plugin starters and CLI examples match the submission and setup guides", a
   assert.ok(ui.shortDescription.trim() && ui.shortDescription.length <= 30);
   assert.ok(submission.includes(ui.shortDescription));
   assert.equal(ui.defaultPrompt.length, 3);
-  for (const [i, tool] of ["Voice", "Cutout", "Clean Audio"].entries())
+  for (const [i, tool] of ["Text to Speech", "Cutout", "Clean Audio"].entries())
     assert.ok(submission.split("\n").some(row => row.startsWith("| " + tool + " ·") && row.includes(ui.defaultPrompt[i])), tool);
   for (const { cmd } of CLI_COMMANDS) assert.ok(readme.includes(cmd), cmd);
   for (const host of ["claude", "chatgpt"]) for (const tool of TOOL_REGISTRY) {

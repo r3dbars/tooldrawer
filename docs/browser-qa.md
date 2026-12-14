@@ -26,7 +26,7 @@ Run `npm run qa -- --grep 'first swipe|stable spacing|native scrolling|tracks th
 
 - The mobile tests exercise the first swipe, rotate the screen, close and reopen the drawer, and check the smaller icons. They also pause the page's animation callbacks during a scroll. The plug, logo, drawer and setup button should stay in sync with the page. A separate run disables scroll timelines to exercise the canvas fallback.
 - The chat test resizes a simulated host after a long paste and checks synthetic transcript and photo results. It counts resize messages to catch a panel that keeps changing its own height.
-- The Voice test plays real speech, pauses and swipes up from the waveform. Only a tap or sideways drag should change the playback position.
+- The Text to Speech test plays real speech, pauses and swipes up from the waveform. Only a tap or sideways drag should change the playback position.
 
 On a phone, open `/?tour=1` and swipe while the title is still visible. The tour should move on that swipe. Let the browser toolbar hide and show as you scroll. The messages should stay in place. Scroll into the catalog, tap each tile, then scroll down and back up. The drawer should close and reopen. Check that “Add to your AI” rejoins the tool count as soon as you scroll back up. With Reduce Motion on, the drawer should stay still and its buttons should still respond. The browser tests do not measure frame delivery on a physical phone.
 
@@ -53,14 +53,14 @@ Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the 
 | Lost file or recording | `"@retry\|@mic\|dropping story"` | Retry interrupted intake, verify the transcript, and release late microphone grants. |
 | Setup or data handling | `"@connect\|@privacy\|@widget"` | Check the provider destination, denied clipboard access, late host input and synthetic markers in requests and browser storage. |
 
-The phone and tablet profiles in this suite run in Chrome. For a Safari check on an iPhone or simulator, open Voice, select Draft check, press Play, switch to Pitch while generation is in progress and press Play again. Expect only Pitch to finish. Pause and resume, switch back, and check that the toolbar leaves the controls and footer reachable. Keep signed-in Claude and ChatGPT checks separate.
+The phone and tablet profiles in this suite run in Chrome. For a Safari check on an iPhone or simulator, open Text to Speech, select Draft check, press Play, switch to Pitch while generation is in progress and press Play again. Expect only Pitch to finish. Pause and resume, switch back, and check that the toolbar leaves the controls and footer reachable. Keep signed-in Claude and ChatGPT checks separate.
 
 ## Run the swarm regressions
 
 Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic text and built-in samples. To isolate one case, append a filter such as `--grep "Shorten pauses"`.
 
 - **Search** checks that the homepage and drawer show the expected tool, hide an unrelated tool and keep the search phrase out of network requests. Run `npm run qa -- swarm/suggestions` to measure how often the expected tool appears anywhere in the results for the 250 synthetic requests in `tests/fixtures/search-phrases.json`. This is a regression set used during tuning. It measures visibility, not first place or task completion.
-- **Voice** tries two samples at 320 px, then checks that Undo sample restores the original draft and voice without requesting a model.
+- **Text to Speech** tries two samples at 320 px, then checks that Undo sample restores the original draft and voice without requesting a model.
 - **Spreadsheet** deletes a row or column, undoes the deletion and compares the downloaded CSV byte for byte with the edited copy.
 - **Extract** checks exact matches, formatting changes and a negated quote at 320 px. Editing the source must clear a stale highlight.
 - **Clean Audio** inserts three seconds of silence between two copies of the story sample and checks that Shorten pauses cuts more than a second from the saved WAV.
@@ -72,7 +72,7 @@ Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, micropho
 
 `npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and all 38 direct and 38 routed launches. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
-## Voice inside a chat
+## Text to Speech inside a chat
 
 Run `npm run qa -- --grep 'restricted Voice|real embedded resource|Grok Bot simulation'`. The T3 Code case uses a sandbox with scripts and forms enabled and an opaque origin. It checks the playback clock and decodes the exported Nova WAV. The other cases cover a normal origin, a refused frame, a mismatched frame identity and a local device voice. A device preview cannot export a Kokoro WAV.
 
@@ -80,19 +80,19 @@ The Grok Bot simulations use a scripts-only sandbox. One delays the player for s
 
 For client acceptance, use the full `https://tooldrawer.app/mcp` endpoint in T3 Code, Codex, Grok Bot, Claude and ChatGPT. Record the client version and release for each test. Start a fresh conversation and ask “Use ToolDrawer to read ‘The red kite sailed over the dunes.’ with Nova.” Verify that the panel shows the sentence and Nova, press Play, listen to the line and check the WAV. Record tool access, inline rendering, speech and export separately. If playback fails, record the visible message and use Device & privacy → Copy diagnostics. Keep drafts out of reports.
 
-## Reproduce a Voice complaint
+## Reproduce a Text to Speech complaint
 
 ```sh
 printf '%s\n' 'The price is $3.50. Read this twice.' > /tmp/td-example.txt
 QA_TEXT_FILE=/tmp/td-example.txt QA_WIDTH=390 QA_VOICE=Emma QA_SPEED=1.25 npm run qa -- --grep @repro
 ```
 
-Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Voice tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](../README.md#audio-performance). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
+Choose Heart, Bella, Nova, Sky, Michael, Adam, Emma or George. Speeds are 0.8, 1, 1.25 and 1.5. This local test types into the editor, renders and validates a WAV, plays it, pauses and resumes. Ordinarily Text to Speech tests request the smaller CPU model. To measure real cold and warm GPU or CPU runs, use the separate [benchmark](../README.md#audio-performance). First use needs network access for libraries, model weights and samples. A warm model cache alone does not prove offline startup.
 
 ## Review the evidence
 
 - `dist/qa/results.json` contains statuses, timings, failures and attachments. `npm run qa:report` opens the interactive local report. A new run replaces the previous default report. Set `QA_PORT=8940` to run on a different loopback port and preserve a separate `dist/qa-8940` report.
-- On failure, inspect the screenshot and run `npx playwright show-trace <path-to-trace.zip>` using the exact path in the output. The timeline includes events, DOM snapshots and network requests. Successful runs attach output files and Voice media events. Traces can contain test input, document pixels and model data. Keep them local.
+- On failure, inspect the screenshot and run `npx playwright show-trace <path-to-trace.zip>` using the exact path in the output. The timeline includes events, DOM snapshots and network requests. Successful runs attach output files and Text to Speech media events. Traces can contain test input, document pixels and model data. Keep them local.
 - Record the Git SHA, route or MCP tool name, test name, input, host profile and first incorrect observable result. For playback, compare the source, elapsed time and audio signal. A button label alone cannot prove sound.
 - For a new complaint, add a case to the closest spec. Reproduce the failure first and keep the case after fixing it. `fixture.mjs` supplies an isolated clipboard, real media events, file downloads, WAV signal checks, error monitoring and layout checks. Use `setInputFiles` with synthetic buffers as in `files.spec.mjs`. The embedded suite loads the actual MCP resource and drives it with JSON-RPC host messages.
 - Recheck the affected suite and the full suite. Browser tests use fresh Chrome contexts, muted output, synthetic microphone input, and simulated host permissions. Unexpected page writes and uncaught exceptions fail the tests. The setup test intercepts the settings destination to avoid editing accounts. The host tests use real processing and a local host adapter. They do not install a connector in a real account or establish compatibility with a particular iOS or Android release. Use the [host checklist](connector-submission.md) for those claims.

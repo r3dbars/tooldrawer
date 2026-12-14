@@ -172,7 +172,7 @@ test("@voice export before play, all twelve voices, cached selection and clear",
       await (accept ? dialog.accept() : dialog.dismiss());
     });
     await clear.click();
-    expect(message).toContain("discard Voice audio");
+    expect(message).toContain("discard Text to Speech audio");
   };
   await clearWith(false);
   expect((await media(page)).src).toBe([...urls][10]);
