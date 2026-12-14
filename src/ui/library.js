@@ -1,3 +1,4 @@
+import { offerPanelMetrics } from "../ui/metrics.js";
 import { canCompile } from "../tools/capabilities.js";
 import { downloadHint } from "../tools/studio.js";
 import { TOOL_REGISTRY, toolById, toolMatchesQuery } from "../tools/registry.js";
@@ -139,6 +140,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     el("p", "", "Favorites and recent tools store only tool IDs. Models download on first use." +
       (directoryBuild ? "" : " Clearing downloads also discards unsaved Text to Speech audio.")),
     storage, remove);
+  offerPanelMetrics(settings);
   settings.ontoggle = () => {
     if (settings.open) {
       details.textContent = capabilities();

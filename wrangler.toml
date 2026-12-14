@@ -12,3 +12,17 @@ routes = [
 [assets]
 directory = "./public"
 html_handling = "none"
+
+# Enable server counts and optional client reports independently after setup.
+[vars]
+MCP_METRICS = "off"
+APP_METRICS = "off"
+
+[[analytics_engine_datasets]]
+binding = "MCP_USAGE"
+dataset = "tooldrawer_mcp"
+
+[[ratelimits]]
+name = "EVENT_LIMIT"
+namespace_id = "41206"
+simple = { limit = 60, period = 60 }

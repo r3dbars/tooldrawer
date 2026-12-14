@@ -1,3 +1,4 @@
+import { begin, outcome } from "../ui/metrics.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
@@ -664,13 +665,16 @@ export function createVoiceTool({
     stopAudition();
     const take = state.activeTake;
     if (!take) return;
+    const report = outcome("playback");
     const attempt = ++playRevision;
     syncDeckHeader();
     try {
       await audio.play();
+      if (attempt === playRevision && take === state.activeTake) report("started");
     } catch (error) {
       if (attempt !== playRevision || take !== state.activeTake || error.name === "AbortError") return;
       setPlayingVisual(false);
+      report("blocked");
       deckLeft.textContent = "Audio ready. Tap Play to listen.";
       deckHeader.hidden = false;
     }
@@ -1039,9 +1043,15 @@ export function createVoiceTool({
     if (!raw || state.synthesizing) return null;
     if (!alternate.hidden) return null;
 
+    const script = scriptId(raw);
+    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready});
+    const start = performance.now();
+    const stats = {stage:"load",reused:0,mb:0,fallback:false};
+    let compute = 0;
     const key = takeKeyFor(state.voice.id, raw);
     const cached = takeCache.get(key);
     if (cached) {
+      finish("ready",{model:"cached",audio_s:Math.round(cached.total)});
       if (state.activeTakeKey !== key) applyTake(key, cached, true);
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
         seek(state.segs[jumpToSentence].start);
@@ -1055,7 +1065,6 @@ export function createVoiceTool({
     showError("");
     audio.pause();
     setPlayingVisual(false);
-    const script = scriptId(raw);
     const selected = script && preload?.script === script && preload.voice === state.voice.id ? preload : null;
     preload = null;
     // With decoded samples the actual play() runs inside the tap, including on iOS.
@@ -1095,6 +1104,8 @@ export function createVoiceTool({
           showVoiceStatus();
         };
         const report = event => {
+          if (event.phase === "fallback") stats.fallback = true;
+          if (event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
           if (job !== revision) return;
           if (typeof __SITE_BUILD__ === "undefined" && event.phase === "synthesis") {
             setProgress(45 + 55 * (i + event.fraction) / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
@@ -1112,9 +1123,11 @@ export function createVoiceTool({
           if (job !== revision) return null;
         }
         generating();
+        stats.stage = "infer";
         let out;
         if (clips) out = clips[i];
         else if (match) {
+          stats.reused++;
           const { take, seg } = match;
           // Copy only the sentence so the new WAV cannot pin an evicted take.
           const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
@@ -1125,10 +1138,12 @@ export function createVoiceTool({
             ? { text: sentences[i], voice: voice.speaker, quick: voice.quick }
             : { text: sentences[i], voice: voice.id };
           out = await engine.run(input, report);
+          compute += performance.now() - started;
           if (job === revision && model === modelSelect.value && !restricted && !voice.quick)
             recordVoiceSpeed(model, performance.now() - started, out.audio.byteLength / (2 * out.sampling_rate));
         }
         if (job !== revision) return null;
+        stats.first_ms ??= Math.round(performance.now()-start);
         if (!clips && model !== modelSelect.value) {
           // A WebGPU failure switched to CPU. Rebuild the prefix with one model.
           model = modelSelect.value;
@@ -1161,6 +1176,7 @@ export function createVoiceTool({
         pos += bins.length;
       }
       const total = cursorSec;
+      stats.stage = "output";
       const wavBlob = encodeWav(chunks, sampleRate);
       const url = (typeof __SITE_BUILD__ === "undefined" && grok()) ? await grokVoice.dataAudio(wavBlob) : URL.createObjectURL(wavBlob);
       if (job !== revision) return null;
@@ -1187,6 +1203,9 @@ export function createVoiceTool({
 
       applyTake(finalKey, take, true);
       showVoiceStatus();
+      finish("ready",{...stats,model:clips ? "recording" : voice.quick ? "quick" : model,
+        backend:!compute || restricted ? "other" : engine.backend.toLowerCase(),
+        compute_ms:Math.round(compute),audio_s:Math.round(total),chunks:sentences.length});
       onResult?.({ tool: "voice" });
 
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
@@ -1198,6 +1217,7 @@ export function createVoiceTool({
       return take;
     } catch (err) {
       if (job !== revision) return null;
+      finish("failed",stats,err);
       setSynthesizingVisual(false);
       setProgress(null);
       syncDeckHeader();
@@ -1210,6 +1230,8 @@ export function createVoiceTool({
       } else if (restricted && state.segs.length) alternatePlayback(true, err);
       else showError(modelError(err));
       return null;
+    } finally {
+      finish("cancelled",stats);
     }
   }
 

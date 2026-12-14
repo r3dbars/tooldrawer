@@ -1,3 +1,4 @@
+import { metric, connected } from "../ui/metrics.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./library.js";
 import { resolveTool, toolById } from "../tools/registry.js";
@@ -65,6 +66,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       return false;
     }
 
+    if (source) metric("host",source,{tool:id});
     const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
     const video = id === "transcribe" && youtubeId(payload.youtube_url);
@@ -192,6 +194,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   window.addEventListener("openai:set_globals", onGlobals);
   let closed = false;
   const cancel = () => {
+    metric("host","cancel");
     supersedeInputs();
     stopActiveTool();
   };
@@ -199,6 +202,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   app.onteardown = () => {
     if (closed) return {};
     closed = true;
+    metric("host","closed");
     app.removeEventListener("toolcancelled", cancel);
     app.ontoolinput = app.ontoolresult = app.onhostcontextchanged = undefined;
     pending.length = 0;
@@ -218,6 +222,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (!lastPrefill && !state.chosePanel) fallback();
     else stopFallback();
     state.connected = true;
+    connected(app.getHostVersion?.()?.name, app.getHostCapabilities?.());
     for (const tool of state.mountedTools.values()) tool.onHostConnected?.();
-  }, fallback);
+  }, () => { metric("host","failed"); fallback(); });
 }

@@ -1,3 +1,4 @@
+import { opened, startMetrics, metric, outcome } from "../ui/metrics.js";
 import { assetBase } from "../tools/examples.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";
@@ -120,6 +121,7 @@ function canSendContext() {
 
 async function sendSilentContext({ summary, structured }) {
   if (!canSendContext()) return false;
+  const report = outcome("host");
   try {
     // Silent handoff: adds context for the model without posting a chat message.
     const formats = app.getHostCapabilities().updateModelContext;
@@ -127,8 +129,10 @@ async function sendSilentContext({ summary, structured }) {
       ...(formats.text && { content: [{ type: "text", text: summary }] }),
       ...(formats.structuredContent && { structuredContent: structured }),
     }, { timeout: 15000 });
+    report(result.isError ? "context_failed" : "context_sent");
     return !result.isError;
   } catch {
+    report("context_failed");
     return false;
   }
 }
@@ -188,6 +192,7 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (app && prevId !== tabId)
     hostNotice(toolById(tabId).label + " opened");
   state.activeTab = tabId;
+  opened(tabId, playSound ? "switch" : updateUrl && app ? "host" : "route");
   if ((directoryBuild && state.standalone) || (app && (prevId !== tabId || state.connected))) remember(tabId);
   if (playSound) tick(true);
 
@@ -577,6 +582,9 @@ async function clearDownloads(control) {
 }
 
 function showLibrary() {
+  // The standalone build uses the website home. Only chat and the focused
+  // directory build mount a library inside the panel.
+  if (typeof __SITE_BUILD__ !== "undefined") return;
   if (state.mountedTools.get(state.activeTab)?.isRecording) {
     hostNotice("Finish recording before switching tools.", true);
     return;
@@ -597,6 +605,7 @@ function showLibrary() {
   }
   voiceModes.hidden = true;
   state.activeTab = "home";
+  opened("home","library");
   panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
   switchNameEl.textContent = "All tools";
   switchIconEl.replaceChildren();
@@ -638,6 +647,9 @@ function setupDrawer() {
     else openDrawer(switchBtn);
   });
 
+  drawerSearch.addEventListener("change", () => {
+    if (drawerSearch.value.trim()) metric("action_taken",drawerCount.textContent.startsWith("0 ") ? "search_empty" : "search_hit");
+  });
   drawerSearch.addEventListener("input", () => {
     state.drawerQuery = drawerSearch.value;
     state.drawerIntent = workflowIntent(state.drawerQuery) || intentFor(state.drawerQuery);
@@ -893,6 +905,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
   state.grokVoice = grokVoice;
   app = host;
   const embedded = app && window.self !== window.top;
+  startMetrics(embedded ? "panel" : "app", !!embedded);
   // Upgrade the static, no-script heading into the same switcher in both hosts.
   const heading = introEl.querySelector("h1");
   heading.replaceChildren(switchBtn);

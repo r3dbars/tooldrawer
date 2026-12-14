@@ -1,3 +1,4 @@
+import { collect, observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeResponse } from "./youtube.js";
@@ -509,21 +510,21 @@ function corsHeaders() {
 }
 
 function jsonRpcOk(id, result) {
-  return new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), {
+  return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), {
     status: 200,
     headers: {
       "content-type": "application/json",
       "cache-control": "no-store",
       ...corsHeaders(),
     },
-  });
+  }), result);
 }
 
 function jsonRpcError(id, code, message) {
-  return new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), {
+  return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), {
     status: 200,
     headers: { "content-type": "application/json", ...corsHeaders() },
-  });
+  }), null, code);
 }
 
 async function handleRpc(msg, request) {
@@ -719,7 +720,7 @@ function htmlResponse(method, html, cacheControl = "no-store", headers = {}) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === "www.tooldrawer.app") {
       url.hostname = "tooldrawer.app";
@@ -727,6 +728,7 @@ export default {
     }
     const isReadMethod = request.method === "GET" || request.method === "HEAD";
 
+    if (url.pathname === "/api/events") return collect(request, env, ctx);
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: corsHeaders() });
     }
@@ -913,16 +915,28 @@ ${urls.join("\n")}
         return new Response(null, { status: 204, headers: corsHeaders() });
       }
       if (request.method === "POST") {
+        async function measured(message, batch = false) {
+          const start = Date.now();
+          let response;
+          try {
+            response = await handleRpc(message, request);
+            return response;
+          } finally {
+            observeRpc(env, request, message, response, Date.now() - start, resourceHost(request), batch);
+          }
+        }
         let body;
         try {
           body = await request.json();
         } catch {
-          return jsonRpcError(null, -32700, "Parse error");
+          const response = jsonRpcError(null, -32700, "Parse error");
+          observeRpc(env, request, {method:"parse_error"}, response, 0, resourceHost(request));
+          return response;
         }
         if (Array.isArray(body)) {
           const results = [];
           for (const item of body) {
-            const r = await handleRpc(item, request);
+            const r = await measured(item, true);
             if (r.status === 200) results.push(await r.json());
           }
           return new Response(JSON.stringify(results), {
@@ -930,7 +944,7 @@ ${urls.join("\n")}
             headers: { "content-type": "application/json", ...corsHeaders() },
           });
         }
-        return handleRpc(body, request);
+        return measured(body);
       }
     }
 

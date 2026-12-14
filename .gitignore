@@ -7,3 +7,6 @@ dist/
 .env.*
 src/worker/html.generated.js
 public/models/
+
+.dev.vars
+.dev.vars.*

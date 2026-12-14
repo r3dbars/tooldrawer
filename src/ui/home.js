@@ -1,3 +1,4 @@
+import { startMetrics, metric } from "../ui/metrics.js";
 import { initCatalog } from "./catalog.js";
 import { initShowcase } from "./showcase.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
@@ -7,6 +8,13 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
 
 (function () {
   "use strict";
+  startMetrics("home");
+  document.addEventListener("click", e => {
+    const card = e.target.closest("[data-tool-card]");
+    if (card) metric("action_taken","tool_card",{tool:card.dataset.tool});
+    else if (e.target.closest(".skip")) metric("action_taken","tour_skip");
+    else if (e.target.closest("[data-open-add]")) metric("action_taken","setup");
+  });
   void takeAudio().catch(() => {});
   var doc = document;
   var root = doc.documentElement;
@@ -247,9 +255,11 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
       var text = source && source.textContent;
       if (!text) return;
       copyText(text).then(function () {
+        metric("action_taken","copied");
         flash(copyBtn);
         if (key === "mcp") byId("copyHelp").hidden = true;
       }, function () {
+        metric("action_taken","copy_failed");
         if (key !== "mcp") return toast("Copy did not work here. Select the text and copy it by hand.");
         byId("copyHelp").hidden = false;
         if (!modal.hidden) selectForCopy(source);

@@ -1,3 +1,4 @@
+import { begin, metric } from "../ui/metrics.js";
 import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView } from "./youtube.js";
@@ -510,6 +511,9 @@ export function createTranscribeTool({
     $(".yt-view")?.remove();
     outputEl.hidden = false;
     keepTake(null);
+    const finish = begin("transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready});
+    const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
+    let processed = 0, compute = 0;
     const take = kind ? { blob: source, name: filename, kind } : null;
     const current = job = new AbortController();
     setBusy(true);
@@ -523,6 +527,7 @@ export function createTranscribeTool({
       "Could not load the sample. Check your connection or choose a file.";
     const timeout = setTimeout(() => {
       if (job !== current) return;
+      finish("timeout",stats);
       cancelJob();
       keepTake(take);
       showError(failure);
@@ -547,12 +552,15 @@ export function createTranscribeTool({
       if (job !== current) return;
       failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
       setProgress(6, "Decoding audio…");
+      stats.stage = "decode";
       const pcm = await decodeTo16kMono(buffer);
       clearTimeout(timeout);
       if (job !== current) return;
       if (sampleCopy) sampleCache.put(SAMPLE_CLIP_URL, sampleCopy).catch(() => {});
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
+      stats.audio_s = Math.round(durationSec);
+      stats.stage = "load";
       const chunkLen = CHUNK_SECONDS * TARGET_SR;
       const totalChunks = Math.ceil(pcm.length / chunkLen);
       const segments = [];
@@ -571,7 +579,12 @@ export function createTranscribeTool({
         if (kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
         if (!slice) continue;
         heardAudio = true;
+        const seconds = slice.length / TARGET_SR;
+        let began = performance.now();
+        stats.stage = engine.ready ? "infer" : "load";
         const res = await engine.run(slice, event => {
+          if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
+          if(event.phase === "ready") { stats.stage = "infer"; began = performance.now(); }
           if (job !== current) return;
           if (event.phase === "ready") {
             onCacheChanged?.();
@@ -583,11 +596,18 @@ export function createTranscribeTool({
           }
         });
         if (job !== current) return;
+        compute += performance.now()-began;
+        processed += seconds;
+        stats.compute_ms = Math.round(compute);
+        stats.processed_s = Math.round(processed);
+        stats.chunks++;
         const text = res.text.trim();
+        if (!text) stats.empty++;
         if (text) segments.push(totalChunks > 1 ? `[${fmtPad(i * CHUNK_SECONDS)}] ${text}` : text);
       }
       if (kind === "tab" && !heardAudio) {
         setProgress(null);
+        finish("empty",stats);
         showError("No sound captured. Choose YouTube, share tab audio and play the video.");
         return;
       }
@@ -604,15 +624,18 @@ export function createTranscribeTool({
       setProgress(null);
       progLabel.textContent = "Done";
       announce(words ? "Transcript ready" : lastTranscript);
+      finish(words ? "ready" : "empty",stats);
       onResult?.({ tool: "transcribe" });
     } catch (err) {
       if (job !== current) return;
       setProgress(null);
       keepTake(take);
+      finish("failed",stats,err);
       if (!failure) recordBlock("transcribe", "model-run");
       showError(failure || modelError(err));
       if (!failure && !isStandalone()) errEl.append(" Open ", browserLink(), " to try in a browser.");
     } finally {
+      finish("cancelled",stats);
       clearTimeout(timeout);
       if (job === current) {
         job = null;
@@ -702,6 +725,7 @@ export function createTranscribeTool({
       const interrupt = () => {
         if (recorder !== recording) return;
         stopRecording();
+        metric("issue","recording_interrupted",{tool:"transcribe"});
         showError("Recording stopped unexpectedly. Try again or use Choose audio.");
       };
       recording.onerror = interrupt;

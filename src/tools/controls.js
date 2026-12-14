@@ -1,3 +1,4 @@
+import { outcome } from "../ui/metrics.js";
 import { directoryBuild } from "../edition.js";
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -74,6 +75,10 @@ function showSave(ok) {
   return ok;
 }
 export function save(blob, name) {
+  const report = outcome("export");
+  const kind = blob.type.split("/")[0];
+  report("requested",{format:["audio","video","image","text","application"].includes(kind)?kind:"other",
+    bytes_mb:Math.min(1024,Math.ceil(blob.size/1e6))});
   if (hostSave) return hostSave(blob, name).then(showSave);
   const a = el("a");
   a.download = name;
@@ -82,6 +87,7 @@ export function save(blob, name) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  report("browser_started");
   return showSave(true);
 }
 // A native chooser can return after host cancellation or a panel switch.

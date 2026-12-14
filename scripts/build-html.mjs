@@ -106,7 +106,9 @@ ${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", 
 });`);
 // A final compression pass keeps both self-contained chat resources under
 // the host payload budget. The website and chat share the same interaction code.
-const chatHtml = async source => makeHtml((await minify(source, { ecma: 2022, toplevel: true, compress: { passes: 3 } })).code);
+// Omit only static Zod documentation strings from the embedded SDK. Runtime
+// validators and the MCP server’s model-facing descriptions stay intact.
+const chatHtml = async source => makeHtml((await minify(source.replace(/\.describe\("(?:[^"\\]|\\.)*"\)/g, ""), { ecma: 2022, toplevel: true, compress: { passes: 3 } })).code);
 const html = await chatHtml(embedded);
 const directoryHtml = await chatHtml(compactMarkup(await directory.outputs[0].text()));
 const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);

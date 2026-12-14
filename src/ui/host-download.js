@@ -1,3 +1,4 @@
+import { outcome } from "../ui/metrics.js";
 // Only installed in the MCP frame. A host save shares file contents, even
 // when it posts no chat message. Never retry it without another confirmation.
 import { el, button, line, setHostSave, browserLink } from "../tools/controls.js";
@@ -35,6 +36,8 @@ export function installHostDownloads(app) {
   let pending;
   setHostSave(async (blob, name) => {
     if (pending) return false;
+    const report = outcome("export");
+    let status = "declined";
     const dialog = pending = el("dialog", "host-save");
     const content = el("div", "studio");
     const message = el("div", "note");
@@ -80,6 +83,7 @@ export function installHostDownloads(app) {
     }
 
     async function download() {
+      status = "unconfirmed";
       actions.replaceChildren(close);
       close.textContent = "Stop waiting";
       close.focus();
@@ -95,9 +99,12 @@ export function installHostDownloads(app) {
         if (!result.isError) return dialog.close("saved");
       } catch (error) {
         if (!dialog.open) return;
-        if (error.code === -32001 || /timed? ?out/i.test(error.message))
+        if (error.code === -32001 || /timed? ?out/i.test(error.message)) {
+          status = "timeout";
           return fallback("The chat app did not confirm the save. Check Downloads before retrying.");
+        }
       }
+      status = "failed";
       await fallback("Download did not finish. You can try again.");
     }
 
@@ -116,9 +123,11 @@ export function installHostDownloads(app) {
         }
         actions.append(button("Save via chat app", download, true));
       } else {
+        status = "unsupported";
         await fallback("This chat cannot save files.");
       }
       await closed;
+      report(dialog.returnValue === "saved" ? "host_confirmed" : status);
       return dialog.returnValue === "saved";
     } finally {
       controller.abort();

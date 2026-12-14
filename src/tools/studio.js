@@ -1,3 +1,4 @@
+import { begin } from "../ui/metrics.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { sortNotes } from "./notes.js";
 import { samples, openReview } from "./review.js";
@@ -134,12 +135,14 @@ export function mountDrawer(tool, options) {
     notice.textContent = "";
     view();
   }
-  async function run(work) {
+  async function run(work, source = "step") {
     if (job) return;
+    const finish = begin(tool.id, source);
     const local = (job = new AbortController()),
       signal = local.signal,
       start = urls.length;
     signal.onabort = () => {
+      finish("cancelled");
       for (const url of urls.splice(start)) URL.revokeObjectURL(url);
     };
     const ctx = {
@@ -180,10 +183,12 @@ export function mountDrawer(tool, options) {
       signal.throwIfAborted();
       retry.onclick = null;
       notice.textContent = "";
+      finish("step_complete");
       options.onResult?.();
       options.onCacheChanged?.();
     } catch (e) {
       if (!signal.aborted) {
+        finish(executionBlocked(e) ? "blocked" : "failed", {stage:"work"}, e);
         local.abort();
         recordBlock(tool.id, executionBlocked(e) ? "runtime-blocked" : "processing");
         if (executionBlocked(e)) unavailable("Local processing blocked. Open ");
@@ -253,7 +258,7 @@ export function mountDrawer(tool, options) {
         default:
           return documentTool(ctx, files);
       }
-    });
+    }, sample ? "sample" : "file");
   };
   if (["private-copy", "feedback", "support-ticket", "listening-queue"].includes(tool.id) || samples[tool.id] || tool.id === "redact" || tool.id === "audiobook") {
     const [hint, action] = {
