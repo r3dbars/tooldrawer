@@ -10,9 +10,9 @@ body[data-panel=voice] #play{background:transparent;box-shadow:none;--face:#ff63
 body[data-panel=voice] .transport button.wav{--face:var(--purple);--wall:#351880}
 .transport button:active{transform:none}
 .transport .wav .cap{gap:6px}
-#choose,.item,.hear,#listen{transition:translate .12s,box-shadow .12s}
+#choose,.item,.hear{transition:translate .12s,box-shadow .12s}
 @media(prefers-reduced-motion:no-preference){
-  #choose[data-down],.item:has(.pick[data-down]),.hear[data-down],#listen[data-down]{translate:0 2px;box-shadow:inset 0 2px 3px #28104220}
+  #choose[data-down],.item:has(.pick[data-down]),.hear[data-down]{translate:0 2px;box-shadow:inset 0 2px 3px #28104220}
 }
 #sound svg{width:23px;height:23px}
 #note:empty{display:none}

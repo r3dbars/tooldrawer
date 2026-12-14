@@ -20,43 +20,6 @@ const playLabel=$("#play .cap") || play;
 const canvas=$("canvas"),ctx=canvas.getContext("2d"), status=$("#status"), choose=$("#choose");
 let selected=voices[0], worker, engine, ready=false, job=0, pending=false, loadingTimer, preview, active, frame, bars=[];
 let resultUrl;
-// Offer an explicit, local-only way to listen while the chosen WAV renders.
-const listen=$("#listen");
-let speaking, speechTimer;
-function localVoice(){
-  const voices=window.speechSynthesis?.getVoices().filter(v=>v.localService && /^en(-|_|$)/i.test(v.lang));
-  return voices?.find(v=>v.default) || voices?.[0];
-}
-function stopLocal(){
-  clearTimeout(speechTimer);
-  if(speaking){speaking=null;speechSynthesis.cancel()}
-  listen.hidden=true;
-}
-function offerLocal(){
-  const voice=localVoice();
-  if(!voice || speaking || parts.length || resultUrl || !box.value.trim() || box.value.trim()===example)return;
-  listen.hidden=false;
-  listen.textContent="Listen now with "+voice.name;
-}
-listen.onclick=()=>{
-  if(speaking){stopLocal();offerLocal();return}
-  const voice=localVoice();
-  if(!voice)return;
-  const say=speaking=new SpeechSynthesisUtterance(box.value.trim());
-  say.voice=voice;say.lang=voice.lang;say.rate=+speed.value;
-  listen.textContent="Stop preview";
-  const finish=()=>{
-    if(speaking!==say)return;
-    clearTimeout(speechTimer);speaking=null;listen.hidden=true;
-    if(!resultUrl)offerLocal();
-  };
-  say.onend=finish;
-  say.onerror=()=>{finish();listen.hidden=true};
-  say.onstart=()=>clearTimeout(speechTimer);
-  speechTimer=setTimeout(()=>{if(speaking===say)stopLocal()},5000);
-  speechSynthesis.speak(say);
-};
-window.speechSynthesis?.addEventListener("voiceschanged",()=>{offerLocal()});
 // Transfers belong to the page, never to the disposable synthesis worker.
 const downloads = new Worker("/downloads.mjs", {type:"module"});
 const progress=new Map();
@@ -228,7 +191,7 @@ function finishPlayback(){
   playLabel.textContent="↻ Replay";draw();reading(false);
 }
 function tryStart(){
-  if(!waiting || !streaming() || !parts.length || drag || speaking)return;
+  if(!waiting || !streaming() || !parts.length || drag)return;
   const rate=+speed.value;
   if(pending && (holdUntilComplete || !forecast.canStart(duration-queue.offset,rate,(performance.now()-arrived)/1000)))return;
   if(queue.ctx?.state!=="running"){
@@ -237,7 +200,7 @@ function tryStart(){
     forecast=null;waiting=false;
     audio.src=resultUrl;audio.currentTime=queue.offset;resume();return;
   }
-  waiting=false;listen.hidden=true;$("#note").textContent="";
+  waiting=false;$("#note").textContent="";
   if(queue.offset>=duration)queue.offset=0;
   queue.start(parts,rate);
   status.textContent="";playLabel.textContent="Pause";
@@ -264,7 +227,6 @@ function scrub(e){
 }
 track.onpointerdown=e=>{
   if(!duration||drag||e.button!==0)return;
-  stopLocal();
   track.setPointerCapture(e.pointerId);
   drag={id:e.pointerId,time:timeNow(),duration,ready:forecast?.fraction||1,bounds:canvas.getBoundingClientRect(),playing:running()||waiting};
   pause();reading(true);track.classList.add("dragging");scrub(e);
@@ -312,16 +274,13 @@ function appendPart({part,line,total,index,units,render,cached}){
     resultUrl=URL.createObjectURL(encodeWav(parts.map(p=>p.bytes),24000));
     save.href=resultUrl;save.download="ToolDrawer-"+selected.name+".wav";save.removeAttribute("aria-disabled");
     track.classList.remove("loading");status.textContent="";$("#note").textContent="";
-    if(!speaking)listen.hidden=true;
     updateProgress();
   }
   if(!streaming()){
     waiting=false;
     audio.src=resultUrl;
-    if(speaking){status.textContent=selected.name+" is ready";playLabel.textContent="▶ Play"}
-    else resume();
+    resume();
   }else if(queue.playing)queue.append(parts[index]);
-  else if(speaking){waiting=false;playLabel.textContent="▶ Play"}
   else tryStart();
   draw();
 }
@@ -333,7 +292,7 @@ function cancelWorker(){
   clearTimeout(loadingTimer);worker?.terminate();worker=engine=null;ready=false;updateProgress();
 }
 function reset(){
-  stopLocal();$("#note").textContent="";
+  $("#note").textContent="";
   ++job;
   scrubber.end(false);demoSamples=null;startedAt=0;
   reading(false);drag=null;waiting=false;track.classList.remove("dragging");
@@ -351,7 +310,7 @@ function reset(){
   status.textContent="";bars=[];updateProgress();draw();
 }
 function fail(){
-  reset();offerLocal();
+  reset();
   cancelWorker();pending=false;playLabel.textContent="↻ Retry";status.textContent="Couldn’t read this text";
   $("#note").textContent="Check your connection or try a shorter line.";
 }
@@ -399,8 +358,7 @@ async function show(url){
   save.href=url;save.download="ToolDrawer-"+selected.name+".mp3";
   save.removeAttribute("aria-disabled");
   $("#note").textContent="";
-  if(speaking)status.textContent=selected.name+" is ready";
-  else {listen.hidden=true;resume()}
+  resume();
   try{
     const bytes=await (await fetch(url)).arrayBuffer();
     const decoded=await new OfflineAudioContext(1,1,24000).decodeAudioData(bytes);
@@ -419,7 +377,7 @@ async function show(url){
   }catch{} // Some hosts can play MP3 without exposing decoded PCM.
 }
 play.onclick=()=>{
-  stopSample();stopLocal();$("#note").textContent="";
+  stopSample();$("#note").textContent="";
   if(waiting){cancelWorker();reset();return}
   if(running()){pause();return}
   if(streaming()){
@@ -432,13 +390,13 @@ play.onclick=()=>{
   // reject the first play after the worker finishes.
   queue.unlock();
   box.scrollTop=0;
-  pending=waiting=true;offerLocal();track.classList.add("loading");draw();
+  pending=waiting=true;track.classList.add("loading");draw();
   audio.src=silence;
   audio.play().catch(()=>{});
   playLabel.textContent="Cancel";status.textContent="Preparing "+selected.name+"…";
   start();if(ready)generate();else updateProgress();
 };
-box.oninput=()=>{reset();updateProgress();offerLocal()};
+box.oninput=()=>{reset();updateProgress()};
 $("#done").onmousedown=e=>e.preventDefault();
 $("#done").onclick=()=>{box.blur();$("#done").blur()};
 $("#example").onclick=()=>{box.value=example;reset();box.focus()};
@@ -459,7 +417,7 @@ box.addEventListener("pointerup",event=>{
   lastTap=event.timeStamp;
 });
 function select(v){
-  if(selected!==v){reset();selected=v;$("#note").textContent="";warm();updateProgress();offerLocal()}
+  if(selected!==v){reset();selected=v;$("#note").textContent="";warm();updateProgress()}
   choose.innerHTML='<span class="avatar" style="--tone:#5424df">'+[9,19,27,16,9].map(h=>'<i style="height:'+h+'px"></i>').join("")+'</span><span><strong>'+v.name+'</strong><small>'+v.tone+'</small></span><b>Change voice ⌄</b>';
   document.querySelectorAll(".pick").forEach((b,i)=>b.setAttribute("aria-pressed",voices[i]===v));
   if(modal.open)modal.close();
@@ -494,10 +452,10 @@ for(const [title,hint,items] of [["Studio","Natural narration",voices.slice(0,8)
 choose.onclick=()=>{
   if(pending&&!parts.length)reset();
   pause();
-  stopLocal();modal.showModal();modal.scrollTop=0;
+  modal.showModal();modal.scrollTop=0;
 };
 $("#close").onclick=()=>modal.close();
 modal.onclose=stopSample;
-window.onpagehide=()=>{stopLocal();stopSample();pause();cancelWorker();if(pending)reset()};
+window.onpagehide=()=>{stopSample();pause();cancelWorker();if(pending)reset()};
 document.addEventListener("visibilitychange",()=>{if(!document.hidden){if(!worker)warm();tick()}});
 select(selected);reset();warm();

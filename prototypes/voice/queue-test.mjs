@@ -9,6 +9,10 @@ for (const engine of [chromium,webkit]) {
     const errors=[];
     p.on("pageerror",e=>errors.push(e.message));
     await p.addInitScript(()=>{
+      // Reproduce the extra system-voice offer on devices with English speech.
+      Object.defineProperty(window,"speechSynthesis",{value:Object.assign(new EventTarget(),{
+        getVoices:()=>[{name:"Samantha",lang:"en-US",localService:true}]
+      })});
       window.starts=[];
       const start=AudioBufferSourceNode.prototype.start;
       AudioBufferSourceNode.prototype.start=function(time,offset=0){
@@ -35,7 +39,11 @@ for (const engine of [chromium,webkit]) {
     });
     await p.goto(process.argv[2]||"http://localhost:9289/keys");
     await p.locator("textarea").fill("The sun is out. We walked to the park. The grass was green. The sky was blue. Time to go back.");
+    const fallback=p.getByText(/Listen now with/i);
+    assert.equal(await fallback.count(),0);
     await p.locator("#play").tap();
+    await p.evaluate(()=>speechSynthesis.dispatchEvent(new Event("voiceschanged")));
+    assert.equal(await fallback.count(),0);
     await p.waitForFunction(()=>document.querySelector("#track").style.getPropertyValue("--filled")==="40%");
     assert.equal(await p.evaluate(()=>starts.length),0);
     await p.waitForFunction(()=>document.querySelector("#play").textContent.includes("Replay"),null,{timeout:17000});

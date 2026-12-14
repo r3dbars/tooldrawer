@@ -11,7 +11,7 @@ header.insertAdjacentHTML("beforeend",`<button id="sound" aria-label="Button sou
 </button>`);
 setupSound({volume:buttonVolume,defaultOn:true,storageKey:"td-read-aloud-sound"});
 setupTapeKeys({useThock:key=>key.matches(".transport button")});
-const actions={choose:"open",close:"close",done:"done",edit:"edit",example:"example",listen:"listen"};
+const actions={choose:"open",close:"close",done:"done",edit:"edit",example:"example"};
 document.addEventListener("click",event=>{
   const key=event.target.closest("button");
   if(!key || key.disabled || !event.isTrusted)return;
