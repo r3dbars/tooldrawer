@@ -116,7 +116,7 @@ export function metric(event, action, data = {}) {
 }
 
 export function startMetrics(page, embedded = false) {
-  panel = embedded;
+  panel = typeof __SITE_BUILD__ === "undefined" && embedded;
   if (!panel) {
     const sync = () => {
       try {
@@ -142,7 +142,7 @@ export function startMetrics(page, embedded = false) {
 }
 
 export function offerPanelMetrics(settings) {
-  if (!panel) return;
+  if (typeof __SITE_BUILD__ !== "undefined" || !panel) return;
   const label = document.createElement("label");
   const box = document.createElement("input");
   box.type = "checkbox";
@@ -165,6 +165,7 @@ export function opened(id, action) {
 }
 
 export function connected(name, caps) {
+  if (typeof __SITE_BUILD__ !== "undefined") return;
   if (typeof name !== "string") name = "";
   client =
     ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||

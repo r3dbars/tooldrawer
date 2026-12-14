@@ -36,6 +36,8 @@ function write(key, ids) {
   try { localStorage.setItem(prefix + key, JSON.stringify(ids)); } catch { /* Session only. */ }
 }
 export function remember(id) {
+  // Standalone routes use the site catalog and never mount this panel.
+  if (typeof __SITE_BUILD__ !== "undefined") return;
   if (toolById(id)) write("recent", [id, ...list("recent").filter(x => x !== id)].slice(0, 5));
 }
 
