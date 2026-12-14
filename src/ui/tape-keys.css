@@ -165,3 +165,7 @@
   #v-playBtn[aria-label=Play] .cap:after{content:"Play"}
   #v-playBtn[aria-label=Pause] .cap:after{content:"Pause"}
 }
+@media screen and (max-height:510px) {
+  .app [data-panel=voice] :is(.deck,.voices,.transport){margin-block:6px}
+  .app [data-panel=voice] .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
+}

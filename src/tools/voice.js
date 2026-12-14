@@ -1,3 +1,4 @@
+import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { begin, outcome } from "../ui/metrics.js";
 import { voiceFrame } from "./voice-frame.js";
@@ -181,10 +182,37 @@ export function createVoiceTool({
   import("../ui/feedback.js").then(fx => {
     scrubber = new fx.Scrubber();
     cue = fx.cue;
-    auditions = fx.createAuditions(assetBase, () => { audio.pause(); device?.stop(); }, showError);
+    auditions = fx.createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
   }).catch(() => {});
   let pcm, resumeDrag;
   const audio = new Audio();
+  // The queue owns playback only until the first pause/seek after rendering.
+  // HTMLAudio remains the single replay, scrub and export timeline.
+  let stream;
+  const queue = new SpeechQueue(() => {
+    if (!stream) return;
+    if (state.synthesizing) {
+      stream.stalled = true;
+      setPlayingVisual(false);
+      playBtn.disabled = true;
+      playBtn.setAttribute("aria-label", "Buffering");
+      return;
+    }
+    stopStream();
+    syncUI();
+  });
+  function stopStream() {
+    if (!stream) return;
+    queue.pause();
+    stream = null;
+    state.t = queue.offset;
+    if (state.activeTake) audio.currentTime = state.t;
+    setPlayingVisual(false);
+  }
+  function pausePlayback() {
+    stopStream();
+    audio.pause();
+  }
   audio.preload = "auto";
   audio.preservesPitch = true;
 
@@ -551,7 +579,7 @@ export function createVoiceTool({
   function currentPos() {
     const segs = state.segs;
     const t = state.t + 1e-4;
-    let idx = 0, end = segs.length;
+    let idx = 0, end = stream && !state.activeTake ? stream.parts.length : segs.length;
     while (idx + 1 < end) {
       const mid = (idx + end) >>> 1;
       if (segs[mid].start <= t) idx = mid;
@@ -565,7 +593,7 @@ export function createVoiceTool({
 
   function updateReader() {
     if (state.editing || !state.segs.length || !state.segs[0].el) return;
-    if (!state.activeTake) {
+    if (!state.activeTake && !stream) {
       state.segs.forEach((s) => {
         s.el.classList.remove("past", "active");
         s.wEls.forEach((w) => w.classList.remove("on"));
@@ -613,7 +641,7 @@ export function createVoiceTool({
     copyBtn.disabled = !state.text.trim();
     sendBtn.disabled = sending || copyBtn.disabled;
     for (const btn of keysEl.querySelectorAll(".hear")) btn.disabled = state.synthesizing;
-    playBtn.disabled = state.synthesizing || !state.segs.length;
+    playBtn.disabled = (state.synthesizing && !stream) || !state.segs.length;
     wavBtn.hidden = (typeof __SITE_BUILD__ === "undefined" && grok()) && !canDownload?.();
     wavBtn.disabled = state.synthesizing || !state.segs.length;
 
@@ -819,8 +847,8 @@ export function createVoiceTool({
   function frame(now) {
     raf = 0;
     let again = false;
-    if (state.playing && state.activeTake) {
-      state.t = clamp(audio.currentTime || 0, 0, state.total);
+    if (state.playing && (state.activeTake || stream)) {
+      state.t = stream ? queue.time : clamp(audio.currentTime || 0, 0, state.total);
       // Leave control states and keyboard order alone while the playhead moves.
       updateReader();
       updatePosition();
@@ -840,7 +868,7 @@ export function createVoiceTool({
   }
 
   function setPlayingVisual(on) {
-    if (on && (state.synthesizing || audio.src !== state.activeTake?.url || audio.paused)) return;
+    if (on && !queue.playing && (state.synthesizing || audio.src !== state.activeTake?.url || audio.paused)) return;
     state.playing = on;
     playBtn.classList.toggle("is-playing", on);
     playBtn.setAttribute("aria-label", on ? "Pause" : "Play");
@@ -964,6 +992,7 @@ export function createVoiceTool({
     });
   }
   function cancelSynthesis(keepLoad = false) {
+    stopStream();
     clipRequest?.abort();
     clipRequest = null;
     clearTimeout(releaseTimer);
@@ -976,6 +1005,9 @@ export function createVoiceTool({
       if (background && !state.synthesizing) finishPreparation();
     }
     if (!state.synthesizing) return;
+    state.t = 0;
+    buildPreviewTimeline();
+    if (!state.editing) buildReader();
     revision++;
     setSynthesizingVisual(false);
     setProgress(null);
@@ -1051,9 +1083,12 @@ export function createVoiceTool({
     setSynthesizingVisual(true);
     clearTimeout(releaseTimer);
     const job = ++revision;
+    const sentences = splitSentences(raw);
+    let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 3
+      ? new Forecast(sentences.map(s => s.length)) : null;
+    if (plan) queue.unlock();
 
     try {
-      const sentences = splitSentences(raw);
       const request = script && (clipRequest = selected?.controller ?? new AbortController());
       const recording = selected?.pending ?? (script && recordedSpeech(state.voice.id, script, sentences.length, request));
       const selection = choice ??= prepareChoice();
@@ -1066,7 +1101,7 @@ export function createVoiceTool({
       clearTimeout(progressTimer);
       if (!sentences.length) throw new Error("Add some words first.");
 
-      const chunks = [], waveforms = [];
+      const chunks = [], waveforms = [], parts = [];
       const segMeta = [];
       let sampleRate = 24000;
       let cursorSec = 0, byteOffset = 44, peakOffset = 0;
@@ -1098,6 +1133,7 @@ export function createVoiceTool({
           }
         };
         const match = reuse.get(sentences[i]);
+        const before = compute;
         if (!clips && !match && (preparation || !engine.ready)) {
           await prepare(report);
           if (job !== revision) return null;
@@ -1129,7 +1165,10 @@ export function createVoiceTool({
           model = modelSelect.value;
           reuse.clear();
           if (i) {
-            chunks.length = waveforms.length = segMeta.length = 0;
+            if (stream) autoPlay = false;
+            stopStream();
+            plan = null; // Do not replay a spoken prefix if the GPU failed.
+            chunks.length = waveforms.length = segMeta.length = parts.length = 0;
             cursorSec = peakOffset = 0;
             byteOffset = 44;
             i = -1;
@@ -1146,6 +1185,29 @@ export function createVoiceTool({
         byteOffset = byteEnd;
         peakOffset = peakEnd;
         cursorSec += segDur;
+        if (plan && sampleRate === 24000 && queue.ctx) {
+          plan.record(segDur, (compute - before) / 1000, !!match);
+          const part = {bytes:new Uint8Array(out.audio.buffer ?? out.audio, out.audio.byteOffset || 0, out.audio.byteLength),
+            start:segMeta[i].start, end:cursorSec};
+          parts.push(part);
+          if (stream) queue.append(part);
+          else if (queue.ctx.state === "running" && i < sentences.length - 1 && plan.canStart(cursorSec,state.speed,0)) {
+            for (const [n,seg] of buildRealSegments(segMeta.slice(0,i)).entries()) Object.assign(state.segs[n],seg);
+            queue.offset = 0;
+            queue.start(parts,state.speed);
+            stream = {parts, started: Math.round(performance.now() - start)};
+            playBtn.classList.remove("is-loading");
+            playBtn.disabled = false;
+            setPlayingVisual(true);
+          }
+          if (stream) {
+            // Keep the rendered words aligned without rebuilding the reader.
+            const seg = state.segs[i];
+            Object.assign(seg, buildRealSegments([segMeta[i]])[0]);
+            state.total = Math.max(state.total, cursorSec);
+            if (state.segs[i+1]) state.segs[i+1].start = cursorSec;
+          }
+        }
       }
 
       // Keep a compact waveform, not a full copy of the audio per cached take.
@@ -1192,12 +1254,23 @@ export function createVoiceTool({
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
         seek(state.segs[jumpToSentence].start);
       }
-      if (autoPlay) {
+      if (stream) {
+        if (queue.playing) {
+          state.t = queue.time;
+          setPlayingVisual(true);
+          outcome("playback")("started", {ms:stream.started});
+        } else {
+          const resume = stream.stalled && !stream.paused;
+          stopStream();
+          if (resume && state.t < state.total) await playTake();
+        }
+      } else if (autoPlay) {
         await playTake(start);
       }
       return take;
     } catch (err) {
       if (job !== revision) return null;
+      stopStream();
       finish("failed",stats,err);
       setSynthesizingVisual(false);
       setProgress(null);
@@ -1259,14 +1332,29 @@ export function createVoiceTool({
   }
 
   function seek(t) {
+    const resume = queue.playing;
+    stopStream();
     state.t = clamp(t, 0, state.total);
     if (state.activeTake) audio.currentTime = state.t;
+    if (resume) playTake();
     syncUI();
     requestFrame();
   }
 
   async function togglePlay() {
     stopAudition();
+    if (stream) {
+      if (!state.synthesizing) return stopStream();
+      if (queue.playing) {
+        queue.pause();
+        stream.paused = true;
+      } else if (!stream.stalled) {
+        queue.start(stream.parts, state.speed);
+        stream.paused = false;
+      }
+      setPlayingVisual(queue.playing);
+      return;
+    }
     if (state.synthesizing) return;
     if (state.editing) exitEdit();
 
@@ -1440,6 +1528,10 @@ export function createVoiceTool({
   speed.onchange = () => {
     state.speed = Number(speed.value);
     audio.playbackRate = state.speed;
+    if (queue.playing) {
+      if (state.activeTake) { stopStream(); playTake(); }
+      else { queue.pause(); queue.start(stream.parts, state.speed); }
+    }
     speed.toggleAttribute("data-adjusted", state.speed !== 1);
     syncSpeedHint();
   };
@@ -1612,8 +1704,8 @@ export function createVoiceTool({
 
 
   function beginDrag(e) {
-    resumeDrag = !audio.paused;
-    audio.pause();
+    resumeDrag = queue.playing || !audio.paused;
+    pausePlayback();
     state.dragging = true;
     scrubber?.begin(tOf(xOf(e)), e.timeStamp, resumeDrag);
   }
@@ -1767,6 +1859,7 @@ export function createVoiceTool({
       if (state.editing) exitEdit();
     },
     dispose() {
+      queue.ctx?.close();
       clearTimeout(warmTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);

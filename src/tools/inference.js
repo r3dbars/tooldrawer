@@ -1,7 +1,6 @@
 import {workflowModels} from "./workflow-models.js";
 import {compactWorker} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
-import models from "./model-files.json" with { type: "json" };
 
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
 export function joinWindow(words, windowWords, boundary) {
@@ -90,7 +89,7 @@ function inference(model, join) {
 }
 // Reuse the immutable script, but give each job its own cancellable worker.
 const scripts = new Map();
-function workerScript(type) {
+function workerScript(type, models) {
   if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
     return new Blob(["(",workflowModels.toString(),")()"],{type:"text/javascript"});
   if (type !== "speech" && type !== "cutout") {
@@ -112,9 +111,12 @@ export function executionBlocked(error) {
     /content security policy|wasm-unsafe-eval|webassembly.*(?:disallowed|blocked|disabled)/i.test(error?.message ?? error);
 }
 
-export function infer(ctx, type, input) {
+export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
-  const source = URL.createObjectURL(workerScript(type));
+  const models = type === "speech" || type === "cutout"
+    ? (await import("./model-manifest.js")).models : null;
+  ctx.signal.throwIfAborted();
+  const source = URL.createObjectURL(workerScript(type, models));
   let worker;
   try {
     worker = new Worker(source, { type: "module" });

@@ -3,7 +3,7 @@ import {StdioServerTransport} from "@modelcontextprotocol/sdk/server/stdio.js";
 import {z} from "zod";
 import {mkdir,writeFile,readFile} from "node:fs/promises";
 import {homedir} from "node:os";
-import {join,resolve} from "node:path";
+import {basename,join,resolve} from "node:path";
 import {createHash,randomUUID} from "node:crypto";
 import {resolveVoice} from "./voices.mjs";
 import {speak} from "./engine.mjs";
@@ -19,11 +19,12 @@ function lookup(key){
   if(!take)throw Error("Take unavailable in this session. Provide the script again.");
   return take;
 }
-async function audio(take){
+async function verified(take){
   const bytes=await readFile(take.path);
   if(createHash("sha256").update(bytes).digest("hex")!==take.sha256)throw Error("The saved WAV changed.");
-  return bytes.toString("base64");
+  return bytes;
 }
+async function audio(take){return (await verified(take)).toString("base64")}
 server.registerResource("player",uri,{mimeType},async()=>{
   const {player}=await import("./player.mjs");
   return {contents:[{uri,mimeType,text:await player()}]};
@@ -53,24 +54,40 @@ server.registerTool("text_to_speech",{
   const speed=args.speed??prev?.speed??1;
   const request={text,voice,speed};
   // One inference at a time. A failed or cancelled job cannot poison the queue.
-  const task=queue.then(()=>speak(request,signal));
+  const task=queue.then(async()=>{
+    signal.throwIfAborted();
+    // Only reuse a session take if its exported bytes are still intact.
+    for(const take of takes.values()){
+      if(take.text!==text || take.voice!==voice || take.speed!==speed)continue;
+      let bytes;
+      try{bytes=await verified(take)}catch{continue}
+      signal.throwIfAborted();
+      const {text:script,...result}=take;
+      return reply(result,bytes.length);
+    }
+    const {wav,sha256,durationSec}=await speak(request,signal);
+    signal.throwIfAborted();
+    const takeId=randomUUID();
+    const filename=voice.slice(3)+"-"+takeId+".wav";
+    const path=join(folder,filename);
+    await mkdir(folder,{recursive:true,mode:0o700});
+    await writeFile(path,wav,{flag:"wx",mode:0o600});
+    const resource="speech://takes/"+takeId;
+    const result={takeId,voice,speed,durationSec,sha256,path,resource};
+    takes.set(takeId,{...result,text});
+    if(takes.size>32)takes.delete(takes.keys().next().value);
+    return reply(result,wav.length);
+  });
   queue=task.then(()=>{},()=>{});
-  const {wav,sha256,durationSec}=await task;
-  signal.throwIfAborted();
-  const takeId=randomUUID();
-  const filename=voice.slice(3)+"-"+takeId+".wav";
-  const path=join(folder,filename);
-  await mkdir(folder,{recursive:true,mode:0o700});
-  await writeFile(path,wav,{flag:"wx",mode:0o600});
-  const resource="speech://takes/"+takeId;
-  const result={takeId,voice,speed,durationSec,sha256,path,resource};
-  takes.set(takeId,{...result,text});
-  if(takes.size>32)takes.delete(takes.keys().next().value);
+  return task;
+});
+function reply(result,size){
+  const {resource:uri,path}=result;
   return {structuredContent:result,content:[
     {type:"text",text:JSON.stringify(result)},
-    {type:"resource_link",uri:resource,name:filename,mimeType:"audio/wav",size:wav.length}
+    {type:"resource_link",uri,name:basename(path),mimeType:"audio/wav",size}
   ]};
-});
+}
 server.registerTool("open_speech",{
   title:"Review voiceover",inputSchema:{takeId:id},annotations:{...annotations,readOnlyHint:true},
   description:"Open an existing take in the interactive Text to Speech player. No new audio is generated.",

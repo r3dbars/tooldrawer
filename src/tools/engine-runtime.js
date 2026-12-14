@@ -147,6 +147,10 @@ export function makeWorker(compact) {
   }
 }
 
+// Sandboxed hosts can block blob workers. Install the same verified download
+// path once per document, even when a cancelled job recreates the runtime.
+let directTransfer;
 export function directRuntime(compact) {
-  return createRuntime(modelFiles, null, packVoice, compact);
+  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self);
+  return createRuntime(modelFiles, directTransfer, packVoice, compact);
 }

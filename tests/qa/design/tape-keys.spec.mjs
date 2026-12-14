@@ -26,6 +26,10 @@ test("@voice tape keys respond to touch and keyboard without changing speech vol
   const travel = () => cap.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m42);
   await page.locator("#v-examples").click();
   await page.locator('[data-sample="pitch"]').tap();
+  await expect(sound).toHaveAttribute("aria-pressed", "true");
+  await sounds();
+  await sound.tap();
+  expect((await sounds())[0].rise).toBeLessThan(-10);
   await expect(sound).toHaveAttribute("aria-pressed", "false");
   expect(await sounds()).toEqual([]);
   await sound.tap();
@@ -37,7 +41,7 @@ test("@voice tape keys respond to touch and keyboard without changing speech vol
     type: "touchStart", touchPoints: [{ x: box.x + 20, y: box.y + 20 }],
   });
   await page.waitForTimeout(600);
-  expect(await travel()).toBe(8);
+  expect(await travel()).toBe(6);
   expect(await page.evaluate(() => getSelection().toString())).toBe("");
   expect((await sounds()).map(s => s.length)).toEqual([200]);
   await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });

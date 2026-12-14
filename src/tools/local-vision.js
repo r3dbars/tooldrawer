@@ -1,4 +1,3 @@
-import models from "./model-files.json" with { type: "json" };
 import { el, line, button, save } from "./controls.js";
 import { infer, executionBlocked } from "./inference.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
@@ -151,6 +150,8 @@ export async function scanFiles(ctx, files, visit) {
     if (!worker) {
       ctx.status("Loading English text recognition…");
       const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
+      ctx.signal.throwIfAborted();
+      const { models } = await import("./model-manifest.js");
       ctx.signal.throwIfAborted();
       const file = models.tesseract.files["eng.traineddata.gz"];
       // Tesseract 6 expects a language name and fetches its own gzip file.

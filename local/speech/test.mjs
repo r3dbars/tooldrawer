@@ -232,3 +232,15 @@ test('open_speech returns take details and inline WAV audio', { timeout: TEST_TI
   assert.equal(sha256(buf), takes.second.sha256, '_meta.audio differs from take file');
   parseWav(buf);
 });
+
+test('identical requests reuse a verified take, changed files are never returned', {timeout:TEST_TIMEOUT}, async()=>{
+  const {writeFile}=await import('node:fs/promises');
+  const original=takes.first;
+  const again=await speak({text:TEXT,voice:'Heart'});
+  assert.equal(again.takeId,original.takeId);
+  await writeFile(original.path,'changed');
+  const [one,two]=await Promise.all([speak({text:TEXT}),speak({text:TEXT})]);
+  assert.notEqual(one.takeId,original.takeId);
+  assert.equal(one.takeId,two.takeId);
+  assert.equal(await readFile(original.path,'utf8'),'changed');
+});

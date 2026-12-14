@@ -1,4 +1,3 @@
-import modelFiles from "./model-files.json" with { type: "json" };
 
 // Q8 Moonshine measured faster on WASM. Only attempt the larger Kokoro
 // weights on desktop hardware. Skip the initial download on slow networks.
@@ -204,6 +203,7 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
         const cache = await caches.open("transformers-cache");
         const keys = new Set((await cache.keys()).map(r => r.url));
         const name = kind === "voice" ? "Kokoro-82M-v1.0-ONNX" : "moonshine-tiny-ONNX";
+        const { models: modelFiles } = await import("./model-manifest.js");
         const needed = Object.keys(modelFiles[name].files).filter(file =>
           !file.startsWith("voices/") && !(kind === "voice" && file === (gpu ? "onnx/model_quantized.onnx" : "onnx/model.onnx")));
         const root = "https://huggingface.co/onnx-community/" + name + "/resolve/main/";

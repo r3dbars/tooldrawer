@@ -82,6 +82,19 @@ async function chatSource(define) {
     plugins: [{
       name: "compact-mcp-client",
       setup(build) {
+        // Store each digest once. For single-block assets the block hash
+        // and the full SHA-256 are two encodings of exactly the same bytes.
+        build.onLoad({ filter: /model-files\.json$/ }, async ({ path }) => {
+          const lock = JSON.parse(await fs.promises.readFile(path, "utf8"));
+          for (const { files } of Object.values(lock)) for (const file of Object.values(files)) {
+            if (file.parts.length === 1 && Buffer.from(file.parts[0], "base64").toString("hex") === file.sha256)
+              delete file.sha256;
+          }
+          return { loader: "js", contents: `const lock=${JSON.stringify(lock)};
+            for(const {files} of Object.values(lock)) for(const f of Object.values(files))
+              f.sha256 ??= Array.from(atob(f.parts[0]),c=>c.charCodeAt(0).toString(16).padStart(2,"0")).join("");
+            export default lock;` };
+        });
         build.onLoad({ filter: /@modelcontextprotocol\/ext-apps\/dist\/src\/app\.js$/ }, async ({ path }) => {
           const js = await fs.promises.readFile(path, "utf8");
           return { contents: js.replace(/\.describe\((?:"(?:[^"\\]|\\.)*"|\x60(?:[^\x60$\\]|\\.)*\x60)\)/g, ""), loader: "js" };
@@ -120,7 +133,13 @@ ${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", 
 });`);
 // A final compression pass keeps both self-contained chat resources under
 // the host payload budget. The website and chat share the same interaction code.
-const chatHtml = async source => makeHtml((await minify(source, { ecma: 2022, toplevel: true, compress: { passes: 3 } })).code);
+// Only shorten private implementation fields of the bundled MCP client.
+// Keep transport events, JSON-RPC fields (especially _meta) and public APIs intact.
+const sdkFields = /^_(?:request[A-Z]|notification[A-Z]|responseHandlers|progressHandlers|timeoutInfo|pendingDebounced|negotiated|instrumentation|supportedProtocol|shouldDrop|outbound|envelopeOutbound|resolve[A-Z]|getRequest|withMiddleware|setupTimeout|resetTimeout|cleanupTimeout|startInbound|startOutbound|sendNotification|isAccepted|operationSession|wrapHandler|middlewareFor|eventSlots|ensureEventSlot|appCapabilities|hostCapabilities|hostContext|registered|initializedSent|assert[A-Z]|everHadListener|toolHandlers|acceptedResult|extensionMiddleware|customSchema|transport$)/;
+const chatHtml = async source => makeHtml((await minify(source, {
+  ecma: 2022, toplevel: true, compress: { passes: 3 },
+  mangle: { properties: { regex: sdkFields } },
+})).code);
 const html = await chatHtml(await chatSource({}));
 const directoryHtml = await chatHtml(await chatSource({ __DIRECTORY_BUILD__: "true" }));
 const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);

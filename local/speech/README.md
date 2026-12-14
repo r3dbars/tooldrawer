@@ -12,7 +12,7 @@ Ask your agent to use ToolDrawer’s local **Text to Speech** tool.
 2. “Try a British female voice, 15% faster. Keep the original.”
 3. “Open the second take so I can change a line.”
 
-The first call runs `text_to_speech({text, voice: "warm female"})`. For the second, use `text_to_speech({takeId, voice: "british female", speed: 1.15})`. The server writes a new file each time. Use the returned absolute path for local file handoff or read the returned MCP resource for the audio bytes. Whether the chat displays an attachment depends on the client.
+The first call runs `text_to_speech({text, voice: "warm female"})`. For the second, use `text_to_speech({takeId, voice: "british female", speed: 1.15})`. Changed scripts, voices or speeds get a new WAV. An identical request in the same session reuses a previous take if the file still matches its checksum. Use the returned absolute path for local file handoff or read the returned MCP resource for the audio bytes. Whether the chat displays an attachment depends on the client.
 
 Use `open_speech({takeId})` in an MCP Apps host for interactive review. It returns the source script, narrator and speed along with the existing WAV in result metadata. In the player, Play creates a new take only after a change. The speed key changes listening speed. To bake a speed into the WAV, pass it to the agent tool.
 
