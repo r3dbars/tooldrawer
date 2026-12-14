@@ -483,6 +483,11 @@ test("@mcp @visual WebAssembly blocked by chat offers each browser tool before o
 });
 
 async function restrictedVoice(page, request, frames, opaque = false, host = "Restricted") {
+  // The engine's real CSP forbids the QA cache's loopback redirect.
+  // Keep that policy intact and exercise the real verified model host.
+  if (process.env.QA_MODEL_CACHE === "1") {
+    await page.route("https://models.tooldrawer.app/v1/**", route => route.continue());
+  }
   const text = "The red kite sailed over the dunes.";
   await connect(page, request, frames, host, null,
     opaque ? "default-src 'none'; script-src 'unsafe-inline' https://tooldrawer.app; style-src 'unsafe-inline' https://tooldrawer.app; img-src data: blob: https://tooldrawer.app; font-src data:; media-src data: blob: https://tooldrawer.app; connect-src https://tooldrawer.app; frame-src blob: https://tooldrawer.app; object-src 'none'; base-uri 'none'; form-action 'none'" :
