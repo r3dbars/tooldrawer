@@ -42,10 +42,11 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     hostNotice("Couldn’t open that tool. Use Switch tool to choose another.", true);
     return true;
   }
-  function applyToolPayload(payload, fallback, source) {
+  function applyToolPayload(payload, fallback, source, call_id) {
     if (payload?.isError || payload?.status === "not_found" || payload?.status === "soon") return launchFailed();
     const hint = payload?.tab ?? payload?.tool_id ?? fallback;
     if (hint === "home") {
+      if (source) metric("host", source, { tool: "home", call_id });
       if (source === "input") track({ id: "home" });
       if (source === "result") {
         const i = pending.findIndex(item => item.id === "home");
@@ -66,7 +67,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       return false;
     }
 
-    if (source) metric("host",source,{tool:id});
+    if (source) metric("host", source, {tool:id, call_id});
     const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
     const video = id === "transcribe" && youtubeId(payload.youtube_url);
@@ -82,15 +83,22 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
         : acceptsText && (id === "voice" ? item.text.trim() : item.text) === text);
       if (index >= 0) {
         const [input] = pending.splice(index, 1);
-        if (input.stale || input.revision !== state.panelRevision) return true;
+        if (input.stale || input.revision !== state.panelRevision) {
+          metric("host", "stale", {tool:id, call_id});
+          return true;
+        }
       }
     }
     if (state.activeTab !== id && state.mountedTools.get(state.activeTab)?.isRecording) {
+      metric("host", "busy", {tool:id, call_id});
       hostNotice("Finish recording before switching tools.", true);
       return true;
     }
     const prev = lastPrefill?.id === id ? lastPrefill : null;
-    if (prev && (!text || text === prev.text) && (!voice || voice === prev.voice)) return true;
+    if (prev && (!text || text === prev.text) && (!voice || voice === prev.voice)) {
+      if (source) metric("host", "unchanged", {tool:id, call_id});
+      return true;
+    }
     // A new request must restore both supplied fields, even after local edits.
     const input = {};
     if (text) input.text = text;
@@ -120,13 +128,15 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
 
   function handleToolResult(result) {
     if (result?.isError) return launchFailed();
-    if (applyToolPayload(result?.structuredContent, undefined, "result")) return true;
+    const ref = result?._meta?.["tooldrawer/call"];
+    const call = typeof ref === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ref) ? ref : undefined;
+    if (applyToolPayload(result?.structuredContent, undefined, "result", call)) return true;
     if (!Array.isArray(result?.content)) return launchFailed();
     for (const block of result.content) {
       if (block?.type !== "text" || typeof block.text !== "string") continue;
       let payload;
       try { payload = JSON.parse(block.text); } catch { continue; }
-      if (applyToolPayload(payload, undefined, "result")) return true;
+      if (applyToolPayload(payload, undefined, "result", call)) return true;
     }
     return launchFailed();
   }

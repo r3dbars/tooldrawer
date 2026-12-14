@@ -1,3 +1,4 @@
+import { mcpAnalytics } from "./mcp-analytics.js";
 import { collect, observeDiscovery, observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
@@ -527,7 +528,7 @@ function jsonRpcError(id, code, message) {
   }), null, code);
 }
 
-async function handleRpc(msg, request) {
+async function handleRpc(msg, request, callId) {
   const { id, method, params } = msg;
   if (id === undefined || id === null) {
     return new Response(null, { status: 202, headers: corsHeaders() });
@@ -537,8 +538,12 @@ async function handleRpc(msg, request) {
   const focused = new URL(request.url).pathname === "/mcp/claude";
   const host = focused ? "claude" : resourceHost(request);
   const tools = focused ? directoryTools : TOOLS;
+  const panelReply = value => {
+    if (callId && value._meta?.ui) value._meta["tooldrawer/call"] = callId;
+    return jsonRpcOk(id,value);
+  };
   const resultFor = (value) => {
-    if (!focused) return jsonRpcOk(id, value);
+    if (!focused) return panelReply(value);
     const data = value.structuredContent;
     const link = entry => { entry.webUrl = origin + "/claude/" + (entry.id || entry.tab); };
     if (data.webUrl) {
@@ -547,7 +552,7 @@ async function handleRpc(msg, request) {
     }
     if (data.readyNow) data.readyNow.forEach(link);
     if (data.note) data.note = data.note.replace(origin + "/#drawer", origin + "/claude/home");
-    return jsonRpcOk(id, { ...textResult(data), ...(value._meta ? { _meta: directoryMeta } : {}) });
+    return panelReply({ ...textResult(data), ...(value._meta ? { _meta: { ...directoryMeta } } : {}) });
   };
   const resourceMeta = method === "resources/read" || method === "resources/list"
     ? buildResourceMeta(await buildUiMeta(request, host), host === "openai") : undefined;
@@ -602,7 +607,7 @@ async function handleRpc(msg, request) {
         if (args.voice !== undefined && !normalizeVoice(args.voice)) {
           return jsonRpcError(id, -32602, "Choose a supported Kokoro voice or omit voice for the default.");
         }
-        return jsonRpcOk(id, buildLiveToolResult({ id: "voice" }, args, origin));
+        return panelReply(buildLiveToolResult({ id: "voice" }, args, origin));
       }
 
       if (name === "transcribe_audio") {
@@ -919,12 +924,15 @@ ${urls.join("\n")}
       if (request.method === "POST") {
         async function measured(message, batch = false) {
           const start = Date.now();
+          const callId = analytics && crypto.randomUUID();
           let response;
           try {
-            response = await handleRpc(message, request);
+            response = await handleRpc(message, request, callId);
             return response;
           } finally {
-            observeRpc(env, request, message, response, Date.now() - start, resourceHost(request), batch);
+            const elapsed = Date.now() - start;
+            observeRpc(env, request, message, response, elapsed, resourceHost(request), batch);
+            analytics?.record(message,response,elapsed,callId);
           }
         }
         let body;
@@ -935,7 +943,10 @@ ${urls.join("\n")}
           observeRpc(env, request, {method:"parse_error"}, response, 0, resourceHost(request));
           return response;
         }
-        if (Array.isArray(body)) {
+        const analytics = await mcpAnalytics(env,ctx,request,body,
+          url.pathname === "/mcp/claude" ? directoryTools : TOOLS, SERVER_INFO, resourceHost(request));
+        try {
+          if (!Array.isArray(body)) return await measured(body);
           const results = [];
           for (const item of body) {
             const r = await measured(item, true);
@@ -945,8 +956,9 @@ ${urls.join("\n")}
             status: 200,
             headers: { "content-type": "application/json", ...corsHeaders() },
           });
+        } finally {
+          analytics?.flush();
         }
-        return measured(body);
       }
     }
 

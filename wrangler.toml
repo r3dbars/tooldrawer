@@ -16,6 +16,7 @@ html_handling = "none"
 # Enable server counts and optional client reports independently after setup.
 [vars]
 MCP_METRICS = "off"
+MCP_POSTHOG = "off"
 APP_METRICS = "off"
 
 [[analytics_engine_datasets]]

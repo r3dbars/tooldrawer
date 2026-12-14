@@ -10,13 +10,34 @@ There are three independent kinds of evidence. A client can read the catalog wit
 
 ## Enable independently
 
-Both switches in [wrangler.toml](../wrangler.toml) default to `off`. The existing Worker handles all dispatch. There is no new customer account, remote model, recording upload, session replay or analytics SDK on the page.
+All three switches in [wrangler.toml](../wrangler.toml) default to `off`. The existing Worker handles all dispatch. There is no new customer account, remote model, recording upload, session replay or analytics SDK on the page.
 
 * `MCP_METRICS=on` writes bounded operational data to the Cloudflare `MCP_USAGE` binding. This is independent of the optional browser reports.
+* `MCP_POSTHOG=on` sends native PostHog protocol events through the same Worker. This requires the PostHog settings below and works independently of Cloudflare counts and client reports. A separate random secret `MCP_SESSION_KEY` of at least 32 characters enables signed, short-lived session grouping. A missing key leaves only request-level grouping.
 * `APP_METRICS=on` enables `POST /api/events`. Set the project ingestion token as `POSTHOG_PROJECT_TOKEN`, and `POSTHOG_REGION` to `us` or `eu`. Set `SENTRY_DSN` to the ToolDrawer browser project DSN. Each destination can work alone. Use Worker secrets for the keys. OAuth grants administration access and stays out of the Worker.
 * Local overrides belong in ignored `.dev.vars`. Use the same variable names. Keep live delivery off during ordinary QA. Production changes follow the repository release process and require approval.
 * The web choice is at `/privacy#usage`. The panel choice under **ToolDrawer home → Device & privacy** lasts for one panel. A previous website opt-in never enables a panel. The collector rejects cross-origin reports unless `PANEL_ORIGINS` lists the exact HTTPS origin, comma-separated with no spaces. Leave the list empty until verified against signed-in hosts. Opaque origins are unsupported. Avoid wildcard permissions.
-* A visit uses a random ID. Web loads in the same tab can reuse it within 30 minutes of the last initialization. An active page can stay open longer. A panel gets a fresh ID on opt-in. There is no reliable count of people or installations. No shared token links a protocol request to a browser session.
+* A visit uses a random ID. Web loads in the same tab can reuse it within 30 minutes of the last initialization. An active page can stay open longer. A panel gets a fresh ID on opt-in. There is no reliable count of people or installations. A single random call ID can link a server offer to an opted-in panel result when the host preserves tool metadata. It carries no content or account identity.
+
+## Native MCP Analytics
+
+Open [MCP Analytics](https://us.posthog.com/project/817129/mcp-analytics), [MCP activity](https://us.posthog.com/project/817129/dashboard/2505016) or [usage and reliability](https://us.posthog.com/project/817129/dashboard/2504998). The dashboards exclude local releases. Native views can include development probes. Filter out `release = local` before reporting adoption.
+
+[The Worker adapter](../src/worker/mcp-analytics.js) emits the [PostHog MCP event format](https://posthog.com/docs/mcp-analytics/events) directly for the custom JSON-RPC handler. It sends a maximum of 50 eligible events per HTTP request. Attach only one producer to avoid duplicates.
+
+| Event | Evidence |
+| --- | --- |
+| `$mcp_initialize` | Negotiated protocol, normalized client, major and minor version when available, UI and elicitation capabilities |
+| `$mcp_tools_list` | Public names advertised by this edition, tool count |
+| `$mcp_tool_call` | Registered method, resolved tool ID, static description, known argument keys, route, input kind, top match, match count, status, duration, error category and random call ID |
+| `$mcp_resources_list`, `$mcp_resource_read` | Catalog and UI resource traffic with bounded resource category and outcome |
+| `td_host` | Opted-in panel receipt, unchanged or stale payload, busy state and context acknowledgment |
+
+A valid initialize response can issue a signed MCP session header. Clients that echo it within 30 minutes in the same edition produce `session_evidence = continued`. A transport session can span multiple user requests. Unrecognized, expired or missing handles fall back to `request`, which groups only messages from that one HTTP request. Session handling never gates tool access. The signed header is excluded from analytics. The random identifier inside it groups events. Distinct IDs count temporary groups. They cannot measure unique people. A client can omit or misstate its name.
+
+Compare `call_id` on the server offer and the opted-in panel's `result` notification. Deduplicate each side by call ID before joining. Duplicate, stale and busy results can all be delivered without changing the visible tool. A missing receipt can mean a stripped metadata field, no permission, no opt-in or a closed panel. Follow subsequent panel activity by visit, tool and run. Subsequent actions have no guaranteed one-to-one attribution to that call. No conversations, free-form agent goals, raw request IDs, user files, tool responses, scripts or arguments are uploaded to PostHog. Intent clustering and cross-reconnect identity are deliberately absent.
+
+To diagnose a shift, check release, client evidence and session coverage first. Compare failed validations with successful retries in the same continued session. Check whether searches lead to the suggested tool, whether agents routinely select a different tool, and whether the host can open the panel and accept exports. Separate a search miss from a protocol error. Use offline fixtures for semantic accuracy.
 
 ## MCP activity by hour
 
@@ -67,4 +88,4 @@ Before release, verify the vendor projects and retention settings, confirm synth
 
 ## Reusable dashboard
 
-Run `node scripts/telemetry-dashboard.mjs` to print the PostHog dashboard and twelve insight definitions offline. Each insight is limited to a named ToolDrawer event and excludes local releases. On the chosen project, search for the dashboard first. Validate each query with the connector's `query-trends` before creating or updating insights. Attach each new insight to the returned dashboard ID and read the dashboard back. The definitions alone do not create a hosted dashboard. An empty chart before launch is expected.
+Run `node scripts/telemetry-dashboard.mjs` for the twelve product insights and `node scripts/mcp-dashboard.mjs` for the sixteen MCP insights offline. Each insight is limited to a named ToolDrawer event and excludes local releases. On the chosen project, search for the dashboard first. Validate each query with the connector's `query-trends` before creating or updating insights. Attach each new insight to the returned dashboard ID and read the dashboard back. The definitions alone do not create a hosted dashboard. An empty chart before launch is expected.

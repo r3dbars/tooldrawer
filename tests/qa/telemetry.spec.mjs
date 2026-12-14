@@ -108,6 +108,8 @@ test("@telemetry simulated MCP panel keeps an independent choice and excludes ar
   await expect(box).not.toBeChecked();
   expect(events).toEqual([]);
   await box.check();
+  const ref = crypto.randomUUID();
+  result._meta["tooldrawer/call"] = ref;
   await page.evaluate((result) => window.deliver(result), result);
   await expect(app.locator("#v-reader")).toHaveText(canary);
   await expect
@@ -118,6 +120,11 @@ test("@telemetry simulated MCP panel keeps an independent choice and excludes ar
     share: true,
     download: false,
   });
+  expect(events.find((e) => e.action === "result").call_id).toBe(ref);
+  result._meta["tooldrawer/call"] = canary;
+  await page.evaluate((result) => window.deliver(result), result);
+  await expect.poll(() => events.some((e) => e.action === "unchanged")).toBe(true);
+  expect(events.filter((e) => e.action === "result").at(-1).call_id).toBeUndefined();
   verify(events, "panel");
 });
 

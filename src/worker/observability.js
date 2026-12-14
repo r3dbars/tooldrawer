@@ -1,5 +1,4 @@
-// The only output for server-side discovery and MCP traffic is a bounded
-// Cloudflare data point. No client ID, arguments, session, URL or user agent.
+// Bounded Cloudflare dimensions and optional delivery to independent sinks.
 import { TOOLS_CATALOG } from "./catalog.js";
 
 const live = TOOLS_CATALOG.filter((t) => t.status === "live");
@@ -42,54 +41,67 @@ export function tagReply(response, result, code) {
   return response;
 }
 
+export function rpcSummary(msg, response) {
+  const method = methods.has(msg?.method) ? msg.method : "other";
+  const call = method === "tools/call" && msg.params;
+  const name = call?.name;
+  const args = call?.arguments;
+  const mode = !call
+    ? "none"
+    : name === "find_tool"
+      ? typeof args?.query === "string" && args.query.trim()
+        ? "search"
+        : "browse"
+      : name === "open_tool"
+        ? "open"
+        : "direct";
+  const id =
+    mode === "open" && typeof args?.tool_id === "string"
+      ? args.tool_id.trim().toLowerCase()
+      : mode === "direct"
+        ? live.find((t) => t.mcpToolName === name)?.id
+        : undefined;
+  const [outcome, count, first] = results.get(response) || [
+    response?.status === 202 ? "notification" : "exception",
+    0,
+  ];
+  const shape =
+    !call || mode === "search" || mode === "browse"
+      ? "none"
+      : typeof args?.youtube_url === "string"
+        ? "video"
+        : typeof args?.text === "string"
+          ? "prefill"
+          : "launch";
+  return {
+    method,
+    mode,
+    tool: ids.has(id) ? id : "none",
+    outcome,
+    count,
+    first: ids.has(first) ? first : "none",
+    shape,
+  };
+}
+
 export function observeRpc(env, request, msg, response, elapsed, hostHint, batch = false) {
   if (env?.MCP_METRICS !== "on") return;
   try {
-    const method = methods.has(msg?.method) ? msg.method : "other";
-    const call = method === "tools/call" && msg.params;
-    const name = call?.name;
-    const args = call?.arguments;
-    const mode = !call
-      ? "none"
-      : name === "find_tool"
-        ? typeof args?.query === "string" && args.query.trim()
-          ? "search"
-          : "browse"
-        : name === "open_tool"
-          ? "open"
-          : "direct";
-    const id =
-      mode === "open" && typeof args?.tool_id === "string"
-        ? args.tool_id.trim().toLowerCase()
-        : mode === "direct"
-          ? live.find((t) => t.mcpToolName === name)?.id
-          : undefined;
-    const [outcome, count, first] = results.get(response) || [
-      response?.status === 202 ? "notification" : "exception",
-      0,
-    ];
+    const { method, mode, tool, outcome, count, first, shape } = rpcSummary(msg, response);
     const reported = method === "initialize" ? clientFamily(msg.params?.clientInfo?.name) : "other";
     const host = reported === "other" ? hostHint || "other" : reported;
     const edition = new URL(request.url).pathname === "/mcp/claude" ? "focused" : "full";
-    const shape =
-      !call || mode === "search" || mode === "browse"
-        ? "none"
-        : typeof args?.youtube_url === "string"
-          ? "video"
-          : typeof args?.text === "string"
-            ? "prefill"
-            : "launch";
     env.MCP_USAGE?.writeDataPoint({
       indexes: [edition],
       blobs: [
         method,
         mode,
-        ids.has(id) ? id : "none",
+        tool,
         outcome,
         host,
         reported !== "other" ? "reported" : hostHint ? "hint" : "unknown",
         shape,
-        ids.has(first) ? first : "none",
+        first,
         env.RELEASE_SHA || "local",
         batch ? "batch" : "single",
       ],
@@ -148,7 +160,19 @@ const actions = {
     "sample",
     "cache_clear",
   ],
-  host: ["connected", "failed", "input", "result", "cancel", "closed", "context_sent", "context_failed"],
+  host: [
+    "connected",
+    "failed",
+    "input",
+    "result",
+    "cancel",
+    "closed",
+    "context_sent",
+    "context_failed",
+    "busy",
+    "stale",
+    "unchanged",
+  ],
   tool_opened: ["route", "switch", "host", "library"],
   run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "captions"],
   run_finished: ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"],
@@ -237,7 +261,8 @@ export function validEvent(e) {
     return false;
   return Object.entries(e).every(([key, value]) => {
     if (["event", "action", "tool"].includes(key)) return true;
-    if (["id", "visit", "run"].includes(key)) return typeof value === "string" && uuid.test(value);
+    if (key === "call_id" && (e.surface !== "panel" || e.event !== "host")) return false;
+    if (["id", "visit", "run", "call_id"].includes(key)) return typeof value === "string" && uuid.test(value);
     if (binary.has(key)) return typeof value === "boolean";
     if (Object.hasOwn(numeric, key)) return Number.isInteger(value) && value >= 0 && value <= numeric[key];
     return Object.hasOwn(options, key) && options[key].includes(value);
@@ -281,52 +306,64 @@ function sentry(env, e, release) {
   ];
 }
 
+async function deliver(service, build, send) {
+  try {
+    const target = build();
+    if (!target) throw Error();
+    const [url, body] = target;
+    const r = await send(url, {
+      method: "POST",
+      body,
+      headers: { "Content-Type": service === "posthog" ? "application/json" : "application/x-sentry-envelope" },
+      redirect: "error",
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!r.ok) throw Error();
+  } catch {
+    console.warn("Telemetry delivery failed", service);
+  }
+}
+
+export async function sendPostHog(env, events, send = fetch) {
+  if (!env.POSTHOG_PROJECT_TOKEN || !["us", "eu"].includes(env.POSTHOG_REGION)) return;
+  return deliver(
+    "posthog",
+    () => [
+      "https://" + env.POSTHOG_REGION + ".i.posthog.com/batch/",
+      JSON.stringify({
+        api_key: env.POSTHOG_PROJECT_TOKEN,
+        batch: events.map(({ event, id, visit, data }) => ({
+          event,
+          uuid: id,
+          properties: {
+            ...data,
+            release: env.RELEASE_SHA || "local",
+            schema: 1,
+            distinct_id: visit,
+            $process_person_profile: false,
+            $geoip_disable: true,
+          },
+        })),
+      }),
+    ],
+    send,
+  );
+}
+
 export async function forward(env, events, send = fetch) {
   const release = env.RELEASE_SHA || "local";
   const jobs = [];
-  async function deliver(service, build) {
-    try {
-      const target = build();
-      if (!target) throw Error();
-      const [url, body] = target;
-      const r = await send(url, {
-        method: "POST",
-        body,
-        headers: { "Content-Type": service === "posthog" ? "application/json" : "application/x-sentry-envelope" },
-        redirect: "error",
-        signal: AbortSignal.timeout(3500),
-      });
-      if (!r.ok) throw Error();
-    } catch {
-      console.warn("Telemetry delivery failed", service);
-    }
-  }
-  if (env.POSTHOG_PROJECT_TOKEN && ["us", "eu"].includes(env.POSTHOG_REGION)) {
-    jobs.push(
-      deliver("posthog", () => [
-        "https://" + env.POSTHOG_REGION + ".i.posthog.com/batch/",
-        JSON.stringify({
-          api_key: env.POSTHOG_PROJECT_TOKEN,
-          batch: events.map(({ event, id, visit, ...data }) => ({
-            event: "td_" + event,
-            uuid: id,
-            properties: {
-              ...data,
-              release,
-              schema: 1,
-              distinct_id: visit,
-              $process_person_profile: false,
-              $geoip_disable: true,
-            },
-          })),
-        }),
-      ]),
-    );
-  }
+  jobs.push(
+    sendPostHog(
+      env,
+      events.map(({ event, id, visit, ...data }) => ({ event: "td_" + event, id, visit, data })),
+      send,
+    ),
+  );
   if (env.SENTRY_DSN)
     for (const e of events) {
       if (e.event === "issue" || ["failed", "timeout", "blocked"].includes(e.action))
-        jobs.push(deliver("sentry", () => sentry(env, e, release)));
+        jobs.push(deliver("sentry", () => sentry(env, e, release), send));
     }
   await Promise.all(jobs);
 }
