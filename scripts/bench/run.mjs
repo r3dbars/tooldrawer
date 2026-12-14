@@ -8,7 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 const groups = {
-  voice: ["kokoro", "kitten"],
+  voice: ["kokoro", "kitten", "kitten08"],
   transcribe: ["moonshine", "whisper"],
   ocr: ["best-int", "fast"],
   cutout: ["ormbg", "modnet"],

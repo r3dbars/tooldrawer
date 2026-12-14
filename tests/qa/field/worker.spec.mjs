@@ -21,16 +21,16 @@ test("@voice direct CPU synthesis when the inference worker is blocked", async (
   const text = "The train is here.";
   await page.locator("#v-editBtn").click();
   await page.locator("#v-editor").fill(text);
-  const before = await page.evaluate(() => window.blockedInferenceWorkers);
+  await expect.poll(() => page.evaluate(() => window.blockedInferenceWorkers)).toBe(1);
   await page.locator("#v-editor").press("Control+Enter");
   await expect(page.locator("#v-reader")).toHaveText(text);
-  await expect.poll(() => page.evaluate(() => window.blockedInferenceWorkers)).toBeGreaterThan(before);
+  await expect.poll(() => page.evaluate(() => window.blockedInferenceWorkers)).toBe(1);
   await page.waitForFunction(() => {
     const error = document.querySelector("#v-err");
     if (!error.hidden) throw Error(error.innerText);
     return player.currentSrc.startsWith("blob:") && player.currentTime > 0.05 && !player.paused;
   }, null, { timeout: 120_000 });
-  await expect(page.locator("#statusText")).toContainText("Kokoro · WASM");
+  await expect(page.locator("#statusText")).toContainText("Ready on this device");
   const duration = await page.evaluate(() => player.duration);
   const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
   expect(wav(bytes)).toBeCloseTo(duration, 2);

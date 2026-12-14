@@ -2,8 +2,9 @@ import { test, expect } from "../fixture.mjs";
 
 test.use({ viewport: { width: 320, height: 844 }, hasTouch: true });
 
-test("@voice @mobile at 320px all names fit and samples, voices and rates stay local until Play", async ({ page, context }) => {
+test("@voice @mobile at 320px all names fit and samples, voices and rates defer downloads with Data Saver", async ({ page, context }) => {
   // Include worker traffic and block the first runtime request before it can fetch weights.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   const downloads = [];
   await context.route(url =>
     /(^|\.)(models\.tooldrawer\.app|huggingface\.co|hf\.co)$/i.test(url.hostname) ||
@@ -51,6 +52,12 @@ test("@voice @mobile at 320px all names fit and samples, voices and rates stay l
 
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
   expect(downloads).toEqual([]);
+  await page.locator("#v-playBtn").tap();
+  await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  expect(downloads).toEqual([]);
+  await page.locator("#v-editBtn").click();
+  await page.locator("#v-editor").fill("This is my own draft.");
+  await page.locator("#v-editor").press("Escape");
   await page.locator("#v-playBtn").tap();
   await expect.poll(() => downloads.length).toBeGreaterThan(0);
 });

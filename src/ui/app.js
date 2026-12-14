@@ -302,12 +302,30 @@ function applyQueryPrefill(route) {
 }
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
+// Keep both deep links and their drafts, including the original MCP actions.
+const voiceModes = document.getElementById("voiceModes");
+const hasVoiceModes = toolById("voice") && toolById("audiobook");
+for (const button of voiceModes.children) {
+  button.onclick = () => {
+    if (button.dataset.voiceMode === state.activeTab) return;
+    state.chosePanel = true;
+    state.panelRevision = (state.panelRevision || 0) + 1;
+    setActiveTab(button.dataset.voiceMode, true);
+  };
+}
+
 function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
+  const narration = hasVoiceModes && (tabId === "voice" || tabId === "audiobook");
+  voiceModes.hidden = !narration;
+  if (narration) {
+    for (const button of voiceModes.children)
+      button.setAttribute("aria-pressed", String(button.dataset.voiceMode === tabId));
+  }
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = def.blurb + ".";
+  introEl.querySelector("p").textContent = narration ? "" : def.blurb + ".";
   switchIconEl.innerHTML = toolIcon(def.id);
   const ready = TOOL_REGISTRY.length;
   switchBtn.setAttribute(
@@ -572,6 +590,7 @@ function showLibrary() {
     id => state.mountedTools.get(id)?.modelReady);
     state.mountedTools.set("home", home);
   }
+  voiceModes.hidden = true;
   state.activeTab = "home";
   panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
   switchNameEl.textContent = "All tools";

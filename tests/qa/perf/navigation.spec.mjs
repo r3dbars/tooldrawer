@@ -1,6 +1,8 @@
 import { test, expect } from "../fixture.mjs";
 
 test("@redact rapid tool switches keep file edits without idle model downloads", async ({ page, context }) => {
+  // Keep data saver coverage independent of normal automatic preparation.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   const downloads = [];
   await context.route(url =>
     /(^|\.)(models\.tooldrawer\.app|huggingface\.co|hf\.co)$/i.test(url.hostname) ||

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Read aloud · ToolDrawer</title><link rel="icon" href="/app.webp">
+<style>
+@font-face{font-family:Inter;src:url(/inter.woff2)}
+*{box-sizing:border-box}
+:root{--ink:#241c36;--paper:#fffaf2;--purple:#5324df;--muted:#696275;--lilac:#eee8ff;--edge:#e8e1d9}
+body{margin:auto;background:var(--paper);color:var(--ink);font:15px Inter,system-ui;max-width:540px;padding:0 18px 28px}
+button,a,textarea,select{font:inherit;color:inherit}
+button,a,select{touch-action:manipulation;cursor:pointer;font-weight:660;letter-spacing:-.35px;border:0;border-radius:15px;background:none;min-height:44px;padding:0 12px;transition:transform .1s}
+button:active,a:active{transform:translateY(2px)}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid #ff7849;outline-offset:2px}
+header,section,.line,.item,.actions,#choose,#play,#save,.sheet-title{display:flex;align-items:center;gap:10px}
+header{height:63px;border-bottom:1px solid var(--edge)}
+header svg{width:154px;display:block}
+h1,h2,h3,p{margin:0}h1{letter-spacing:-1.5px;font-size:31px;font-weight:840}section{margin:21px 0 16px}section img{width:46px}
+.line{justify-content:space-between;font-size:14px;font-weight:670}.line button{padding:0;color:var(--purple)}
+.pad{background:#fffdf9;border-radius:19px;box-shadow:inset 0 2px 5px #3929000b;border:1px solid #dcd5cc;padding:14px 15px 4px}
+.pad .line{min-height:44px}
+.pad:focus-within{border-color:var(--purple)}
+textarea{touch-action:manipulation;width:100%;resize:none;background:none;outline:none;border:0;padding:0;line-height:1.44;font-size:18px;letter-spacing:-.42px;min-height:104px}
+small,#status,.pad .line span{color:var(--muted);font-size:13px;font-weight:500}
+#choose{background:white;border:1px solid var(--edge);padding:13px;width:100%;margin:16px 0;box-shadow:0 3px #eae3da;text-align:left}
+strong{display:block;font-size:16px;letter-spacing:-.45px}small{display:block;margin-top:3px}
+#choose>span:nth-child(2){flex:1}#choose b{font-size:14px;color:var(--purple)}
+.avatar{width:40px;height:40px;border-radius:14px;display:flex;align-items:center;justify-content:center;gap:2px;background:var(--tone);flex:none}
+.avatar i{background:white;width:3px;border-radius:4px}
+#track{background:linear-gradient(115deg,#6534f5,#4214bf);border-radius:21px;padding:13px 16px;color:white}
+canvas{display:block;width:100%;height:60px;touch-action:pan-y}
+#track .line{font-size:12px;margin-top:6px;font-variant-numeric:tabular-nums}#status{color:white;font-size:12px;text-align:center}
+.actions{margin-top:16px}.actions>*{height:51px;justify-content:center}
+#play{flex:1;background:#d94711;color:white;box-shadow:0 4px #a93008;font-weight:780;font-size:17px}
+#play:disabled{opacity:.55} #save,select{background:var(--lilac);color:var(--purple);box-shadow:0 3px #d4c9f5;text-decoration:none}
+#save[aria-disabled=true]{opacity:.5;pointer-events:none}
+select{appearance:none;text-align:center;min-width:62px}
+audio{display:none}
+#listen{display:block;margin:8px auto 0;background:var(--lilac);color:var(--purple)}#listen[hidden]{display:none}#note{text-align:center;font-size:13px;color:var(--muted);margin-top:22px;line-height:1.5}
+dialog{border:none;padding:0;background:var(--paper);color:var(--ink);width:min(100%,510px);max-width:100%;border-radius:26px;max-height:91svh;overscroll-behavior:contain;box-shadow:0 14px 90px #21134238}
+dialog::backdrop{background:#23154066}
+.sheet-title{position:sticky;top:0;justify-content:space-between;z-index:2;background:var(--paper);padding:15px 16px 10px;border-bottom:1px solid var(--edge)}
+h2{font-size:23px;letter-spacing:-1px}
+#close{background:var(--lilac);color:var(--purple)}
+#voices{padding:0 14px max(24px,env(safe-area-inset-bottom))}
+h3{margin:18px 0 10px;font-size:17px;letter-spacing:-.5px}
+h3 span{font-weight:500;color:var(--muted);font-size:13px;margin-left:8px;letter-spacing:-.2px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.item{gap:0;background:white;border-radius:16px;border:1px solid var(--edge);padding:4px;box-shadow:0 2px #eae3da}
+.item:has([aria-pressed=true]){border-color:var(--purple);box-shadow:inset 0 0 0 1px var(--purple),0 2px #d4c9f5;background:#f5f1ff}
+.item button:first-child{flex:1;text-align:left;padding:7px 2px 7px 7px;min-height:56px}
+.item strong{font-size:15px}.item small{font-size:12px}
+.item [aria-pressed=true] strong{color:var(--purple)}.item [aria-pressed=true] strong:after{content:" ✓"}
+.hear{background:var(--lilac);color:var(--purple);padding:0;width:44px;border-radius:50%;font-size:16px}
+.hear.on{background:var(--purple);color:white}
+#notice{color:#a93008;font-size:13px}
+@media(max-width:560px){dialog{margin:auto auto 0;border-radius:26px 26px 0 0}body:has(dialog[open]){overflow:hidden}}
+@media(max-width:358px){body{padding-inline:12px}.grid{grid-template-columns:1fr}.actions{gap:7px}.actions>*{padding-inline:8px}}
+@media(prefers-reduced-motion:no-preference){dialog[open]{animation:rise .19s ease-out}@keyframes rise{from{transform:translateY(16px);opacity:.45}}}
+#done{display:none}.pad:focus-within #done{display:block;margin-left:auto}
+</style>
+<header><span role="img" aria-label="ToolDrawer"><!--wordmark--></span></header>
+<main>
+<section><img src="/app.webp" alt=""><h1>Read aloud</h1></section>
+<div class="pad"><textarea aria-label="Text to read aloud" maxlength="700" rows="4" placeholder="Type or paste your text here.">The first light of morning spilled across the bay.</textarea>
+<div class="line"><span id="count"></span><button id="done">Done</button><button id="example" hidden>Try sample</button></div></div>
+<button id="choose" aria-haspopup="dialog"></button>
+<div id="track"><canvas role="slider" tabindex="0" aria-label="Playback position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
+<div class="line"><span id="now">0:00</span><span id="status" role="status"></span><span id="total">0:00</span></div></div>
+<div class="actions"><button id="play">▶ Play</button><select aria-label="Speed"><option value="0.8">0.8×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select><a id="save" aria-disabled="true">↓ Save</a></div>
+<p id="note">Your text stays on this device.</p>
+<button id="listen" hidden></button><audio playsinline></audio>
+</main>
+<dialog aria-labelledby="title"><div class="sheet-title"><div><h2 id="title">Choose a voice</h2><small>Tap ▶ to listen. Tap a name to choose.</small><div id="notice" role="status"></div></div><button id="close">Done</button></div><div id="voices"></div></dialog>
+<script type="module" src="/picker.js"></script></html>

@@ -97,7 +97,10 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     if (state.activeTab !== id) setActiveTab(id);
-    else remember(id);
+    else {
+      remember(id);
+      state.mountedTools.get(id)?.prepareOnOpen?.();
+    }
     if (input.text || input.voice) {
       const applied = state.mountedTools.get(id).applyInput?.(input, { host: true });
       if (applied !== false) hostNotice(toolById(id).label + " updated");

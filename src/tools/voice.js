@@ -2,11 +2,13 @@ import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { voiceFrame } from "./voice-frame.js";
-import { deviceSpeech } from "./device-speech.js";
+import { recordedSpeech } from "./voice-samples.js";
+import { deviceSpeech, localPreview } from "./device-speech.js";
 import { followWords, save } from "./controls.js";
+import { assetBase } from "./examples.js";
 import { tick, chime } from "../ui/sfx.js";
 
-import { createEngine, modelError, preferSmallVoice } from "./engine.js";
+import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, deferVoiceDownload, recordVoiceSpeed } from "./engine.js";
 
 const SILENT_WAV_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
@@ -137,7 +139,7 @@ export function createVoiceTool({
   // The tool can mount before the MCP handshake completes.
   const grok = () => restricted && grokVoice?.matches();
   const engine = createEngine("voice", { frame: restricted ? signal => (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal) : voiceFrame() : null });
-  const backend = () => (typeof __SITE_BUILD__ === "undefined" && grok()) ? "Local JS" : engine.backend;
+
   const takeCache = new Map();
   let revision = 0, playRevision = 0;
   let progressTimer;
@@ -194,7 +196,13 @@ export function createVoiceTool({
     <details class="voices">
       <summary><span>Voice</span><span id="v-voiceMeta">Heart · US · Warm</span></summary>
       <div class="keys" id="v-keys" role="radiogroup" aria-label="Voice"></div>
+      <button class="ghost" type="button" id="v-audition">
+        <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 9v2m4-5v8m4-12v16m4-12v8m4-5v2"/></svg>
+        <span>Hear Heart</span>
+      </button>
+      <button type="button" class="ghost" id="v-options" aria-controls="v-model" aria-expanded="false" hidden>Advanced settings</button>
       <select id="v-model" aria-label="Voice model and download size" hidden>
+        <option value="auto">Choose automatically</option>
         <option value="fast">WebGPU · 326 MB</option>
         <option value="small">CPU · 92 MB</option>
       </select>
@@ -209,10 +217,14 @@ export function createVoiceTool({
         <canvas id="v-wave" aria-label="Scrub through audio" role="slider" aria-valuemin="0"></canvas>
         <div class="tip" id="v-tip">0:00</div>
       </div>
-      <div class="time"><span id="v-cur">0:00</span><span class="tot" id="v-tot">0:18</span></div>
+      <div class="time"><span id="v-cur">0:00</span><span id="v-length"></span><span class="tot" id="v-tot"></span></div>
       <div class="deck-prog" id="v-prog"><i id="v-progFill"></i></div>
     </section>
 
+    <div id="v-quick" hidden>
+      <button class="ghost preview" type="button" hidden></button>
+      <span class="note instructions" role="status"></span>
+    </div>
     <section class="transport">
       <button type="button" class="play" id="v-playBtn" aria-label="Play" title="Play or pause (Space)">
         <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.5 5.6a1.6 1.6 0 0 1 2.4-1.4l11 6.4a1.6 1.6 0 0 1 0 2.8l-11 6.4a1.6 1.6 0 0 1-2.4-1.4z"/></svg>
@@ -259,38 +271,59 @@ export function createVoiceTool({
   const editBtn = $("#v-editBtn");
   const deckLeft = $("#v-deckLeft");
   const deckHeader = $(".deck-top");
+  const quick = $("#v-quick");
+  const preview = localPreview(quick, () => state.text, null, () => {
+    if (!preparation) quick.hidden = true;
+  });
+  quick.addEventListener("click", stopAudition);
+  function scriptId(text) {
+    return text === DEFAULT_TEXT ? "radio" : SAMPLES.find(s => s.text === text)?.id;
+  }
   const modelSelect = $("#v-model");
+  const options = $("#v-options");
+  options.onclick = () => {
+    modelSelect.hidden = !modelSelect.hidden;
+    options.setAttribute("aria-expanded", String(!modelSelect.hidden));
+  };
   let choice, clearing, preferenceRevision = 0;
-  async function prepareChoice() {
+  async function prepareChoice(override) {
     const token = ++preferenceRevision;
     if (clearing) await clearing;
     if (token !== preferenceRevision) return;
     let saved;
     try { saved = localStorage.getItem("tooldrawer:voice-model"); } catch {}
-    const [available, small] = restricted ? [false, true] : await Promise.all([engine.canAccelerate(), preferSmallVoice(saved)]);
+    if (override) saved = override === "auto" ? null : override;
+    const [available, reuseSmall] = await Promise.all([
+      !restricted && engine.canAccelerate(),
+      !restricted && !saved && !deferVoiceDownload() && onlySmallVoiceCached(),
+    ]);
     if (token !== preferenceRevision) return;
-    modelSelect.value = !available || small ? "small" : "fast";
+    modelSelect.value = !available || reuseSmall || preferSmallVoice(saved) ? "small" : "fast";
     engine.setSmallModel(modelSelect.value === "small");
-    modelSelect.hidden = !available;
-    if (!engine.ready && !state.synthesizing) showDownloadSize();
+    options.hidden = !available;
+    modelSelect.hidden = !available || options.getAttribute("aria-expanded") !== "true";
+    modelSelect.querySelector('[value="auto"]').disabled = !saved;
+    if (!engine.ready && !state.synthesizing) showVoiceStatus();
   }
-  function showDownloadSize() {
-    if (restricted && !engine.ready) return onStatusHtml?.("Kokoro · On demand");
-    const size = modelSelect.value === "small" ? "92 MB" : "326 MB";
-    onStatusHtml?.("<b>Kokoro</b> · " + size);
+  function showVoiceStatus() {
+    container.dataset.backend = engine.ready ? engine.backend : "";
+    onStatusHtml?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
   }
   modelSelect.addEventListener("change", () => {
-    preferenceRevision++;
-    choice = Promise.resolve();
+    const mode = modelSelect.value;
+    try {
+      if (mode === "auto") localStorage.removeItem("tooldrawer:voice-model");
+      else localStorage.setItem("tooldrawer:voice-model", mode);
+    } catch {}
     cancelSynthesis();
-    engine.setSmallModel(modelSelect.value === "small");
-    try { localStorage.setItem("tooldrawer:voice-model", modelSelect.value); } catch {}
+    choice = prepareChoice(mode);
     invalidateTake();
-    showDownloadSize();
+    prepareOnOpen();
   });
   const progEl = $("#v-prog");
   const progFill = $("#v-progFill");
   const curEl = $("#v-cur");
+  const lengthEl = $("#v-length");
   const totEl = $("#v-tot");
   const playBtn = $("#v-playBtn");
   const backBtn = $("#v-backBtn");
@@ -344,7 +377,7 @@ export function createVoiceTool({
       onStatusHtml?.("Kokoro unavailable");
       alternate.querySelector(".retry").focus({ preventScroll: true });
     } else {
-      showDownloadSize();
+      showVoiceStatus();
       syncDeckHeader();
     }
     buildReader();
@@ -418,6 +451,7 @@ export function createVoiceTool({
     });
     state.segs = segs;
     state.total = segs.length ? t : 0;
+    updateLength();
   }
 
   function previewAmpAt(t, i) {
@@ -477,7 +511,7 @@ export function createVoiceTool({
     reader.scrollTop = 0;
     const hasAudio = Boolean(state.activeTake);
     reader.classList.toggle("preview-only", !hasAudio);
-    $("#v-stageLabel").textContent = hasAudio ? "Follow along" : "Your text";
+    $("#v-stageLabel").textContent = hasAudio ? "Follow along" : "Your script";
     if (!state.segs.length) {
       const e = document.createElement("span");
       e.className = "empty";
@@ -555,6 +589,12 @@ export function createVoiceTool({
     }
   }
 
+  function updateLength() {
+    const words = state.text.match(/\S+/g)?.length || 0;
+    lengthEl.textContent = words + (words === 1 ? " word" : " words") +
+      (state.activeTake || !words ? "" : " · Estimated");
+  }
+
   function updatePosition() {
     const current = fmt(state.t), total = fmt(state.total);
     if (curEl.textContent !== current) curEl.textContent = current;
@@ -573,6 +613,7 @@ export function createVoiceTool({
     canvas.setAttribute("aria-disabled", String(!state.activeTake));
     copyBtn.disabled = !state.text.trim();
     sendBtn.disabled = sending || copyBtn.disabled;
+    audition.disabled = state.synthesizing;
     playBtn.disabled = state.synthesizing || !state.segs.length;
     wavBtn.hidden = (typeof __SITE_BUILD__ === "undefined" && grok()) && !canDownload?.();
     wavBtn.disabled = state.synthesizing || !state.segs.length;
@@ -587,11 +628,19 @@ export function createVoiceTool({
       waveBox.hidden = $(".time").hidden = !state.activeTake;
       deck.hidden = !alternate.hidden || (!state.synthesizing && !state.activeTake);
     }
+    quick.hidden = (!preparation?.background && !preview.playing) || state.synthesizing || !!state.activeTake ||
+      !!scriptId(state.text.trim()) || !state.text.trim();
+    if (!quick.hidden) preview.refresh();
+    if (preparation?.background && !state.synthesizing && !state.activeTake) {
+      reportLoading(preparation.latest);
+      return;
+    }
     deckHeader.hidden = !state.synthesizing;
     deckLeft.textContent = state.synthesizing ? "Preparing audio…" : "";
   }
 
   async function playTake() {
+    stopAudition();
     const take = state.activeTake;
     if (!take) return;
     const attempt = ++playRevision;
@@ -826,21 +875,86 @@ export function createVoiceTool({
 
   // Keep one script-free model load across quick sample changes. Actual
   // synthesis and explicit cancellation never wait for the next interaction.
-  let preparation, releaseTimer;
+  let preparation, releaseTimer, clipRequest;
+  function reportLoading(event = {}) {
+    if (preparation?.background && (state.activeTake || state.synthesizing)) return;
+    const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.gpu ? 326 : 92)));
+    const label = event.phase === "fallback" ? "Trying another way…" :
+      pct ? "Preparing voice · " + pct + "%" : "Preparing voice…";
+    deckHeader.hidden = false;
+    $("#v-cancel").hidden = false;
+    setProgress(state.synthesizing ? pct * 0.45 : pct, label);
+  }
+
+  // A single script-free request serves both opening the panel and Play.
+  function prepare(report, background = false) {
+    if (preparation) {
+      preparation.report = report;
+      preparation.background = background;
+      if (preparation.latest) report(preparation.latest);
+      return preparation.done;
+    }
+    const load = preparation = { report, background };
+    if (background) syncDeckHeader();
+    load.done = engine.run({ prepare: true }, event => {
+      if (preparation !== load) return;
+      if (event.phase === "fallback") fallbackToCPU();
+      load.latest = event;
+      load.report(event);
+    }).finally(() => {
+      if (preparation !== load) return;
+      preparation = null;
+      if (load.background) {
+        finishPreparation();
+        if (engine.ready) onCacheChanged?.();
+      }
+    });
+    return load.done;
+  }
+  function fallbackToCPU() {
+    modelSelect.value = "small";
+    recordVoiceSpeed("fallback");
+  }
+  function finishPreparation() {
+    $("#v-cancel").hidden = true;
+    setProgress(null);
+    syncDeckHeader();
+    showVoiceStatus();
+  }
+  function prepareOnOpen() {
+    if (restricted || container.hidden || deferVoiceDownload()) return;
+    if (document.hidden) {
+      document.addEventListener("visibilitychange", prepareOnOpen, { once: true });
+      return;
+    }
+    const selection = choice ??= prepareChoice();
+    selection.then(() => {
+      if (choice !== selection || container.hidden || document.hidden || (state.synthesizing && !scriptId(state.text.trim())) ||
+          engine.ready || preparation || !alternate.hidden) return;
+      prepare(reportLoading, true).catch(error => {
+        if (error.name !== "AbortError" && !container.hidden && !state.synthesizing && !preparation)
+          onStatusHtml?.("Press Play to retry");
+      });
+    });
+  }
   function cancelSynthesis(keepLoad = false) {
+    clipRequest?.abort();
+    clipRequest = null;
     clearTimeout(releaseTimer);
     if (keepLoad === true && preparation) {
-      releaseTimer = setTimeout(() => { if (preparation) cancelSynthesis(); }, 1500);
+      if (!preparation.background) releaseTimer = setTimeout(() => { if (preparation) cancelSynthesis(); }, 1500);
     } else if (state.synthesizing || preparation) {
+      const background = preparation?.background;
       preparation = null;
       engine.cancel();
+      if (background && !state.synthesizing) finishPreparation();
     }
     if (!state.synthesizing) return;
     revision++;
     setSynthesizingVisual(false);
     setProgress(null);
     syncDeckHeader();
-    onStatusHtml?.("<b>Kokoro 82M</b> · Local");
+    showVoiceStatus();
   }
 
   function applyTake(key, take, morphWave = true) {
@@ -849,6 +963,7 @@ export function createVoiceTool({
     state.activeTake = take;
     state.segs = take.segs;
     state.total = take.total;
+    updateLength();
     state.t = 0;
     audio.src = take.url;
     audio.playbackRate = state.speed;
@@ -873,6 +988,8 @@ export function createVoiceTool({
   }
 
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
+    stopAudition();
+    preview.stop();
     const raw = state.text.trim();
     if (!raw || state.synthesizing) return null;
     if (!alternate.hidden) return null;
@@ -900,11 +1017,18 @@ export function createVoiceTool({
     const job = ++revision;
 
     try {
-      await (choice ??= prepareChoice());
+      const script = scriptId(raw);
+      const sentences = splitSentences(raw);
+      const request = script && (clipRequest = new AbortController());
+      const recording = script && recordedSpeech(state.voice.id, script, sentences.length, request);
+      const selection = choice ??= prepareChoice();
+      const clips = await recording;
+      if (job !== revision) return null;
+      clipRequest = null;
+      if (!clips) await selection;
       if (job !== revision) return null;
       const voice = state.voice;
       clearTimeout(progressTimer);
-      const sentences = splitSentences(raw);
       if (!sentences.length) throw new Error("Add some words first.");
 
       const chunks = [], waveforms = [];
@@ -912,7 +1036,7 @@ export function createVoiceTool({
       let sampleRate = 24000;
       let cursorSec = 0, byteOffset = 44, peakOffset = 0;
       // Index only the existing bounded take cache. Never persist user audio.
-      let model = modelSelect.value;
+      let model = clips ? "recording" : modelSelect.value;
       const reuse = new Map();
       for (const take of takeCache.values()) {
         if (take.model !== model || take.voice !== voice.id || take.sampleRate !== sampleRate) continue;
@@ -921,7 +1045,7 @@ export function createVoiceTool({
       for (let i = 0; i < sentences.length; i++) {
         const generating = () => {
           setProgress(45 + 55 * i / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
-          onStatusHtml?.(`<b>Kokoro</b> · ${backend()}`);
+          showVoiceStatus();
         };
         const report = event => {
           if (job !== revision) return;
@@ -931,42 +1055,31 @@ export function createVoiceTool({
             onCacheChanged?.();
             generating();
           } else {
-            if (event.phase === "fallback") modelSelect.value = "small";
-            const size = event.gpu ? 326 : 92;
-            const mb = Math.round(event.mb || 0);
-            setProgress(3 + Math.min(40, mb / size * 40), event.phase === "fallback"
-              ? "Switching to CPU…" : mb ? `Loading · ${mb}/~${size} MB` : `Preparing Kokoro · ~${size} MB`);
-            onStatusHtml?.(`<b>Kokoro</b> · ${backend()}`);
+            if (event.phase === "fallback" && modelSelect.value === "fast") fallbackToCPU();
+            reportLoading(event);
           }
         };
         const match = reuse.get(sentences[i]);
-        if (!match && (preparation || !engine.ready)) {
-          if (!preparation) {
-            const load = { report };
-            preparation = load;
-            load.done = engine.run({ prepare: true }, event => {
-              load.latest = event;
-              load.report(event);
-            }).finally(() => { if (preparation === load) preparation = null; });
-          } else {
-            preparation.report = report;
-            if (preparation.latest) report(preparation.latest);
-          }
-          await preparation.done;
+        if (!clips && !match && (preparation || !engine.ready)) {
+          await prepare(report);
           if (job !== revision) return null;
         }
         generating();
         let out;
-        if (match) {
+        if (clips) out = clips[i];
+        else if (match) {
           const { take, seg } = match;
           // Copy only the sentence so the new WAV cannot pin an evicted take.
           const audio = await take.blob.slice(seg.byteOffset, seg.byteEnd).arrayBuffer();
           out = { audio, peaks: take.peaks.subarray(seg.peakOffset, seg.peakEnd), sampling_rate: take.sampleRate };
         } else {
+          const started = performance.now();
           out = await engine.run({ text: sentences[i], voice: voice.id }, report);
+          if (job === revision && model === modelSelect.value && !restricted)
+            recordVoiceSpeed(model, performance.now() - started, out.audio.byteLength / (2 * out.sampling_rate));
         }
         if (job !== revision) return null;
-        if (model !== modelSelect.value) {
+        if (!clips && model !== modelSelect.value) {
           // A WebGPU failure switched to CPU. Rebuild the prefix with one model.
           model = modelSelect.value;
           reuse.clear();
@@ -1016,11 +1129,14 @@ export function createVoiceTool({
       const finalKey = takeKeyFor(voice.id, raw);
       storeTake(finalKey, take);
       setSynthesizingVisual(false);
-      setProgress(100);
-      progressTimer = setTimeout(() => setProgress(null), 420);
+      if (clips) setProgress(null);
+      else {
+        setProgress(100);
+        progressTimer = setTimeout(() => setProgress(null), 420);
+      }
 
       applyTake(finalKey, take, true);
-      onStatusHtml?.(`<b>Kokoro</b> · ${backend()}`);
+      showVoiceStatus();
       onResult?.({ tool: "voice" });
 
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
@@ -1035,7 +1151,7 @@ export function createVoiceTool({
       setSynthesizingVisual(false);
       setProgress(null);
       syncDeckHeader();
-      onStatusHtml?.("<b>Kokoro 82M</b> · Local");
+      showVoiceStatus();
       if ((typeof __SITE_BUILD__ === "undefined" && grok())) {
         recordBlock("voice", "local-speech");
         showError(/download|fetch/i.test(err.message)
@@ -1052,7 +1168,8 @@ export function createVoiceTool({
     resetSend();
     clearTimeout(wavBtn._t);
     wavBtn.classList.remove("done");
-    cancelSynthesis(keepLoad);
+    preview.stop();
+    cancelSynthesis(preparation?.background || keepLoad);
     clearTimeout(progressTimer);
     setProgress(null);
     pendingTouch = null;
@@ -1125,6 +1242,37 @@ export function createVoiceTool({
     syncUI();
   });
 
+  // Short, fixed Kokoro recordings let listeners compare the same sentence
+  // without sending their script anywhere or running inference for every key.
+  const audition = $("#v-audition");
+  const auditionLabel = audition.querySelector("span");
+  let sampleAudio;
+  function stopAudition() {
+    sampleAudio?.pause();
+    sampleAudio = null;
+    auditionLabel.textContent = "Hear " + state.voice.name;
+  }
+  audition.onclick = async () => {
+    if (sampleAudio) return stopAudition();
+    audio.pause();
+    device?.stop();
+    preview.stop();
+    const clip = new Audio(assetBase + "/examples/voices/" + state.voice.name.toLowerCase() + ".mp3");
+    sampleAudio = clip;
+    auditionLabel.textContent = "Stop sample";
+    clip.onended = () => { if (sampleAudio === clip) stopAudition(); };
+    try {
+      await clip.play();
+    } catch {
+      if (sampleAudio !== clip) return;
+      stopAudition();
+      auditionLabel.textContent = "Try sample again";
+    }
+  };
+  audition.closest("details").addEventListener("toggle", e => {
+    if (!e.target.open) stopAudition();
+  });
+
   // ---------- Voices ----------
   const keyEls = KOKORO_VOICES.map((v) => {
     const b = document.createElement("button");
@@ -1142,6 +1290,7 @@ export function createVoiceTool({
 
   function setVoiceUI(v) {
     state.voice = v;
+    stopAudition();
     keyEls.forEach((k, i) => {
       const on = KOKORO_VOICES[i] === v;
       k.setAttribute("aria-checked", on ? "true" : "false");
@@ -1358,7 +1507,8 @@ export function createVoiceTool({
 
   function enterEdit() {
     device?.stop();
-    cancelSynthesis();
+    preview.stop();
+    cancelSynthesis(!!preparation?.background);
     playRevision++;
     audio.pause();
     const h = reader.offsetHeight;
@@ -1539,15 +1689,16 @@ export function createVoiceTool({
         return;
       }
       choice ??= prepareChoice();
-      const token = preferenceRevision;
-      choice.then(() => { if (!restricted && token === preferenceRevision && !container.hidden) void engine.warm(); });
-      if (engine.ready) onStatusHtml?.(`<b>Kokoro</b> · ${backend()}`);
-      else showDownloadSize();
+      showVoiceStatus();
+      if (isStandalone() || isConnected?.()) prepareOnOpen();
       requestAnimationFrame(() => {
         resize();
       });
     },
     onDeactivate() {
+      document.removeEventListener("visibilitychange", prepareOnOpen);
+      stopAudition();
+      preview.stop();
       device?.stop();
       cancelSynthesis();
       playRevision++;
@@ -1556,6 +1707,9 @@ export function createVoiceTool({
       if (state.editing) exitEdit();
     },
     dispose() {
+      document.removeEventListener("visibilitychange", prepareOnOpen);
+      stopAudition();
+      preview.dispose();
       device?.dispose();
       clearSampleDraft();
       engine.clear();
@@ -1573,12 +1727,16 @@ export function createVoiceTool({
       audio.removeAttribute("src");
       audio.load();
       invalidateTake(false);
-      onStatusHtml?.("<b>Kokoro 82M</b> · Local");
+      showVoiceStatus();
     },
     onResize() {
       resize();
     },
-    onStandaloneReady: buildReader,
+    prepareOnOpen,
+    onStandaloneReady() {
+      buildReader();
+      prepareOnOpen();
+    },
     onHostConnected() {
       syncSendLabel();
       updateTime();

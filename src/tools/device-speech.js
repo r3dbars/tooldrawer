@@ -4,7 +4,6 @@ import { button } from "./controls.js";
 // SpeechSynthesis may list network services. Only offer voices the device
 // explicitly identifies as local. Never substitute a voice on a WAV request.
 export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatDraft, voiceLinkOpener }) {
-  const preview = panel.querySelector(".preview");
   const note = panel.querySelector(".instructions");
   const browser = panel.querySelector(".browser");
   let revision = 0;
@@ -38,6 +37,17 @@ export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatD
     note.textContent = "For a WAV, open Voice in your browser with " + name + ". The link includes your chat draft.";
     browser.replaceChildren(open);
   }
+  const player = localPreview(panel, draft, handoff);
+  panel.querySelector(".retry").onclick = () => {
+    player.stop();
+    retry();
+  };
+  return player;
+}
+
+export function localPreview(panel, draft, handoff, finished) {
+  const preview = panel.querySelector(".preview");
+  const note = panel.querySelector(".instructions");
   let synth, current, timer;
   try { synth = window.speechSynthesis; } catch {}
   function localVoice() {
@@ -51,27 +61,31 @@ export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatD
     const voice = localVoice();
     preview.hidden = !voice || !window.SpeechSynthesisUtterance;
     preview.disabled = !draft().trim();
-    if (!preview.hidden) preview.textContent = "Listen with " + voice.name + " on this device";
+    if (!preview.hidden) preview.textContent = finished
+      ? "Preview with " + voice.name
+      : "Listen with " + voice.name + " on this device";
   }
   function stop() {
     clearTimeout(timer);
     if (!current) return;
     current = null;
     try { synth.cancel(); } catch {}
+    finished?.();
     refresh();
   }
   function reset() {
     stop();
-    if (!panel.hidden) handoff();
+    if (!panel.hidden) handoff?.();
     refresh();
   }
   preview.onclick = () => {
     if (current) return reset();
     const voice = localVoice();
     if (!voice || !draft().trim()) return refresh();
+    if (finished) note.textContent = "";
     let say;
     try { say = current = new SpeechSynthesisUtterance(draft()); } catch {
-      note.textContent = "This device couldn’t start speech. Copy your text and open Voice in your browser.";
+      note.textContent = finished ? "Press Play to use your selected voice." : "This device couldn’t start speech. Copy your text and open Voice in your browser.";
       return;
     }
     say.voice = voice;
@@ -80,7 +94,7 @@ export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatD
     function failed() {
       if (current !== say) return;
       stop();
-      note.textContent = "Device playback failed. Copy your text and open Voice for playback and WAV.";
+      note.textContent = finished ? "Press Play to use your selected voice." : "Device playback failed. Copy your text and open Voice for playback and WAV.";
     }
     timer = setTimeout(failed, 5000);
     say.onstart = () => { if (current === say) clearTimeout(timer); };
@@ -89,17 +103,15 @@ export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatD
       if (current !== say) return;
       current = null;
       clearTimeout(timer);
+      finished?.();
       refresh();
     };
     try { synth.speak(say); } catch { failed(); }
   };
-  panel.querySelector(".retry").onclick = () => {
-    stop();
-    retry();
-  };
+
   synth?.addEventListener("voiceschanged", refresh);
   window.addEventListener("pagehide", stop);
-  return { reset, stop, dispose() {
+  return { reset, stop, refresh, get playing() { return !!current; }, dispose() {
     stop();
     synth?.removeEventListener("voiceschanged", refresh);
     window.removeEventListener("pagehide", stop);

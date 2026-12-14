@@ -43,6 +43,7 @@ test("@voice pause, resume, export while playing, finish and replay", async ({ p
 });
 
 test("@voice @mobile switch samples during loading, playback and replay, latest wins", async ({ page }, info) => {
+  await page.route("**/examples/speech/**", route => route.abort());
   await open(page);
   const sample = id => page.locator('[data-sample="' + id + '"]').tap();
   const button = page.locator("#v-playBtn");
@@ -180,7 +181,7 @@ test("@voice export before play, all eight voices, cached selection and clear", 
 });
 
 test("@voice @error cancel, change voice during generation, retry and replay without network", async ({ page }) => {
-  await open(page);
+  await open(page, "?text=Cancel%20this%20draft.");
   await play(page);
   await page.locator("#v-cancel").click();
   await expect(page.locator("#v-playBtn")).toBeEnabled();
@@ -215,7 +216,7 @@ test("@voice @error blocked model download shows a recoverable error", async ({ 
   const runtime = "**/kokoro-js@*/dist/kokoro.web.js";
   let blocked = 0;
   await context.route(runtime, route => { blocked++; return route.abort("failed"); });
-  await open(page);
+  await open(page, "?text=Read%20my%20script.");
   await play(page);
   await expect(page.locator("#v-err")).toContainText(/connection|try again/i, { timeout: 30000 });
   expect(blocked).toBeGreaterThan(0);

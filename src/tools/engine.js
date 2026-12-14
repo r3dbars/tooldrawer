@@ -142,8 +142,7 @@ function makeWorker() {
 // Q8 Moonshine measured faster on WASM. Only attempt the larger Kokoro
 // weights on desktop hardware. Skip the initial download on slow networks.
 async function supportsFastVoice() {
-  if (!navigator.gpu || navigator.connection?.saveData ||
-      /(^|-)2g$|3g/.test(navigator.connection?.effectiveType || "") ||
+  if (!navigator.gpu || deferVoiceDownload() ||
       (navigator.deviceMemory && navigator.deviceMemory < 8) ||
       /Android|iPhone|iPad|iPod/.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return false;
@@ -161,25 +160,46 @@ async function supportsFastVoice() {
   }
 }
 
-// Prefer the 92 MB initial download unless the user has chosen or cached FP32.
-export async function preferSmallVoice(saved, storage) {
-  if (saved === "small" || saved === "fast") return saved === "small";
-  let timer;
-  try {
-    storage ??= globalThis.caches;
-    if (!storage) return true;
-    const keys = await Promise.race([
-      storage.open("transformers-cache").then(cache => cache.keys()),
-      new Promise(resolve => { timer = setTimeout(() => resolve([]), 250); }),
-    ]);
-    const prefix = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/";
-    return !keys.some(key => key.url === prefix + "model.onnx");
-  } catch {
-    // Storage can be inaccessible in private tabs and chat frames.
-  } finally {
-    clearTimeout(timer);
+// A preference never bypasses the adapter check in the voice panel.
+export function deferVoiceDownload(connection = navigator.connection) {
+  return !!(connection?.saveData || /(^|-)2g$|3g/.test(connection?.effectiveType || ""));
+}
+
+// Only store relative processing time, never text, audio or device identifiers.
+const historyKey = "tooldrawer:voice-speed-v1";
+function speedHistory() {
+  try { return { ...JSON.parse(localStorage.getItem(historyKey)) }; }
+  catch { return {}; }
+}
+export function recordVoiceSpeed(mode, milliseconds, seconds) {
+  const history = speedHistory();
+  if (mode === "fallback") history.retryAfter = Date.now() + 86400000;
+  else {
+    if (!(seconds >= 1 && milliseconds > 0)) return;
+    const rate = milliseconds / seconds;
+    history[mode] = Math.round(history[mode] ? (history[mode] * 2 + rate) / 3 : rate);
+    if (mode === "fast") delete history.retryAfter;
   }
-  return true;
+  try { localStorage.setItem(historyKey, JSON.stringify(history)); } catch {}
+}
+
+// A returning visitor may already have CPU weights from another browser
+// configuration. Reuse them before starting a much larger GPU download.
+export async function onlySmallVoiceCached() {
+  try {
+    const cache = await caches.open("transformers-cache");
+    const root = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/";
+    const keys = new Set((await cache.keys()).map(request => request.url));
+    return keys.has(root + "model_quantized.onnx") && !keys.has(root + "model.onnx");
+  } catch { return false; }
+}
+
+export function preferSmallVoice(saved) {
+  if (saved === "small" || saved === "fast") return saved === "small";
+  const history = speedHistory();
+  if (history.retryAfter > Date.now()) return true;
+  // Never fetch a second model to benchmark it. Learn from normal use.
+  return !!(history.small && history.fast && history.small < history.fast * 0.85);
 }
 
 // One request at a time per tool. A timeout destroys its worker, including

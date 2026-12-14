@@ -774,3 +774,46 @@ for (const host of ["Claude", "ChatGPT"]) {
     expect(hits).toBe(2);
   });
 }
+
+test("@voice @mcp edited narration replaces the original speech in the host WAV", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, true);
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-waveBox")).toBeVisible({ timeout: 120_000 });
+
+  const revision = "The yellow school bus stopped at the park.";
+  await frame.locator("#v-editBtn").click();
+  const editor = frame.locator("#v-editor");
+  await editor.fill(revision);
+  await editor.press("Escape");
+  await expect(frame.locator("#v-reader")).toHaveText(revision);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const buffer = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
+  expect(wav(buffer)).toBeGreaterThan(1);
+  await test.info().attach("revised.wav", { body: buffer, contentType: "audio/wav" });
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+
+  // Listen to the actual host export with the standalone local speech model.
+  await page.goto("/transcribe");
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await chooser).setFiles({ name: "revised.wav", mimeType: "audio/wav", buffer });
+  const output = page.locator("#tx-output");
+  await expect(output).toContainText(/\byellow school bus\b.*\bpark\b/is, { timeout: 120_000 });
+  await expect(output).not.toContainText(/\b(kite|dunes)\b/i);
+});
+
+test("@voice @mcp a built-in story plays and exports without loading the speech frame", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, false, true);
+  await frame.locator('[data-sample="story"]').click();
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  await expect(frame.locator("iframe")).toHaveCount(0);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const file = await page.evaluate(() => window.saves[0]);
+  expect(file.uri).toContain("bm_george.wav");
+  expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(10);
+});

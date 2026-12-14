@@ -5,6 +5,7 @@ test.use({ reducedMotion: "reduce", viewport: { width: 559, height: 900 } });
 
 for (const { id, path } of TOOL_REGISTRY) {
   test(`@design @resize @${id} stays stable across the 560px breakpoint`, async ({ page, context, baseURL }) => {
+    if (id === "voice") await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
     const blocked = [];
     const origin = new URL(baseURL).origin;
     await context.route(/^https?:/, route => {

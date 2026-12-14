@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createEngine, preferSmallVoice, modelError } from "../src/tools/engine.js";
+import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload, modelError } from "../src/tools/engine.js";
 import { splitSentences } from "../src/tools/voice.js";
 
 const voice = { text: "Hello.", voice: "af_heart" };
@@ -100,22 +100,39 @@ test("split long text without truncating words or splitting surrogate pairs", ()
   assert.deepEqual(splitSentences("One. Two! Three?"), ["One.", "Two!", "Three?"]);
 });
 
-test("prefer cached weights or a smaller initial download unless explicitly overridden", async t => {
-  harness(t, () => {}, { connection: { downlink: 2 } });
-  const cache = (...files) => ({
-    open: async () => ({ keys: async () => files.map(file => ({
-      url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/" + file,
-    })) }),
+test("data saver and slow connections wait for Play, even with a GPU", () => {
+  for (const effectiveType of ["slow-2g", "2g", "3g"])
+    assert.equal(deferVoiceDownload({ effectiveType }), true);
+  assert.equal(deferVoiceDownload({ saveData: true }), true);
+  assert.equal(deferVoiceDownload({ effectiveType: "4g", downlink: 1.65 }), false);
+});
+
+test("automatic voice selection learns from real-time rates and backs off after GPU failure", t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  let value;
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+    getItem: () => value, setItem: (_, data) => { value = data; },
+  } });
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, "localStorage", old);
+    else delete globalThis.localStorage;
   });
-  assert.equal(await preferSmallVoice(null, cache()), true);
-  assert.equal(await preferSmallVoice(null, cache("model.onnx")), false);
-  assert.equal(await preferSmallVoice("small", cache("model.onnx")), true);
-  assert.equal(await preferSmallVoice("fast", cache()), false);
-  navigator.connection.downlink = 10;
-  assert.equal(await preferSmallVoice(null, cache()), true);
-  assert.equal(await preferSmallVoice(null, cache("model_quantized.onnx")), true);
-  assert.equal(await preferSmallVoice(null, cache("model_fp16.onnx")), true);
-  assert.equal(await preferSmallVoice(null, { open() { throw new Error("blocked"); } }), true);
+  assert.equal(preferSmallVoice(null), false);
+  recordVoiceSpeed("small", 400, 2);
+  assert.equal(preferSmallVoice(null), false);
+  recordVoiceSpeed("fast", 1200, 3);
+  assert.equal(preferSmallVoice(null), true);
+  assert.equal(preferSmallVoice("fast"), false);
+  recordVoiceSpeed("fast", 100, 4);
+  recordVoiceSpeed("fast", 100, 4);
+  assert.equal(preferSmallVoice(null), false);
+  recordVoiceSpeed("fallback");
+  assert.equal(preferSmallVoice(null), true);
+  assert.equal(preferSmallVoice("fast"), false);
+  recordVoiceSpeed("fast", 200, 4);
+  assert.equal(preferSmallVoice(null), false);
+  assert.equal(preferSmallVoice("small"), true);
+  assert.deepEqual(Object.keys(JSON.parse(value)).sort(), ["fast", "small"]);
 });
 
 test("a voice file outage preserves a loaded model and never starts a CPU download", async t => {
@@ -148,4 +165,24 @@ test("storage errors survive worker serialization without an unnecessary CPU ret
     return true;
   });
   assert.equal(requests.length, 1);
+});
+
+test("automatic voice can reuse the CPU model without fetching the GPU version", async t => {
+  const keys = [];
+  const root = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/";
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "caches", previous);
+    else delete globalThis.caches;
+  });
+  Object.defineProperty(globalThis, "caches", { configurable: true, value: {
+    open: async () => ({ keys: async () => keys }),
+  } });
+  assert.equal(await onlySmallVoiceCached(), false);
+  keys.push({ url: root + "model_quantized.onnx" });
+  assert.equal(await onlySmallVoiceCached(), true);
+  keys.push({ url: root + "model.onnx" });
+  assert.equal(await onlySmallVoiceCached(), false);
+  Object.defineProperty(globalThis, "caches", { get() { throw Error("denied"); } });
+  assert.equal(await onlySmallVoiceCached(), false);
 });

@@ -3,6 +3,8 @@ import { test, expect } from "../fixture.mjs";
 test.use({ viewport: { width: 1280, height: 900 }, hasTouch: false });
 
 test("@voice @desktop @keyboard voice navigation moves focus and selection together without downloading", async ({ page, context }) => {
+  // Keep data saver coverage independent of normal automatic preparation.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   const downloads = [];
   await context.route(url =>
     /(^|\.)(models\.tooldrawer\.app|huggingface\.co|hf\.co)$/i.test(url.hostname) ||

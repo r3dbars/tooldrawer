@@ -4,6 +4,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { minify } from "terser";
 import { gzipSync } from "node:zlib";
 import { fileURLToPath } from "node:url";
 
@@ -66,7 +67,10 @@ const shell = compactMarkup(tpl)
 const styleTag = /<style>[\s\S]*?<\/style>/;
 // Keep chat resources self-contained without making the host transfer the
 // full stylesheet as JSON. Older webviews can request the same versioned CSS.
-const packed = gzipSync(css, { level: 9 }).toString("base64");
+// Compress only the embedded copy. Preserve strings and selector whitespace.
+const embeddedCss = css.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\s*([{},;])\s*/g,
+  (match, delimiter) => delimiter ?? match);
+const packed = gzipSync(embeddedCss, { level: 9 }).toString("base64");
 const directory = await Bun.build({
   entrypoints: [path.join(root, "src/ui/embedded.js")],
   target: "browser", minify: true, write: false, define: { __DIRECTORY_BUILD__: "true" },
@@ -98,8 +102,11 @@ const toolDrawerStyles = (async () => {
   .replace("/*__INLINE_APP_JS__*/", () => `toolDrawerStyles.then(() => {
 ${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", crypto.createHash("sha256").update(localJs).digest("base64"))}
 });`);
-const html = makeHtml(embedded);
-const directoryHtml = makeHtml(compactMarkup(await directory.outputs[0].text()));
+// A final compression pass keeps both self-contained chat resources under
+// the host payload budget. Leave the website's split modules untouched.
+const chatHtml = async source => makeHtml((await minify(source, { ecma: 2022 })).code);
+const html = await chatHtml(embedded);
+const directoryHtml = await chatHtml(compactMarkup(await directory.outputs[0].text()));
 const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
 const standalone = shell
   .replace(/>\n(?=<\/?(?:div|section|header|button|svg|footer)\b)/g, ">")

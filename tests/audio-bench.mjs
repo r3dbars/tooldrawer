@@ -69,8 +69,12 @@ try {
     for (let i = 0; i < 3; i++) {
       parts = remoteModels = 0;
       run = { tool, pass: i === 0 ? "first" : "reload", requests: 0, sizes: [], failures: [], errorsBefore: errors.length };
-      await page.goto(base + "/" + tool);
+      // Exercise inference even when the built-in examples have instant recordings.
+      const script = "A tiny radio sat on the windowsill. Today it played the sound of the sea.";
+      // A fragment-only navigation would preserve the previous audio and clock.
+      await page.goto(base + "/" + tool + (voice ? "?text=" + encodeURIComponent(script) : ""));
       await page.waitForSelector("body.standalone");
+      if (voice) assert.equal((await page.innerText("#v-reader")).trim(), script);
       // Allow the same brief pause before every click, including cold starts.
       await page.waitForTimeout(500);
       const start = await page.evaluate(voice => {
@@ -101,9 +105,10 @@ try {
         ms: Math.round(end - start),
         ...(voice && { firstPlaybackMs: window.firstPlaybackMs ?? null }),
         longestTaskMs: Math.round(Math.max(0, ...window.longTasks.filter(t => t.startTime >= start && t.startTime <= end).map(t => t.duration))),
-        runtime: document.querySelector("#statusText").innerText.match(/WebGPU|WASM|Local|Ready/)?.[0] ?? "unknown",
+        runtime: voice ? document.querySelector('[data-panel="voice"]').dataset.backend : document.querySelector("#statusText").innerText.match(/WebGPU|WASM|Local|Ready/)?.[0] ?? "unknown",
         error: document.querySelector(".err:not([hidden])") ? "tool error" : undefined,
       }), { start, end: await completed.jsonValue(), voice });
+      assert.ok(metrics.ms > 0, "Expected fresh timing for this navigation");
       await report(metrics);
       if (i > 0) assert.equal(parts + remoteModels, 0, "Model fetched again on reload");
       if (process.env.MIRROR) {

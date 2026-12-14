@@ -30,7 +30,7 @@ test("Clear cache removes local models and voices while preserving unrelated dat
   expect(await readEntries()).toEqual([null, null, "keep this note"]);
 });
 
-test("@voice clearing cached GPU weights reselects the small model before the next play", async ({ page }) => {
+test("@voice clearing cached GPU weights respects the saved choice on the next Play", async ({ page }) => {
   await page.addInitScript(() => {
     // Test the cache decision without needing WebGPU hardware or a real download.
     Object.defineProperties(navigator, {
@@ -59,10 +59,12 @@ test("@voice clearing cached GPU weights reselects the small model before the ne
     const cache = await caches.open("transformers-cache");
     await cache.put("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx", new Response("mock"));
   });
-  await page.goto("/voice");
+  await page.goto("/voice?text=Read%20my%20script.");
   const model = page.locator("#v-model");
-  await expect(model).toHaveJSProperty("hidden", false);
+  await expect(page.locator("#v-options")).toHaveJSProperty("hidden", false);
   await expect(model).toHaveValue("fast");
+  await expect.poll(() => page.evaluate(() => window.usedGpu)).toBe(true);
+  await page.evaluate(() => { window.started = false; window.usedGpu = undefined; navigator.connection.saveData = true; localStorage.setItem("tooldrawer:voice-model", "small"); });
   await page.getByRole("button", { name: "Clear cache" }).click();
   await page.waitForFunction(() => window.finishDeletion);
   await page.locator("#v-playBtn").click();
@@ -71,5 +73,5 @@ test("@voice clearing cached GPU weights reselects the small model before the ne
   await expect(model).toHaveValue("small");
   await expect.poll(() => page.evaluate(() => window.usedGpu)).toBe(false);
   await page.locator("#v-cancel").click();
-  expect(await page.evaluate(() => localStorage.getItem("tooldrawer:voice-model"))).toBeNull();
+  expect(await page.evaluate(() => localStorage.getItem("tooldrawer:voice-model"))).toBe("small");
 });

@@ -3,6 +3,7 @@ import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
 
 // Each test gets a fresh browser context, including HTTP and Cache Storage.
 for (const { path, label } of TOOL_REGISTRY) {
+  if (path === "/voice") continue; // Voice preparation is covered in narration.spec.mjs.
   test(`${label} opens cold and stays idle without downloading models`, async ({ page, context }) => {
     const downloads = [];
     // Catch worker requests and failed attempts before any weights transfer.

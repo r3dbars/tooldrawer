@@ -54,7 +54,7 @@ async function checkPlayback(page, mode) {
     if (!error.hidden) throw Error(window.workerError || error.innerText);
     return player.currentSrc.startsWith("blob:") && !player.paused && player.currentTime > 0.08;
   }, null, { timeout: 120_000 });
-  await expect(page.locator("#statusText")).toContainText("Kokoro · WASM");
+  await expect(page.locator("#statusText")).toContainText("Ready on this device");
   await page.waitForFunction(() => player.ended);
   await expect(page.locator("#v-err")).toBeHidden();
   expect(await page.evaluate(() => mediaLog.filter(entry => entry.event === "error"))).toEqual([]);

@@ -1,7 +1,7 @@
 import { mixMono } from "./mono.js";
 import { transport, waveform } from "./transport.js";
 import { createEngine } from "./engine.js";
-import { encodeWav, splitSentences } from "./voice.js";
+import { encodeWav, splitSentences, KOKORO_VOICES } from "./voice.js";
 import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
 import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
@@ -482,13 +482,7 @@ function captions(ctx, file, rows) {
 }
 export function narrate(ctx, text) {
   const area = editor(text, "Book text"),
-    voice = select("Narrator", {
-      af_heart: "Heart",
-      af_bella: "Bella",
-      am_michael: "Michael",
-      bf_emma: "Emma",
-      bm_george: "George",
-    });
+    voice = select("Narrator", Object.fromEntries(KOKORO_VOICES.map(v => [v.id, v.name])));
   const output = el("div", "chapters"),
     count = el("div", "note");
   const engine = createEngine("voice");

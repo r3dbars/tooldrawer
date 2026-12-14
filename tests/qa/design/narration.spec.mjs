@@ -1,0 +1,165 @@
+import { test, expect } from "../fixture.mjs";
+
+test("@voice switching to document and back keeps both drafts", async ({ page }) => {
+  await page.goto("/voice");
+  await page.locator("#v-editBtn").click();
+  await page.locator("#v-editor").fill("Here is my script.");
+  await page.locator("#voiceModes [data-voice-mode=audiobook]").click();
+  await expect(page).toHaveURL(/\/audiobook$/);
+  const article = page.getByLabel("Or paste an article to narrate…");
+  await article.fill("Chapter one. A different draft.");
+  await page.getByRole("button", { name: "Set up chapters" }).click();
+  await expect(page.getByLabel("Narrator", { exact: true }).locator("option")).toHaveCount(8);
+  await page.locator("#voiceModes [data-voice-mode=voice]").click();
+  await expect(page.locator("#v-reader")).toHaveText("Here is my script.");
+  await page.goBack();
+  await expect(page.getByLabel("Book text")).toHaveValue("Chapter one. A different draft.");
+});
+
+test("@voice all eight previews play without starting a model download", async ({ page }) => {
+  // Keep data saver coverage independent of normal automatic preparation.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+  const downloads = [];
+  page.on("request", req => {
+    if (/models\.tooldrawer\.app|\.onnx|\.bin$/.test(req.url())) downloads.push(req.url());
+  });
+  await page.goto("/voice");
+  await page.locator(".voices summary").click();
+  const voices = page.locator("#v-keys button");
+  await expect(voices).toHaveCount(8);
+  for (const voice of await voices.all()) {
+    await voice.click();
+    const name = await voice.locator(".kname").innerText();
+    const sample = page.locator("#v-audition");
+    await expect(sample).toHaveText("Hear " + name);
+    await sample.click();
+    await expect.poll(() => page.evaluate(() => window.player.currentTime)).toBeGreaterThan(0.05);
+    await expect.poll(() => page.evaluate(() => window.player.currentSrc)).toContain("/voices/" + name.toLowerCase() + ".mp3");
+    await sample.click();
+    expect(await page.evaluate(() => window.player.paused)).toBe(true);
+  }
+  expect(downloads).toEqual([]);
+});
+
+test("@voice opening starts one script-free load, editing preserves it and Play joins it", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.loads = [];
+    window.Worker = class extends Worker {
+      constructor(url, options) {
+        super(options?.name === "ToolDrawer inference" ? URL.createObjectURL(new Blob([
+          "postMessage({started:true}); onmessage=()=>postMessage({progress:{phase:'download',mb:25}})"
+        ], { type: "text/javascript" })) : url, options);
+      }
+      postMessage(data, ...rest) {
+        if (data.kind === "voice") loads.push(data.input);
+        super.postMessage(data, ...rest);
+      }
+    };
+  });
+  await page.goto("/voice");
+  await expect(page.locator("#v-deckLeft")).toHaveText(/Preparing voice.*%/);
+  const edit = page.locator("#v-editBtn");
+  await edit.click();
+  await page.locator("#v-editor").fill("The draft stays here.");
+  await edit.click();
+  await page.locator("#v-playBtn").click();
+  await expect(page.locator("#v-playBtn")).toBeDisabled();
+  expect(await page.evaluate(() => loads)).toEqual([{ prepare: true }]);
+  await page.locator("#v-cancel").click();
+  await expect(page.locator("#v-cancel")).toBeHidden();
+  await expect(page.locator("#v-reader")).toHaveText("The draft stays here.");
+  await page.locator("#v-playBtn").click();
+  await expect.poll(() => page.evaluate(() => loads.length)).toBe(2);
+  await page.locator("#v-cancel").click();
+});
+
+test("@voice all 32 built-in takes play while inference is stalled and survive reload", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.jobs = [];
+    window.Worker = class extends Worker {
+      constructor(url, options) {
+        super(options?.name === "ToolDrawer inference" ? URL.createObjectURL(new Blob([
+          "postMessage({started:true});onmessage=()=>postMessage({progress:{phase:'download',mb:10}})"
+        ], { type: "text/javascript" })) : url, options);
+      }
+      postMessage(data, ...args) {
+        if (data.kind === "voice") jobs.push(data.input);
+        super.postMessage(data, ...args);
+      }
+    };
+  });
+  const timing = await (await page.request.get("/examples/speech/v1/timing.json")).json();
+  await page.goto("/voice");
+  await page.locator(".voices summary").click();
+  const timings = [];
+  for (const id of ["radio", "draft", "pitch", "story"]) {
+    if (id !== "radio") await page.locator('[data-sample="' + id + '"]').click();
+    for (const voice of await page.locator("#v-keys button").all()) {
+      await voice.click();
+      const name = (await voice.locator(".kname").innerText()).toLowerCase();
+      const key = Object.keys(timing).find(k => k.endsWith("_" + name + "-" + id));
+      const result = await page.evaluate(() => new Promise(resolve => {
+        const start = performance.now();
+        function playing() {
+          if (!player.currentSrc.startsWith("blob:")) return;
+          player.removeEventListener("playing", playing);
+          resolve([performance.now() - start, player.duration]);
+        }
+        player.addEventListener("playing", playing);
+        document.querySelector("#v-playBtn").click();
+      }));
+      expect(result[1]).toBeCloseTo(timing[key].reduce((a, b) => a + b) / 24000, 2);
+      timings.push(result[0]);
+    }
+  }
+  expect(timings).toHaveLength(32);
+  console.log("Tap to playing (ms)", timings.sort((a, b) => a - b));
+  expect(await page.evaluate(() => jobs)).toEqual([{ prepare: true }]);
+  await page.route("**/examples/speech/**", route => route.abort());
+  await page.reload();
+  await page.locator("#v-playBtn").click();
+  await page.waitForFunction(() => player.currentTime > 0.05, null, { timeout: 5000 });
+});
+
+test("@voice local draft preview stops on edit and never picks a remote voice", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.spoken = [];
+    Object.defineProperty(window, "speechSynthesis", { value: {
+      getVoices: () => [{ name: "Cloud", lang: "en", localService: false, default: true },
+        { name: "Local", lang: "en-US", localService: true }],
+      speak: u => { spoken.push([u.voice.name, u.text]); u.onstart(); },
+      cancel: () => spoken.push("stop"), addEventListener() {}, removeEventListener() {},
+    } });
+    window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+    window.Worker = class extends Worker {
+      constructor() { super(URL.createObjectURL(new Blob(["postMessage({started:true})"], { type: "text/javascript" }))); }
+    };
+  });
+  await page.goto("/voice#text=Local%20draft");
+  await page.getByText("Preview with Local").click();
+  await page.locator("#v-editBtn").click();
+  expect(await page.evaluate(() => spoken)).toEqual([["Local", "Local draft"], "stop"]);
+});
+
+test("@voice switching samples cancels a pending recording and plays only the latest", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route("**/af_heart-radio.mp3", async route => {
+    await held;
+    await route.continue().catch(() => {});
+  });
+  await page.goto("/voice");
+  const play = page.locator("#v-playBtn");
+  const request = page.waitForRequest("**/af_heart-radio.mp3");
+  await play.click();
+  await request;
+  try {
+    await page.locator('[data-sample="story"]').click();
+    await play.click();
+    await expect(play).toHaveAccessibleName("Pause");
+    expect(await page.evaluate(() => player.duration)).toBeGreaterThan(10);
+  } finally { release(); }
+  await expect(page.locator("#v-voiceMeta")).toContainText("George");
+  await expect(page.locator("#v-reader")).toContainText("lighthouse");
+});

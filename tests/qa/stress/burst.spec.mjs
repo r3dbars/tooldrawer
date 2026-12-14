@@ -1,6 +1,7 @@
 import { test, expect } from "../fixture.mjs";
 
 test("@voice @mobile 15 rapid taps play only the final story on CPU", async ({ page }) => {
+  await page.route("**/examples/speech/**", route => route.abort());
   await page.addInitScript(() => {
     localStorage.setItem("tooldrawer:voice-model", "small");
     // Observe real sentence results so a stale WAV under the right label fails too.
@@ -38,7 +39,7 @@ test("@voice @mobile 15 rapid taps play only the final story on CPU", async ({ p
     if (!error.hidden) throw Error(error.innerText);
     return player.currentSrc.startsWith("blob:") && !player.paused && player.currentTime > 0.08;
   }, null, { timeout: 120_000 });
-  await expect(page.locator("#statusText")).toContainText("Kokoro · WASM");
+  await expect(page.locator("#statusText")).toContainText("Ready on this device");
   await expect(page.locator("#v-voiceMeta")).toContainText("George");
   const story = await page.locator("#v-reader").innerText();
   expect(story).toContain("lighthouse keeper");
