@@ -16,6 +16,8 @@ test("@voice cancel a stalled Kokoro import and play only the replacement script
   const runtime = "**/kokoro-js@*/dist/kokoro.web.js";
   let stalled;
   await page.route(runtime, route => { stalled = route; }, { times: 1 });
+  // Force real synthesis. The bundled story otherwise bypasses the stalled import.
+  await page.route("**/examples/speech/**", route => route.abort());
   await page.goto("/voice");
   await page.locator("#v-examples").click();
   await page.locator('[data-sample="story"]').click();

@@ -1,7 +1,7 @@
 import { test, expect } from "../fixture.mjs";
 
 for (const tool of ["voice", "redact"]) {
-  test(`@${tool} fresh /${tool} loads only its own illustration and no samples while idle`, async ({ page, context }) => {
+  test(`@${tool} fresh /${tool} loads only its illustration and the selected preview assets while idle`, async ({ page, context }) => {
     const art = `/art/${tool}.webp`;
     const assets = new Set();
     context.on("request", request => {
@@ -13,7 +13,10 @@ for (const tool of ["voice", "redact"]) {
     await page.goto(`/${tool}`);
     expect((await loaded).ok()).toBe(true);
     await page.waitForTimeout(3000); // Include delayed idle work.
-    expect([...assets]).toEqual([art]);
+    const expected = tool === "voice"
+      ? [art, "/examples/speech/v1/timing.json", "/examples/speech/v1/af_heart-radio.mp3"]
+      : [art];
+    expect([...assets].sort()).toEqual(expected.sort());
 
     const heading = page.locator("#intro h1");
     await expect(heading).toBeVisible();
