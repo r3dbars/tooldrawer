@@ -116,6 +116,17 @@ export function appendShare(ctx, bar, send) {
   bar.append(send);
 }
 
+export async function copyResult(text) {
+  const report = outcome("action_taken");
+  try {
+    await navigator.clipboard.writeText(text);
+    report("copied", {target:"result"});
+  } catch (err) {
+    report("copy_failed", {target:"result"});
+    throw err;
+  }
+}
+
 export function actions(ctx, area, name) {
   let revision = 0, timer;
   function resetCopy() {
@@ -127,7 +138,7 @@ export function actions(ctx, area, name) {
     resetCopy();
     const attempt = revision;
     try {
-      await navigator.clipboard.writeText(area.value);
+      await copyResult(area.value);
       if (attempt !== revision) return;
       copy.textContent = "Copied";
     } catch {

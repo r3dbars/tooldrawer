@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { collect, forward, observeRpc, tagReply, validEvent } from "../src/worker/observability.js";
+import { eventSchema, collect, forward, observeRpc, tagReply, validEvent } from "../src/worker/observability.js";
 
 const site = "https://tooldrawer.app";
 const request = (events, origin = site, method = "POST") =>
@@ -56,7 +56,10 @@ test("collector enforces the event contract, opt-in configuration, size and orig
     { visit: "canary" },
     { action: "script" },
   ]) {
-    assert.equal(await status([event, { ...event, ...bad }]), 400, JSON.stringify(bad));
+    assert.equal(await status([{ ...event, ...bad }]), 400, JSON.stringify(bad));
+    const partial = await collect(request([event, { ...event, ...bad }]), env, ctx);
+    assert.equal(partial.status, 202);
+    assert.equal(partial.headers.get("X-Accepted-Events"), "1");
   }
 });
 
@@ -74,12 +77,12 @@ test("server receives only safe MCP dimensions even when HTTP success contains a
   observeRpc(env, req, msg, reply, 3, null);
   assert.deepEqual(points[0].blobs.slice(0, 7), [
     "tools/call",
-    "open",
+    "rejected",
     "extract",
     "-32602",
     "other",
     "unknown",
-    "prefill",
+    "none",
   ]);
   assert.deepEqual(points[0].doubles, [3, 0, 200]);
   observeRpc(
@@ -134,6 +137,9 @@ test("PostHog groups visits and Sentry receives only a typed fault with no join 
   };
   await forward(env, [event, { ...event, id: crypto.randomUUID(), action: "ready" }], send);
   assert.equal(calls.length, 2);
+  await forward({ ...env, PROBE: "smoke" }, [event], send);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(([, init]) => init.redirect === "manual"));
   const [ph, sentry] = calls;
   assert.equal(ph[0], "https://eu.i.posthog.com/batch/");
   const { batch } = JSON.parse(ph[1].body);
@@ -147,4 +153,34 @@ test("PostHog groups visits and Sentry receives only a typed fault with no join 
   assert.equal(data.tags.tool, "voice");
   for (const id of [event.run, event.visit]) assert.ok(!sentry[1].body.includes(id));
   assert.equal(validEvent({ ...event, stack: "canary" }), false);
+});
+
+test("every reporting action, category and numeric bound survives the event contract", async () => {
+  const { actions, options, binary, numeric } = eventSchema;
+  const examples = [];
+  for (const [name, variants] of Object.entries(actions)) {
+    for (const action of variants) examples.push({ ...event, id: crypto.randomUUID(), event: name, action });
+  }
+  for (const [key, values] of Object.entries(options)) {
+    for (const value of values) assert.ok(validEvent({...event, [key]: value}), key);
+    assert.ok(!validEvent({...event, [key]: "unexpected"}));
+  }
+  for (const key of binary) {
+    for (const value of [true, false]) assert.ok(validEvent({...event, [key]: value}), key);
+    assert.ok(!validEvent({...event, [key]: 1}));
+  }
+  for (const [key, max] of Object.entries(numeric)) {
+    for (const value of [0, max]) assert.ok(validEvent({...event, [key]: value}), key);
+    for (const value of [-1, max + 1, 0.5]) assert.ok(!validEvent({...event, [key]: value}), key);
+  }
+  const batch = [];
+  for (let i = 0; i < examples.length; i += 8) {
+    const rows = examples.slice(i, i + 8);
+    assert.ok(rows.every(validEvent));
+    await forward({POSTHOG_REGION:"us", POSTHOG_PROJECT_TOKEN:"synthetic"}, rows, async (_, init) => {
+      batch.push(...JSON.parse(init.body).batch);
+      return new Response();
+    });
+  }
+  assert.deepEqual(batch.map(e => [e.event, e.properties.action]), examples.map(e => ["td_" + e.event, e.action]));
 });

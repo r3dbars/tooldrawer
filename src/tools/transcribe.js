@@ -1,3 +1,4 @@
+import { copyResult } from "./controls.js";
 import { begin, metric } from "../ui/metrics.js";
 import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
@@ -496,7 +497,7 @@ export function createTranscribeTool({
       displayCaptions(id, data);
       finish("ready");
     } catch {
-      finish(job !== current ? "cancelled" : current.signal.aborted ? "timeout" : reason);
+      finish(job !== current ? "cancelled" : current.signal.aborted ? "timeout" : reason, {stage:"read"});
       if (job === current) {
         issue.textContent = failure;
         issue.hidden = false;
@@ -611,6 +612,7 @@ export function createTranscribeTool({
         processed += seconds;
         stats.compute_ms = Math.round(compute);
         stats.processed_s = Math.round(processed);
+        stats.processed_ms = Math.round(processed * 1000);
         stats.chunks++;
         const text = res.text.trim();
         if (!text) stats.empty++;
@@ -707,9 +709,11 @@ export function createTranscribeTool({
     }
     if (!canTranscribeHere()) return;
     showError("");
+    metric("action_taken", "mic_request");
     const policy = document.permissionsPolicy || document.featurePolicy;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
         policy?.allowsFeature?.("microphone") === false) {
+      metric("action_taken", "mic_unavailable");
       showError("Microphone recording is unavailable in this host. Use Choose audio instead.");
       return;
     }
@@ -717,6 +721,7 @@ export function createTranscribeTool({
     micTimer = setTimeout(() => {
       if (request !== micRevision) return;
       stopRecording();
+      metric("action_taken", "mic_timeout");
       showError("Microphone permission timed out. Try again or use Choose audio.");
     }, 45000);
     setBusy(true);
@@ -757,6 +762,7 @@ export function createTranscribeTool({
         void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`, "mic");
       };
       recorder.start();
+      metric("action_taken", "mic_started");
       keepTake(null);
       appEl.classList.add("recording");
       announce("Recording started");
@@ -771,6 +777,7 @@ export function createTranscribeTool({
     } catch (err) {
       if (request !== micRevision) return;
       stopRecording();
+      metric("action_taken", err?.name === "NotAllowedError" ? "mic_denied" : "mic_unavailable");
       showError(err?.name === "NotAllowedError"
         ? "Microphone access blocked. Allow it in your app or browser, or use Choose audio."
         : "Microphone unavailable. Try again or use Choose audio.");
@@ -852,7 +859,7 @@ export function createTranscribeTool({
     showError("");
     copyBtn.classList.remove("done");
     try {
-      await navigator.clipboard.writeText(lastTranscript);
+      await copyResult(lastTranscript);
       if (revision === resultRevision) flashDone(copyBtn);
     } catch {
       if (revision !== resultRevision) return;

@@ -124,7 +124,7 @@ export async function mcpAnalytics(env, ctx, request, body, tools, server, hostH
             props.ui_advertised = !!capabilities?.extensions?.["io.modelcontextprotocol/ui"];
             props.elicitation = !!capabilities?.elicitation;
             const version = msg.params?.clientInfo?.version;
-            if (typeof version === "string" && /^\d{1,3}\.\d{1,3}(?:\.|$)/.test(version))
+            if (typeof version === "string" && /^\d{1,4}\.\d{1,3}(?:\.|$)/.test(version))
               props.$mcp_client_version = version.split(".").slice(0, 2).join(".");
             if (s.header && info.outcome === "ok") response.headers.set("Mcp-Session-Id", s.header);
           }

@@ -1,3 +1,4 @@
+import { metric } from "./metrics.js";
 import { initLogo } from "./minimal.js";
 import { initStory } from "./story.js";
 import { setupSound } from "./sfx.js";
@@ -13,6 +14,7 @@ export function initShowcase() {
   }
 
   function startTour(target = stage) {
+    metric("action_taken", demo ? "tour_replay" : "tour_start");
     root.dataset.arrival = "tour";
     window.scrollTo({ top: 0, behavior: "instant" });
     if (!demo) demo = initStory(remember);

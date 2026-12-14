@@ -147,3 +147,24 @@ test("@telemetry transcript errors and empty captions never report file names or
   expect(JSON.stringify(events)).not.toContain(id);
   verify(events, "web");
 });
+
+test("@telemetry catalog queries, setup and small Android devices produce bounded reports", async ({page}) => {
+  const events = await capture(page);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "deviceMemory", { value: 0.25 });
+    localStorage.setItem("td-metrics-v1", "on");
+    sessionStorage.setItem("td-metrics-v1", "malformed");
+  });
+  await page.goto("/#drawer");
+  const search = page.locator("#toolSearch");
+  await search.fill(canary);
+  await search.blur();
+  await search.fill("transcribe");
+  await search.blur();
+  await expect.poll(() => events.some(e => e.action === "search_hit")).toBe(true);
+  expect(events.some(e => e.action === "search_empty" && e.matches === 0)).toBe(true);
+  expect(events.every(e => e.ram === 1)).toBe(true);
+  await page.goto("/#add-claude");
+  await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "claude")).toBe(true);
+  verify(events,"web");
+});

@@ -1,4 +1,4 @@
-import { begin } from "../ui/metrics.js";
+import { begin, metric } from "../ui/metrics.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { sortNotes } from "./notes.js";
 import { samples, openReview } from "./review.js";
@@ -135,9 +135,9 @@ export function mountDrawer(tool, options) {
     notice.textContent = "";
     view();
   }
-  async function run(work, source = "step") {
+  async function run(work, source = "step", inputs) {
     if (job) return;
-    const finish = begin(tool.id, source);
+    const finish = begin(tool.id, source, inputs);
     const local = (job = new AbortController()),
       signal = local.signal,
       start = urls.length;
@@ -206,7 +206,7 @@ export function mountDrawer(tool, options) {
       }
     }
   }
-  const acceptFiles = (files, sample = false) => {
+  const acceptFiles = (files, sample = false, pasted = false) => {
     if (job || !canOpen()) return;
     if (face.hidden) return warn("Choose Start over before opening another file.");
     retry.onclick = null;
@@ -215,7 +215,7 @@ export function mountDrawer(tool, options) {
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
     retry.onclick = () => {
       if (face.hidden) reset(true);
-      acceptFiles(files, sample);
+      acceptFiles(files, sample, pasted);
     };
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
@@ -258,7 +258,11 @@ export function mountDrawer(tool, options) {
         default:
           return documentTool(ctx, files);
       }
-    }, sample ? "sample" : "file");
+    }, sample ? "sample" : pasted ? "paste" : "file", {
+      layout:mode?.value,
+      files:sample || pasted ? undefined : Math.min(files.length, 1000),
+      mb:sample ? undefined : Math.min(10000, Math.ceil(files.reduce((n,f) => n + f.size, 0) / 1e6)),
+    });
   };
   if (["private-copy", "feedback", "support-ticket", "listening-queue"].includes(tool.id) || samples[tool.id] || tool.id === "redact" || tool.id === "audiobook") {
     const [hint, action] = {
@@ -280,7 +284,7 @@ export function mountDrawer(tool, options) {
       action,
       () => {
         if (paste.value.trim())
-          acceptFiles([new File([paste.value], "Pasted text.txt", { type: "text/plain" })]);
+          acceptFiles([new File([paste.value], "Pasted text.txt", { type: "text/plain" })], false, true);
       },
       true,
     );
@@ -303,6 +307,7 @@ export function mountDrawer(tool, options) {
   sample.className = "example";
   face.append(sample);
   pick.oncancel = () => {
+    metric("action_taken", "picker_cancel", {tool:tool.id});
     clearTimeout(pickerTimer);
     if (notice.querySelector("a")) warn();
   };

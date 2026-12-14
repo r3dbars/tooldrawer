@@ -778,6 +778,7 @@ export default {
         url.pathname = url.pathname.slice(0, -1);
         return Response.redirect(url.href, 308);
       }
+      if (env?.MCP_METRICS === "on") observeDiscovery(env, url.pathname, request.method, resourceHost(request));
       if (url.pathname === "/robots.txt") {
         const agents = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"];
         const rules = agents.map(agent => "User-agent: " + agent).join("\n");
@@ -790,7 +791,6 @@ export default {
 ${urls.join("\n")}
 </urlset>\n`, "application/xml");
       }
-      if (env?.MCP_METRICS === "on") observeDiscovery(env, url.pathname, request.method, resourceHost(request));
       if (url.pathname === "/tools.json") {
         return discoveryResponse(request.method, JSON.stringify(toolDirectory(site)), "application/json");
       }

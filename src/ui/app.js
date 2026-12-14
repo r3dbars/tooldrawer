@@ -577,6 +577,7 @@ async function clearDownloads(control) {
     for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
     await Promise.all([deletion, takeAudio(null, true).catch(() => {})]);
     await refreshCacheInfo();
+    metric("action_taken", denied ? "cache_failed" : "cache_clear");
     return denied ? "Cache unavailable here." : "Cleared. Models download again when needed.";
   } finally {
     control.textContent = label;

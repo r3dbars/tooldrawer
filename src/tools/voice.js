@@ -7,7 +7,7 @@ export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { recordedSpeech } from "./voice-samples.js";
 import { deviceSpeech } from "./device-speech.js";
-import { followWords, save } from "./controls.js";
+import { followWords, save, copyResult } from "./controls.js";
 import { assetBase } from "./examples.js";
 
 
@@ -1057,12 +1057,12 @@ export function createVoiceTool({
     const script = scriptId(raw);
     const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready});
     const start = performance.now();
-    const stats = {stage:"load",reused:0,mb:0,fallback:false};
+    const stats = {stage:"load",reused:0,mb:0,fallback:false,cache:false};
     let compute = 0;
     const key = takeKeyFor(state.voice.id, raw);
     const cached = takeCache.get(key);
     if (cached) {
-      finish("ready",{model:"cached",audio_s:Math.round(cached.total)});
+      finish("ready",{cache:true,model:"cached",audio_s:Math.round(cached.total)});
       if (state.activeTakeKey !== key) applyTake(key, cached, true);
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
         seek(state.segs[jumpToSentence].start);
@@ -1119,6 +1119,7 @@ export function createVoiceTool({
           showVoiceStatus();
         };
         const report = event => {
+          if (typeof event.gpu === "boolean") stats.backend = event.gpu ? "webgpu" : "wasm";
           if (event.phase === "fallback") stats.fallback = true;
           if (event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
           if (job !== revision) return;
@@ -1600,7 +1601,7 @@ export function createVoiceTool({
     if (!raw) return;
     const revision = sendRevision;
     try {
-      await navigator.clipboard.writeText(raw);
+      await copyResult(raw);
       if (revision === sendRevision) flashDone(copyBtn);
     } catch {
       if (revision === sendRevision) showError("Clipboard copy blocked by browser.");

@@ -1,4 +1,4 @@
-import { offerPanelMetrics } from "../ui/metrics.js";
+import { metric, offerPanelMetrics } from "../ui/metrics.js";
 import { canCompile } from "../tools/capabilities.js";
 import { downloadHint } from "../tools/studio.js";
 import { TOOL_REGISTRY, toolById, toolMatchesQuery } from "../tools/registry.js";
@@ -58,6 +58,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   for (const label of ["All", "Favorites", "Recent"]) {
     const tab = button(label, () => {
       if (filter !== label) search.value = "";
+      metric("action_taken", "library_filter", {target:label.toLowerCase()});
       filter = label;
       draw();
     });
@@ -98,6 +99,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         open.append(image, label);
         const star = button("★", () => {
           const ids = list("favorites");
+          metric("action_taken", ids.includes(tool.id) ? "unfavorite" : "favorite", {tool:tool.id});
           write("favorites", ids.includes(tool.id) ? ids.filter(id => id !== tool.id) : [...ids, tool.id]);
           const y = results.scrollTop;
           draw();
@@ -122,6 +124,10 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     results.scrollTop = 0;
   }
   search.oninput = draw;
+  search.onchange = () => {
+    const matches = parseInt(status.textContent, 10);
+    if (search.value.trim()) metric("action_taken", matches ? "search_hit" : "search_empty", {matches});
+  };
   search.onkeydown = e => {
     if (e.key === "Enter" && !e.isComposing) results.querySelector(".lib-open")?.click();
   };
@@ -130,7 +136,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   const report = button("Copy diagnostics", async () => {
     report.textContent = await copy(details.textContent) ? "Copied" : "Select the text above to copy";
   });
-  const clear = button("Clear recent tools", () => { write("recent", []); draw(); });
+  const clear = button("Clear recent tools", () => { write("recent", []); metric("action_taken", "recent_clear"); draw(); });
   const storage = el("div");
   storage.setAttribute("role", "status");
   const remove = button("Clear downloads", async () => {

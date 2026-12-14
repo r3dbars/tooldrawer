@@ -18,7 +18,7 @@ const host = "127.0.0.1:" + socket.address().port;
 socket.close();
 await once(socket, "close");
 const server = spawn("wrangler", [
-  "dev", "--local", "--ip", "127.0.0.1", "--port", host.split(":")[1],
+  "dev", "tests/runtime-worker.js", "--local", "--ip", "127.0.0.1", "--port", host.split(":")[1],
   "--inspector-port", "0", "--local-upstream", host,
   "--persist-to", "dist/check-worker", "--show-interactive-dev-session=false",
 ], { stdio: ["ignore", "ignore", "inherit"], detached: true });
@@ -38,6 +38,9 @@ try {
     if (response?.ok && (await response.json()).name === "tooldrawer") break;
     await delay(200);
   }
+  const delivery = await fetch(base + "/__test_delivery");
+  if (!delivery.ok || await delivery.text() !== "ok") throw Error("Worker runtime rejected a vendor request");
+  console.log("Worker runtime constructed both telemetry requests.");
   run("node", "tests/mcp-smoke.mjs", base);
   run("node", "tests/mcp-client.mjs", base);
   run("node", "tests/search-smoke.mjs", base);
