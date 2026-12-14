@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { eventSchema, collect, forward, observeRpc, tagReply, validEvent } from "../src/worker/observability.js";
 
 const site = "https://tooldrawer.app";
@@ -60,6 +61,34 @@ test("collector enforces the event contract, opt-in configuration, size and orig
     const partial = await collect(request([event, { ...event, ...bad }]), env, ctx);
     assert.equal(partial.status, 202);
     assert.equal(partial.headers.get("X-Accepted-Events"), "1");
+  }
+});
+
+test("deployed panel allowlist accepts ToolDrawer in ChatGPT and Claude only at exact origins", async () => {
+  const config = await readFile(new URL("../wrangler.toml", import.meta.url), "utf8");
+  const origins = config.match(/^PANEL_ORIGINS\s*=\s*"([^"]+)"/m)?.[1];
+  const env = { APP_METRICS: "on", PANEL_ORIGINS: origins };
+  const panel = { ...event, surface: "panel", action: "ready", tool: "transcribe" };
+  const ctx = { waitUntil() {} };
+  const chat = "https://tooldrawer-app.web-sandbox.oaiusercontent.com";
+  for (const origin of [
+    chat,
+    "https://3da28b88c7427c8a7884cee6973cfb50.claudemcpcontent.com",
+    "https://e74a9ad090979cfb584a2afb5bd468cb.claudemcpcontent.com",
+  ]) {
+    const preflight = await collect(request(null, origin, "OPTIONS"), env, ctx);
+    assert.equal(preflight.status, 204, origin);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+    const result = await collect(request([panel], origin), env, ctx);
+    assert.equal(result.status, 202);
+    assert.equal(result.headers.get("access-control-allow-origin"), origin);
+    assert.equal(result.headers.get("x-accepted-events"), "1");
+  }
+  for (const origin of ["https://other.web-sandbox.oaiusercontent.com", chat + ".example.org", "null"]) {
+    const denied = await collect(request(null, origin, "OPTIONS"), env, ctx);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.headers.get("access-control-allow-origin"), null);
+    assert.equal((await collect(request([panel], origin), env, ctx)).status, 403);
   }
 });
 

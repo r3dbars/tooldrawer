@@ -507,7 +507,8 @@ async function restrictedVoice(page, request, frames, opaque = false, host = "Re
   const text = "The red kite sailed over the dunes.";
   await connect(page, request, frames, host, null,
     opaque ? "default-src 'none'; script-src 'unsafe-inline' https://tooldrawer.app; style-src 'unsafe-inline' https://tooldrawer.app; img-src data: blob: https://tooldrawer.app; font-src data:; media-src data: blob: https://tooldrawer.app; connect-src https://tooldrawer.app; frame-src blob: https://tooldrawer.app; object-src 'none'; base-uri 'none'; form-action 'none'" :
-      "script-src 'unsafe-inline' blob: https:; frame-src " + (frames ? "https://tooldrawer.app" : "'none'"), opaque);
+      "script-src 'unsafe-inline' blob: https:; frame-src " + (frames ? "https://tooldrawer.app" : "'none'") +
+      (host === "ChatGPT" ? "; media-src 'self' https://tooldrawer.app" : ""), opaque);
   await page.route("https://tooldrawer.app/voice-engine*", async route => {
     const url = new URL(route.request().url());
     expect(url.search).toBe("");
@@ -526,6 +527,105 @@ async function restrictedVoice(page, request, frames, opaque = false, host = "Re
   await expect(frame.locator("#v-waveBox")).toBeHidden();
   return frame;
 }
+
+test("@voice @mcp ChatGPT reports blocked playback and recovers on the same recording", async ({ page, request }) => {
+  await connect(page, request, false, "ChatGPT", null, "media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  await frame.getByRole("button", { name: "Open ToolDrawer home" }).click();
+  await frame.getByText("Device & privacy").click();
+  await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
+  await frame.getByRole("button", { name: /Make a voiceover from a script/ }).click();
+  await frame.locator("#v-examples").click();
+  await frame.locator('[data-sample="story"]').click();
+  const play = frame.locator("#v-playBtn");
+  await play.evaluate(() => {
+    window.savedContext = window.AudioContext;
+    window.AudioContext = undefined;
+  });
+  await play.click();
+  const playback = () => events.filter(e => e.event === "playback");
+  await expect.poll(() => playback().map(e => e.action)).toEqual(["blocked"]);
+  expect(playback()[0]).toMatchObject({ tool: "voice", player: "web_audio", client: "openai" });
+  await expect(frame.locator("#v-wave")).toHaveAttribute("aria-valuenow", "0");
+  await play.evaluate(() => { window.AudioContext = window.savedContext; });
+  await play.click();
+  await expect.poll(() => playback().map(e => e.action)).toEqual(["blocked", "started"]);
+  expect(playback()[1].run).toBe(playback()[0].run);
+  expect(events.filter(e => e.event === "run_started")).toHaveLength(1);
+  expect(events.every(validEvent)).toBe(true);
+});
+
+test("@voice @mcp ChatGPT plays Nova without blob or data media URLs", async ({ page, request }) => {
+  const frame = await restrictedVoice(page, request, true, false, "ChatGPT");
+  const events = await capture(page);
+  await frame.getByRole("button", { name: "Open ToolDrawer home" }).click();
+  await frame.getByText("Device & privacy").click();
+  expect(events).toEqual([]);
+  await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
+  await frame.getByRole("button", { name: /Make a voiceover from a script/ }).click();
+  const play = frame.locator("#v-playBtn");
+  const position = async () => Number(await frame.locator("#v-wave").getAttribute("aria-valuenow"));
+  await play.evaluate(() => {
+    window.mediaViolations = [];
+    // Capture the actual buffer scheduled on the browser's audio graph, excluding UI sounds.
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      if (this.buffer.duration > 1) window.speech = this.buffer;
+      return start.apply(this, args);
+    };
+    document.addEventListener("securitypolicyviolation", e => {
+      if (e.effectiveDirective === "media-src") window.mediaViolations.push(e.blockedURI.split(":")[0]);
+    });
+  });
+  await play.click();
+  await expect(frame.locator("#v-waveBox")).toBeVisible({ timeout: 120_000 });
+  expect(await play.evaluate(() => window.mediaViolations)).toEqual([]);
+  await expect.poll(position).toBeGreaterThan(.1);
+  await play.click();
+  await expect(play).toHaveAccessibleName("Play");
+  const paused = await position();
+  await play.click();
+  await expect.poll(position).toBeGreaterThan(paused + .1);
+  await expect(play).toHaveAccessibleName("Play");
+  await play.click();
+  await expect(play).toHaveAccessibleName("Pause");
+  await expect.poll(position).toBeLessThan(paused + .5);
+  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-editor").fill("The red kite sailed over the dunes. It landed beside a blue bicycle.");
+  await play.click();
+  await expect(play).toHaveAccessibleName("Pause", { timeout: 30_000 });
+  await frame.getByRole("button", { name: "Jump to sentence 2" }).click();
+  await expect.poll(position).toBeGreaterThan(1);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const file = await page.evaluate(() => window.saves[0]);
+  expect(file.uri).toContain("af_nova.wav");
+  const bytes = Buffer.from(file.blob, "base64");
+  expect(wav(bytes)).toBeGreaterThan(3);
+  const scheduled = await play.evaluate(async () => {
+    const samples = Int16Array.from(window.speech.getChannelData(0), x => x * 32768);
+    const hash = await crypto.subtle.digest("SHA-256", samples);
+    return { hash: Array.from(new Uint8Array(hash)), rate: window.speech.sampleRate };
+  });
+  expect(scheduled.rate).toBe(bytes.readUInt32LE(24));
+  expect(scheduled.hash).toEqual([...createHash("sha256").update(bytes.subarray(44)).digest()]);
+  await test.info().attach("ChatGPT-Nova.wav", { body: bytes, contentType: "audio/wav" });
+  expect(await play.evaluate(() => window.mediaViolations)).toEqual([]);
+  await expect.poll(() => events.some(e => e.action === "host_confirmed")).toBe(true);
+  const ready = events.filter(e => e.event === "run_finished" && e.action === "ready");
+  expect(ready).toHaveLength(2);
+  expect(ready[1]).toMatchObject({ edited: true, reused: 1 });
+  for (const { run } of ready) {
+    expect(events).toContainEqual(expect.objectContaining({
+      run, tool: "voice", client: "openai", event: "playback", action: "started", player: "web_audio",
+    }));
+  }
+  expect(events.some(e => e.action === "blocked")).toBe(false);
+  expect(events.every(validEvent)).toBe(true);
+  expect(JSON.stringify(events)).not.toMatch(/bicycle|kite|dunes/i);
+});
 
 for (const opaque of [true, false]) test("@voice @mcp restricted Voice uses the declared ToolDrawer frame for real speech and WAV " +
   (opaque ? "in the T3 opaque sandbox" : "with an origin"), async ({ page, request }) => {

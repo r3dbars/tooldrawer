@@ -74,6 +74,8 @@ Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, micropho
 
 ## Text to Speech inside a chat
 
+Run `npm run qa -- --grep 'ChatGPT plays Nova|ChatGPT reports blocked'` for Read Aloud. The simulated panel restricts media URLs as observed in ChatGPT. The tests compare the samples scheduled for playback with the exported WAV, check pause, resume, replay, editing and sentence jumps, and capture opt-in playback events locally. In the signed-in client, verify the playback clock moves and check the download separately. A waveform alone can appear even if the browser blocks playback.
+
 Run `npm run qa -- --grep 'restricted Voice|real embedded resource|Grok Bot simulation'`. The T3 Code case uses a sandbox with scripts and forms enabled and an opaque origin. It checks the playback clock and decodes the exported Nova WAV. The other cases cover a normal origin, a refused frame, a mismatched frame identity and a local device voice. A device preview cannot export a Kokoro WAV.
 
 The Grok Bot simulations use a scripts-only sandbox. One delays the player for six seconds and checks inline playback. The other interrupts startup, checks that only a user click opens the original chat draft, and verifies that Michael plays and exports a non-silent WAV in the browser. Private edits must stay out of the link. A browser export counts separately from inline playback.

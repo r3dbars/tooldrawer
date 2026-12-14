@@ -279,6 +279,8 @@ function ensureTool(id) {
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id),
       grokVoice: state.grokVoice,
+      isChatGPT: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => !!app && (self.origin === "https://tooldrawer-app.web-sandbox.oaiusercontent.com" ||
+        /chatgpt|openai/i.test(app.getHostVersion?.()?.name)),
       canDownload: () => !!app?.getHostCapabilities()?.downloadFile,
       voiceLinkOpener: () => app?.getHostCapabilities()?.openLinks
         ? url => app.openLink({ url }, { timeout: 8000 }) : null,

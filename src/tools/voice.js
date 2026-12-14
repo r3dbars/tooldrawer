@@ -146,6 +146,7 @@ export function createVoiceTool({
   isStandalone,
   browserLink,
   grokVoice,
+  isChatGPT,
   canDownload,
   voiceLinkOpener,
 }) {
@@ -185,10 +186,10 @@ export function createVoiceTool({
     cue = fx.cue;
     auditions = fx.createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
   }).catch(() => {});
-  let pcm, resumeDrag;
+  let pcm, pcmReady, resumeDrag;
   const audio = new Audio();
-  // The queue owns playback only until the first pause/seek after rendering.
-  // HTMLAudio remains the single replay, scrub and export timeline.
+  // ChatGPT disallows blob: and data: media. Keep its finished takes on
+  // the same local Web Audio clock used for streaming. Exports stay WAV.
   let stream;
   const queue = new SpeechQueue(() => {
     if (!stream) return;
@@ -211,6 +212,7 @@ export function createVoiceTool({
     setPlayingVisual(false);
   }
   function pausePlayback() {
+    playRevision++;
     stopStream();
     audio.pause();
   }
@@ -675,16 +677,30 @@ export function createVoiceTool({
     stopAudition();
     const take = state.activeTake;
     if (!take) return;
-    const report = outcome("playback");
+    const report = outcome("playback", "voice");
+    const player = isChatGPT?.() ? "web_audio" : "media";
     const attempt = ++playRevision;
     syncDeckHeader();
     try {
+      if (typeof __SITE_BUILD__ === "undefined" && player === "web_audio") {
+        queue.unlock();
+        await pcmReady;
+        if (attempt !== playRevision || take !== state.activeTake) return;
+        if (queue.ctx?.state !== "running" || !pcm?.length || take.sampleRate !== 24000) throw Error();
+        queue.offset = state.t;
+        if (queue.offset >= take.total) return;
+        stream = { parts: [{ bytes: pcm, start: 0, end: take.total }], report, start };
+        queue.start(stream.parts, state.speed);
+        setPlayingVisual(true);
+        return;
+      }
       await audio.play();
-      if (attempt === playRevision && take === state.activeTake) report("started", start == null ? {} : {ms: Math.round(performance.now() - start)});
+      if (attempt === playRevision && take === state.activeTake) report("started", {player, ms: start == null ? undefined : Math.round(performance.now() - start)});
     } catch (error) {
       if (attempt !== playRevision || take !== state.activeTake || error.name === "AbortError") return;
+      stopStream();
       setPlayingVisual(false);
-      report("blocked");
+      report("blocked", {player});
       deckLeft.textContent = "Audio ready. Tap Play to listen.";
       deckHeader.hidden = false;
     }
@@ -853,6 +869,11 @@ export function createVoiceTool({
     let again = false;
     if (state.playing && (state.activeTake || stream)) {
       state.t = stream ? queue.time : clamp(audio.currentTime || 0, 0, state.total);
+      // A scheduled source is not playing yet. Observe the audio clock first.
+      if (typeof __SITE_BUILD__ === "undefined" && stream?.report && state.t > queue.offset) {
+        stream.report("started", { player: "web_audio", ms: stream.start == null ? undefined : Math.round(performance.now() - stream.start) });
+        stream.report = null;
+      }
       // Leave control states and keyboard order alone while the playhead moves.
       updateReader();
       updatePosition();
@@ -1024,13 +1045,13 @@ export function createVoiceTool({
     state.activeTakeKey = key;
     pcm = null;
     state.activeTake = take;
-    take.blob.slice(44).arrayBuffer().then(bytes => {
+    pcmReady = take.blob.slice(44).arrayBuffer().then(bytes => {
       if (state.activeTake === take) pcm = new Int16Array(bytes);
     });
     state.segs = take.segs;
     state.total = take.total;
     state.t = 0;
-    audio.src = take.url;
+    if (!isChatGPT?.()) audio.src = take.url;
     audio.playbackRate = state.speed;
     audio.currentTime = 0;
     if (!state.editing) buildReader();
@@ -1089,7 +1110,8 @@ export function createVoiceTool({
     const selected = script && preload?.script === script && preload.voice === state.voice.id ? preload : null;
     preload = null;
     // With decoded samples the actual play() runs inside the tap, including on iOS.
-    if (autoPlay && !selected?.clips) unlockAudioGesture();
+    if (autoPlay && isChatGPT?.()) queue.unlock();
+    else if (autoPlay && !selected?.clips) unlockAudioGesture();
     setSynthesizingVisual(true);
     clearTimeout(releaseTimer);
     const job = ++revision;
@@ -1287,7 +1309,7 @@ export function createVoiceTool({
         if (queue.playing) {
           state.t = queue.time;
           setPlayingVisual(true);
-          outcome("playback")("started", {ms:stream.started});
+          outcome("playback", "voice")("started", {ms:stream.started, player:"stream"});
         } else {
           const resume = stream.stalled && !stream.paused;
           stopStream();
@@ -1361,12 +1383,13 @@ export function createVoiceTool({
     if (preloadAllowed) preloadExample();
   }
 
-  function seek(t) {
+  function seek(t, play = false) {
+    playRevision++;
     const resume = queue.playing;
     stopStream();
     state.t = clamp(t, 0, state.total);
     if (state.activeTake) audio.currentTime = state.t;
-    if (resume) playTake();
+    if (resume || (play && audio.paused)) playTake();
     syncUI();
     requestFrame();
   }
@@ -1645,8 +1668,7 @@ export function createVoiceTool({
       return;
     }
     if (state.segs[idx]) {
-      seek(state.segs[idx].start);
-      if (audio.paused) await playTake();
+      seek(state.segs[idx].start, true);
     }
   }
 

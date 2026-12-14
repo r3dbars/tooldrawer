@@ -240,6 +240,7 @@ const options = {
   model: ["auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
   requested: ["auto", "fast", "small", "quick", "recording"],
   execution: ["main", "worker", "bridge", "unknown"],
+  player: ["media", "stream", "web_audio"],
   backend: ["webgpu", "wasm", "other"],
   stage: ["load", "read", "decode", "infer", "output", "work"],
   problem: ["compile", "abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],

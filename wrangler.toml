@@ -21,8 +21,8 @@ MCP_METRICS = "off"
 MCP_POSTHOG = "off"
 APP_METRICS = "off"
 POSTHOG_REGION = "us"
-# Exact sandbox domains derived from the full and focused MCP URLs.
-PANEL_ORIGINS = "https://3da28b88c7427c8a7884cee6973cfb50.claudemcpcontent.com,https://e74a9ad090979cfb584a2afb5bd468cb.claudemcpcontent.com"
+# Claude's full and focused domains plus the observed ToolDrawer ChatGPT sandbox.
+PANEL_ORIGINS = "https://3da28b88c7427c8a7884cee6973cfb50.claudemcpcontent.com,https://e74a9ad090979cfb584a2afb5bd468cb.claudemcpcontent.com,https://tooldrawer-app.web-sandbox.oaiusercontent.com"
 
 [[analytics_engine_datasets]]
 binding = "MCP_USAGE"
