@@ -1,4 +1,4 @@
-import { wordmarkSvg } from "../brand.js";
+import { tagline, wordmarkSvg } from "../brand.js";
 
 const hosts = [
   ["ChatGPT", "openai", "chatgpt"],
@@ -26,7 +26,7 @@ export const hero = `
 <section class="hero" aria-label="ToolDrawer">
  <h1 class="word" aria-label="ToolDrawer">
   ${wordmarkSvg}
-  <span class="tagline">Give your AI a tool drawer.</span>
+  <span class="tagline">${tagline}</span>
   <canvas aria-hidden="true"></canvas>
  </h1>
 </section>`;
@@ -41,15 +41,15 @@ export const welcome = `
   <div class="wrap">
     <div>
       <div class="logo-space" aria-hidden="true">${wordmarkSvg}</div>
-      <h1 tabindex="-1">Give your AI a tool drawer.</h1>
+      <h1 tabindex="-1">${tagline}</h1>
     </div>
     <div class="open-drawer">
       <div class="drawer-art" role="group" aria-label="Play with the drawer">
         <canvas aria-hidden="true"></canvas>
-        <button type="button" aria-label="Animate photo"></button>
-        <button type="button" aria-label="Animate waveform"></button>
-        <button type="button" aria-label="Animate spreadsheet"></button>
-        <button type="button" aria-label="Nudge drawer"></button>
+        <button type="button" hidden aria-label="Animate photo"></button>
+        <button type="button" hidden aria-label="Animate waveform"></button>
+        <button type="button" hidden aria-label="Animate spreadsheet"></button>
+        <button type="button" hidden aria-label="Nudge drawer"></button>
       </div>
     </div>
   </div>

@@ -1,4 +1,4 @@
-import { test, expect, rpc } from "../fixture.mjs";
+import { test, expect, rpc, localMedia } from "../fixture.mjs";
 
 test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false });
 
@@ -7,12 +7,7 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   const { resources } = await rpc(request, "resources/list");
   const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
   await page.goto("/health");
-  await page.route("**/*", async route => {
-    const { pathname } = new URL(route.request().url());
-    if (/^\/art\/[a-z0-9.-]+$/.test(pathname))
-      return route.fulfill({ response: await request.get(pathname) });
-    return route.abort();
-  });
+  await page.route("**/*", route => localMedia(route) ?? route.abort());
   await page.setContent('<body style="margin:0"><iframe style="display:block;width:100%;height:100vh;border:0"></iframe>');
   await page.evaluate(html => {
     const frame = document.querySelector("iframe");

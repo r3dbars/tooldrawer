@@ -1,7 +1,8 @@
-import { button, editor, el, line, playFile, save, select } from "./controls.js";
+import { button, editor, el, followWords, line, playFile, save, select } from "./controls.js";
 import { field, note, report } from "./workflow-kit.js";
 import { timestamp, phrases } from "./formats.js";
 import { mono, wav } from "./sound.js";
+import { audioStrip } from "./transport.js";
 import { infer } from "./inference.js";
 const rate = 16000;
 export function parseCues(text) {
@@ -108,17 +109,72 @@ export function editPCM(pcm, words, mode) {
   copy.copyWithin(to, from);
   return copy.subarray(0, to + copy.length - from);
 }
+const normalizeWord = s => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
+
+// Suggest the second copy of adjacent phrases, never cut without a preview.
+// Bound the phrase length so a long transcript stays quick to open.
+export function repeatedWords(words) {
+  const tokens = words.map(w => normalizeWord(w.text));
+  const repeats = [];
+  for (let i = 0; i < words.length - 3; i++) {
+    for (let n = 2; n <= 12 && i + n * 2 <= words.length; n++) {
+      let j = 0;
+      while (j < n && tokens[i + j] && tokens[i + j] === tokens[i + n + j]) j++;
+      if (j !== n) continue;
+      repeats.push(...words.slice(i + n, i + n * 2));
+      i += n - 1;
+      break;
+    }
+  }
+  return repeats;
+}
+// Translate recognizer times to the shorter preview without moving the word buttons.
+export function wordTimeline(words, cuts) {
+  let removed = 0, last = 0;
+  const timeline = [];
+  words.forEach((word, index) => {
+    if (cuts?.has(word)) {
+      const start = Math.max(last, Math.floor(word.start * rate));
+      last = Math.max(start, Math.ceil(word.end * rate));
+      removed += last - start;
+    } else {
+      timeline.push({ index, start: word.start - removed / rate, end: word.end - removed / rate });
+    }
+  });
+  return timeline;
+}
+
 function modify(ctx, pcm, words) {
   const cut = ctx.tool.id === "edit-audio";
   const original = playFile(ctx, wav(pcm, rate));
   const choices = el("div", "wf-words"),
-    out = el("div"),
+    out = el("div", "wf-audition"),
     find = field("Mark a word or phrase");
   const mode = select("Replacement", { bleep: "Bleep", mute: "Mute" });
   const marked = new Set();
+  const keepInView = followWords(choices);
+  let current;
+  function follow(cuts) {
+    const timeline = wordTimeline(words, cuts);
+    let i = 0;
+    return time => {
+      if (time == null && (!original.paused || out.querySelector("audio")?.paused === false)) return;
+      if (time != null) {
+        while (i && timeline[i - 1].end > time) i--;
+        while (i < timeline.length && timeline[i].end <= time) i++;
+      }
+      const next = time != null && timeline[i]?.start <= time ? choices.children[timeline[i].index] : null;
+      if (current === next) return;
+      keepInView(next);
+      current?.removeAttribute("aria-current");
+      current = next;
+      if (!current) return;
+      current.setAttribute("aria-current", "true");
+    };
+  }
   const preview = button(
     "Preview edit",
-    () => {
+    event => {
       clear();
       const audio = editPCM(
         pcm,
@@ -131,11 +187,21 @@ function modify(ctx, pcm, words) {
       const player = playFile(ctx, result);
       original.onplay = () => player.pause();
       player.onplay = () => original.pause();
-      out.append(player, line(button("Save WAV", () => save(result, ctx.tool.id + ".wav"), true)));
+      const detail = cut ? ((pcm.length - audio.length) / rate).toFixed(1) + "s shorter" : "Edited recording";
+      out.append(
+        audioStrip(player, audio, "Edited recording", follow(cut ? marked : null)),
+        line(note(detail), button("Save WAV", () => save(result, ctx.tool.id + ".wav"), true)),
+      );
+      const moveFocus = !event.detail || document.activeElement === preview;
+      preview.hidden = true;
+      if (moveFocus) out.querySelector(".round").focus({ preventScroll: true });
+      out.scrollIntoView({ block: "nearest" });
+      player.play().catch(() => {}); // The user can still press Play if the host blocks autoplay.
     },
     true,
   );
   function clear() {
+    preview.hidden = false;
     original.onplay = null;
     const player = out.querySelector("audio");
     if (player) {
@@ -145,11 +211,16 @@ function modify(ctx, pcm, words) {
     out.replaceChildren();
   }
   const count = note("");
+  const reset = button("Reset", () => {
+    marked.clear();
+    refresh();
+  });
+  count.setAttribute("aria-live", "polite");
   function refresh() {
     clear();
     [...choices.children].forEach((b, i) => b.setAttribute("aria-pressed", String(marked.has(words[i]))));
-    count.textContent = marked.size + " words marked";
-    preview.disabled = !marked.size;
+    count.textContent = marked.size === 1 ? "1 word marked" : marked.size + " words marked";
+    reset.disabled = preview.disabled = !marked.size;
   }
   mode.onchange = refresh;
   for (const w of words) {
@@ -162,45 +233,57 @@ function modify(ctx, pcm, words) {
     choices.append(b);
   }
   const mark = button("Mark all", () => {
-    const clean = (s) => s.toLowerCase().replace(/[^\p{L}\d]/gu, "");
-    const q = find.value.trim().split(/\s+/).map(clean);
-    if (!q[0]) return;
+    const q = find.value.trim().split(/\s+/).map(normalizeWord);
+    if (!q[0]) return find.focus();
+    let found = false;
     words.forEach((_, i) => {
-      if (q.every((t, j) => words[i + j] && clean(words[i + j].text) === t))
+      if (q.every((t, j) => words[i + j] && normalizeWord(words[i + j].text) === t)) {
+        found = true;
         q.forEach((_, j) => marked.add(words[i + j]));
+      }
     });
+    if (!found) {
+      count.textContent = "No match. Try a shorter phrase.";
+      return;
+    }
     refresh();
   });
+  find.enterKeyHint = "search";
+  find.onkeydown = event => {
+    if (event.key === "Enter" && !event.isComposing) mark.click();
+  };
   const suggest = button(cut ? "Suggest fillers" : "Mark numbers", () => {
-    for (const w of words)
-      if (
-        (cut ? /^(uh+|um+|erm+|ah+)\b/i : /\d|\b(one|two|three|four|five|six|seven|eight|nine|zero)\b/i).test(
-          w.text,
-        )
-      )
-        marked.add(w);
+    const pattern = cut ? /^(uh+|um+|erm+|ah+)\b/i : /\d|\b(one|two|three|four|five|six|seven|eight|nine|zero)\b/i;
+    const hits = words.filter(w => pattern.test(w.text));
+    if (!hits.length) {
+      count.textContent = cut ? "No fillers found. Tap any word to cut it." : "No numbers found. Tap words to mask them.";
+      return;
+    }
+    hits.forEach(w => marked.add(w));
     refresh();
   });
+  const repeats = cut ? repeatedWords(words) : [];
+  const shortcuts = line(suggest);
+  shortcuts.classList.add("wf-mark");
+  if (repeats.length) {
+    shortcuts.prepend(button("Mark repeats", () => {
+      repeats.forEach(w => marked.add(w));
+      refresh();
+    }));
+  }
+  const search = el("details", "wf-find");
+  search.append(el("summary", "", "Find a word or phrase"), line(find, mark));
+  const editBar = line(...(cut ? [] : [mode]), preview);
+  editBar.classList.add("wf-listen");
   ctx.show(
-    note(
-      cut
-        ? "Tap words to remove them. Check the joins before saving."
-        : "Tap sensitive words. Listen for missed speech before sharing.",
-    ),
-    original,
-    find,
-    line(mark, suggest),
+    audioStrip(original, pcm, "Original recording", follow()),
+    shortcuts,
     choices,
-    count,
-    line(
-      ...(cut ? [] : [mode]),
-      button("Reset", () => {
-        marked.clear();
-        refresh();
-      }),
-      preview,
-    ),
+    line(count, reset),
+    search,
+    editBar,
     out,
+    note(cut ? "Tap a word again to keep it. Listen to the cut before saving." : "Listen for missed speech before sharing."),
   );
   refresh();
 }
@@ -258,7 +341,8 @@ function clips(ctx, pcm, events, sound, words = events) {
       !(a >= 0 && b > a && b <= pcm.length / rate + 0.001)
     )
       return out.append(note("Check start and end seconds."));
-    const blob = wav(pcm.subarray(Math.floor(a * rate), Math.ceil(b * rate)), rate);
+    const excerpt = pcm.subarray(Math.floor(a * rate), Math.ceil(b * rate));
+    const blob = wav(excerpt, rate);
     const quote = words
       .filter((e) => e.end > a && e.start < b)
       .map((e) => e.text)
@@ -267,7 +351,7 @@ function clips(ctx, pcm, events, sound, words = events) {
     source.onplay = () => player.pause();
     player.onplay = () => source.pause();
     out.append(
-      player,
+      audioStrip(player, excerpt, "Selected excerpt"),
       line(button("Save WAV", () => save(blob, "excerpt.wav"), true)),
       report(ctx, timestamp(a) + " – " + timestamp(b) + "\n" + quote),
     );
@@ -310,17 +394,23 @@ function clips(ctx, pcm, events, sound, words = events) {
     out.replaceChildren();
   };
   q.oninput = filter;
-  list.style.cssText = "max-height:32vh;overflow:auto;grid-auto-rows:max-content";
+  list.style.cssText = "max-height:calc(var(--panel-height) * .32);overflow:auto;grid-auto-rows:max-content";
+  const from = el("label", "note", "Start (s)");
+  const to = el("label", "note", "End (s)");
+  from.append(start);
+  to.append(end);
+  start.placeholder = "0.00";
+  end.placeholder = (pcm.length / rate).toFixed(2);
   ctx.show(
     note(
       sound
         ? "Predicted sounds · tap a second to check it."
         : "Tap a passage for two seconds of context on each side.",
     ),
-    source,
+    audioStrip(source, pcm, "Original recording"),
     q,
     list,
-    line(note("Start (s)"), start, note("End (s)"), end),
+    line(from, to),
     out,
   );
   filter();
@@ -374,7 +464,7 @@ async function speakers(ctx, pcm, words) {
   list.oninput = filter.onchange = names[0].oninput = names[1].oninput = refresh;
   ctx.show(
     note("Estimated A/B labels can switch. Replay each turn and correct before sharing."),
-    player,
+    audioStrip(player, pcm, "Original recording"),
     line(...names),
     list,
     filter,

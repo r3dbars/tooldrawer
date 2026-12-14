@@ -1,4 +1,5 @@
 import { initDrawerPlay } from "./drawer-play.js";
+import { pageTimeline } from "./scroll-motion.js";
 
 const clamp = value => Math.max(0, Math.min(1, value));
 
@@ -17,64 +18,127 @@ export function initCatalog() {
   const button = track.querySelector(".btn");
   const count = document.querySelector("#drawer > h2");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  let layout, previous, setDrawerProgress;
+  const animations = [];
+  let layout, previous, draw, pending = 0, closing = 0;
 
-  function update() {
-    if (!layout) return;
-    const { start, x, y, width, height, half, title, dock, shift, shrink, buttonHeight } = layout;
-    const scroll = Math.min(scrollY, dock);
-    if (previous === scroll) return;
-    previous = scroll;
-    const distance = Math.max(0, scroll - start);
-    track.toggleAttribute("data-docked", scroll >= dock);
+  function schedule() {
+    if (!pending) pending = requestAnimationFrame(render);
+  }
 
-    // The link itself sticks in CSS. Make space just before it meets the nav.
-    const phase = clamp((scroll - dock + half + buttonHeight / 2 + 26) / 32);
-    const move = reduced.matches ? Number(phase > 0) : phase * phase * (3 - 2 * phase);
-    const hideTour = move >= .625;
-    if (hideTour !== tour.inert) {
-      if (hideTour && document.activeElement === tour) button.focus({ preventScroll: true });
-      tour.inert = hideTour;
-    }
-    links.style.setProperty("--shift", -shift * move + "px");
-    links.style.setProperty("--tour-alpha", 1 - clamp(move * 1.6));
+  function render(now) {
+    pending = 0;
+    update();
+    // A pending frame can run after the toolbar has switched back to the
+    // tour. Only measure() changes the drawer's native scroll range.
+    draw?.(closing, now);
+  }
 
-    // Keep the mark on its left edge and let the artwork follow more slowly.
+  function menuProgress(scroll) {
+    const { dock, half, buttonHeight } = layout;
+    const phase = clamp(1 - (dock - scroll - half) / (30 + buttonHeight / 2));
+    return reduced.matches ? Number(phase > 0) : phase * phase * (3 - 2 * phase);
+  }
+
+  function pose(distance, move) {
+    const { x, y, width, height, half, title, shrink } = layout;
     const remaining = 1 - clamp(distance / (y * 1.46));
     const full = reduced.matches && distance < y - half + height / 2;
     const left = reduced.matches ? Number(full) : remaining ** 2.2;
     const scale = width + (1 - width) * left - shrink * move;
     const dy = reduced.matches ? (full ? y - distance : 0) : y * remaining ** 1.5;
-    word.style.clipPath = full ? "inset(" + Math.max(0, half - dy + height / 2) + "px 0 0)" : "none";
-    word.style.transform = "translate3d(" + x * left + "px," + dy + "px,0) scale(" + scale + ") translateY(-50%)";
     const gap = title - distance - Math.max(half, dy + height * scale / 2);
-    heading.style.opacity = clamp((gap - 3) / 13);
-    // Give the drawer enough room to close before it passes under the mast.
-    const closing = reduced.matches ? 0 : clamp(distance / layout.closeDistance);
-    artwork.style.transform = "translateY(" + closing * layout.drift + "px)";
-    setDrawerProgress?.(closing);
+    return {
+      transform: "translate3d(" + x * left + "px," + dy + "px,0) scale(" + scale + ") translateY(-50%)",
+      clip: full ? "inset(" + Math.max(0, half - dy + height / 2) + "px 0 0)" : "none",
+      opacity: clamp((gap - 3) / 13),
+    };
+  }
+
+  function update() {
+    if (!layout) return;
+    const scroll = Math.max(0, Math.min(scrollY, layout.dock));
+    if (previous === scroll) return;
+    previous = scroll;
+    const distance = Math.max(0, scroll - layout.start);
+    const move = menuProgress(scroll);
+    track.toggleAttribute("data-docked", scroll >= layout.dock);
+    const hideTour = move >= .625;
+    if (hideTour !== tour.inert) {
+      if (hideTour && document.activeElement === tour) button.focus({ preventScroll: true });
+      tour.inert = hideTour;
+    }
+    closing = reduced.matches ? 0 : clamp(distance / layout.closeDistance);
+    if (animations.length) return;
+    const frame = pose(distance, move);
+    word.style.clipPath = frame.clip;
+    word.style.transform = frame.transform;
+    heading.style.opacity = frame.opacity;
+    links.style.setProperty("--shift", -layout.shift * move + "px");
+    links.style.setProperty("--tour-alpha", 1 - clamp(move * 1.6));
+    artwork.style.transform = "translate3d(0," + closing * layout.drift + "px,0)";
+  }
+
+  // Safari can scroll the document several frames before delivering a scroll
+  // event. Tie the sticky logo, headline and menu to that same native scroll.
+  // Sample the curves once per layout, retaining update() as the fallback.
+  function linkToScroll() {
+    if (reduced.matches) return;
+    const { start, dock, shift, drift, closeDistance, half, buttonHeight } = layout;
+    const end = dock - half;
+    if (end <= start) return;
+    try {
+      const timeline = pageTimeline();
+      if (!timeline) return;
+      const bind = (element, frames, from, to) => {
+        animations.push(element.animate(frames, {
+          timeline, rangeStart: from + "px", rangeEnd: to + "px", fill: "both",
+        }));
+      };
+      const steps = Math.ceil((end - start) / 5);
+      const frames = Array.from({ length: steps + 1 }, (_, i) => {
+        const distance = (end - start) * i / steps;
+        return pose(distance, menuProgress(start + distance));
+      });
+      bind(word, frames.map(({ transform }) => ({ transform })), start, end);
+      bind(heading, frames.map(({ opacity }) => ({ opacity })), start, end);
+      if (drift) bind(artwork, [{ transform: "translateY(0)" }, { transform: "translateY(" + drift + "px)" }],
+        start, start + closeDistance);
+      const from = end - 30 - buttonHeight / 2;
+      const menu = Array.from({ length: 13 }, (_, i) => menuProgress(from + (end - from) * i / 12));
+      for (const link of links.querySelectorAll("a:not(.tour)")) {
+        bind(link, menu.map(t => ({ transform: "translateX(" + -shift * t + "px)" })), from, end);
+      }
+      bind(tour, menu.map(t => ({ opacity: 1 - clamp(t * 1.6) })), from, end);
+      layout.timeline = timeline;
+    } catch {
+      for (const effect of animations.splice(0)) effect.cancel();
+    }
   }
 
   function measure() {
+    for (const effect of animations.splice(0)) effect.cancel();
     const active = !root.dataset.arrival || root.hasAttribute("data-at-tools");
     mast.toggleAttribute("data-catalog", active);
+    const box = nav.getBoundingClientRect();
+    const start = welcome.getBoundingClientRect().top + scrollY - box.bottom;
+    const closeDistance = welcome.offsetHeight * .42;
     if (!active) {
       layout = null;
       word.style.removeProperty("transform");
       word.style.removeProperty("clip-path");
       heading.style.removeProperty("opacity");
       artwork.style.removeProperty("transform");
-      setDrawerProgress?.(0);
+      closing = 0;
+      // Prepare the layers as the drawer approaches the viewport. Keep them
+      // through the tour/header handoff, including when scrolling back up.
+      draw?.(closing, performance.now(), { start, closeDistance, timeline: !reduced.matches && pageTimeline() });
       return;
     }
-    const box = nav.getBoundingClientRect();
     const origin = slot.getBoundingClientRect();
     const half = box.height / 2;
     const room = links.getBoundingClientRect().left - box.left;
     const width = Math.min(184, box.width * .403, room - 18);
     const shift = button.offsetWidth - tour.offsetWidth;
-    const start = welcome.getBoundingClientRect().top + scrollY - box.bottom;
-    const closeDistance = welcome.offsetHeight * .42;
     layout = {
       closeDistance,
       drift: Math.max(0, closeDistance - artwork.offsetTop - artwork.offsetHeight * .11),
@@ -89,14 +153,27 @@ export function initCatalog() {
     word.querySelector("span").style.width = origin.width + "px";
     previous = null;
     update();
+    linkToScroll();
+    draw?.(closing, performance.now(), layout);
   }
 
   const resize = new ResizeObserver(measure);
   for (const node of [nav, links, slot, button, count, document.querySelector("#story")]) resize.observe(node);
+  // Keep the button sticky through the toolbar transition in both directions.
+  // Only the footer can take it past the bottom of its containing block.
+  const footer = document.querySelector(".foot");
+  if (footer && "IntersectionObserver" in window) {
+    new IntersectionObserver(([entry]) => {
+      track.toggleAttribute("data-footer", entry.isIntersecting);
+    }, { rootMargin: "0px 0px 100px" }).observe(footer);
+  } else track.setAttribute("data-footer", "");
   new MutationObserver(measure).observe(root, { attributeFilter: ["data-arrival", "data-at-tools"] });
-  window.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("scroll", () => {
+    // Nothing moves beyond the dock, even on a very long list of tools.
+    if (layout && (previous !== layout.dock || scrollY < layout.dock)) schedule();
+  }, { passive: true });
   try {
-    setDrawerProgress = initDrawerPlay(artwork, reduced);
+    draw = initDrawerPlay(artwork, reduced, schedule);
   } catch {
     // Keep the wordmark and catalog usable if canvas drawing is unavailable.
   }

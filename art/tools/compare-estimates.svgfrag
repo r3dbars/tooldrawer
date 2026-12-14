@@ -1,0 +1,10 @@
+<rect x="55" y="30" width="10" height="56" rx="4" fill="url(#main)"/>
+<path d="M40 95q0-12 13-12h14q13 0 13 12z" fill="url(#main)"/>
+<rect x="26" y="30" width="68" height="9" rx="4.5" fill="url(#main)"/>
+<circle cx="60" cy="28" r="8" fill="url(#main)"/>
+<circle cx="60" cy="28" r="3" fill="url(#base)"/>
+<rect x="31.5" y="36" width="5" height="24" rx="2.5" fill="url(#soft)"/>
+<rect x="83.5" y="36" width="5" height="24" rx="2.5" fill="url(#soft)"/>
+<path d="M22 58h24a12 11 0 0 1-24 0z" fill="url(#main)"/>
+<path d="M74 58h24a12 11 0 0 1-24 0z" fill="url(#accent)"/>
+<path d="M78 61.5h9" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity=".35"/>

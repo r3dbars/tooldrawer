@@ -1,4 +1,5 @@
 import { workflowIntent } from "../tools/workflow-intent.js";
+import { tagline } from "../brand.js";
 import { DRAWERS } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
@@ -6,8 +7,7 @@ import { DRAWERS } from "../tools/drawers.js";
 
 export const BRAND = Object.freeze({
   name: "ToolDrawer",
-  slogan: "Make voiceovers, clean up audio and edit photos without another subscription.",
-  shortTagline: "Turn a script into a voiceover or a photo into a transparent PNG. Free on your device.",
+  slogan: tagline,
 });
 
 const SEARCH_ALIASES = {

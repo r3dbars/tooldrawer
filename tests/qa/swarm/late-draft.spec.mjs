@@ -1,16 +1,11 @@
-import { test, expect, rpc } from "../fixture.mjs";
+import { test, expect, rpc, localMedia } from "../fixture.mjs";
 
 test("@voice @mcp @embedded delayed first host text leaves the sample and Undo draft intact", async ({ page, request }) => {
   const readAloud = text => rpc(request, "tools/call", { name: "read_aloud", arguments: { text } });
   const delayed = await readAloud("The host prepared this script before editing began.");
   const { contents } = await rpc(request, "resources/read", { uri: delayed._meta.ui.resourceUri });
   await page.goto("/health");
-  await page.route("**/*", async route => {
-    const { pathname } = new URL(route.request().url());
-    if (/^\/(art|examples)\/[a-z0-9.-]+$/.test(pathname))
-      return route.fulfill({ response: await request.get(pathname) });
-    return route.abort();
-  });
+  await page.route("**/*", route => localMedia(route, { examples: true }) ?? route.abort());
   await page.setContent('<iframe style="width:100%;height:100vh;border:0"></iframe>');
   await page.evaluate(html => {
     const frame = document.querySelector("iframe");

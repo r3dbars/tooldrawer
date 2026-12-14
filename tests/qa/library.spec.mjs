@@ -1,4 +1,4 @@
-import { download, expect, test } from "./fixture.mjs";
+import { download, expect, test, localMedia } from "./fixture.mjs";
 import { directoryIds } from "../../src/edition.js";
 import { TOOL_REGISTRY } from "../../src/tools/registry.js";
 
@@ -50,7 +50,7 @@ for (const focused of [true, false]) {
     const result = await rpc("tools/call", { name: "open_tool", arguments: { tool_id: "home" } });
     const { contents: [ui] } = await rpc("resources/read", { uri: result._meta.ui.resourceUri });
     await page.goto("/health");
-    await page.route("https://tooldrawer.app/art/**", route => route.fulfill({ path: "public" + new URL(route.request().url()).pathname }));
+    await page.route("https://tooldrawer.app/art/**", route => localMedia(route) ?? route.abort());
     await page.setContent('<style>body{margin:0}iframe{border:none;width:100%;height:100vh}</style><iframe></iframe>');
     await page.evaluate(({ html, result }) => {
       const frame = document.querySelector("iframe");
@@ -71,6 +71,9 @@ for (const focused of [true, false]) {
     const app = page.frameLocator("iframe"), main = app.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", "home");
     await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : TOOL_REGISTRY.length);
+    const icon = main.locator(".lib-open img").first();
+    await expect(icon).toHaveAttribute("src", /\/art\/grid\/[^/]+\.webp$/);
+    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(204);
     await expect(main.getByRole("button", { name: "Favorite Voice", exact: true })).toHaveCount(focused ? 0 : 1);
     await expect(main.locator(".lib-open strong").nth(0)).toHaveText(focused ? "Turn a recording into text" : "Make a voiceover from a script");
     await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Remove a photo background");

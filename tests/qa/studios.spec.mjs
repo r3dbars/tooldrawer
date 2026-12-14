@@ -130,6 +130,15 @@ for (const { id, path } of DRAWERS) {
       await expect.poll(() => audio.evaluate(a => a.currentTime)).toBe(0);
       const length = wav(await save(id === "audiobook" ? "Save WAV" : "Save clean WAV", /\.wav$/));
       expect(length).toBeCloseTo(await audio.evaluate(a => a.duration), 2);
+      if (id === "clean-audio") {
+        await click("Shorten pauses");
+        await expect(button(p, "Shortened")).toHaveAttribute("aria-pressed", "true");
+        const shortened = wav(await save("Save shortened WAV", /\.wav$/));
+        expect(shortened).toBeLessThan(length - 1);
+        await expect.poll(() => audio.evaluate(a => a.duration)).toBeCloseTo(shortened, 2);
+        await click("Undo");
+        await expect(button(p, "Cleaned")).toHaveAttribute("aria-pressed", "true");
+      }
     }
     if (id === "caption") {
       const cue = p.locator(".cue").first();

@@ -4,15 +4,48 @@ function clock(seconds) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
+export function waveform(data, bars = 120) {
+  // One path keeps the bars crisp on a phone. CSS handles host theme changes.
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  svg.setAttribute("class", "signal");
+  svg.setAttribute("viewBox", `0 0 ${bars * 4} 100`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const step = data.length / bars;
+  let segments = "";
+  for (let i = 0; i < bars; i++) {
+    let max = 0;
+    const end = Math.min(data.length, (i + 1) * step);
+    for (let j = Math.floor(i * step); j < end; j += Math.max(1, Math.floor(step / 320)))
+      max = Math.max(max, Math.abs(data[j]));
+    const y = Math.min(43, Math.round(Math.sqrt(max) * 43));
+    segments += `M${i * 4 + 2} ${50 - y}v${2 * y}`;
+  }
+  path.setAttribute("d", segments);
+  svg.append(path);
+  return svg;
+}
+
+export function audioStrip(media, samples, name, onTime) {
+  const plot = el("div", "plot");
+  plot.append(waveform(samples, 56));
+  const deck = transport(media, plot, { compact: true, onTime });
+  media.setAttribute("aria-label", name);
+  deck.setAttribute("role", "group");
+  deck.setAttribute("aria-label", name + " controls");
+  return deck;
+}
+
 // Use the same media element as the audio clock for seeking and playback.
-export function transport(media, plot = el("div", "plot"), speed = false) {
+export function transport(media, plot = el("div", "plot"), { speed = false, action, compact = false, onTime } = {}) {
   media.controls = false;
   const deck = el("div", "playback"),
     seek = el("input", "scrub"),
     readout = el("span", "timecode");
   const marker = plot.childElementCount ? el("div") : null;
   const play = button(
-    "▶",
+    "",
     async () => {
       if (!media.paused) return media.pause();
       try {
@@ -24,6 +57,7 @@ export function transport(media, plot = el("div", "plot"), speed = false) {
     true,
   );
   play.classList.add("round");
+  play.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M6 5a2 2 0 0 1 3-1.73l12 7a2 2 0 0 1 0 3.46l-12 7A2 2 0 0 1 6 19Z"/><path d="M5 4h5v16H5zM14 4h5v16h-5z"/></svg>';
   play.setAttribute("aria-label", "Play");
   seek.type = "range";
   seek.min = 0;
@@ -40,6 +74,7 @@ export function transport(media, plot = el("div", "plot"), speed = false) {
       marker.style.transform = `translateX(${f * 100}%)`;
       lastFraction = f;
     }
+    onTime?.(media.paused ? null : at);
     const position = Math.round(f * 1000);
     if (seek.valueAsNumber !== position) seek.value = position;
     const second = Math.floor(at || 0),
@@ -60,14 +95,12 @@ export function transport(media, plot = el("div", "plot"), speed = false) {
   media.addEventListener("loadedmetadata", time);
   media.addEventListener("seeked", time);
   media.addEventListener("play", () => {
-    play.textContent = "Ⅱ";
     play.setAttribute("aria-label", "Pause");
     cancelAnimationFrame(frame);
     update();
   });
   media.addEventListener("pause", () => {
     cancelAnimationFrame(frame);
-    play.textContent = "▶";
     play.setAttribute("aria-label", "Play");
     time();
   });
@@ -78,6 +111,7 @@ export function transport(media, plot = el("div", "plot"), speed = false) {
     }
   };
   const bar = line(play, readout);
+  if (action) bar.append(action);
   if (marker) {
     // Translate by a percentage of the plot width without measuring it on resize.
     marker.style.cssText = "position:absolute;inset:0;pointer-events:none";
@@ -94,6 +128,10 @@ export function transport(media, plot = el("div", "plot"), speed = false) {
     bar.append(rate);
   }
   time();
-  deck.append(plot, bar, media);
+  if (compact) {
+    bar.classList.add("audio-strip");
+    bar.insertBefore(plot, readout);
+  } else deck.append(plot);
+  deck.append(bar, media);
   return deck;
 }

@@ -1,0 +1,14 @@
+<g fill="url(#main)">
+<rect x="23" y="45" width="8" height="26" rx="4"/>
+<rect x="34" y="35" width="8" height="46" rx="4"/>
+<rect x="45" y="27" width="8" height="62" rx="4"/>
+<rect x="56" y="21" width="8" height="74" rx="4"/>
+<rect x="67" y="31" width="8" height="54" rx="4"/>
+<rect x="78" y="38" width="8" height="40" rx="4"/>
+<rect x="89" y="47" width="8" height="22" rx="4"/>
+</g>
+<g transform="rotate(-9 60 58)">
+<rect x="33" y="49" width="54" height="18" rx="9" fill="url(#base)"/>
+<rect x="36" y="52" width="48" height="12" rx="6" fill="url(#accent)"/>
+<line x1="41" y1="55" x2="62" y2="55" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity=".35"/>
+</g>

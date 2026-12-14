@@ -42,6 +42,11 @@ for (const { id, path } of DRAWERS) {
     const intake = page.getByRole("main").locator(".studio .intake");
     await checkTarget(intake.locator("button.pick"));
     await checkTarget(intake.locator("button.example"), 32);
+    if (id === "spreadsheet") {
+      const layout = intake.getByRole("combobox", { name: "Layout" });
+      await layout.selectOption("table");
+      await checkTarget(layout, 44);
+    }
     if (id === "redact" || id === "audiobook") {
       await intake.locator("textarea").fill("A short text for review.");
       await checkTarget(intake.locator("button.primary"));
@@ -51,7 +56,8 @@ for (const { id, path } of DRAWERS) {
 
 test("@transcribe @mobile 320px audio controls are reachable and separate", async ({ page }) => {
   await page.goto("/transcribe");
-  for (const selector of ["#tx-browse", "#tx-pickBtn", "#tx-recBtn"]) {
+  await expect(page.getByRole("button", { name: /choose.*audio/i })).toHaveCount(1);
+  for (const selector of ["#tx-pickBtn", "#tx-recBtn"]) {
     await checkTarget(page.locator(selector));
   }
   await checkTarget(page.locator("#tx-sampleBtn"), 32);
@@ -61,6 +67,8 @@ test("@voice @mobile 320px each sample selects its own script and leaves Play re
   await page.goto("/voice");
   const play = page.locator("#v-playBtn");
   await checkTarget(play);
+  await page.locator("#v-speed").selectOption("1.25");
+  await checkTarget(page.locator("#v-speed"), 44);
   const samples = page.locator("#v-chips button[data-sample]");
   await expect(samples).toHaveCount(3);
   for (const sample of await samples.all()) {

@@ -2,7 +2,7 @@ import { boot } from "./app.js";
 let active;
 
 // The first guide is server-rendered. Fetch other guides only on a switch.
-async function syncPage(id) {
+async function syncPage(id, name) {
   active = id;
   const guide = document.getElementById("tool-guide");
   if (!guide) return;
@@ -15,7 +15,7 @@ async function syncPage(id) {
     document.title = id + " | ToolDrawer";
     return;
   }
-  module.updateGuide(guide, id);
+  module.updateGuide(guide, id, name);
 }
 
 async function mountTabAudio(options) {
@@ -24,4 +24,48 @@ async function mountTabAudio(options) {
   return (await import("./tab-audio.js")).mountTabAudio(options);
 }
 
-boot(null, { syncPage, mountTabAudio });
+// Most visits only use a tool. Load the connection instructions and their
+// dialog on demand, including links that open directly to a specific host.
+function installAddDialog(options) {
+  let dialog, pending;
+  const buttons = document.querySelectorAll("[data-open-add]");
+  async function open(host) {
+    if (dialog) return dialog.open(host);
+    if (pending) return;
+    const request = pending = new AbortController();
+    const cancel = () => request.abort();
+    const listen = { signal: request.signal };
+    window.addEventListener("popstate", cancel, listen);
+    window.addEventListener("keydown", e => { if (e.key === "Escape") cancel(); }, listen);
+    for (const button of buttons) button.setAttribute("aria-busy", "true");
+    try {
+      const module = await import("./add-modal.js");
+      if (request.signal.aborted) return;
+      dialog = module.createAddDialog(options);
+      dialog.open(host);
+    } catch {
+      if (request.signal.aborted) return;
+      // Preserve unsaved work even if an old tab requests an expired chunk.
+      const message = document.createElement("div");
+      message.setAttribute("role", "alert");
+      const link = document.createElement("a");
+      link.href = "/#add" + (host ? "-" + host : "");
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.textContent = "Open setup in a new tab";
+      message.append("Couldn’t load setup. ", link);
+      document.getElementById("intro").append(message);
+      for (const button of buttons) button.onclick = () => link.click();
+    } finally {
+      cancel();
+      pending = null;
+      for (const button of buttons) button.removeAttribute("aria-busy");
+    }
+  }
+  for (const button of buttons) button.onclick = () => open();
+  const direct = /^#add(?:-(claude|chatgpt))?$/.exec(location.hash);
+  if (direct) open(direct[1]);
+  return { close: () => dialog?.close(), resize: () => dialog?.resize() };
+}
+
+boot(null, { syncPage, mountTabAudio, installAddDialog });

@@ -1,0 +1,6 @@
+<circle cx="60" cy="41" r="21" fill="url(#main)"/>
+<ellipse cx="60" cy="41" rx="8.5" ry="20" fill="none" stroke="url(#base)" stroke-width="5"/>
+<rect x="39" y="38.5" width="42" height="5" rx="2.5" fill="url(#base)"/>
+<rect x="24" y="70" width="72" height="11" rx="5.5" fill="url(#main)"/>
+<rect x="36" y="85" width="48" height="11" rx="5.5" fill="url(#accent)"/>
+<path d="M46 28a17 17 0 0 1 8-6" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".35"/>

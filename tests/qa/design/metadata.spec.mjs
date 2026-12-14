@@ -15,6 +15,7 @@ function routeMetadata({ html, marker }) {
     ogUrl: doc.querySelector('meta[property="og:url"]')?.content,
     schema: JSON.parse(doc.querySelector('script[type="application/ld+json"]').textContent),
     image: doc.querySelector('meta[property="og:image"]')?.content,
+    imageAlt: doc.querySelector('meta[property="og:image:alt"]')?.content,
     guide: guide?.textContent.replace(/\s+/g, " ").trim(),
     links: Array.from(doc.querySelectorAll("#tool-guide a"), link => link.getAttribute("href")),
     leaked: [doc.head, guide].some(node => node?.innerHTML.includes(marker)),
@@ -42,6 +43,7 @@ async function checkRoute(page, tool, expected) {
 test("@design @desktop Voice metadata and guide follow the drawer and browser Back", async ({ page }) => {
   const voice = await directMetadata(page, "/voice");
   const transcribe = await directMetadata(page, "/transcribe");
+  expect(transcribe.imageAlt).toBe("ToolDrawer Transcribe icon");
   expect(transcribe.guide).not.toBe(voice.guide);
 
   await page.goto(`/voice?text=${marker}&voice=af_bella`);

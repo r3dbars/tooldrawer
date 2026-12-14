@@ -79,7 +79,7 @@ export function createTranscribeTool({
   let recorder = null;
   let recStream = null;
   const engine = createEngine("transcribe");
-  let job, progressTimer, micTimer, failedTake;
+  let job, micTimer, failedTake;
   let micRevision = 0;
   let resultRevision = 0;
   let recTimer = 0;
@@ -94,21 +94,16 @@ export function createTranscribeTool({
       ${youtubeForm}
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
-        <button type="button" class="tx-input" id="tx-browse" aria-labelledby="tx-prompt" aria-describedby="tx-formats">
-          ${icon("M2 11v2m3-6v10M8 4v16m4-12v8m4-14v20m3-15v10m3-6v2", "tx-wave")}
-          <strong id="tx-prompt">Choose or drop an audio file</strong>
-          <span id="tx-formats">MP3, WAV, M4A, OGG, FLAC, WebM or MP4<br>First use downloads about 50 MB</span>
+        <button type="button" class="pick" id="tx-pickBtn" aria-labelledby="tx-browse" aria-describedby="tx-formats">
+          <strong id="tx-browse">Choose audio</strong>
+          <span id="tx-formats"><small>MP3, M4A, WAV, OGG, FLAC, WebM or MP4</small><small>First use downloads about 50 MB</small></span>
         </button>
         <div class="meter" id="tx-meter" aria-hidden="true"></div>
-        <div class="tx-sub"><strong>Recording <span id="tx-recTime" role="timer">0:00</span></strong> · 0 bytes uploaded</div>
+        <div class="tx-sub"><strong>Recording <span id="tx-recTime" role="timer">0:00</span></strong></div>
         <div class="tx-actions">
-          <button type="button" class="hw-btn" id="tx-pickBtn">
-            ${icon("M2 8V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8Zm0 2h20")}
-            Choose audio
-          </button>
           <button type="button" class="hw-btn rec" id="tx-recBtn" aria-label="Start recording"><i></i><span class="start">Record</span><span class="stop">Stop</span></button>
+          <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
         </div>
-        <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
       </div>
 
       <span id="tx-status" role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
@@ -165,11 +160,6 @@ export function createTranscribeTool({
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
   const meterEl = $("#tx-meter");
-  const browseBtn = $("#tx-browse");
-  const art = new Image();
-  art.alt = "";
-  art.onload = () => browseBtn.querySelector(".tx-wave")?.replaceWith(art);
-  art.src = assetBase + "/art/transcribe.webp";
   const pickBtn = $("#tx-pickBtn");
   const sampleBtn = $("#tx-sampleBtn");
   const status = $("#tx-status");
@@ -185,6 +175,9 @@ export function createTranscribeTool({
   outputEl.after(review);
   const readBtn = $("#tx-readBtn");
   if (!onOpenInVoice) readBtn.remove();
+  const nextTools = document.createElement("div");
+  nextTools.className = "tx-next";
+  resultWrap.append(nextTools);
   for (const [label, id] of [["Redact", "redact"], ["Sort notes", "cluster"]]) {
     const next = document.createElement("button");
     next.type = "button";
@@ -195,7 +188,7 @@ export function createTranscribeTool({
       const text = id === "cluster" ? lastTranscript.replace(/([.!?])\s+/g, "$1\n") : lastTranscript;
       openLocal(id, { text });
     };
-    $("#tx-result").append(next);
+    nextTools.append(next);
   }
   const copyBtn = $("#tx-copyBtn");
   const txtBtn = $("#tx-txtBtn");
@@ -285,7 +278,7 @@ export function createTranscribeTool({
   function setBusy(on) {
     busy = on;
     dropEl.setAttribute("aria-busy", on);
-    browseBtn.disabled = pickBtn.disabled = on;
+    pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
     $("#yt-use").disabled = pasted.disabled = audioTab.disabled = youtubeTab.disabled = link.disabled = submit.disabled = on || !!recorder;
@@ -470,7 +463,6 @@ export function createTranscribeTool({
     link.value = videoUrl(id);
     syncLink();
     const current = job = new AbortController();
-    clearTimeout(progressTimer);
     setBusy(true);
     resetActions();
     resultWrap.hidden = true;
@@ -520,7 +512,6 @@ export function createTranscribeTool({
     keepTake(null);
     const take = kind ? { blob: source, name: filename, kind } : null;
     const current = job = new AbortController();
-    clearTimeout(progressTimer);
     setBusy(true);
     showError("");
     resetActions();
@@ -565,7 +556,7 @@ export function createTranscribeTool({
       const chunkLen = CHUNK_SECONDS * TARGET_SR;
       const totalChunks = Math.ceil(pcm.length / chunkLen);
       const segments = [];
-      let started = performance.now(), heardAudio = false;
+      let heardAudio = false;
       for (let i = 0; i < totalChunks; i++) {
         const processing = () => {
           setProgress(45 + 55 * i / totalChunks, totalChunks > 1
@@ -583,7 +574,6 @@ export function createTranscribeTool({
         const res = await engine.run(slice, event => {
           if (job !== current) return;
           if (event.phase === "ready") {
-            started = performance.now();
             onCacheChanged?.();
             processing();
           } else {
@@ -601,20 +591,19 @@ export function createTranscribeTool({
         showError("No sound captured. Choose YouTube, share tab audio and play the video.");
         return;
       }
-      const elapsed = Math.max(.05, (performance.now() - started) / 1000);
       lastFilename = filename;
       lastTranscript = segments.join("\n\n") || "(No speech detected)";
       const words = segments.join(" ").replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
-      metaEl.textContent = `${filename} · ${words} words · ${(durationSec / elapsed).toFixed(1)}× live`;
+      metaEl.textContent = `${filename} · ${words} ${words === 1 ? "word" : "words"}`;
       outputEl.textContent = lastTranscript;
       review.hidden = !words;
       review.refresh();
       resultWrap.hidden = false;
       syncHostButton();
-      setProgress(100, `Done · ${durationSec.toFixed(1)}s in ${elapsed.toFixed(1)}s`,
-        words ? "Transcript ready" : lastTranscript);
-      cancelBtn.hidden = true;
-      progressTimer = setTimeout(() => setProgress(null), 900);
+      // Avoid shifting the action buttons under a finger after the result appears.
+      setProgress(null);
+      progLabel.textContent = "Done";
+      announce(words ? "Transcript ready" : lastTranscript);
       onResult?.({ tool: "transcribe" });
     } catch (err) {
       if (job !== current) return;
@@ -690,7 +679,6 @@ export function createTranscribeTool({
       showError("Microphone recording is unavailable in this host. Use Choose audio instead.");
       return;
     }
-    clearTimeout(progressTimer);
     const request = ++micRevision;
     micTimer = setTimeout(() => {
       if (request !== micRevision) return;
@@ -756,7 +744,7 @@ export function createTranscribeTool({
         clearTimeout(micTimer);
         setProgress(null);
         setBusy(false);
-        if (recorder) browseBtn.disabled = pickBtn.disabled = sampleBtn.disabled = true;
+        if (recorder) pickBtn.disabled = sampleBtn.disabled = true;
       }
     }
   }
@@ -785,7 +773,6 @@ export function createTranscribeTool({
     clearTimeout(pickerTimer);
     if (errEl.querySelector("a")) showError("");
   };
-  browseBtn.addEventListener("click", chooseAudio);
   pickBtn.addEventListener("click", chooseAudio);
 
   fileInput.onchange = () => {

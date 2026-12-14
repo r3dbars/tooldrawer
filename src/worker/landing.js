@@ -3,7 +3,7 @@
 
 import { hero, navigation, shortcuts, welcome } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
-import { iconLinks, shareImage, iconSvg, wordmarkSvg } from "../brand.js";
+import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
@@ -51,23 +51,7 @@ function deepLinks(mcpUrl) {
 
 // ---------- Icons ----------
 
-const ACCENT = "#ff692e";
-const svgOpen = (extra = "") =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>`;
-
-const TOOL_ICONS = {
-  voice: `${svgOpen()}<path d="M4 10v4M8 7v10M16 8v8M20 11v2"/><path class="ac" d="M12 4v16" stroke="${ACCENT}"/></svg>`,
-  transcribe: `${svgOpen()}<rect x="4.5" y="3" width="5" height="10" rx="2.5"/><path d="M2.5 10.5a4.5 4.5 0 0 0 9 0M7 15v4.5M14.5 7h6M14.5 11h6"/><path class="ac" d="M14.5 15h3.5" stroke="${ACCENT}"/></svg>`,
-  cutout: `${svgOpen()}<rect x="3" y="3" width="18" height="18" rx="3.5" stroke-dasharray="2.2 2.6"/><path d="M6.8 18.6a5.2 5.2 0 0 1 10.4 0"/><circle class="ac" cx="12" cy="9.6" r="3" fill="${ACCENT}" stroke="none"/></svg>`,
-  ocr: `${svgOpen()}<path d="M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16M7.5 9.5h9M7.5 12.5h9"/><path class="ac" d="M7.5 15.5h5" stroke="${ACCENT}"/></svg>`,
-  scrub: `${svgOpen()}<path d="M4 6.5h16M4 17.5h10M18.5 12H20"/><rect class="ac" x="4" y="10" width="11.5" height="4" rx="1.2" fill="${ACCENT}" stroke="none"/></svg>`,
-  denoise: `${svgOpen()}<path d="M2.5 12l1.4-3.2 1.6 6.4 1.5-5.4 1.4 4.2 1.4-2"/><path class="ac" d="M12.5 12c1.2-3.6 2.6-3.6 3.8 0s2.6 3.6 3.8 0" stroke="${ACCENT}"/></svg>`,
-  upscale: `${svgOpen()}<rect x="3" y="12" width="9" height="9" rx="2"/><path d="M3 8.5V5.5A2.5 2.5 0 0 1 5.5 3h13A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-3" stroke-dasharray="2.2 2.4"/><path class="ac" d="M13.5 10.5 18 6M14 6h4v4" stroke="${ACCENT}"/></svg>`,
-  cluster: `<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor"><circle cx="6.5" cy="7.5" r="2.3"/><circle cx="4.8" cy="14.5" r="2.3"/><circle cx="10.2" cy="12.4" r="2.3"/></g><g class="ac" fill="${ACCENT}"><circle cx="17.5" cy="8.5" r="2.3"/><circle cx="14.6" cy="16.6" r="2.3"/><circle cx="19.6" cy="15.4" r="2.3"/></g></svg>`,
-};
-
 const OUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5"/></svg>`;
-const PLUS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`;
 const MAG = `<svg class="mag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>`;
 const CLOSE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>`;
 // ---------- Pieces ----------
@@ -80,7 +64,8 @@ function searchText(t) {
 
 function liveCard(t, index) {
   const priority = index < 2 ? "" : ' fetchpriority="low"';
-  const art = t.art ? `<img src="/art/${esc(t.art)}.webp" alt="" width="640" height="427" loading="lazy" decoding="async"${priority}>` : "";
+  const file = esc(t.art) + ".webp";
+  const art = t.art ? `<img src="/art/${file}" srcset="/art/grid/${file} 204w, /art/${file} 360w" sizes="(max-width:960px) 68px, 78px" alt="" width="360" height="360" loading="lazy" decoding="async"${priority}>` : "";
   return `<a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-status="live" data-cat="${esc(t.category.toLowerCase())}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.fullName)}">
   <h2>${esc(t.name)}</h2>
   <p>${esc(t.tagline)}</p>
@@ -90,7 +75,7 @@ function liveCard(t, index) {
 
 function soonCard(t) {
   return `<article class="tool soon" data-tool-card data-tool="${esc(t.id)}" data-status="soon" data-cat="${esc(t.category.toLowerCase())}" data-search="${esc(searchText(t))}">
-  ${TOOL_ICONS[t.id] || ""}
+  ${t.art ? `<img src="/art/${esc(t.art)}.webp" alt="" width="24" height="24" loading="lazy">` : ""}
   <h3>${esc(t.fullName)}</h3>
   <p>${esc(t.tagline)}</p>
 </article>`;
@@ -118,9 +103,8 @@ button{font-family:inherit}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;height:46px;padding:0 18px;border-radius:13px;border:0;font:650 15px/1 var(--sans);letter-spacing:-.01em;text-decoration:none;cursor:pointer;white-space:nowrap;transition:transform .16s var(--ease),box-shadow .16s var(--ease),background .16s,filter .16s}
 .btn svg{width:17px;height:17px;flex:none}
 .btn-ink{background:linear-gradient(#272623,#201934);color:#fbf9f5;box-shadow:inset 0 0 0 1px #201934,inset 0 2px 0 #ffffff24,0 2px 3px #2a211118,0 6px 12px -6px #2a211135}
-.btn-signal{background:var(--signal);color:var(--ink);box-shadow:inset 0 1px 0 #ffffff40,inset 0 -2px 0 #76220f38,0 2px 4px #67251012}
 @media(hover:hover){
-  .btn-ink:hover,.btn-signal:hover{filter:brightness(1.12);transform:translateY(-1px)}
+  .btn-ink:hover{filter:brightness(1.12);transform:translateY(-1px)}
 }
 .btn:active{transform:translateY(1px) scale(.985)}
 .btn-sm{height:38px;padding:0 14px;font-size:14px;border-radius:11px}
@@ -154,12 +138,13 @@ button{font-family:inherit}
 .live{display:flex;flex-direction:column;text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:22px;padding:20px 21px 24px;box-shadow:0 3px 0 #43277108;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
 .live h2{font-size:clamp(21px,2vw,26px);font-weight:750;letter-spacing:-.05em;line-height:1.12;margin:0;overflow-wrap:anywhere}
 .live p{font-size:16px;line-height:1.35;letter-spacing:-.025em;color:#655e77;margin:6px 0 0;text-wrap:pretty}
-.live img{order:-1;width:110px;height:80px;object-fit:contain;object-position:left center;margin:0 0 14px -6px;transition:transform .32s var(--ease)}
+.live img{order:-1;width:78px;height:78px;object-fit:contain;margin:0 0 16px -3px;border-radius:26%;box-shadow:0 5px 6px -5px #34187754}
 @media(hover:hover){
+  .live img{transition:transform .32s var(--ease)}
   .live:hover{transform:translateY(-2px);border-color:#b198ef;box-shadow:0 7px 14px -7px #43277129}
   .live:hover img{transform:rotate(-4deg) scale(1.06)}
+  .live:active{transform:translateY(1px);box-shadow:none}
 }
-.live:active{transform:translateY(1px);box-shadow:none}
 #soonGroup{margin-top:22px;border-top:1px solid var(--line-2)}
 summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;font-weight:570;letter-spacing:-.02em;padding:17px 4px}
 summary::-webkit-details-marker{display:none}
@@ -168,7 +153,7 @@ details[open] summary:before{transform:translateY(2px) rotate(225deg)}
 #soonCount{background:#eae8e3;border-radius:16px;padding:2px 9px;font-size:13px}
 .grid-soon{grid-template-columns:repeat(3,minmax(0,1fr));padding-bottom:22px;gap:18px 32px}
 .soon{display:grid;grid-template-columns:26px 1fr;gap:5px 10px;padding:12px 0}
-.soon svg{width:24px}
+.soon h3{grid-column:2}
 .soon h3,.soon p{margin:0;letter-spacing:-.022em;font-size:16px}
 .soon p{grid-column:2;color:#5d5b56;font-size:14px}
 .empty{text-align:center;padding:40px 0 64px;overflow-wrap:anywhere}
@@ -254,8 +239,7 @@ html:has(dialog[open]){overflow:hidden}
 /* Drag veil + toast */
 .drop-veil{position:fixed;inset:12px;z-index:90;display:none;place-items:center;border-radius:30px;border:2px dashed var(--signal);background:rgba(250,248,244,.9);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px);pointer-events:none;text-align:center}
 html.is-dragging .drop-veil{display:grid}
-.drop-veil .tile{margin:0 auto 16px;width:64px;height:64px;border-radius:19px}
-.drop-veil .tile svg{width:32px;height:32px}
+.drop-veil img{display:block;margin:0 auto 16px}
 .drop-veil b{display:block;font-size:24px;letter-spacing:-.03em}
 .drop-veil span{display:block;margin-top:6px;color:var(--mute);font-size:15px}
 .toast{position:fixed;left:50%;bottom:calc(22px + env(safe-area-inset-bottom));z-index:120;padding:12px 16px;border-radius:13px;background:var(--ink);color:#fbf9f5;font-size:14.5px;font-weight:550;box-shadow:0 14px 30px -14px rgba(0,0,0,.5);opacity:0;transform:translate(-50%,16px);transition:opacity .2s,transform .25s var(--ease);pointer-events:none;max-width:calc(100vw - 32px)}
@@ -286,7 +270,7 @@ html.is-dragging .drop-veil{display:grid}
   .live{padding:13px 14px 17px;border-radius:17px}
   .live h2{font-size:clamp(16px,4.9vw,22px)}
   .live p{font-size:14px;margin:4px 0 0}
-  .live img{width:80px;height:58px;margin:0 0 8px -6px}
+  .live img{width:60px;height:60px;margin:0 0 10px -2px}
   .grid-soon{grid-template-columns:1fr;gap:0}
   dialog{padding:22px}
   .sheet{padding-inline:14px}
@@ -338,7 +322,7 @@ function landingHtml(site) {
 
   const title = "ToolDrawer | Free tools for Claude, ChatGPT and coding agents";
   const description =
-    "Make voiceovers, clean up recordings and remove photo backgrounds in your browser or a connected chat. ToolDrawer runs on your device without another subscription.";
+    `Use ${live.length} free tools in your browser or connect them to your AI. Edit audio, images and documents on your device. No ToolDrawer account needed.`;
 
   const pills = [
     `<button type="button" class="pill-btn" data-filter="all" aria-pressed="true">All tools</button>`,
@@ -374,7 +358,7 @@ function landingHtml(site) {
         <li class="step">
           <span class="step-n">1</span>
           <div class="step-tx">
-            <a class="btn btn-signal" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer"${key === "chatgpt" ? " data-copy-on-open" : ""}>${key === "claude" ? "Connect Claude" : "Copy URL &amp; Open ChatGPT"} ${OUT}</a>
+            <a class="btn" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer"${key === "chatgpt" ? " data-copy-on-open" : ""}>${key === "claude" ? "Connect Claude" : "Copy URL &amp; Open ChatGPT"} ${OUT}</a>
             <span>${esc(limits)}</span>
           </div>
         </li>
@@ -420,6 +404,7 @@ ${iconLinks}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="${esc(BRAND.name)}">
 <meta property="og:image" content="${esc(site)}${shareImage}">
+<meta property="og:image:alt" content="${esc(shareImageAlt)}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
@@ -525,17 +510,16 @@ ${navigation}
   <form method="dialog"><button class="x" aria-label="Close">${CLOSE}</button></form>
   ${iconSvg}
   <h2 id="howTitle">How it works</h2>
-  <h3>Add ToolDrawer once</h3>
-  <p>Choose your app and follow its setup steps. ToolDrawer uses MCP to connect your AI to these tools. You don’t need a ToolDrawer account.</p>
-  <h3>Ask for what you need</h3>
-  <p>Try “Open ToolDrawer Voice to read this ad aloud.” Choose a voice, press Play and save the audio. If your app can’t show the tool in chat, open it in your browser.</p>
-  <h3>Your device does the work</h3>
-  <p>Some tools download an AI model the first time you use them. Files you open in a tool stay on your device. ${esc(PRIVACY_TIP)} <a href="/privacy">Read our privacy policy</a>.</p>
-  <details><summary>What are MCP and MCP apps?</summary><p>MCP lets your assistant find and open tools. An MCP app gives you controls in the conversation, like a voice picker and a Play button.</p></details>
-  <details><summary>Who reads my script?</summary><p>Voice uses Kokoro, an open-weight speech model, on your device. Your chat service still sees what you type in chat. To keep a draft private, paste it directly into Voice.</p></details>
-  <details><summary>Do I download a model every time?</summary><p>Usually only once. The smaller Voice model is about 92 MB. Your browser may need to download it again if you clear its cache or switch devices.</p></details>
-  <details><summary>What does it cost?</summary><p>ToolDrawer is free. Your chat app’s own plan limits still apply.</p></details>
-  <button class="btn btn-ink" data-open-add>${PLUS}Add ToolDrawer</button>
+  <h3>Open the editor</h3>
+  <p>Once you connect ToolDrawer, ask your AI to “Open Edit by Words.” If your chat can’t show the editor, <a href="/edit-audio">open it in your browser</a>.</p>
+  <h3>Cut words from your recording</h3>
+  <p>Choose an English recording in the editor. You’ll see the words you said. Tap the ones you want to cut, listen, then save a copy.</p>
+  <details><summary>How does it find the words?</summary><p>The tour uses a sample with the words already marked. For your own recording, your browser downloads a small speech model called Whisper Tiny. It writes down what you said and finds when you said each word. Check the cut before you save. The timing can be off.</p></details>
+  <details><summary>Who can see my file?</summary><p>Files you choose in the editor stay on your device. Your chat provider can see files and messages you send directly to chat. ToolDrawer’s server receives the instructions your AI sends to the tool. <a href="/privacy">Read our privacy policy</a>.</p></details>
+  <details><summary>Does this use my AI credits?</summary><p>Your chat and the request to open the tool can count toward your plan’s limits. Cuts, previews and saves happen on your device. You don’t need to ask your AI for each change.</p></details>
+  <details><summary>What are MCP and MCP apps?</summary><p>MCP stands for Model Context Protocol. It lets your AI use tools. An MCP app lets you use the controls yourself, like pressing play or undoing a cut, right in chat.</p></details>
+  <details><summary>Where does the AI run?</summary><p>Your chat assistant may run in the cloud. ToolDrawer runs its models on your device. Some models have open weights. That means anyone can download the settings the model learned during training.</p><p>ToolDrawer handles the download for you. Your browser can reuse the model and, on some devices, use your graphics chip through WebGPU to speed things up.</p></details>
+  <button class="btn btn-ink" data-open-add>Add to your AI</button>
 </dialog>
 
 <div class="modal" id="addModal" hidden>
@@ -589,7 +573,7 @@ ${navigation}
         <button type="button" class="btn btn-ink" data-switch-chatgpt>Show ChatGPT setup</button>
       </details>
       <button class="btn btn-ink" data-all-code>More coding apps</button>
-      <p class="step-tx"><span>Try “Open ToolDrawer Voice.” If no player appears, ask for the browser link or <a href="/voice">open Voice here</a>.</span></p>
+      <p class="step-tx"><span>If a tool doesn’t appear in chat, ask for its browser link.</span></p>
     </div>
     <div data-panel="code" id="panel-code" role="tabpanel" aria-label="Coding tools" hidden>
       <p class="sub">Desktop apps</p>
@@ -604,7 +588,7 @@ ${navigation}
       <div class="cli">
         ${cliRows}
       </div>
-      <p class="step-tx"><span>Ask your agent to open ToolDrawer Voice. If it can’t show the tool, follow its link to your browser.</span></p>
+      <p class="step-tx"><span>If your agent can’t display a tool, follow its link to your browser.</span></p>
     </div>
     <div class="first-prompt">
       <h3>Try it in your chat</h3>
@@ -619,7 +603,7 @@ ${navigation}
 </div>
 
 <div class="drop-veil" aria-hidden="true">
-  <div><span class="tile">${TOOL_ICONS.transcribe}</span><b>Let go to open Transcribe</b><span>Your file stays on this device.</span></div>
+  <div><img src="/art/transcribe.webp" width="80" height="80" alt="" loading="lazy"><b>Let go to open Transcribe</b><span>Your file stays on this device.</span></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

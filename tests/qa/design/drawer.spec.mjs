@@ -14,6 +14,9 @@ async function openDrawer(page) {
 
 test("@desktop @keyboard arrows keep search focused and Enter opens the highlighted match", async ({ page }) => {
   const { drawer, search } = await openDrawer(page);
+  const image = drawer.locator('button[data-tool="voice"] img');
+  await expect(image).toHaveAttribute("src", "/art/grid/voice.webp");
+  await expect.poll(() => image.evaluate(el => el.naturalWidth)).toBe(204);
   const selected = drawer.locator("button[data-tool].kb");
   await search.fill("speech");
   await expect(selected).toHaveAttribute("data-tool", "voice");
@@ -21,6 +24,8 @@ test("@desktop @keyboard arrows keep search focused and Enter opens the highligh
   for (const [key, tool] of [["ArrowDown", "transcribe"], ["ArrowUp", "voice"], ["ArrowDown", "transcribe"]]) {
     await page.keyboard.press(key);
     await expect(selected).toHaveAttribute("data-tool", tool);
+    await expect(drawer.locator('button[data-tool][tabindex="0"]')).toHaveCount(1);
+    await expect(drawer.getByRole("status")).toHaveText(new RegExp("^" + tool + ", \\d+ of \\d+$", "i"));
     await expect(search).toBeFocused();
     await expect(search).toHaveValue("speech");
   }

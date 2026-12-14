@@ -1,4 +1,6 @@
-import { examples } from "./examples.js";
+import { assetBase, examples } from "./examples.js";
+import { editSample, sampleRate } from "./edit-sample.js";
+import { encodeWav } from "./encode-wav.js";
 import { scanFiles } from "./local-vision.js";
 import { textWorkflow, feedback } from "./workflow-text.js";
 import { contacts, receipts } from "./workflow-tables.js";
@@ -8,6 +10,12 @@ import { images, forms, formSample, searchable } from "./workflow-images.js";
 async function samples(ctx) {
   const text = (s, name = "Example.txt") => new File([s], name, { type: "text/plain" });
   switch (ctx.tool.id) {
+    case "edit-audio": {
+      const response = await fetch(assetBase + "/examples/heart.mp3", { signal: ctx.signal });
+      if (!response.ok) throw Error("Sample unavailable. Choose a recording instead.");
+      const [take] = await editSample(await response.arrayBuffer());
+      return [new File([encodeWav([take], sampleRate)], "Lemons.wav", { type: "audio/wav" })];
+    }
     case "find-source":
     case "compare-estimates":
       return [
@@ -123,7 +131,7 @@ export async function runWorkflow(ctx, files, sample) {
     case "missing-receipts":
       return receipts(ctx, files);
     case "feedback":
-      return feedback(ctx, await files[0].text());
+      return feedback(ctx, files[0]);
     case "fill-forms":
       return forms(ctx, files);
     case "searchable-pdf":

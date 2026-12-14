@@ -1,0 +1,9 @@
+<rect x="22" y="22" width="62" height="54" rx="10" fill="url(#main)"/>
+<rect x="28" y="36" width="50" height="34" rx="5" fill="url(#base)"/>
+<rect x="40" y="27" width="34" height="5" rx="2.5" fill="url(#base)"/>
+<g fill="url(#soft)"><rect x="33" y="42" width="28" height="6" rx="3"/><rect x="33" y="53" width="16" height="6" rx="3"/></g>
+<circle cx="74" cy="70" r="15" fill="url(#base)" stroke="url(#base)" stroke-width="12"/>
+<line x1="84.5" y1="80.5" x2="94" y2="90" stroke="url(#accent)" stroke-width="11" stroke-linecap="round"/>
+<circle cx="74" cy="70" r="14" fill="none" stroke="url(#accent)" stroke-width="8"/>
+<g fill="url(#main)"><rect x="65" y="63" width="17" height="5.5" rx="2.75"/><rect x="65" y="71.5" width="10" height="5.5" rx="2.75"/></g>
+<path d="M64 64Q67 58.5 73 58" fill="none" stroke="#ffffff" stroke-width="2.5" stroke-linecap="round" opacity=".4"/>

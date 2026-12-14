@@ -1,0 +1,12 @@
+<g transform="rotate(45 52 50)">
+<rect x="74" y="43.5" width="33" height="13" rx="6.5" fill="url(#main)"/>
+<rect x="76" y="43.5" width="7" height="13" fill="url(#soft)"/>
+</g>
+<circle cx="52" cy="50" r="27" fill="url(#main)"/>
+<circle cx="52" cy="50" r="19" fill="url(#base)"/>
+<rect x="35.5" y="45" width="5" height="10" rx="2.5" fill="url(#accent)"/>
+<rect x="42.5" y="39" width="5" height="22" rx="2.5" fill="url(#accent)"/>
+<rect x="49.5" y="34" width="5" height="32" rx="2.5" fill="url(#accent)"/>
+<rect x="56.5" y="40" width="5" height="20" rx="2.5" fill="url(#accent)"/>
+<rect x="63.5" y="46" width="5" height="8" rx="2.5" fill="url(#accent)"/>
+<path d="M32 40A23 23 0 0 1 44 28.5" fill="none" stroke="#ffffff" stroke-width="3" stroke-linecap="round" opacity=".4"/>

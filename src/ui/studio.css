@@ -1,14 +1,19 @@
-/* Tools share the Voice card: cream surfaces, ink type, purple controls,
-   orange for play. Colors come from the tokens in template.html. */
+/* Every file tool uses the same surface in the browser and chat. */
 .studio {
-  padding: 8px clamp(14px, 4vw, 28px) 26px;
+  padding: 0 var(--pad, 18px) 18px;
   display: grid;
   gap: 14px;
   grid-template-columns: minmax(0, 1fr);
   font: 500 15px/1.4 var(--sans);
   color: var(--text);
+  --panel-height: 100vh;
   --edge: var(--line-strong);
   --orange: var(--signal);
+}
+/* A chat frame grows to fit its results. Let width set the preview limits
+   there, so a tall photo or transcript doesn't keep growing its own frame. */
+body:not(.standalone) .studio {
+  --panel-height: clamp(540px, 160cqi, 800px);
 }
 .studio :is(.intake, .output, .chapters, .readout, .playback, .checker) {
   display: grid;
@@ -32,73 +37,90 @@
   outline: 3px solid var(--purple);
   outline-offset: 2px;
 }
-/* The entire inset is one native file action. */
-.studio .pick, .tx-input {
-  width: 100%;
-  border: 1.5px dashed var(--line-strong);
-  background:
-    radial-gradient(ellipse at 50% 15%, #5b2ee50f, transparent 65%),
-    radial-gradient(var(--line) .8px, transparent 1px) 0 0 / 7px 7px,
-    var(--well);
-  box-shadow: var(--inset);
-  border-radius: 20px;
+/* One file control, including the supporting text and the drop area. */
+:is(.studio, .tx) .pick {
+  appearance: none;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  text-align: center;
-  gap: 20px;
-  padding: 22px;
-  min-height: 220px;
-  transition: border-color .2s;
+  gap: 13px;
+  width: 100%;
+  min-height: 174px;
+  padding: 24px 12px;
+  border-radius: 18px;
+  border: 1.5px dashed color-mix(in srgb,var(--purple) 32%,var(--card));
+  background: radial-gradient(circle, color-mix(in srgb,var(--purple) 10%,transparent) .75px, transparent .9px) center/10px 10px, var(--field);
+  cursor: pointer;
+  color: var(--text);
+  font-family: inherit;
+  transition: border-color .2s, background-color .2s;
 }
-.studio .pick img, .tx-input img {
-  width: 182px;
-  height: 140px;
-  object-fit: contain;
-  filter: drop-shadow(0 10px 8px #2a14802e);
-  transition: transform .28s var(--ease);
-}
-.studio .pick strong, #tx-pickBtn, #hostPanel .primary {
+:is(.studio,.tx) .pick:disabled { cursor: wait; opacity: .6 }
+:is(.studio,.tx) .pick strong, #hostPanel .primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 46px;
-  padding: 10px 18px;
+  gap: 9px;
+  min-height: 48px;
+  padding: 12px 20px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 99px;
   background: var(--purple);
   color: var(--on-purple);
-  box-shadow: none;
-  font: 650 15px/1.2 var(--sans);
+  box-shadow: inset 0 1px 0 #fff4, 0 3px 0 color-mix(in srgb,var(--purple) 72%,#180340), 0 7px 14px -7px #4924ba6b;
+  font: 660 16px/1.2 var(--sans);
   letter-spacing: -.025em;
   text-wrap: balance;
 }
-.studio .pick strong::before {
+.pick strong::before {
   content: "";
   flex: none;
-  width: 14px;
-  height: 14px;
-  background: linear-gradient(currentColor 0 0) center / 100% 2px no-repeat,
-              linear-gradient(currentColor 0 0) center / 2px 100% no-repeat;
+  width: 20px;
+  height: 20px;
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M2 17V6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2ZM2 11h20'/%3E%3C/svg%3E") center / contain no-repeat;
 }
-.studio .pick small, .tx #tx-formats {
+.pick small {
   display: block;
-  font: 450 13px/1.45 var(--sans);
+  font: 480 14px/1.45 var(--sans);
   text-wrap: balance;
   color: var(--mute);
-  margin: 13px auto 0;
+  letter-spacing: -.01em;
 }
-.studio .intake textarea:placeholder-shown:not(:focus) {
-  min-height: 62px;
-  height: 62px;
+.pick small + small { margin-top: 3px; font-size: 13px; color: var(--dim) }
+.studio .intake textarea:placeholder-shown:not(:focus) { min-height: 64px; height: 64px }
+.studio .intake textarea + .rail:has(:disabled) { display:none }
+.tx .tx-hero { padding: 0; gap: 10px }
+.tx .tx-actions { margin:0; gap:8px; flex-wrap:wrap }
+.tx .tx-actions .hw-btn {
+  min-height: 46px;
+  border-radius: 99px;
+  font-size: 15px;
+  padding: 9px 16px;
+  flex: 1 0 auto;
 }
-.studio .intake textarea + .rail:has(:disabled) { display: none }
-.tx .tx-hero { padding: 0 }
-.tx .tx-input { flex-direction: column; gap: 0 }
-.tx #tx-prompt { margin: 5px 0 0; font-size: 19px; letter-spacing: -.03em }
-.tx #tx-formats { margin-top: 6px }
-.tx-actions .hw-btn, #tx-pickBtn { min-height: 48px; padding-inline: 6px }
+.tx .tx-actions .tx-sample { margin:0; padding: 10px 8px; min-height:46px; flex:1 0 auto; justify-content:center }
+.recording .tx :is(.pick,.tx-sample) {display:none}
+.recording .tx .rec {background:var(--purple-tint);color:var(--purple-ink)}
+.tx:has(#tx-result:not([hidden])) .pick { min-height:0; padding:0; border:0; background:none }
+.tx:has(#tx-result:not([hidden])) :is(#tx-formats,#tx-sampleBtn) { display:none }
+.app:not(.recording) .tx:has(#tx-result:not([hidden])) .tx-hero {
+  display:grid;
+  grid-template-columns:minmax(0, 1.45fr) minmax(0, 1fr);
+}
+.tx:has(#tx-result:not([hidden])) .pick strong {
+  width:100%;
+  min-height:46px;
+  padding-inline:8px;
+  font-size:15px;
+}
+@media (max-width:350px) {
+  .tx:has(#tx-result:not([hidden])) .pick strong::before {display:none}
+  .tx:has(#tx-result:not([hidden])) .tx-actions .hw-btn {padding-inline:6px}
+}
+.tx-next {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.tx-next .act {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
 [data-panel="clean-audio"] .output > .rail:first-child {
   padding: 4px;
   gap: 4px;
@@ -113,8 +135,9 @@
   box-shadow: none;
 }
 @media (hover: hover) {
-  .studio .pick:hover, .tx .tx-input:hover {
+  :is(.studio,.tx) .pick:hover {
     border-color: var(--purple);
+    background-color: var(--card-2);
   }
   .studio .studio-btn:hover:enabled {
     border-color: var(--line-strong);
@@ -156,13 +179,22 @@
   text-align: center;
   text-wrap: balance;
 }
+.studio .output > .rail > label.note:has(.wf-input) {min-width:0;text-align:left}
+.studio .output > .rail > label.note .wf-input {margin-top:6px;font-variant-numeric:tabular-nums}
 .studio .filename {
   flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font: 13px var(--mono);
+  font: 610 14px var(--sans);
+  color: var(--mute);
+}
+.studio .filename + button {
+  background: var(--card-2);
+  color: var(--purple-ink);
+  box-shadow: none;
+  border-color: transparent;
 }
 .studio .studio-btn {
   max-width: 100%;
@@ -197,13 +229,8 @@
   opacity: 0.6;
   box-shadow: none;
 }
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .studio .pick:hover img, .tx-input:hover img {
-    transform: rotate(-4deg) translateY(-3px);
-  }
-}
 @media (prefers-reduced-motion: no-preference) {
-  .studio .pick:active strong,
+  .pick:active strong,
   .studio .studio-btn:active:enabled {
     transform: translateY(2px);
     box-shadow: none;
@@ -212,6 +239,27 @@
 .studio select.studio-btn {
   font-size: 16px;
   background-color: var(--card);
+}
+/* WebKit otherwise draws the native menu at 25px even with a 44px minimum.
+   Keep the native picker and give its closed control a full touch target. */
+#v-model, #v-speed, .studio select.studio-btn {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 44px;
+  padding-right: 32px;
+  background-image:
+    linear-gradient(45deg,transparent 36%,currentColor 38% 62%,transparent 64%),
+    linear-gradient(-45deg,transparent 36%,currentColor 38% 62%,transparent 64%);
+  background-position: right 16px center, right 11px center;
+  background-size: 6px 6px;
+  background-repeat: no-repeat;
+}
+#v-speed {
+  padding-inline: 4px 18px;
+  background-position: right 12px center, right 7px center;
+  text-align: center;
+  letter-spacing: -.02em;
+  font-weight: 600;
 }
 .studio :is(input:not([type="range"]), textarea) {
   font: 400 16px/1.55 var(--sans);
@@ -233,7 +281,7 @@
 .studio textarea.paper {
   resize: vertical;
   min-height: 120px;
-  max-height: 48vh;
+  max-height: calc(var(--panel-height) * .48);
 }
 .studio .output > textarea.paper:last-of-type {
   background: var(--field);
@@ -267,8 +315,38 @@
   min-height: 44px;
   margin: 0;
 }
-.studio .readout {
-  gap: 6px;
+.studio .activity {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:10px;
+  background:var(--card-2);
+  border:1px solid var(--line);
+  border-radius:14px;
+  padding:10px 12px;
+}
+.studio .activity:has(progress:not([hidden])) {
+  position:sticky;
+  bottom:max(10px,env(safe-area-inset-bottom));
+  z-index:3;
+  box-shadow:0 6px 18px -9px #21104a55;
+}
+.studio .readout {flex:1 0 55%;min-width:0;gap:6px}
+.studio .activity button {flex:auto}
+#saveNotice:not(:empty) {
+  position:fixed;
+  z-index:60;
+  bottom:max(20px,env(safe-area-inset-bottom));
+  left:50%;
+  transform:translateX(-50%);
+  border-radius:99px;
+  padding:12px 18px;
+  color:var(--on-purple);
+  background:var(--purple);
+  font:620 14px var(--sans);
+  white-space:nowrap;
+  box-shadow:0 5px 16px #26106b33;
+  pointer-events:none;
 }
 .studio .readout a {
   color: var(--purple-ink);
@@ -278,13 +356,13 @@
   position: relative;
   overflow: hidden;
   border-radius: 13px;
-  background: repeating-conic-gradient(#8d8a83 0 25%, #aaa79f 0 50%) 0 / 24px 24px;
+  background: repeating-conic-gradient(color-mix(in srgb,var(--purple) 14%,var(--card)) 0 25%,var(--field) 0 50%) 0 / 24px 24px;
 }
 .studio .checker img {
   display: block;
   width: 100%;
   height: 100%;
-  max-height: 45vh;
+  max-height: calc(var(--panel-height) * .45);
   object-fit: contain;
 }
 .studio .before {
@@ -293,7 +371,7 @@
 }
 .studio .mask-sheet {
   width: 100%;
-  max-width: calc(53vh * var(--ratio, 1));
+  max-width: calc(var(--panel-height) * .53 * var(--ratio, 1));
   justify-self: center;
   position: relative;
 }
@@ -376,26 +454,28 @@
 .studio :is(audio, video) {
   display: block;
   width: 100%;
-  max-height: 42vh;
+  max-height: calc(var(--panel-height) * .42);
   border-radius: 12px;
 }
 .studio video + .studio-btn {
   width: 100%;
   margin-top: 12px;
 }
-/* Dark display window, matching the Voice deck. */
+/* A real waveform with the same rounded bars as Voice. */
 .studio .signal {
   display: block;
   width: 100%;
   height: 76px;
-  background: radial-gradient(120% 140% at 50% 0%, #2a2148, var(--screen) 70%);
-  border-radius: 14px;
+  stroke: var(--purple);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  background: var(--field);
 }
 .studio .band {
   position: absolute;
   inset-block: 0;
-  background: #ff783737;
-  border-inline: 2px solid #ff9459;
+  background: #ff692426;
+  border-inline: 2px solid var(--signal-ink);
 }
 .studio input[type="number"] {
   flex: 1;
@@ -444,15 +524,8 @@
   padding: 0 12px;
 }
 @media (max-width: 560px) {
-  .studio, body.standalone .tx { padding: 8px 12px 20px }
-  .studio .pick, .tx-input {
-    flex-direction: column;
-    gap: 6px;
-    padding: 12px 8px 18px;
-    min-height: 200px;
-  }
-  .studio .pick img, .tx-input img { width: 150px; height: 104px }
-  .studio .pick strong { padding-inline: 13px; font-size: 14px }
+  :is(.studio,.tx) .pick { min-height: 152px; padding: 20px 10px }
+  :is(.studio,.tx) .pick strong { font-size:15px; padding-inline:16px }
   .studio td input:not([type="range"]) { width: 108px; padding-inline: 6px }
   [data-panel="extract"] .output > .rail > :nth-child(3):nth-last-child(3) {
     grid-column: 1 / -1;
@@ -485,7 +558,7 @@
     padding-inline: 6px;
   }
   .studio .quotes {
-    max-height: clamp(168px, 32vh, 300px);
+    max-height: clamp(168px, calc(var(--panel-height) * .32), 300px);
   }
   .studio .quotes > .studio-btn span {
     padding-right: 10px;
@@ -499,6 +572,15 @@
 .studio .playback {
   gap: 8px;
 }
+.studio .playback .audio-strip {
+  display:grid;
+  grid-template-columns:46px minmax(0,1fr) auto;
+  gap:10px;
+}
+.studio .audio-strip .signal{height:46px}
+.studio .audio-strip .timecode{font-size:12px}
+.studio .wf-words button[aria-current=true]{box-shadow:inset 0 -3px 0 var(--purple);border-color:var(--purple)}
+.studio .wf-words button[aria-current=true][aria-pressed=true]{outline:2px solid var(--purple);outline-offset:1px}
 .studio .chapters .playback + .rail {
   border-top: 1px solid var(--edge);
   padding-top: 14px;
@@ -526,7 +608,16 @@
   border: 0;
   color: #fff;
   background: #fb5219;
-  box-shadow: none;
+  box-shadow: inset 0 1px 0 #fff4, var(--raise);
+}
+.studio .round[aria-label="Play"] path:last-child,
+.studio .round[aria-label="Pause"] path:first-child { display: none }
+.studio .playback > .note {font-size:14px;color:var(--mute);text-wrap:balance;text-align:center}
+.studio .playback .timecode:has(+ button) {margin-left:0}
+[data-panel="clean-audio"] .playback .timecode + button {flex:0 1 auto;margin-left:auto}
+@media(max-width:360px){
+  [data-panel="clean-audio"] .playback .timecode + button {font-size:13px;padding-inline:7px}
+  [data-panel="clean-audio"] .studio .playback .timecode {font-size:12px}
 }
 .studio .playback .timecode {
   font: 13px var(--mono);
@@ -536,14 +627,15 @@
 .studio .playback .plot {
   position: relative;
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: 14px;
+  box-shadow: 0 0 0 1px var(--edge);
 }
 .studio .plot .needle {
   position: absolute;
   inset: 0 auto 0 0;
-  background: #fff;
+  background: var(--signal);
   width: 2px;
-  box-shadow: 0 0 8px var(--screen);
+  box-shadow: 0 0 0 1px var(--card);
 }
 .studio .plot .scrub {
   appearance: none;
@@ -592,12 +684,6 @@
 .studio :is(.gridwrap, .quotes) :focus-visible {
   outline-offset: -3px;
 }
-.studio .readout:not([hidden]) {
-  background: var(--card-2);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 12px 15px;
-}
 .studio .example, .tx .tx-sample {
   text-decoration: none;
   display: inline-flex;
@@ -607,12 +693,12 @@
   border: 0;
   background: none;
   color: var(--purple-ink);
-  font-size: 14px;
-  font-weight: 600;
+  font: 620 14px/1.3 var(--sans);
+  letter-spacing: -.02em;
   justify-self: center;
   min-height: 44px;
   padding: 10px 20px;
-  margin: -6px auto;
+  margin: -4px auto;
 }
 .studio .example::before, .tx-sample::before {
   content: "";
@@ -626,32 +712,18 @@
 
 /* Keep the picker and its alternatives visible together on shorter displays. */
 @media (max-height: 680px) {
-  .studio .pick, .tx .tx-input { min-height: 150px; padding-block: 12px }
-  .studio .pick img, .tx-input img { height: 80px; width: 120px }
-  .studio .intake { gap: 10px }
-  body.standalone .tx-actions { margin-block: 12px }
+  :where(.standalone) :is(.studio,.tx) .pick { min-height: 124px; padding-block: 14px }
+  :where(.standalone) .studio .intake { gap: 10px }
 }
 @container (min-width: 600px) {
-  @media (max-height: 740px), (pointer: coarse) {
-    .app:not(.recording) .tx:not(:has(#tx-result:not([hidden]))) .tx-hero {
-      display: grid;
-      grid-template-columns: 1.35fr 1fr;
-      gap: 12px 20px;
-    }
-    .tx-input { grid-row: 1 / 3 }
-    body.standalone .tx .tx-actions { margin: 0; align-self: end; flex-direction: column }
-    .tx .tx-actions .hw-btn { width: 100% }
-    .tx .tx-sample { align-self: start; margin: 0 }
     .studio .intake:has(textarea) {
       grid-template-columns: 1fr 1fr;
       gap: 12px 16px;
     }
     .studio .intake:has(textarea) .pick { grid-row: 1 / 3; flex-direction: column; gap: 8px; padding: 12px }
-    .studio .intake .pick img { width: 130px; height: 92px }
     .studio .intake:has(textarea) textarea.paper { min-height: 105px; height: auto; align-self: stretch }
     .studio .intake textarea.paper:placeholder-shown { grid-row: 1 / 3; grid-column: 2; height: auto; min-height: 105px }
-    .studio .intake:has(textarea) .example { grid-column: 1; grid-row: 3 }
-  }
+    .studio .intake:has(textarea) .example { grid-column: 1 / -1 }
 }
 
 /* A native modal uses the frame as its containing block, outside body padding. */
@@ -707,7 +779,7 @@
 .studio .review-result, .studio .review-list { display:grid; gap:12px; min-width:0; overflow-wrap:anywhere }
 .studio .review-result:empty { display:none }
 .studio .review-result .note {white-space:pre-line}
-.studio .review-list {max-height:45vh;overflow:auto;overscroll-behavior:contain;padding:4px}
+.studio .review-list {max-height:calc(var(--panel-height) * .45);overflow:auto;overscroll-behavior:contain;padding:4px}
 .studio .review-field {width:100%;min-width:0;min-height:48px;font-size:16px}
 .studio .review-option, .studio .revision {
   display:grid; gap:8px; padding:14px; border-radius:14px;
@@ -726,42 +798,65 @@
 
 [data-panel="cluster"] details[open] { display: grid; gap: 10px }
 [data-panel="cluster"] .review-result textarea.paper {
-  min-height: clamp(200px, 42vh, 400px);
+  min-height: clamp(200px, calc(var(--panel-height) * .42), 400px);
   background: var(--field);
   color: var(--text);
 }
 [data-panel="cluster"] .review-result .rail { justify-content: space-between }
 .studio .enlargement {
   overflow: auto;
-  max-height: 45vh;
+  max-height: calc(var(--panel-height) * .45);
   border-radius: 14px;
   background: var(--well);
   overscroll-behavior: contain;
 }
-.studio .enlargement canvas { display: block; margin: auto; max-height: 45vh; max-width: 100% }
+.studio .enlargement canvas { display: block; margin: auto; max-height: calc(var(--panel-height) * .45); max-width: 100% }
 .studio .enlargement.zoom canvas { max-height: none; max-width: none }
 
 .studio :is(.wf-list,.wf-card,.wf-report){display:grid;gap:12px;min-width:0;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
 .studio .wf-card{padding:14px;border:1px solid var(--line);background:var(--card);box-shadow:var(--raise);border-radius:18px}
 .studio .wf-card .rail strong{flex:1}
+.studio .wf-card:has(.wf-quotes){gap:4px;padding-bottom:7px}
+.studio .wf-quotes summary{font-size:14px;color:var(--purple-ink);font-weight:600}
+.studio .wf-quotes .wf-check{padding:9px 0;border-top:1px solid var(--line)}
+[data-panel="feedback"] .output > select{width:100%;min-width:0;text-overflow:ellipsis}
 .studio .wf-check{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer;white-space:pre-line;line-height:1.45}
-.studio .wf-check input{flex:none;accent-color:var(--purple);width:20px;height:20px}
+.studio .wf-check input[type=checkbox]{flex:none;accent-color:var(--purple);width:21px;height:21px;min-height:0;margin:0;box-shadow:none}
+.studio .wf-check:has(:checked){color:var(--purple-ink)}
+.studio .wf-check:focus-within{outline:2px solid var(--purple);outline-offset:3px;border-radius:8px}
 .studio .wf-input{box-sizing:border-box;min-width:0;width:100%;color:inherit;background:var(--field);border:1px solid var(--line-strong);border-radius:12px;padding:10px 12px;font:inherit;font-size:16px;min-height:46px}
 .studio :is(.wf-list,.wf-report){margin-block:12px}
 .studio .wf-list textarea{min-height:80px}
-.studio .wf-preview{display:block;max-width:100%;height:auto;max-height:64vh;margin:auto;object-fit:contain;border-radius:8px}
-.studio canvas.wf-preview{touch-action:none;cursor:crosshair}
-.studio .wf-words{display:flex;flex-wrap:wrap;max-height:42vh;overflow-y:auto;gap:3px;margin-block:10px}
-.studio .wf-words button{min-height:44px;padding:4px 8px;white-space:normal;overflow-wrap:anywhere}
-.studio .wf-words [aria-pressed=true]{background:#ff8a4a;border-color:#e4470d;color:#1a0c05;text-decoration:line-through}
+.studio .wf-preview{display:block;max-width:100%;height:auto;max-height:calc(var(--panel-height) * .64);margin:auto;object-fit:contain;border-radius:8px}
+.studio .wf-mask{touch-action:none;cursor:crosshair}
+.studio .wf-words{display:flex;flex-wrap:wrap;max-height:calc(var(--panel-height) * .42);overflow-y:auto;gap:5px;padding:4px;margin:-4px}
+.studio .wf-words button{min-height:44px;padding:4px 9px;white-space:normal;overflow-wrap:anywhere;font-size:15px}
+.studio .wf-words button[aria-pressed=true]:not(.primary){
+  background:#ff8a4a;border-color:#e4470d;color:#1a0c05;text-decoration:line-through;
+  text-decoration-thickness:1.5px;box-shadow:none
+}
+.studio .output .wf-words + .rail > .note:not(:only-child){text-align:left;font-variant-numeric:tabular-nums;color:var(--purple-ink)}
+.studio .wf-words + .rail button{background:none;border:none;box-shadow:none;color:var(--purple-ink)}
+.studio .wf-mark button{flex:auto;color:var(--purple-ink);background:var(--purple-tint);border:none;box-shadow:none}
+.studio .wf-find{margin-top:-9px;border-top:1px solid var(--line)}
+.studio .wf-find summary{color:var(--purple-ink);font-weight:600}
+.studio .wf-find input{flex:1}
+.studio .wf-listen:has(> :only-child[hidden]){display:none}
+.studio .wf-audition{padding:12px;background:var(--card-2);border-radius:16px}
+.studio .wf-audition .playback{margin-bottom:10px}
+.studio .wf-list > button {text-align:left}
 .studio .wf-report .paper{min-height:180px}
 .studio .output audio{width:100%}
+@supports (field-sizing:content) {
+  .studio textarea.paper:not(.intake textarea){field-sizing:content;min-height:96px}
+  .studio .wf-card textarea.paper{min-height:74px}
+}
 .studio .visual-photo {
   display:block;
   width:auto;
   max-width:100%;
   height:auto;
-  max-height:54vh;
+  max-height:calc(var(--panel-height) * .54);
   margin:auto;
   border-radius:12px;
 }
@@ -779,8 +874,8 @@
   position:absolute;
   transform:translate(-50%,-50%);
   border:6px solid transparent;
-  background:var(--orange) padding-box;
-  color:#211710;
+  background:var(--action-orange) padding-box;
+  color:white;
   font-size:16px;
   font-weight:750;
   width:44px;
@@ -791,14 +886,6 @@
   cursor:move;
 }
 .studio .visual-card {padding:12px;display:grid;gap:12px;border:1px solid var(--line);background:var(--card);box-shadow:var(--raise);border-radius:18px}
-.studio select.visual-select {
-  appearance:none;
-  padding-right:30px;
-  background:
-    linear-gradient(45deg,transparent 50%,var(--text) 50%) right 17px center/5px 5px no-repeat,
-    linear-gradient(135deg,var(--text) 50%,transparent 50%) right 12px center/5px 5px no-repeat,
-    var(--card);
-}
 .studio .visual-trim {display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
 .studio .visual-trim input {display:block;width:100%;margin-top:6px;font-size:16px}
 

@@ -84,7 +84,8 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         const image = el("img");
         image.alt = "";
         image.loading = "lazy";
-        image.src = assetBase + "/art/" + (tool.art || tool.icon) + ".webp";
+        image.decoding = "async";
+        image.src = assetBase + "/art/grid/" + tool.id + ".webp";
         image.onerror = () => image.hidden = true;
         const label = el("span");
         const [task, output] = featured[tool.id] || [tool.blurb];

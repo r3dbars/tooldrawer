@@ -9,6 +9,12 @@ export function intentFor(query) {
   const clean = has("denoise|noise|noisy|hiss|hum|buzz|chatter|static|clean (up )?(audio|.*recording)|(trim|cut|shorten|remove|reduce|tighten).*?(pauses?|silence|gaps?|dead air)");
   const read = has("aloud|out loud|listen to(?! .*(recording|meeting|memo|audio|video|article .*pasted))|narrate|read .*to me|(in)?to speech");
   const text = has("spoken words|(in)?to (plain )?te?xt|write down|type out|transcribe|(check|verify|confirm).*quotes?");
+  // A request to listen to a draft differs from turning speech into a draft.
+  if (has("dictate|talk to type") || (has("mic|speak") && has("notes?|typing|words appear"))) return "transcribe";
+  if (has("hear|listen|play") && has("reply|answer|draft|email|typos?|what you wrote") && !audio && !book) return "voice";
+  if (has("scribble over|paint over|cover|hide|mask|black out") && has("names?|personal|signatures?|numbers?|address")) return "redact";
+  if ((has("receipts?|invoices?") && has("spent|totals?|purchases?")) || (has("table|ocr") && has("cells|rows|columns"))) return "spreadsheet";
+  if (audio && !clean && has("intro|outro|seconds? of|just the audio|only the audio|drop the first|cut the last")) return "clip";
   if (has("heat ?map|attention|saliency|catch(?:es)? (?:the|my) eye|gaze|look first")) return "attention";
   if (!has("screenshots?") && has("charts?|figures?|graphs?|plots?|illustrations?|tables? as images")) return "charts";
   if (has("grab (?:an? |one |that |the )?(?:item|object|anything)|magic touch|(?:tap|select|pick|lift|isolate).*?(?:object|item|subject|one thing)|tap to cut")) return "grab";

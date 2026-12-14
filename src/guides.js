@@ -469,7 +469,7 @@ export function renderGuide(id) {
 }
 
 // Only needed after the first tool switch, when the guide module loads.
-export function updateGuide(guide, id) {
+export function updateGuide(guide, id, name) {
   guide.hidden = false;
   const canonical = document.querySelector('link[rel="canonical"]');
   const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
@@ -477,7 +477,7 @@ export function updateGuide(guide, id) {
   canonical.href = url;
   document.querySelector('link[type="text/markdown"]').href = url + ".md";
   document.querySelector('meta[name="description"]').content = description;
-  for (const [key, value] of Object.entries({ title, description, url, image })) {
+  for (const [key, value] of Object.entries({ title, description, url, image, "image:alt": "ToolDrawer " + name + " icon" })) {
     document.querySelector('meta[property="og:' + key + '"]').content = value;
   }
   document.querySelector('script[type="application/ld+json"]').textContent = JSON.stringify(schema);

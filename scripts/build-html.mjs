@@ -1,4 +1,4 @@
-import { toolWordmark, iconSvg, markSvg } from "../src/brand.js";
+import { toolWordmark, iconSvg, markSvg, tagline } from "../src/brand.js";
 import { receipt } from "../src/tools/formats.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import fs from "node:fs";
@@ -18,6 +18,7 @@ const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
 const samples = [["Sun Grove","06/12/26","Lemons","12.50"],["Ice House","06/13/26","Ice","4.00"],["Cup Shop","06/14/26","Cups","8.25"]];
 const rows = samples.map(([shop,date,item,total]) => receipt({name:item+".txt",text:[shop,date,item,"TOTAL "+total].join("\n")}));
 const storyHtml = ui("story.html")
+  .replace("{{tagline}}", () => tagline)
   .replaceAll("{{drawer-t}}", () => markSvg)
   .replaceAll("{{app-icon}}", () => iconSvg.replace("<svg ", '<svg class="app-t" '))
   .replaceAll("{{count}}", String(TOOLS_CATALOG.filter(t=>t.status==="live").length))
@@ -71,10 +72,12 @@ const directory = await Bun.build({
   target: "browser", minify: true, write: false, define: { __DIRECTORY_BUILD__: "true" },
 });
 if (!directory.success) throw new AggregateError(directory.logs, "Directory bundle failed");
+// Let the inline stylesheet finish before starting the host's size observer.
+// Otherwise it publishes the height of the unstyled page to the chat first.
 const makeHtml = source => shell
   .replace(styleTag, () => `<style id="app-style">body{visibility:hidden}</style>
 <script>
-(async () => {
+const toolDrawerStyles = (async () => {
   const style = document.getElementById("app-style");
   try {
     const bytes = Uint8Array.from(atob("${packed}"), c => c.charCodeAt(0));
@@ -84,16 +87,22 @@ const makeHtml = source => shell
     const link = document.createElement("link");
     link.rel = "stylesheet";
     link.href = "https://tooldrawer.app/tools.css?v=${version}";
-    link.onload = link.onerror = () => style.remove();
-    document.head.append(link);
+    await new Promise(resolve => {
+      link.onload = link.onerror = resolve;
+      document.head.append(link);
+    });
+    style.remove();
   }
 })();
 </script>`)
-  .replace("/*__INLINE_APP_JS__*/", () => source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", crypto.createHash("sha256").update(localJs).digest("base64")));
+  .replace("/*__INLINE_APP_JS__*/", () => `toolDrawerStyles.then(() => {
+${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", crypto.createHash("sha256").update(localJs).digest("base64"))}
+});`);
 const html = makeHtml(embedded);
 const directoryHtml = makeHtml(compactMarkup(await directory.outputs[0].text()));
 const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
-const standalone = shell.replace(/>\n(?=<\/?(?:div|section|header|button|svg|footer)\b)/g, ">")
+const standalone = shell
+  .replace(/>\n(?=<\/?(?:div|section|header|button|svg|footer)\b)/g, ">")
   .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
   .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}">
 <script type="module" src="/tools.js?v=${jsVersion}"></script>`)

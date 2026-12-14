@@ -6,12 +6,32 @@ const mix = (a, b, t) => a + (b - a) * t;
 const clamp = (t) => Math.min(1, Math.max(0, t));
 const smooth = (t) => t * t * t * (10 + t * (-15 + t * 6));
 
-export function createDrawer(ctx, width) {
-  // Keep the moving artwork on a small, transparent layer. The letters live in the shared SVG.
-  const side = (width * 840) / wordWidth;
-  const pixels = Math.ceil(side * Math.min(3, Math.max(2, devicePixelRatio)));
+// The intro and the scroll animation use the same camera and tile paths.
+export function camera(angle) {
+  const a = angle * .241, p = angle * .406;
+  const ca = Math.cos(a), sa = Math.sin(a), cp = Math.cos(p), sp = Math.sin(p);
+  const project = (x, y, z) => [x * ca + z * sa, x * sa * sp + y * cp - z * ca * sp];
+  return { ca, sa, cp, sp, project };
+}
+
+export function tilePose(i, time, pullZ, project) {
+  const delay = (i + 1) * 53;
+  const rise = clamp((time - 455 - delay) / 425);
+  const fall = clamp((time - 1440 - (106 - delay)) / 330);
+  const lift = (smooth(rise) + .046 * Math.sin(Math.PI * clamp((rise - .54) / .46))) * (1 - smooth(fall));
+  const [u, v] = project(i * (36 + 6 * lift), 47 - (i ? 40 : 46) * lift, pullZ + 11 + (i ? 6 : 0));
+  const side = (i ? 35 : 40) * (.77 + .23 * lift);
+  return { u, v, side, lift, tilt: .068 + i * .165 * lift };
+}
+
+export function createDrawer(ctx, width, { fit = false } = {}) {
+  // In the title, size the T relative to all the letters. The interactive
+  // drawer already has its own CSS box. Rasterize that box at most twice up.
+  const side = fit ? width : (width * 840) / wordWidth;
+  const ratio = fit ? 2 : Math.min(3, Math.max(2, devicePixelRatio));
+  const pixels = Math.ceil(side * ratio);
   ctx.canvas.width = ctx.canvas.height = pixels;
-  ctx.canvas.style.width = side + "px";
+  if (!fit) ctx.canvas.style.width = side + "px";
   ctx.setTransform(pixels / 840, 0, 0, pixels / 840, pixels / 2, pixels / 2);
 
   function gradient(x, y, u, v, ...colors) {
@@ -59,19 +79,23 @@ export function createDrawer(ctx, width) {
         rect(5.9 + 4.25 * j, 20 - hh / 2, 2.95, hh, 1.475, "#fffaf1");
       });
     } else if (sheet) {
-      rect(5.3, 5.2, 29.4, 29.6, 3.4, grad("#29af85", "#008566", "#046043"));
-      rect(7.4, 12.5, 25.2, 20.2, 1.25, "#f2fff2");
-      if (pulse) {
-        ctx.save();
-        for (let row = 0; row < 3; row++) {
-          ctx.globalAlpha = .72 * Math.sin(Math.PI * clamp((pulse - row * .19) / .6));
-          rect(7.5, 12.5 + row * 7.1, 25, 6, 1, "#4be3a4");
+      rect(5.3, 5.2, 29.4, 29.6, 4.6, grad("#29af85", "#008566", "#046043"));
+      rect(5.3, 5.2, 29.4, 7.6, [4.6, 4.6, 0, 0], grad("#29af85", "#008566"));
+      rect(8.6, 7.4, 12, 1.4, .7, "#b3ffe4");
+      for (let row = 0; row < 3; row++) {
+        const glow = Math.sin(Math.PI * clamp((pulse - row * .19) / .6));
+        for (let col = 0; col < 3; col++) {
+          const selected = row === 1 && col === 2;
+          const x = 7.65 + col * 8.75, y = 15 + row * 6.56;
+          rect(x, y, 7.2, 4.7, 1.25, selected ? "#b3ffe4" : "#f2fff2");
+          if (glow > 0) {
+            ctx.save();
+            ctx.globalAlpha *= glow;
+            rect(x, y, 7.2, 4.7, 1.25, "#4be3a4");
+            ctx.restore();
+          }
         }
-        ctx.restore();
       }
-      for (const y of [18.45, 25.65]) rect(7, y, 26, 1.95, 0, "#168663");
-      rect(15, 12.1, 2, 21, 0, "#158664");
-      rect(7.6, 7.9, 8.3, 1.8, 0.9, "#b3ffe4");
     } else {
       rect(4.7, 4.9, 30.6, 30.2, 4, grad("#85d2ff", "#299bf2", "#3c68ed"));
       ctx.save();
@@ -110,7 +134,7 @@ export function createDrawer(ctx, width) {
       ctx.restore();
     }
   }
-  return function draw({ size, angle, open, stem, flat, time, waveTime, compact, effects, target }) {
+  return function draw({ size, angle, open, stem, flat, time, waveTime, compact, effects, target, capture }) {
     const depth = 76;
     ctx.save();
     ctx.clearRect(-420, -420, 840, 840);
@@ -132,13 +156,7 @@ export function createDrawer(ctx, width) {
     const span = mix(142, 164, flat);
     ctx.translate(0, -span / 2 * stem);
     // Orthographic camera. The drawer travels along its own depth axis.
-    const a = angle * 0.241,
-      p = angle * 0.406,
-      ca = Math.cos(a),
-      sa = Math.sin(a),
-      cp = Math.cos(p),
-      sp = Math.sin(p);
-    const project = (x, y, z) => [x * ca + z * sa, x * sa * sp + y * cp - z * ca * sp];
+    const { ca, sa, cp, sp, project } = camera(angle);
     const material = (r, g, b) =>
       "rgb(" + [mix(r, 255, flat), mix(g, 250, flat), mix(b, 240, flat)].join(" ") + ")";
     function plane(x, y, z, axis, fn) {
@@ -266,13 +284,16 @@ export function createDrawer(ctx, width) {
           gradient(0, 0, 136, 0, "#65110c55", "#a52d1000", "#ff5b2900", "#ab351323", "#63160268"),
         );
       });
+      capture?.("cabinet");
       plane(-68, 34, z0, "top", () =>
         box(0, 0, 136, len, 0.4, gradient(0, 0, 0, len, "#fc5323", "#ff7742", "#f24919")),
       );
+      capture?.("floor");
       plane(-63.8, 3.2, z0, "side", () => {
         box(0, 0, len, 32, 0, gradient(0, 0, len, 0, "#f54715", "#ff6434", "#ae2e13"));
         box(0, 0, len, 32, 0, gradient(0, 0, 0, 32, "#ffa78177", "#ff530b00", "#a1211455"));
       });
+      capture?.("left");
       // A continuous solid right cheek with a warm bounce from the orange lining.
       plane(68.4, 3.15, z0, "side", () => {
         box(
@@ -287,6 +308,7 @@ export function createDrawer(ctx, width) {
         box(0, 0.15, len, 1, 0.4, "#fff9e8b0");
         box(0, 31.6, len, 0.9, 0.3, "#9366564d");
       });
+      capture?.("right");
       for (const x of [-68.4, 63.8]) {
         plane(x, 3, z0, "top", () => {
           box(
@@ -301,19 +323,20 @@ export function createDrawer(ctx, width) {
           box(x < 0 ? 0 : 3.9, 0, 0.7, len, 0, "#fffefa");
         });
       }
+      capture?.("rails");
       if (open > 0.24) {
         // Upright, staggered inserts. The drawer face masks the lower edges.
         for (const i of [-1, 1, 0]) {
-          const delay = (i + 1) * 53;
-          const rise = clamp((time - 455 - delay) / 425),
-            fall = clamp((time - 1440 - (2 * 53 - delay)) / 330);
-          const lift =
-            (smooth(rise) + 0.046 * Math.sin(Math.PI * clamp((rise - 0.54) / 0.46))) * (1 - smooth(fall));
+          if (capture) {
+            // Store a face at its own origin, before rotation and clipping.
+            ctx.save();
+            tile(i, waveTime);
+            ctx.restore();
+            capture(i);
+            continue;
+          }
+          const { u, v, side, lift, tilt } = tilePose(i, time, pullZ, project);
           if (lift < 0.001) continue;
-          const X = i * (36 + 6 * lift),
-            Y = 47 - (i ? 40 : 46) * lift,
-            Z = pullZ + 11 + (i ? 6 : 0);
-          const [u, v] = project(X, Y, Z);
           ctx.save();
           const [m, n] = project(-70, 1, pullZ + 4);
           ctx.beginPath();
@@ -325,11 +348,19 @@ export function createDrawer(ctx, width) {
           ctx.clip();
           const effect = effects?.[i + 1];
           const bounce = (effect?.lift || 0) * lift;
+          // A hover or tap can lift the tile while a scroll moves the drawer.
+          // Anchor the hit area to the resting tile in that scroll position.
+          if (target && lift > .6) {
+            ctx.save();
+            ctx.translate(u, v);
+            ctx.rotate(tilt);
+            ctx.scale(side / 40, side / 40);
+            target(i + 1, 0, -19, 40, 38);
+            ctx.restore();
+          }
           ctx.translate(u, v - bounce);
-          ctx.rotate(0.068 + i * 0.165 * lift + (i || -0.4) * bounce * .009);
-          const side = (i ? 35 : 40) * (0.77 + 0.23 * lift);
+          ctx.rotate(tilt + (i || -0.4) * bounce * .009);
           ctx.scale(side / 40, side / 40);
-          if (lift > .6) target?.(i + 1, 0, -19, 40, 38);
           tile(i, waveTime, effect?.pulse);
           ctx.restore();
         }
@@ -371,6 +402,7 @@ export function createDrawer(ctx, width) {
         ctx.restore();
       }
     });
+    capture?.("front");
     ctx.restore();
   };
 }

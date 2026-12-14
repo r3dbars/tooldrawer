@@ -5,6 +5,20 @@ import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 
 export { expect };
+
+// Serve the same local artwork and optional examples in each simulated host.
+// A late image request must not depend on a test API context during teardown.
+export function localMedia(route, { examples = false } = {}) {
+  const { origin, pathname } = new URL(route.request().url());
+  if (origin !== "https://tooldrawer.app") return;
+  const art = /^\/art\/(?:grid\/)?[a-z0-9-]+\.webp$/.test(pathname);
+  if (!art && !(examples && /^\/examples\/[a-z0-9-]+\.[a-z0-9]+$/.test(pathname))) return;
+  return route.fulfill({
+    path: "public" + pathname,
+    headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" },
+  });
+}
+
 export const test = base.extend({
   // Sending an entire 92 MB file via the browser debugger can close Chrome.
   // Stream verified QA weights through a loopback-only redirect instead.

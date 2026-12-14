@@ -1,7 +1,7 @@
 import { workflows } from "../../src/tools/workflow-list.js";
 import { createHash } from "node:crypto";
 import { devices } from "@playwright/test";
-import { test, expect, rpc, wav, download } from "./fixture.mjs";
+import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
@@ -41,12 +41,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
   else expect(contents[0]._meta.ui.domain).toBeUndefined();
   await page.goto("/health");
   // The embedded bundle is self-contained. Serve its artwork locally and block model downloads.
-  await page.route("**/*", async route => {
-    const { pathname } = new URL(route.request().url());
-    if (/^\/(art|examples)\/[a-z0-9.-]+$/.test(pathname))
-      return route.fulfill({ response: await request.get(pathname) });
-    return models ? route.fallback() : route.abort();
-  });
+  await page.route("**/*", route => localMedia(route, { examples: true }) ?? (models ? route.fallback() : route.abort()));
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${["Grok Bot", "Links only"].includes(host) ? 'sandbox="allow-scripts"' : opaque ? 'sandbox="allow-scripts allow-forms"' : ""}></iframe>`);
   await page.evaluate(({ html, host, earlyOutput }) => {
@@ -56,10 +51,15 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
     window.saves = [];
     window.downloads = [];
     window.sent = [];
+    window.heights = [];
     window.addEventListener("message", event => {
       if (event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
       const { method, params, id } = event.data;
       window.methods.push(method);
+      if (method === "ui/notifications/size-changed") {
+        window.heights.push(params.height);
+        if (window.fitToContent) frame.style.height = Math.ceil(params.height) + "px";
+      }
       if (method === "ui/open-link") window.opened.push(params.url);
       if (method === "ui/download-file") {
         window.downloads.push(params.contents);
@@ -89,6 +89,65 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
   await page.waitForFunction(() => window.methods.includes("ui/notifications/initialized"), null, { timeout: 8000 });
   return uri;
 }
+
+test("@mobile @mcp auto-sized chat panels settle in one resize per edit", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await connect(page, request, false, "Claude", undefined, "", true);
+  const app = page.frameLocator("iframe");
+  const heights = () => page.evaluate(() => window.heights);
+  const settle = async () => {
+    await expect.poll(async () => (await heights()).length).toBeGreaterThan(0);
+    // Allow the host to apply the new height and the embedded ResizeObserver
+    // to run again. A viewport-sized reader would now request multiple resizes.
+    await page.evaluate(async () => {
+      for (let i = 0; i < 8; i++) await new Promise(requestAnimationFrame);
+    });
+    const sizes = await heights();
+    expect(sizes).toHaveLength(1);
+    expect(sizes[0]).toBeGreaterThan(300);
+    expect(sizes[0]).toBeLessThan(840);
+    await page.evaluate(() => {
+      window.fitToContent = true;
+      document.querySelector("iframe").style.height = Math.ceil(window.heights.pop()) + "px";
+    });
+    return sizes[0];
+  };
+  const initial = await settle();
+  await app.locator("#v-editBtn").click();
+  const editor = app.locator("#v-editor");
+  await editor.fill("We can hear each word as the story plays. ".repeat(30));
+  expect(await settle()).toBeGreaterThan(initial);
+  await editor.fill("One sentence.");
+  expect(await settle()).toBe(initial);
+
+  const result = await rpc(request, "tools/call", { name: "open_tool", arguments: { tool_id: "edit-audio" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const output = app.locator('main[data-panel="edit-audio"] .output');
+  await output.waitFor({ state: "attached" });
+  const idle = await settle();
+  // Isolate the panel layout from model downloads and audio decoding.
+  await output.evaluate(el => {
+    const transcript = document.createElement("div");
+    transcript.className = "wf-words";
+    for (let i = 0; i < 160; i++) {
+      const word = document.createElement("button");
+      word.textContent = "lemon";
+      transcript.append(word);
+    }
+    el.append(transcript);
+  });
+  expect(await settle()).toBeGreaterThan(idle);
+  await output.evaluate(el => {
+    const photo = document.createElement("canvas");
+    photo.className = "wf-preview";
+    photo.width = 800;
+    photo.height = 1700;
+    el.replaceChildren(photo);
+  });
+  expect(await settle()).toBeGreaterThan(idle);
+});
 
 for (const [profile, { defaultBrowserType, ...options }] of [
   ["@mobile 320", { viewport: { width: 320, height: 640 }, isMobile: true, hasTouch: true }],
@@ -124,6 +183,10 @@ for (const [profile, { defaultBrowserType, ...options }] of [
           }, "*"), result);
 
           await expect(app.getByRole("button", { name: "Switch tool. " + label + " is open." })).toBeVisible();
+          await expect(app.locator("#intro h1")).toHaveAccessibleName(label);
+          const icon = app.locator("#toolSwitchIcon img");
+          await expect(icon).toHaveAttribute("src", "https://tooldrawer.app/art/" + id + ".webp");
+          await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(360);
           await expect(panel).toHaveCount(1);
           await expect(panel).toHaveAttribute("data-panel", id);
           const control = id === "voice" ? panel.locator("#v-playBtn") : panel.getByRole("button", { name: action });
@@ -475,6 +538,9 @@ test("@voice @mcp Grok Bot plays real Michael in a scripts-only card without a c
   const text = "The red kite sailed over the dunes.";
   const calls = [];
   const domains = "https://tooldrawer.app https://models.tooldrawer.app https://cdn.jsdelivr.net https://fastly.jsdelivr.net";
+  // This host disallows the local model-cache redirect. Keep its policy intact
+  // and fetch these weights from the permitted origin even in cached QA runs.
+  await page.context().route("https://models.tooldrawer.app/v1/*.bin", route => route.continue());
   await page.context().route("https://tooldrawer.app/kokoro-local-*.js", async route => {
     const url = new URL(route.request().url());
     expect(url.search).toBe("");

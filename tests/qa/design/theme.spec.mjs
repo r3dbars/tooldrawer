@@ -1,4 +1,4 @@
-import { test, expect, rpc } from "../fixture.mjs";
+import { test, expect, rpc, localMedia } from "../fixture.mjs";
 
 test.use({ viewport: { width: 720, height: 900 }, reducedMotion: "reduce" });
 
@@ -62,14 +62,26 @@ async function expectContrast(locator, minimum) {
   expect(contrast, String(locator)).toBeGreaterThanOrEqual(minimum);
 }
 
+test("@design Add to your AI uses bright orange and honors increased contrast", async ({ page }) => {
+  for (const [url, selector] of [["/#connect", "#connect .primary"], ["/#drawer", ".action-track .btn"], ["/voice", "#topbar .add-btn"]]) {
+    await page.goto(url);
+    const button = page.locator(selector);
+    await expect(button).toHaveCSS("color", "rgb(255, 255, 255)");
+    await expect(button).toHaveCSS("background-color", "rgb(255, 99, 43)");
+    await page.emulateMedia({ contrast: "more" });
+    await expectContrast(button, 4.5);
+    await page.emulateMedia({ contrast: "no-preference" });
+  }
+});
+
 test("@design @mcp @embedded Voice preserves edits, selection and control hierarchy across host themes", async ({ page, context, request }) => {
   const downloads = [];
   page.on("download", file => downloads.push(file.suggestedFilename()));
   await page.goto("/health");
   await context.route(/^https?:/, async route => {
     const url = new URL(route.request().url());
-    if (/^\/art\/[a-z0-9.-]+$/.test(url.pathname))
-      return route.fulfill({ response: await request.get(url.pathname) });
+    const art = localMedia(route);
+    if (art) return art;
     downloads.push(url.href);
     return route.abort();
   });

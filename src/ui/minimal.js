@@ -16,7 +16,7 @@ export function initLogo(startStory) {
   const ctx = canvas.getContext("2d");
   const letters = word.querySelectorAll(".spelling path");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  let raf, finished = false;
+  let raf, resume, finished = false;
   // A suspended frame or a drawing failure must never strand the cover.
   const timeout = setTimeout(settle, 8000);
   const events = new AbortController();
@@ -26,6 +26,7 @@ export function initLogo(startStory) {
     finished = true;
     events.abort();
     clearTimeout(timeout);
+    clearTimeout(resume);
     cancelAnimationFrame(raf);
     root.dataset.arrival = "tour";
     word.classList.remove("running");
@@ -110,12 +111,18 @@ export function initLogo(startStory) {
       cover.style.backgroundColor = `rgb(${84+157*blend} ${33+203*blend} ${226+29*blend})`;
       if (blend > .4) root.style.setProperty("--intro-controls", "var(--signal-ink)");
     }
-    raf = requestAnimationFrame(render);
+    // Once the title is still, leave it alone for the reading pause. A swipe
+    // or Skip can still settle immediately and cancel the pending resume.
+    if (held > 0 && held < titleHold) {
+      resume = setTimeout(() => {
+        raf = requestAnimationFrame(render);
+      }, (titleHold - held) / playbackRate);
+    } else raf = requestAnimationFrame(render);
   }
-  // Mobile browsers can report the initial viewport after the first frame.
-  const width = innerWidth, height = innerHeight;
+  // The address bar changes the available height without resizing the logo.
+  const width = innerWidth;
   window.addEventListener("resize", () => {
-    if (innerWidth !== width || innerHeight !== height) settle();
+    if (innerWidth !== width) settle();
   }, options);
   render(start);
   return settle;

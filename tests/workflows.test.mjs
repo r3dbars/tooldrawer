@@ -2,9 +2,67 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { substitute, compareLines } from "../src/tools/workflow-text.js";
 import { parseCSV, duplicate, reconcile } from "../src/tools/workflow-tables.js";
-import { editPCM, parseCues, exportCues } from "../src/tools/workflow-audio.js";
+import { editPCM, parseCues, exportCues, repeatedWords, wordTimeline } from "../src/tools/workflow-audio.js";
 import { workflows } from "../src/tools/workflow-list.js";
 import { searchCatalog } from "../src/worker/catalog.js";
+import { followWords } from "../src/tools/controls.js";
+
+test("playback follows the words but yields to a reader and their momentum", t => {
+  let now = 0;
+  t.mock.method(performance, "now", () => now);
+  const list = Object.assign(new EventTarget(), {
+    clientHeight: 90, scrollHeight: 900, scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 0, bottom: 90 }),
+  });
+  const follow = followWords(list);
+  const word = { getBoundingClientRect: () => ({ top: 120, bottom: 140 }) };
+  follow(word);
+  list.dispatchEvent(new Event("scroll"));
+  follow(word);
+  assert.equal(list.scrollTop, 180, "automatic scroll does not pause playback tracking");
+  for (const event of ["focusin", "pointerdown", "scroll", "wheel", "keydown"]) {
+    list.scrollTop = 30;
+    list.dispatchEvent(new Event(event));
+    now += 1700;
+    list.scrollTop = 25;
+    list.dispatchEvent(new Event("scroll"));
+    now += 1200;
+    follow(word);
+    assert.equal(list.scrollTop, 25, event);
+    now += 1500;
+    follow(word);
+    assert.equal(list.scrollTop, 115, event);
+  }
+});
+
+test("CSV response numbers follow spreadsheet rows across blank records and quoted line breaks", () => {
+  const positions = [];
+  const rows = parseCSV('Name,Reply\r\nA,"Early,\r\nthank you"\r\n\r\nB,\r\nC,Late', positions);
+  assert.deepEqual(positions, [1, 2, 4, 5]);
+  assert.equal(rows[1][1], "Early,\r\nthank you");
+  assert.equal(rows[3][1], "Late");
+});
+
+test("word highlights keep the original indexes and count overlapping cuts once", () => {
+  const words = [[0, 0.5], [0.5, 1], [0.75, 1.25], [1.5, 2]].map(([start, end]) => ({ start, end }));
+  assert.equal(wordTimeline(words)[3].start, 1.5);
+  assert.deepEqual(wordTimeline(words, new Set(words.slice(1, 3))), [
+    { index: 0, start: 0, end: 0.5 },
+    { index: 3, start: 0.75, end: 1.25 },
+  ]);
+});
+
+test("repeat suggestions select only later copies of adjacent phrases, ignoring case and punctuation", () => {
+  const repeats = text => {
+    const words = text.split(" ").map((text, index) => ({ text, index }));
+    return repeatedWords(words).map(w => w.index);
+  };
+  assert.deepEqual(repeats("When life gives you lemons, when life gives you lemons, make something bright."), [5,6,7,8,9]);
+  assert.deepEqual(repeats("oh YES oh yes oh yes!"), [2,3,4,5]);
+  assert.deepEqual(repeats("first cut and the first cut"), []);
+  assert.deepEqual(repeats("a very very good day"), []);
+  assert.deepEqual(repeats("A … A …"), []);
+});
 
 test("all twenty actions resolve directly without posting file content", () => {
   assert.equal(workflows.length, 20);

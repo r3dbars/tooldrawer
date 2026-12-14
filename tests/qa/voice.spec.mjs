@@ -291,3 +291,42 @@ if (process.env.QA_TEXT_FILE) {
     await playing(page);
   });
 }
+
+test.describe("Touch playback", () => {
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+
+  test("@voice @mobile vertical swipes scroll and horizontal gestures seek", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "This test sends touch input via CDP");
+    await open(page);
+    await play(page);
+    const { duration } = await playing(page);
+    await play(page);
+    const wave = page.locator("#v-wave");
+    await wave.press("Home");
+    const session = await page.context().newCDPSession(page);
+    const swipe = async (from, to, dy) => {
+      const box = await wave.boundingBox();
+      const point = t => ({
+        x: box.x + (from + (to - from) * t) * box.width,
+        y: box.y + box.height / 2 + dy * t, id: 1,
+      });
+      const send = (type, t) => session.send("Input.dispatchTouchEvent", {
+        type, touchPoints: t == null ? [] : [point(t)],
+      });
+      await send("touchStart", 0);
+      for (const t of [.04, .16, .34, .61, .8, .93, .99, 1]) await send("touchMove", t);
+      await send("touchEnd");
+    };
+    await swipe(.75, .78, -116);
+    expect((await media(page)).time).toBeCloseTo(0, 1);
+    const offset = () => page.evaluate(() => scrollY);
+    await expect.poll(offset).toBeGreaterThan(40);
+    const { width } = await wave.boundingBox();
+    await wave.tap({ position: { x: width * .4, y: 18 } });
+    expect((await media(page)).time).toBeCloseTo(duration * .4, 1);
+    const scrolled = await offset();
+    await swipe(.1, .67, -5);
+    expect((await media(page)).time).toBeCloseTo(duration * .67, 1);
+    expect(await offset()).toBe(scrolled);
+  });
+});

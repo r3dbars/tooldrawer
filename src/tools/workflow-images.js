@@ -205,7 +205,7 @@ async function product(ctx, file) {
   return canvas;
 }
 function maskEditor(original, boxes) {
-  const canvas = el("canvas", "wf-preview"),
+  const canvas = el("canvas", "wf-preview wf-mask"),
     g = canvas.getContext("2d");
   canvas.width = original.width;
   canvas.height = original.height;

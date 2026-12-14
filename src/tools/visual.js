@@ -251,7 +251,6 @@ function board(ctx, photo, values) {
             ctx.run(async (job) => {
               const result = surface(1, 1);
               const tone = select("Whiteboard finish", { clean: "Soften shadows", raw: "Original color" });
-              tone.classList.add("visual-select");
               const render = () => rectify(photo, pts, result, tone.value === "clean");
               render();
               tone.onchange = render;
@@ -401,7 +400,6 @@ async function takes(ctx, file) {
     "Take",
     Object.fromEntries(ranges.map(([s, e], i) => [i, "Take " + (i + 1) + " · " + s + "–" + e + "s"])),
   );
-  options.classList.add("visual-select");
   const fields = ["Start", "End"].map((text) => {
     const label = el("label", "", text + " (s)"),
       input = el("input", "studio-btn");

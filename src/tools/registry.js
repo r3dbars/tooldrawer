@@ -26,7 +26,6 @@ import { createTranscribeTool } from "./transcribe.js";
  *   shortDesc    longer description (kept for listings and docs)
  *   tags         extra search words; a tag matching a category id also files
  *                the tool under that chip
- *   icon         icon key rendered by the UI
  *   mount        factory that builds the tool panel
  */
 export const TOOL_CATEGORIES = [
@@ -47,10 +46,9 @@ export const TOOL_REGISTRY = [
     category: "audio",
     model: "Kokoro 82M",
     size: "92 / 326 MB",
-    blurb: "Read any text aloud in a natural voice",
+    blurb: "Paste text, pick a voice and listen",
     shortDesc: "Read any text aloud in a natural voice (about 92 MB on CPU or 326 MB on WebGPU, cached once)",
     tags: ["read aloud", "tts", "text to speech", "speech", "narrate", "wav", "kokoro"],
-    icon: "voice",
     mount: createVoiceTool,
   },
   {
@@ -65,12 +63,11 @@ export const TOOL_REGISTRY = [
     blurb: "Transcribe audio or get YouTube captions",
     shortDesc: "Transcribe files locally or look up public YouTube captions online",
     tags: ["youtube", "transcript", "speech to text", "stt", "dictation", "record", "meeting", "voice memo", "text", "privacy", "moonshine"],
-    icon: "transcribe",
     mount: createTranscribeTool,
   },
   ...DRAWERS.map(tool => ({
     ...tool, label: tool.name, title: tool.name, category: tool.category.toLowerCase(),
-    icon: tool.art, blurb: tool.tagline.slice(0,-1), shortDesc: tool.description,
+    blurb: tool.tagline.slice(0,-1), shortDesc: tool.description,
     mount: options => mountDrawer(tool, options),
   })),
 ].filter(t => inEdition(t.id));

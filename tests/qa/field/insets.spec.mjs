@@ -1,4 +1,4 @@
-import { test, expect, rpc } from "../fixture.mjs";
+import { test, expect, rpc, localMedia } from "../fixture.mjs";
 
 test.use({ isMobile: true, hasTouch: true, reducedMotion: "reduce" });
 
@@ -9,12 +9,7 @@ async function connect(page, request, safeAreaInsets) {
   const { resources } = await rpc(request, "resources/list");
   const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
   await page.goto("/health");
-  await page.route("**/*", route => {
-    const { pathname } = new URL(route.request().url());
-    return /^\/(art|examples)\/[a-z0-9.-]+$/.test(pathname)
-      ? request.get(pathname).then(response => route.fulfill({ response }))
-      : route.abort();
-  });
+  await page.route("**/*", route => localMedia(route, { examples: true }) ?? route.abort());
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100dvh;border:0}</style><iframe></iframe>`);
   await page.evaluate(({ html, safeAreaInsets }) => {
@@ -127,12 +122,13 @@ test("@mobile @mcp @keyboard Duo embedded search fits between the keyboard and h
   await search.fill("extract");
   for (const width of [466, 951]) {
     await page.setViewportSize({ width, height: 669 });
-    await search.evaluate(() => {
+    await search.evaluate(async () => {
       Object.defineProperties(visualViewport, {
         height: { configurable: true, value: 200 },
         offsetTop: { configurable: true, value: 30 },
       });
       visualViewport.dispatchEvent(new Event("resize"));
+      await new Promise(requestAnimationFrame);
     });
     for (const control of [search, app.locator('.dr-cat[aria-pressed="true"]'), app.locator('.dr-item[data-tool="extract"]'), app.locator(".dr-x")]) {
       const box = await control.boundingBox();
@@ -140,8 +136,11 @@ test("@mobile @mcp @keyboard Duo embedded search fits between the keyboard and h
       expect(box.y + box.height).toBeLessThanOrEqual(230);
     }
   }
-  await app.locator('.dr-item[data-tool="extract"]').tap();
+  const extract = app.locator('.dr-item[data-tool="extract"]');
+  await expect.poll(() => extract.locator("img").evaluate(el => el.naturalWidth)).toBe(204);
+  await extract.tap();
   await expect(app.getByRole("main")).toHaveAttribute("data-panel", "extract");
+  await expect.poll(() => app.locator("#toolSwitchIcon img").evaluate(el => el.naturalWidth)).toBe(360);
 });
 
 test("@mcp @keyboard tiny inset frame keeps category and result reachable", async ({ page, request }) => {

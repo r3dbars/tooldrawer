@@ -16,6 +16,35 @@ export function line(...children) {
   node.append(...children);
   return node;
 }
+
+// Keep the current word in view during playback, but never fight a reader's
+// swipe, including the momentum after they lift their finger.
+export function followWords(scroller) {
+  let resume = 0, touching = false, following = null;
+  function hold(event) {
+    if (event.touches) touching = event.touches.length > 0;
+    following = null;
+    resume = performance.now() + 2500;
+  }
+  for (const event of ["touchstart", "touchend", "touchcancel", "wheel", "keydown", "focusin", "pointerdown"])
+    scroller.addEventListener(event, hold, { passive: true });
+  scroller.addEventListener("scroll", event => {
+    // Assistive navigation and scrollbar drags can start with a bare scroll.
+    // Ignore only the scroll that this player just requested.
+    if (following !== null && Math.abs(scroller.scrollTop - following) < 1) following = null;
+    else hold(event);
+  }, { passive: true });
+  return word => {
+    if (!word || touching || performance.now() < resume || scroller.scrollHeight <= scroller.clientHeight) return;
+    const box = scroller.getBoundingClientRect(), rect = word.getBoundingClientRect();
+    if (rect.top < box.top || rect.bottom > box.bottom) {
+      const target = scroller.scrollTop + rect.top - box.top - scroller.clientHeight / 3;
+      following = Math.max(0, Math.min(target, scroller.scrollHeight - scroller.clientHeight));
+      scroller.scrollTop = following;
+    }
+  };
+}
+
 export function select(label, options) {
   const node = el("select", "studio-btn");
   node.setAttribute("aria-label", label);
@@ -30,12 +59,22 @@ export function editor(text, label) {
   area.spellcheck = false;
   return area;
 }
-let hostSave;
+let hostSave, noticeTimer;
 export function setHostSave(fn) {
   hostSave = fn;
 }
+// File tools share a status message. Voice and Transcribe confirm on the button.
+function showSave(ok) {
+  if (ok && document.querySelector("main:not([hidden]) > .studio:not([hidden])")) {
+    const notice = document.getElementById("saveNotice");
+    clearTimeout(noticeTimer);
+    notice.textContent = hostSave ? "Saved" : "Download started";
+    noticeTimer = setTimeout(() => notice.textContent = "", 2000);
+  }
+  return ok;
+}
 export function save(blob, name) {
-  if (hostSave) return hostSave(blob, name);
+  if (hostSave) return hostSave(blob, name).then(showSave);
   const a = el("a");
   a.download = name;
   a.href = URL.createObjectURL(blob);
@@ -43,7 +82,7 @@ export function save(blob, name) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  return true;
+  return showSave(true);
 }
 // A native chooser can return after host cancellation or a panel switch.
 // Detach that chooser and keep a fresh input for the next selection.

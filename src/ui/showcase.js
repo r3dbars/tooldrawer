@@ -17,7 +17,10 @@ export function initShowcase() {
     window.scrollTo({ top: 0, behavior: "instant" });
     if (!demo) demo = initStory(remember);
     else demo.replay();
-    if (target !== stage) target.scrollIntoView({ behavior: "instant" });
+    if (target !== stage) {
+      demo.selectExample(target);
+      target.scrollIntoView({ behavior: "instant" });
+    }
   }
 
   function stopDemo() {
@@ -78,8 +81,12 @@ export function initShowcase() {
     followLink();
   };
   window.addEventListener("hashchange", followLink);
-  if (root.dataset.arrival) settle = initLogo(() => startTour());
-  else if (location.hash) followLink();
+  if (root.dataset.arrival) {
+    // Assemble the hidden tour up front. A swipe can then uncover it without
+    // constructing a chat thread or resetting the native scroll position.
+    demo = initStory(remember);
+    settle = initLogo(demo.start);
+  } else if (location.hash) followLink();
   // A reload after the tour can restore a scroll offset longer than the whole catalog.
   // Let Back/Forward restore the visitor’s place in a list of results.
   if ((!location.hash || location.hash === "#drawer") &&

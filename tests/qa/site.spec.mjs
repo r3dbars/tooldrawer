@@ -12,6 +12,8 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
   const links = page.locator("a[data-tool-card]");
   expect(await links.evaluateAll(nodes => nodes.map(n => n.pathname).sort()))
     .toEqual(TOOL_REGISTRY.map(t => t.path).sort());
+  expect(await links.evaluateAll(nodes => nodes.map(n => n.querySelector("img")?.getAttribute("src")).sort()))
+    .toEqual(TOOL_REGISTRY.map(t => "/art/" + t.id + ".webp").sort());
   for (const filter of await page.locator("button[data-filter]").all()) {
     await filter.click();
     await expect(filter).toHaveAttribute("aria-pressed", "true");
@@ -73,6 +75,10 @@ test("@site @desktop keyboard search, switch through every registered tool and e
     await expect(page).toHaveURL(new RegExp(tool.path + "$"));
     await expect(page.locator("main:visible")).toHaveCount(1);
     await expect(page.locator("#toolSwitchName")).toHaveText(tool.label);
+    await expect(page.locator("#intro h1")).toHaveAccessibleName(tool.label);
+    const icon = page.locator("#toolSwitchIcon img");
+    await expect(icon).toHaveAttribute("src", "/art/" + tool.id + ".webp");
+    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(360);
     await expect(page.locator("#tool-guide")).toHaveAttribute("data-tool", tool.id);
     await expect(page.locator("#tool-guide")).toBeVisible();
   }
@@ -236,6 +242,22 @@ test("@site @connect hosted setup links, URL copy and dismissal on home and in a
     await page.keyboard.press("Escape");
     await expect(modal).toBeHidden();
   }
+});
+
+test("@mobile @connect a missing setup module keeps the draft and offers a new tab", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/voice");
+  await page.locator("#v-editBtn").click();
+  const editor = page.locator("#v-editor");
+  await editor.fill("Save this idea for later.");
+  await page.route("**/chunk-*.js", route => route.abort());
+  await page.locator(".topbar [data-open-add]").click();
+  const link = page.getByRole("link", { name: "Open setup in a new tab" });
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute("href", "/#add");
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(editor).toHaveValue("Save this idea for later.");
+  await expect(page).toHaveURL("/voice");
 });
 
 test("@transcribe @mic cancel discards a simulated recording and allows another", async ({ page, context }) => {

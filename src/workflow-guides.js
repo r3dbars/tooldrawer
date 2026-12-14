@@ -63,7 +63,7 @@ const instructions = {
   feedback: [
     "Rename or combine themes and pick representative quotes.",
     "Grouped quotes with counts",
-    "Use 2 to 120 English responses, one per line.",
+    "Use 2 to 120 English responses. Choose a CSV column or paste one reply per line.",
   ],
   "translate-subtitles": [
     "Compare each translation with its Spanish cue and edit the English.",
@@ -117,7 +117,7 @@ export const workflowGuides = Object.fromEntries(
         steps: ["Choose your files or try the sample.", step, "Review the result and save a copy on your device."],
         question: "What should I check?",
         answer: limit,
-        related: [t.art, t.art === "extract" ? "redact" : "extract"],
+        related: [t.relatedTool, t.relatedTool === "extract" ? "redact" : "extract"],
       },
     ];
   }),

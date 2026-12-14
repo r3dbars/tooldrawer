@@ -1,0 +1,68 @@
+<div class="modal" id="addModal" role="dialog" aria-modal="true" aria-labelledby="addTitle" hidden>
+  <div class="sheet" id="addSheet">
+    <div class="sh-hd">
+      <div class="sh-title">
+        <svg aria-hidden="true"><use href="#td-mark"/></svg>
+        <div>
+          <h2 id="addTitle">Add ToolDrawer to chat</h2>
+          <p>Choose where to connect.</p>
+        </div>
+      </div>
+      <button type="button" class="x-btn" data-close-add aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <div class="sh-body">
+      <section class="sh-sec">
+        <div class="row"><div class="label"><h3>Streamable HTTP · No authentication</h3></div></div>
+        <div class="screen">
+          <i class="led"></i>
+          <code id="mcpUrlText" tabindex="0"></code>
+          <button type="button" class="hw-btn primary" data-copy="mcp" data-step="1">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            <span data-label>Copy</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="sh-sec">
+        <p class="step-tx"><span id="connectorPrivacy"></span></p>
+        <div class="seg host-seg" id="hostSeg" role="tablist" aria-label="Chat app">
+          <i class="thumb"></i>
+          <button type="button" role="tab" aria-controls="hostPanel" aria-selected="true" data-host="claude">Claude</button>
+          <button type="button" role="tab" aria-controls="hostPanel" aria-selected="false" tabindex="-1" data-host="chatgpt">ChatGPT</button>
+        </div>
+        <div id="hostPanel" role="tabpanel"></div>
+      </section>
+
+      <details class="advanced">
+        <summary>Desktop apps &amp; command line</summary>
+        <section class="sh-sec">
+        <div class="row"><div class="label"><h3>Desktop apps</h3><span class="meta">1 click</span></div></div>
+        <div class="apps">
+          <a class="app-key" id="lnkCursor" href="#" rel="noopener">
+            <span class="krow"><i class="kled"></i><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#td-launch"/></svg></span>
+            <span class="kname">Cursor</span><span class="ktone">Install</span>
+          </a>
+          <a class="app-key" id="lnkVscode" href="#" rel="noopener">
+            <span class="krow"><i class="kled"></i><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#td-launch"/></svg></span>
+            <span class="kname">VS Code</span><span class="ktone">Install</span>
+          </a>
+          <a class="app-key" id="lnkLmstudio" href="#" rel="noopener">
+            <span class="krow"><i class="kled"></i><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#td-launch"/></svg></span>
+            <span class="kname">LM Studio</span><span class="ktone">Install</span>
+          </a>
+        </div>
+      </section>
+
+      <section class="sh-sec">
+        <div class="row"><div class="label"><h3>Command line</h3><span class="meta">Paste in a terminal</span></div></div>
+        <div class="cli" id="cliList"></div>
+        </section>
+      </details>
+    </div>
+
+    <div class="sh-ft"><i class="led"></i>Models run on your device. No ToolDrawer account needed.</div>
+  </div>
+</div>

@@ -1,4 +1,5 @@
-import { el, editor, button, line } from "./controls.js";
+import { el, editor, button, line, select } from "./controls.js";
+import { parseCSV } from "./workflow-tables.js";
 import { field, note, check, report, ordered } from "./workflow-kit.js";
 import { mask, maskPattern } from "./formats.js";
 import { readPDF, raster, png } from "./local-vision.js";
@@ -195,9 +196,42 @@ function assemble(ctx, pages) {
     result,
   );
 }
-export async function feedback(ctx, text) {
-  const notes = noteLines(text);
-  const positions = text.split(/\r\n?|\n/).flatMap((row, i) => (row.trim() ? [i + 1] : []));
+export async function feedback(ctx, file) {
+  if (file.size > 2_000_000) throw Error("Choose a smaller survey. You can group up to 120 replies at a time.");
+  const text = await file.text();
+  if (!/\.csv$/i.test(file.name) && file.type !== "text/csv") {
+    const notes = noteLines(text);
+    const positions = text.split(/\r\n?|\n/).flatMap((row, i) => row.trim() ? [i + 1] : []);
+    return groupFeedback(ctx, notes, positions);
+  }
+  const rows = [];
+  const [fields, ...records] = parseCSV(text, rows);
+  const column = select("Response column", fields.map((name, i) => [i, name.trim() || "Column " + (i + 1)]));
+  const suggested = fields.findIndex(name => /comment|feedback|response|reply|answer|review/i.test(name));
+  if (suggested >= 0) column.selectedIndex = suggested;
+  const count = note("");
+  count.role = "status";
+  let replies, positions;
+  const group = button("Group responses", () => ctx.run(job =>
+    groupFeedback(job, noteLines(replies.join("\n")), positions)), true);
+  column.onchange = () => {
+    replies = [];
+    positions = [];
+    records.forEach((record, i) => {
+      const reply = record[column.selectedIndex].replace(/[\r\n]+/g, " ").trim();
+      if (!reply) return;
+      replies.push(reply);
+      positions.push(rows[i + 1]);
+    });
+    group.disabled = replies.length < 2 || replies.length > 120;
+    count.textContent = group.disabled ? "Choose a column with 2 to 120 replies." :
+      replies.length + " replies. Only this column will be grouped.";
+  };
+  column.onchange();
+  ctx.show(el("strong", "", "Which column has the replies?"), column, count, group);
+}
+
+async function groupFeedback(ctx, notes, positions) {
   const groups = groupNotes(await infer(ctx, "cluster", notes));
   const out = el("div"),
     list = el("div", "wf-list");
@@ -205,10 +239,19 @@ export async function feedback(ctx, text) {
   const labels = groups.map((g, i) => {
     const title = field("Theme " + (i + 1), groupedText(notes, [g]).split("\n")[0].slice(2));
     const card = el("section", "wf-card");
-    card.append(
-      title,
-      ...g.map((j) => check("Row " + positions[j] + " · " + notes[j], (on) => (enabled[j] = on), true)),
-    );
+    const quotes = el("details", "wf-quotes");
+    quotes.open = notes.length <= 8;
+    const summary = el("summary");
+    const update = () => {
+      summary.textContent = g.filter(j => enabled[j]).length + " of " + g.length +
+        (g.length === 1 ? " quote included" : " quotes included");
+    };
+    update();
+    quotes.append(summary, ...g.map(j => check("Row " + positions[j] + " · " + notes[j], on => {
+      enabled[j] = on;
+      update();
+    }, true)));
+    card.append(title, quotes);
     list.append(card);
     return title;
   });
@@ -223,7 +266,7 @@ export async function feedback(ctx, text) {
         const quotes = rows.filter((j) => enabled[j]);
         return quotes.length
           ? [
-              title + " · " + rows.length + " responses",
+              title + " · " + rows.length + (rows.length === 1 ? " response" : " responses"),
               ...quotes.map((j) => "Row " + positions[j] + " · " + notes[j]),
             ].join("\n")
           : "";
@@ -235,7 +278,7 @@ export async function feedback(ctx, text) {
   list.onchange = refresh;
   list.oninput = () => out.replaceChildren();
   ctx.show(
-    note("Use the same title to merge groups. Counts include all responses. Only checked quotes appear below."),
+    note("Give themes the same name to combine them. Uncheck a quote to leave it out of the report. The response count stays the same."),
     list,
     out,
   );
@@ -342,7 +385,7 @@ function search(ctx, pages) {
     if (e.key === "Enter" && !e.isComposing) go.click();
   };
   ctx.show(
-    note(pages.length + " pages · search visible words or try related wording"),
+    note((pages.length === 1 ? "1 page" : pages.length + " pages") + " · Search the text or try related wording."),
     query,
     line(
       go,

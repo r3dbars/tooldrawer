@@ -15,18 +15,11 @@ for (const tool of ["voice", "redact"]) {
     await page.waitForTimeout(3000); // Include delayed idle work.
     expect([...assets]).toEqual([art]);
 
-    if (tool === "voice") {
-      const title = page.locator("#intro.speaker h1");
-      await expect(title).toBeVisible();
-      const background = await title.evaluate(el => {
-        const style = getComputedStyle(el, "::before");
-        return style.display !== "none" && style.backgroundImage;
-      });
-      expect(background).toContain(art);
-    } else {
-      const image = page.locator(`main[data-panel="redact"] img[src="${art}"]`);
-      await expect(image).toBeVisible();
-      await expect.poll(() => image.evaluate(el => el.naturalWidth)).toBeGreaterThan(0);
-    }
+    const heading = page.locator("#intro h1");
+    await expect(heading).toBeVisible();
+    const icon = heading.locator(`img[src="${art}"]`);
+    await expect(icon).toBeVisible();
+    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBeGreaterThan(0);
+    await expect(page.locator("img:visible")).toHaveCount(1);
   });
 }

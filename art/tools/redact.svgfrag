@@ -1,0 +1,10 @@
+<rect x="22" y="21" width="60" height="72" rx="11" fill="url(#main)"/>
+<rect x="31" y="31" width="42" height="8" rx="4" fill="url(#soft)"/>
+<rect x="30" y="47" width="36" height="18" rx="5.5" fill="url(#base)"/>
+<rect x="31" y="74" width="24" height="8" rx="4" fill="url(#soft)"/>
+<g transform="translate(57 56) rotate(45)">
+<rect x="-2" y="-13" width="48" height="26" rx="12" fill="url(#base)"/>
+<rect x="10" y="-9.5" width="34" height="19" rx="8" fill="url(#main)"/>
+<path d="M12 -8 L4.5 -5 Q1.5 -3.8 1.5 0 Q1.5 3.8 4.5 5 L12 8 Z" fill="url(#accent)" stroke="url(#accent)" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="15" y="-6.5" width="24" height="3" rx="1.5" fill="#ffffff" opacity=".35"/>
+</g>

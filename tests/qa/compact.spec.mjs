@@ -35,7 +35,7 @@ for (const [id, action, expected] of [
 test("@compact client-check exports complete company names without flagging the recipient", async ({ page }) => {
   await page.goto("/client-check");
   const panel = page.getByRole("main");
-  await panel.getByLabel(/Or paste the source text/).fill([
+  await panel.getByLabel("Or paste your proposal…").fill([
     "Bill to: Acme Robotics",
     "This agreement was drafted using a Globex Corporation template.",
     "Contact Acme Robotics for support.",

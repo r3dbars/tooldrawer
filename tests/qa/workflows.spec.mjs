@@ -1,5 +1,36 @@
 import { test, expect, download, wav } from "./fixture.mjs";
 import { workflows } from "../../src/tools/workflow-list.js";
+import { createHash } from "node:crypto";
+
+test("@feedback group only the selected CSV column and retain original row numbers", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 690 });
+  await page.goto("/feedback");
+  const panel = page.locator('[data-panel="feedback"]');
+  const file = panel.locator('input[type="file"]');
+  await expect(file).toHaveAttribute("accept", /\.csv/);
+  const replies = ["Late, again", "", "The delivery took a week.", "It never arrived.", "Prices went up.",
+    "Too expensive.", "The price is too high.", "Delivery was slow.", "Ordered twice.", "Higher fees."];
+  const csv = ["Name,Feedback,Empty", ...replies.map(reply => 'PrivateName,"' + reply + '",')].join("\r\n");
+  await file.setInputFiles({ name: "Survey.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
+  const column = panel.getByRole("combobox", { name: "Response column" });
+  await expect(column).toHaveValue("1");
+  const group = panel.getByRole("button", { name: "Group responses" });
+  await column.selectOption("2");
+  await expect(group).toBeDisabled();
+  await column.selectOption("1");
+  await group.click();
+  const preview = panel.getByRole("textbox", { name: "Review result" });
+  await expect(preview).toHaveValue(/Row 4 · The delivery took a week/, { timeout: 120_000 });
+  const box = panel.getByRole("checkbox", { name: /Row 2 · Late, again/ });
+  await expect(box).toBeHidden();
+  await panel.locator(".wf-quotes").filter({ hasText: "Late, again" }).locator("summary").click();
+  await box.uncheck();
+  const report = await download(page, panel.getByRole("button", { name: "Save TXT" }), /txt$/);
+  expect(report.toString()).not.toMatch(/PrivateName|Late, again|Row 3 ·/);
+  expect(report.toString()).toContain("Row 11 · Higher fees.");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
 for (const tool of workflows)
   test("workflow " + tool.id, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 690 });
@@ -72,6 +103,7 @@ for (const tool of workflows)
         expect((await get("Save CSV", /csv$/)).toString().split("\n")).toHaveLength(3);
         break;
       case "handwriting":
+        await expect(panel.locator("canvas.wf-preview").first()).toHaveCSS("touch-action", "auto");
         await click("Read line");
         await finish();
         await expect(panel.locator(".wf-report textarea")).toHaveValue("Bread and butter");
@@ -79,6 +111,9 @@ for (const tool of workflows)
         break;
       case "product-photos":
       case "blur-faces": {
+        await expect(panel.locator("canvas.wf-preview").first()).toHaveCSS(
+          "touch-action", tool.id === "blur-faces" ? "none" : "auto",
+        );
         if (tool.id === "blur-faces") {
           await expect(panel.locator(".wf-card")).toContainText("1 mask");
           await panel.getByRole("checkbox").check();
@@ -132,8 +167,61 @@ for (const tool of workflows)
       case "speaker-turns":
         expect(await txt()).toMatch(/Speaker [AB]/);
         break;
+      case "edit-audio": {
+        await click("Mark repeats");
+        const words = panel.locator(".wf-words button");
+        const marked = panel.locator('.wf-words button[aria-pressed="true"]');
+        await expect(marked).toHaveCount(5);
+        await expect(marked.first()).toHaveCSS("color", "rgb(255, 255, 255)");
+        // Simulate a reader looking ahead. The highlight should still track
+        // playback while the scroller stays at their chosen position.
+        const transcript = panel.locator(".wf-words");
+        const manual = await transcript.evaluate(el => {
+          el.style.maxHeight = "90px";
+          el.dispatchEvent(new WheelEvent("wheel", { deltaY: 180 }));
+          el.scrollTop = el.scrollHeight;
+          return el.scrollTop;
+        });
+        expect(manual).toBeGreaterThan(0);
+        const previewButton = panel.getByRole("button", { name: "Preview edit" });
+        await previewButton.focus();
+        await previewButton.click();
+        const player = panel.getByLabel("Edited recording", { exact: true });
+        const transport = panel.getByRole("group", { name: "Edited recording controls" });
+        await expect(transport.locator(".round")).toBeFocused();
+        await expect.poll(() => player.evaluate(a => a.currentTime)).toBeGreaterThan(0);
+        await expect(panel.locator('.wf-words [aria-current="true"][aria-pressed="false"]')).toHaveCount(1);
+        expect(await transcript.evaluate(el => el.scrollTop)).toBe(manual);
+        await transcript.evaluate(el => el.style.removeProperty("max-height"));
+        await transport.getByRole("button", { name: "Pause" }).click();
+        await expect(panel.locator('.wf-words [aria-current="true"]')).toHaveCount(0);
+        await transport.getByRole("slider").press("Home");
+        await expect.poll(() => player.evaluate(a => a.currentTime)).toBe(0);
+        await words.nth(5).click();
+        await expect(marked).toHaveCount(4);
+        await expect(player).toHaveCount(0);
+        await expect(panel.getByRole("button", { name: "Save WAV" })).toHaveCount(0);
+        await words.nth(5).click();
+        await click("Preview edit");
+        const preview = await player.evaluate(async a => {
+          const data = await (await fetch(a.src)).arrayBuffer();
+          return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)));
+        });
+        const file = await get("Save WAV", /wav$/);
+        expect(wav(file)).toBeGreaterThan(2.5);
+        expect(wav(file)).toBeLessThan(3.6);
+        expect([...createHash("sha256").update(file).digest()]).toEqual(preview);
+        await expect(page.locator("#saveNotice")).toHaveText("Download started");
+        await click("Reset");
+        await expect(marked).toHaveCount(0);
+        await panel.locator(".wf-find summary").click();
+        const search = panel.getByLabel("Mark a word or phrase");
+        await search.fill("life gives");
+        await search.press("Enter");
+        await expect(marked).toHaveCount(4);
+        break;
+      }
       case "bleep":
-      case "edit-audio":
         await panel.locator(".wf-words button").first().click();
         await click("Preview edit");
         expect(wav(await get("Save WAV", /wav$/))).toBeGreaterThan(0.5);

@@ -1,6 +1,6 @@
 import { pageData, renderGuide } from "../guides.js";
 import { HOSTED_MCP_URL, CLI_COMMANDS } from "../connectors.js";
-import { iconLinks, shareImage, iconSvg, wordmarkSvg } from "../brand.js";
+import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const EM_DASH = /\u2014/g;
@@ -48,7 +48,8 @@ export function injectAppRouteMeta(html, pathname, origin) {
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ToolDrawer">
 <meta property="og:image" content="${escapeHtml(image)}">
-<meta name="twitter:card" content="summary_large_image">
+<meta property="og:image:alt" content="ToolDrawer ${escapeHtml(tool.name)} icon">
+<meta name="twitter:card" content="summary">
 <link rel="alternate" type="text/markdown" href="${escapeHtml(url)}.md" title="Markdown guide">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
 <script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script>
@@ -59,7 +60,7 @@ export function injectAppRouteMeta(html, pathname, origin) {
     .replace(/<link rel="icon"[^>]*>/, iconLinks)
     .replace("<body>", '<body class="standalone">')
     .replace('id="topbar" aria-label="ToolDrawer" hidden', 'id="topbar" aria-label="ToolDrawer"')
-    .replace('class="intro" id="intro" hidden', `class="intro${tool.id === "voice" ? " speaker" : ""}" id="intro"`)
+    .replace('class="intro" id="intro" hidden', 'class="intro" id="intro"')
     .replace("<h1></h1>", () => `<h1>${escapeHtml(tool.name)}</h1>`)
     .replace("<p></p>", () => `<p>${escapeHtml(tool.tagline)}</p>`)
     .replace("<!--TOOL_GUIDE-->", () => `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/docs">Read the docs</a></p></noscript>
@@ -98,6 +99,7 @@ function renderShell({ title, description, pathname, origin, activeNav, bodyHtml
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ToolDrawer">
 <meta property="og:image" content="${escapeHtml(origin)}${shareImage}">
+<meta property="og:image:alt" content="${escapeHtml(shareImageAlt)}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
 <meta name="twitter:title" content="${escapeHtml(title)}">

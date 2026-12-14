@@ -3,6 +3,10 @@
 export const wordWidth = 1336;
 export const initialX = 84;
 export const tileSize = 218;
+// The catalog tiles share a finish. The animated drawer uses distinct colors for each tool.
+export const tilePurple = ["#936aff", "#6435f6", "#4918ce"];
+export const tileCream = ["#fffefa", "#fff9ef", "#f3e8dc"];
+export const tileOrange = ["#ff9355", "#ff6028", "#f13c09"];
 // Outer corners match the cut terminals in the letter outlines below.
 // Give the standalone icon a little more rounding so it reads at small sizes.
 export const wordRadius = 7;
@@ -51,4 +55,6 @@ export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSi
 
 // Keep all page shells on the same revision when the exported artwork changes.
 export const iconLinks = '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=4"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=4">';
-export const shareImage = "/art/minimal/share.png?v=4";
+export const tagline = "Give your AI a tool drawer.";
+export const shareImage = "/art/minimal/share.png?v=5";
+export const shareImageAlt = "ToolDrawer. " + tagline + " An open drawer holds photo, audio and spreadsheet tools.";

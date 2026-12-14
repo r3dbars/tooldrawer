@@ -2,7 +2,7 @@ import { canCompile, recordBlock } from "./capabilities.js";
 import { sortNotes } from "./notes.js";
 import { samples, openReview } from "./review.js";
 import { sticker } from "./sticker.js";
-import { examples, assetBase } from "./examples.js";
+import { examples } from "./examples.js";
 import { documentTool, bookInput } from "./documents.js";
 import { soundTool, narrate } from "./sound.js";
 import { executionBlocked } from "./inference.js";
@@ -50,24 +50,25 @@ export function mountDrawer(tool, options) {
   pick.accept = tool.accept;
   pick.multiple = !!tool.multiple || tool.id === "spreadsheet";
   pick.hidden = true;
-  const art = el("img");
-  art.alt = "";
-  art.width = 116;
-  art.height = 116;
   const label = el("span");
-  label.append(el("strong", "", tool.pick), el("small", "", tool.formats));
+  label.append(el("small", "", tool.formats));
   const modelSize = downloadHint(tool);
   if (modelSize) label.append(el("small", "", modelSize));
   hero.className = "pick";
-  art.onerror = () => { art.hidden = true; };
-  hero.append(art, label);
+  hero.append(el("strong", "", tool.pick), label);
+  hero.setAttribute("aria-label", tool.pick);
+  label.id = tool.id + "-formats";
+  hero.setAttribute("aria-describedby", label.id);
   const info = el("div", "readout");
   info.setAttribute("role", "status");
+  progress.setAttribute("aria-label", tool.name);
   info.append(notice, progress);
+  const activity = el("div", "activity");
+  activity.append(info, cancel, retry);
   const fileName = el("span", "filename");
   const head = line(fileName, clear);
   face.append(hero);
-  studio.append(pick, face, head, body, info, cancel, retry);
+  studio.append(pick, face, head, body, activity);
   container.append(studio);
   let activation = 0;
   let job,
@@ -83,6 +84,7 @@ export function mountDrawer(tool, options) {
     progress.hidden = cancel.hidden = !busy;
     face.inert = body.inert = busy;
     info.hidden = !busy && !notice.textContent;
+    activity.hidden = info.hidden && retry.hidden;
     onStatusHtml("<b>" + tool.model + " · </b>" + (busy ? "Working" : "Local"));
   };
   function warn(...message) {
@@ -107,7 +109,7 @@ export function mountDrawer(tool, options) {
   function stop() {
     job?.abort();
     job = null;
-    warn("Stopped. You can try again.");
+    warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
   }
   function reset(preserveInput = false) {
     job?.abort();
@@ -255,11 +257,20 @@ export function mountDrawer(tool, options) {
   };
   if (["private-copy", "feedback", "support-ticket", "listening-queue"].includes(tool.id) || samples[tool.id] || tool.id === "redact" || tool.id === "audiobook") {
     const [hint, action] = {
+      compare: ["Or paste the original text…", "Continue"],
+      "client-check": ["Or paste your proposal…", "Continue"],
+      "fit-thread": ["Or paste the conversation…", "Continue"],
+      feedback: ["Or paste one reply per line…", "Continue"],
+      "listening-queue": ["Or paste the text to hear…", "Continue"],
+      "support-ticket": ["Or paste the steps to reproduce the issue…", "Continue"],
       cluster: ["Or paste notes, one per line…", "Continue"],
       redact: ["Or paste text to redact…", "Review text"],
       audiobook: ["Or paste an article to narrate…", "Set up chapters"],
     }[tool.id] || ["Or paste the source text…", "Continue"];
     paste = editor("", hint);
+    paste.rows = 3;
+    paste.autocapitalize = "off";
+    paste.autocomplete = "off";
     const use = button(
       action,
       () => {
@@ -331,7 +342,6 @@ export function mountDrawer(tool, options) {
       keep.focus();
     },
     onActivate() {
-      if (!art.hasAttribute("src")) art.src = assetBase + "/art/" + tool.art + ".webp";
       view();
     },
     onHostConnected() {

@@ -1,4 +1,4 @@
-import { test, expect, rpc } from "../fixture.mjs";
+import { test, expect, rpc, localMedia } from "../fixture.mjs";
 
 test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake", async ({ page, request }) => {
 
@@ -9,12 +9,7 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
   expect(contents[0]._meta["openai/widgetDomain"]).toBe("https://tooldrawer.app");
 
   await page.goto("/health");
-  await page.route("**/*", async route => {
-    const { pathname } = new URL(route.request().url());
-    if (/^\/(art|examples)\/[a-z0-9.-]+$/.test(pathname))
-      return route.fulfill({ response: await request.get(pathname) });
-    return route.abort();
-  });
+  await page.route("**/*", route => localMedia(route, { examples: true }) ?? route.abort());
   await page.addInitScript(toolOutput => {
     if (window !== window.top) window.openai = { toolOutput };
   }, result.structuredContent);

@@ -1,3 +1,4 @@
+import { assetBase } from "../tools/examples.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
@@ -16,9 +17,6 @@ import { validVideoId, videoUrl } from "../youtube.js";
 import { browserLink } from "../tools/controls.js";
 import { tick, setupSound } from "./sfx.js";
 
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
-
-const MCP_NAME = "tooldrawer";
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
 // Used only when the page is opened from a non-web origin (file://, about:srcdoc).
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
@@ -36,6 +34,7 @@ const drawerSearch = document.getElementById("drawerSearch");
 const drawerSearchBox = document.getElementById("drawerSearchBox");
 const drawerCats = document.getElementById("drawerCats");
 const drawerList = document.getElementById("drawerList");
+const drawerCount = document.getElementById("drawerCount");
 const drawerBrowse = document.getElementById("drawerBrowse");
 const panelsEl = document.getElementById("tool-panels");
 const statusTextEl = document.getElementById("statusText");
@@ -45,12 +44,6 @@ const standaloneBar = document.getElementById("standaloneBar");
 const cacheInfoEl = document.getElementById("cacheInfo");
 const clearCacheBtn = document.getElementById("clearCacheBtn");
 const dropzoneEl = document.getElementById("dropzone");
-const modalEl = document.getElementById("addModal");
-const mcpUrlText = document.getElementById("mcpUrlText");
-const hostSeg = document.getElementById("hostSeg");
-const hostPanel = document.getElementById("hostPanel");
-const cliList = document.getElementById("cliList");
-
 const state = {
   connected: false,
   standalone: false,
@@ -58,8 +51,6 @@ const state = {
   mountedTools: new Map(),
   nudged: false,
   modalOpen: false,
-  modalHost: "claude",
-  lastFocus: null,
   drawerOpen: false,
   drawerQuery: "",
   drawerIntent: null,
@@ -72,57 +63,12 @@ const state = {
 const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || "");
 const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 
-// ---------- Tool icons (keyed by registry `icon`) ----------
-const TOOL_ICONS = {
-  trace: '<path d="M4 20l5-1L21 7l-4-4L5 15zM14 6l4 4"/>',
-  erase: '<path d="M3 14L14 3l7 7-10 10H8zM8 9l7 7M11 20h10"/>',
-  compare: '<path d="M3 3h7v18H3zM14 3h7v18h-7zM5 9h3M16 9h3M17.5 7.5v3"/>',
-  "client-check": '<circle cx="9" cy="7" r="4"/><path d="M2 21c0-9 10-10 13-6m-2 3 3 3 6-7"/>',
-  "fit-thread": '<path d="M3 4h18v12H9l-6 5zM7 8h10M7 12h6"/>',
-  attention: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
-  charts: '<path d="M3 3v18h18M8 16v-5m5 5V4m5 12V8"/>',
-  grab: '<path d="M3 8V3h5m8 0h5v5m0 8v5h-5M8 21H3v-5M9 9l11 4-5 2-2 5z"/>',
-  whiteboard: '<path d="M3 4h18v13H3zM8 21l2-4m6 4-2-4M6 12l4-4 3 3 5-4"/>',
-  takes: '<path d="M3 6h12v12H3zM15 10l6-4v12l-6-4M6 12l2 2 4-5"/>',
-  dumpling: '<path d="M2 14c0-5 7-6 10-11 3 5 10 6 10 11 0 8-20 8-20 0zM8 12v1m8-1v1m-6 2q2 2 4 0"/>',
-  voice: '<path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 10.5v3"/>',
-  transcribe: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/>',
-  cutout:
-    '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><circle cx="12" cy="10" r="2.6"/><path d="M7.6 17.2a4.6 4.6 0 0 1 8.8 0"/>',
-  extract: '<path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M8.5 9.5h7M8.5 12.5h7M8.5 15.5h4"/>',
-  redact: '<path d="M4 6.5h16M4 17.5h11"/><rect x="4" y="10" width="13" height="4" rx="1.2" fill="currentColor" stroke="none"/>',
-  "clean-audio": '<path d="M3 12h3.2l2.1-5.5 3.4 11 3-8 1.9 2.5H21"/>',
-  clip: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8 8l13 13M8 16L21 3"/>',
-  caption: '<rect x="2" y="5" width="20" height="14" rx="3"/><path d="M6 12h4m3 0h5M6 15h12"/>',
-  audiobook: '<path d="M3 5q4-2 9 1 5-3 9-1v14q-4-2-9 1-5-3-9-1zM12 6v14"/>',
-  spreadsheet: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M10 10v10"/>',
-  upscale: '<path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/>',
-  cluster:
-    '<circle cx="7" cy="8" r="2.6"/><circle cx="17" cy="8" r="2.6"/><circle cx="12" cy="16.5" r="2.6"/><path d="M9.1 9.9l1.6 4.1M14.9 9.9l-1.6 4.1"/>',
-  tool: '<rect x="4" y="5" width="16" height="14" rx="2.5"/><path d="M10 9h4"/>',
-};
-
-const iconSvg = (key) =>
-  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${
-    TOOL_ICONS[key] || TOOL_ICONS.tool
-  }</svg>`;
+// Only the active tool and visible drawer rows should request artwork.
+const toolIcon = (id, small = false) =>
+  `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${assetBase}/art/${small ? "grid/" : ""}${id}.webp">`;
 
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-
-function moveThumb(seg, noAnim = false) {
-  if (!seg) return;
-  const active = seg.querySelector('[aria-selected="true"],[aria-checked="true"]');
-  const thumb = seg.querySelector(".thumb");
-  if (!active || !thumb || !active.offsetWidth) return;
-  if (noAnim) thumb.style.transition = "none";
-  thumb.style.width = active.offsetWidth + "px";
-  thumb.style.transform = `translateX(${active.offsetLeft - 2}px)`;
-  if (noAnim) {
-    void thumb.offsetWidth;
-    thumb.style.transition = "";
-  }
-}
 
 function setStatusHtml(html) {
   statusTextEl.innerHTML = html;
@@ -193,7 +139,7 @@ function canWriteUrl() {
 
 function syncTitle(tabId) {
   if (!state.standalone) return;
-  if (state.syncPage) return state.syncPage(tabId);
+  if (state.syncPage) return state.syncPage(tabId, toolById(tabId).label);
   const def = toolById(tabId);
   document.title = def?.title ? `${def.title} \u00b7 ToolDrawer` : SITE_TITLE;
 }
@@ -311,7 +257,6 @@ function ensureTool(id) {
       },
       isConnected: canSendContext,
       isStandalone: () => state.standalone,
-      moveThumb,
     });
     if (state.standalone) instance.onStandaloneReady?.();
     if (state.connected) instance.onHostConnected?.();
@@ -361,10 +306,9 @@ function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
   switchNameEl.textContent = def.label;
-  introEl.querySelector("h1").textContent = def.label;
-  introEl.classList.toggle("speaker", tabId === "voice");
+  introEl.querySelector("h1").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = def.blurb + ".";
-  switchIconEl.innerHTML = iconSvg(def.icon);
+  switchIconEl.innerHTML = toolIcon(def.id);
   const ready = TOOL_REGISTRY.length;
   switchBtn.setAttribute(
     "aria-label",
@@ -422,12 +366,11 @@ function liveRow(t, i) {
   return `<li><button type="button" class="dr-item" id="drawer-${escapeHtml(t.id)}" data-tool="${escapeHtml(
     t.id
   )}" data-i="${i}"${active ? ' aria-current="true"' : ""}>
-    <span class="dr-ico">${iconSvg(t.icon)}</span>
+    <span class="dr-ico">${toolIcon(t.id, true)}</span>
     <span class="dr-tx">
       <span class="dr-name"><b>${escapeHtml(t.label)}</b>${spec ? `<em>${escapeHtml(spec)}</em>` : ""}</span>
       <span class="dr-blurb">${escapeHtml(t.blurb || t.shortDesc || "")}</span>
     </span>
-    <span class="dr-end"><span class="dr-on">Active</span><i class="kled" aria-hidden="true"></i></span>
   </button></li>`;
 }
 
@@ -436,12 +379,11 @@ function renderDrawerList() {
     ? state.suggestions.filter(t => toolInCategory(t, state.drawerCat))
     : drawerVisible(TOOL_REGISTRY);
 
+  drawerCount.textContent = live.length === 1 ? "1 tool" : live.length + " tools";
   let html = "";
   if (live.length) {
-    html += `<section class="dr-sec">
-      <div class="dr-sec-hd"><h3>${state.suggestions.length ? "Suggested tools" : "Ready to use"}</h3><span>${live.length} on device</span></div>
-      <ul class="dr-list">${live.map(liveRow).join("")}</ul>
-    </section>`;
+    html = (state.suggestions.length ? '<h3 class="dr-sec-hd">Suggested tools</h3>' : "") +
+      `<ul class="dr-list">${live.map(liveRow).join("")}</ul>`;
   }
   if (!html) {
     const q = state.drawerQuery.trim();
@@ -456,18 +398,27 @@ function renderDrawerList() {
   setDrawerKb(state.drawerKb, { scroll: false });
 }
 
-function setDrawerKb(i, { focusItem = false, scroll = true } = {}) {
+function setDrawerKb(i, { focusItem = false, scroll = true, announce = false } = {}) {
   const items = drawerList.querySelectorAll("button.dr-item[data-tool]");
   const next = Math.min(items.length - 1, Math.max(0, i));
   state.drawerKb = next;
-  if (next < 0) {
-    drawerSearch.removeAttribute("aria-activedescendant");
-    return;
-  }
-  items.forEach((el, idx) => el.classList.toggle("kb", idx === next));
+  if (next < 0) return;
+  // Keep the list to one Tab stop. The rows remain native buttons, and
+  // arrow keys can move the selection without taking focus from search.
+  items.forEach((el, idx) => {
+    el.classList.toggle("kb", idx === next);
+    el.tabIndex = idx === next ? 0 : -1;
+  });
   const el = items[next];
-  drawerSearch.setAttribute("aria-activedescendant", el.id);
-  if (scroll) el.scrollIntoView({ block: "nearest" });
+  if (announce) drawerCount.textContent = toolById(el.dataset.tool).label + ", " + (next + 1) + " of " + items.length;
+  if (scroll) {
+    // Keep keyboard navigation inside the sheet, even when a landscape
+    // keyboard leaves so little height that the whole sheet must scroll.
+    const pane = getComputedStyle(drawerList).overflowY === "visible" ? drawerSheet : drawerList;
+    const bounds = pane.getBoundingClientRect(), row = el.getBoundingClientRect();
+    if (row.top < bounds.top) pane.scrollTop += row.top - bounds.top;
+    else if (row.bottom > bounds.bottom) pane.scrollTop += row.bottom - bounds.bottom;
+  }
   if (focusItem) el.focus({ preventScroll: true });
 }
 
@@ -486,11 +437,16 @@ function syncDrawerBrowse() {
 function drawerFocusables() {
   return Array.from(
     drawerEl.querySelectorAll('a[href],button:not([disabled]),input,[tabindex]:not([tabindex="-1"])')
-  ).filter((el) => el.offsetParent !== null);
+  ).filter((el) => el.tabIndex >= 0 && el.getClientRects().length);
 }
 
 // iOS keeps the layout viewport tall while the keyboard covers the search results.
+let fitFrame = 0;
+function scheduleFit() {
+  if (!fitFrame) fitFrame = requestAnimationFrame(fitDrawer);
+}
 function fitDrawer() {
+  fitFrame = 0;
   const view = window.visualViewport;
   if (!view || view.scale !== 1 || view.height >= window.innerHeight - 1) {
     drawerEl.style.removeProperty("top");
@@ -519,8 +475,8 @@ function openDrawer(opener = document.activeElement) {
   drawerEl.hidden = false;
   drawerEl.inert = false;
   fitDrawer();
-  window.visualViewport?.addEventListener("resize", fitDrawer);
-  window.visualViewport?.addEventListener("scroll", fitDrawer);
+  window.visualViewport?.addEventListener("resize", scheduleFit);
+  window.visualViewport?.addEventListener("scroll", scheduleFit);
   document.body.classList.add("modal-open");
   switchBtn?.setAttribute("aria-expanded", "true");
   requestAnimationFrame(() => {
@@ -542,8 +498,10 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
   if (!state.drawerOpen) return;
   state.drawerOpen = false;
   drawerEl.inert = true;
-  window.visualViewport?.removeEventListener("resize", fitDrawer);
-  window.visualViewport?.removeEventListener("scroll", fitDrawer);
+  window.visualViewport?.removeEventListener("resize", scheduleFit);
+  window.visualViewport?.removeEventListener("scroll", scheduleFit);
+  cancelAnimationFrame(fitFrame);
+  fitFrame = 0;
   drawerEl.classList.remove("open");
   if (!state.modalOpen) document.body.classList.remove("modal-open");
   switchBtn?.setAttribute("aria-expanded", "false");
@@ -617,7 +575,9 @@ function showLibrary() {
   state.activeTab = "home";
   panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
   switchNameEl.textContent = "All tools";
-  switchIconEl.innerHTML = iconSvg("tool");
+  switchIconEl.replaceChildren();
+  introEl.querySelector("h1").setAttribute("aria-label", "All tools");
+  introEl.querySelector("p").textContent = "";
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
   setStatusHtml("<b>On device</b> · Free");
   hostNotice("ToolDrawer opened");
@@ -723,7 +683,9 @@ function setupDrawer() {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") {
           e.preventDefault();
           e.stopPropagation();
-          setDrawerKb(state.drawerKb + (e.key === "ArrowDown" ? 1 : -1), { focusItem: e.target !== drawerSearch });
+          setDrawerKb(state.drawerKb + (e.key === "ArrowDown" ? 1 : -1), {
+            focusItem: e.target !== drawerSearch, announce: e.target === drawerSearch,
+          });
           return;
         }
         if (e.key === "Enter" && e.target === drawerSearch) {
@@ -757,221 +719,6 @@ function setupDrawer() {
     },
     true
   );
-}
-
-// ---------- Add Everywhere modal ----------
-const b64json = (obj) => btoa(JSON.stringify(obj));
-
-const HOSTS = {
-  claude: {
-    name: "Claude",
-    settings: CLAUDE_CONNECTORS_URL,
-    action: "Connect Claude",
-    ...SETUP.claude,
-  },
-  chatgpt: {
-    name: "ChatGPT",
-    settings: CHATGPT_PLUGINS_URL,
-    action: "Open ChatGPT",
-    ...SETUP.chatgpt,
-  },
-};
-
-const COPY_ICON =
-  '<svg class="i-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>' +
-  '<svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const OUT_ICON =
-  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5"/></svg>';
-
-function renderHostPanel() {
-  const h = HOSTS[state.modalHost];
-  hostPanel.setAttribute("aria-label", h.name + " setup");
-  hostPanel.innerHTML = `
-    <a class="hw-btn primary wide" style="margin-top:12px" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener noreferrer" data-open-host>${escapeHtml(h.action)} ${OUT_ICON}</a>
-    <p class="step-tx" role="status"></p>
-    <p class="step-tx" style="margin-top:12px"><span>${escapeHtml(h.steps)}</span></p>
-    <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(firstRun(state.modalHost, toolById(state.activeTab)))}</span></p>`;
-}
-
-function renderModalStatic() {
-  const url = HOSTED_MCP_URL;
-  mcpUrlText.textContent = url;
-  document.getElementById("connectorPrivacy").textContent = PRIVACY_TIP;
-
-  document.getElementById("lnkCursor").href =
-    `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_NAME}&config=${b64json({ type: "http", url })}`;
-  document.getElementById("lnkVscode").href =
-    `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: MCP_NAME, type: "http", url }))}`;
-  document.getElementById("lnkLmstudio").href =
-    `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url }))}`;
-
-  cliList.innerHTML = CLI_COMMANDS
-    .map(
-      (c) => `
-      <div class="cli-row">
-        <span class="cli-name">${escapeHtml(c.name)}</span>
-        <code>${escapeHtml(c.cmd)}</code>
-        <button type="button" class="act" data-copy="${c.id}" aria-label="Copy ${escapeHtml(c.name)} command">
-          ${COPY_ICON}<span class="l-idle">Copy</span><span class="l-done">Copied</span>
-        </button>
-      </div>`
-    )
-    .join("");
-}
-
-function setHost(host) {
-  if (!HOSTS[host]) return;
-  state.modalHost = host;
-  hostSeg.querySelectorAll("button[data-host]").forEach((b) => {
-    b.tabIndex = b.dataset.host === host ? 0 : -1;
-    b.setAttribute("aria-selected", b.dataset.host === host ? "true" : "false");
-  });
-  moveThumb(hostSeg);
-  renderHostPanel();
-}
-
-function flashCopied(btn) {
-  tick(true);
-  clearTimeout(btn._t);
-  const label = btn.querySelector("[data-label]");
-  if (label) {
-    if (!btn._idle) btn._idle = label.textContent;
-    label.textContent = "Copied";
-    btn._t = setTimeout(() => {
-      if (!btn.closest('[data-step-row="1"]')) label.textContent = btn._idle;
-    }, 1600);
-    return;
-  }
-  btn.classList.remove("done");
-  void btn.offsetWidth;
-  btn.classList.add("done");
-  btn._t = setTimeout(() => btn.classList.remove("done"), 1800);
-}
-
-function focusables() {
-  return Array.from(
-    modalEl.querySelectorAll('summary,a[href],button:not([disabled]),[tabindex]:not([tabindex="-1"])')
-  ).filter((el) => el.tabIndex >= 0 && el.offsetParent !== null && (el.matches("summary") || !el.closest("details:not([open])")));
-}
-
-function openAddModal() {
-  if (state.modalOpen) return;
-  if (state.drawerOpen) closeDrawer({ restoreFocus: false });
-  state.modalOpen = true;
-  state.lastFocus = document.activeElement === document.body ? document.querySelector(".topbar [data-open-add]") : document.activeElement;
-  tick(true);
-  renderModalStatic();
-  renderHostPanel();
-  modalEl.hidden = false;
-  document.body.classList.add("modal-open");
-  requestAnimationFrame(() => {
-    if (!state.modalOpen) return;
-    modalEl.classList.add("open");
-    moveThumb(hostSeg, true);
-    if (modalEl.contains(document.activeElement)) return;
-    modalEl.querySelector("[data-copy='mcp']")?.focus({ preventScroll: true });
-  });
-}
-
-function closeAddModal() {
-  if (!state.modalOpen) return;
-  state.modalOpen = false;
-  modalEl.classList.remove("open");
-  document.body.classList.remove("modal-open");
-  const done = () => {
-    if (!state.modalOpen) modalEl.hidden = true;
-  };
-  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  if (reduce) done();
-  else setTimeout(done, 220);
-  if (/^#add(?:-claude|-chatgpt)?$/.test(window.location.hash) && canWriteUrl()) {
-    try {
-      history.replaceState(history.state, "", window.location.pathname + window.location.search);
-    } catch {
-      // ignore
-    }
-  }
-  state.lastFocus?.focus?.({ preventScroll: true });
-}
-
-function setupModal() {
-  document.querySelectorAll("[data-open-add]").forEach((b) =>
-    b.addEventListener("click", (e) => {
-      e.preventDefault();
-      openAddModal();
-    })
-  );
-
-  hostSeg.addEventListener("keydown", e => {
-    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-    e.preventDefault();
-    setHost(e.key === "Home" ? "claude" : e.key === "End" ? "chatgpt" :
-      state.modalHost === "claude" ? "chatgpt" : "claude");
-    hostSeg.querySelector('[aria-selected="true"]').focus();
-  });
-
-  hostSeg.addEventListener("click", (e) => {
-    const b = e.target.closest("button[data-host]");
-    if (!b || b.dataset.host === state.modalHost) return;
-    tick(true);
-    setHost(b.dataset.host);
-  });
-
-  modalEl.addEventListener("click", async (e) => {
-    if (e.target === modalEl || e.target.closest("[data-close-add]")) {
-      closeAddModal();
-      return;
-    }
-    const copyBtn = e.target.closest("[data-copy]");
-    if (copyBtn) {
-      const id = copyBtn.dataset.copy;
-      const url = HOSTED_MCP_URL;
-      const text = id === "mcp" ? url : CLI_COMMANDS.find((c) => c.id === id)?.cmd;
-      if (!text) return;
-      if (await copyText(text)) {
-        flashCopied(copyBtn);
-        hostPanel.querySelector('[role="status"]').textContent = "";
-      } else {
-        if (id === "mcp" && !modalEl.hidden) selectForCopy(mcpUrlText);
-        hostPanel.querySelector('[role="status"]').textContent = "Copy blocked. Select the text above to copy it manually.";
-      }
-      return;
-    }
-    if (e.target.closest(".app-key,[data-open-host]")) tick(true);
-  });
-
-  document.addEventListener(
-    "keydown",
-    (e) => {
-      if (!state.modalOpen) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeAddModal();
-        return;
-      }
-      if (e.key === "Tab") {
-        const els = focusables();
-        if (!els.length) return;
-        const first = els[0];
-        const last = els[els.length - 1];
-        if (e.shiftKey && (document.activeElement === first || !modalEl.contains(document.activeElement))) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && (document.activeElement === last || !modalEl.contains(document.activeElement))) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    },
-    true
-  );
-
-  const connect = /^#add(?:-(claude|chatgpt))?$/.exec(window.location.hash);
-  if (connect) {
-    if (connect[1]) setHost(connect[1]);
-    openAddModal();
-  }
 }
 
 // ---------- Page-wide drop to transcribe (standalone) ----------
@@ -1020,17 +767,25 @@ function setupPageDrop() {
   window.addEventListener("blur", hide);
 }
 
-function setupStandalone() {
+let addDialog;
+
+function setupStandalone(installAddDialog) {
   state.standalone = true;
   document.body.classList.add("standalone");
   for (const tool of state.mountedTools.values()) tool.onStandaloneReady?.();
   topbarEl.hidden = directoryBuild;
-  introEl.hidden = directoryBuild;
   standaloneBar.hidden = directoryBuild;
 
   clearCacheBtn.addEventListener("click", () => clearDownloads(clearCacheBtn));
 
-  setupModal();
+  if (installAddDialog) addDialog = installAddDialog({ state, copyText, escapeHtml, canWriteUrl, closeDrawer, toolById, tick });
+  else if (!directoryBuild) {
+    // A detached MCP resource opened as its own document uses the web setup.
+    for (const button of document.querySelectorAll("[data-open-add]")) {
+      button.removeAttribute("aria-haspopup");
+      button.onclick = () => location.assign(FALLBACK_ORIGIN + "/#add");
+    }
+  }
   setupPageDrop();
   // Follow related links in the current drawer so Back restores unsaved work.
   document.getElementById("tool-guide")?.addEventListener("click", event => {
@@ -1046,7 +801,7 @@ function setupStandalone() {
   window.addEventListener("popstate", () => {
     const id = initialTab().id;
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
-    if (state.modalOpen) closeAddModal();
+    if (state.modalOpen) addDialog?.close();
     if (id !== state.activeTab) setActiveTab(id, false, { updateUrl: false });
     syncTitle(id);
   });
@@ -1094,7 +849,7 @@ function setupStandalone() {
 function setupResizeObservers() {
   const onResize = () => {
     state.mountedTools.get(state.activeTab)?.onResize?.();
-    if (state.modalOpen) moveThumb(hostSeg, true);
+    if (state.modalOpen) addDialog?.resize();
   };
   if (typeof ResizeObserver !== "undefined") {
     new ResizeObserver(onResize).observe(appEl);
@@ -1106,13 +861,24 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice }) {
+export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
   setupSound();
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;
   app = host;
   const embedded = app && window.self !== window.top;
+  // Upgrade the static, no-script heading into the same switcher in both hosts.
+  const heading = introEl.querySelector("h1");
+  heading.replaceChildren(switchBtn);
+  appEl.querySelector(".hd").append(introEl);
+  introEl.hidden = false;
+  document.getElementById("allToolsLink").hidden = embedded || directoryBuild;
+  for (const parent of [switchIconEl, drawerList]) {
+    parent.addEventListener("error", e => {
+      if (e.target instanceof HTMLImageElement) e.target.hidden = true;
+    }, true);
+  }
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
   state.activeTab = route.id;
   setActiveTab(route.id, false, { updateUrl: false });
@@ -1150,7 +916,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse });
   } else {
     applyQueryPrefill(route);
-    setupStandalone();
+    setupStandalone(installAddDialog);
   }
 
   await refreshCacheInfo();

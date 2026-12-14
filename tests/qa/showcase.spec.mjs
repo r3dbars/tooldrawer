@@ -87,7 +87,7 @@ test("@showcase the title and square drawer icons share rounded outer corners", 
   const marks = page.locator(".stage .drawer-t, .stage .app-t");
   await expect(page.locator(".kit .drawer-t")).toHaveCount(1);
   await expect(page.locator(".stage .drawer-t rect")).toHaveCount(0);
-  await expect(page.locator(".stage .app-t")).toHaveCount(3);
+  await expect(page.locator(".stage .app-t")).toHaveCount(5);
   for (const mark of await marks.all()) {
     // Hidden SVG roots have no layout. Inspect each symbol in a temporary visible SVG.
     const { width, height, centered, rounded } = await mark.evaluate(el => {
@@ -143,12 +143,105 @@ test("@showcase the logo alone does not count as a completed visit", async ({ pa
   await expect(page.locator(".hero, #story").filter({ visible: true })).toHaveCount(0);
 });
 
+test("@showcase the sample cuts the repeated phrase from the recording and saves the preview", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?tour=1");
+  await page.locator(".bridge").click();
+  const panel = page.locator("#audio-sample");
+  const track = panel.locator("audio");
+  const cut = panel.locator(".cut-phrase");
+  const save = panel.locator(".sample-save");
+  await expect(cut).toBeInViewport();
+  const instruction = panel.locator(".sample-instruction");
+  await expect(instruction).toHaveText("Tap the second line to cut it.");
+  await expect(save).not.toHaveAttribute("href");
+  await panel.getByRole("button", {name:"Play original"}).click();
+  await expect.poll(() => track.evaluate(a => a.currentTime)).toBeGreaterThan(0);
+  const samples = () => track.evaluate(async a => [...new Int16Array(await (await fetch(a.src)).arrayBuffer(), 44)]);
+  const original = await samples();
+  await cut.press("Enter");
+  await expect(cut).toHaveAttribute("aria-pressed", "true");
+  await expect(instruction).toHaveText("Play the shorter recording.");
+  await panel.getByRole("button", {name:"Play edit"}).click();
+  await expect.poll(() => track.evaluate(a => a.currentTime)).toBeGreaterThan(0);
+  const wav = await download(page, save, /edited-clip\.wav$/);
+  expect(wav.toString("ascii", 0, 4)).toBe("RIFF");
+  const rate = wav.readUInt32LE(24);
+  const edited = Buffer.from(new Int16Array(await samples()).buffer);
+  expect(edited.equals(wav.subarray(44))).toBe(true);
+  const before = Buffer.from(new Int16Array(original).buffer);
+  const join = Math.round(1.63 * rate) * 2;
+  const removed = before.length - edited.length;
+  expect(removed / (rate * 2)).toBeCloseTo(1.41);
+  expect(edited.equals(Buffer.concat([before.subarray(0, join), before.subarray(join + removed)]))).toBe(true);
+  expect(edited.some(byte => byte !== 0)).toBe(true);
+  await panel.getByRole("button", { name: "Undo cut" }).click();
+  await expect(cut).toBeFocused();
+  await expect(instruction).toHaveText("Tap the second line to cut it.");
+  await expect(save).not.toHaveAttribute("href");
+  await expect(track).toHaveJSProperty("paused", true);
+  await page.locator("#edit-demo .tour-actions a").click();
+  await expect(page).toHaveURL("/edit-audio");
+});
+
+test("@showcase @mobile hide the sample address, verify the saved pixels and undo", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/?tour=1");
+  await page.locator(".bridge").click();
+  await page.locator('.previews [aria-controls="hide-address"]').click();
+  const mask = page.getByRole("button", { name: /Hide sample address/ });
+  const save = page.locator(".redact-save");
+  await expect(mask).toBeInViewport();
+  await expect(save).not.toHaveAttribute("href");
+  await mask.press("Enter");
+  await expect(mask).toHaveAttribute("aria-pressed", "true");
+  await expect(save).toHaveAttribute("aria-disabled", "false");
+  const png = await download(page, save, /order-8042-redacted\.png$/);
+  const pixels = await page.evaluate(async data => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + data;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const mask = ctx.getImageData(430, 234, 390, 52).data;
+    const order = ctx.getImageData(216, 104, 240, 42).data;
+    return {
+      covered: mask.every((channel, i) => channel === [33, 25, 54, 255][i % 4]),
+      orderVisible: order.some(channel => channel < 120),
+    };
+  }, png.toString("base64"));
+  expect(pixels).toEqual({ covered: true, orderVisible: true });
+  await mask.click();
+  await expect(save).not.toHaveAttribute("href");
+  await mask.click();
+  await page.locator(".restart").click();
+  await expect(page.locator(".extra-examples")).toBeHidden();
+  await page.locator('.previews [aria-controls="hide-address"]').click();
+  await expect(mask).toHaveAttribute("aria-pressed", "false");
+  await expect(save).not.toHaveAttribute("href");
+  await page.locator("#edit-demo [data-how]").click();
+  await page.getByText("How does it find the words?").click();
+  await expect(page.locator("#how details[open]")).toContainText("Whisper Tiny");
+  await page.getByText("Where does the AI run?").click();
+  await expect(page.locator("#how")).toContainText("open weights");
+  await page.getByText("Does this use my AI credits?").click();
+  await expect(page.locator("#how details[open]").filter({ hasText: "AI credits" })).toContainText("plan’s limits");
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Hide text in my screenshot" }).click();
+  await expect(page).toHaveURL("/redact");
+  await page.goto("/");
+  await expect(page.locator("#story")).toBeHidden();
+});
+
 test("@showcase @mobile three real sample exports and a return to the same home", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await expect(page.locator(".hero")).toBeHidden();
   await expect(page.locator(".opening")).toBeVisible();
-  await page.locator("#voice").scrollIntoViewIfNeeded();
+  await page.locator('.previews [aria-controls="narrate"]').click();
   await page.locator("#seek").press("ArrowRight");
   await page.locator("#voice-choice").selectOption("george");
   const mp3 = await download(page, page.locator("#download-audio"), /george\.mp3$/);
@@ -156,7 +249,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   expect(mp3.equals(await original.body())).toBe(true);
   await page.locator("#play").click();
   await expect.poll(() => page.locator("#voice audio").last().evaluate(a => a.currentTime)).toBeGreaterThan(0);
-  await page.locator(".wipe").scrollIntoViewIfNeeded();
+  await page.locator('.previews [aria-controls="lemon"]').click();
   await expect.poll(() => page.locator("#voice audio").last().evaluate(a => a.paused)).toBe(true);
   const slider = page.locator(".wipe input");
   await slider.press("ArrowRight");
@@ -165,7 +258,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   const png = await download(page, page.locator("#download-lemon"), /lemon\.png$/);
   expect(png.toString("hex", 0, 8)).toBe("89504e470d0a1a0a");
   expect(png[25]).toBe(6); // RGBA
-  await page.locator("#sum").scrollIntoViewIfNeeded();
+  await page.locator('.previews [aria-controls="receipts"]').click();
   await expect(page.locator("#sum")).toHaveText("$24.75");
   const amount = page.getByLabel("Sun Grove amount in dollars");
   await amount.fill("bad");
@@ -182,7 +275,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   expect(await page.locator("#drawer").innerText()).toEqual(home);
   await page.locator(".tour").click();
   await expect(page.locator(".opening")).toBeVisible();
-  await page.locator("#sum").scrollIntoViewIfNeeded();
+  await page.locator('.previews [aria-controls="receipts"]').click();
   await expect(page.locator("#sum")).toHaveText("$24.75");
   await page.locator(".skip").click();
   await expect(page.locator("#toolSearch")).toBeVisible();
@@ -239,19 +332,23 @@ test("@showcase the question types, the reply arrives and scrolling connects the
   await expect(page.locator(".opening .answer")).toBeHidden();
   await expect(page.locator(".opening .thinking")).toBeVisible();
   await expect(page.locator(".opening .answer")).toBeInViewport();
-  await expect(page.locator(".connect")).toHaveText("Scroll to see how");
+  await expect(page.locator(".opening .reader")).toContainText("I said the first line twice");
+  await expect(page.locator(".opening .file")).toHaveCount(0);
+  await expect(page.locator(".connect")).toHaveText("Scroll to try it");
   await expect(page.locator(".bridge")).toBeInViewport({ ratio: .98 });
   await page.mouse.wheel(0, 170);
   await expect(page.locator(".bridge")).toHaveClass(/lit/);
-  await expect(page.locator(".connect")).toHaveText("Voice opens in chat.");
+  await expect(page.locator(".connect")).toHaveText("ToolDrawer opens in chat.");
   await page.mouse.wheel(0, 620);
   await expect(page.locator("#story .question")).toHaveCount(1);
-  await expect(page.locator("#voice")).toHaveClass(/shown/);
+  await expect(page.locator("#audio-sample")).toHaveClass(/shown/);
   expect(await page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBeNull();
-  for (const section of ["#lemon", "#receipts", ".pitch"]) {
+  await expect(page.locator(".extra-examples")).toBeHidden();
+  for (const section of [".examples", ".pitch"]) {
     await page.locator(section).evaluate(el => el.scrollIntoView({ behavior: "instant" }));
-    await expect(page.locator(section === ".pitch" ? section : section + " .ask")).toHaveClass(/shown/);
+    await expect(page.locator(section)).toHaveClass(/shown/);
   }
+  await expect(page.locator("#connect .primary")).toBeInViewport();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBe("1");
   await page.locator("#drawer").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
   await expect(page.locator(".tour")).toBeInViewport();
@@ -265,16 +362,28 @@ test("@showcase @mobile the chat and setup fit through the whole scroll", async 
   for (const [width, height] of [[320, 568], [390, 844], [1280, 800]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/#story");
-    for (const selector of [".opening", "#voice", "#connect", ".wipe", "#receipts", ".pitch"]) {
+    for (const selector of [".opening", "#audio-sample", "#edit-demo", ".examples", ".pitch"]) {
       await page.locator(selector).evaluate(el => el.scrollIntoView({ behavior: "instant" }));
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     }
+    for (const id of ["hide-address", "narrate", "lemon", "receipts"]) {
+      const button = page.locator('.previews [aria-controls="' + id + '"]');
+      await button.click();
+      await expect(button).toHaveAttribute("aria-expanded", "true");
+      await expect(page.locator("#" + id)).toBeVisible();
+      await expect(page.locator(".extra-examples section:visible")).toHaveCount(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await page.locator(".all-examples").click();
+      await expect(button).toBeFocused();
+      await expect(page.locator(".extra-examples")).toBeHidden();
+    }
+    await page.locator(".pitch").scrollIntoViewIfNeeded();
     await expect(page.locator(".pitch")).toHaveClass(/shown/);
     await expect(page.locator(".explore")).toBeInViewport({ ratio: 1 });
-    await page.locator(".try-voice .primary").click();
+    await page.locator("#connect .primary").click();
     await expect(page.locator("#addModal")).toBeVisible();
     await page.keyboard.press("Escape");
-    await expect(page.locator(".try-voice .primary")).toBeFocused();
+    await expect(page.locator("#connect .primary")).toBeFocused();
     await expect(page.locator("#toolSearch")).toBeVisible();
   }
 });
@@ -336,7 +445,7 @@ test("@showcase a failed voice sample can be retried", async ({ page }) => {
 test("@showcase setup offers a first prompt and keeps the visitor’s place", async ({ page }) => {
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: width > 600 ? 800 : 568 });
-    await page.goto("/#voice");
+    await page.goto("/#connect");
     const setup = page.locator("#connect .primary");
     await setup.click();
     const before = await page.evaluate(() => scrollY);
@@ -352,14 +461,14 @@ test("@showcase setup offers a first prompt and keeps the visitor’s place", as
         await expect(page.locator("#panel-agents details[open] summary")).toHaveText("Grok Bot");
       } else await expect(sheet.locator("#panel-" + app.toLowerCase())).toBeVisible();
       await sheet.getByRole("button", { name: "Copy prompt", exact: true }).click();
-      expect(await page.evaluate(() => window.copied)).toContain("Open ToolDrawer Voice and read");
+      expect(await page.evaluate(() => window.copied)).toContain("Open ToolDrawer Edit by Words");
       await sheet.locator(".choose-again").click();
     }
     await page.keyboard.press("Escape");
     await expect(page.locator("#addModal")).toBeHidden();
     await expect(setup).toBeFocused();
     expect(await page.evaluate(() => scrollY)).toBe(before);
-    await expect(page).toHaveURL("/#voice");
+    await expect(page).toHaveURL("/#connect");
   }
 });
 
@@ -368,13 +477,13 @@ test("@showcase example links, setup and a forced replay on a return visit", asy
   await page.emulateMedia({ reducedMotion:"reduce" });
   await page.goto("/?tour=1");
   await expect(page.locator(".opening")).toBeVisible();
-  await page.locator(".more-examples").click();
+  await page.locator(".examples").scrollIntoViewIfNeeded();
   await expect(page.locator(".previews")).toBeInViewport();
-  await page.locator(".examples [data-how]").click();
+  await page.locator(".pitch [data-how]").click();
   await page.getByText("What are MCP and MCP apps?").click();
-  await expect(page.locator("#how details").first()).toHaveAttribute("open", "");
+  await expect(page.locator("#how details").filter({ hasText: "What are MCP and MCP apps?" })).toHaveAttribute("open", "");
   await page.keyboard.press("Escape");
-  await page.locator(".previews a").last().click();
+  await page.locator(".previews button").last().click();
   await expect(page.locator("#sum")).toBeInViewport();
   await page.locator(".skip").click();
   await page.reload();
@@ -421,6 +530,7 @@ test("@showcase the wordmark shrinks and setup takes Tour’s place until scroll
     await expect(tour).toBeVisible();
     await expect(add).toHaveText("Add to your AI");
     await expect(add).toHaveCSS("background-color", "rgb(255, 99, 43)");
+    await expect(add).toHaveCSS("color", "rgb(255, 255, 255)");
     await expect(add.locator("svg")).toHaveCount(0);
     const initial = await mark.boundingBox();
     // The drawer passes behind the solid toolbar without a purple wash.
@@ -455,8 +565,9 @@ test("@showcase the wordmark shrinks and setup takes Tour’s place until scroll
   }
 });
 
-test("@showcase the drawer responds to each tap, closes on scroll and reopens on return", async ({ page }) => {
+test("@showcase the fallback drawer responds to each tap, closes on scroll and reopens on return", async ({ page }) => {
   await returningVisitor(page);
+  await page.addInitScript(() => Object.defineProperty(window, "ScrollTimeline", { value: undefined }));
   await page.clock.install();
   await page.goto("/");
   const art = page.locator(".drawer-art");
@@ -490,11 +601,18 @@ test("@showcase the drawer responds to each tap, closes on scroll and reopens on
   expect(tucked).not.toEqual(open);
   await scroll(.45);
   await expect(controls).toHaveAccessibleName("Nudge drawer");
-  expect(await pixels()).not.toEqual(tucked);
+  // Both positions show only the handle. Wait for the second scroll event to repaint.
+  await expect.poll(pixels).not.toEqual(tucked);
   await scroll(0);
   await expect(controls).toHaveCount(4);
   expect(await pixels()).toEqual(open);
+  // Changing the motion preference mid-tap should restore the resting pose.
+  await controls.first().tap();
+  await page.clock.runFor(150);
+  expect(await pixels()).not.toEqual(open);
   await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.clock.runFor(60);
+  await expect.poll(pixels).toEqual(open);
   await controls.first().press("Enter");
   await scroll(.35);
   expect(await pixels()).toEqual(open);

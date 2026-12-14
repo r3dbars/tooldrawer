@@ -20,13 +20,23 @@ npm run qa -- --grep "switch samples" --headed --debug
 
 Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command covers unit tests, the production build, a dry run and HTTP/MCP contracts. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
+## Mobile scrolling and chat panel size
+
+Run `npm run qa -- --grep 'first swipe|stable spacing|native scrolling|tracks the CSS box|full catalog uses|moving drawer|setup button leaves|without scroll timelines|drawer responds|auto-sized chat|vertical swipes'`.
+
+- The mobile tests exercise the first swipe, rotate the screen, close and reopen the drawer, and check the smaller icons. They also pause the page's animation callbacks during a scroll. The plug, logo, drawer and setup button should stay in sync with the page. A separate run disables scroll timelines to exercise the canvas fallback.
+- The chat test resizes a simulated host after a long paste and checks synthetic transcript and photo results. It counts resize messages to catch a panel that keeps changing its own height.
+- The Voice test plays real speech, pauses and swipes up from the waveform. Only a tap or sideways drag should change the playback position.
+
+On a phone, open `/?tour=1` and swipe while the title is still visible. The tour should move on that swipe. Let the browser toolbar hide and show as you scroll. The messages should stay in place. Scroll into the catalog, tap each tile, then scroll down and back up. The drawer should close and reopen. Check that “Add to your AI” rejoins the tool count as soon as you scroll back up. With Reduce Motion on, the drawer should stay still and its buttons should still respond. The browser tests do not measure frame delivery on a physical phone.
+
 ## Photo Upscaler and Note Sorter
 
 Run `npm run qa -- --grep '@cluster|@upscale|@embedded'` for real local models and the simulated host. Add `QA_DESIGN=1` to capture sample editors at phone and desktop widths. The 320 px file tests check both tile boundaries, transparency and the actual exported pixels, plus note grouping, repeated lines, edits and TXT bytes. The host tests verify that neither a download nor an updated chat context is sent before the user chooses it.
 
 ## Repeat inference tests with fewer downloads
 
-Run `npm run models -- --cache` once to verify the public weights and keep them under `dist/qa-models`. Then use `QA_MODEL_CACHE=1 npm run qa -- --grep @voice`. Chrome still loads the real model, synthesizes speech and decodes the WAV. Playwright serves matching model files from disk. Missing files, runtime scripts and samples still need a connection. The cache contains public weights only.
+Run `npm run models -- --cache` once to verify the public weights and keep them under `dist/qa-models`. Then use `QA_MODEL_CACHE=1 npm run qa -- --grep @voice`. Chrome still loads the real model, synthesizes speech and decodes the WAV. Playwright serves matching model files from disk. The scripts-only Grok playback test always fetches weights from the public model host because that sandbox blocks local redirects. Missing files, runtime scripts and samples still need a connection. The cache contains public weights only.
 
 Leave the flag unset to test actual model delivery. The standalone audio benchmark always uses real requests and an isolated browser profile. Its playback measurement begins at the click and ends when the generated recording’s playback clock advances. It excludes the silent unlock clip.
 

@@ -90,6 +90,8 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   const back = sheet.querySelector(".choose-again");
   const promptCard = sheet.querySelector(".first-prompt");
   const copyPrompt = promptCard.querySelector("button");
+  const firstPrompt = promptCard.querySelector("blockquote");
+  const defaultPrompt = firstPrompt.textContent;
   function chooseApp() {
     sheet.dataset.view = "choose";
     title.textContent = "Where do you chat?";
@@ -115,15 +117,14 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     };
   }
   copyPrompt.onclick = async () => {
-    const request = promptCard.querySelector("blockquote");
     const manual = promptCard.querySelector(".copy-help");
     try {
-      await copyText(request.textContent);
+      await copyText(firstPrompt.textContent);
       manual.hidden = true;
       flash(copyPrompt);
     } catch {
       manual.hidden = false;
-      if (!modal.hidden) selectForCopy(request);
+      if (!modal.hidden) selectForCopy(firstPrompt);
     }
   };
   var background = all("body > header, body > main, body > footer");
@@ -137,6 +138,9 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     if (!modal) return;
     clearTimeout(closeTimer);
     stopDemo();
+    firstPrompt.textContent = opener?.closest("#connect, #edit-demo, #how")
+      ? "Open ToolDrawer Edit by Words. I want to cut a few words from a recording."
+      : defaultPrompt;
     if (help.open) help.close();
     // WebKit does not focus buttons on a pointer click. Remember the
     // actual trigger, unless its parent dialog closed during the handoff.

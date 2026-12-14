@@ -82,12 +82,16 @@ test("@mobile @iphone drawer stays inside the visual viewport above the keyboard
   await page.locator("#toolSwitch").tap();
   await page.locator("#drawerSearch").fill("transcribe");
   // Mobile Safari can pan the visual viewport without resizing the layout viewport.
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     Object.defineProperties(visualViewport, {
       height: { configurable: true, value: 300 },
-      offsetTop: { configurable: true, value: 45 },
+      offsetTop: { configurable: true, value: 10 },
     });
     visualViewport.dispatchEvent(new Event("resize"));
+    Object.defineProperty(visualViewport, "offsetTop", { configurable: true, value: 45 });
+    visualViewport.dispatchEvent(new Event("scroll"));
+    // The picker batches the resize and pan into one update before paint.
+    await new Promise(requestAnimationFrame);
   });
   for (const selector of ["#drawerSearch", ".dr-x", '.dr-item[data-tool="transcribe"]']) {
     const box = await page.locator(selector).boundingBox();

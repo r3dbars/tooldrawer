@@ -1,7 +1,9 @@
+import { encodeWav } from "./encode-wav.js";
+export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { voiceFrame } from "./voice-frame.js";
 import { deviceSpeech } from "./device-speech.js";
-import { save } from "./controls.js";
+import { followWords, save } from "./controls.js";
 import { tick, chime } from "../ui/sfx.js";
 
 import { createEngine, modelError, preferSmallVoice } from "./engine.js";
@@ -92,28 +94,6 @@ export function splitSentences(text) {
   });
 }
 
-export function encodeWav(chunks, sampleRate) {
-  const bytes = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
-  const buffer = new ArrayBuffer(44);
-  const view = new DataView(buffer);
-  const writeStr = (offset, str) => {
-    for (let i = 0; i < str.length; i++) view.setUint8(offset + i, str.charCodeAt(i));
-  };
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + bytes, true);
-  writeStr(8, "WAVEfmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, "data");
-  view.setUint32(40, bytes, true);
-  return new Blob([buffer, ...chunks], { type: "audio/wav" });
-}
-
 function computePcmPeaks(pcm, barCount) {
   const peaks = new Float32Array(barCount);
   if (!pcm || !pcm.length) return peaks;
@@ -161,6 +141,7 @@ export function createVoiceTool({
   const takeCache = new Map();
   let revision = 0, playRevision = 0;
   let progressTimer;
+  let pendingTouch = null;
   const MAX_TAKES = 6;
 
   const state = {
@@ -273,6 +254,7 @@ export function createVoiceTool({
 
   const $ = (s) => container.querySelector(s);
   const reader = $("#v-reader");
+  const follow = followWords(reader);
   const editor = $("#v-editor");
   const editBtn = $("#v-editBtn");
   const deckLeft = $("#v-deckLeft");
@@ -509,8 +491,8 @@ export function createVoiceTool({
       s.dataset.i = String(i);
       s.tabIndex = 0;
       s.setAttribute("role", "button");
-      s.setAttribute("aria-label", !hasAudio && (isStandalone() || !alternate.hidden)
-        ? "Edit text, sentence " + (i + 1) : "Jump to sentence " + (i + 1));
+      s.setAttribute("aria-label", !hasAudio
+        ? "Edit sentence " + (i + 1) : "Jump to sentence " + (i + 1));
       seg.words.forEach((w, j) => {
         if (j) s.appendChild(document.createTextNode(" "));
         const e = document.createElement("span");
@@ -555,6 +537,8 @@ export function createVoiceTool({
       return;
     }
     const pos = currentPos();
+    if (pos.idx !== lastIdx || pos.on !== lastOn)
+      follow(state.segs[pos.idx].wEls[Math.max(0, pos.on - 1)]);
     if (pos.idx !== lastIdx) {
       if (lastIdx >= 0) state.segs[lastIdx].wEls.forEach(w => w.classList.remove("on"));
       for (let i = Math.max(0, Math.min(lastIdx, pos.idx)); i <= Math.max(lastIdx, pos.idx); i++) {
@@ -567,25 +551,24 @@ export function createVoiceTool({
     }
     if (pos.on !== lastOn) {
       state.segs[pos.idx].wEls.forEach((w, j) => w.classList.toggle("on", j < pos.on));
-      const word = state.segs[pos.idx].wEls[Math.max(0, pos.on - 1)];
-      if (word && reader.scrollHeight > reader.clientHeight) {
-        const bounds = reader.getBoundingClientRect(), line = word.getBoundingClientRect();
-        if (line.top < bounds.top || line.bottom > bounds.bottom)
-          reader.scrollTop += line.top - bounds.top - reader.clientHeight / 3;
-      }
       lastOn = pos.on;
     }
   }
 
-  function updateTime() {
+  function updatePosition() {
     const current = fmt(state.t), total = fmt(state.total);
     if (curEl.textContent !== current) curEl.textContent = current;
     if (totEl.textContent !== total) totEl.textContent = total;
     const position = `${current} of ${total}`;
-    canvas.setAttribute("aria-valuemax", state.total);
-    canvas.setAttribute("aria-valuenow", state.t);
+    const now = String(Math.min(state.total, Math.floor(state.t * 10) / 10));
+    if (canvas.getAttribute("aria-valuenow") !== now) canvas.setAttribute("aria-valuenow", now);
     if (canvas.getAttribute("aria-valuetext") !== position)
       canvas.setAttribute("aria-valuetext", position);
+  }
+
+  function updateTime() {
+    updatePosition();
+    canvas.setAttribute("aria-valuemax", state.total);
     canvas.tabIndex = state.activeTake ? 0 : -1;
     canvas.setAttribute("aria-disabled", String(!state.activeTake));
     copyBtn.disabled = !state.text.trim();
@@ -743,11 +726,11 @@ export function createVoiceTool({
       const p = state.activeTake && cx <= px ? played : hx != null && cx <= hx ? preview : unplayed;
       rr(p, x, mid - h / 2, BW, h, BW / 2);
     }
-    ctx.fillStyle = state.activeTake ? "#f3f1ec57" : "#ff642bda";
+    ctx.fillStyle = state.activeTake ? "#f4edff87" : "#fffaf0";
     ctx.fill(unplayed);
     ctx.fillStyle = "#f3f1ecac";
     ctx.fill(preview);
-    ctx.fillStyle = "#ff642b";
+    ctx.fillStyle = "#ff9767";
     ctx.fill(played);
 
     // Sentence boundary ticks
@@ -788,7 +771,9 @@ export function createVoiceTool({
     let again = false;
     if (state.playing && state.activeTake) {
       state.t = clamp(audio.currentTime || 0, 0, state.total);
-      syncUI();
+      // Leave control states and keyboard order alone while the playhead moves.
+      updateReader();
+      updatePosition();
       again = true;
     } else if (state.synthesizing && !reducedMotion.matches) {
       again = true;
@@ -1070,6 +1055,7 @@ export function createVoiceTool({
     cancelSynthesis(keepLoad);
     clearTimeout(progressTimer);
     setProgress(null);
+    pendingTouch = null;
     state.dragging = false;
     state.hoverX = null;
     hideTip();
@@ -1346,7 +1332,7 @@ export function createVoiceTool({
   }
 
   function editPreview() {
-    if (state.activeTake || (!isStandalone() && alternate.hidden)) return false;
+    if (state.activeTake || state.synthesizing) return false;
     enterEdit();
     return true;
   }
@@ -1428,32 +1414,47 @@ export function createVoiceTool({
     tip.classList.remove("show");
   }
 
+  function scrub(e) {
+    const x = xOf(e);
+    state.hoverX = x;
+    if (state.dragging) seek(tOf(x));
+    showTip(x);
+    requestFrame();
+  }
   canvas.addEventListener("pointerdown", (e) => {
-    if (!state.activeTake) return;
+    pendingTouch = null;
+    if (!state.activeTake || !e.isPrimary) return;
     try {
       canvas.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
-    state.dragging = true;
-    const x = xOf(e);
-    state.hoverX = x;
-    if (state.activeTake) {
-      seek(tOf(x));
+    // Wait for a tap or a sideways drag. Starting a scroll here must not seek.
+    if (e.pointerType === "touch") {
+      pendingTouch = { x: e.clientX, y: e.clientY };
+      return;
     }
-    showTip(x);
+    state.dragging = true;
+    scrub(e);
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!state.activeTake) return;
-    const x = xOf(e);
-    if (e.pointerType === "mouse" || state.dragging) {
-      state.hoverX = x;
-      showTip(x);
+    if (!state.activeTake || !e.isPrimary) return;
+    if (pendingTouch) {
+      const dx = Math.abs(e.clientX - pendingTouch.x);
+      const dy = Math.abs(e.clientY - pendingTouch.y);
+      if (Math.max(dx, dy) < 6) return;
+      pendingTouch = null;
+      if (dy >= dx) return;
+      state.dragging = true;
     }
-    if (state.dragging && state.activeTake) seek(tOf(x));
-    requestFrame();
+    if (e.pointerType === "mouse" || state.dragging) scrub(e);
   });
   function endDrag(e) {
+    if (!e.isPrimary) return;
+    if (pendingTouch) {
+      pendingTouch = null;
+      if (e.type === "pointerup" && state.activeTake) seek(tOf(xOf(e)));
+    }
     if (!state.dragging) return;
     state.dragging = false;
     if (e.pointerType !== "mouse") {

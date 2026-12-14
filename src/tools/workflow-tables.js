@@ -3,8 +3,9 @@ import { note, field } from "./workflow-kit.js";
 import { csv, receipt } from "./formats.js";
 import { scanFiles } from "./local-vision.js";
 
-export function parseCSV(input) {
+export function parseCSV(input, sourceRows) {
   const rows = [];
+  let number = 1;
   let row = [],
     cell = "",
     quoted = false;
@@ -20,7 +21,12 @@ export function parseCSV(input) {
       row.push(cell.replace(/\r$/, ""));
       cell = "";
       if (c === "\n") {
-        if (row.some((x) => x.trim())) rows.push(row);
+        // Keep spreadsheet row numbers even across blanks and quoted newlines.
+        if (row.some((x) => x.trim())) {
+          rows.push(row);
+          sourceRows?.push(number);
+        }
+        number++;
         row = [];
       }
     } else cell += c;

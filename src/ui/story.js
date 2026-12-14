@@ -1,4 +1,6 @@
 import { csv } from "../tools/formats.js";
+import { initTourClip } from "./tour-clip.js";
+import { pageTimeline } from "./scroll-motion.js";
 import { cue } from "./sfx.js";
 
 export function initStory(onComplete) {
@@ -8,16 +10,18 @@ export function initStory(onComplete) {
   const main = document.scrollingElement;
   const mast = document.querySelector(".mast");
   const pitch = $(".pitch");
+  const again = $("#again");
   const welcome = document.querySelector(".welcome");
   let completed = false;
   const config = { rows: JSON.parse(stage.querySelector(".slips").dataset.rows) };
   const opening = $(".opening");
+  const bridgePath = $(".bridge-path");
   const bridge = $(".bridge");
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const entries = all(".enter");
   const scroll = (top) => window.scrollTo({ top, behavior: motion.matches ? "instant" : "smooth" });
   const go = (el) => scroll(main.scrollTop + el.getBoundingClientRect().top - mast.offsetHeight - 6);
-  function pop() { if (active.paused) cue("tick"); }
+  function pop() { if (active.paused && clip.audio.paused) cue("tick"); }
   function click() { cue("close"); }
   const pending = new Set();
   function later(wait, fn) {
@@ -39,7 +43,7 @@ export function initStory(onComplete) {
     spark.style.setProperty("--delay", (i % 4) * 21 + "ms");
     $(".sparks").append(spark);
   }
-  // Reserve each line from the beginning, including the file. Revealing letters never moves the scroll target.
+  // Reserve each line from the beginning. Revealing letters never moves the scroll target.
   for (const el of all(".type")) {
     const line = el.textContent;
     const label = document.createElement("span");
@@ -62,13 +66,14 @@ export function initStory(onComplete) {
     el.classList.add("typing");
     function advance() {
       const count = Math.min(glyphs.length, 1 + Math.floor((performance.now() - start) / ms));
+      const audible = (count % 4 === 1 || count === glyphs.length) && inView(bubble);
       while (index < count) glyphs[index++].className = "ink";
-      if (index % 4 === 1 && inView(bubble)) cue("tick");
+      if (count % 4 === 1 && audible) cue("tick");
       if (index < glyphs.length) later(ms, advance);
       else {
         el.classList.remove("typing");
         bubble.classList.add("sent");
-        if (inView(bubble)) cue("click");
+        if (audible) cue("click");
         later(170, done);
       }
     }
@@ -86,9 +91,9 @@ export function initStory(onComplete) {
       return;
     }
     opening.classList.add("intro");
-    type($(".opening .type"), 43, () => {
+    type($(".opening .type"), 26, () => {
       opening.classList.add("waiting");
-      later(1260, () => {
+      later(920, () => {
         opening.classList.add("replied");
         pop();
         later(540, finishIntro);
@@ -113,17 +118,17 @@ export function initStory(onComplete) {
     const contact = () => {
       if (inView(bridge)) click();
       bridge.classList.add("lit");
-      $(".connect b").textContent = $(".connection-status").textContent = "Voice opens in chat.";
+      $(".connect b").textContent = $(".connection-status").textContent = "ToolDrawer opens in chat.";
       frame();
     };
     if (motion.matches) contact();
     else later(320, contact);
   }
-  function reveal(item) {
+  function reveal(item, visible) {
     if (item.closest("#lemon")) prepareLemon();
     item.classList.add("shown");
     const prompt = item.querySelector(".type");
-    if (prompt && !motion.matches && inView(item)) {
+    if (prompt && !motion.matches && visible) {
       item.classList.add("writing");
       type(prompt, 27, () => {
         item.classList.remove("writing");
@@ -136,42 +141,94 @@ export function initStory(onComplete) {
       });
     }
   }
-  function frame() {
-    // A hidden walkthrough has zero-size rectangles, not visible messages.
-    if (main.dataset.arrival !== "tour") {
-      clearTimeout(advanceTimer);
-      return;
+  const holdRate = .58;
+  let layout, holdAnimation, offset = 0, scheduled = 0;
+  // The tour changes size on rotation, font load and example changes. Measure
+  // it then, before revealing anything. Scrolling only needs the viewport.
+  function measure() {
+    if (!main.dataset.arrival) return;
+    const y = scrollY;
+    const position = el => el.getBoundingClientRect().top + y;
+    const start = position(opening), mastHeight = mast.offsetHeight;
+    const hold = motion.matches ? 0 : parseFloat(getComputedStyle(again).marginTop);
+    const rangeStart = start - mastHeight;
+    const rangeChanged = !layout || layout.hold !== hold || layout.start - layout.mast !== rangeStart;
+    layout = {
+      mast: mastHeight,
+      start,
+      pitch: position(pitch),
+      end: position(welcome),
+      // Offsets are relative to .opening and exclude the scrolling transform.
+      connector: start + bridgePath.offsetTop + bridgePath.offsetHeight,
+      hold,
+      items: entries.filter(el => !el.closest("[hidden]")).map(item => {
+        const box = item.getBoundingClientRect();
+        return { item, top: box.top + y, bottom: box.bottom + y };
+      }),
+    };
+    // The label changes while the plug is moving. Restarting the timeline on
+    // that resize flashes its resting position for one frame in mobile Safari.
+    if (rangeChanged) {
+      holdAnimation?.cancel();
+      holdAnimation = null;
+      offset = Math.min(Math.max(0, y - rangeStart) * holdRate, hold);
+      bridgePath.style.transform = "translateY(" + offset + "px)";
     }
-    const top = mast.offsetHeight, bottom = innerHeight, height = bottom - top;
-    if (!completed && pitch.getBoundingClientRect().top < bottom - 50) {
+    if (rangeChanged && hold > 0) {
+      try {
+        const timeline = pageTimeline();
+        if (timeline) holdAnimation = bridgePath.animate(
+          [{ transform: "translateY(0)" }, { transform: "translateY(" + hold + "px)" }],
+          { timeline, rangeStart: rangeStart + "px", rangeEnd: rangeStart + hold / holdRate + "px", fill: "both" },
+        );
+      } catch {
+        // A partially supported timeline still has the event-driven path.
+      }
+    }
+    frame();
+  }
+  function frame() {
+    if (!layout || main.dataset.arrival !== "tour") return;
+    const y = scrollY, top = y + layout.mast, bottom = y + innerHeight;
+    const height = bottom - top;
+    const progress = Math.max(0, top - layout.start);
+    if (!completed && layout.pitch < bottom - 50) {
       completed = true;
       onComplete();
     }
-    const atTools = welcome.getBoundingClientRect().top <= top + 1;
-    main.toggleAttribute("data-at-tools", atTools);
-    const progress = Math.max(0, top - opening.getBoundingClientRect().top);
-    if (!started && opening.getBoundingClientRect().top < bottom - Math.min(180, height * .3)) {
+    const atTools = layout.end <= top + 1;
+    if (main.hasAttribute("data-at-tools") !== atTools) main.toggleAttribute("data-at-tools", atTools);
+    if (!started && layout.start < bottom - Math.min(180, height * .3)) {
       started = true;
       intro();
     }
-    const hold = motion.matches ? 0 : Math.min(125, height * 0.16);
-    stage.style.setProperty("--hold-space", hold + "px");
-    bridge.style.setProperty("--hold", Math.min(progress * 0.58, hold) + "px");
+    const hold = Math.min(progress * holdRate, layout.hold);
+    if (!holdAnimation && hold !== offset) {
+      offset = hold;
+      bridgePath.style.transform = "translateY(" + hold + "px)";
+    }
     // On short screens let the connector scroll into view before it snaps shut.
-    if (!joined && progress > Math.min(80, height * 0.12) &&
-        bridge.getBoundingClientRect().bottom <= bottom + 8) connect();
-    for (const item of entries) {
-      if (item.classList.contains("shown")) continue;
-      const y = item.getBoundingClientRect().top;
-      if (y >= bottom - 50) continue;
-      if (y > top && !motion.matches) {
-        if (item.closest("#again") && !bridge.classList.contains("lit")) continue;
+    if (!joined && progress > Math.min(80, height * .12) &&
+        layout.connector + hold <= bottom + 8) connect();
+    for (const entry of layout.items) {
+      const { item } = entry;
+      if (entry.top >= bottom - 50 || item.classList.contains("shown")) continue;
+      if (entry.top > top && !motion.matches) {
+        if (again.contains(item) && !bridge.classList.contains("lit")) continue;
         if (item.previousElementSibling?.classList.contains("writing")) continue;
       }
-      reveal(item);
+      reveal(item, entry.bottom > top);
     }
   }
-  window.addEventListener("scroll", frame, { passive: true });
+  function onScroll() {
+    if (scheduled || !layout || main.dataset.arrival !== "tour") return;
+    if (main.hasAttribute("data-at-tools") && scrollY + layout.mast >= layout.end - 1) return;
+    scheduled = requestAnimationFrame(() => {
+      scheduled = 0;
+      frame();
+    });
+  }
+  window.addEventListener("scroll", onScroll, { passive: true });
   main.addEventListener("focusin", (e) => {
     const item = e.target.closest(".enter");
     if (item && !item.classList.contains("shown")) item.classList.add("shown");
@@ -185,11 +242,76 @@ export function initStory(onComplete) {
   // A swipe or wheel takes priority over the optional tap-to-advance.
   for (const event of ["wheel", "touchstart", "keydown"])
     main.addEventListener(event, () => clearTimeout(advanceTimer), { passive: true });
-  for (const link of all(".more-examples, .previews a")) link.onclick = event => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-    event.preventDefault();
-    go($(link.hash));
+  // The main tour works by scrolling. Open extra examples only on request.
+  const examples = $(".extra-examples");
+  const choices = all(".previews button");
+  function selectExample(target) {
+    const selected = target?.closest(".extra-examples section");
+    examples.hidden = !selected;
+    for (const choice of choices) {
+      const panel = document.getElementById(choice.getAttribute("aria-controls"));
+      choice.setAttribute("aria-expanded", String(panel === selected));
+      panel.hidden = panel !== selected;
+    }
+    pause();
+    measure();
+  }
+  for (const choice of choices) choice.onclick = () => {
+    const panel = document.getElementById(choice.getAttribute("aria-controls"));
+    selectExample(panel.hidden ? panel : null);
+    if (!panel.hidden) {
+      panel.focus({ preventScroll: true });
+      go(panel);
+    }
   };
+  $(".all-examples").onclick = () => {
+    const choice = $('.previews [aria-expanded="true"]');
+    selectExample(null);
+    choice.focus({ preventScroll: true });
+    go($("#examples"));
+  };
+  // Only the button contains the address. The underlying illustration is already
+  // masked, so the exported pixels never contain the original text.
+  const mask = $(".mask-address");
+  const saveCopy = $(".redact-save");
+  const maskStatus = $(".redact-status");
+  let copyUrl;
+  function setMasked(hidden) {
+    mask.setAttribute("aria-pressed", String(hidden));
+    $(".redact-instruction").textContent = hidden ? "Address hidden. Tap to undo." : "Tap the address to hide it.";
+    maskStatus.textContent = hidden ? "Check before sharing" : "Sample screenshot";
+    saveCopy.removeAttribute("href");
+    saveCopy.setAttribute("aria-disabled", "true");
+    if (hidden) prepareCopy();
+  }
+  async function prepareCopy() {
+    try {
+      if (!copyUrl) {
+        const image = new Image();
+        const svg = new XMLSerializer().serializeToString($(".order svg"));
+        image.src = "data:image/svg+xml," + encodeURIComponent(svg);
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = 880;
+        canvas.height = 436;
+        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        copyUrl = canvas.toDataURL("image/png");
+      }
+      if (mask.getAttribute("aria-pressed") !== "true") return;
+      saveCopy.href = copyUrl;
+      saveCopy.setAttribute("aria-disabled", "false");
+    } catch {
+      if (mask.getAttribute("aria-pressed") === "true")
+        maskStatus.textContent = "Couldn’t prepare the copy.";
+    }
+  }
+  mask.onclick = () => {
+    setMasked(mask.getAttribute("aria-pressed") !== "true");
+    pop();
+  };
+
+  // Going straight to the real tool is also a completed tour.
+  for (const link of all("#edit-demo a, .try-tool")) link.addEventListener("click", onComplete);
   const slider = $(".wipe input");
   slider.oninput = () => {
     slider.parentElement.style.setProperty("--split", slider.value + "%");
@@ -255,7 +377,9 @@ export function initStory(onComplete) {
     else link.removeAttribute("href");
   }
   updateSheet();
-  const takes = all("audio");
+  const clip = initTourClip($("#audio-sample"));
+  const takes = all("#voice audio");
+  clip.audio.onplay = () => active.pause();
   const voiceChoice = $("#voice-choice");
   const play = $("#play");
   const seek = $("#seek");
@@ -295,6 +419,7 @@ export function initStory(onComplete) {
   }
   async function start() {
     error.textContent = "";
+    clip.audio.pause();
     const track = active;
     if (track.error) track.load();
     try {
@@ -350,13 +475,20 @@ export function initStory(onComplete) {
     active.currentTime = (duration * seek.value) / 1000;
     time();
   };
+  function pause() {
+    active.pause();
+    clip.audio.pause();
+  }
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) active.pause();
+    if (document.hidden) pause();
   });
   function replay() {
     cancelTimers();
     active.pause();
     select(0);
+    clip.reset();
+    selectExample(null);
+    setMasked(false);
     slider.value = 50;
     slider.oninput();
     amounts.forEach((field, i) => (field.value = config.rows[i][3]));
@@ -364,17 +496,17 @@ export function initStory(onComplete) {
     joined = false;
     bridge.classList.remove("on", "lit");
     $(".connection-status").textContent = "";
-    $(".connect b").textContent = "Scroll to see how";
+    $(".connect b").textContent = "Scroll to try it";
     // Reset the viewport before evaluating which messages are already in view.
     window.scrollTo({ top: main.scrollTop + opening.getBoundingClientRect().top - mast.offsetHeight - 6, behavior: "instant" });
-    opening.classList.remove("ready", "waiting", "replied");
+    opening.classList.remove("intro", "ready", "waiting", "replied");
     entries.forEach((el) => el.classList.remove("shown", "writing"));
     all(".typing,.ink,.sent").forEach((el) => el.classList.remove("typing", "ink", "sent"));
     started = false;
-    frame();
+    measure();
   }
   $(".restart").onclick = () => {
-    $(".file").focus({ preventScroll: true });
+    stage.focus({ preventScroll: true });
     replay();
   };
   motion.addEventListener("change", () => {
@@ -387,7 +519,7 @@ export function initStory(onComplete) {
         connect();
       }
     }
-    frame();
+    measure();
   });
   const dialog = $("#script");
   for (const button of all(".file")) button.onclick = () => {
@@ -399,15 +531,23 @@ export function initStory(onComplete) {
     const box = dialog.getBoundingClientRect();
     if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) dialog.close();
   };
-  frame();
-  new ResizeObserver(frame).observe(stage);
+  measure();
+  const resize = new ResizeObserver(measure);
+  for (const element of [stage, mast, opening, bridge]) resize.observe(element);
   return {
+    start: frame,
+    selectExample,
     replay,
-    pause: () => active.pause(),
+    pause,
     stop() {
+      holdAnimation?.cancel();
+      holdAnimation = null;
+      layout = null;
+      cancelAnimationFrame(scheduled);
+      scheduled = 0;
       cancelTimers();
       visibility.disconnect();
-      active.pause();
+      pause();
     },
   };
 }

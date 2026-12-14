@@ -1,5 +1,5 @@
 import { mixMono } from "./mono.js";
-import { transport } from "./transport.js";
+import { transport, waveform } from "./transport.js";
 import { createEngine } from "./engine.js";
 import { encodeWav, splitSentences } from "./voice.js";
 import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
@@ -59,22 +59,6 @@ export async function mono(file, rate) {
   }
   return mixMono(buffer);
 }
-function waveform(data) {
-  const canvas = el("canvas", "signal");
-  canvas.width = 1200;
-  canvas.height = 160;
-  const g = canvas.getContext("2d"),
-    step = data.length / 240;
-  g.fillStyle = "#ff7745";
-  for (let i = 0; i < 240; i++) {
-    let max = 0;
-    for (let j = Math.floor(i * step); j < (i + 1) * step; j += Math.max(1, Math.floor(step / 160)))
-      max = Math.max(max, Math.abs(data[j]));
-    const y = Math.max(1, Math.sqrt(max) * 78);
-    g.fillRect(i * 5, 80 - y, 3, 2 * y);
-  }
-  return canvas;
-}
 let noiseModel;
 async function loadNoiseModel() {
   const url = "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js";
@@ -117,6 +101,8 @@ async function denoise(ctx, pcm, model) {
   before.ariaPressed = "false";
   after.ariaPressed = "true";
   const compare = line(before, after);
+  compare.setAttribute("role", "group");
+  compare.setAttribute("aria-label", "Compare recordings");
   arrows(compare, "ArrowLeft", "ArrowRight");
   function choose(next) {
     if (selected === next) return;
@@ -133,14 +119,15 @@ async function denoise(ctx, pcm, model) {
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
   }
-  const result = el("span", "note");
-  result.role = "status";
+  const hint = "Switch tracks as you listen to compare them.";
+  const result = el("span", "note", hint);
+  result.setAttribute("aria-live", "polite");
   const edit = button("Shorten pauses", () => {
     if (shorter.parentNode) {
       choose(clean);
       shorter.remove();
       edit.textContent = "Shorten pauses";
-      result.textContent = "";
+      result.textContent = hint;
       return;
     }
     if (!shortened) {
@@ -160,10 +147,11 @@ async function denoise(ctx, pcm, model) {
   });
   const plot = el("div", "plot");
   plot.append(display);
+  const deck = transport(player, plot, { action: edit });
+  deck.append(result);
   ctx.show(
     compare,
-    transport(player, plot),
-    line(edit, result),
+    deck,
     line(download, button("Transcribe", () => ctx.openLocal("transcribe", selected.file))),
   );
 }
@@ -544,7 +532,7 @@ export function narrate(ctx, text) {
               play(next);
             }
           };
-          const deck = transport(media, undefined, true);
+          const deck = transport(media, undefined, { speed: true });
           deck.role = "group";
           deck.ariaLabel = "Chapter " + (i + 1);
           media.onplay = () => {
