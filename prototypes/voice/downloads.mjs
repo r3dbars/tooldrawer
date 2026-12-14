@@ -52,6 +52,7 @@ async function getFile(url){
   let bytes=cached;
   const valid=async data=>Array.from(await sha256(new Uint8Array(data)),b=>b.toString(16).padStart(2,"0")).join("")===assets.get(url);
   if(!bytes || !await valid(bytes)){
+    if(models.has(url))postMessage({id:models.get(url),percent:0});
     const response=await fetch(url,{credentials:"omit",signal:AbortSignal.timeout(110000)});
     if(response.status!==200)throw Error("Voice file unavailable");
     bytes=await readWeights(response,models.get(url));
@@ -68,6 +69,7 @@ function download(url){
     if(models.has(url)) postMessage({id:models.get(url),percent:100});
     return file;
   }).catch(error=>{
+    if(models.has(url))postMessage({id:models.get(url),percent:-1});
     transfers.delete(url);
     throw error;
   }));

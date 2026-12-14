@@ -1,6 +1,6 @@
 let ac = null;
 
-function getAudioContext() {
+export function getAudioContext() {
   if (document.documentElement.dataset.sound !== "on") return null;
   try {
     if (!ac || ac.state === "closed") {
@@ -94,8 +94,10 @@ export function cue(kind) {
   }
 }
 
-// Sound stays off until the user opts in. Some chat hosts disable storage.
-export function setupSound() {
+// Each surface sets its initial preference. Some chat hosts disable storage.
+let effectVolume = 1;
+export function setupSound({ defaultOn = false, storageKey = "td-sound", volume = 1 } = {}) {
+  effectVolume = volume;
   const button = document.getElementById("sound");
   if (!button) return;
   function apply(on) {
@@ -103,14 +105,17 @@ export function setupSound() {
     button.setAttribute("aria-pressed", String(on));
     button.title = on ? "Turn off sound effects" : "Turn on sound effects";
   }
-  let enabled = false;
-  try { enabled = localStorage.getItem("td-sound") === "on"; } catch {}
+  let enabled = defaultOn;
+  try {
+    const saved = localStorage.getItem(storageKey);
+    if (saved !== null) enabled = saved === "on";
+  } catch {}
   apply(enabled);
   button.addEventListener("click", () => {
     enabled = !enabled;
     if (!enabled) powerChime(false);
     apply(enabled);
-    try { localStorage.setItem("td-sound", enabled ? "on" : "off"); } catch {}
+    try { localStorage.setItem(storageKey, enabled ? "on" : "off"); } catch {}
     if (enabled) powerChime(true);
   });
 }
@@ -121,7 +126,7 @@ function playEffect(ctx, buffer) {
   const src = ctx.createBufferSource();
   const gain = ctx.createGain();
   src.buffer = buffer;
-  gain.gain.value = 10 ** (-2 / 20);
+  gain.gain.value = effectVolume * 10 ** (-2 / 20);
   src.connect(gain).connect(ctx.destination);
   src.onended = () => activeEffects.delete(src);
   src.start();

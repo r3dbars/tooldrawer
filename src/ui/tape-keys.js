@@ -5,13 +5,13 @@ import { keySound } from "./sfx.js";
 const selector = '[data-panel="voice"] :is(button,summary), #voiceModes button, #sound';
 const pitches = { "v-playBtn": .85, "v-wavBtn": 1.05, "v-audition": .94 };
 
-export function setupTapeKeys() {
+export function setupTapeKeys({ useThock = () => true } = {}) {
   const held = new Map();
   const pending = new Map();
   function press(key, input) {
     if (!key || key.disabled || held.has(input) || key.hasAttribute("data-down")) return;
     const pitch = pitches[key.id] ?? (key.matches(".skip") ? 1.14 : 1);
-    const audible = key.id !== "sound" && document.documentElement.dataset.sound === "on";
+    const audible = useThock(key) && key.id !== "sound" && document.documentElement.dataset.sound === "on";
     const start = performance.now();
     held.set(input, { key, start, pitch, audible });
     key.setAttribute("data-down", "");

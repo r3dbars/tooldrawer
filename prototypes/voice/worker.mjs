@@ -1,6 +1,6 @@
 import { load } from "./models.mjs";
 import { packVoice } from "./voice-pcm.js";
-import { encodeWav } from "./encode-wav.js";
+
 
 // HTTP on a private tailnet lacks Web Crypto. Keep the same integrity checks.
 // Install the message handler synchronously, before any asynchronous import.
@@ -29,19 +29,47 @@ self.fetch = async (url,options) => {
   if(!file)return send(url,options);
   return new Response(file,{headers:{"Content-Length":String(file.size)}});
 };
+// Start with a short phrase, then favor sentence boundaries for prosody.
+function phrases(text){
+  const lines=[];
+  let line="";
+  for(const word of text.split(/\s+/u)){
+    const max=lines.length?145:58;
+    if(line && line.length+1+word.length>max){lines.push(line);line=""}
+    // Split unusually long tokens without dropping Unicode characters.
+    const chars=Array.from(word);
+    for(let i=0;i<chars.length;i+=145){
+      if(i){lines.push(line);line=""}
+      line+=(line?" ":"")+chars.slice(i,i+145).join("");
+    }
+    if(/[.!?][”"’)]?$/.test(word) || (!lines.length && line.length>22 && /[,;:]$/.test(word))){
+      lines.push(line);line="";
+    }
+  }
+  if(line)lines.push(line);
+  return lines;
+}
+const recent=new Map();
 let loading;
 self.onmessage = async ({data:{id,voice,text,job},ports}) => {
   downloads ??= ports[0];
   try {
     const infer = await (loading ??= prepare(id));
     if (!text) return postMessage({ready:true});
-    const chunks=[];
-    for (const line of text.replace(/\s+/gu," ").match(/.{1,145}(?:\s+|$)|.{1,145}/gu) || []) {
-      if (!line.trim()) continue;
-      const samples=await infer(line.trim(),voice);
-      chunks.push(packVoice(samples,24000).audio);
+    const lines=phrases(text);
+    postMessage({job,total:lines.length,units:lines.map(line=>line.length+8)});
+    for(const [index,line] of lines.entries()){
+      const key=voice+" "+line;
+      const start=performance.now();
+      let part=recent.get(key);
+      const cached=!!part;
+      if(!part){
+        part=packVoice(await infer(line,voice),24000);
+        if(recent.size>=16)recent.delete(recent.keys().next().value);
+        recent.set(key,part);
+      }
+      postMessage({job,index,total:lines.length,line,part,cached,render:(performance.now()-start)/1000});
     }
-    postMessage({job,blob:encodeWav(chunks,24000)});
   } catch(error) {
     console.error(error.message);
     postMessage({error:true,job});

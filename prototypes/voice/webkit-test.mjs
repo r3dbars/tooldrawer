@@ -14,7 +14,7 @@ try {
   const tap = selector => page.locator(selector).tap();
   await tap("#play");
   await page.waitForFunction(() => document.querySelector("audio").currentTime > 0.08);
-  await tap("textarea");
+  await tap("#edit");
   await page.locator("textarea").fill("The train stopped by the lake.");
   for (const name of ["Heart", "Jasper", "Rosie"]) {
     if (name !== "Heart") {

@@ -49,24 +49,66 @@ h3 span{font-weight:500;color:var(--muted);font-size:13px;margin-left:8px;letter
 .item strong{font-size:15px}.item small{font-size:12px}
 .item [aria-pressed=true] strong{color:var(--purple)}.item [aria-pressed=true] strong:after{content:" ✓"}
 .hear{background:var(--lilac);color:var(--purple);padding:0;width:44px;border-radius:50%;font-size:16px}
+ .sample-wave{display:none;height:15px;gap:2px;align-items:center}
+.item.previewing .sample-wave{display:flex}
+.item.previewing .pick small{display:none}
+.sample-wave i{height:12px;width:3px;border-radius:3px;background:var(--purple);transform:scaleY(.48)}
+.sample-wave i:nth-child(3n){height:8px}
+.sample-wave i:nth-child(4n+1){height:6px}
+.sample-wave i:nth-child(5){height:14px;background:#ff632b}
+@media(prefers-reduced-motion:no-preference){
+  .sample-wave i{animation:voicePulse .38s ease-in-out infinite alternate;animation-delay:calc(var(--n) * -137ms)}
+  @keyframes voicePulse{from{transform:scaleY(.28)}to{transform:scaleY(1)}}
+}
 .hear.on{background:var(--purple);color:white}
 #notice{color:#a93008;font-size:13px}
 @media(max-width:560px){dialog{margin:auto auto 0;border-radius:26px 26px 0 0}body:has(dialog[open]){overflow:hidden}}
 @media(max-width:358px){body{padding-inline:12px}.grid{grid-template-columns:1fr}.actions{gap:7px}.actions>*{padding-inline:8px}}
 @media(prefers-reduced-motion:no-preference){dialog[open]{animation:rise .19s ease-out}@keyframes rise{from{transform:translateY(16px);opacity:.45}}}
-#done{display:none}.pad:focus-within #done{display:block;margin-left:auto}
+#done{display:none}.pad:has(textarea:focus, #done:focus) #done{display:block;margin-left:auto}
+#track{position:relative;user-select:none;-webkit-user-select:none;touch-action:none;cursor:pointer}
+#track canvas{touch-action:none}
+#track::after{content:"";pointer-events:none;position:absolute;left:var(--head,16px);top:10px;height:66px;width:3px;border-radius:3px;background:#ff632b;box-shadow:0 0 0 1px #60214575,0 1px 5px #26134599;transform:translateX(-50%)}
+#reader{height:var(--box-height,130px);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;letter-spacing:-.42px;font-size:18px;line-height:1.44;position:relative;scrollbar-width:thin;overscroll-behavior:contain}
+#reader span.current{color:#311486;background:#e4d8ff;border-radius:5px;box-shadow:0 0 0 2px #e4d8ff;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+#track.dragging{cursor:grabbing}
+#reader{cursor:text}
+#track .line{user-select:none}
+#track::after{z-index:1;transition:width .12s ease,height .12s ease,top .12s ease}
+#track.dragging::after{width:5px;height:72px;top:7px}
+@property --filled{syntax:"<percentage>";inherits:false;initial-value:0%}
+body #track.loading{transition:--filled .28s ease-out;background:linear-gradient(90deg,#5424df calc(var(--filled) - 2px),#413f49 calc(var(--filled) + 2px));box-shadow:inset 0 2px 7px #19122980}
+@media(prefers-reduced-motion:reduce){#track::after{transition:none}}
+
+#note:empty{display:none}
+#preparing:not([hidden]){margin:19px auto 0;display:flex;justify-content:center;gap:9px;align-items:center;color:var(--muted);font-size:13px;font-weight:540}
+#preparing progress{width:68px;appearance:none;border:0;height:4px;border-radius:5px;overflow:hidden;background:#e4dafc}
+#preparing progress::-webkit-progress-bar{background:#e4dafc}
+#preparing progress::-webkit-progress-value{background:var(--purple);border-radius:5px;transition:width .25s}
+#preparing progress::-moz-progress-bar{background:var(--purple)}
+#preparing progress:indeterminate{display:none}
+#preparing span,#status{display:inline-flex;align-items:center;gap:7px}
+#preparing span:before,#track.loading #status:not(:empty):before{
+  content:"";width:10px;height:10px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rotate .8s linear infinite
+}
+#preparing span:before{color:var(--purple)}
+#track.loading #status{font-variant-numeric:tabular-nums}
+#track.loading #status:not(:empty){background:#24165070;padding:3px 9px;border-radius:18px;margin:-3px 0}
+@keyframes rotate{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#preparing span:before,#track.loading #status:not(:empty):before{animation:none}}
 </style>
 <header><span role="img" aria-label="ToolDrawer"><!--wordmark--></span></header>
 <main>
 <section><img src="/app.webp" alt=""><h1>Read aloud</h1></section>
-<div class="pad"><textarea aria-label="Text to read aloud" maxlength="700" rows="4" placeholder="Type or paste your text here.">The first light of morning spilled across the bay.</textarea>
-<div class="line"><span id="count"></span><button id="done">Done</button><button id="example" hidden>Try sample</button></div></div>
+<div class="pad"><textarea aria-label="Text to read aloud" rows="4" placeholder="Type or paste your text here.">The first light of morning spilled across the bay.</textarea>
+<div id="reader" hidden></div><div class="line"><span id="count"></span><button id="edit" hidden>Edit text</button><button id="done">Done</button><button id="example" hidden>Try sample</button></div></div>
 <button id="choose" aria-haspopup="dialog"></button>
 <div id="track"><canvas role="slider" tabindex="0" aria-label="Playback position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></canvas>
 <div class="line"><span id="now">0:00</span><span id="status" role="status"></span><span id="total">0:00</span></div></div>
 <div class="actions"><button id="play">▶ Play</button><select aria-label="Speed"><option value="0.8">0.8×</option><option value="1" selected>1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select><a id="save" aria-disabled="true">↓ Save</a></div>
-<p id="note">Your text stays on this device.</p>
+<div id="preparing" hidden><span role="status"></span><progress aria-label="Voice download" max="100"></progress></div>
+<p id="note"></p>
 <button id="listen" hidden></button><audio playsinline></audio>
 </main>
-<dialog aria-labelledby="title"><div class="sheet-title"><div><h2 id="title">Choose a voice</h2><small>Tap ▶ to listen. Tap a name to choose.</small><div id="notice" role="status"></div></div><button id="close">Done</button></div><div id="voices"></div></dialog>
-<script type="module" src="/picker.js"></script></html>
+<dialog aria-labelledby="title"><div class="sheet-title"><div><h2 id="title">Choose a voice</h2><div id="notice" role="status"></div></div><button id="close">Done</button></div><div id="voices"></div></dialog>
+<!--keys--><script type="module" src="/picker.js"></script></html>
