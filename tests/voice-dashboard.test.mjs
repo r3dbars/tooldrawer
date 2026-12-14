@@ -87,6 +87,7 @@ test("every series is a Voice event with schema actions and excludes local, audi
 test("QA windows exclude whole UTC seconds in half-open bounds and keep the gaps", () => {
   assert.deepEqual(QA_WINDOWS.map((w) => w.from.slice(11, 19) + "-" + w.to.slice(11, 19)), [
     "20:13:00-20:14:30", "20:14:30-20:16:55", "20:16:55-20:19:10", "20:48:10-20:51:30", "20:24:00-20:25:58",
+    "21:29:40-21:30:15", "21:31:16-21:34:38", "21:39:51-21:41:46", "21:42:16-21:43:38", "21:43:47-21:44:44", "21:46:43-21:47:33", "21:49:17-21:50:20",
   ]);
   assert.ok(QA_WINDOWS.every((w) => w.from.startsWith("2026-12-14T")));
   const qa = outsideQa(QA_WINDOWS);

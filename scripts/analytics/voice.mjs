@@ -4,15 +4,24 @@ import { handoffs } from "./handoffs.mjs";
 import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 
-const columns = ["uuid","timestamp","distinct_id","event","release","surface","client","tool","action",
+// Exports saved before app_build joined the projection still parse. Only --build needs it.
+const legacyColumns = ["uuid","timestamp","distinct_id","event","release","surface","client","tool","action",
   "run","call_id","outcome","$mcp_client_name","$mcp_tool_name","player","chunks","edited","reused",
   "ms","audio_s","warm","backend","silent"];
+const columns = [...legacyColumns,"app_build"];
 const panelEvents = ["td_host","td_run_started","td_run_finished","td_playback","td_export","td_action_taken",
   "td_feedback","td_artifact","td_issue"];
 const mcpClients = ["openai","chatgpt"];
 const controlActions = ["paused","resumed","replayed","seek","speed","ended"];
 const id = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const limit = 500;
+const buildPattern = /^[0-9a-f]{12}$/;
+
+function checkBuild(build) {
+  if (build != null && !(typeof build === "string" && buildPattern.test(build)))
+    throw Error("--build needs the 12 lowercase hex characters of the panel's app_build");
+  return build ?? null;
+}
 
 // Accept only real calendar instants with an explicit zone. Date.parse reads a
 // zone-less time in the local zone and rolls 30 February into March.
@@ -52,29 +61,35 @@ export function voiceQuery(sha, from, to) {
 }
 
 // Accept the connector's pipe-delimited text, a HogQL response with exactly this
-// projection, or a flat array of projected objects. Paged, partial or reshaped
-// exports are refused rather than scored.
+// projection or the older one without app_build, or a flat array of projected
+// objects. Paged, partial or reshaped exports are refused rather than scored.
+// legacy is true only when the export's own header shows it predates app_build.
 function exportRows(input) {
-  let rows = input, names;
+  let rows = input, names, projection = columns;
+  const same = (a,b) => Array.isArray(a) && a.length === b.length && a.every((n,i) => n === b[i]);
   if (!Array.isArray(input)) {
     if (!input || typeof input !== "object") throw Error("Expected a PostHog export");
     if (input.hasMore || input.next || input.error || Number(input.offset ?? 0) !== 0)
       throw Error("Incomplete export: it is paged, offset or reports an error");
-    if (typeof input.results === "string") rows = connectorRows(input.results, columns);
-    else {
+    if (typeof input.results === "string") {
+      if (!input.results.split(/\r?\n/).includes(columns.join("|"))) projection = legacyColumns;
+      rows = connectorRows(input.results, projection);
+    } else {
       ({results:rows, columns:names} = input);
-      if (names !== undefined && !(Array.isArray(names) && names.length === columns.length &&
-          names.every((n,i) => n === columns[i]))) throw Error("Export columns do not match the voice query");
+      if (names !== undefined) {
+        if (same(names,legacyColumns)) projection = legacyColumns;
+        else if (!same(names,columns)) throw Error("Export columns do not match the voice query");
+      }
     }
   }
   if (!Array.isArray(rows)) throw Error("Expected export results");
   if (rows.length > limit) throw Error("Incomplete export: more than "+limit+" rows. Narrow the window");
-  return rows.map(row => {
-    if (Array.isArray(row) && names && row.length === columns.length)
-      return Object.fromEntries(columns.map((k,i) => [k,row[i]]));
+  return {legacy:projection === legacyColumns, rows:rows.map(row => {
+    if (Array.isArray(row) && names && row.length === projection.length)
+      return Object.fromEntries(projection.map((k,i) => [k,row[i]]));
     if (row && typeof row === "object" && !Array.isArray(row)) return row;
     throw Error("Malformed export row");
-  });
+  })};
 }
 
 function groupRuns(events) {
@@ -91,7 +106,14 @@ function groupRuns(events) {
     groups.get(key).push({ ...p, event, time:Date.parse(timestamp) });
   }
   const runs = [];
+  let standaloneRestores = 0;
   for (const group of groups.values()) {
+    // A previously generated take can be restored inside this window. Keep
+    // the receipt visible without inventing a new generation attempt.
+    if (group.every(r => r.event === "td_artifact" && r.action === "restored")) {
+      standaloneRestores++;
+      continue;
+    }
     group.sort((a,b) => a.time - b.time);
     const select = (name, action) => group.filter(r => r.event === "td_"+name && (!action || r.action === action));
     const starts = select("run_started"), ends = select("run_finished");
@@ -130,7 +152,27 @@ function groupRuns(events) {
         !(r.time >= play[0]?.time)).length,
     });
   }
-  return {runs:runs.sort((a,b) => a.time - b.time), unbound};
+  return {runs:runs.sort((a,b) => a.time - b.time), unbound, standaloneRestores};
+}
+
+// Classify the whole run together. Never move just a block or an ending
+// into another cohort when its panel version is missing or inconsistent.
+export function panelVersions(events, build) {
+  if (!checkBuild(build)) throw Error("Missing panel version");
+  const groups = new Map();
+  for (const row of events) {
+    const p = row.properties;
+    if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai") continue;
+    const key = JSON.stringify([p.release, row.distinct_id, p.run]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  const matching = [], other = [];
+  for (const group of groups.values()) {
+    const bucket = group.every(r => r.properties.app_build === build) ? matching : other;
+    for (const row of group) bucket.push(row);
+  }
+  return { matching:voiceSummary(matching), stale_or_unknown:voiceSummary(other) };
 }
 
 export function voiceSummary(events) {
@@ -143,13 +185,19 @@ export function voiceSummary(events) {
     no_playback_observed:ready.filter(r=>!r.blocks && !r.starts).length};
 }
 
-export function verifyVoice(input, sha, from, to, recipe, {controls=false} = {}) {
+// With build, every in-scope panel run start and finish must carry exactly that
+// app_build. A missing, "unknown" or different value fails the app_build check.
+export function verifyVoice(input, sha, from, to, recipe, {controls=false, build=null} = {}) {
   const [lo,hi] = windowFor(sha,from,to);
   if (!["nova","george","retry","inspect"].includes(recipe)) throw Error("Unknown recipe");
   if (typeof controls !== "boolean") throw Error("controls must be true or false");
   if (controls && !["nova","george"].includes(recipe)) throw Error("Control checks require the nova or george recipe");
-  const rows = exportRows(input);
+  build = checkBuild(build);
+  if (build && recipe === "inspect") throw Error("Build checks require the nova, george or retry recipe");
+  const {rows, legacy} = exportRows(input);
+  if (build && legacy) throw Error("This export has no app_build column. Rerun --query and export again");
   const ids = new Set(), visits = new Map(), events = [];
+  const builds = {matched:0, missing:0, mismatched:0};
   let outside = 0;
   for (const row of rows) {
     const {uuid, timestamp, distinct_id, event} = row, ms = parseInstant(timestamp);
@@ -168,12 +216,16 @@ export function verifyVoice(input, sha, from, to, recipe, {controls=false} = {})
       outside++;
       continue;
     }
+    if (build && (event === "td_run_started" || event === "td_run_finished")) {
+      const b = row.app_build;
+      builds[b === build ? "matched" : b == null || b === "" || b === "unknown" ? "missing" : "mismatched"]++;
+    }
     if (!visits.has(distinct_id)) visits.set(distinct_id, visits.size+1);
     const properties = normalizeProperties(row);
     properties.visit = visits.get(distinct_id);
     events.push({event, uuid, timestamp:new Date(ms).toISOString(), distinct_id, properties});
   }
-  const {runs,unbound} = groupRuns(events);
+  const {runs,unbound,standaloneRestores} = groupRuns(events);
   const linked = handoffs(events);
   const offers = events.filter(e => e.event === "$mcp_tool_call" && e.properties.outcome === "panel_offered")
     .map(e => Date.parse(e.timestamp));
@@ -181,6 +233,7 @@ export function verifyVoice(input, sha, from, to, recipe, {controls=false} = {})
   if (recipe !== "inspect") {
     const [a,b] = runs, checks = {export_scope:!outside, unbound_events:!unbound,
       two_runs_one_visit:runs.length === 2 && a.visit === b.visit && a.time < b.time};
+    if (build) checks.app_build = builds.matched > 0 && !builds.missing && !builds.mismatched;
     const ready = (r,n,reused,player) => r.outcome === "ready" && r.script && r.chunks === n && r.reused === reused &&
       r.generation_ms !== null && r.edited === (reused>0) && r.audio_s > 0 && r.silent === false && r.playback_ms !== null &&
       (player ? r.player === player : !!r.player) && !r.blocks;
@@ -214,25 +267,37 @@ export function verifyVoice(input, sha, from, to, recipe, {controls=false} = {})
     }
     failed = Object.keys(checks).filter(k => !checks[k]);
   }
-  return {sha,from,to,recipe,controls_required:controls,panel_checks_passed:failed && !failed.length,
+  return {sha,from,to,recipe,controls_required:controls,build_required:build,build_rows:build ? builds : null,
+    panel_checks_passed:failed && !failed.length,
     failed_checks:failed, offers:linked.offered, linked_starts:linked.run_started, unbound,
-    source_rows:rows.length, out_of_scope:outside, runs:runs.map(r=>({...r,time:new Date(r.time).toISOString()}))};
+    source_rows:rows.length, out_of_scope:outside, standalone_restores:standaloneRestores, runs:runs.map(r=>({...r,time:new Date(r.time).toISOString()}))};
 }
 
 const usage = "Usage: node scripts/analytics/voice.mjs --query SHA FROM TO\n" +
-  "       node scripts/analytics/voice.mjs nova|george|retry|inspect SHA FROM TO [--controls] < export";
-function main(argv) {
-  const flags = argv.filter(a => a.startsWith("-")), args = argv.filter(a => !a.startsWith("-"));
-  if (flags.length === 1 && flags[0] === "--query" && args.length === 3) return console.log(voiceQuery(...args));
-  // An unknown or misspelt flag must never fall back to the lenient historical check.
+  "       node scripts/analytics/voice.mjs nova|george|retry|inspect SHA FROM TO [--controls] [--build APP_BUILD] < export";
+// Returns {query:[SHA,FROM,TO]} or {mode,sha,from,to,controls,build}.
+export function voiceArgs(argv) {
+  const at = argv.indexOf("--build"), build = at < 0 ? null : argv[at+1];
+  if (at >= 0 && (typeof build !== "string" || build.startsWith("-"))) throw Error(usage);
+  const rest = at < 0 ? argv : [...argv.slice(0,at), ...argv.slice(at+2)];
+  const flags = rest.filter(a => a.startsWith("-")), args = rest.filter(a => !a.startsWith("-"));
+  if (at < 0 && flags.length === 1 && flags[0] === "--query" && args.length === 3) return {query:args};
+  // An unknown or misspelt flag, or a second --build, must never fall back to a lenient check.
   if (args.length !== 4 || flags.some(f => f !== "--controls")) throw Error(usage);
   const [mode,sha,from,to] = args;
+  return {mode,sha,from,to,controls:flags.includes("--controls"),build:checkBuild(build)};
+}
+
+function main(argv) {
+  const cli = voiceArgs(argv);
+  if (cli.query) return console.log(voiceQuery(...cli.query));
+  const {mode,sha,from,to,controls,build} = cli;
   const text = readFileSync(0,"utf8").replace(/^\uFEFF/,"");
   if (!text.trim()) throw Error("Pipe the saved PostHog export to standard input");
   let input;
   try { input = JSON.parse(text); }
   catch { input = {results:text}; } // The connector's raw text still needs its exact header.
-  const report = verifyVoice(input,sha,from,to,mode,{controls:flags.includes("--controls")});
+  const report = verifyVoice(input,sha,from,to,mode,{controls,build});
   console.log(JSON.stringify(report,null,2));
   if (report.panel_checks_passed === false) process.exitCode = 1;
 }

@@ -35,9 +35,19 @@ export function requiredTitles(mode) {
 export function verifySuite(data, mode) {
   const required = requiredTitles(mode);
   const flatten = s => [...(s.specs ?? []), ...(s.suites ?? []).flatMap(flatten)];
-  const specs = flatten(data);
-  const missing = required.filter(text => !specs.some(s=>s.title.includes(text) &&
-    s.tests.some(t=>t.status==="expected" && t.results.length===1 && t.results[0].status==="passed")));
+  const passing = flatten(data).filter(s => s.tests.some(t=>t.status==="expected" &&
+    t.results.length===1 && t.results[0].status==="passed"));
+  // Each passing spec certifies at most one required title (bipartite matching),
+  // so a single test whose title names several scenarios cannot stand in for all of them.
+  const owner = new Map();
+  const claim = (text, seen) => passing.some(s => {
+    if (!s.title.includes(text) || seen.has(s)) return false;
+    seen.add(s);
+    if (owner.has(s) && !claim(owner.get(s), seen)) return false;
+    owner.set(s, text);
+    return true;
+  });
+  const missing = required.filter(text => !claim(text, new Set()));
   if (missing.length || data.stats.unexpected || data.stats.flaky || data.stats.skipped)
     throw Error("Incomplete Voice suite. Missing required passes: " + missing.join(", "));
   return {passed:data.stats.expected, required:required.length};

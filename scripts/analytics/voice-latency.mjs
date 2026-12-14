@@ -3,12 +3,16 @@
 // runs, the generation time. Percentiles use nearest rank, ceil(n × p / 100). Tails below
 // the observation floors in docs/voice-verification.md are labelled, never hidden, and
 // every row keeps its outcomes, including runs with no ending, beside its timings.
+// A run with no ending counts as `incomplete` and, as in voiceOutcomes, as `pending` until
+// graceMs after its start, measured from `now` or the latest voice event, then `unresolved`.
 // Output holds allowlisted categories and counts only: no ids, timestamps or free text.
 import { eventSchema } from "../../src/worker/observability.js";
+import { VOICE_GRACE_MS } from "./voice-outcomes.mjs";
 
 export const PERCENTILES = Object.freeze([50, 90, 95, 99]);
 export const TAIL_FLOORS = Object.freeze({ p90: 100, p95: 200, p99: 1000 });
-export const OUTCOMES = Object.freeze([...eventSchema.actions.run_finished, "incomplete"]);
+// `incomplete` counts every run with no ending. `pending` and `unresolved` split it by grace period.
+export const OUTCOMES = Object.freeze([...eventSchema.actions.run_finished, "incomplete", "pending", "unresolved"]);
 
 const ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const EVENTS = new Set(["td_run_started", "td_run_finished", "td_playback", "td_artifact"]);
@@ -69,13 +73,18 @@ const cmp = (a, b) =>
 
 /**
  * @param {Array<{event:string, uuid:string, distinct_id:string, timestamp:string, properties:object}>} events
+ * @param {{graceMs?: number, now?: number|string}} [opts] Cutoff for runs with no ending:
+ *   `pending` until graceMs (default VOICE_GRACE_MS) after the start, then `unresolved`. `now`
+ *   is epoch ms or an ISO time; without a valid one the latest accepted voice event is used.
+ *   An invalid or negative graceMs falls back to the default.
  * @returns {{rows: object[], excluded: Record<string, number>, data_quality: Record<string, number>, method: object}}
  */
-export function voiceLatency(events) {
+export function voiceLatency(events, { graceMs = VOICE_GRACE_MS, now } = {}) {
   const excluded = { invalid: 0, duplicate_events: 0, unbound: 0 };
   const data_quality = { orphan_runs: 0, repeated_run_starts: 0, conflicting_endings: 0, conflicting_cohort: 0 };
   const seen = new Set();
   const runs = new Map(), pages = new Map();
+  let latest = -Infinity;
 
   for (const e of Array.isArray(events) ? events : []) {
     if (e?.event === "td_tool_opened" && e.properties?.tool === "voice" && e.properties.surface === "web" &&
@@ -96,6 +105,7 @@ export function voiceLatency(events) {
       continue;
     }
     seen.add(e.uuid);
+    latest = Math.max(latest, time);
     if (typeof p.run !== "string" || !ID.test(p.run)) {
       excluded.unbound++;
       continue;
@@ -106,6 +116,10 @@ export function voiceLatency(events) {
     const entry = { ...p, time, uuid: e.uuid };
     (e.event === "td_run_started" ? run.starts : e.event === "td_run_finished" ? run.ends : run.playback).push(entry);
   }
+
+  const given = typeof now === "number" ? now : typeof now === "string" ? Date.parse(now) : NaN;
+  const reference = Number.isFinite(given) ? given : latest;
+  const grace = Number.isFinite(graceMs) && graceMs >= 0 ? graceMs : VOICE_GRACE_MS;
 
   const rows = new Map();
   for (const run of runs.values()) {
@@ -150,6 +164,7 @@ export function voiceLatency(events) {
     row.runs++;
     const outcome = end ? end.action : "incomplete";
     row.outcomes[outcome]++;
+    if (!end) row.outcomes[reference - start.time < grace ? "pending" : "unresolved"]++;
     if (outcome === "ready" && ms(end.ms) !== null) row.generation.push(end.ms);
 
     const restored = run.playback.reduce((t,r) => r.action === "restored" ? Math.min(t,r.time) : t, Infinity);
@@ -186,6 +201,8 @@ export function voiceLatency(events) {
       percentile: "nearest_rank",
       start: "first unambiguous start before any cache restoration per run",
       generation: "ready runs only",
+      open: "no ending: pending inside the grace period, unresolved at or after it",
+      grace_ms: grace,
       tail_floors: { ...TAIL_FLOORS },
     },
   };

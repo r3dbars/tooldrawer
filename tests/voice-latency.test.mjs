@@ -95,7 +95,7 @@ test("timed starts count once per run beside generation, failures and missing en
   const r = voiceLatency(data);
   const row = find(r, { host: "openai", backend: "webgpu", warm: false, reuse: "none" })[0];
   assert.equal(row.runs, 4);
-  assert.deepEqual(row.outcomes, { ready: 3, empty: 0, cancelled: 1, failed: 0, timeout: 0, blocked: 0, step_complete: 0, incomplete: 0 });
+  assert.deepEqual(row.outcomes, { ready: 3, empty: 0, cancelled: 1, failed: 0, timeout: 0, blocked: 0, step_complete: 0, incomplete: 0, pending: 0, unresolved: 0 });
   assert.deepEqual([row.generation.n, row.generation.p50, row.generation.max], [3, 752, 900]);
   assert.deepEqual([row.start.n, row.start.p50], [1, 918]);
   assert.deepEqual([row.raw_starts, row.runs_with_start, row.untimed_starts, row.repeated_playback_starts, row.blocked_without_start],

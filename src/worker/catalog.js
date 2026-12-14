@@ -92,7 +92,7 @@ const PHRASES = [
   [/\b(?:pdf|jpe?g|png|webp)[\s-]+(?:in)?to[\s-]+(?:text|txt)\b/g, " ocr "],
   [/\b(?:pdf|jpe?g|png|webp)[\s-]+(?:in)?to[\s-]+(?:csv|excel)\b/g, " spreadsheet "],
   [/\btext[\s-]*(?:in)?to[\s-]*(?:speech|audio|wav)\b/g, " tts "],
-  [/\b(?:speech|audio|video)[\s-]*to[\s-]*text\b/g, " stt "],
+  [/\b(?:speech|audio|video)[\s-]*(?:in)?to[\s-]*(?:text|notes?)\b/g, " stt "],
   [/\bextract\s+(?:an?\s+)?(tables?|receipts?|invoices?)\b/g, " $1 "],
   [/\bout[\s-]*loud\b/g, " aloud "],
   [/\bvoice[\s-]*notes?\b/g, " memo "],

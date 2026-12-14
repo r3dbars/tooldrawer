@@ -12,7 +12,7 @@ export const DEFAULTS = Object.freeze({
   max_tail_s: 2,
   max_gap_s: 3,
   end_db: -30,       // the last 10 ms must fade below this, or the take was cut off
-  clip_run: 3,       // this many full-scale samples in a row count as clipping
+  clip_run: 3,       // this many full-scale samples (|s| >= 32767) in a row count as clipping
   tolerance_s: 0.05, // allowed duration difference from the input WAV
 });
 
@@ -82,7 +82,7 @@ export function analyzePcm16(view, rate, options = {}) {
     if (a > peak) peak = a;
     if (a > winPeak) winPeak = a;
     sumSq += s * s;
-    if (s >= 32767 || s <= -32768) {
+    if (s >= 32767 || s <= -32767) { // the Voice packer scales by 0x7fff, so its clamp lands on ±32767
       fullScale++;
       if (++run === o.clip_run) clipRuns++;
       if (run > longestClip) longestClip = run;

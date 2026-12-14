@@ -23,6 +23,27 @@ const RANKS = ["p50", "p90", "p95", "p99", "max"];
 
 const isObject = v => v !== null && typeof v === "object" && !Array.isArray(v);
 const short = sha => String(sha).slice(0, 7);
+// voice-qa.mjs copies Playwright's startTime, an ISO 8601 string in UTC. Only that shape with an
+// explicit zone and a real calendar day is accepted: Date.parse reads a zone-less time in the
+// checker's own zone and rolls a day like 2026-02-29 into the next month.
+const ISO_START = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?(?:Z|[+-](\d{2}):(\d{2}))$/;
+
+/** Epoch ms of an ISO 8601 start with a zone and a valid date and time, else NaN. */
+function parseStarted(s) {
+  const m = typeof s === "string" ? ISO_START.exec(s) : null;
+  if (!m) return NaN;
+  const [y, mo, d, h, mi, sec, oh = 0, om = 0] = m.slice(1).map(v => (v === undefined ? undefined : Number(v)));
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+  if (!days || d < 1 || d > days || h > 23 || mi > 59 || sec > 59 || oh > 23 || om > 59) return NaN;
+  return Date.parse(s);
+}
+
+// Nearest rank picks sample ceil(p·n/100); max is sample n. Ranks that land on the same sample
+// must report the same value, so with fewer than 100 samples p99 is max, and with one sample
+// every rank is that sample.
+const rankIndex = (rank, n) => (rank === "max" ? n : Math.ceil((Number(rank.slice(1)) * n) / 100));
+const listRanks = ks => (ks.length > 1 ? ks.slice(0, -1).join(", ") + " and " + ks.at(-1) : ks[0]);
 
 /** How many named passes voice-qa.mjs requires today, from the shared suite definition. */
 export function requiredPasses(mode) {
@@ -40,6 +61,13 @@ function checkStat(name, stat, n) {
   for (let i = 1; i < RANKS.length; i++) {
     if (stat[RANKS[i]] < stat[RANKS[i - 1]])
       out.push(`${name} ${RANKS[i]} (${stat[RANKS[i]]} ms) is below ${RANKS[i - 1]} (${stat[RANKS[i - 1]]} ms)`);
+  }
+  const bySample = new Map();
+  for (const k of RANKS) bySample.set(rankIndex(k, n), [...(bySample.get(rankIndex(k, n)) ?? []), k]);
+  for (const ks of bySample.values()) {
+    if (ks.length < 2 || ks.every(k => stat[k] === stat[ks[0]])) continue;
+    out.push(`${name} ${listRanks(ks)} must be equal, but are ${ks.map(k => stat[k]).join(", ")} ms: ` +
+      `nearest rank over ${n} sample${n === 1 ? "" : "s"} picks the same sample for them`);
   }
   if (stat.p99_is_max !== (stat.n < 100)) out.push(`${name} p99_is_max must be ${stat.n < 100} for ${stat.n} samples`);
   return out;
@@ -77,7 +105,7 @@ export function checkReceipt(r, { head, now, maxAgeMs }) {
   if (typeof r.commit !== "string" || !/^[0-9a-f]{40}$/.test(r.commit)) out.push("has no full commit SHA. " + rerun);
   else if (r.commit !== head) out.push(`was made at ${short(r.commit)}, but HEAD is ${short(head)}. ${rerun}`);
   if (r.dirty !== false) out.push((r.dirty === true ? "was made with uncommitted changes. " : "has no clean-tree flag. ") + rerun);
-  const started = typeof r.started === "string" ? Date.parse(r.started) : NaN;
+  const started = parseStarted(r.started);
   if (!Number.isFinite(started)) out.push("has no valid start time. " + rerun);
   else if (started > now + SKEW_MS) out.push(`starts in the future (${r.started}); check the clock or the file`);
   else if (now - started > maxAgeMs)
@@ -128,7 +156,7 @@ export function gate(files, { head, cleanTree, now = Date.now(), maxAgeHours = M
 
 function summarize(rows, now) {
   return rows.sort((a, b) => MODES.indexOf(a.mode) - MODES.indexOf(b.mode)).map(({ mode, receipt: r }) => {
-    const age = (Math.max(0, now - Date.parse(r.started)) / 3_600_000).toFixed(1);
+    const age = (Math.max(0, now - parseStarted(r.started)) / 3_600_000).toFixed(1);
     let line = `${mode.padEnd(5)} ${r.passed} passed, ${r.required} required, started ${r.started} (${age} h ago), cached weights ${r.cached_weights_configured ? "on" : "off"}`;
     const l = r.latency;
     if (mode === "bench" && isObject(l)) {

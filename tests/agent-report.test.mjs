@@ -81,3 +81,26 @@ test("connector results preserve booleans and numeric types and reject partial r
   assert.equal(r.handoffs.ended, 1);
   assert.throws(() => report({results:results + "\n..."}));
 });
+
+test("ChatGPT release advice isolates stale runs even when only one receipt lacks a build", () => {
+  const build = "f".repeat(12);
+  const run = () => {
+    const [, , , start, end] = example();
+    const playback = {...end, uuid:randomUUID(), event:"td_playback", properties:{...end.properties, action:"started"}};
+    for (const row of [start,end,playback]) Object.assign(row.properties, {client:"openai", app_build:build});
+    return [start,end,playback];
+  };
+  const stale = run(), mixed = run();
+  delete stale[2].properties.app_build;
+  stale[2].properties.action = "blocked";
+  mixed[0].properties.app_build = "a".repeat(12);
+  const data = [...run(), ...stale, ...mixed];
+  const r = report(data, null, {build});
+  assert.equal(r.chatgpt_voice.runs, 1);
+  assert.equal(r.chatgpt_voice.started, 1);
+  assert.equal(r.chatgpt_voice.blocked_without_start, 0);
+  assert.equal(r.chatgpt_panels.stale_or_unknown.runs, 2);
+  assert.equal(r.chatgpt_panels.stale_or_unknown.blocked_without_start, 1);
+  assert.equal(report(data).chatgpt_voice.runs, 3);
+  assert.throws(() => report(data, null, {build:"bad"}));
+});

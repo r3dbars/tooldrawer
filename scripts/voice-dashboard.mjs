@@ -13,6 +13,12 @@ export const QA_WINDOWS = [
   ["2026-12-14T20:16:55Z", "2026-12-14T20:19:10Z", "George recipe"],
   ["2026-12-14T20:48:10Z", "2026-12-14T20:51:30Z", "Nova repeat"],
   ["2026-12-14T20:24:00Z", "2026-12-14T20:25:58Z", "retry recipe"],
+  ["2026-12-14T21:29:40Z", "2026-12-14T21:30:15Z", "retained panel"],
+  ["2026-12-14T21:31:16Z", "2026-12-14T21:34:38Z", "before tool refresh"],
+  ["2026-12-14T21:39:51Z", "2026-12-14T21:41:46Z", "Nova after refresh"],
+  ["2026-12-14T21:43:47Z", "2026-12-14T21:44:44Z", "Bella after refresh"],
+  ["2026-12-14T21:46:43Z", "2026-12-14T21:47:33Z", "Bella fresh panel"],
+  ["2026-12-14T21:49:17Z", "2026-12-14T21:50:20Z", "Bella longer opening"],
 ].map(([from, to, label]) => ({ from, to, label }));
 
 const unix = (s) =>

@@ -167,7 +167,7 @@ export function voiceOutcomes(events, { graceMs = VOICE_GRACE_MS, now } = {}) {
     }
     const key = p.release + "|" + e.distinct_id + "|" + p.run;
     if (!runs.has(key)) runs.set(key, { key, events: [] });
-    runs.get(key).events.push({ kind, time, p });
+    runs.get(key).events.push({ kind, time, uuid: e.uuid, p });
   }
 
   const given = typeof now === "number" ? now : typeof now === "string" ? Date.parse(now) : NaN;
@@ -176,6 +176,9 @@ export function voiceOutcomes(events, { graceMs = VOICE_GRACE_MS, now } = {}) {
   const attempts = new Map();
 
   for (const run of runs.values()) {
+    // Receipts arrive in any order. Attribution goes by event time, then id for ties, so
+    // the first start, last block and first ending never depend on arrival.
+    run.events.sort((a, b) => a.time - b.time || (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0));
     const starts = run.events.filter((x) => x.kind === "run_started");
     if (!starts.length) {
       unknown.orphan_runs++;

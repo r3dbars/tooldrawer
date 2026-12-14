@@ -6,7 +6,7 @@ import { exportQuery, connectorRows, normalizeProperties } from "./analytics/exp
 import { voiceOutcomes } from "./analytics/voice-outcomes.mjs";
 import { voiceCoverage } from "./analytics/voice-coverage.mjs";
 import { voiceLatency } from "./analytics/voice-latency.mjs";
-import { voiceSummary } from "./analytics/voice.mjs";
+import { voiceSummary, panelVersions } from "./analytics/voice.mjs";
 import { journeys } from "./analytics/journeys.mjs";
 import { scoreRuns } from "./analytics/runs.mjs";
 import { regressions } from "./analytics/regressions.mjs";
@@ -42,7 +42,7 @@ function rows(input) {
   return { events, skipped:data.length - events.length };
 }
 
-export function report(current, baseline) {
+export function report(current, baseline, {build} = {}) {
   const { events, skipped } = rows(current);
   const previous = baseline ? rows(baseline) : null;
   const runs = scoreRuns(events);
@@ -62,11 +62,14 @@ export function report(current, baseline) {
     if (p.outcome === "-32602") row.rejected++;
     if (p.outcome === "panel_offered") row.offered++;
   }
-  const chatgpt_voice = voiceSummary(events);
+  const panels = build == null ? null : panelVersions(events, build);
+  const chatgpt_voice = panels?.matching ?? voiceSummary(events);
   const next = [];
   const missing = events.reduce((n, {properties:p}) => n + (Number.isInteger(p.missing_events) &&
     p.missing_events > 0 && p.missing_events <= eventSchema.numeric.missing_events ? p.missing_events : 0), 0);
   if (missing) next.push("Check collector availability and rejected batches. Clients could not confirm delivery of " + missing + " events.");
+  if (panels?.stale_or_unknown.runs)
+    next.push("Check the ChatGPT tool refresh and retest in a new conversation. " + panels.stale_or_unknown.runs + " runs had a missing or different panel build. Overall totals include them.");
   if (chatgpt_voice.blocked_without_start) next.push("Reproduce ChatGPT Read Aloud playback. " + chatgpt_voice.blocked_without_start + " ready runs reported blocked playback without a start. Check cached panels and the audio context.");
   if (!events.length) next.push("No eligible events. Check the window, release and delivery before interpreting traffic.");
   if (funnel.offered && !funnel.run_started)
@@ -84,7 +87,7 @@ export function report(current, baseline) {
     next,
     unconfirmed_events: missing,
     voice: { outcomes: voiceOutcomes(events), coverage: voiceCoverage(events), latency: voiceLatency(events) },
-    chatgpt_voice, clients, journeys:activity, handoffs:funnel, runs, quality:results, performance,
+    chatgpt_voice, chatgpt_panels:panels, clients, journeys:activity, handoffs:funnel, runs, quality:results, performance,
     demand, navigation:navigation(events), experiments:experiments(events), regression,
     interpretation:[
       "A session ID groups requests. A visit ID groups opt-in reports. Neither identifies a person.",
@@ -114,19 +117,24 @@ export function example() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [input, baseline] = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const [input] = args;
   const read = async file => JSON.parse(await readFile(file, "utf8"));
   try {
     if (!input) throw Error();
     if (input === "--query") {
-      console.log(exportQuery(baseline === "--baseline"));
+      if (args.length > 2 || args.length === 2 && args[1] !== "--baseline") throw Error();
+      console.log(exportQuery(args[1] === "--baseline"));
       process.exit(0);
     }
+    const build = args.at(-2) === "--build" ? args.pop() : undefined;
+    if (build !== undefined) args.pop();
+    if (args.length > 2 || args.includes("--build") || !args.length) throw Error();
     const demo = input === "--demo";
-    const result = report(demo ? example() : await read(input), baseline ? await read(baseline) : undefined);
+    const result = report(demo ? example() : await read(input), args[1] ? await read(args[1]) : undefined, {build});
     console.log(JSON.stringify({ source:demo ? "synthetic" : "export", ...result }, null, 2));
   } catch {
-    console.error("Usage: npm run analytics:report -- --demo | current.json [baseline.json]. Use complete JSON event arrays up to 200,000 rows per window.");
+    console.error("Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD]. Use complete JSON event arrays up to 200,000 rows per window.");
     process.exitCode = 1;
   }
 }
