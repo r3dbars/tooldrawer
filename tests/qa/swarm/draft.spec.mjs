@@ -18,7 +18,7 @@ test("@voice @mobile Undo sample restores the original draft and voice after two
   const draft = "Meet me by the clock at noon.\nBring the blue notebook.";
   const editor = page.locator("#v-editor");
   const voice = page.locator("#v-voiceMeta");
-  const bella = page.getByRole("radio", { name: /^Bella,/ });
+  const bella = page.getByRole("radio", { name: /^Bella,/, includeHidden: true });
   await page.locator("details.voices summary").click();
   await bella.click();
   await expect(bella).toBeChecked();

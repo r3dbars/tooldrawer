@@ -13,6 +13,12 @@ test("@voice direct playback when both workers and cache access are blocked", as
 });
 
 async function checkPlayback(page, mode) {
+  const downloads = [];
+  page.on("request", req => {
+    const url = new URL(req.url());
+    if (url.hostname === "models.tooldrawer.app" || url.hostname === "huggingface.co")
+      downloads.push(url);
+  });
   await page.addInitScript(mode => {
     function blockStorage(mode) {
       const denied = key => () => { throw new DOMException(key + " blocked", "SecurityError"); };
@@ -55,6 +61,10 @@ async function checkPlayback(page, mode) {
     return player.currentSrc.startsWith("blob:") && !player.paused && player.currentTime > 0.08;
   }, null, { timeout: 120_000 });
   await expect(page.locator("#statusText")).toContainText("Ready on this device");
+  if (mode === "direct") {
+    expect(downloads[0]?.hostname).toBe("models.tooldrawer.app");
+    expect(downloads.some(url => url.pathname.includes("/resolve/main/"))).toBe(false);
+  }
   await page.waitForFunction(() => player.ended);
   await expect(page.locator("#v-err")).toBeHidden();
   expect(await page.evaluate(() => mediaLog.filter(entry => entry.event === "error"))).toEqual([]);
