@@ -161,6 +161,7 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   await expect.poll(() => page.evaluate(() =>
     window.messages.find(m => m.method === "ui/update-model-context")?.params.structuredContent))
     .toMatchObject({ text, voice: "af_nova" });
+  await app.locator("#v-examples").click();
   await app.locator('[data-sample="draft"]').click();
   await app.locator("#v-playBtn").click();
   await expect(app.locator("#v-cancel")).toBeVisible();

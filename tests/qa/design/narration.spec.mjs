@@ -91,6 +91,7 @@ test("@voice all 32 built-in takes play while inference is stalled and survive r
   const timing = await (await page.request.get("/examples/speech/v1/timing.json")).json();
   await page.goto("/voice");
   await page.locator(".voices summary").click();
+  await page.locator("#v-examples").click();
   const timings = [];
   for (const id of ["radio", "draft", "pitch", "story"]) {
     if (id !== "radio") await page.locator('[data-sample="' + id + '"]').click();
@@ -155,6 +156,7 @@ test("@voice switching samples cancels a pending recording and plays only the la
   await play.click();
   await request;
   try {
+    await page.locator("#v-examples").click();
     await page.locator('[data-sample="story"]').click();
     await play.click();
     await expect(play).toHaveAccessibleName("Pause");
@@ -162,4 +164,25 @@ test("@voice switching samples cancels a pending recording and plays only the la
   } finally { release(); }
   await expect(page.locator("#v-voiceMeta")).toContainText("George");
   await expect(page.locator("#v-reader")).toContainText("lighthouse");
+});
+
+test("@voice first visit keeps the draft and Play visible with optional controls folded", async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
+  await page.goto("/voice");
+  await expect(page.locator("#v-reader")).toContainText("tiny radio");
+  await expect(page.locator("#v-playBtn")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#v-voiceMeta")).toHaveText("Heart");
+  for (const selector of ["#v-chips", "#v-keys", "#v-model", "#v-deckLeft", "#tool-guide ol", "#cacheInfo"])
+    await expect(page.locator(selector)).toBeHidden();
+  const examples = page.getByRole("button", { name: "Examples", exact: true });
+  await examples.tap();
+  await expect(examples).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator("#v-chips .chip:visible")).toHaveCount(3);
+  await examples.tap();
+  await expect(page.locator("#v-chips")).toBeHidden();
+  await page.getByRole("button", { name: "Edit text", exact: true }).tap();
+  await page.locator("#v-editor").fill("Here is my text.");
+  await expect(page.locator("#v-deckLeft")).toContainText("downloads the voice");
+  await page.getByRole("button", { name: "Done", exact: true }).tap();
+  await expect(page.locator("#v-reader")).toHaveText("Here is my text.");
 });

@@ -45,6 +45,7 @@ test("@voice pause, resume, export while playing, finish and replay", async ({ p
 test("@voice @mobile switch samples during loading, playback and replay, latest wins", async ({ page }, info) => {
   await page.route("**/examples/speech/**", route => route.abort());
   await open(page);
+  await page.locator("#v-examples").click();
   const sample = id => page.locator('[data-sample="' + id + '"]').tap();
   const button = page.locator("#v-playBtn");
   const cancel = page.locator("#v-cancel");
@@ -162,6 +163,7 @@ test("@voice export before play, all eight voices, cached selection and clear", 
   expect((await media(page)).src).toBe([...urls][6]);
   await play(page);
   await playing(page);
+  await page.locator("#standaloneBar summary").click();
   const clear = page.locator("#clearCacheBtn");
   const clearWith = async accept => {
     let message;

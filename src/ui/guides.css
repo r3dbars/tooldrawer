@@ -127,3 +127,9 @@
   #tool-guide details[open] { padding-bottom: 12px }
   #tool-guide nav a { padding: 8px 13px }
 }
+#tool-guide[data-tool=voice]:has(> details > summary h2) { padding: 0; }
+#tool-guide[data-tool=voice] > details:has(summary h2) { margin: 0; border: none; background: none; }
+#tool-guide summary h2 { display: inline; font-size: 15px; letter-spacing: -.02em; font-weight: 600; }
+#standaloneBar:has(> details) { column-gap: 16px; }
+#standaloneBar summary { padding: 13px 0; min-height:44px; cursor:pointer; }
+#standaloneBar summary:focus-visible { outline:2px solid #5421e2; }

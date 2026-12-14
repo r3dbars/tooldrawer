@@ -261,15 +261,15 @@ export const guides = {
   },
   voice: {
     input: "Pasted or typed text",
-    output: "16-bit mono WAV",
+    output: "WAV audio file",
     limit: "Playback speed changes do not affect the WAV.",
     linkText: "Read text aloud",
     title: "Free Text to Speech with Kokoro | WAV Download",
     description: "Read text aloud in eight US and UK voices. Listen to a draft, replay a sentence and download a WAV file. Kokoro runs in your browser without an account.",
     heading: "How to turn text into speech",
     steps: [
-      "Choose Edit text and paste your draft, or try one of the three samples.",
-      "Open Voice to pick a narrator. Press Play to follow along as each sentence lights up.",
+      "Choose Edit text to paste your draft, or open Examples to try a sample.",
+      "Choose a voice under Read by. Press Play to hear the text and follow along.",
       "Select a sentence to hear it again, or save the whole recording as a WAV file.",
     ],
     question: "Does playback speed change my download?",

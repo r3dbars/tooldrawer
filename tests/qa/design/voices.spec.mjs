@@ -15,6 +15,7 @@ test("@voice @mobile at 320px all names fit and samples, voices and rates defer 
   });
   await page.goto("/voice");
 
+  await page.locator("#v-examples").click();
   const chips = page.locator("#v-chips");
   const summary = page.locator("#v-voiceMeta");
   for (const [sample, voice] of [["draft", "Heart"], ["pitch", "Adam"], ["story", "George"]]) {

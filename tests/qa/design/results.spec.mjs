@@ -12,6 +12,7 @@ if (process.env.QA_DESIGN === "1") {
         await main.locator("#tx-sampleBtn").click();
         await expect(main.locator("#tx-output")).toContainText(/fellow Americans/i, { timeout: 120_000 });
       } else if (tool.id === "voice") {
+        await main.locator("#v-examples").click();
         await main.locator('[data-sample="draft"]').click();
         await main.locator("#v-playBtn").click();
         await page.waitForFunction(() => window.player?.currentTime > 0.25, null, { timeout: 120_000 });

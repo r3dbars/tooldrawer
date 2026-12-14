@@ -87,6 +87,7 @@ test("@privacy abandoned audio is removed on revisit and by Clear cache", async 
   await expect.poll(count).toBe(0);
   await stash(0);
   await page.goto("/voice");
+  await page.locator("#standaloneBar summary").click();
   await expect(page.locator("#clearCacheBtn")).toBeVisible();
   expect(await count()).toBe(1);
   await page.locator("#clearCacheBtn").click();

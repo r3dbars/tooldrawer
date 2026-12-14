@@ -17,6 +17,7 @@ test("@voice cancel a stalled Kokoro import and play only the replacement script
   let stalled;
   await page.route(runtime, route => { stalled = route; }, { times: 1 });
   await page.goto("/voice");
+  await page.locator("#v-examples").click();
   await page.locator('[data-sample="story"]').click();
   const play = page.locator("#v-playBtn");
   const cancel = page.locator("#v-cancel");

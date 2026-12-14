@@ -25,6 +25,7 @@ test("@voice @mobile 15 rapid taps play only the final story on CPU", async ({ p
   await page.goto("/voice?text=This%20opening%20line%20must%20never%20play.");
   await expect(page.locator("#v-model")).toHaveValue("small");
 
+  await page.locator("#v-examples").click();
   // One opening Play and seven sample/Play pairs. Story is unique to the last pair.
   const play = page.locator("#v-playBtn");
   await play.tap();

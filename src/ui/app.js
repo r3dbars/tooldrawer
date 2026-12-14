@@ -307,11 +307,12 @@ function applyQueryPrefill(route) {
 const voiceModes = document.getElementById("voiceModes");
 const hasVoiceModes = toolById("voice") && toolById("audiobook");
 for (const button of voiceModes.children) {
-  button.onclick = () => {
+  button.onclick = (event) => {
     if (button.dataset.voiceMode === state.activeTab) return;
     state.chosePanel = true;
     state.panelRevision = (state.panelRevision || 0) + 1;
     setActiveTab(button.dataset.voiceMode, false);
+    if (event.detail === 0) (state.activeTab === "voice" ? switchBtn : button).focus();
   };
 }
 
@@ -319,6 +320,9 @@ function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
   const narration = hasVoiceModes && (tabId === "voice" || tabId === "audiobook");
+  // Keep the alternate input available without making it a first-run decision.
+  if (tabId === "voice" && hasVoiceModes) appEl.querySelector(".tool-info").prepend(voiceModes);
+  else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
   voiceModes.hidden = !narration;
   if (narration) {
     for (const button of voiceModes.children)

@@ -64,6 +64,7 @@ test("@design @desktop Voice metadata and guide follow the drawer and browser Ba
 test("@design @desktop related links preserve a draft when returning", async ({ page }) => {
   await page.goto("/voice#text=" + marker);
   await expect(page.locator("#v-reader")).toHaveText(marker);
+  await page.locator("#tool-guide > details > summary").click();
   await page.locator('#tool-guide a[href="/transcribe"]').click();
   await expect(page).toHaveURL("/transcribe");
   await expect(page.locator("#toolSwitch")).toBeFocused();

@@ -2,6 +2,8 @@ import { test, expect } from "../fixture.mjs";
 
 test("@voice @mobile Undo sample restores the original draft and voice after two samples", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
+  // Isolate sample changes from the default on-open preparation covered in narration.spec.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   const modelRequests = [];
   const isModel = url => url.hostname === "models.tooldrawer.app" ||
     /(^|\.)(huggingface\.co|hf\.co)$/.test(url.hostname) || /\.(onnx|bin)$/i.test(url.pathname);
@@ -25,6 +27,7 @@ test("@voice @mobile Undo sample restores the original draft and voice after two
   await page.getByRole("button", { name: "Done", exact: true }).click();
   await fits();
 
+  await page.locator("#v-examples").click();
   const undo = page.getByRole("button", { name: "Undo sample", exact: true });
   for (const [id, text, speaker] of [
     ["pitch", "ToolDrawer gives", "Adam"],

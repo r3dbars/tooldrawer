@@ -19,7 +19,7 @@ for (const { id, path } of TOOL_REGISTRY) {
     await page.goto(path);
     const main = page.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", id);
-    const selector = id === "voice" ? ".transport button, #v-speed, .chip, .voices summary" :
+    const selector = id === "voice" ? ".transport button, #v-speed, #v-examples, .voices summary" :
       id === "transcribe" ? "#tx-pickBtn, #tx-recBtn, #tx-sampleBtn" : ".intake .pick, .intake .example";
     for (const size of sizes) {
       await page.setViewportSize(size);
@@ -46,6 +46,7 @@ for (const { id, path } of TOOL_REGISTRY) {
 test("@mobile @iphone Duo preserves edits, selection and active playback through folding", async ({ page }) => {
   await page.setViewportSize(cover);
   await page.goto("/voice");
+  await page.locator("#v-examples").click();
   await page.locator('[data-sample="pitch"]').tap();
   await page.locator("#v-editBtn").tap();
   const editor = page.locator("#v-editor");

@@ -34,6 +34,7 @@ test("@voice @mcp @embedded delayed first host text leaves the sample and Undo d
   await editor.fill(draft);
   await app.getByRole("button", { name: "Done", exact: true }).click();
   await expect(reader).toHaveText(draft);
+  await app.locator("#v-examples").click();
   await app.locator('[data-sample="story"]').click();
   await expect(reader).toContainText("lighthouse");
   await expect(undo).toBeVisible();

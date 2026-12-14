@@ -806,6 +806,7 @@ test("@voice @mcp edited narration replaces the original speech in the host WAV"
 
 test("@voice @mcp a built-in story plays and exports without loading the speech frame", async ({ page, request }) => {
   const frame = await restrictedVoice(page, request, false, true);
+  await frame.locator("#v-examples").click();
   await frame.locator('[data-sample="story"]').click();
   await frame.locator("#v-playBtn").click();
   await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause");

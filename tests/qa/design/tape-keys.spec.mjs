@@ -24,6 +24,7 @@ test("@voice tape keys respond to touch and keyboard without changing speech vol
   const play = page.locator("#v-playBtn");
   const cap = play.locator(".cap");
   const travel = () => cap.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m42);
+  await page.locator("#v-examples").click();
   await page.locator('[data-sample="pitch"]').tap();
   await expect(sound).toHaveAttribute("aria-pressed", "false");
   expect(await sounds()).toEqual([]);

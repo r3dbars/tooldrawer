@@ -354,9 +354,6 @@ details.voices{margin:0 var(--pad) 14px}
 
 #v-speed{padding:6px 2px}
 #v-sendBtn,#v-copyBtn{padding:5px 8px;min-width:44px}
-.stage .row-r:has(#v-sendBtn:not([hidden])){gap:4px}
-.stage .row:has(#v-sendBtn:not([hidden])){flex-wrap:wrap;row-gap:0}
-.stage .row-r{margin-left:auto}
 .transport{padding:14px var(--pad) 18px}
 @container (min-width:660px) {
   @media (pointer:fine) and (min-height:741px){
@@ -560,7 +557,6 @@ body.standalone{--sans:InterLocal,-apple-system,BlinkMacSystemFont,"Helvetica Ne
 .app .editor:focus{box-shadow:inset 0 0 0 1.5px var(--purple)}
 .stage .ghost.edit{position:relative;margin:0;color:var(--purple-ink);font:640 14px var(--sans);padding-inline:6px}
 .stage #v-copyBtn,.stage #v-sendBtn{font-size:14px}
-.stage .row-r{gap:6px}
 .app.editing .ghost.edit{color:var(--purple-ink)}
 .stage .reader.preview-only:hover{box-shadow:inset 0 0 0 1.5px var(--line-strong)}
 #v-undoSample{color:var(--purple-ink);font-weight:650}
@@ -577,7 +573,6 @@ body.standalone{--sans:InterLocal,-apple-system,BlinkMacSystemFont,"Helvetica Ne
 
 /* ---------- Voice: quick-try chips + shortcut hint ---------- */
 .chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:14px}
-.chips-l{font:550 13px/1 var(--sans);letter-spacing:-.01em;color:var(--dim);margin-right:4px}
 .chip{
   appearance:none;border:0;cursor:pointer;display:inline-flex;align-items:center;gap:7px;min-height:44px;
   padding:0 12px 0 10px;border-radius:999px;font:550 12.5px/1 var(--sans);letter-spacing:-.006em;color:var(--soft);
@@ -945,7 +940,7 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   .add-btn{font-size:13px;padding-inline:9px}
   .tb-back{font-size:12px}
   .kname{font-size:11px}
-  .chips-l,.label .meta{display:none}
+  .label .meta{display:none}
   .transport{column-gap:4px}
   .transport .act{padding:7px 4px;gap:3px;min-height:34px}
   .speed button{padding-inline:4px;min-width:32px}
@@ -995,7 +990,6 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
   #v-speed{min-width:0;width:76px}
   .chip{flex:auto;font-size:13px;justify-content:center;padding-inline:6px}
   .dr-cat{min-height:44px}
-  .stage .row{min-height:40px}
   .stage .reader,.stage .editor{margin-top:2px}
   .standalone-bar{margin-top:6px}
 }
@@ -1071,10 +1065,8 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
     [data-panel="voice"]{display:grid;grid-template-columns:minmax(0,1fr) max(49%,264px);padding:14px;gap:12px 16px}
     [data-panel="voice"] .stage{grid-area:1/1/4/2;padding:0;display:flex;flex-direction:column}
     body.standalone .app .stage{padding:0}
-    .stage .row{margin-top:-7px}
     #v-reader,#v-editor{flex:1 0 auto;min-height:116px;margin:0;font-size:16px}
     .chips{margin-top:10px}
-    .chips-l{display:none}
     .chip{flex:auto;padding-inline:5px;justify-content:center}
     details.voices,.deck{margin:0;min-width:0}
     .keys{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -1094,7 +1086,6 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
       [data-panel="voice"]{padding-inline:8px;column-gap:8px}
       .transport{gap:3px}
       .transport .play{width:46px}
-      .stage .row{gap:0}
       .stage .ghost{margin-inline:0;padding-inline:4px}
       .chip{padding-inline:3px}
       .key{padding-inline:2px}
@@ -1127,7 +1118,6 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
 #v-quick .instructions:empty{display:none}
 #v-quick .preview:not([hidden]),#v-audition{display:flex;justify-content:center;align-items:center;gap:8px;margin:10px 0 0;width:100%;border-radius:13px;background:var(--purple-tint);color:var(--purple-ink);font-weight:650}
 #v-audition svg{width:18px;height:18px}
-#v-length{font:550 12px/1 var(--sans);color:#f3efff}
 #v-reader,#v-editor{border-radius:16px;line-height:1.52}
 #v-editBtn{color:var(--purple-ink);font-weight:650}
 #v-voiceMeta{font-weight:650}
@@ -1139,9 +1129,8 @@ body:not(.standalone) #v-waveBox{height:clamp(44px,12cqi,60px)}
   body.standalone .voices summary{min-height:52px}
 }
 @media (max-height:615px), (orientation:landscape) and (max-height:740px){
-  body.standalone #voiceModes{margin:0 var(--pad) 6px}
-  body.standalone .app:has(#voiceModes:not([hidden])){display:flex;flex-direction:column}
-  body.standalone #voiceModes{order:1}
+  body.standalone .app > #voiceModes{margin:0 var(--pad) 6px;order:1}
+  body.standalone .app:has(> #voiceModes:not([hidden])){display:flex;flex-direction:column}
 }
 @media print{
   html body{--card:#fff;--card-2:#fff;--well:#fff;--field:#fff;--text:#000;--soft:#222;--mute:#444;--dim:#555;--line:#0003;--line-strong:#0005;color-scheme:light}

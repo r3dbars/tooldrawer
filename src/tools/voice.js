@@ -169,32 +169,33 @@ export function createVoiceTool({
 
   container.innerHTML = `
     <section class="stage">
-      <div class="row">
-        <div class="label"><h2 id="v-stageLabel">Your text</h2></div>
-        <div class="row-r">
-          <button type="button" class="act" id="v-sendBtn" aria-label="Send to chat" hidden>
-            <span class="l-idle">Send<span class="long"> to chat</span></span><span class="l-done">Sent</span>
-          </button>
-          <button type="button" class="act" id="v-copyBtn" aria-label="Copy text">
-            <span class="l-idle">Copy</span><span class="l-done">Copied</span>
-          </button>
+      <h2 id="v-stageLabel" class="sr-only">Your text</h2>
+      <div class="script-sheet">
+        <p class="reader preview-only" id="v-reader" aria-live="off"></p>
+        <textarea class="editor" id="v-editor" aria-label="Text to read aloud" rows="3" spellcheck="false" placeholder="Paste any text you want to hear." hidden></textarea>
+        <div class="script-actions">
           <button type="button" class="ghost edit" id="v-editBtn">Edit text</button>
+          <button type="button" class="act" id="v-copyBtn" aria-label="Copy text" title="Copy text">
+            <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.8"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H3v13h2"/></svg>
+            <svg class="i-done" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 12 5 5L20 6"/></svg>
+          </button>
+          <button type="button" class="act" id="v-sendBtn" aria-label="Send to chat" hidden>
+            <span class="l-idle">Send</span><span class="l-done">Sent</span>
+          </button>
+          <button type="button" class="ghost" id="v-undoSample" aria-label="Undo sample" hidden>Undo</button>
+          <button type="button" class="ghost" id="v-examples" aria-controls="v-chips" aria-expanded="false">Examples</button>
         </div>
       </div>
-      <p class="reader preview-only" id="v-reader" aria-live="off"></p>
-      <textarea class="editor" id="v-editor" aria-label="Text to read aloud" rows="3" spellcheck="false" placeholder="Paste any text you want to hear." hidden></textarea>
-      <div class="chips" id="v-chips" role="group" aria-label="Try a sample">
-        <span class="chips-l">Samples</span>
+      <div class="chips" id="v-chips" role="group" aria-label="Try a sample" hidden>
         ${SAMPLES.map(
           (s) =>
             `<button type="button" class="chip" data-sample="${s.id}" aria-pressed="false">${s.label}</button>`
         ).join("")}
-        <button type="button" class="ghost" id="v-undoSample" aria-label="Undo sample" style="margin:0;min-width:44px" hidden>Undo</button>
       </div>
     </section>
 
     <details class="voices">
-      <summary><span>Voice</span><span id="v-voiceMeta">Heart · US · Warm</span></summary>
+      <summary><span>Read by</span><span id="v-voiceMeta">Heart</span></summary>
       <div class="keys" id="v-keys" role="radiogroup" aria-label="Voice"></div>
       <button class="ghost" type="button" id="v-audition">
         <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 9v2m4-5v8m4-12v16m4-12v8m4-5v2"/></svg>
@@ -217,7 +218,7 @@ export function createVoiceTool({
         <canvas id="v-wave" aria-label="Scrub through audio" role="slider" aria-valuemin="0"></canvas>
         <div class="tip" id="v-tip">0:00</div>
       </div>
-      <div class="time"><span id="v-cur">0:00</span><span id="v-length"></span><span class="tot" id="v-tot"></span></div>
+      <div class="time"><span id="v-cur">0:00</span><span class="tot" id="v-tot"></span></div>
       <div class="deck-prog" id="v-prog"><i id="v-progFill"></i></div>
     </section>
 
@@ -256,7 +257,7 @@ export function createVoiceTool({
       <p class="note instructions"></p>
       <div class="rail">
         <button type="button" class="studio-btn primary preview" hidden></button>
-        <button type="button" class="studio-btn retry">Retry Kokoro</button>
+        <button type="button" class="studio-btn retry">Try again</button>
         <span class="browser"></span>
       </div>
     </section>
@@ -322,7 +323,6 @@ export function createVoiceTool({
   const progEl = $("#v-prog");
   const progFill = $("#v-progFill");
   const curEl = $("#v-cur");
-  const lengthEl = $("#v-length");
   const totEl = $("#v-tot");
   const playBtn = $("#v-playBtn");
   const backBtn = $("#v-backBtn");
@@ -340,6 +340,12 @@ export function createVoiceTool({
   const waveBox = $("#v-waveBox");
   const tip = $("#v-tip");
   const errEl = $("#v-err");
+  const examples = $("#v-examples");
+  const chips = $("#v-chips");
+  examples.onclick = () => {
+    chips.hidden = !chips.hidden;
+    examples.setAttribute("aria-expanded", String(!chips.hidden));
+  };
   const chipEls = Array.from(container.querySelectorAll(".chip[data-sample]"));
 
   const alternate = $("#v-alternate");
@@ -351,13 +357,13 @@ export function createVoiceTool({
     if (show) {
       const reasons = {
         FrameDenied: ["frame-blocked", "This chat won’t let Voice open its player."],
-        VoiceFrameTimeout: ["frame-timeout", "The Kokoro player didn’t respond in this chat."],
+        VoiceFrameTimeout: ["frame-timeout", "Audio took too long to start."],
         VoiceHandshakeError: ["frame-unverified", "Voice couldn’t verify its connection to the player."],
-        CompileError: ["wasm-blocked", "This chat won’t let Kokoro run."],
-        VoiceLoadError: ["model-load", "The Kokoro model couldn’t load."],
-        VoiceSynthesisError: ["synthesis", "Kokoro couldn’t read this text."],
+        CompileError: ["wasm-blocked", "This chat can’t play this voice."],
+        VoiceLoadError: ["model-load", "This voice couldn’t load."],
+        VoiceSynthesisError: ["synthesis", "This voice couldn’t read the text."],
       };
-      const [code, message] = reasons[error.name] || ["voice-start", "Kokoro couldn’t start in this chat."];
+      const [code, message] = reasons[error.name] || ["voice-start", "This voice couldn’t start in this chat."];
       recordBlock("voice", code);
       $("#v-alternate .reason").textContent = message;
       device ??= deviceSpeech(alternate, {
@@ -373,7 +379,7 @@ export function createVoiceTool({
         },
       });
       device.reset();
-      onStatusHtml?.("Kokoro unavailable");
+      onStatusHtml?.("Voice unavailable");
       alternate.querySelector(".retry").focus({ preventScroll: true });
     } else {
       showVoiceStatus();
@@ -450,7 +456,6 @@ export function createVoiceTool({
     });
     state.segs = segs;
     state.total = segs.length ? t : 0;
-    updateLength();
   }
 
   function previewAmpAt(t, i) {
@@ -588,14 +593,9 @@ export function createVoiceTool({
     }
   }
 
-  function updateLength() {
-    const words = state.text.match(/\S+/g)?.length || 0;
-    lengthEl.textContent = words + (words === 1 ? " word" : " words") +
-      (state.activeTake || !words ? "" : " · Estimated");
-  }
-
   function updatePosition() {
-    const current = fmt(state.t), total = fmt(state.total);
+    const current = fmt(state.t);
+    const total = (!state.activeTake && state.total ? "≈ " : "") + fmt(state.total);
     if (curEl.textContent !== current) curEl.textContent = current;
     if (totEl.textContent !== total) totEl.textContent = total;
     const position = `${current} of ${total}`;
@@ -636,6 +636,11 @@ export function createVoiceTool({
     }
     deckHeader.hidden = !state.synthesizing;
     deckLeft.textContent = state.synthesizing ? "Preparing audio…" : "";
+    if (!restricted && !state.synthesizing && !state.activeTake && !engine.ready &&
+        deferVoiceDownload() && state.text.trim() && !scriptId(state.text.trim())) {
+      deckHeader.hidden = false;
+      deckLeft.textContent = "First play downloads the voice";
+    }
   }
 
   async function playTake() {
@@ -962,7 +967,6 @@ export function createVoiceTool({
     state.activeTake = take;
     state.segs = take.segs;
     state.total = take.total;
-    updateLength();
     state.t = 0;
     audio.src = take.url;
     audio.playbackRate = state.speed;
@@ -1043,13 +1047,13 @@ export function createVoiceTool({
       }
       for (let i = 0; i < sentences.length; i++) {
         const generating = () => {
-          setProgress(45 + 55 * i / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
+          setProgress(45 + 55 * i / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
           showVoiceStatus();
         };
         const report = event => {
           if (job !== revision) return;
           if (typeof __SITE_BUILD__ === "undefined" && event.phase === "synthesis") {
-            setProgress(45 + 55 * (i + event.fraction) / sentences.length, `Generating ${i + 1}/${sentences.length} · ${voice.name}`);
+            setProgress(45 + 55 * (i + event.fraction) / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
           } else if (event.phase === "ready") {
             onCacheChanged?.();
             generating();
@@ -1154,8 +1158,8 @@ export function createVoiceTool({
       if ((typeof __SITE_BUILD__ === "undefined" && grok())) {
         recordBlock("voice", "local-speech");
         showError(/download|fetch/i.test(err.message)
-          ? "Kokoro couldn’t download its files. Check your connection and press Play again."
-          : "Kokoro couldn’t read this draft. Try a short English sentence and press Play again.");
+          ? "Check your connection and press Play again."
+          : "Try a shorter English sentence and press Play again.");
       } else if (restricted && state.segs.length) alternatePlayback(true, err);
       else showError(modelError(err));
       return null;
@@ -1295,7 +1299,7 @@ export function createVoiceTool({
       k.tabIndex = on ? 0 : -1;
       k.querySelector(".kreg").textContent = (on ? "✓ " : "") + KOKORO_VOICES[i].reg;
     });
-    voiceMeta.textContent = `${v.name} · ${v.reg} · ${v.tone}`;
+    voiceMeta.textContent = v.name;
   }
 
   setVoiceUI(state.voice);
@@ -1677,7 +1681,7 @@ export function createVoiceTool({
     get modelReady() { return engine.ready; },
     onActivate() {
       if (!alternate.hidden) {
-        onStatusHtml?.("Kokoro unavailable");
+        onStatusHtml?.("Voice unavailable");
         device.reset();
         return;
       }

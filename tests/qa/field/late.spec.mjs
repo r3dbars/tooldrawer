@@ -127,6 +127,7 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   const script = { tool_id: "voice", text: "Listen for the quiet part." };
   await page.evaluate(args => window.notify("tool-input", { arguments: args }), script);
   await expect(app.locator("#v-voiceMeta")).toContainText("Heart");
+  await app.locator("#v-examples").click();
   await app.locator('[data-sample="story"]').click();
   const replay = await rpc(request, "tools/call", { name: "open_tool", arguments: script });
   await page.evaluate(result => {

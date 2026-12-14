@@ -69,6 +69,7 @@ test("@voice @mobile 320px each sample selects its own script and leaves Play re
   await checkTarget(play);
   await page.locator("#v-speed").selectOption("1.25");
   await checkTarget(page.locator("#v-speed"), 44);
+  await page.locator("#v-examples").click();
   const samples = page.locator("#v-chips button[data-sample]");
   await expect(samples).toHaveCount(3);
   for (const sample of await samples.all()) {

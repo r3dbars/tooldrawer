@@ -18,7 +18,7 @@ export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatD
     const url = new URL(buildVoiceWebUrl(web.origin, original, id));
     if (openVoiceLink) web.href = url.origin + url.pathname + url.search;
     browser.replaceChildren(web);
-    note.textContent = "For a Kokoro WAV, copy your text and open Voice in your browser.";
+    note.textContent = "To save audio, copy your text and open Voice in your browser.";
     if (!openVoiceLink || !url.hash || draft() !== original) return;
     const open = button("Open with draft in browser", async () => {
       if (token !== revision || draft() !== original) return;

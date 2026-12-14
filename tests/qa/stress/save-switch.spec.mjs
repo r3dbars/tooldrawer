@@ -40,6 +40,7 @@ test("@voice switching samples during WAV generation discards the old export and
   await page.goto("/voice");
   const save = page.locator("#v-wavBtn");
   const cancel = page.locator("#v-cancel");
+  await page.locator("#v-examples").click();
   await page.locator('[data-sample="story"]').click();
   await save.click();
   await page.waitForFunction(() => {
