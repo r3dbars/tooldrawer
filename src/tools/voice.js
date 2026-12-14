@@ -1,12 +1,13 @@
+import { setupSpeedKey } from "../ui/tape-keys.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
 import { canCompile, recordBlock } from "./capabilities.js";
 import { recordedSpeech } from "./voice-samples.js";
-import { deviceSpeech, localPreview } from "./device-speech.js";
+import { deviceSpeech } from "./device-speech.js";
 import { followWords, save } from "./controls.js";
 import { assetBase } from "./examples.js";
-import { keySound } from "../ui/sfx.js";
+
 
 import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, deferVoiceDownload, recordVoiceSpeed } from "./engine.js";
 
@@ -174,6 +175,14 @@ export function createVoiceTool({
     audioUnlocked: false,
   };
 
+  let scrubber, auditions;
+  let cue = () => {};
+  import("../ui/feedback.js").then(fx => {
+    scrubber = new fx.Scrubber();
+    cue = fx.cue;
+    auditions = fx.createAuditions(assetBase, () => { audio.pause(); device?.stop(); }, showError);
+  }).catch(() => {});
+  let pcm, resumeDrag;
   const audio = new Audio();
   audio.preload = "auto";
   audio.preservesPitch = true;
@@ -206,12 +215,8 @@ export function createVoiceTool({
     </section>
 
     <details class="voices">
-      <summary><span>Read by</span><span id="v-voiceMeta">Heart</span></summary>
+      <summary><svg class="v-avatar" viewBox="0 0 40 40" aria-hidden="true"><path d="M9 18v4m5-10v16m6-21v26m6-20v14m5-10v6"/></svg><span class="v-label"><span id="v-voiceMeta">Heart</span><small></small></span><span>Change voice</span></summary>
       <div class="keys" id="v-keys" role="radiogroup" aria-label="Voice"></div>
-      <button class="ghost" type="button" id="v-audition">
-        <svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 9v2m4-5v8m4-12v16m4-12v8m4-5v2"/></svg>
-        <span>Hear Heart</span>
-      </button>
       <button type="button" class="ghost" id="v-options" aria-controls="v-model" aria-expanded="false" hidden>Advanced settings</button>
       <select id="v-model" aria-label="Voice model and download size" hidden>
         <option value="auto">Choose automatically</option>
@@ -233,33 +238,17 @@ export function createVoiceTool({
       <div class="deck-prog" id="v-prog"><i id="v-progFill"></i></div>
     </section>
 
-    <div id="v-quick" hidden>
-      <button class="ghost preview" type="button" hidden></button>
-      <span class="note instructions" role="status"></span>
-    </div>
     <section class="transport">
       <button type="button" class="play" id="v-playBtn" aria-label="Play" title="Play or pause (Space)"><span class="cap">
         <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.5 5.6a1.6 1.6 0 0 1 2.4-1.4l11 6.4a1.6 1.6 0 0 1 0 2.8l-11 6.4a1.6 1.6 0 0 1-2.4-1.4z"/></svg>
         <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5v11m8-11v11" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></svg>
         <svg class="i-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="34 20"/></svg>
       </span></button>
-      ${["Back", "Forward"].map((label, i) => `
-        <button type="button" class="skip" id="v-${i ? "fwd" : "back"}Btn" aria-label="${label} 5 seconds"><span class="cap">
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path transform="${i ? "translate(24 0) scale(-1 1)" : ""}" d="M12 4a8.5 8.5 0 1 1-8.3 6.7M14.5 1.5 12 4l2.5 2.5"/>
-            <path d="M14 9.5h-3.6l-.3 3a3 3 0 0 1 2.1-.7c3.8 0 2.5 6-2.1 3.6" stroke-width="1.5"/>
-          </svg>
-        </span></button>`).join("")}
-      <select id="v-speed" aria-label="Playback speed">
-        <option value="0.8">0.8×</option>
-        <option value="1" selected>1×</option>
-        <option value="1.25">1.25×</option>
-        <option value="1.5">1.5×</option>
-      </select>
+      <button type="button" class="speed" id="v-speed" aria-label="Playback speed: 1×" value="1"><span class="cap">1×</span></button>
       <button type="button" class="act wav" id="v-wavBtn" aria-label="Export WAV"><span class="cap">
         <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10m0 0-3.8-3.8M12 14.5l3.8-3.8M5 16v2.2c0 .9.7 1.6 1.6 1.6h10.8c.9 0 1.6-.7 1.6-1.6V16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span class="l-idle">WAV</span><span class="l-done">Saved</span>
+        <span class="l-idle">Save</span><span class="l-done">Saved</span>
       </span></button>
     </section>
 
@@ -282,11 +271,6 @@ export function createVoiceTool({
   const editBtn = $("#v-editBtn");
   const deckLeft = $("#v-deckLeft");
   const deckHeader = $(".deck-top");
-  const quick = $("#v-quick");
-  const preview = localPreview(quick, () => state.text, null, () => {
-    if (!preparation) quick.hidden = true;
-  });
-  quick.addEventListener("click", stopAudition);
   function scriptId(text) {
     return text === DEFAULT_TEXT ? "radio" : SAMPLES.find(s => s.text === text)?.id;
   }
@@ -342,8 +326,6 @@ export function createVoiceTool({
   const curEl = $("#v-cur");
   const totEl = $("#v-tot");
   const playBtn = $("#v-playBtn");
-  const backBtn = $("#v-backBtn");
-  const fwdBtn = $("#v-fwdBtn");
   const speed = $("#v-speed");
   const wavBtn = $("#v-wavBtn");
   const sendBtn = $("#v-sendBtn");
@@ -629,12 +611,11 @@ export function createVoiceTool({
     canvas.setAttribute("aria-disabled", String(!state.activeTake));
     copyBtn.disabled = !state.text.trim();
     sendBtn.disabled = sending || copyBtn.disabled;
-    audition.disabled = state.synthesizing;
+    for (const btn of keysEl.querySelectorAll(".hear")) btn.disabled = state.synthesizing;
     playBtn.disabled = state.synthesizing || !state.segs.length;
     wavBtn.hidden = (typeof __SITE_BUILD__ === "undefined" && grok()) && !canDownload?.();
     wavBtn.disabled = state.synthesizing || !state.segs.length;
-    backBtn.disabled = !state.activeTake || state.synthesizing;
-    fwdBtn.disabled = !state.activeTake || state.synthesizing;
+
   }
 
   function syncDeckHeader() {
@@ -644,9 +625,6 @@ export function createVoiceTool({
       waveBox.hidden = $(".time").hidden = !state.activeTake;
       deck.hidden = !alternate.hidden || (!state.synthesizing && !state.activeTake);
     }
-    quick.hidden = (!preparation?.background && !preview.playing) || state.synthesizing || !!state.activeTake ||
-      !!scriptId(state.text.trim()) || !state.text.trim();
-    if (!quick.hidden) preview.refresh();
     if (preparation?.background && !state.synthesizing && !state.activeTake && !scriptId(state.text.trim())) {
       reportLoading(preparation.latest);
       return;
@@ -822,11 +800,9 @@ export function createVoiceTool({
     // Playhead
     if (state.total && (state.activeTake || state.t > 0)) {
       const x = clamp(px, 1, W - 1);
-      ctx.fillStyle = "#ff8757";
-      ctx.fillRect(x - 1, 3, 2, H - 6);
-      ctx.beginPath();
-      ctx.arc(clamp(x, 3, W - 3), 3, 3, 0, Math.PI * 2);
-      ctx.fill();
+      const width = state.dragging ? 5 : 3;
+      ctx.fillStyle = "#ff632b";
+      ctx.fillRect(clamp(x - width/2, 0, W-width), 0, width, H);
     }
     if (previous && lastPaint) ctx.restore();
   }
@@ -1006,7 +982,11 @@ export function createVoiceTool({
   function applyTake(key, take, morphWave = true) {
     playRevision++;
     state.activeTakeKey = key;
+    pcm = null;
     state.activeTake = take;
+    take.blob.slice(44).arrayBuffer().then(bytes => {
+      if (state.activeTake === take) pcm = new Int16Array(bytes);
+    });
     state.segs = take.segs;
     state.total = take.total;
     state.t = 0;
@@ -1034,7 +1014,6 @@ export function createVoiceTool({
 
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
     stopAudition();
-    preview.stop();
     const raw = state.text.trim();
     if (!raw || state.synthesizing) return null;
     if (!alternate.hidden) return null;
@@ -1219,7 +1198,6 @@ export function createVoiceTool({
     resetSend();
     clearTimeout(wavBtn._t);
     wavBtn.classList.remove("done");
-    preview.stop();
     cancelSynthesis(preparation?.background || keepLoad);
     clearTimeout(progressTimer);
     setProgress(null);
@@ -1244,6 +1222,8 @@ export function createVoiceTool({
       audio.load();
     }
     state.activeTakeKey = null;
+    pcm = null;
+    scrubber?.end(false);
     state.activeTake = null;
     state.t = 0;
     buildPreviewTimeline();
@@ -1262,6 +1242,7 @@ export function createVoiceTool({
   }
 
   async function togglePlay() {
+    stopAudition();
     if (state.synthesizing) return;
     if (state.editing) exitEdit();
 
@@ -1293,36 +1274,11 @@ export function createVoiceTool({
     syncUI();
   });
 
-  // Short, fixed Kokoro recordings let listeners compare the same sentence
-  // without sending their script anywhere or running inference for every key.
-  const audition = $("#v-audition");
-  const auditionLabel = audition.querySelector("span");
-  let sampleAudio;
-  function stopAudition() {
-    sampleAudio?.pause();
-    sampleAudio = null;
-    auditionLabel.textContent = "Hear " + state.voice.name;
-  }
-  audition.onclick = async () => {
-    if (sampleAudio) return stopAudition();
-    audio.pause();
-    device?.stop();
-    preview.stop();
-    const clip = new Audio(assetBase + "/examples/voices/" + state.voice.name.toLowerCase() + ".mp3");
-    sampleAudio = clip;
-    auditionLabel.textContent = "Stop sample";
-    clip.onended = () => { if (sampleAudio === clip) stopAudition(); };
-    try {
-      await clip.play();
-    } catch {
-      if (sampleAudio !== clip) return;
-      stopAudition();
-      auditionLabel.textContent = "Try sample again";
-    }
-  };
-  audition.closest("details").addEventListener("toggle", e => {
-    if (!e.target.open) stopAudition();
-  });
+  const picker = keysEl.closest("details");
+  function stopAudition() { auditions?.stop(); }
+  picker.addEventListener("toggle", () => { if (!picker.open) stopAudition(); });
+  picker.querySelector("summary").onclick = () => cue(picker.open ? "close" : "open");
+  $("#v-editBtn").addEventListener("click", () => { if (state.editing) cue("done"); }, true);
 
   // ---------- Voices ----------
   const keyEls = voices.map((v) => {
@@ -1334,14 +1290,25 @@ export function createVoiceTool({
     b.innerHTML =
       `<span class="krow"><i class="kled"></i><span class="kreg">${v.reg}</span></span>` +
       `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
-    b.addEventListener("click", () => selectVoice(v));
+    b.addEventListener("click", () => {
+      cue("pick");
+      selectVoice(v);
+      picker.open = false;
+      picker.querySelector("summary").focus({preventScroll:true});
+    });
     if (v === QUICK_VOICES[0]) {
       const label = document.createElement("span");
       label.className = "quick-label";
       label.textContent = "Quick voices";
       keysEl.appendChild(label);
     }
-    keysEl.appendChild(b);
+    const row = document.createElement("div");
+    row.className = "voice-row";
+    row.innerHTML = `<button type="button" class="hear" aria-pressed="false" aria-label="Hear ${v.name}">▶</button>`;
+    const listen = row.firstChild;
+    listen.onclick = () => auditions ? auditions.hear(v, listen) : showError("Voice previews are unavailable. Reload the page.");
+    row.prepend(b);
+    keysEl.append(row);
     return b;
   });
 
@@ -1364,6 +1331,7 @@ export function createVoiceTool({
       k.querySelector(".kreg").textContent = (on ? "✓ " : "") + voices[i].reg;
     });
     voiceMeta.textContent = v.name;
+    voiceMeta.nextElementSibling.textContent = v.tone;
   }
 
   setVoiceUI(state.voice);
@@ -1421,6 +1389,7 @@ export function createVoiceTool({
   );
 
   keysEl.addEventListener("keydown", (e) => {
+    if (e.target.matches(".hear")) return;
     const i = voices.indexOf(state.voice);
     let j = -1;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % voices.length;
@@ -1431,7 +1400,7 @@ export function createVoiceTool({
     e.preventDefault();
     e.stopPropagation();
     selectVoice(voices[j]);
-    keySound(.94);
+    cue("pick");
     keyEls[j].focus();
   });
 
@@ -1443,17 +1412,17 @@ export function createVoiceTool({
     speed.setAttribute("aria-description", speed.title);
   }
 
-  speed.addEventListener("change", () => {
+  setupSpeedKey(speed);
+  speed.onchange = () => {
     state.speed = Number(speed.value);
     audio.playbackRate = state.speed;
     speed.toggleAttribute("data-adjusted", state.speed !== 1);
     syncSpeedHint();
-    keySound(1.14);
-  });
+  };
 
   canvas.addEventListener("keydown", e => {
     if (!state.activeTake || e.altKey || e.metaKey || e.ctrlKey) return;
-    const target = { Home: 0, End: state.total, ArrowLeft: state.t - 1, ArrowRight: state.t + 1,
+    const target = { Home: 0, End: state.total, ArrowLeft: state.t - (e.shiftKey ? 5 : 1), ArrowRight: state.t + (e.shiftKey ? 5 : 1),
       ArrowDown: state.t - 1, ArrowUp: state.t + 1 }[e.key];
     if (typeof target !== "number") return;
     e.preventDefault();
@@ -1463,13 +1432,6 @@ export function createVoiceTool({
 
   // ---------- Transport & Actions ----------
   playBtn.addEventListener("click", togglePlay);
-  backBtn.addEventListener("click", () => {
-    seek(state.t - 5);
-  });
-  fwdBtn.addEventListener("click", () => {
-    seek(state.t + 5);
-  });
-
   function flashDone(btn) {
     clearTimeout(btn._t);
     btn.classList.remove("done");
@@ -1531,7 +1493,7 @@ export function createVoiceTool({
 
   // ---------- Sentence jump ----------
   async function jumpSentence(idx) {
-    keySound();
+
     if (!state.activeTake) {
       await synthesizeCurrent({ autoPlay: true, jumpToSentence: idx });
       return;
@@ -1569,7 +1531,6 @@ export function createVoiceTool({
 
   function enterEdit() {
     device?.stop();
-    preview.stop();
     cancelSynthesis(!!preparation?.background);
     playRevision++;
     audio.pause();
@@ -1625,18 +1586,28 @@ export function createVoiceTool({
     tip.classList.remove("show");
   }
 
+
+  function beginDrag(e) {
+    resumeDrag = !audio.paused;
+    audio.pause();
+    state.dragging = true;
+    scrubber?.begin(tOf(xOf(e)), e.timeStamp, resumeDrag);
+  }
   function scrub(e) {
     const x = xOf(e);
     state.hoverX = x;
-    if (state.dragging) seek(tOf(x));
+    if (state.dragging) {
+      seek(tOf(x));
+      if (pcm) scrubber?.move(state.t, e.timeStamp, i => (pcm[Math.round(i * state.activeTake.sampleRate / 24000)] || 0) / 32768);
+    }
     showTip(x);
     requestFrame();
   }
-  canvas.addEventListener("pointerdown", (e) => {
+  deck.addEventListener("pointerdown", (e) => {
     pendingTouch = null;
-    if (!state.activeTake || !e.isPrimary) return;
+    if (!state.activeTake || !e.isPrimary || e.target.closest("button")) return;
     try {
-      canvas.setPointerCapture(e.pointerId);
+      deck.setPointerCapture(e.pointerId);
     } catch {
       // ignore
     }
@@ -1645,10 +1616,10 @@ export function createVoiceTool({
       pendingTouch = { x: e.clientX, y: e.clientY };
       return;
     }
-    state.dragging = true;
+    beginDrag(e);
     scrub(e);
   });
-  canvas.addEventListener("pointermove", (e) => {
+  deck.addEventListener("pointermove", (e) => {
     if (!state.activeTake || !e.isPrimary) return;
     if (pendingTouch) {
       const dx = Math.abs(e.clientX - pendingTouch.x);
@@ -1656,7 +1627,7 @@ export function createVoiceTool({
       if (Math.max(dx, dy) < 6) return;
       pendingTouch = null;
       if (dy >= dx) return;
-      state.dragging = true;
+      beginDrag(e);
     }
     if (e.pointerType === "mouse" || state.dragging) scrub(e);
   });
@@ -1668,15 +1639,18 @@ export function createVoiceTool({
     }
     if (!state.dragging) return;
     state.dragging = false;
+    scrubber?.end();
+    if (resumeDrag && state.activeTake) void playTake();
     if (e.pointerType !== "mouse") {
       state.hoverX = null;
       hideTip();
     }
     requestFrame();
   }
-  canvas.addEventListener("pointerup", endDrag);
-  canvas.addEventListener("pointercancel", endDrag);
-  canvas.addEventListener("pointerleave", () => {
+  deck.addEventListener("pointerup", endDrag);
+  deck.addEventListener("pointercancel", endDrag);
+  deck.addEventListener("lostpointercapture", endDrag);
+  deck.addEventListener("pointerleave", () => {
     if (state.dragging) return;
     state.hoverX = null;
     hideTip();
@@ -1761,7 +1735,6 @@ export function createVoiceTool({
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
       stopAudition();
-      preview.stop();
       device?.stop();
       cancelSynthesis();
       playRevision++;
@@ -1774,7 +1747,6 @@ export function createVoiceTool({
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
       stopAudition();
-      preview.dispose();
       device?.dispose();
       clearSampleDraft();
       engine.clear();

@@ -33,6 +33,7 @@ test("@voice @mobile at 320px all names fit and samples, voices and rates defer 
   for (const name of names) {
     const key = keys.getByRole("radio", { name: new RegExp(`^${name}\\b`) });
     await key.tap();
+    await page.locator(".voices summary").tap();
     await expect(keys.getByRole("radio", { checked: true }).locator(".kname")).toHaveText(name);
     await expect(summary).toContainText(name);
     const label = key.locator(".kname");
@@ -45,9 +46,9 @@ test("@voice @mobile at 320px all names fit and samples, voices and rates defer 
   }
 
   const speed = page.locator("#v-speed");
-  for (const rate of ["0.8", "1.25", "1.5", "1"]) {
-    await speed.selectOption(rate);
-    await expect(speed).toHaveValue(rate);
+  for (const rate of ["1.25", "1.5", "0.8", "1"]) {
+    await speed.tap();
+    await expect(speed).toHaveText(rate + "×");
     expect(await page.evaluate(() => window.player.playbackRate)).toBe(Number(rate));
   }
 

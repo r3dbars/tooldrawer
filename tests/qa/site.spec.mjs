@@ -153,6 +153,14 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
     [method, params]);
   await page.waitForFunction(() => window.messages.some(m => m.method === "ui/notifications/initialized"), null, { timeout: 8000 });
   const app = page.frameLocator("iframe");
+  // Keep both clips pending until replacement so a fast recording cannot
+  // finish before we exercise cancellation in the embedded player.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route(/\/(af_heart-draft|am_adam-pitch)\.mp3$/, async route => {
+    await held;
+    await route.continue().catch(() => {});
+  });
   const text = "The host chose a new story.";
   await notify("ui/notifications/tool-input", { arguments: { text, voice: "af_nova" } });
   await expect(app.locator("#v-reader")).toHaveText(text);
@@ -169,6 +177,7 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   await app.locator("#v-playBtn").click();
   await expect(app.locator("#v-cancel")).toBeVisible();
   await app.locator('[data-sample="story"]').click();
+  release();
   await app.locator("#v-playBtn").evaluate(() => {
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {

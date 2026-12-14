@@ -323,6 +323,9 @@ function syncSwitcher(tabId) {
   // Keep the alternate input available without making it a first-run decision.
   if (tabId === "voice" && hasVoiceModes) appEl.querySelector(".tool-info").prepend(voiceModes);
   else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
+  const sound = document.getElementById("sound");
+  const target = appEl.querySelector(tabId === "voice" ? ".hd" : ".tool-info");
+  if (sound.parentElement !== target) target.append(sound);
   voiceModes.hidden = !narration;
   if (narration) {
     for (const button of voiceModes.children)
@@ -886,8 +889,7 @@ function setupResizeObservers() {
 }
 
 export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
-  setupSound();
-  setupTapeKeys();
+  setupTapeKeys({ useThock: key => key.matches(".transport button") });
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;
@@ -905,6 +907,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     }, true);
   }
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
+  setupSound({ defaultOn: route.id === "voice", volume: .85 });
   state.activeTab = route.id;
   setActiveTab(route.id, false, { updateUrl: false });
   window.addEventListener("pagehide", stopActiveTool);

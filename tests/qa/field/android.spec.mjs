@@ -33,7 +33,7 @@ test("@mobile @voice @keyboard Pixel 7 rotates while editing Voice and searching
   await editor.press("Escape");
   await expect(page.locator("#v-reader")).toHaveText(draft);
 
-  const transport = ["#v-playBtn", "#v-backBtn", "#v-fwdBtn", "#v-speed", "#v-wavBtn"];
+  const transport = ["#v-playBtn", "#v-speed", "#v-wavBtn"];
   await checkLayout("landscape-voice", transport);
   await page.locator("#toolSwitch").tap();
   await expect(page.locator('.dr-item[data-tool="voice"]')).toBeFocused();
