@@ -35,7 +35,7 @@ test("@voice pause, resume, export while playing, finish and replay", async ({ p
   const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
   expect(wav(bytes)).toBeCloseTo(first.duration, 2);
   expect((await playing(page)).src).toBe(first.src);
-  await page.locator("#v-speed").selectOption("1.5");
+  await page.locator("#v-speed").click({clickCount:2});
   await page.waitForFunction(() => player.ended);
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
   await play(page);
@@ -112,8 +112,8 @@ test("@voice @keyboard rates, waveform, skips, sentence jumps and drawer", async
   const first = await playing(page);
   await page.keyboard.press("Space");
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
-  for (const rate of ["0.8", "1.25", "1.5", "1"]) {
-    await page.locator("#v-speed").selectOption(rate);
+  for (const rate of ["1.25", "1.5", "0.8", "1"]) {
+    await page.locator("#v-speed").click();
     expect((await media(page)).speed).toBe(+rate);
   }
   const wave = page.locator("#v-wave");
@@ -123,9 +123,9 @@ test("@voice @keyboard rates, waveform, skips, sentence jumps and drawer", async
   await wave.press("Home");
   await wave.press("ArrowRight");
   expect((await media(page)).time).toBeCloseTo(1, 1);
-  await page.locator("#v-fwdBtn").click();
+  await wave.press("Shift+ArrowRight");
   expect((await media(page)).time).toBeCloseTo(6, 1);
-  await page.locator("#v-backBtn").click();
+  await wave.press("Shift+ArrowLeft");
   expect((await media(page)).time).toBeCloseTo(1, 1);
   await page.locator("#v-reader .sent").nth(1).press("Enter");
   await playing(page, 1.5);
@@ -150,6 +150,7 @@ test("@voice export before play, all twelve voices, cached selection and clear",
   await fits(page);
   const urls = new Set();
   for (let i = 0; i < 12; i++) {
+    if (i) await page.locator(".voices summary").click();
     await keys.nth(i).click();
     await expect(keys.nth(i)).toHaveAttribute("aria-checked", "true");
     const bytes = await download(page, page.locator("#v-wavBtn"), /\.wav$/);
@@ -159,6 +160,7 @@ test("@voice export before play, all twelve voices, cached selection and clear",
     urls.add(take.src);
   }
   expect(urls.size).toBe(12);
+  await page.locator(".voices summary").click();
   await keys.nth(10).click();
   expect((await media(page)).src).toBe([...urls][10]);
   await play(page);
@@ -283,8 +285,7 @@ if (process.env.QA_TEXT_FILE) {
     await page.locator("#v-editBtn").click();
     await page.locator(".voices summary").click();
     await page.locator("#v-keys .key").getByText(voice, { exact: true }).click();
-    await page.locator(".voices summary").click();
-    await page.locator("#v-speed").selectOption(process.env.QA_SPEED || "1");
+    for (let i = 0; i < ["1","1.25","1.5","0.8"].indexOf(process.env.QA_SPEED || "1"); i++) await page.locator("#v-speed").click();
     const seconds = wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/));
     await play(page);
     expect((await playing(page)).duration).toBeCloseTo(seconds, 2);
@@ -296,7 +297,7 @@ if (process.env.QA_TEXT_FILE) {
 }
 
 test.describe("Touch playback", () => {
-  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 844 } });
+  test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 700 } });
 
   test("@voice @mobile vertical swipes scroll and horizontal gestures seek", async ({ page, browserName }) => {
     test.skip(browserName !== "chromium", "This test sends touch input via CDP");

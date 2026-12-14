@@ -90,7 +90,7 @@ test("@design @mcp @embedded Voice preserves edits, selection and control hierar
   const editor = app.getByRole("textbox", { name: "Text to read aloud" });
   const reader = app.locator("#v-reader");
   const play = app.getByRole("button", { name: "Play", exact: true });
-  const back = app.getByRole("button", { name: "Back 5 seconds" });
+  const speed = app.locator("#v-speed");
   const fontSize = locator => locator.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
   const draft = "Keep this revised opening.";
   await app.locator(".voices summary").click();
@@ -124,30 +124,55 @@ test("@design @mcp @embedded Voice preserves edits, selection and control hierar
       await expectContrast(text, 4.5);
       await expectContrast(app.locator("#v-voiceMeta"), 4.5);
       await expect(app.locator("#v-voiceMeta")).toContainText("George");
-      const selected = app.getByRole("radio", { checked: true }).locator(".kname");
-      await expect(selected).toHaveText("George");
+      const selected = app.locator(".v-label small");
+      await expect(selected).toHaveText("Classic");
       await expectContrast(selected, 4.5);
       await expect(play).toBeEnabled();
       await expectContrast(play.locator(".i-play"), 3);
-      await expect(back).toBeVisible();
+      await expect(speed).toBeVisible();
       expect(await fontSize(text)).toBeGreaterThan(await fontSize(selected));
-      expect((await play.boundingBox()).height).toBeGreaterThan((await back.boundingBox()).height);
+      expect((await play.boundingBox()).width).toBeGreaterThan((await speed.boundingBox()).width);
     }
   }
   expect(await page.evaluate(() => window.hostDownloads)).toEqual([]);
   expect(downloads).toEqual([]);
 });
 
-test("@design embedded Voice keeps native speed and text when toggling sound", async ({ page, request }) => {
+test("@design embedded Voice keeps playback speed and text when toggling sound", async ({ page, request }) => {
   const frame = await mountVoice(page, request);
   const text = await frame.locator("#v-reader").innerText();
   await expect(frame.locator("[data-mode], .speed-dial")).toHaveCount(0);
-  await frame.getByRole("combobox", {name:"Playback speed"}).selectOption("1.25");
+  await frame.locator("#v-speed").click();
   const sound = frame.getByRole("button", {name:"Sound effects"});
-  await expect(sound).toHaveAttribute("aria-pressed","false");
-  await sound.click();
   await expect(sound).toHaveAttribute("aria-pressed","true");
-  await expect(frame.locator("#v-speed")).toHaveValue("1.25");
+  await sound.click();
+  await expect(sound).toHaveAttribute("aria-pressed","false");
+  await expect(frame.locator("#v-speed")).toHaveText("1.25×");
   expect(await frame.locator("#v-reader").innerText()).toEqual(text);
   expect(await page.evaluate(() => window.hostDownloads)).toEqual([]);
+});
+
+test("@voice @mcp a host script survives auditioning another voice on a phone", async ({ page, request, context }) => {
+  await page.setViewportSize({ width: 390, height: 740 });
+  await page.goto("/health");
+  await context.route(/^https?:/, route => localMedia(route, { examples: true }) || route.abort());
+  const panel = await mountVoice(page, request);
+  const text = "Welcome to ToolDrawer. Your local voice is ready.";
+  await page.evaluate(text => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-input", params: { arguments: { text, voice: "af_heart" } },
+  }, "*"), text);
+  await expect(panel.locator("#v-reader")).toHaveText(text);
+  await expect(panel.locator(".transport button")).toHaveCount(3);
+  await expect(panel.locator(".hd #sound svg")).toBeVisible();
+  await panel.locator(".voices summary").tap();
+  const sample = panel.getByRole("button", { name: "Hear Bella", includeHidden: true });
+  await sample.tap();
+  await expect(sample.locator("i")).toHaveCount(5);
+  await expect(panel.locator("#v-voiceMeta")).toHaveText("Heart");
+  await panel.getByRole("radio", { name: /^Bella,/ }).tap();
+  await expect(sample).toHaveAttribute("aria-pressed", "false");
+  await expect(panel.locator("#v-voiceMeta")).toHaveText("Bella");
+  await expect(panel.locator("#v-reader")).toHaveText(text);
+  await expect(panel.locator("details.voices")).not.toHaveAttribute("open", "");
+  expect(await panel.locator("body").evaluate(el => el.scrollWidth <= innerWidth)).toBe(true);
 });
