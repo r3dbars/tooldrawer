@@ -2,7 +2,7 @@ import { continuesSentence } from "./voice-boundary.js";
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
-import { reporting, begin, outcome, rememberArtifact, restoreArtifact } from "../ui/metrics.js";
+import { reporting, begin, outcome, rememberArtifact, restoreArtifact, bindCall } from "../ui/metrics.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
@@ -384,6 +384,10 @@ export function createVoiceTool({
   let sending = false, sendRevision = 0;
   let edited = false, takes = 0;
   let locallyEdited = false, narratorChosen = false, receivedHostInput = false;
+  // Your own draft or narrator change, or any run, spends a chat request's
+  // link. The host reads the count so a late copy cannot restore it.
+  let changes = 0;
+  const unlink = () => { changes++; bindCall(); };
   const copyBtn = $("#v-copyBtn");
   const voiceMeta = $("#v-voiceMeta");
   const keysEl = $("#v-keys");
@@ -1116,6 +1120,7 @@ export function createVoiceTool({
       : undefined;
     trialEligible = false;
     trialSpent = true;
+    changes++;
     const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,...assignment});
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
@@ -1554,6 +1559,7 @@ export function createVoiceTool({
   function selectVoice(v) {
     narratorChosen = true;
     if (v === state.voice) return;
+    unlink();
     setVoiceUI(v);
     invalidateTake(true);
   }
@@ -1569,6 +1575,7 @@ export function createVoiceTool({
 
   undoSample.addEventListener("click", () => {
     if (!sampleDraft) return;
+    unlink();
     if (state.editing) exitEdit();
     setVoiceUI(sampleDraft.voice);
     state.text = editor.value = sampleDraft.text;
@@ -1581,6 +1588,7 @@ export function createVoiceTool({
   // Choosing a script is separate from Play. A new choice supersedes any pending run.
   function trySample(sample) {
     locallyEdited = true;
+    unlink();
     if (state.editing) exitEdit();
     const { text, voice } = state;
     if (hasTypedText && text.trim() && text !== DEFAULT_TEXT && !SAMPLES.some((s) => s.text === text)) {
@@ -1791,6 +1799,7 @@ export function createVoiceTool({
 
   editor.addEventListener("input", () => {
     locallyEdited = edited = true;
+    unlink();
     clearSampleDraft();
     hasTypedText = true;
     state.text = editor.value;
@@ -1943,6 +1952,7 @@ export function createVoiceTool({
   return {
     id: "voice",
     get modelReady() { return engine.ready; },
+    get changes() { return changes; },
     onActivate() {
       if (!alternate.hidden) {
         onStatusHtml?.("Text to Speech unavailable");
@@ -2032,6 +2042,7 @@ export function createVoiceTool({
         }
       }
       if (changed) {
+        if (!host) unlink();
         if (draft) {
           sampleDraft = draft;
           undoSample.setAttribute("aria-label", "Restore my draft");

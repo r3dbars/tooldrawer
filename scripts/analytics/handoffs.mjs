@@ -4,6 +4,9 @@ import { eventSchema } from "../../src/worker/observability.js";
 // Aggregate the MCP hand-off funnel from exported PostHog events:
 // panel offered by the server -> host.result in the panel with the same call_id
 // -> run_started bound to that call_id -> run_finished -> export or host context.
+// A Voice panel that opts in after the result reports no host.result. Its first
+// run then arrives with host.linked naming the call and that run; that stands in
+// for the result only beside that exact run, never alongside a host.result.
 // Output holds counts only. Any join that is ambiguous, out of order or across
 // tools is dropped and counted under `dropped`, never guessed.
 
@@ -18,6 +21,9 @@ const EXPORTS = ["requested", "browser_started", "host_confirmed", "unconfirmed"
 const CONTEXT = ["context_sent", "context_failed"];
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const toolId = /^[a-z0-9_-]{1,64}$/;
+const LINK_TOOLS = new Set(["voice"]);
+// host.linked is queued with its run_started; a split or retried batch can land apart.
+export const LINK_SKEW_MS = 10_000;
 
 const str = (v, re) => (typeof v === "string" && re.test(v) ? v : undefined);
 
@@ -65,6 +71,7 @@ export function handoffs(events) {
     truncated: false,
     offered: 0,
     result: 0,
+    linked: 0,
     run_started: 0,
     ended: 0,
     endings: Object.fromEntries(ENDINGS.map((k) => [k, 0])),
@@ -105,6 +112,12 @@ export function handoffs(events) {
   );
   bump(out.dropped, "result_duplicate_call", results.dupes.size);
 
+  const links = unique(
+    list.filter((e) => e.event === "host" && e.action === "linked" && e.visit && e.tool && e.run),
+    (e) => e.call,
+  );
+  bump(out.dropped, "linked_duplicate_call", links.dupes.size);
+
   const starts = unique(
     list.filter((e) => e.event === "run_started" && e.visit && e.tool && e.run),
     (e) => e.call,
@@ -112,6 +125,24 @@ export function handoffs(events) {
   bump(out.dropped, "run_duplicate_call", starts.dupes.size);
 
   const allStarts = unique(list.filter(e => e.event === "run_started" && e.run), e => e.run);
+  // The first run of each visit. Two different runs at that instant leave none first.
+  const firstRun = new Map();
+  for (const s of list)
+    if (s.event === "run_started" && s.visit && s.run) {
+      const f = firstRun.get(s.visit);
+      if (!f || s.t < f.t) firstRun.set(s.visit, { t: s.t, run: s.run });
+      else if (s.t === f.t && s.run !== f.run) f.run = undefined;
+    }
+  // Why a host.linked cannot stand in for this call's host.result, if it cannot.
+  function linkProblem(link, offer, call) {
+    if (!LINK_TOOLS.has(link.tool) || link.tool !== offer.tool) return "linked_tool_mismatch";
+    const start = starts.one.get(call);
+    if (starts.dupes.has(call) || !start || start.run !== link.run || start.visit !== link.visit ||
+        start.tool !== link.tool) return "linked_unmatched_run";
+    if (link.t < offer.t || start.t < offer.t) return "linked_before_offer";
+    if (Math.abs(start.t - link.t) > LINK_SKEW_MS) return "linked_apart";
+    if (firstRun.get(link.visit)?.run !== link.run) return "linked_not_first_run";
+  }
   const repeatedRuns = allStarts.dupes;
   const ends = unique(
     list.filter((e) => e.event === "run_finished" && e.run && ENDINGS.includes(e.action)),
@@ -180,8 +211,21 @@ export function handoffs(events) {
     const series = groups.get(group);
     series.offered++;
     out.offered++;
-    if (results.dupes.has(call)) continue;
-    const result = results.one.get(call);
+    if (results.dupes.has(call) || links.dupes.has(call)) continue;
+    const link = links.one.get(call);
+    let result = results.one.get(call);
+    if (link && result) {
+      bump(out.dropped, "linked_with_result");
+      continue;
+    }
+    if (link) {
+      const problem = linkProblem(link, offer, call);
+      if (problem) {
+        bump(out.dropped, problem);
+        continue;
+      }
+      result = link;
+    }
     if (!result) continue;
     if (result.tool !== offer.tool) {
       bump(out.dropped, "result_tool_mismatch");
@@ -193,6 +237,7 @@ export function handoffs(events) {
     }
     out.result++;
     series.result++;
+    if (link) out.linked++;
     if (starts.dupes.has(call)) continue;
     const start = starts.one.get(call);
     if (!start) continue;
@@ -200,7 +245,7 @@ export function handoffs(events) {
       bump(out.dropped, "run_visit_or_tool_mismatch");
       continue;
     }
-    if (start.t < result.t) {
+    if (!link && start.t < result.t) {
       bump(out.dropped, "run_before_result");
       continue;
     }

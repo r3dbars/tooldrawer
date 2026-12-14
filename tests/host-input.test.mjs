@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { connectHost } from "../src/ui/host-input.js";
-import { startMetrics, offerPanelMetrics, begin } from "../src/ui/metrics.js";
+import { startMetrics, offerPanelMetrics, begin, opened, bindCall } from "../src/ui/metrics.js";
 
 const CALL_A = "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e";
 const CALL_B = "1a2b3c4d-5e6f-4a7b-9c8d-7e6f5a4b3c2d";
@@ -135,6 +135,32 @@ test("caller cancellation invalidates pending ambiguous input", t => {
   assert.deepEqual(inputs, []);
 });
 
+// This must be the file's first opt-in. Metrics hold a call only before a panel's first consent.
+test("a fresh ChatGPT panel links the initial Read Aloud call to the first run after opt-in", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { app, state, inputs } = simulate(t);
+  const { consent, started } = panelMetrics(t);
+  opened("voice");
+  // The fallback reads window.openai first. The bridge then repeats the call without _meta.
+  window.openai = readAloud("Initial script", CALL_A);
+  t.mock.timers.tick(2500);
+  app.ontoolinput({ arguments: window.openai.toolInput });
+  app.ontoolresult({ structuredContent: window.openai.toolOutput });
+  app.ontoolresult({ structuredContent: window.openai.toolOutput });
+  assert.deepEqual(inputs.map(item => item.text), ["Initial script"]);
+  // Voice, then home to opt in, then back to the unchanged draft.
+  state.activeTab = "home";
+  opened("home");
+  consent(true);
+  state.activeTab = "voice";
+  opened("voice");
+  const before = posted.length;
+  assert.equal(started("voice"), CALL_A);
+  assert.ok(posted.slice(before).some(e => e.event === "host" && e.action === "linked" && e.call_id === CALL_A));
+  app.ontoolresult({ structuredContent: window.openai.toolOutput });
+  assert.equal(started("voice"), undefined, "a repeated bridge result cannot renew a used link");
+});
+
 test("legacy toolResponseMetadata links one opted-in run and survives unrelated replays", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { inputs } = simulate(t);
@@ -151,10 +177,12 @@ test("legacy toolResponseMetadata links one opted-in run and survives unrelated 
   assert.deepEqual(inputs.map(item => item.text), ["Fresh script"]);
 });
 
-test("legacy metadata delivered before consent stays unlinked after opt-in", t => {
+test("legacy metadata delivered after revoking consent stays unlinked after opting in again", t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { inputs } = simulate(t);
   const { consent, started } = panelMetrics(t);
+  consent(true);
+  consent(false);
   // Without a voice, the input alone cannot choose between text tools.
   window.openai = { ...readAloud("Before consent", CALL_A), toolInput: { text: "Before consent" } };
   t.mock.timers.tick(2500);
@@ -206,4 +234,50 @@ test("the MCP bridge still links an accepted result from its _meta", t => {
     _meta: { "tooldrawer/call": CALL_C },
   });
   assert.equal(started("voice"), CALL_C);
+});
+
+test("an edit or run after a prefill spends its link, even for a late copy of the result", t => {
+  const { app, state } = simulate(t);
+  const { consent, started } = panelMetrics(t);
+  consent(true);
+  // Voice counts edits and runs, and an edit drops the pending link.
+  const voice = Object.assign(state.mountedTools.get("voice"), { changes: 0 });
+  const input = text => app.ontoolinput({ arguments: { text, voice: "af_heart" } });
+  const output = (text, call) => app.ontoolresult({
+    structuredContent: { tab: "voice", text, voice: "af_heart" },
+    _meta: { "tooldrawer/call": call },
+  });
+  input("Edited script");
+  voice.changes++;
+  bindCall();
+  output("Edited script", CALL_A);
+  assert.equal(started("voice"), undefined);
+  input("Played script");
+  voice.changes++;
+  started("voice");
+  output("Played script", CALL_B);
+  assert.equal(started("voice"), undefined);
+  input("Fresh script");
+  output("Fresh script", CALL_C);
+  assert.equal(started("voice"), CALL_C);
+});
+
+test("the bridge borrows the window.openai reference only for the same result", t => {
+  const { app } = simulate(t);
+  const { consent, started } = panelMetrics(t);
+  consent(true);
+  const output = text => app.ontoolresult({ structuredContent: { tab: "voice", text, voice: "af_heart" } });
+  window.openai = readAloud("Older script", CALL_A);
+  output("Bridge script");
+  assert.equal(started("voice"), undefined);
+  window.openai = readAloud("Next script", CALL_B);
+  output("Next script");
+  assert.equal(started("voice"), CALL_B);
+  // Conflicting references are ambiguous.
+  window.openai = { ...readAloud("Third script", CALL_C), toolOutput: {
+    structuredContent: { tab: "voice", text: "Third script", voice: "af_heart" },
+    _meta: { "tooldrawer/call": CALL_A },
+  } };
+  output("Third script");
+  assert.equal(started("voice"), undefined);
 });

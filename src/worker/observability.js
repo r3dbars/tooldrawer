@@ -185,6 +185,7 @@ const actions = {
     "busy",
     "stale",
     "unchanged",
+    "linked",
   ],
   tool_opened: ["route", "switch", "host", "library"],
   run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "captions"],
@@ -302,7 +303,10 @@ export function validEvent(e) {
     !e.visit ||
     !e.id ||
     (e.event === "quality" && (!e.check || e.items == null || e.issues == null)) ||
-    ((e.event.startsWith("run_") || ["feedback","quality","artifact"].includes(e.event)) && !e.run)
+    ((e.event.startsWith("run_") || ["feedback","quality","artifact"].includes(e.event)) && !e.run) ||
+    // A late opt-in links its first Voice run to an earlier panel result.
+    (e.event === "host" && e.action === "linked" &&
+      (e.surface !== "panel" || e.tool !== "voice" || !e.call_id || !e.run))
   )
     return false;
   return Object.entries(e).every(([key, value]) => {

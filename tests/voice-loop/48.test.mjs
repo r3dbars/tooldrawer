@@ -119,11 +119,11 @@ test("malformed builds, and builds on the unscored inspect recipe, are refused",
 test("the command line takes --build once with a value and never with --query", () => {
   const window = [SHA, FROM, TO];
   assert.deepEqual(voiceArgs(["nova", ...window, "--build", BUILD, "--controls"]),
-    {mode: "nova", sha: SHA, from: FROM, to: TO, controls: true, build: BUILD});
+    {mode: "nova", sha: SHA, from: FROM, to: TO, controls: true, build: BUILD, link: false});
   assert.deepEqual(voiceArgs(["--build", BUILD, "retry", ...window]),
-    {mode: "retry", sha: SHA, from: FROM, to: TO, controls: false, build: BUILD});
+    {mode: "retry", sha: SHA, from: FROM, to: TO, controls: false, build: BUILD, link: false});
   assert.deepEqual(voiceArgs(["nova", ...window]),
-    {mode: "nova", sha: SHA, from: FROM, to: TO, controls: false, build: null});
+    {mode: "nova", sha: SHA, from: FROM, to: TO, controls: false, build: null, link: false});
   assert.deepEqual(voiceArgs(["--query", ...window]), {query: window});
   for (const argv of [["nova", ...window, "--build"], ["nova", ...window, "--build", "--controls"],
     ["nova", ...window, "--build", BUILD, "--build", BUILD], ["nova", ...window, "--build=" + BUILD],

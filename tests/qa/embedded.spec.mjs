@@ -967,10 +967,14 @@ test("@voice @mcp a built-in story plays and exports without loading the speech 
   expect(wav(Buffer.from(file.blob, "base64"))).toBeGreaterThan(10);
 });
 
-test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and context join in the agent report", async ({page,request}) => {
-  // This is a simulated host. Route the real server and panel payloads into memory only.
+// The bundled radio script plays from recorded clips, so these runs need no model download.
+const radio = "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.";
+const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+// Simulated hosts only. Run the real Worker in process and keep its MCP replies
+// and vendor-bound rows in memory, so nothing reaches PostHog or a collector.
+async function memoryWorker() {
   const {default:worker} = await import("../../src/worker/index.js");
-  const {report} = await import("../../scripts/agent-report.mjs");
   const { randomUUID } = await import("node:crypto");
   const env = {RELEASE_SHA:"a".repeat(40), APP_METRICS:"on", MCP_POSTHOG:"on",
     POSTHOG_REGION:"us", POSTHOG_PROJECT_TOKEN:"synthetic", EVENT_LIMIT:{limit:async()=>({success:true})},
@@ -992,6 +996,30 @@ test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and c
       return res;
     } finally { globalThis.fetch = previous; }
   }
+  return {
+    rows,
+    // Ask for Read Aloud the way ChatGPT does and return the reply the panel receives.
+    async offer(text) {
+      const response = await post("/mcp",{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
+        params:{name:"read_aloud",arguments:{voice:"af_nova",text}}});
+      return (await response.json()).result;
+    },
+    // Forward the captured panel reports through the collector in browser-sized batches.
+    async ingest(events) {
+      for (let i=0;i<events.length;i+=4) {
+        const batch = events.slice(i,i+4);
+        const accepted = await post("/api/events",batch);
+        expect(accepted.status).toBe(202);
+        expect(Number(accepted.headers.get("x-accepted-events"))).toBe(batch.length);
+      }
+    },
+  };
+}
+
+test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and context join in the agent report", async ({page,request}) => {
+  // This is a simulated host. Route the real server and panel payloads into memory only.
+  const {report} = await import("../../scripts/agent-report.mjs");
+  const {rows, offer, ingest} = await memoryWorker();
   await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
   const frame = page.frameLocator("iframe");
   const events = await capture(page);
@@ -1000,9 +1028,7 @@ test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and c
   const consent = frame.getByRole("checkbox",{name:/Share tool use/});
   await expect(consent).not.toBeChecked();
   await consent.check();
-  const response = await post("/mcp",{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
-    params:{name:"read_aloud",arguments:{voice:"af_nova",text:"A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea."}}});
-  const {result} = await response.json();
+  const result = await offer(radio);
   expect(result._meta["tooldrawer/call"]).toBeTruthy();
   await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
     jsonrpc:"2.0",method:"ui/notifications/tool-result",params
@@ -1015,15 +1041,141 @@ test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and c
   await frame.locator("#v-sendBtn").click();
   await expect.poll(()=>events.some(e=>e.action==="context_sent")).toBe(true);
   expect(wav(Buffer.from(await page.evaluate(()=>window.saves[0].blob),"base64"))).toBeGreaterThan(1);
-  for (let i=0;i<events.length;i+=4) {
-    const batch = events.slice(i,i+4);
-    const accepted = await post("/api/events",batch);
-    expect(accepted.status).toBe(202);
-    expect(Number(accepted.headers.get("x-accepted-events"))).toBe(batch.length);
-  }
+  await ingest(events);
   expect(rows).toHaveLength(events.length+1);
   expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
   const summary = report(rows);
   expect(summary.handoffs).toMatchObject({offered:1,result:1,run_started:1,ended:1,exported:1,context:1});
   expect(summary.chatgpt_voice).toMatchObject({ready:1,started:1,blocked_without_start:0});
+});
+
+test("@voice @mcp @telemetry ChatGPT late consent links the Worker offer to one Voice run through playback, WAV and send", async ({page,request}) => {
+  // Real order: ChatGPT delivers the result first. The person opts in later, from home.
+  const {rows, offer, ingest} = await memoryWorker();
+  await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  const result = await offer(radio);
+  const call = result._meta["tooldrawer/call"];
+  expect(call).toMatch(UUID);
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
+  await expect(frame.locator("#v-reader")).toHaveText(radio);
+
+  await frame.getByRole("button",{name:"Open ToolDrawer home"}).click();
+  await frame.getByText("Device & privacy").click();
+  const consent = frame.getByRole("checkbox",{name:/Share tool use/});
+  await expect(consent).not.toBeChecked();
+  expect(events, "nothing is reported before opt-in").toEqual([]);
+  await consent.check();
+  await frame.getByRole("button",{name:/Make a voiceover from a script/}).click();
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
+  await expect(frame.locator("#v-reader")).toHaveText(radio);
+
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>events.some(e=>e.event==="playback"&&e.action==="started")).toBe(true);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button",{name:"Save via chat app"}).click();
+  await expect.poll(()=>page.evaluate(()=>window.saves.length)).toBe(1);
+  const file = await page.evaluate(()=>window.saves[0]);
+  expect(file.uri).toContain("af_nova.wav");
+  expect(wav(Buffer.from(file.blob,"base64"))).toBeGreaterThan(1);
+  await frame.locator("#v-sendBtn").click();
+  await expect.poll(()=>events.some(e=>e.action==="context_sent")).toBe(true);
+  await expect.poll(()=>events.some(e=>e.event==="export"&&e.action==="host_confirmed")).toBe(true);
+  await expect.poll(()=>events.some(e=>e.event==="run_finished")).toBe(true);
+  expect(events.every(validEvent)).toBe(true);
+
+  // The panel links its first run to the held call, never as a late host result.
+  const linked = events.filter(e=>e.event==="host"&&e.action==="linked");
+  expect(linked).toEqual([expect.objectContaining({tool:"voice",client:"openai",call_id:call,run:expect.stringMatching(UUID)})]);
+  const {run} = linked[0];
+  expect(events[events.indexOf(linked[0])+1], "linked leaves just ahead of its run")
+    .toMatchObject({event:"run_started",tool:"voice",run,call_id:call});
+
+  await ingest(events);
+  expect(rows).toHaveLength(events.length+1);
+  const props = (event,action) => rows.filter(r=>r.event===event&&(!action||r.properties.action===action)).map(r=>r.properties);
+  expect(props("$mcp_tool_call")).toEqual([expect.objectContaining({
+    $mcp_tool_name:"read_aloud",outcome:"panel_offered",tool:"voice",call_id:call})]);
+  expect(props("td_host","result"), "a result delivered before opt-in is never reported").toEqual([]);
+  expect(props("td_host","linked")).toEqual([expect.objectContaining({tool:"voice",call_id:call,run})]);
+  expect(props("td_run_started")).toEqual([expect.objectContaining({tool:"voice",run,call_id:call})]);
+  expect(props("td_run_finished")).toEqual([expect.objectContaining({action:"ready",run,call_id:call})]);
+  expect(rows.filter(r=>r.properties.call_id===call).map(r=>r.event))
+    .toEqual(["$mcp_tool_call","td_host","td_run_started","td_run_finished"]);
+  expect(props("td_playback","started")).toEqual([expect.objectContaining({run,player:"web_audio"})]);
+  expect(props("td_export","host_confirmed")).toEqual([expect.objectContaining({tool:"voice",run})]);
+  expect(props("td_host","context_sent")).toEqual([expect.objectContaining({tool:"voice",run})]);
+  const {report} = await import("../../scripts/agent-report.mjs");
+  expect(report(rows).handoffs).toMatchObject({offered:1,result:1,linked:1,run_started:1,ended:1,exported:1,context:1});
+  expect(new Set(rows.filter(r=>r.event.startsWith("td_")).map(r=>r.distinct_id)).size).toBe(1);
+  expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
+});
+
+for (const after of [true, false]) test("@voice @mcp @telemetry ChatGPT late consent leaves " +
+  (after ? "a prefill edited before Play unlinked" : "a result refused for an earlier edit unlinked"), async ({page,request}) => {
+  // Either the person edits the accepted script, which spends its call, or edits
+  // first, so the panel keeps their text and never holds the call. Both edits use
+  // a bundled script, so playback needs no model download.
+  const draft = "Quick update before Friday. The launch is still on track, but I need two more days for testing. " +
+    "Can we move the review to Tuesday? Hearing a draft out loud makes the clumsy parts easy to spot.";
+  const {rows, offer, ingest} = await memoryWorker();
+  await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  const meta = frame.locator("#v-voiceMeta"), reader = frame.locator("#v-reader");
+  const edit = async () => {
+    await frame.locator("#v-editBtn").click();
+    await frame.locator("#v-editor").fill(draft);
+    await frame.getByRole("button",{name:"Done",exact:true}).click();
+    await expect(reader).toHaveText(draft);
+  };
+  if (!after) await edit();
+  const voice = await meta.textContent();
+  expect(voice).not.toContain("Nova");
+
+  const result = await offer(radio);
+  const call = result._meta["tooldrawer/call"];
+  expect(call).toMatch(UUID);
+  await expect(frame.locator("html")).not.toHaveAttribute("data-theme","dark");
+  await page.evaluate(result => {
+    const notify = (name,params) => document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc:"2.0",method:"ui/notifications/"+name,params}, "*");
+    notify("tool-result",result);
+    // Wait for the next notification before asserting what the result changed.
+    notify("host-context-changed",{theme:"dark"});
+  },result);
+  await expect(frame.locator("html")).toHaveAttribute("data-theme","dark");
+  if (after) {
+    await expect(meta).toContainText("Nova");
+    await expect(reader).toHaveText(radio);
+    await edit();
+    await expect(meta).toContainText("Nova");
+  } else {
+    await expect(reader).toHaveText(draft);
+    await expect(meta).toHaveText(voice);
+  }
+
+  await frame.getByRole("button",{name:"Open ToolDrawer home"}).click();
+  await frame.getByText("Device & privacy").click();
+  expect(events).toEqual([]);
+  await frame.getByRole("checkbox",{name:/Share tool use/}).check();
+  await frame.getByRole("button",{name:/Make a voiceover from a script/}).click();
+  await expect(reader).toHaveText(draft);
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>events.some(e=>e.event==="playback"&&e.action==="started")).toBe(true);
+  await expect.poll(()=>events.some(e=>e.event==="run_finished")).toBe(true);
+  expect(events.every(validEvent)).toBe(true);
+
+  const starts = events.filter(e=>e.event==="run_started");
+  expect(starts).toHaveLength(1);
+  expect(starts[0].call_id).toBeUndefined();
+  expect(events.filter(e=>e.event==="host"&&["linked","result"].includes(e.action))).toEqual([]);
+  expect(events.filter(e=>e.call_id)).toEqual([]);
+  await ingest(events);
+  expect(rows.filter(r=>r.properties.call_id===call).map(r=>r.event)).toEqual(["$mcp_tool_call"]);
+  expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio|Friday|Tuesday/i);
 });

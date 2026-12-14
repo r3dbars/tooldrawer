@@ -168,3 +168,106 @@ test("does not credit a step whose order against a later call is unclear", () =>
   assert.equal(r.exported, 0);
   assert.equal(r.context, 0);
 });
+
+// A Voice panel that opted in after the result: no host.result, then host.linked
+// queued with the first run_started, both naming the held call.
+function lateLink({ linkAt = 5, startAt = 5, before = [] } = {}) {
+  const tool = "voice", call = id(), visit = id(), run = id();
+  const link = ev("host", linkAt, { action: "linked", tool, call_id: call, run }, visit);
+  const start = ev("run_started", startAt, { action: "script", tool, run, workflow: run, call_id: call }, visit);
+  return {
+    call, visit, run, link, start,
+    events: [
+      ev("$mcp_tool_call", 0, { outcome: "panel_offered", tool, call_id: call }, id()),
+      ...before.map(([s, p]) => ev("run_started", s, { action: "file", tool, ...p }, visit)),
+      link,
+      start,
+      ev("run_finished", startAt + 2, { action: "ready", tool, run }, visit),
+      ev("export", startAt + 3, { action: "host_confirmed", tool, run }, visit),
+    ],
+  };
+}
+
+test("credits a late link as the result beside its exact first run", () => {
+  for (const [linkAt, startAt] of [[5, 5], [5, 6], [6, 5]]) {
+    const r = handoffs(lateLink({ linkAt, startAt }).events);
+    assert.deepEqual([r.offered, r.result, r.linked, r.run_started, r.ended, r.exported],
+      [1, 1, 1, 1, 1, 1], `${linkAt}/${startAt}`);
+    assert.equal(r.exports.host_confirmed, 1);
+    assert.deepEqual(r.dropped, {});
+  }
+  // A plain host.result is not a link.
+  assert.equal(handoffs(flow({ tool: "voice" }).events).linked, 0);
+});
+
+test("never credits a link twice or beside a host.result", () => {
+  const f = lateLink();
+  const result = ev("host", 1, { action: "result", tool: "voice", call_id: f.call }, f.visit);
+  const r = handoffs([...f.events, result]);
+  assert.deepEqual([r.result, r.linked, r.run_started], [0, 0, 0]);
+  assert.equal(r.dropped.linked_with_result, 1);
+
+  const again = { ...f.link, uuid: id() };
+  const s = handoffs([...f.events, again]);
+  assert.deepEqual([s.result, s.linked, s.run_started], [0, 0, 0]);
+  assert.equal(s.dropped.linked_duplicate_call, 1);
+
+  // The same event delivered twice is one event.
+  const t = handoffs([...f.events, f.link]);
+  assert.deepEqual([t.result, t.linked, t.run_started, t.skipped], [1, 1, 1, 1]);
+});
+
+test("drops a link that does not match its run, visit, tool or timing exactly", () => {
+  const cases = {
+    linked_unmatched_run: [
+      f => { f.link.properties.run = id(); },
+      f => { f.link.distinct_id = id(); },
+      f => { f.start.properties.call_id = undefined; },
+      f => { f.events.push({ ...f.start, uuid: id(), properties: { ...f.start.properties, run: id() } }); },
+    ],
+    linked_tool_mismatch: [
+      f => { f.link.properties.tool = "transcribe"; },
+      f => { for (const e of f.events) e.properties.tool = "transcribe"; },
+    ],
+    linked_before_offer: [
+      f => { f.link.timestamp = at(-1); },
+      f => { f.start.timestamp = at(-1); f.link.timestamp = at(-1); },
+    ],
+    linked_apart: [f => { f.start.timestamp = at(16); }],
+  };
+  for (const [reason, mutations] of Object.entries(cases))
+    for (const mutate of mutations) {
+      const f = lateLink();
+      mutate(f);
+      const r = handoffs(f.events);
+      assert.deepEqual([r.result, r.linked, r.run_started], [0, 0, 0], reason);
+      assert.equal(r.dropped[reason], 1, `${reason}: ${JSON.stringify(r.dropped)}`);
+    }
+});
+
+test("drops a link whose run was not clearly the visit's first", () => {
+  const earlier = id(), tied = id();
+  for (const before of [[[3, { run: earlier, workflow: earlier }]], [[5, { run: tied, workflow: tied }]]]) {
+    const r = handoffs(lateLink({ before }).events);
+    assert.deepEqual([r.result, r.linked, r.run_started], [0, 0, 0]);
+    assert.equal(r.dropped.linked_not_first_run, 1);
+  }
+  // Another tool's run in the same visit also spends the held call.
+  const r = handoffs(lateLink({ before: [[3, { tool: "transcribe", run: id() }]] }).events);
+  assert.equal(r.dropped.linked_not_first_run, 1);
+});
+
+test("the collector accepts host/linked only from a panel Voice run with both ids", async () => {
+  const { validEvent } = await import("../src/worker/observability.js");
+  const linked = { event: "host", action: "linked", tool: "voice", surface: "panel", edition: "full",
+    visit: id(), id: id(), call_id: id(), run: id() };
+  // As received: JSON drops keys left undefined.
+  const wire = change => JSON.parse(JSON.stringify({ ...linked, ...change }));
+  assert.ok(validEvent(wire({})));
+  for (const change of [{ surface: "web" }, { tool: "transcribe" }, { tool: "home" }, { call_id: undefined },
+    { run: undefined }, { call_id: "not-a-uuid" }, { call_id: {toString:null} },
+    { run: "00000000-0000-1000-8000-000000000000" }])
+    assert.equal(validEvent(wire(change)), false, JSON.stringify(change));
+  assert.ok(validEvent(wire({ action: "result", run: undefined })), "host/result is unchanged");
+  assert.ok(validEvent(wire({ action: "result", run: undefined, call_id: undefined })));
+});

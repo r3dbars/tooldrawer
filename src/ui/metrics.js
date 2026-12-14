@@ -17,12 +17,19 @@ let queue = [],
   capabilities;
 const runs = new Map(), workflows = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
-let binding, epoch, lost = 0;
+let binding, epoch, lost = 0, held, consented;
+const callLifetime = 30 * 60 * 1000;
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const consentCurrent = () => panel || (localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch);
 export const reporting = id => !!visit && (!id || runs.has(id));
 
-export function bindCall(id, call) {
+export function bindCall(id, call, accepted) {
   binding = visit && panel && id && call ? { id, call } : undefined;
+  // Before the panel's first opt-in, keep only an accepted Voice result's random
+  // call ID, in memory. Nothing is reported unless consent follows; then begin()
+  // links the first Voice run to it.
+  held = !visit && panel && !consented && accepted === true && id === "voice" && tool === id &&
+    typeof call === "string" && uuid.test(call) ? { call, time: Date.now() } : undefined;
 }
 
 export function rememberArtifact(take) {
@@ -89,7 +96,9 @@ function enable(on) {
   timer = visit = null;
   lost = 0;
   queue = [];
-  bindCall();
+  binding = undefined;
+  if (!on) held = undefined;
+  consented ||= on;
   for (const stop of observers) stop.cancel();
   observers.clear();
   failed.clear();
@@ -106,8 +115,7 @@ function enable(on) {
       let prior;
       try { prior = JSON.parse(sessionStorage.getItem(key)); } catch {}
       if (
-        typeof prior?.id === "string" && (prior.epoch ?? null) === epoch &&
-        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(prior.id) &&
+        typeof prior?.id === "string" && (prior.epoch ?? null) === epoch && uuid.test(prior.id) &&
         Date.now() >= prior.time &&
         Date.now() - prior.time < 1800000
       )
@@ -221,13 +229,18 @@ export function offerPanelMetrics(settings) {
   };
   label.append(
     box,
-    " Share tool use, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel. No files or chat content.",
+    " Share tool use, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.",
   );
   settings.append(label);
 }
 
 export function opened(id, action) {
-  if (id !== tool) bindCall();
+  if (id !== tool) {
+    binding = undefined;
+    // A held Voice result survives one trip home, to opt in, and the return.
+    if (held && id === "home" && !held.visitedHome) held.visitedHome = true;
+    else if (id !== "voice") held = undefined;
+  }
   tool = id;
   const route = {};
   if (visit && !panel && id === "voice" && action === "route") {
@@ -251,6 +264,10 @@ export function connected(name, caps) {
 }
 
 export function begin(id, action, data = {}) {
+  // Any run spends a held result, so a run before opt-in never links later.
+  const age = held && Date.now() - held.time;
+  const late = held && !binding && id === "voice" && tool === id && age >= 0 && age < callLifetime && held.call;
+  held = undefined;
   if (!visit) return () => {};
   const active = visit;
   let run;
@@ -263,12 +280,14 @@ export function begin(id, action, data = {}) {
   observers.add(stop);
   const retry_of = data.retry ? failed.get(id) : undefined;
   failed.delete(id);
-  const call_id = binding?.id === id ? binding.call : undefined;
+  const call_id = late || (binding?.id === id ? binding.call : undefined);
   bindCall();
   runs.set(id, run);
   if ((!retry_of && action !== "step") || !workflows.has(id)) workflows.set(id, run);
   data = { ...data, retry_of, call_id, workflow: workflows.get(id) };
   const start = performance.now();
+  // Queue just before run_started so the start flushes both unless the batch fills.
+  if (late) metric("host", "linked", { tool: id, call_id, run });
   metric("run_started", action, { ...data, tool: id, run });
   let done = false;
   return (result, info = {}, err) => {

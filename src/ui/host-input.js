@@ -105,11 +105,14 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       return true;
     }
     const prev = lastPrefill?.id === id ? lastPrefill : null;
-    // Attribute later runs only to a result that was accepted and applied.
-    const bind = () => { if (source === "result" && call_id) bindCall(id, call_id); };
+    // Attribute later runs only to a result that was accepted and applied. Before
+    // the panel's first opt-in, metrics can hold only a Voice script's call.
+    const bind = () => { if (source === "result" && call_id) bindCall(id, call_id, id === "voice" && !!text); };
     if (prev && (!text || text === prev.text) && (!voice || voice === prev.voice)) {
       if (source) metric("host", "unchanged", {tool:id, call_id});
-      if (state.activeTab === id && prev.revision === state.panelRevision) bind();
+      // An edit or run since that prefill spent its link. A late copy cannot restore it.
+      if (state.activeTab === id && prev.revision === state.panelRevision &&
+          prev.changes === state.mountedTools.get(id)?.changes) bind();
       return true;
     }
     // A new request must restore both supplied fields, even after local edits.
@@ -130,6 +133,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       hostNotice(toolById(id).label + " updated");
     }
     lastPrefill.revision = state.panelRevision;
+    lastPrefill.changes = state.mountedTools.get(id)?.changes;
     bind();
     return true;
   }
@@ -142,8 +146,24 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     return applyToolPayload(args, args.youtube_url ? "transcribe" : typeof args.voice === "string" ? "voice" : initialTool, "input");
   }
 
+  // A bridge result links its call once. ChatGPT can leave the reference only
+  // in window.openai, so borrow it while that global holds this same result.
+  const results = new Set();
+  const json = value => { try { return JSON.stringify(value); } catch {} };
   function handleToolResult(result) {
-    return readResult(result, "result", callRef(result?._meta));
+    const openai = window.openai, data = result?.structuredContent;
+    let call = callRef(result?._meta);
+    if (!call && data?.tab === "voice" && openai?.toolOutput) {
+      const output = json(data);
+      if (output && json(openai.toolOutput.structuredContent ?? openai.toolOutput) === output)
+        call = legacyRef(openai).ref;
+    }
+    // A replay must neither renew nor erase an unused binding. Keep the
+    // replay guard bounded and stop attributing if the panel fills it.
+    if (results.has(call)) return true;
+    if (results.size >= 128) call = undefined;
+    if (call) results.add(call);
+    return readResult(result, "result", call);
   }
 
   function readResult(result, source, call) {
@@ -171,8 +191,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
 
   // Legacy globals repeat a result on unrelated updates, and a buffered event
   // can be older than window.openai. Link a call only at its first delivery,
-  // while window.openai names the same call. A call seen before consent, an
-  // older event and a used link therefore stay unlinked.
+  // while window.openai names the same call. An older event and a used link
+  // therefore stay unlinked. Before consent only a Voice script can be held.
   const legacyCalls = new Set();
   let legacyResult, legacyInput;
   function legacyRef(globals) {

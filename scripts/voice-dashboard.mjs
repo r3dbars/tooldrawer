@@ -20,6 +20,9 @@ export const QA_WINDOWS = [
   ["2026-12-14T21:43:47Z", "2026-12-14T21:44:44Z", "Bella after refresh"],
   ["2026-12-14T21:46:43Z", "2026-12-14T21:47:33Z", "Bella fresh panel"],
   ["2026-12-14T21:49:17Z", "2026-12-14T21:50:20Z", "Bella longer opening"],
+  ["2026-12-14T22:25:36Z", "2026-12-14T22:27:36Z", "Nova 04c170b"],
+  ["2026-12-14T22:27:42Z", "2026-12-14T22:29:01Z", "George 04c170b"],
+  ["2026-12-14T22:29:01Z", "2026-12-14T22:30:17Z", "Bella 04c170b"],
 ].map(([from, to, label]) => ({ from, to, label }));
 
 const unix = (s) =>

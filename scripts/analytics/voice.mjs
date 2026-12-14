@@ -1,6 +1,6 @@
 // Release checks read only the events needed to verify a signed-in ChatGPT run.
 import { connectorRows, normalizeProperties } from "./export.mjs";
-import { handoffs } from "./handoffs.mjs";
+import { handoffs, LINK_SKEW_MS } from "./handoffs.mjs";
 import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 
@@ -16,6 +16,8 @@ const controlActions = ["paused","resumed","replayed","seek","speed","ended"];
 const id = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const limit = 500;
 const buildPattern = /^[0-9a-f]{12}$/;
+// Per-run evidence for the link check. Kept off the run, so never reported.
+const runEvidence = new WeakMap();
 
 function checkBuild(build) {
   if (build != null && !(typeof build === "string" && buildPattern.test(build)))
@@ -97,13 +99,16 @@ function groupRuns(events) {
   let unbound = 0;
   for (const {event, distinct_id, timestamp, properties:p} of events) {
     if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai") continue;
+    // A post-consent link names its run but is evidence about the call, not a
+    // step of the run. It can arrive just before the start it accompanies.
+    if (event === "td_host" && p.action === "linked") continue;
     if (!id.test(p.run) || !id.test(distinct_id)) {
       if (["td_run_started","td_run_finished","td_playback","td_export"].includes(event)) unbound++;
       continue;
     }
     const key = [p.release, distinct_id, p.run].join("/");
     if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ ...p, event, time:Date.parse(timestamp) });
+    groups.get(key).push({ ...p, event, distinct_id, time:Date.parse(timestamp) });
   }
   const runs = [];
   let standaloneRestores = 0;
@@ -128,7 +133,7 @@ function groupRuns(events) {
     const outcome = valid && ["ready","failed","timeout","blocked","empty","cancelled"].includes(end.action)
       ? end.action : "incomplete";
     const exports = select("export"), resolved = exports.filter(r => r.action !== "requested");
-    runs.push({
+    const run = {
       visit:group[0].visit, time:group[0].time, outcome,
       script:starts[0]?.action === "script", chunks:number(end.chunks), reused:number(end.reused),
       edited:flag(end.edited), warm:flag(end.warm), silent:flag(end.silent), audio_s:number(end.audio_s),
@@ -150,7 +155,9 @@ function groupRuns(events) {
         .map(action => [action,count("playback",action)]).filter(([,n]) => n)),
       early_controls:group.filter(r => r.event === "td_playback" && controlActions.includes(r.action) &&
         !(r.time >= play[0]?.time)).length,
-    });
+    };
+    runEvidence.set(run, {visit:group[0].distinct_id, run:group[0].run, start:starts[0]});
+    runs.push(run);
   }
   return {runs:runs.sort((a,b) => a.time - b.time), unbound, standaloneRestores};
 }
@@ -185,13 +192,45 @@ export function voiceSummary(events) {
     no_playback_observed:ready.filter(r=>!r.blocks && !r.starts).length};
 }
 
+// The link check for a signed-in initial trial. The window's one read_aloud
+// offer hands its random call ID to the panel exactly once: by host:result when
+// the panel had already opted in, or, when consent came after the offer, by
+// host:linked beside the first run's start. No host:result is backfilled then.
+// Only the first run carries a call ID, on its start and its finish. Nova and
+// George also need that first take ready and played. Retry's first is cancelled.
+function linkChecks(events, first, recipe) {
+  const of = (event, action) => events.filter(e => e.event === event && (!action || e.properties.action === action));
+  const called = e => e.properties.call_id != null;
+  const offers = of("$mcp_tool_call").filter(e => e.properties.outcome === "panel_offered");
+  const linked = of("td_host","linked"), results = of("td_host","result").filter(called);
+  const starts = of("td_run_started").filter(called), finishes = of("td_run_finished").filter(called);
+  const rows = {offers:offers.length, results:results.length, linked:linked.length,
+    starts:starts.length, finishes:finishes.length};
+  const own = first && runEvidence.get(first), call = offers[0]?.properties.call_id;
+  if (offers.length !== 1 || !id.test(call) || !own?.start || first.outcome === "incomplete")
+    return {rows, initial_link:false, linked_first_take:false};
+  const time = e => Date.parse(e.timestamp), offered = time(offers[0]), started = own.start.time;
+  const mine = e => e.distinct_id === own.visit && e.properties.call_id === call;
+  const onFirst = e => mine(e) && e.properties.run === own.run;
+  const [handoff] = [...linked, ...results];
+  const route = linked.length + results.length === 1 && mine(handoff) && time(handoff) >= offered &&
+    (linked.length ? onFirst(handoff) && Math.abs(time(handoff) - started) <= LINK_SKEW_MS : time(handoff) <= started);
+  return {rows,
+    initial_link:route && offered <= started && starts.length === 1 && onFirst(starts[0]),
+    linked_first_take:finishes.length === 1 && onFirst(finishes[0]) &&
+      (recipe === "retry" || first.outcome === "ready" && first.starts > 0)};
+}
+
 // With build, every in-scope panel run start and finish must carry exactly that
 // app_build. A missing, "unknown" or different value fails the app_build check.
-export function verifyVoice(input, sha, from, to, recipe, {controls=false, build=null} = {}) {
+// With link, the initial offer must reach exactly the first run (linkChecks).
+export function verifyVoice(input, sha, from, to, recipe, {controls=false, build=null, link=false} = {}) {
   const [lo,hi] = windowFor(sha,from,to);
   if (!["nova","george","retry","inspect"].includes(recipe)) throw Error("Unknown recipe");
   if (typeof controls !== "boolean") throw Error("controls must be true or false");
   if (controls && !["nova","george"].includes(recipe)) throw Error("Control checks require the nova or george recipe");
+  if (typeof link !== "boolean") throw Error("link must be true or false");
+  if (link && recipe === "inspect") throw Error("Link checks require the nova, george or retry recipe");
   build = checkBuild(build);
   if (build && recipe === "inspect") throw Error("Build checks require the nova, george or retry recipe");
   const {rows, legacy} = exportRows(input);
@@ -229,6 +268,7 @@ export function verifyVoice(input, sha, from, to, recipe, {controls=false, build
   const linked = handoffs(events);
   const offers = events.filter(e => e.event === "$mcp_tool_call" && e.properties.outcome === "panel_offered")
     .map(e => Date.parse(e.timestamp));
+  const linkage = link ? linkChecks(events, runs[0], recipe) : null;
   let failed = null;
   if (recipe !== "inspect") {
     const [a,b] = runs, checks = {export_scope:!outside, unbound_events:!unbound,
@@ -264,18 +304,21 @@ export function verifyVoice(input, sha, from, to, recipe, {controls=false, build
             (recipe === "nova" ? b.controls.seek>0 : a.controls.speed>=2),
           controls_after_start:!a.early_controls && !b.early_controls});
       }
+      if (linkage) Object.assign(checks,
+        {initial_link:linkage.initial_link && linked.run_started === 1, linked_first_take:linkage.linked_first_take});
     }
     failed = Object.keys(checks).filter(k => !checks[k]);
   }
   return {sha,from,to,recipe,controls_required:controls,build_required:build,build_rows:build ? builds : null,
+    link_required:link, link_rows:linkage?.rows ?? null,
     panel_checks_passed:failed && !failed.length,
     failed_checks:failed, offers:linked.offered, linked_starts:linked.run_started, unbound,
     source_rows:rows.length, out_of_scope:outside, standalone_restores:standaloneRestores, runs:runs.map(r=>({...r,time:new Date(r.time).toISOString()}))};
 }
 
 const usage = "Usage: node scripts/analytics/voice.mjs --query SHA FROM TO\n" +
-  "       node scripts/analytics/voice.mjs nova|george|retry|inspect SHA FROM TO [--controls] [--build APP_BUILD] < export";
-// Returns {query:[SHA,FROM,TO]} or {mode,sha,from,to,controls,build}.
+  "       node scripts/analytics/voice.mjs nova|george|retry|inspect SHA FROM TO [--controls] [--build APP_BUILD] [--require-link] < export";
+// Returns {query:[SHA,FROM,TO]} or {mode,sha,from,to,controls,build,link}.
 export function voiceArgs(argv) {
   const at = argv.indexOf("--build"), build = at < 0 ? null : argv[at+1];
   if (at >= 0 && (typeof build !== "string" || build.startsWith("-"))) throw Error(usage);
@@ -283,21 +326,22 @@ export function voiceArgs(argv) {
   const flags = rest.filter(a => a.startsWith("-")), args = rest.filter(a => !a.startsWith("-"));
   if (at < 0 && flags.length === 1 && flags[0] === "--query" && args.length === 3) return {query:args};
   // An unknown or misspelt flag, or a second --build, must never fall back to a lenient check.
-  if (args.length !== 4 || flags.some(f => f !== "--controls")) throw Error(usage);
+  if (args.length !== 4 || flags.some(f => !["--controls","--require-link"].includes(f))) throw Error(usage);
   const [mode,sha,from,to] = args;
-  return {mode,sha,from,to,controls:flags.includes("--controls"),build:checkBuild(build)};
+  return {mode,sha,from,to,controls:flags.includes("--controls"),build:checkBuild(build),
+    link:flags.includes("--require-link")};
 }
 
 function main(argv) {
   const cli = voiceArgs(argv);
   if (cli.query) return console.log(voiceQuery(...cli.query));
-  const {mode,sha,from,to,controls,build} = cli;
+  const {mode,sha,from,to,controls,build,link} = cli;
   const text = readFileSync(0,"utf8").replace(/^\uFEFF/,"");
   if (!text.trim()) throw Error("Pipe the saved PostHog export to standard input");
   let input;
   try { input = JSON.parse(text); }
   catch { input = {results:text}; } // The connector's raw text still needs its exact header.
-  const report = verifyVoice(input,sha,from,to,mode,{controls,build});
+  const report = verifyVoice(input,sha,from,to,mode,{controls,build,link});
   console.log(JSON.stringify(report,null,2));
   if (report.panel_checks_passed === false) process.exitCode = 1;
 }

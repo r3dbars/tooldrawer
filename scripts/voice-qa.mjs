@@ -24,7 +24,11 @@ export function benchmarkSummary(pages, plays) {
   };
 }
 
-const essential = ["ChatGPT consent, Worker","ChatGPT reports blocked","early stream records","voice sample helpful feedback"];
+const essential = [
+  "ChatGPT consent, Worker", "ChatGPT late consent links",
+  "ChatGPT late consent leaves a prefill", "ChatGPT late consent leaves a result",
+  "ChatGPT reports blocked", "early stream records", "voice sample helpful feedback",
+];
 export function requiredTitles(mode) {
   return mode==="bench" ? ["repeated navigation and click"] :
     mode==="quick" ? essential : [...essential, "ChatGPT plays Nova", "all twelve voices", "autoplay denied once", "web choice gates reports",
