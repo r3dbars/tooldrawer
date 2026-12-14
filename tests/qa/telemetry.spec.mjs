@@ -1,0 +1,142 @@
+import { test, expect } from "@playwright/test";
+import { rpc, localMedia, wav, download } from "./fixture.mjs";
+import { validEvent } from "../../src/worker/observability.js";
+
+const canary = "this-must-stay-local-4378";
+async function capture(page) {
+  const events = [];
+  // Fulfil both browser and panel requests locally. No vendor or real collector.
+  await page.route("**/api/events", async (route) => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      expect(req.headers().referer).toBeUndefined();
+      expect(req.headers().cookie).toBeUndefined();
+      events.push(...req.postDataJSON());
+    }
+    return route.fulfill({
+      status: 202,
+      headers: {
+        "access-control-allow-origin": "*",
+        "access-control-allow-methods": "POST",
+        "access-control-allow-headers": "content-type",
+      },
+    });
+  });
+  return events;
+}
+function verify(events, surface) {
+  expect(events.length).toBeGreaterThan(0);
+  expect(JSON.stringify(events)).not.toContain(canary);
+  for (const e of events) {
+    expect(e.surface).toBe(surface);
+    expect(validEvent(e), JSON.stringify(e)).toBe(true);
+  }
+}
+
+test("@telemetry web choice gates reports and WAV export stays audible", async ({ page }) => {
+  const events = await capture(page);
+  await page.goto("/voice");
+  await expect(page.locator("#v-playBtn")).toBeVisible();
+  await page.goto("/privacy");
+  const choice = page.locator("#usage-choice");
+  await expect(choice).not.toBeChecked();
+  expect(events).toEqual([]);
+  await choice.check();
+  await page.goto("/voice?test=" + canary);
+  await page.evaluate((message) => window.dispatchEvent(new ErrorEvent("error", { message })), canary);
+  await page.locator("#v-playBtn").click();
+  await expect
+    .poll(() => events.some((e) => e.event === "playback" && e.action === "started"), { timeout: 120000 })
+    .toBe(true);
+  const seconds = wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/));
+  await expect.poll(() => events.some((e) => e.action === "browser_started")).toBe(true);
+  const run = events.find((e) => e.event === "run_started");
+  const results = events.filter((e) => e.event === "run_finished");
+  expect(results).toHaveLength(1);
+  expect(results[0]).toMatchObject({ run: run.run, action: "ready", audio_s: Math.round(seconds) });
+  expect(events.some((e) => e.event === "issue")).toBe(true);
+  verify(events, "web");
+  await page.goto("/privacy");
+  await choice.uncheck();
+  const count = events.length;
+  await page.goto("/voice");
+  await expect(page.locator("#v-playBtn")).toBeVisible();
+  await page.goto("/privacy");
+  await expect(choice).not.toBeChecked();
+  expect(events).toHaveLength(count);
+});
+
+test("@telemetry simulated MCP panel keeps an independent choice and excludes arguments", async ({
+  page,
+  request,
+}) => {
+  const { resources } = await rpc(request, "resources/list");
+  const { contents } = await rpc(request, "resources/read", { uri: resources[0].uri });
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text: canary } });
+  await page.goto("/health");
+  await page.route("**/*", (r) => localMedia(r) ?? r.abort());
+  const events = await capture(page);
+  await page.setContent('<iframe style="width:100%;height:95vh"></iframe>');
+  await page.evaluate((html) => {
+    localStorage.setItem("td-metrics-v1", "on");
+    const frame = document.querySelector("iframe");
+    window.deliver = (params) =>
+      frame.contentWindow.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params }, "*");
+    window.addEventListener("message", (e) => {
+      if (e.source !== frame.contentWindow || e.data?.jsonrpc !== "2.0") return;
+      const { method, id, params } = e.data;
+      if (method === "ui/notifications/initialized") window.connected = true;
+      if (id == null) return;
+      const result =
+        method === "ui/initialize"
+          ? {
+              protocolVersion: params.protocolVersion,
+              hostInfo: { name: "Claude", version: "1" },
+              hostCapabilities: { updateModelContext: { text: {} } },
+              hostContext: { theme: "light" },
+            }
+          : {};
+      e.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
+    });
+    frame.srcdoc = html;
+  }, contents[0].text);
+  await page.waitForFunction(() => window.connected, null, { timeout: 10000 });
+  const app = page.frameLocator("iframe");
+  await app.getByRole("button", { name: "Open ToolDrawer home" }).click();
+  await app.getByText("Device & privacy").click();
+  const box = app.getByRole("checkbox", { name: /Share tool use/ });
+  await expect(box).not.toBeChecked();
+  expect(events).toEqual([]);
+  await box.check();
+  await page.evaluate((result) => window.deliver(result), result);
+  await expect(app.locator("#v-reader")).toHaveText(canary);
+  await expect
+    .poll(() => events.some((e) => e.event === "host" && e.action === "result" && e.tool === "voice"))
+    .toBe(true);
+  expect(events.find((e) => e.action === "connected")).toMatchObject({
+    client: "claude",
+    share: true,
+    download: false,
+  });
+  verify(events, "panel");
+});
+
+test("@telemetry transcript errors and empty captions never report file names or video IDs", async ({ page }) => {
+  const events = await capture(page);
+  await page.goto("/privacy");
+  await page.locator("#usage-choice").check();
+  await page.goto("/transcribe");
+  await page
+    .locator("#tx-file")
+    .setInputFiles({ name: canary + ".wav", mimeType: "audio/wav", buffer: Buffer.from(canary) });
+  await expect(page.locator("#tx-err")).toBeVisible();
+  await expect.poll(() => events.some((e) => e.action === "failed" && e.stage === "decode")).toBe(true);
+  const id = "abcDE123_-4";
+  await page.route("**/api/youtube/" + id, (r) => r.fulfill({ status: 404, json: { error: "no_captions" } }));
+  await page.route("https://i.ytimg.com/**", (r) => r.abort());
+  await page.goto("/transcribe#youtube=" + id);
+  await page.locator("#yt-submit").click();
+  await expect.poll(() => events.some((e) => e.action === "empty")).toBe(true);
+  expect(JSON.stringify(events)).not.toContain(id);
+  verify(events, "web");
+});

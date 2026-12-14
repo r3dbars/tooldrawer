@@ -661,7 +661,7 @@ export function createVoiceTool({
     }
   }
 
-  async function playTake() {
+  async function playTake(start) {
     stopAudition();
     const take = state.activeTake;
     if (!take) return;
@@ -670,7 +670,7 @@ export function createVoiceTool({
     syncDeckHeader();
     try {
       await audio.play();
-      if (attempt === playRevision && take === state.activeTake) report("started");
+      if (attempt === playRevision && take === state.activeTake) report("started", start == null ? {} : {ms: Math.round(performance.now() - start)});
     } catch (error) {
       if (attempt !== playRevision || take !== state.activeTake || error.name === "AbortError") return;
       setPlayingVisual(false);
@@ -1057,7 +1057,7 @@ export function createVoiceTool({
         seek(state.segs[jumpToSentence].start);
       }
       if (autoPlay) {
-        await playTake();
+        await playTake(start);
       }
       return cached;
     }
@@ -1093,6 +1093,7 @@ export function createVoiceTool({
       let cursorSec = 0, byteOffset = 44, peakOffset = 0;
       // Index only the existing bounded take cache. Never persist user audio.
       let model = clips ? "recording" : modelSelect.value;
+      stats.requested = clips ? "recording" : voice.quick ? "quick" : model;
       const reuse = new Map();
       for (const take of takeCache.values()) {
         if (take.model !== model || take.voice !== voice.id || take.sampleRate !== sampleRate) continue;
@@ -1205,6 +1206,7 @@ export function createVoiceTool({
       showVoiceStatus();
       finish("ready",{...stats,model:clips ? "recording" : voice.quick ? "quick" : model,
         backend:!compute || restricted ? "other" : engine.backend.toLowerCase(),
+        execution:compute ? engine.execution : "unknown",
         compute_ms:Math.round(compute),audio_s:Math.round(total),chunks:sentences.length});
       onResult?.({ tool: "voice" });
 
@@ -1212,7 +1214,7 @@ export function createVoiceTool({
         seek(state.segs[jumpToSentence].start);
       }
       if (autoPlay) {
-        await playTake();
+        await playTake(start);
       }
       return take;
     } catch (err) {

@@ -2,23 +2,42 @@
 // Cloudflare data point. No client ID, arguments, session, URL or user agent.
 import { TOOLS_CATALOG } from "./catalog.js";
 
-const live = TOOLS_CATALOG.filter(t => t.status === "live");
-const ids = new Set(["home", ...live.map(t => t.id)]);
-const methods = new Set(["initialize","tools/list","tools/call","resources/list","resources/read",
-  "resources/templates/list","ping","notifications/initialized","parse_error"]);
-const clients = ["claude","openai","grok","cursor","codex","other"];
+const live = TOOLS_CATALOG.filter((t) => t.status === "live");
+const ids = new Set(["home", ...live.map((t) => t.id)]);
+const methods = new Set([
+  "initialize",
+  "tools/list",
+  "tools/call",
+  "resources/list",
+  "resources/read",
+  "resources/templates/list",
+  "ping",
+  "notifications/initialized",
+  "parse_error",
+]);
+const clients = ["claude", "openai", "grok", "cursor", "codex", "other"];
 export function clientFamily(name) {
   if (typeof name !== "string") return "other";
   const n = name.toLowerCase();
-  return clients.find(c => n.includes(c)) || (n.includes("chatgpt") ? "openai" : "other");
+  return clients.find((c) => n.includes(c)) || (n.includes("chatgpt") ? "openai" : "other");
 }
 
 const results = new WeakMap();
 export function tagReply(response, result, code) {
   const data = result?.structuredContent;
-  const outcome = code ? String(code) : result?.isError ? "error"
-    : ["soon","not_found"].includes(data?.status) ? data.status
-    : data?.readyNow ? "matches" : result?._meta?.ui ? "panel_offered" : "ok";
+  const outcome = code
+    ? String(code)
+    : result?.isError
+      ? "error"
+      : ["soon", "not_found"].includes(data?.status)
+        ? data.status
+        : data?.readyNow
+          ? data.readyNow.length
+            ? "matches"
+            : "no_matches"
+          : result?._meta?.ui
+            ? "panel_offered"
+            : "ok";
   results.set(response, [outcome, data?.readyNow?.length || 0, data?.readyNow?.[0]?.id]);
   return response;
 }
@@ -30,76 +49,236 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
     const call = method === "tools/call" && msg.params;
     const name = call?.name;
     const args = call?.arguments;
-    const mode = !call ? "none" : name === "find_tool" ? (args?.query?.trim?.() ? "search" : "browse")
-      : name === "open_tool" ? "open" : "direct";
-    const id = mode === "open" && typeof args?.tool_id === "string" ? args.tool_id.trim().toLowerCase()
-      : mode === "direct" ? live.find(t => t.mcpToolName === name)?.id : undefined;
-    const [outcome, count, first] = results.get(response) || [response?.status === 202 ? "notification" : "exception", 0];
+    const mode = !call
+      ? "none"
+      : name === "find_tool"
+        ? typeof args?.query === "string" && args.query.trim()
+          ? "search"
+          : "browse"
+        : name === "open_tool"
+          ? "open"
+          : "direct";
+    const id =
+      mode === "open" && typeof args?.tool_id === "string"
+        ? args.tool_id.trim().toLowerCase()
+        : mode === "direct"
+          ? live.find((t) => t.mcpToolName === name)?.id
+          : undefined;
+    const [outcome, count, first] = results.get(response) || [
+      response?.status === 202 ? "notification" : "exception",
+      0,
+    ];
     const reported = method === "initialize" ? clientFamily(msg.params?.clientInfo?.name) : "other";
     const host = reported === "other" ? hostHint || "other" : reported;
     const edition = new URL(request.url).pathname === "/mcp/claude" ? "focused" : "full";
-    const shape = !call || mode === "search" || mode === "browse" ? "none"
-      : typeof args?.youtube_url === "string" ? "video" : typeof args?.text === "string" ? "prefill" : "launch";
+    const shape =
+      !call || mode === "search" || mode === "browse"
+        ? "none"
+        : typeof args?.youtube_url === "string"
+          ? "video"
+          : typeof args?.text === "string"
+            ? "prefill"
+            : "launch";
     env.MCP_USAGE?.writeDataPoint({
       indexes: [edition],
-      blobs: [method, mode, ids.has(id) ? id : "none", outcome, host,
-        reported !== "other" ? "reported" : hostHint ? "hint" : "unknown", shape,
-        ids.has(first) ? first : "none", env.RELEASE_SHA || "local", batch ? "batch" : "single"],
+      blobs: [
+        method,
+        mode,
+        ids.has(id) ? id : "none",
+        outcome,
+        host,
+        reported !== "other" ? "reported" : hostHint ? "hint" : "unknown",
+        shape,
+        ids.has(first) ? first : "none",
+        env.RELEASE_SHA || "local",
+        batch ? "batch" : "single",
+      ],
       doubles: [elapsed, count, response?.status || 500],
     });
-  } catch { /* Measurements must never break protocol delivery. */ }
+  } catch {
+    /* Measurements must never break protocol delivery. */
+  }
+}
+
+// Only allow documented discovery routes, never the raw request path or query.
+const discoveryRoutes = new Map([
+  ["/tools.json", "catalog"],
+  ["/llms.txt", "index"],
+  ["/llms-full.txt", "reference"],
+  ["/.well-known/ai-catalog.json", "ai_catalog"],
+  ["/mcp/server-card", "server_card"],
+]);
+export function observeDiscovery(env, path, method, host, tool) {
+  if (env?.MCP_METRICS !== "on") return;
+  const kind = tool ? "markdown" : discoveryRoutes.get(path);
+  if (!kind) return;
+  try {
+    env.MCP_USAGE?.writeDataPoint({
+      indexes: ["public"],
+      blobs: [
+        "discovery",
+        kind,
+        ids.has(tool) ? tool : "none",
+        "requested",
+        host || "other",
+        host ? "hint" : "unknown",
+        "none",
+        "none",
+        env.RELEASE_SHA || "local",
+        method,
+      ],
+      doubles: [0, 0, 0],
+    });
+  } catch {
+    /* Never delay or block the document. */
+  }
 }
 
 const actions = {
-  page_viewed: ["home","app","panel"],
-  action_taken: ["tour_skip","tool_card","setup","copied","copy_failed","switch","search_empty","search_hit","sample","cache_clear"],
-  host: ["connected","failed","input","result","cancel","closed","context_sent","context_failed"],
-  tool_opened: ["route","switch","host","library"],
-  run_started: ["sample","file","mic","tab","script","step","paste","captions"],
-  run_finished: ["ready","empty","cancelled","failed","timeout","blocked","step_complete"],
-  export: ["requested","browser_started","host_confirmed","unconfirmed","declined","failed","timeout","unsupported"],
-  playback: ["started","blocked"],
-  issue: ["script","promise","recording_interrupted","decode","runtime","lookup","permission","worker","network"],
+  page_viewed: ["home", "app", "panel"],
+  action_taken: [
+    "tour_skip",
+    "tool_card",
+    "setup",
+    "copied",
+    "copy_failed",
+    "switch",
+    "search_empty",
+    "search_hit",
+    "sample",
+    "cache_clear",
+  ],
+  host: ["connected", "failed", "input", "result", "cancel", "closed", "context_sent", "context_failed"],
+  tool_opened: ["route", "switch", "host", "library"],
+  run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "captions"],
+  run_finished: ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"],
+  export: [
+    "requested",
+    "browser_started",
+    "host_confirmed",
+    "unconfirmed",
+    "declined",
+    "failed",
+    "timeout",
+    "unsupported",
+  ],
+  playback: ["started", "blocked"],
+  issue: [
+    "script",
+    "promise",
+    "recording_interrupted",
+    "decode",
+    "runtime",
+    "lookup",
+    "permission",
+    "worker",
+    "network",
+  ],
 };
 const options = {
-  browser: ["chrome","safari","firefox","edge","other"],
-  platform: ["mac","windows","ios","android","linux","other"],
-  surface: ["web","panel"], edition: ["full","focused"], client: clients,
-  model: ["fast","small","quick","recording","cached","moonshine","other"],
-  backend: ["webgpu","wasm","other"], stage: ["load","read","decode","infer","output","work"],
-  problem: ["abort","quota","security","timeout","network","unknown","encoding","permission"],
-  format: ["audio","video","image","text","application","other"]
+  browser: ["chrome", "safari", "firefox", "edge", "other"],
+  platform: ["mac", "windows", "ios", "android", "linux", "other"],
+  surface: ["web", "panel"],
+  edition: ["full", "focused"],
+  client: clients,
+  model: ["auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
+  requested: ["auto", "fast", "small", "quick", "recording"],
+  execution: ["main", "worker", "bridge", "unknown"],
+  backend: ["webgpu", "wasm", "other"],
+  stage: ["load", "read", "decode", "infer", "output", "work"],
+  problem: ["abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
+  format: ["audio", "video", "image", "text", "application", "other"],
 };
-const binary = new Set(["gpu","fallback","worker","isolated","cache","share","download","touch","warm","sample","saveData"]);
-const numeric = {ms:86400000,compute_ms:86400000,first_ms:86400000,audio_s:86400,processed_s:86400,
-  chunks:10000,empty:10000,reused:10000,mb:10000,cores:16,ram:16,width:12,bytes_mb:1024,major:999};
+const binary = new Set([
+  "gpu",
+  "fallback",
+  "worker",
+  "isolated",
+  "cache",
+  "share",
+  "download",
+  "touch",
+  "warm",
+  "sample",
+  "saveData",
+]);
+const numeric = {
+  ms: 86400000,
+  compute_ms: 86400000,
+  first_ms: 86400000,
+  audio_s: 86400,
+  processed_s: 86400,
+  chunks: 10000,
+  empty: 10000,
+  reused: 10000,
+  mb: 10000,
+  cores: 16,
+  ram: 16,
+  width: 12,
+  bytes_mb: 1024,
+  major: 999,
+};
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
 export function validEvent(e) {
-  if (!e || typeof e !== "object" || !Object.hasOwn(actions,e.event) ||
-      !actions[e.event].includes(e.action) || !ids.has(e.tool) || !e.surface || !e.edition ||
-      !e.visit || !e.id || (e.event.startsWith("run_") && !e.run)) return false;
-  return Object.entries(e).every(([key,value]) => {
-    if (["event","action","tool"].includes(key)) return true;
-    if (["id","visit","run"].includes(key)) return typeof value === "string" && uuid.test(value);
+  if (
+    !e ||
+    typeof e !== "object" ||
+    typeof e.event !== "string" ||
+    !Object.hasOwn(actions, e.event) ||
+    !actions[e.event].includes(e.action) ||
+    !ids.has(e.tool) ||
+    !e.surface ||
+    !e.edition ||
+    !e.visit ||
+    !e.id ||
+    (e.event.startsWith("run_") && !e.run)
+  )
+    return false;
+  return Object.entries(e).every(([key, value]) => {
+    if (["event", "action", "tool"].includes(key)) return true;
+    if (["id", "visit", "run"].includes(key)) return typeof value === "string" && uuid.test(value);
     if (binary.has(key)) return typeof value === "boolean";
-    if (Object.hasOwn(numeric,key)) return Number.isInteger(value) && value >= 0 && value <= numeric[key];
-    return Object.hasOwn(options,key) && options[key].includes(value);
+    if (Object.hasOwn(numeric, key)) return Number.isInteger(value) && value >= 0 && value <= numeric[key];
+    return Object.hasOwn(options, key) && options[key].includes(value);
   });
 }
 
 function sentry(env, e, release) {
   const dsn = new URL(env.SENTRY_DSN);
-  if (!/^[a-f0-9]{16,64}$/.test(dsn.username) || !/^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/.test(dsn.hostname) ||
-      !/^\/\d+$/.test(dsn.pathname) || dsn.protocol !== "https:" || dsn.password || dsn.port) return;
+  if (
+    !/^[a-f0-9]{16,64}$/.test(dsn.username) ||
+    !/^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/.test(dsn.hostname) ||
+    !/^\/\d+$/.test(dsn.pathname) ||
+    dsn.protocol !== "https:" ||
+    dsn.password ||
+    dsn.port
+  )
+    return;
   const event_id = e.id.replaceAll("-", "");
-  const fingerprint = [e.surface,e.tool,e.event,e.action,e.stage || "none",e.problem || "none"];
-  const item = {event_id, platform:"javascript", timestamp:Date.now()/1000, level:"error",
-    environment: env.RELEASE_SHA ? "production" : "development", release,
-    message: fingerprint.join(" / "), fingerprint,
-    tags: {tool:e.tool,surface:e.surface,stage:e.stage,browser:e.browser,model:e.model,client:e.client}};
-  return [dsn.origin+"/api"+dsn.pathname+"/envelope/",
-    [JSON.stringify({event_id,dsn:dsn.href}), '{"type":"event"}', JSON.stringify(item)].join("\n")+"\n"];
+  const fingerprint = [e.surface, e.tool, e.event, e.action, e.stage || "none", e.problem || "none"];
+  const item = {
+    event_id,
+    platform: "javascript",
+    timestamp: Date.now() / 1000,
+    level: "error",
+    environment: env.RELEASE_SHA ? "production" : "development",
+    release,
+    message: fingerprint.join(" / "),
+    fingerprint,
+    tags: {
+      tool: e.tool,
+      surface: e.surface,
+      stage: e.stage,
+      browser: e.browser,
+      model: e.model,
+      client: e.client,
+    },
+  };
+  return [
+    dsn.origin + "/api" + dsn.pathname + "/envelope/",
+    [JSON.stringify({ event_id, dsn: dsn.href }), '{"type":"event"}', JSON.stringify(item)].join("\n") + "\n",
+  ];
 }
 
 export async function forward(env, events, send = fetch) {
@@ -109,61 +288,100 @@ export async function forward(env, events, send = fetch) {
     try {
       const target = build();
       if (!target) throw Error();
-      const [url,body] = target;
-      const r = await send(url,{method:"POST",body,headers:{"Content-Type":service === "posthog" ?
-        "application/json" : "application/x-sentry-envelope"},redirect:"error",signal:AbortSignal.timeout(3500)});
+      const [url, body] = target;
+      const r = await send(url, {
+        method: "POST",
+        body,
+        headers: { "Content-Type": service === "posthog" ? "application/json" : "application/x-sentry-envelope" },
+        redirect: "error",
+        signal: AbortSignal.timeout(3500),
+      });
       if (!r.ok) throw Error();
-    } catch { console.warn("Telemetry delivery failed", service); }
+    } catch {
+      console.warn("Telemetry delivery failed", service);
+    }
   }
-  if (env.POSTHOG_PROJECT_TOKEN && ["us","eu"].includes(env.POSTHOG_REGION)) {
-    jobs.push(deliver("posthog",()=>["https://"+env.POSTHOG_REGION+".i.posthog.com/batch/",JSON.stringify({
-      api_key:env.POSTHOG_PROJECT_TOKEN,
-      batch:events.map(({event,id,visit,...data})=>({event:"td_"+event,uuid:id,
-        properties:{...data,release,schema:1,distinct_id:visit,$process_person_profile:false,$geoip_disable:true}}))
-    })]));
+  if (env.POSTHOG_PROJECT_TOKEN && ["us", "eu"].includes(env.POSTHOG_REGION)) {
+    jobs.push(
+      deliver("posthog", () => [
+        "https://" + env.POSTHOG_REGION + ".i.posthog.com/batch/",
+        JSON.stringify({
+          api_key: env.POSTHOG_PROJECT_TOKEN,
+          batch: events.map(({ event, id, visit, ...data }) => ({
+            event: "td_" + event,
+            uuid: id,
+            properties: {
+              ...data,
+              release,
+              schema: 1,
+              distinct_id: visit,
+              $process_person_profile: false,
+              $geoip_disable: true,
+            },
+          })),
+        }),
+      ]),
+    );
   }
-  if (env.SENTRY_DSN) for (const e of events) {
-    if (e.event === "issue" || ["failed","timeout","blocked"].includes(e.action))
-      jobs.push(deliver("sentry",()=>sentry(env,e,release)));
-  }
+  if (env.SENTRY_DSN)
+    for (const e of events) {
+      if (e.event === "issue" || ["failed", "timeout", "blocked"].includes(e.action))
+        jobs.push(deliver("sentry", () => sentry(env, e, release)));
+    }
   await Promise.all(jobs);
 }
 
 export async function collect(request, env, ctx) {
   const origin = request.headers.get("origin");
   const panel = origin !== new URL(request.url).origin;
-  const allowed = origin && origin !== "null" && (!panel ||
-    (origin.startsWith("https://") && env?.PANEL_ORIGINS?.split(",").includes(origin)));
-  const headers = { "Cache-Control":"no-store", Vary:"Origin" };
-  const reply = status => new Response(null,{status,headers});
+  const allowed =
+    origin &&
+    origin !== "null" &&
+    (!panel || (origin.startsWith("https://") && env?.PANEL_ORIGINS?.split(",").includes(origin)));
+  const headers = { "Cache-Control": "no-store", Vary: "Origin" };
+  const reply = (status) => new Response(null, { status, headers });
   if (env?.APP_METRICS !== "on") return reply(404);
   if (!allowed) return reply(403);
-  headers["Access-Control-Allow-Origin"]=origin;
+  headers["Access-Control-Allow-Origin"] = origin;
   if (request.method === "OPTIONS") {
-    headers["Access-Control-Allow-Methods"]="POST";
-    headers["Access-Control-Allow-Headers"]="content-type";
+    headers["Access-Control-Allow-Methods"] = "POST";
+    headers["Access-Control-Allow-Headers"] = "content-type";
     return reply(204);
   }
   if (request.method !== "POST") return reply(405);
   if (request.headers.get("content-type") !== "application/json") return reply(415);
   if (!env.EVENT_LIMIT && env.RELEASE_SHA) return reply(503);
-  if (env.EVENT_LIMIT && !(await env.EVENT_LIMIT.limit({key:request.headers.get("CF-Connecting-IP") || "local"})).success)
+  if (
+    env.EVENT_LIMIT &&
+    !(await env.EVENT_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") || "local" })).success
+  )
     return reply(429);
   if (!request.body) return reply(400);
   const reader = request.body.getReader();
   const decoder = new TextDecoder();
-  let text = "", bytes = 0;
+  let text = "",
+    bytes = 0;
   try {
     while (true) {
-      const {done,value} = await reader.read();
+      const { done, value } = await reader.read();
       if (done) break;
-      if ((bytes += value.length)>8192) { void reader.cancel(); return reply(413); }
-      text += decoder.decode(value,{stream:true});
+      if ((bytes += value.length) > 8192) {
+        void reader.cancel();
+        return reply(413);
+      }
+      text += decoder.decode(value, { stream: true });
     }
     const events = JSON.parse(text + decoder.decode());
-    if (!Array.isArray(events) || !events.length || events.length>8 ||
-        events.some(e=>!validEvent(e) || (e.surface === "panel") !== panel)) return reply(400);
-    ctx.waitUntil(forward(env,events));
+    if (
+      !Array.isArray(events) ||
+      !events.length ||
+      events.length > 8 ||
+      events.some((e) => !validEvent(e) || (e.surface === "panel") !== panel)
+    )
+      return reply(400);
+    ctx.waitUntil(forward(env, events));
     return reply(202);
-  } catch { return reply(400); }
+  } catch {
+    return reply(400);
+  }
 }

@@ -1,4 +1,4 @@
-import { opened, startMetrics, metric, outcome } from "../ui/metrics.js";
+import { opened, startMetrics, metric, outcome } from "./metrics.js";
 import { assetBase } from "../tools/examples.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";

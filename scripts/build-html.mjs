@@ -63,7 +63,7 @@ for (const chunk of site.outputs) {
 }
 const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
 const home = fs.readFileSync(path.join(root, "dist/home.js"), "utf8").replace(/<\/script/gi, "<\\/script");
-const embedded = compactMarkup(fs.readFileSync(path.join(root, "dist/embedded.js"), "utf8"));
+
 const shell = compactMarkup(tpl)
   .replaceAll("<!--BRAND_MARK-->", () => iconSvg);
 const styleTag = /<style>[\s\S]*?<\/style>/;
@@ -73,11 +73,25 @@ const styleTag = /<style>[\s\S]*?<\/style>/;
 const embeddedCss = css.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\s*([{},;])\s*/g,
   (match, delimiter) => delimiter ?? match);
 const packed = gzipSync(embeddedCss, { level: 9 }).toString("base64");
-const directory = await Bun.build({
-  entrypoints: [path.join(root, "src/ui/embedded.js")],
-  target: "browser", minify: true, write: false, define: { __DIRECTORY_BUILD__: "true" },
-});
-if (!directory.success) throw new AggregateError(directory.logs, "Directory bundle failed");
+// Remove literal schema descriptions only inside the pinned client SDK.
+// Keep validation and all server-side tool descriptions unchanged.
+async function chatSource(define) {
+  const bundle = await Bun.build({
+    entrypoints: [path.join(root, "src/ui/embedded.js")],
+    target: "browser", minify: true, write: false, define,
+    plugins: [{
+      name: "compact-mcp-client",
+      setup(build) {
+        build.onLoad({ filter: /@modelcontextprotocol\/ext-apps\/dist\/src\/app\.js$/ }, async ({ path }) => {
+          const js = await fs.promises.readFile(path, "utf8");
+          return { contents: js.replace(/\.describe\("(?:[^"\\]|\\.)*"\)/g, ""), loader: "js" };
+        });
+      },
+    }],
+  });
+  if (!bundle.success) throw new AggregateError(bundle.logs, "Chat bundle failed");
+  return compactMarkup(await bundle.outputs[0].text());
+}
 // Let the inline stylesheet finish before starting the host's size observer.
 // Otherwise it publishes the height of the unstyled page to the chat first.
 const makeHtml = source => shell
@@ -106,11 +120,9 @@ ${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", 
 });`);
 // A final compression pass keeps both self-contained chat resources under
 // the host payload budget. The website and chat share the same interaction code.
-// Omit only static Zod documentation strings from the embedded SDK. Runtime
-// validators and the MCP server’s model-facing descriptions stay intact.
-const chatHtml = async source => makeHtml((await minify(source.replace(/\.describe\("(?:[^"\\]|\\.)*"\)/g, ""), { ecma: 2022, toplevel: true, compress: { passes: 3 } })).code);
-const html = await chatHtml(embedded);
-const directoryHtml = await chatHtml(compactMarkup(await directory.outputs[0].text()));
+const chatHtml = async source => makeHtml((await minify(source, { ecma: 2022, toplevel: true, compress: { passes: 3 } })).code);
+const html = await chatHtml(await chatSource({}));
+const directoryHtml = await chatHtml(await chatSource({ __DIRECTORY_BUILD__: "true" }));
 const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
 const standalone = shell
   .replace(/>\n(?=<\/?(?:div|section|header|button|svg|footer)\b)/g, ">")

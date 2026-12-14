@@ -1,4 +1,4 @@
-import { collect, observeRpc, tagReply } from "./observability.js";
+import { collect, observeDiscovery, observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeResponse } from "./youtube.js";
@@ -779,6 +779,7 @@ export default {
 ${urls.join("\n")}
 </urlset>\n`, "application/xml");
       }
+      if (env?.MCP_METRICS === "on") observeDiscovery(env, url.pathname, request.method, resourceHost(request));
       if (url.pathname === "/tools.json") {
         return discoveryResponse(request.method, JSON.stringify(toolDirectory(site)), "application/json");
       }
@@ -796,6 +797,7 @@ ${urls.join("\n")}
       const tool = liveCatalogTools().find(t => t.path === path);
       const home = path === "/" && !md;
       if ((tool || home) && (md || prefersMarkdown(request.headers.get("accept")))) {
+        observeDiscovery(env, path, request.method, resourceHost(request), tool?.id || "home");
         const body = home ? agentIndex(site) : toolMarkdown(tool, site);
         return discoveryResponse(request.method, body, "text/markdown", {
           link: `<${site}${path}>; rel="canonical"`,

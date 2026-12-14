@@ -439,8 +439,10 @@ export function createTranscribeTool({
       link.focus();
       return;
     }
+    const finish = begin("transcribe", "paste");
     const cues = pastedCaptions(pasted.value);
     if (!cues.length) {
+      finish("empty");
       issue.textContent = "Paste transcript text up to 500,000 characters.";
       issue.hidden = false;
       pasted.focus();
@@ -448,6 +450,7 @@ export function createTranscribeTool({
     }
     resetActions();
     displayCaptions(id, { title: "YouTube transcript", pasted: true, cues });
+    finish("ready");
     $(".yt-view input").focus({ preventScroll: true });
     resultWrap.scrollIntoView({ block: "nearest" });
   };
@@ -470,6 +473,8 @@ export function createTranscribeTool({
     showError("");
     setProgress(0, "Looking for captions…");
     progPct.hidden = true;
+    const finish = begin("transcribe", "captions");
+    let reason = "failed";
     const timeout = setTimeout(() => current.abort(), 18000);
     let failure = "Couldn’t load captions. Try again or paste the transcript below.";
     try {
@@ -478,6 +483,8 @@ export function createTranscribeTool({
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.cues?.length) {
+        if (data?.error === "no_captions") reason = "empty";
+        if (data?.error === "lookup_blocked") reason = "blocked";
         if (data?.error === "busy") failure = "Too many requests. Try again in a minute.";
         if (data?.error === "lookup_blocked") failure = "YouTube blocked the lookup. Try an option below.";
         if (data?.error === "no_captions") failure = "No public captions found. Choose Audio to transcribe your own file.";
@@ -487,13 +494,16 @@ export function createTranscribeTool({
       if (job !== current) return;
       if (current.signal.aborted) throw Error();
       displayCaptions(id, data);
+      finish("ready");
     } catch {
+      finish(job !== current ? "cancelled" : current.signal.aborted ? "timeout" : reason);
       if (job === current) {
         issue.textContent = failure;
         issue.hidden = false;
         importer.open = true;
       }
     } finally {
+      finish("cancelled");
       clearTimeout(timeout);
       if (job === current) {
         job = null;
@@ -596,6 +606,7 @@ export function createTranscribeTool({
           }
         });
         if (job !== current) return;
+        stats.execution = engine.execution;
         compute += performance.now()-began;
         processed += seconds;
         stats.compute_ms = Math.round(compute);

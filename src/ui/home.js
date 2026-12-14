@@ -1,4 +1,4 @@
-import { startMetrics, metric } from "../ui/metrics.js";
+import { startMetrics, metric } from "./metrics.js";
 import { initCatalog } from "./catalog.js";
 import { initShowcase } from "./showcase.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
@@ -11,7 +11,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   startMetrics("home");
   document.addEventListener("click", e => {
     const card = e.target.closest("[data-tool-card]");
-    if (card) metric("action_taken","tool_card",{tool:card.dataset.tool});
+    if (card?.dataset.status === "live") metric("action_taken", "tool_card", {tool:card.dataset.tool});
     else if (e.target.closest(".skip")) metric("action_taken","tour_skip");
     else if (e.target.closest("[data-open-add]")) metric("action_taken","setup");
   });

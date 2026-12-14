@@ -1,4 +1,4 @@
-import { metric, connected } from "../ui/metrics.js";
+import { metric, connected } from "./metrics.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./library.js";
 import { resolveTool, toolById } from "../tools/registry.js";

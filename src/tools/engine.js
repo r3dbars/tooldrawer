@@ -192,6 +192,7 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
       useGPU = small ? false : undefined;
     },
     get ready() { return ready; },
+    get execution() { return direct ? "main" : worker ? (frame ? "bridge" : "worker") : "unknown"; },
     get backend() { return useGPU ? "WebGPU" : "WASM"; },
     async warm() {
       if (ready || pending || warming || document.hidden || !self.crossOriginIsolated ||

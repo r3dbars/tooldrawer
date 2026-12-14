@@ -9,6 +9,7 @@ run("npm", "test");
 run("node", "tests/discovery-bench.mjs", "--check");
 run("node", "tests/discovery-bench.mjs", "--check", "--holdout");
 run("npm", "run", "build:ui");
+run("node", "tests/metrics-smoke.mjs");
 run("wrangler", "deploy", "--dry-run");
 
 const socket = createServer().listen(0, "127.0.0.1");

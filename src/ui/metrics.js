@@ -3,8 +3,15 @@
 import { directoryBuild } from "../edition.js";
 
 const key = "td-metrics-v1";
-let panel = false, tool = "home", client = "other", visit, device;
-let queue = [], timer, errors = 0;
+let panel = false,
+  tool = "home",
+  client = "other",
+  visit,
+  device;
+let queue = [],
+  timer,
+  errors = 0,
+  capabilities;
 const runs = new Map();
 function flush() {
   clearTimeout(timer);
@@ -15,10 +22,17 @@ function flush() {
   try {
     if (!panel && localStorage.getItem(key) !== "on") return;
     fetch(panel ? "https://tooldrawer.app/api/events" : "/api/events", {
-      method:"POST", credentials:"omit", referrerPolicy:"no-referrer", keepalive:true,
-      headers:{"Content-Type":"application/json"}, body:JSON.stringify(events), redirect:"error"
-    }).catch(()=>{});
-  } catch { /* Offline, unsupported or blocked by the host. */ }
+      method: "POST",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      keepalive: true,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(events),
+      redirect: "error",
+    }).catch(() => {});
+  } catch {
+    /* Offline, unsupported or blocked by the host. */
+  }
 }
 
 function enable(on) {
@@ -31,49 +45,100 @@ function enable(on) {
     visit = crypto.randomUUID();
     if (!panel) {
       const prior = JSON.parse(sessionStorage.getItem(key) || "null");
-      if (prior && Date.now() - prior.time < 1800000) visit = prior.id;
-      sessionStorage.setItem(key,JSON.stringify({id:visit,time:Date.now()}));
+      if (
+        typeof prior?.id === "string" &&
+        /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(prior.id) &&
+        Date.now() >= prior.time &&
+        Date.now() - prior.time < 1800000
+      )
+        visit = prior.id;
+      sessionStorage.setItem(key, JSON.stringify({ id: visit, time: Date.now() }));
     }
     const ua = navigator.userAgent;
     const match = /Edg\/(\d+)/.exec(ua) || /(?:Firefox|Chrome|Version)\/(\d+)/.exec(ua);
-    const band = n => n ? Math.min(16,2**Math.ceil(Math.log2(n))) : 0;
+    const band = (n) => (n ? Math.min(16, 2 ** Math.ceil(Math.log2(n))) : 0);
     device = {
-      browser:/Edg\//.test(ua) ? "edge" : /Firefox/.test(ua) ? "firefox" : /Chrome/.test(ua) ? "chrome" : /Safari/.test(ua) ? "safari" : "other",
-      major:Number(match?.[1]) || 0,
-      platform:/Android/.test(ua) ? "android" : /iPhone|iPad|iPod/.test(ua) ? "ios" : /Mac/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : /Linux/.test(ua) ? "linux" : "other",
-      ram:band(navigator.deviceMemory), cores:band(navigator.hardwareConcurrency),
-      gpu:!!navigator.gpu, isolated:!!self.crossOriginIsolated, worker:!!self.Worker,
-      touch:navigator.maxTouchPoints>0, saveData:!!navigator.connection?.saveData,
-      width:Math.min(12,Math.ceil(innerWidth/200))
+      browser: /Edg\//.test(ua)
+        ? "edge"
+        : /Firefox/.test(ua)
+          ? "firefox"
+          : /Chrome/.test(ua)
+            ? "chrome"
+            : /Safari/.test(ua)
+              ? "safari"
+              : "other",
+      major: Number(match?.[1]) || 0,
+      platform: /Android/.test(ua)
+        ? "android"
+        : /iPhone|iPad|iPod/.test(ua)
+          ? "ios"
+          : /Mac/.test(ua)
+            ? "mac"
+            : /Windows/.test(ua)
+              ? "windows"
+              : /Linux/.test(ua)
+                ? "linux"
+                : "other",
+      ram: band(navigator.deviceMemory),
+      cores: band(navigator.hardwareConcurrency),
+      gpu: !!navigator.gpu,
+      isolated: !!self.crossOriginIsolated,
+      worker: !!self.Worker,
+      touch: navigator.maxTouchPoints > 0,
+      saveData: !!navigator.connection?.saveData,
+      width: Math.min(12, Math.ceil(innerWidth / 200)),
     };
-  } catch { visit = null; }
+  } catch {
+    visit = null;
+  }
 }
 
 export function metric(event, action, data = {}) {
   if (!visit) return;
   try {
-    queue.push({id:crypto.randomUUID(),visit,event,action,tool,client,
-      surface:panel?"panel":"web",edition:directoryBuild?"focused":"full",
-      ...device,...data});
+    queue.push({
+      id: crypto.randomUUID(),
+      visit,
+      event,
+      action,
+      tool,
+      client,
+      surface: panel ? "panel" : "web",
+      edition: directoryBuild ? "focused" : "full",
+      ...device,
+      ...data,
+    });
     if (queue.length >= 8 || event === "run_started") flush();
-    else timer ??= setTimeout(flush,450);
-  } catch { /* Reporting is best effort. */ }
+    else timer ??= setTimeout(flush, 450);
+  } catch {
+    /* Reporting is best effort. */
+  }
 }
 
 export function startMetrics(page, embedded = false) {
   panel = embedded;
   if (!panel) {
     const sync = () => {
-      try { enable(localStorage.getItem(key) === "on"); } catch { enable(false); }
+      try {
+        enable(localStorage.getItem(key) === "on");
+      } catch {
+        enable(false);
+      }
     };
     sync();
-    window.addEventListener("storage",e=>{if(!e.key || e.key===key) sync();});
-    window.addEventListener("pageshow",e=>{if(e.persisted)sync();});
+    window.addEventListener("storage", (e) => {
+      if (!e.key || e.key === key) sync();
+    });
+    window.addEventListener("pageshow", (e) => {
+      if (e.persisted) sync();
+    });
   }
-  window.addEventListener("pagehide",flush);
-  for(const event of ["error","unhandledrejection"])
-    window.addEventListener(event,()=>{ if(visit && errors++<3) metric("issue",event==="error"?"script":"promise"); });
-  metric("page_viewed",page);
+  window.addEventListener("pagehide", flush);
+  for (const event of ["error", "unhandledrejection"])
+    window.addEventListener(event, () => {
+      if (visit && errors++ < 3) metric("issue", event === "error" ? "script" : "promise");
+    });
+  metric("page_viewed", page);
 }
 
 export function offerPanelMetrics(settings) {
@@ -84,42 +149,75 @@ export function offerPanelMetrics(settings) {
   box.checked = !!visit;
   box.onchange = () => {
     enable(box.checked);
-    metric("page_viewed","panel");
+    metric("page_viewed", "panel");
+    if (capabilities) metric("host", "connected", capabilities);
   };
-  label.append(box," Share tool use, device capabilities, timing and error categories with ToolDrawer, PostHog and Sentry for this panel. No files or chat content.");
+  label.append(
+    box,
+    " Share tool use, device capabilities, timing and error categories with ToolDrawer, PostHog and Sentry for this panel. No files or chat content.",
+  );
   settings.append(label);
 }
 
 export function opened(id, action) {
   tool = id;
-  metric("tool_opened",action);
+  metric("tool_opened", action);
 }
 
 export function connected(name, caps) {
-  client = ["claude","openai","grok","cursor","codex"].find(c=>name?.toLowerCase?.().includes(c)) ||
+  if (typeof name !== "string") name = "";
+  client =
+    ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
     (/chatgpt/i.test(name) ? "openai" : "other");
-  metric("host","connected",{download:!!caps?.downloadFile,share:!!caps?.updateModelContext});
+  capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
+  metric("host", "connected", capabilities);
 }
 
 export function begin(id, action, data = {}) {
-  if (!visit) return ()=>{};
+  if (!visit) return () => {};
   const active = visit;
   let run;
-  try { run = crypto.randomUUID(); } catch { return ()=>{}; }
-  runs.set(id,run);
+  try {
+    run = crypto.randomUUID();
+  } catch {
+    return () => {};
+  }
+  runs.set(id, run);
   const start = performance.now();
-  metric("run_started",action,{...data,tool:id,run});
+  metric("run_started", action, { ...data, tool: id, run });
   let done = false;
-  return (result,info={},err) => {
-    if (done || active!==visit) return;
+  return (result, info = {}, err) => {
+    if (done || active !== visit) return;
     done = true;
-    const problem = err && ({AbortError:"abort",QuotaExceededError:"quota",SecurityError:"security",
-      TimeoutError:"timeout",NetworkError:"network",EncodingError:"encoding",NotAllowedError:"permission"}[err.name] || "unknown");
-    metric("run_finished",result,{...data,...info,tool:id,run,problem,ms:Math.round(performance.now()-start)});
+    const problem =
+      err &&
+      ({
+        __proto__: null,
+        AbortError: "abort",
+        QuotaExceededError: "quota",
+        SecurityError: "security",
+        TimeoutError: "timeout",
+        NetworkError: "network",
+        EncodingError: "encoding",
+        NotAllowedError: "permission",
+      }[err.name] ||
+        "unknown");
+    metric("run_finished", result, {
+      ...data,
+      ...info,
+      tool: id,
+      run,
+      problem,
+      ms: Math.round(performance.now() - start),
+    });
   };
 }
 
 export function outcome(event) {
-  const id = tool, run = runs.get(id), active = visit;
-  return (action,data) => { if (active===visit) metric(event,action,{tool:id,run,...data}); };
+  const id = tool,
+    run = runs.get(id),
+    active = visit;
+  return (action, data) => {
+    if (active === visit) metric(event, action, { tool: id, run, ...data });
+  };
 }
