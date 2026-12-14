@@ -82,6 +82,26 @@ try {
     sink.push(...JSON.parse(init.body).batch);
     return new Response();
   };
+  // Production release checks must not look like real sessions and tool usage.
+  const probeEnv = { ...env, ...enabled, RELEASE_SHA: "test-release" };
+  const n = points.length;
+  for (const probe of ["smoke", "audit"]) {
+    const res = await worker.fetch(new Request("https://tooldrawer.app/mcp", {
+      method: "POST", headers: { "X-ToolDrawer-Probe": probe },
+      body: JSON.stringify(call("transcribe_audio", {})),
+    }), probeEnv, context);
+    assert.ok((await res.json()).result._meta["tooldrawer/call"]);
+    await Promise.all(tasks.splice(0));
+    if (probe === "smoke") {
+      assert.equal(points.length, n);
+      assert.equal(sink.length, 0);
+    }
+  }
+  assert.equal(points.at(-1).blobs[8], "audit-test-release");
+  assert.equal(sink.length, 1);
+  assert.equal(sink[0].properties.release, "local");
+  assert.equal(sink.pop().properties.audit_release, "test-release");
+  assert.equal(probeEnv.PROBE, undefined);
   const init = await send({
     ...batch[0],
     params: {

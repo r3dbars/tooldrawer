@@ -1,5 +1,6 @@
 // Run from dev. A check never writes to GitHub or Cloudflare.
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
@@ -25,6 +26,19 @@ async function release() {
   const publish = args.length === 2 && args[0] === "--publish" && args[1] === sha;
   requireState(!args.length || publish, "Run npm run release to check the current commit first.");
   verify(sha);
+  // Bootstrap or rotate only the three ingestion secrets, with the approved
+  // Worker version. Normal releases retain the existing Worker secrets.
+  const secrets = process.env.TOOLDRAWER_SECRETS_FILE;
+  if (secrets) {
+    let values;
+    try { values = JSON.parse(readFileSync(secrets, "utf8")); }
+    catch { throw Error("Invalid telemetry secrets file."); }
+    requireState(values && Object.keys(values).sort().join() === "MCP_SESSION_KEY,POSTHOG_PROJECT_TOKEN,SENTRY_DSN"
+      && /^phc_[a-zA-Z0-9_-]+$/.test(values.POSTHOG_PROJECT_TOKEN)
+      && /^[a-f0-9]{64}$/.test(values.MCP_SESSION_KEY)
+      && /^https:\/\/[a-f0-9]{16,64}@o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io\/\d+$/.test(values.SENTRY_DSN),
+      "Expected only the three ToolDrawer telemetry secrets.");
+  }
   run("node", "scripts/models.mjs", "--verify");
   run("npm", "run", "check");
   verify(sha);
@@ -41,7 +55,9 @@ async function release() {
     "Remote main has moved. Stopping before deployment.");
   requireState(git("rev-parse", "HEAD") === sha && !git("status", "--porcelain"),
     "Working tree changed. Stopping before deployment.");
-  run("wrangler", "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha);
+  run("wrangler", "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha,
+    "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on",
+    ...(secrets ? ["--secrets-file", secrets] : []));
 
   const site = "https://tooldrawer.app";
   let live = false;

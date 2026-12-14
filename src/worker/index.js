@@ -732,6 +732,12 @@ export default {
       return Response.redirect(url.toString(), 308);
     }
     const isReadMethod = request.method === "GET" || request.method === "HEAD";
+    // Synthetic checks get the same routing, validation and rate limits. Keep
+    // their traffic out of adoption dashboards. Never accept arbitrary labels.
+    const probe = request.headers.get("X-ToolDrawer-Probe");
+    if (probe === "smoke" || probe === "audit") {
+      env = Object.assign(Object.create(env || null), { PROBE: probe });
+    }
 
     if (url.pathname === "/api/events") return collect(request, env, ctx);
     if (request.method === "OPTIONS") {

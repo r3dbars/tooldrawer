@@ -10,14 +10,18 @@ There are three independent kinds of evidence. A client can read the catalog wit
 
 ## Enable independently
 
-All three switches in [wrangler.toml](../wrangler.toml) default to `off`. The existing Worker handles all dispatch. There is no new customer account, remote model, recording upload, session replay or analytics SDK on the page.
+All three switches in [wrangler.toml](../wrangler.toml) default to `off` locally. The [production release](../scripts/release.mjs) enables them with explicit overrides. To disable a stream, change its release override and publish an approved release. The existing Worker handles all dispatch. There is no new customer account, remote model, recording upload, session replay or analytics SDK on the page.
 
 * `MCP_METRICS=on` writes bounded operational data to the Cloudflare `MCP_USAGE` binding. This is independent of the optional browser reports.
 * `MCP_POSTHOG=on` sends native PostHog protocol events through the same Worker. This requires the PostHog settings below and works independently of Cloudflare counts and client reports. A separate random secret `MCP_SESSION_KEY` of at least 32 characters enables signed, short-lived session grouping. A missing key leaves only request-level grouping.
 * `APP_METRICS=on` enables `POST /api/events`. Set the project ingestion token as `POSTHOG_PROJECT_TOKEN`, and `POSTHOG_REGION` to `us` or `eu`. Set `SENTRY_DSN` to the ToolDrawer browser project DSN. Each destination can work alone. Use Worker secrets for the keys. OAuth grants administration access and stays out of the Worker.
 * Local overrides belong in ignored `.dev.vars`. Use the same variable names. Keep live delivery off during ordinary QA. Production changes follow the repository release process and require approval.
-* The web choice is at `/privacy#usage`. The panel choice under **ToolDrawer home → Device & privacy** lasts for one panel. A previous website opt-in never enables a panel. The collector rejects cross-origin reports unless `PANEL_ORIGINS` lists the exact HTTPS origin, comma-separated with no spaces. Leave the list empty until verified against signed-in hosts. Opaque origins are unsupported. Avoid wildcard permissions.
+* The web choice is at `/privacy#usage`. The panel choice under **ToolDrawer home → Device & privacy** lasts for one panel. A previous website opt-in never enables a panel. The collector rejects cross-origin reports unless `PANEL_ORIGINS` lists the exact HTTPS origin, comma-separated with no spaces. The two pinned Claude domains are derived from the exact MCP URLs. Confirm actual host delivery separately. Do not add guessed ChatGPT origins. Opaque origins are unsupported. Avoid wildcard permissions.
 * A visit uses a random ID. Web loads in the same tab can reuse it within 30 minutes of the last initialization. An active page can stay open longer. A panel gets a fresh ID on opt-in. There is no reliable count of people or installations. A single random call ID can link a server offer to an opted-in panel result when the host preserves tool metadata. It carries no content or account identity.
+
+To bootstrap or rotate the Worker secrets with a release, set `TOOLDRAWER_SECRETS_FILE` to a private JSON file outside the repo containing only `POSTHOG_PROJECT_TOKEN`, `SENTRY_DSN` and a production-only `MCP_SESSION_KEY` (32 random bytes in lowercase hex). Remove it after publishing. Omit the variable for normal releases to retain existing secrets.
+
+The release tests use `X-ToolDrawer-Probe: smoke` to suppress MCP and discovery writes. Synthetic end-to-end probes use `X-ToolDrawer-Probe: audit`. These appear as `release=local` with `audit_release` set to the deployed commit in PostHog, as `audit-<commit>` in Cloudflare and in the Sentry `audit` environment. These labels are reporting hints, not authentication. Exclude them when measuring adoption.
 
 ## Native MCP Analytics
 
@@ -50,7 +54,7 @@ SELECT toStartOfInterval(timestamp, INTERVAL '1' HOUR) AS hour,
        blob6 AS evidence, blob7 AS input_kind, blob8 AS top_match,
        sum(_sample_interval) AS requests
 FROM tooldrawer_mcp
-WHERE timestamp >= now() - INTERVAL '7' DAY
+WHERE timestamp >= now() - INTERVAL '7' DAY AND blob9 NOT LIKE 'audit-%'
 GROUP BY hour, edition, method, route, tool, outcome, client, evidence, input_kind, top_match
 ORDER BY hour DESC, requests DESC
 ```

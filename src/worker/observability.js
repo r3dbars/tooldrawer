@@ -85,7 +85,7 @@ export function rpcSummary(msg, response) {
 }
 
 export function observeRpc(env, request, msg, response, elapsed, hostHint, batch = false) {
-  if (env?.MCP_METRICS !== "on") return;
+  if (env?.MCP_METRICS !== "on" || env.PROBE === "smoke") return;
   try {
     const { method, mode, tool, outcome, count, first, shape } = rpcSummary(msg, response);
     const reported = method === "initialize" ? clientFamily(msg.params?.clientInfo?.name) : "other";
@@ -102,7 +102,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
         reported !== "other" ? "reported" : hostHint ? "hint" : "unknown",
         shape,
         first,
-        env.RELEASE_SHA || "local",
+        env.PROBE === "audit" ? "audit-" + env.RELEASE_SHA : env.RELEASE_SHA || "local",
         batch ? "batch" : "single",
       ],
       doubles: [elapsed, count, response?.status || 500],
@@ -121,7 +121,7 @@ const discoveryRoutes = new Map([
   ["/mcp/server-card", "server_card"],
 ]);
 export function observeDiscovery(env, path, method, host, tool) {
-  if (env?.MCP_METRICS !== "on") return;
+  if (env?.MCP_METRICS !== "on" || env.PROBE === "smoke") return;
   const kind = tool ? "markdown" : discoveryRoutes.get(path);
   if (!kind) return;
   try {
@@ -136,7 +136,7 @@ export function observeDiscovery(env, path, method, host, tool) {
         host ? "hint" : "unknown",
         "none",
         "none",
-        env.RELEASE_SHA || "local",
+        env.PROBE === "audit" ? "audit-" + env.RELEASE_SHA : env.RELEASE_SHA || "local",
         method,
       ],
       doubles: [0, 0, 0],
@@ -287,7 +287,7 @@ function sentry(env, e, release) {
     platform: "javascript",
     timestamp: Date.now() / 1000,
     level: "error",
-    environment: env.RELEASE_SHA ? "production" : "development",
+    environment: env.PROBE === "audit" ? "audit" : env.RELEASE_SHA ? "production" : "development",
     release,
     message: fingerprint.join(" / "),
     fingerprint,
@@ -325,6 +325,7 @@ async function deliver(service, build, send) {
 }
 
 export async function sendPostHog(env, events, send = fetch) {
+  if (env.PROBE === "smoke") return;
   if (!env.POSTHOG_PROJECT_TOKEN || !["us", "eu"].includes(env.POSTHOG_REGION)) return;
   return deliver(
     "posthog",
@@ -337,7 +338,8 @@ export async function sendPostHog(env, events, send = fetch) {
           uuid: id,
           properties: {
             ...data,
-            release: env.RELEASE_SHA || "local",
+            release: env.PROBE === "audit" ? "local" : env.RELEASE_SHA || "local",
+            ...(env.PROBE === "audit" ? { audit_release: env.RELEASE_SHA } : {}),
             schema: 1,
             distinct_id: visit,
             $process_person_profile: false,

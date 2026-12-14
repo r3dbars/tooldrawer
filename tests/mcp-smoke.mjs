@@ -28,6 +28,7 @@ async function rpcResponse(method, params = {}, id = 1, extraHeaders = {}, path 
     method: "POST",
     headers: {
       "content-type": "application/json",
+      "X-ToolDrawer-Probe": "smoke",
       ...extraHeaders,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
@@ -43,7 +44,7 @@ async function rpc(method, ...args) {
 }
 
 async function getRoute(pathname) {
-  const res = await fetch(`${BASE}${pathname}`);
+  const res = await fetch(`${BASE}${pathname}`, { headers: { "X-ToolDrawer-Probe": "smoke" } });
   const text = await res.text();
   return { status: res.status, headers: res.headers, text };
 }
