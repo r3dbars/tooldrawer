@@ -57,46 +57,6 @@ export function tick(soft = false) {
   }
 }
 
-export function chime(hz) {
-  const a = getAudioContext();
-  if (!a) return;
-  try {
-    const t0 = a.currentTime + 0.01;
-    const lp = a.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.value = 2600;
-    lp.Q.value = 0.3;
-    lp.connect(a.destination);
-
-    const note = (f, at, peak, dur) => {
-      const out = a.createGain();
-      out.gain.setValueAtTime(0.0001, at);
-      out.gain.exponentialRampToValueAtTime(peak, at + 0.008);
-      out.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-      out.connect(lp);
-      [
-        [1, 1],
-        [2, 0.22],
-        [3.01, 0.06],
-      ].forEach(([mult, gainVal]) => {
-        const o = a.createOscillator();
-        o.type = "sine";
-        o.frequency.value = f * mult;
-        const g = a.createGain();
-        g.gain.value = gainVal;
-        o.connect(g);
-        g.connect(out);
-        o.start(at);
-        o.stop(at + dur + 0.05);
-      });
-    };
-    note(hz, t0, 0.06, 0.5);
-    note(hz * 1.5, t0 + 0.07, 0.03, 0.42);
-  } catch {
-    // ignore autoplay restriction
-  }
-}
-
 const sounds = {
   tick: [[0, 970, 0.045]],
   click: [[0, 510, 0.08], [0.013, 330, 0.04]],
@@ -148,8 +108,71 @@ export function setupSound() {
   apply(enabled);
   button.addEventListener("click", () => {
     enabled = !enabled;
+    if (!enabled) powerChime(false);
     apply(enabled);
     try { localStorage.setItem("td-sound", enabled ? "on" : "off"); } catch {}
-    if (enabled) cue("click");
+    if (enabled) powerChime(true);
   });
+}
+
+// Voice transport. Keep the switch and key effects independent of speech.
+const activeEffects = new Map();
+function playEffect(ctx, buffer) {
+  const src = ctx.createBufferSource();
+  const gain = ctx.createGain();
+  src.buffer = buffer;
+  gain.gain.value = 10 ** (-2 / 20);
+  src.connect(gain).connect(ctx.destination);
+  src.onended = () => activeEffects.delete(src);
+  src.start();
+  activeEffects.set(src, gain);
+}
+
+// Play the descending confirmation before the sound preference switches off.
+function powerChime(on) {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  for (const [src, gain] of activeEffects) {
+    gain.gain.setTargetAtTime(0, ctx.currentTime, .003);
+    src.stop(ctx.currentTime + .015);
+  }
+  const rate = ctx.sampleRate;
+  const buf = ctx.createBuffer(1, Math.ceil(rate * (on ? .46 : .38)), rate);
+  const samples = buf.getChannelData(0);
+  const notes = on ? [392, 587.33, 783.99] : [783.99, 587.33, 392];
+  notes.forEach((hz, n) => {
+    const start = Math.round(n * (on ? .074 : .061) * rate);
+    for (let i = start; i < samples.length; i++) {
+      const t = (i - start) / rate;
+      const phase = 2 * Math.PI * hz * (t + (on ? -.001 : .001) * (1 - Math.exp(-60 * t)));
+      const envelope = (1 - Math.exp(-520 * t)) * Math.exp(-(n === 2 ? 16 : 27) * t);
+      const bell = Math.sin(phase) + .18 * Math.sin(phase * 2.01) * Math.exp(-30 * t);
+      samples[i] += (on ? .095 : .072) * envelope * bell * Math.min(1, (samples.length - i) / 500);
+    }
+  });
+  playEffect(ctx, buf);
+}
+
+export function keySound(pitch = 1, release = false, quick = false) {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  const rate = ctx.sampleRate;
+  const buf = ctx.createBuffer(1, Math.ceil(rate * (release ? .10 : .20)), rate);
+  const data = buf.getChannelData(0);
+  const f = 158 * pitch * (release ? 1.76 : 1);
+  const gain = release ? (quick ? .055 : .085) : .19;
+  let noise = 0;
+  for (let i = 0; i < data.length; i++) {
+    const t = i / rate;
+    const phase = 2 * Math.PI * f * (t + .0018 * (1 - Math.exp(-350 * t)));
+    noise = .63 * noise + .37 * (Math.random() * 2 - 1);
+    const body = Math.sin(phase) * Math.exp(-t * (release ? 90 : 47));
+    const cap = .54 * Math.sin(phase * 2.27) * Math.exp(-t * 96);
+    const click = noise * 1.35 * Math.exp(-t * 340);
+    const bottom = Math.max(0, t - .058);
+    const impact = release ? 0 : .075 * Math.sin(2 * Math.PI * f * .83 * bottom) * Math.exp(-bottom * 62);
+    const spring = release ? .32 * Math.sin(phase * 3.1) * Math.exp(-t * 130) : 0;
+    data[i] = impact + gain * (body + cap + click + spring) * Math.min(1, t * 3500);
+  }
+  playEffect(ctx, buf);
 }

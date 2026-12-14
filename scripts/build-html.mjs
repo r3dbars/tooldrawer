@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 
 const tpl = fs.readFileSync(path.join(root, "src/ui/template.html"), "utf8");
-const styles = fs.readFileSync(path.join(root, "src/ui/studio.css"), "utf8");
+const styles = ["studio.css", "tape-keys.css"].map(file => fs.readFileSync(path.join(root, "src/ui", file), "utf8")).join("\n");
 // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
 const css = (tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]+/gm, "");
 const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
@@ -55,7 +55,9 @@ const localJs = await localVoice.outputs[0].text();
 const localPath = "/kokoro-local-" + crypto.createHash("sha256").update(localJs).digest("hex").slice(0, 12) + ".js";
 const chunks = { [enginePath]: engineJs, [localPath]: localJs };
 const entry = site.outputs.find(o => o.kind === "entry-point");
-const js = compactMarkup(await entry.text()).replace("__GUIDE_VERSION__", guideVersion);
+// Compress the entry before hashing it. Keep Bun's content-addressed chunks intact.
+const entrySource = compactMarkup(await entry.text()).replace("__GUIDE_VERSION__", guideVersion);
+const js = (await minify(entrySource, { module: true, ecma: 2022 })).code;
 for (const chunk of site.outputs) {
   if (chunk.kind === "chunk") chunks["/" + path.basename(chunk.path)] = await chunk.text();
 }
@@ -103,7 +105,7 @@ const toolDrawerStyles = (async () => {
 ${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", crypto.createHash("sha256").update(localJs).digest("base64"))}
 });`);
 // A final compression pass keeps both self-contained chat resources under
-// the host payload budget. Leave the website's split modules untouched.
+// the host payload budget. The website and chat share the same interaction code.
 const chatHtml = async source => makeHtml((await minify(source, { ecma: 2022 })).code);
 const html = await chatHtml(embedded);
 const directoryHtml = await chatHtml(compactMarkup(await directory.outputs[0].text()));

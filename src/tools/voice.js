@@ -6,7 +6,7 @@ import { recordedSpeech } from "./voice-samples.js";
 import { deviceSpeech, localPreview } from "./device-speech.js";
 import { followWords, save } from "./controls.js";
 import { assetBase } from "./examples.js";
-import { tick, chime } from "../ui/sfx.js";
+import { keySound } from "../ui/sfx.js";
 
 import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, deferVoiceDownload, recordVoiceSpeed } from "./engine.js";
 
@@ -226,30 +226,29 @@ export function createVoiceTool({
       <span class="note instructions" role="status"></span>
     </div>
     <section class="transport">
-      <button type="button" class="play" id="v-playBtn" aria-label="Play" title="Play or pause (Space)">
+      <button type="button" class="play" id="v-playBtn" aria-label="Play" title="Play or pause (Space)"><span class="cap">
         <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.5 5.6a1.6 1.6 0 0 1 2.4-1.4l11 6.4a1.6 1.6 0 0 1 0 2.8l-11 6.4a1.6 1.6 0 0 1-2.4-1.4z"/></svg>
         <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5v11m8-11v11" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></svg>
         <svg class="i-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="34 20"/></svg>
-      </button>
+      </span></button>
       ${["Back", "Forward"].map((label, i) => `
-        <button type="button" class="skip" id="v-${i ? "fwd" : "back"}Btn" aria-label="${label} 5 seconds">
+        <button type="button" class="skip" id="v-${i ? "fwd" : "back"}Btn" aria-label="${label} 5 seconds"><span class="cap">
           <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path transform="${i ? "translate(24 0) scale(-1 1)" : ""}" d="M12 4a8.5 8.5 0 1 1-8.3 6.7M14.5 1.5 12 4l2.5 2.5"/>
             <path d="M14 9.5h-3.6l-.3 3a3 3 0 0 1 2.1-.7c3.8 0 2.5 6-2.1 3.6" stroke-width="1.5"/>
           </svg>
-        </button>`).join("")}
-      <div class="spacer"></div>
+        </span></button>`).join("")}
       <select id="v-speed" aria-label="Playback speed">
         <option value="0.8">0.8×</option>
         <option value="1" selected>1×</option>
         <option value="1.25">1.25×</option>
         <option value="1.5">1.5×</option>
       </select>
-      <button type="button" class="act wav" id="v-wavBtn" aria-label="Export WAV">
+      <button type="button" class="act wav" id="v-wavBtn" aria-label="Export WAV"><span class="cap">
         <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10m0 0-3.8-3.8M12 14.5l3.8-3.8M5 16v2.2c0 .9.7 1.6 1.6 1.6h10.8c.9 0 1.6-.7 1.6-1.6V16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="l-idle">WAV</span><span class="l-done">Saved</span>
-      </button>
+      </span></button>
     </section>
 
     <section class="studio" id="v-alternate" hidden>
@@ -775,11 +774,11 @@ export function createVoiceTool({
       const p = state.activeTake && cx <= px ? played : hx != null && cx <= hx ? preview : unplayed;
       rr(p, x, mid - h / 2, BW, h, BW / 2);
     }
-    ctx.fillStyle = state.activeTake ? "#f4edff87" : "#fffaf0";
+    ctx.fillStyle = state.activeTake ? "#ad89b4" : "#dbb1f5";
     ctx.fill(unplayed);
     ctx.fillStyle = "#f3f1ecac";
     ctx.fill(preview);
-    ctx.fillStyle = "#ff9767";
+    ctx.fillStyle = "#e9bdff";
     ctx.fill(played);
 
     // Sentence boundary ticks
@@ -1212,7 +1211,6 @@ export function createVoiceTool({
   async function togglePlay() {
     if (state.synthesizing) return;
     if (state.editing) exitEdit();
-    tick(false);
 
     if (!state.activeTake) {
       await synthesizeCurrent({ autoPlay: true });
@@ -1283,7 +1281,7 @@ export function createVoiceTool({
     b.innerHTML =
       `<span class="krow"><i class="kled"></i><span class="kreg">${v.reg}</span></span>` +
       `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
-    b.addEventListener("click", () => selectVoice(v, true));
+    b.addEventListener("click", () => selectVoice(v));
     keysEl.appendChild(b);
     return b;
   });
@@ -1302,8 +1300,7 @@ export function createVoiceTool({
 
   setVoiceUI(state.voice);
 
-  function selectVoice(v, playSound) {
-    if (playSound) chime(v.hz);
+  function selectVoice(v) {
     narratorChosen = true;
     if (v === state.voice) return;
     setVoiceUI(v);
@@ -1333,7 +1330,6 @@ export function createVoiceTool({
   // Choosing a script is separate from Play. A new choice supersedes any pending run.
   function trySample(sample) {
     locallyEdited = true;
-    tick(true);
     if (state.editing) exitEdit();
     const { text, voice } = state;
     if (hasTypedText && text.trim() && text !== DEFAULT_TEXT && !SAMPLES.some((s) => s.text === text)) {
@@ -1366,7 +1362,8 @@ export function createVoiceTool({
     if (j < 0) return;
     e.preventDefault();
     e.stopPropagation();
-    selectVoice(KOKORO_VOICES[j], true);
+    selectVoice(KOKORO_VOICES[j]);
+    keySound(.94);
     keyEls[j].focus();
   });
 
@@ -1383,7 +1380,7 @@ export function createVoiceTool({
     audio.playbackRate = state.speed;
     speed.toggleAttribute("data-adjusted", state.speed !== 1);
     syncSpeedHint();
-    tick(true);
+    keySound(1.14);
   });
 
   canvas.addEventListener("keydown", e => {
@@ -1399,16 +1396,13 @@ export function createVoiceTool({
   // ---------- Transport & Actions ----------
   playBtn.addEventListener("click", togglePlay);
   backBtn.addEventListener("click", () => {
-    tick(true);
     seek(state.t - 5);
   });
   fwdBtn.addEventListener("click", () => {
-    tick(true);
     seek(state.t + 5);
   });
 
   function flashDone(btn) {
-    tick(true);
     clearTimeout(btn._t);
     btn.classList.remove("done");
     void btn.offsetWidth;
@@ -1469,7 +1463,7 @@ export function createVoiceTool({
 
   // ---------- Sentence jump ----------
   async function jumpSentence(idx) {
-    tick(true);
+    keySound();
     if (!state.activeTake) {
       await synthesizeCurrent({ autoPlay: true, jumpToSentence: idx });
       return;
@@ -1537,7 +1531,6 @@ export function createVoiceTool({
   }
 
   editBtn.addEventListener("click", () => {
-    tick(true);
     if (state.editing) exitEdit();
     else enterEdit();
   });

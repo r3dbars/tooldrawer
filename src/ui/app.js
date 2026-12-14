@@ -15,6 +15,7 @@ import {
 } from "../tools/registry.js";
 import { validVideoId, videoUrl } from "../youtube.js";
 import { browserLink } from "../tools/controls.js";
+import { setupTapeKeys } from "./tape-keys.js";
 import { tick, setupSound } from "./sfx.js";
 
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
@@ -310,7 +311,7 @@ for (const button of voiceModes.children) {
     if (button.dataset.voiceMode === state.activeTab) return;
     state.chosePanel = true;
     state.panelRevision = (state.panelRevision || 0) + 1;
-    setActiveTab(button.dataset.voiceMode, true);
+    setActiveTab(button.dataset.voiceMode, false);
   };
 }
 
@@ -882,6 +883,7 @@ function setupResizeObservers() {
 
 export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
   setupSound();
+  setupTapeKeys();
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;
