@@ -92,13 +92,16 @@ function tally(events) {
     if (!run) continue;
     const key = run.tool + "\u0000" + run.surface;
     let g = groups.get(key);
-    if (!g) groups.set(key, (g = { tool: run.tool, surface: run.surface, runs: 0, distinct_groups: new Set(), kinds: {} }));
+    // Runs and outcomes per temporary group. Runs without a group id are pooled as `unknown`.
+    if (!g) groups.set(key, (g = { tool: run.tool, surface: run.surface, runs: 0, distinct_groups: new Map(), unknown: 0, kinds: {} }));
     g.runs++;
-    if (run.groupId != null) g.distinct_groups.add(run.groupId);
+    if (run.groupId != null) g.distinct_groups.set(run.groupId, (g.distinct_groups.get(run.groupId) || 0) + 1);
+    else g.unknown++;
     if (!run.kind) continue;
-    const k = (g.kinds[run.kind] ||= { count: 0, distinct_groups: new Map(), problems: new Map(), browsers: new Map() });
+    const k = (g.kinds[run.kind] ||= { count: 0, distinct_groups: new Map(), unknown: 0, problems: new Map(), browsers: new Map() });
     k.count++;
     if (run.groupId != null) k.distinct_groups.set(run.groupId, (k.distinct_groups.get(run.groupId) || 0) + 1);
+    else k.unknown++;
     if (run.problem) k.problems.set(run.problem, (k.problems.get(run.problem) || 0) + 1);
     if (run.browser) k.browsers.set(run.browser, (k.browsers.get(run.browser) || 0) + 1);
   }
@@ -128,7 +131,8 @@ function advice(f) {
  * Rank increases in failed, blocked and timeout rates per tool and surface.
  * Only groups with enough runs and distinct temporary groups in both windows are compared, the
  * confidence level is split across every comparison (Bonferroni), and a rise
- * driven mostly by one temporary group is reported as a watch item, not a regression.
+ * driven mostly by one temporary group (more than maxShare of the excess over the
+ * baseline rate) is reported as a watch item, not a regression.
  */
 export function regressions(current, baseline, options = {}) {
   const o = { ...DEFAULTS, ...options };
@@ -158,7 +162,12 @@ export function regressions(current, baseline, options = {}) {
       if (r1 <= r0 || k1 < o.minCount) continue;
       const k = g.kinds[kind];
       const lower = lowerBound(k1, g.runs, k0, b.runs, z);
-      const share = k.distinct_groups.size ? Array.from(k.distinct_groups.values()).reduce((a, b) => Math.max(a,b), 0) / k1 : 1;
+      // Largest share of the rise above the baseline rate that one temporary group accounts for.
+      // A group with many runs at the baseline rate adds no rise. Runs without an id count as one group.
+      const excess = (count, total) => count - r0 * total;
+      let most = k.unknown ? excess(k.unknown, g.unknown) : -Infinity;
+      for (const [id, count] of k.distinct_groups) most = Math.max(most, excess(count, g.distinct_groups.get(id)));
+      const share = most / excess(k1, g.runs);
       const f = {
         tool: g.tool,
         surface: g.surface,

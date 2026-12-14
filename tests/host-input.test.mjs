@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { connectHost } from "../src/ui/host-input.js";
+import { startMetrics, offerPanelMetrics, begin } from "../src/ui/metrics.js";
+
+const CALL_A = "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e";
+const CALL_B = "1a2b3c4d-5e6f-4a7b-9c8d-7e6f5a4b3c2d";
+const CALL_C = "2b3c4d5e-6f7a-4b8c-ad9e-0f1a2b3c4d5e";
+
+// Reports stay in this process. Each test file runs in its own process.
+const posted = [];
+Object.assign(globalThis, {
+  self: globalThis,
+  innerWidth: 420,
+  fetch: async (_, init) => { posted.push(...JSON.parse(init.body)); },
+});
 
 function simulate(t) {
   globalThis.window = new EventTarget();
@@ -27,6 +40,37 @@ function simulate(t) {
   });
   return { app, state, inputs, notices };
 }
+
+// A fresh panel starts opted out. `consent(true)` is the panel checkbox.
+function panelMetrics(t) {
+  const element = tag => ({ tag, children: [], append(...nodes) { this.children.push(...nodes); } });
+  Object.assign(document, { createElement: element, documentElement: { dataset: {} } });
+  startMetrics("panel", true);
+  const settings = element("details");
+  offerPanelMetrics(settings);
+  const box = settings.children[0].children.find(node => node.type === "checkbox");
+  const consent = on => { box.checked = on; box.onchange(); };
+  t.after(() => consent(false));
+  // The call a run started now would report, consuming the binding.
+  const started = id => {
+    const before = posted.length;
+    begin(id, "script");
+    return posted.slice(before).find(e => e.event === "run_started")?.call_id;
+  };
+  return { consent, started };
+}
+
+// ChatGPT updates window.openai before it announces the new globals.
+function publish(globals) {
+  window.openai = globals;
+  window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals } }));
+}
+const announce = globals => window.dispatchEvent(new CustomEvent("openai:set_globals", { detail: { globals } }));
+const readAloud = (text, call) => ({
+  toolInput: { text, voice: "af_heart" },
+  toolOutput: { tab: "voice", text, voice: "af_heart" },
+  toolResponseMetadata: { "tooldrawer/call": call },
+});
 
 test("a delayed launch cannot stop a recording", t => {
   const { app, state, inputs, notices } = simulate(t);
@@ -89,4 +133,77 @@ test("caller cancellation invalidates pending ambiguous input", t => {
   app.dispatchEvent(new Event("toolcancelled"));
   app.ontoolresult({ structuredContent: { tab: "audiobook", text: "Cancelled" } });
   assert.deepEqual(inputs, []);
+});
+
+test("legacy toolResponseMetadata links one opted-in run and survives unrelated replays", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { inputs } = simulate(t);
+  const { consent, started } = panelMetrics(t);
+  consent(true);
+  t.mock.timers.tick(2500);
+  publish(readAloud("Fresh script", CALL_A));
+  assert.deepEqual(inputs.map(item => item.text), ["Fresh script"]);
+  // A theme change repeats every global, including the explicit voice.
+  publish({ ...readAloud("Fresh script", CALL_A), theme: "dark" });
+  assert.equal(started("voice"), CALL_A);
+  publish({ ...readAloud("Fresh script", CALL_A), theme: "light" });
+  assert.equal(started("voice"), undefined, "a replay cannot renew a used link");
+  assert.deepEqual(inputs.map(item => item.text), ["Fresh script"]);
+});
+
+test("legacy metadata delivered before consent stays unlinked after opt-in", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { inputs } = simulate(t);
+  const { consent, started } = panelMetrics(t);
+  // Without a voice, the input alone cannot choose between text tools.
+  window.openai = { ...readAloud("Before consent", CALL_A), toolInput: { text: "Before consent" } };
+  t.mock.timers.tick(2500);
+  consent(true);
+  publish({ ...window.openai, theme: "dark" });
+  publish({ ...window.openai, toolOutput: { structuredContent: window.openai.toolOutput, _meta: { "tooldrawer/call": CALL_A } } });
+  assert.equal(started("voice"), undefined);
+  publish(readAloud("After consent", CALL_B));
+  assert.equal(started("voice"), CALL_B);
+  assert.deepEqual(inputs.map(item => item.text), ["Before consent", "After consent"]);
+});
+
+test("a buffered legacy event for an older call cannot take the link", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  simulate(t);
+  const { consent, started } = panelMetrics(t);
+  consent(true);
+  // The older event waits for the handshake while window.openai moves on.
+  announce(readAloud("Older script", CALL_A));
+  window.openai = readAloud("Current script", CALL_B);
+  t.mock.timers.tick(2500);
+  assert.notEqual(started("voice"), CALL_A);
+});
+
+test("a new legacy request beside the previous output drops its link", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  simulate(t);
+  const { consent, started } = panelMetrics(t);
+  consent(true);
+  t.mock.timers.tick(2500);
+  publish(readAloud("First script", CALL_A));
+  publish({ ...readAloud("First script", CALL_A), toolInput: { text: "Second script" } });
+  assert.equal(started("voice"), undefined);
+  // Conflicting references are ambiguous.
+  publish({ ...readAloud("Third script", CALL_B), toolOutput: {
+    structuredContent: { tab: "voice", text: "Third script", voice: "af_heart" },
+    _meta: { "tooldrawer/call": CALL_C },
+  } });
+  assert.equal(started("voice"), undefined);
+});
+
+test("the MCP bridge still links an accepted result from its _meta", t => {
+  const { app } = simulate(t);
+  const { consent, started } = panelMetrics(t);
+  consent(true);
+  app.ontoolinput({ arguments: { text: "Bridge script", voice: "af_heart" } });
+  app.ontoolresult({
+    structuredContent: { tab: "voice", text: "Bridge script", voice: "af_heart" },
+    _meta: { "tooldrawer/call": CALL_C },
+  });
+  assert.equal(started("voice"), CALL_C);
 });

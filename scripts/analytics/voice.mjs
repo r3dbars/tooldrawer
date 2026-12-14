@@ -7,12 +7,31 @@ import { readFileSync } from "node:fs";
 const columns = ["uuid","timestamp","distinct_id","event","release","surface","client","tool","action",
   "run","call_id","outcome","$mcp_client_name","$mcp_tool_name","player","chunks","edited","reused",
   "ms","audio_s","warm","backend","silent"];
+const panelEvents = ["td_host","td_run_started","td_run_finished","td_playback","td_export","td_action_taken",
+  "td_feedback","td_artifact","td_issue"];
+const mcpClients = ["openai","chatgpt"];
+const controlActions = ["paused","resumed","replayed","seek","speed","ended"];
 const id = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const limit = 500;
+
+// Accept only real calendar instants with an explicit zone. Date.parse reads a
+// zone-less time in the local zone and rolls 30 February into March.
+const instant = /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)(?:\.(\d{1,9}))?(Z|([+-])(\d\d):?(\d\d))$/;
+function parseInstant(text) {
+  const m = typeof text === "string" ? instant.exec(text) : null;
+  if (!m) return NaN;
+  const [y,mo,d,h,mi,s] = m.slice(1,7).map(Number), ms = Number((m[7] ?? "0").padEnd(3,"0").slice(0,3));
+  const t = Date.UTC(y,mo-1,d,h,mi,s,ms), back = new Date(t);
+  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo-1 || back.getUTCDate() !== d ||
+      h > 23 || mi > 59 || s > 59 || m[10] > 23 || m[11] > 59) return NaN;
+  return m[8] === "Z" ? t : t - (m[9] === "-" ? -1 : 1) * (m[10]*60 + Number(m[11])) * 60000;
+}
+
 function windowFor(sha, from, to) {
-  const times = [from,to].map(s => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) ? Date.parse(s)/1000 : NaN);
+  const times = [from,to].map(s => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) ? parseInstant(s)/1000 : NaN);
   const duration = times[1] - times[0];
-  if (!/^[a-f0-9]{40}$/.test(sha) || !(duration > 0 && duration <= 3600)) throw Error("Expected a full release SHA and up to one hour UTC");
+  if (typeof sha !== "string" || !/^[a-f0-9]{40}$/.test(sha) || !(duration > 0 && duration <= 3600))
+    throw Error("Expected a full release SHA and up to one hour UTC");
   return times;
 }
 
@@ -24,11 +43,38 @@ export function voiceQuery(sha, from, to) {
     "FROM events WHERE properties.release = '"+sha+"' AND properties.audit_release IS NULL",
     "AND toUnixTimestamp(timestamp) >= "+lo+" AND toUnixTimestamp(timestamp) < "+hi,
     "AND properties.tool = 'voice' AND (",
-    "(event = '$mcp_tool_call' AND properties.$mcp_client_name IN ('openai','chatgpt') AND properties.$mcp_tool_name = 'read_aloud')",
+    "(event = '$mcp_tool_call' AND properties.$mcp_client_name IN ("+mcpClients.map(c => "'"+c+"'").join(",")+
+      ") AND properties.$mcp_tool_name = 'read_aloud')",
     "OR (properties.surface = 'panel' AND properties.client = 'openai' AND event IN",
-    "('td_host','td_run_started','td_run_finished','td_playback','td_export','td_action_taken','td_feedback','td_artifact','td_issue')))",
+    "("+panelEvents.map(e => "'"+e+"'").join(",")+")))",
     "ORDER BY timestamp, uuid LIMIT "+(limit+1)
   ].join("\n");
+}
+
+// Accept the connector's pipe-delimited text, a HogQL response with exactly this
+// projection, or a flat array of projected objects. Paged, partial or reshaped
+// exports are refused rather than scored.
+function exportRows(input) {
+  let rows = input, names;
+  if (!Array.isArray(input)) {
+    if (!input || typeof input !== "object") throw Error("Expected a PostHog export");
+    if (input.hasMore || input.next || input.error || Number(input.offset ?? 0) !== 0)
+      throw Error("Incomplete export: it is paged, offset or reports an error");
+    if (typeof input.results === "string") rows = connectorRows(input.results, columns);
+    else {
+      ({results:rows, columns:names} = input);
+      if (names !== undefined && !(Array.isArray(names) && names.length === columns.length &&
+          names.every((n,i) => n === columns[i]))) throw Error("Export columns do not match the voice query");
+    }
+  }
+  if (!Array.isArray(rows)) throw Error("Expected export results");
+  if (rows.length > limit) throw Error("Incomplete export: more than "+limit+" rows. Narrow the window");
+  return rows.map(row => {
+    if (Array.isArray(row) && names && row.length === columns.length)
+      return Object.fromEntries(columns.map((k,i) => [k,row[i]]));
+    if (row && typeof row === "object" && !Array.isArray(row)) return row;
+    throw Error("Malformed export row");
+  });
 }
 
 function groupRuns(events) {
@@ -59,6 +105,7 @@ function groupRuns(events) {
     const number = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
     const outcome = valid && ["ready","failed","timeout","blocked","empty","cancelled"].includes(end.action)
       ? end.action : "incomplete";
+    const exports = select("export"), resolved = exports.filter(r => r.action !== "requested");
     runs.push({
       visit:group[0].visit, time:group[0].time, outcome,
       script:starts[0]?.action === "script", chunks:number(end.chunks), reused:number(end.reused),
@@ -69,10 +116,18 @@ function groupRuns(events) {
       player:["web_audio","stream"].includes(timed[0]?.player) ? timed[0].player : null,
       recovered:ready && blocked.length > 0 && play.some(p => p.time > blocked.at(-1).time),
       requested:count("export","requested"), confirmed:count("export","host_confirmed"),
-      declined:count("export","declined"), copy_failed:count("action_taken","copy_failed"),
-      context_sent:count("host","context_sent"),
-      controls:Object.fromEntries(["paused","resumed","replayed","seek","speed","ended"]
+      declined:count("export","declined"),
+      other_exports:exports.filter(r => !["requested","host_confirmed","declined"].includes(r.action)).length,
+      // The panel holds one save dialog at a time: each request resolves once and
+      // never before it was made. PostHog stamps arrival, so ties are allowed.
+      exports_paired:exports.length === 2*resolved.length &&
+        resolved.every((r,i) => exports.filter(q => q.action === "requested" && q.time <= r.time).length > i),
+      copy_failed:count("action_taken","copy_failed"),
+      context_sent:count("host","context_sent"), context_failed:count("host","context_failed"),
+      controls:Object.fromEntries(controlActions
         .map(action => [action,count("playback",action)]).filter(([,n]) => n)),
+      early_controls:group.filter(r => r.event === "td_playback" && controlActions.includes(r.action) &&
+        !(r.time >= play[0]?.time)).length,
     });
   }
   return {runs:runs.sort((a,b) => a.time - b.time), unbound};
@@ -91,54 +146,101 @@ export function voiceSummary(events) {
 export function verifyVoice(input, sha, from, to, recipe, {controls=false} = {}) {
   const [lo,hi] = windowFor(sha,from,to);
   if (!["nova","george","retry","inspect"].includes(recipe)) throw Error("Unknown recipe");
-  const rows = typeof input.results === "string" ? connectorRows(input.results, columns) : input.results ?? input;
-  if (!Array.isArray(rows) || rows.length > limit || input.hasMore || input.next) throw Error("Incomplete export");
+  if (typeof controls !== "boolean") throw Error("controls must be true or false");
+  if (controls && !["nova","george"].includes(recipe)) throw Error("Control checks require the nova or george recipe");
+  const rows = exportRows(input);
   const ids = new Set(), visits = new Map(), events = [];
+  let outside = 0;
   for (const row of rows) {
-    const {uuid, timestamp, distinct_id, event} = row;
-    const time = Date.parse(timestamp)/1000;
+    const {uuid, timestamp, distinct_id, event} = row, ms = parseInstant(timestamp);
     if (!id.test(uuid) || ids.has(uuid)) throw Error("Missing or duplicate event ID");
     ids.add(uuid);
-    if (!(time >= lo && time < hi) || row.release !== sha || row.audit_release || row.tool !== "voice") continue;
-    if (event === "$mcp_tool_call") {
-      if (row.$mcp_tool_name !== "read_aloud" || !["openai","chatgpt"].includes(row.$mcp_client_name)) continue;
-    } else if (row.surface !== "panel" || row.client !== "openai") continue;
+    if (!Number.isFinite(ms)) throw Error("Event timestamps need a valid date, time and explicit zone");
+    if (typeof event !== "string" || !event || typeof distinct_id !== "string" || !distinct_id ||
+        columns.some(k => row[k] != null && !["string","number","boolean"].includes(typeof row[k])))
+      throw Error("Malformed export row");
+    // A row the query itself excludes means the export came from another query or window.
+    const scoped = ms >= lo*1000 && ms < hi*1000 && row.release === sha && row.audit_release == null &&
+      row.tool === "voice" && (event === "$mcp_tool_call"
+        ? row.$mcp_tool_name === "read_aloud" && mcpClients.includes(row.$mcp_client_name)
+        : row.surface === "panel" && row.client === "openai" && panelEvents.includes(event));
+    if (!scoped) {
+      outside++;
+      continue;
+    }
     if (!visits.has(distinct_id)) visits.set(distinct_id, visits.size+1);
     const properties = normalizeProperties(row);
     properties.visit = visits.get(distinct_id);
-    events.push({event, uuid, timestamp, distinct_id, properties});
+    events.push({event, uuid, timestamp:new Date(ms).toISOString(), distinct_id, properties});
   }
   const {runs,unbound} = groupRuns(events);
   const linked = handoffs(events);
-  const [a,b] = runs;
-  const ready = (r,n,reused,player) => r.outcome === "ready" && r.script && r.chunks === n && r.reused === reused &&
-    r.generation_ms !== null && r.edited === (reused>0) && r.audio_s > 0 && r.silent === false && r.playback_ms !== null &&
-    (player ? r.player === player : !!r.player) && !r.blocks;
-  const pair = runs.length === 2 && !unbound && a.visit === b.visit && a.time < b.time;
-  let passed = null;
-  if (recipe === "nova") passed = pair && linked.offered === 1 &&
-    ready(a,2,0,"web_audio") && ready(b,2,1,"web_audio") && b.requested === 1 && b.confirmed === 1;
-  if (recipe === "george") passed = pair && linked.offered === 1 &&
-    ready(a,6,0,"stream") && ready(b,6,5,"stream") && a.requested === 2 &&
-    a.confirmed === 1 && a.declined === 1 && a.copy_failed === 1 && b.context_sent === 1;
-  if (recipe === "retry") passed = pair && a.outcome === "cancelled" && !a.starts && ready(b,6,0);
-  if (controls) {
-    if (!["nova","george"].includes(recipe)) throw Error("Control checks require the nova or george recipe");
-    const required = recipe === "nova" ? ["paused","resumed","ended","replayed","speed"] :
-      ["paused","resumed","speed","seek"];
-    passed = passed && a.starts === 1 && b.starts === 1 && required.every(k => a.controls[k]>0)
-      && (recipe === "nova" ? b.controls.seek>0 : a.controls.speed>=2);
+  const offers = events.filter(e => e.event === "$mcp_tool_call" && e.properties.outcome === "panel_offered")
+    .map(e => Date.parse(e.timestamp));
+  let failed = null;
+  if (recipe !== "inspect") {
+    const [a,b] = runs, checks = {export_scope:!outside, unbound_events:!unbound,
+      two_runs_one_visit:runs.length === 2 && a.visit === b.visit && a.time < b.time};
+    const ready = (r,n,reused,player) => r.outcome === "ready" && r.script && r.chunks === n && r.reused === reused &&
+      r.generation_ms !== null && r.edited === (reused>0) && r.audio_s > 0 && r.silent === false && r.playback_ms !== null &&
+      (player ? r.player === player : !!r.player) && !r.blocks;
+    const saves = (r,requested,confirmed,declined) => r.requested === requested && r.confirmed === confirmed &&
+      r.declined === declined && !r.other_exports && r.exports_paired;
+    if (checks.two_runs_one_visit) {
+      if (recipe !== "retry")
+        checks.one_offer_before_first_run = linked.offered === 1 && offers.length === 1 && offers[0] <= a.time;
+      if (recipe === "nova") Object.assign(checks, {
+        first_take:ready(a,2,0,"web_audio"), edited_take:ready(b,2,1,"web_audio"),
+        save_on_edit_only:saves(a,0,0,0) && saves(b,1,1,0)});
+      if (recipe === "george") Object.assign(checks, {
+        first_take:ready(a,6,0,"stream"), edited_take:ready(b,6,5,"stream"),
+        save_then_decline_on_first:saves(a,2,1,1) && saves(b,0,0,0),
+        copy_failed_on_first:a.copy_failed === 1 && !b.copy_failed,
+        context_on_edit:b.context_sent === 1 && !a.context_sent && !a.context_failed && !b.context_failed});
+      // Replay and pause happen after opting out, so they must not arrive.
+      if (recipe === "retry") Object.assign(checks, {
+        cancelled_before_playback:a.outcome === "cancelled" && !a.starts && !a.blocks,
+        fresh_take:ready(b,6,0),
+        no_replay_after_opt_out:b.starts === 1 && !b.controls.replayed && !b.controls.paused});
+      if (controls) {
+        const required = recipe === "nova" ? ["paused","resumed","ended","replayed","speed"] :
+          ["paused","resumed","speed","seek"];
+        Object.assign(checks, {
+          single_start_per_take:a.starts === 1 && b.starts === 1,
+          transport_controls:required.every(k => a.controls[k]>0) &&
+            (recipe === "nova" ? b.controls.seek>0 : a.controls.speed>=2),
+          controls_after_start:!a.early_controls && !b.early_controls});
+      }
+    }
+    failed = Object.keys(checks).filter(k => !checks[k]);
   }
-  return {sha,from,to,recipe,controls_required:controls,panel_checks_passed:passed, offers:linked.offered,
-    linked_starts:linked.run_started, unbound, runs:runs.map(r=>({...r,time:new Date(r.time).toISOString()}))};
+  return {sha,from,to,recipe,controls_required:controls,panel_checks_passed:failed && !failed.length,
+    failed_checks:failed, offers:linked.offered, linked_starts:linked.run_started, unbound,
+    source_rows:rows.length, out_of_scope:outside, runs:runs.map(r=>({...r,time:new Date(r.time).toISOString()}))};
+}
+
+const usage = "Usage: node scripts/analytics/voice.mjs --query SHA FROM TO\n" +
+  "       node scripts/analytics/voice.mjs nova|george|retry|inspect SHA FROM TO [--controls] < export";
+function main(argv) {
+  const flags = argv.filter(a => a.startsWith("-")), args = argv.filter(a => !a.startsWith("-"));
+  if (flags.length === 1 && flags[0] === "--query" && args.length === 3) return console.log(voiceQuery(...args));
+  // An unknown or misspelt flag must never fall back to the lenient historical check.
+  if (args.length !== 4 || flags.some(f => f !== "--controls")) throw Error(usage);
+  const [mode,sha,from,to] = args;
+  const text = readFileSync(0,"utf8").replace(/^\uFEFF/,"");
+  if (!text.trim()) throw Error("Pipe the saved PostHog export to standard input");
+  let input;
+  try { input = JSON.parse(text); }
+  catch { input = {results:text}; } // The connector's raw text still needs its exact header.
+  const report = verifyVoice(input,sha,from,to,mode,{controls:flags.includes("--controls")});
+  console.log(JSON.stringify(report,null,2));
+  if (report.panel_checks_passed === false) process.exitCode = 1;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [mode,sha,from,to] = process.argv.slice(2);
-  if (mode === "--query") console.log(voiceQuery(sha,from,to));
-  else {
-    const report = verifyVoice(JSON.parse(readFileSync(0,"utf8")),sha,from,to,mode,{controls:process.argv.includes("--controls")});
-    console.log(JSON.stringify(report,null,2));
-    if (report.panel_checks_passed === false) process.exitCode = 1;
+  try { main(process.argv.slice(2)); }
+  catch (error) {
+    console.error(error.message);
+    process.exitCode = 2;
   }
 }

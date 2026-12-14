@@ -4,6 +4,12 @@ import { remember } from "./library.js";
 import { resolveTool, toolById } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/voice.js";
 
+const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+function callRef(meta) {
+  const ref = meta?.["tooldrawer/call"];
+  return typeof ref === "string" && CALL_REF.test(ref) ? ref : undefined;
+}
+
 export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse }) {
   drawerBrowse?.addEventListener("click", (e) => {
     if (!state.connected || !app.getHostCapabilities()?.openLinks) return;
@@ -137,16 +143,18 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   }
 
   function handleToolResult(result) {
+    return readResult(result, "result", callRef(result?._meta));
+  }
+
+  function readResult(result, source, call) {
     if (result?.isError) return launchFailed();
-    const ref = result?._meta?.["tooldrawer/call"];
-    const call = typeof ref === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(ref) ? ref : undefined;
-    if (applyToolPayload(result?.structuredContent, undefined, "result", call)) return true;
+    if (applyToolPayload(result?.structuredContent, undefined, source, call)) return true;
     if (!Array.isArray(result?.content)) return launchFailed();
     for (const block of result.content) {
       if (block?.type !== "text" || typeof block.text !== "string") continue;
       let payload;
       try { payload = JSON.parse(block.text); } catch { continue; }
-      if (applyToolPayload(payload, undefined, "result", call)) return true;
+      if (applyToolPayload(payload, undefined, source, call)) return true;
     }
     return launchFailed();
   }
@@ -161,12 +169,46 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (!state.chosePanel && !lastPrefill && toolInfo) applyToolPayload({ tab: toolInfo.tool?.name });
   }
 
+  // Legacy globals repeat a result on unrelated updates, and a buffered event
+  // can be older than window.openai. Link a call only at its first delivery,
+  // while window.openai names the same call. A call seen before consent, an
+  // older event and a used link therefore stay unlinked.
+  const legacyCalls = new Set();
+  let legacyResult, legacyInput;
+  function legacyRef(globals) {
+    const refs = new Set([callRef(globals?.toolOutput?._meta), callRef(globals?.toolResponseMetadata)]);
+    refs.delete(undefined);
+    return { refs, ref: refs.size === 1 ? [...refs][0] : undefined };
+  }
+  function legacyCall(globals) {
+    const { refs, ref } = legacyRef(globals);
+    let input = legacyInput;
+    if (globals.toolInput !== undefined) try { input = JSON.stringify(globals.toolInput); } catch { input = {}; }
+    // The same result without a new request keeps its link but cannot renew it.
+    const replay = !!globals.toolOutput && !!ref && ref === legacyResult && input === legacyInput;
+    const current = !window.openai || legacyRef(window.openai).ref === ref;
+    const call = ref && current && !legacyCalls.has(ref) ? ref : undefined;
+    for (const seen of refs) {
+      legacyCalls.delete(seen);
+      legacyCalls.add(seen);
+    }
+    while (legacyCalls.size > 32) legacyCalls.delete(legacyCalls.values().next().value);
+    legacyInput = input;
+    if (globals.toolOutput) legacyResult = ref;
+    return { call, replay };
+  }
+
   // Read-only compatibility for widgets without a working MCP Apps bridge.
   function readWidget(globals) {
     if (!globals) return;
     applyHostContext({ theme: globals.theme, safeAreaInsets: globals.safeArea?.insets });
     const { toolOutput, toolInput } = globals;
+    const { call, replay } = legacyCall(globals);
     if (toolOutput?.isError) return launchFailed();
+    if (replay) {
+      if (!applyToolPayload(toolOutput)) readResult(toolOutput);
+      return;
+    }
     // Some widgets include the previous output alongside a new, unambiguous input.
     const output = toolOutput?.structuredContent ?? toolOutput;
     if (toolInput && lastPrefill && output?.tab === lastPrefill.id && output.text === lastPrefill.text &&
@@ -174,7 +216,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       handleToolInput({ arguments: toolInput });
       return;
     }
-    if (toolOutput && (applyToolPayload(toolOutput, undefined, "result") || handleToolResult(toolOutput))) return;
+    if (toolOutput && (applyToolPayload(toolOutput, undefined, "result", call) || readResult(toolOutput, "result", call))) return;
     if (toolInput) handleToolInput({ arguments: toolInput });
   }
 

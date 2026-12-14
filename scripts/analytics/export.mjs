@@ -1,10 +1,11 @@
 // Generate a narrow HogQL projection. Exclude free-form properties and person data.
 // Fetch one more row than the scorer accepts so a full window can't be silently cut.
+import { outsideQa, QA_WINDOWS } from "../voice-dashboard.mjs";
 import { MAX_EVENTS } from "./handoffs.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 
 const keys = [
-  "release", "audit_release", "surface", "client", "player", "reused", "chunks", "tool", "action", "run", "workflow", "call_id", "retry_of",
+  "release", "audit_release", "app_build", "rate_pct", "save_only", "stalls", "missing_events", "surface", "client", "player", "reused", "chunks", "tool", "action", "run", "workflow", "call_id", "retry_of",
   "session_evidence", "route", "outcome", "top_match", "batch", "intent", "intent_source", "missing_capability",
   "$mcp_session_id", "$mcp_client_name", "$mcp_tool_name", "$mcp_is_error", "$mcp_error_type",
   "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
@@ -21,6 +22,7 @@ export function exportQuery(previous = false) {
     "FROM events",
     "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
     "  AND properties.release != 'local' AND properties.audit_release IS NULL",
+    "  AND (properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
     "  AND timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
     "  AND timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
     "ORDER BY timestamp, uuid LIMIT " + (MAX_EVENTS + 1),

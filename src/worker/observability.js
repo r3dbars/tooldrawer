@@ -247,7 +247,7 @@ const options = {
   format: ["audio", "video", "image", "text", "application", "other"],
 };
 const binary = new Set([
-  "hidden", "edited", "regenerated", "retry", "silent", "mirror_fallback",
+  "save_only", "hidden", "edited", "regenerated", "retry", "silent", "mirror_fallback",
   "gpu",
   "fallback",
   "worker",
@@ -282,6 +282,8 @@ const numeric = {
   matches: 1000,
   processed_ms: 86400000,
   rate_pct: 200,
+  mount_ms: 86400000, ttfb_ms: 86400000,
+  missing_events: 10000, stalls: 10000, stall_ms: 86400000,
 };
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 
@@ -307,6 +309,7 @@ export function validEvent(e) {
     if (["event", "action", "tool"].includes(key)) return true;
     if (key === "call_id" && (e.surface !== "panel" || !["host", "run_started", "run_finished"].includes(e.event))) return false;
     if (["id", "visit", "run", "workflow", "call_id", "retry_of"].includes(key)) return typeof value === "string" && uuid.test(value);
+    if (key === "app_build") return typeof value === "string" && /^[a-f0-9]{12}$/.test(value);
     if (binary.has(key)) return typeof value === "boolean";
     if (Object.hasOwn(numeric, key)) return Number.isInteger(value) && value >= 0 && value <= numeric[key];
     return Object.hasOwn(options, key) && options[key].includes(value);
@@ -336,6 +339,7 @@ function sentry(env, e, release) {
     message: fingerprint.join(" / "),
     fingerprint,
     tags: {
+      app_build: e.app_build,
       tool: e.tool,
       surface: e.surface,
       stage: e.stage,
@@ -428,6 +432,7 @@ export async function collect(request, env, ctx) {
   if (!allowed) return reply(403);
   headers["Access-Control-Allow-Origin"] = origin;
   if (request.method === "OPTIONS") {
+    headers["Access-Control-Max-Age"] = "600";
     headers["Access-Control-Allow-Methods"] = "POST";
     headers["Access-Control-Allow-Headers"] = "content-type";
     return reply(204);
@@ -459,6 +464,7 @@ export async function collect(request, env, ctx) {
     if (!Array.isArray(events) || !events.length || events.length > 8) return reply(400);
     const accepted = events.filter(e => validEvent(e) && (e.surface === "panel") === panel);
     if (!accepted.length) return reply(400);
+    headers["Access-Control-Expose-Headers"] = "X-Accepted-Events";
     headers["X-Accepted-Events"] = String(accepted.length);
     ctx.waitUntil(forward(env, accepted));
     return reply(202);

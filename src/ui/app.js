@@ -217,7 +217,7 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
 // tied to the run that produced the result. Never blocks the tool.
 function offerFeedback(panel, id) {
   try {
-    if (!reporting()) return;
+    if (!reporting(id)) return;
     panel.querySelector(":scope > .td-feedback")?.remove();
     const report = outcome("feedback", id);
     const box = document.createElement("div");

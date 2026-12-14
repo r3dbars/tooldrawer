@@ -893,7 +893,7 @@ export function createTranscribeTool({
     }
   });
 
-  sendBtn.addEventListener("click", async () => {
+  if (typeof __SITE_BUILD__ === "undefined") sendBtn.addEventListener("click", async () => {
     if (!lastTranscript || resultWrap.hidden || sendBtn.disabled || !isConnected?.()) return;
     const revision = resultRevision;
     showError("");

@@ -48,16 +48,20 @@ export class Forecast {
 
 // Pitch-preserving overlap-add for the three non-native speeds. Match a
 // waveform near each target before crossfading, leaving the saved WAV intact.
+// Phrases under 80 ms use shorter frames so they keep the same tempo.
 function stretch(input,rate){
-  const hop=480;
-  if(rate===1 || input.length<4*hop)return input;
+  if(rate===1)return input;
+  const hop=Math.min(480,input.length>>2||1);
   const output=new Float32Array(Math.round(input.length/rate));
-  output.set(input.subarray(0,hop*2));
+  output.set(input.subarray(0,Math.min(hop*2,output.length)));
   for(let i=hop;i<output.length;i+=hop){
-    const target=Math.min(input.length-2*hop,Math.round(i*rate));
+    // Frames that reach the end aim at the phrase's own ending, so a short
+    // phrase drops audio from its middle rather than its last syllable.
+    const left=output.length-i,last=input.length-Math.min(2*hop,left);
+    const target=left>2*hop?Math.min(last,Math.round(i*rate)):last;
     let best=target,score=-Infinity;
-    const size=Math.min(hop,output.length-i);
-    for(let j=target-180;j<=Math.min(target+180,input.length-2*hop);j+=2){
+    const size=Math.min(hop,left);
+    for(let j=Math.max(0,target-180);j<=Math.min(target+180,last);j+=2){
       let xy=0,xx=.00001;
       for(let k=0;k<size;k+=4){
         xy+=output[i+k]*input[j+k];
@@ -110,6 +114,7 @@ export class SpeechQueue {
     const ctx=this.ctx;
     const pcm=Float32Array.from(new Int16Array(part.bytes.buffer,part.bytes.byteOffset,part.bytes.byteLength/2),x=>x/32768);
     const data=stretch(pcm,this.rate);
+    if(!data.length)return; // AudioBuffer cannot be empty.
     const buf=ctx.createBuffer(1,data.length,24000);
     buf.copyToChannel(data,0);
     const node=ctx.createBufferSource();

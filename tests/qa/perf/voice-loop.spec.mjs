@@ -15,15 +15,28 @@ test("@voice repeated navigation and click to decoded speech benchmark", async (
       window.readyAt = performance.now();
       observer.disconnect();
     }).observe(document,{subtree:true,attributes:true,childList:true});
+    document.addEventListener("focusin", e => {
+      if (e.target.id === "v-editor" && !window.interactiveAt) window.interactiveAt = performance.now();
+    }, true);
   });
+  const edit = page.locator("#v-editBtn"), editor = page.locator("#v-editor");
   const pages = [], plays = [];
   for (let i=0; i<100; i++) {
     await page.goto("/voice");
+    // First Edit click that actually opens a focused editor; Escape leaves the text untouched.
+    for (const end = Date.now() + 60_000; !await page.evaluate(() => window.interactiveAt);) {
+      expect(Date.now()).toBeLessThan(end);
+      await edit.click({timeout:1000}).catch(() => {});
+    }
+    await expect(editor).toBeFocused();
+    await editor.press("Escape");
+    await expect(editor).toBeHidden();
     await page.waitForFunction(() => window.readyAt && performance.getEntriesByName("first-contentful-paint").length);
     pages.push(await page.evaluate(() => {
       const n = performance.getEntriesByType("navigation")[0];
       return {ttfb:n.responseStart, dom:n.domContentLoadedEventEnd, load:n.loadEventEnd,
-        fcp:performance.getEntriesByName("first-contentful-paint")[0].startTime, ready:window.readyAt};
+        fcp:performance.getEntriesByName("first-contentful-paint")[0].startTime, ready:window.readyAt,
+        interactive:window.interactiveAt};
     }));
   }
   await info.attach("navigation.json",{body:JSON.stringify(pages),contentType:"application/json"});

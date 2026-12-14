@@ -3,10 +3,10 @@
 const rules = [
   ['translation', /translat|traduc|tradu|übersetz|翻訳|翻译/],
   ['summarize', /summar|tl;?dr|resum|zusammenfass|要約|总结|摘要/],
-  ['transcription', /transcri|dictat|mitschrift|文字起こし|转录/],
+  ['transcription', /transcri|dictat|\b(?:voice|speech|audio).*to text|mitschrift|文字起こし|转录/],
   ['captions', /caption|subtit|untertitel|sous-titr|字幕/],
   ['music_generation', /music|song|melod|beat|música|musique|musik|音楽|音乐/],
-  ['speech', /aloud|tts|narrat|\bvoice|voz|vorlesen|読み上げ|朗读/],
+  ['speech', /aloud|out loud|tts|narrat|\bspeak\b|to speech|\b(?:text|note).*to audio|\bvoice|voz|vorlesen|読み上げ|朗读/],
   ['audio', /audio|sound|noise|podcast|bleep|sonido|bruit|音声|音频/],
   ['video', /video|\bclips?\b|movie|film|vídeo|vidéo|動画|视频/],
   ['image', /image|photo|picture|cutout|background|upscale|blur|foto|bild|画像|图片/],

@@ -468,7 +468,7 @@ export function renderPrivacyPage(origin) {
     <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
 
     <h3 id="usage">Optional usage and error reports</h3>
-    <p>When enabled, ToolDrawer sends tool choices and sequences, button actions, feedback, coarse device, browser and return-day buckets, model settings, experiment variant, audio duration, timings, device pressure, local quality counts (never inputs), error categories and save outcomes through Cloudflare to PostHog and Sentry. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
+    <p>When enabled, ToolDrawer sends tool choices and sequences, button actions, feedback, coarse device, browser and return-day buckets, app build, model settings, experiment variant, audio duration, playback controls, timings, delivery gaps, device pressure, local quality counts (never inputs), error categories and save outcomes through Cloudflare to PostHog and Sentry. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share usage and error reports in this browser</label>
     <p id="usage-state" role="status"></p>
     <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. A random visit ID in tab storage groups activity. Turn this off to stop future reports and clear that local day. Embedded panels have a separate, temporary choice in Device &amp; privacy. Some hosts prevent reporting.</p>
@@ -483,8 +483,8 @@ export function renderPrivacyPage(origin) {
         try { box.checked = localStorage.getItem(key) === "on"; } catch { unavailable(); }
         box.onchange = () => {
           try {
-            if (box.checked) localStorage.setItem(key,"on");
-            else { localStorage.removeItem(key); localStorage.removeItem("td-report-day"); sessionStorage.removeItem(key); }
+            if (box.checked) { localStorage.setItem(key+"-epoch", crypto.randomUUID()); localStorage.setItem(key,"on"); }
+            else { localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); sessionStorage.removeItem(key); }
           } catch { unavailable(); }
         };
       })();

@@ -17,8 +17,9 @@ let queue = [],
   capabilities;
 const runs = new Map(), workflows = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
-let binding;
-export const reporting = () => !!visit;
+let binding, epoch, lost = 0;
+const consentCurrent = () => panel || (localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch);
+export const reporting = id => !!visit && (!id || runs.has(id));
 
 export function bindCall(id, call) {
   binding = visit && panel && id && call ? { id, call } : undefined;
@@ -47,12 +48,13 @@ function flush() {
   const events = queue;
   queue = [];
   try {
-    if (!panel && localStorage.getItem(key) !== "on") return;
+    if (!consentCurrent()) return;
     // Only fixed ASCII labels, UUIDs and numbers reach this queue.
     while (events.length) {
       const batch = events.splice(0, 8);
       while (batch.length > 1 && JSON.stringify(batch).length > 8192) events.unshift(batch.pop());
-      fetch(panel ? "https://tooldrawer.app/api/events" : "/api/events", {
+      const active = visit;
+      const send = () => fetch(panel ? "https://tooldrawer.app/api/events" : "/api/events", {
         method: "POST",
         credentials: "omit",
         referrerPolicy: "no-referrer",
@@ -60,7 +62,22 @@ function flush() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(batch),
         redirect: "error",
-      }).catch(() => {});
+      });
+      // Retry explicit pre-ingest refusals once. An ambiguous network failure
+      // might already have reached the Worker, so never replay that batch.
+      const failed = () => { if (active === visit) lost += batch.length; };
+      send().then(async response => {
+        if ([429,503].includes(response.status)) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          if (active !== visit || !consentCurrent()) return;
+          response = await send();
+        }
+        if (!response.ok) failed();
+        else if (active === visit) {
+          const n = response.headers?.get("X-Accepted-Events");
+          if (n != null && +n < batch.length) lost += batch.length - n;
+        }
+      }).catch(failed);
     }
   } catch {
     /* Offline, unsupported or blocked by the host. */
@@ -70,6 +87,7 @@ function flush() {
 function enable(on) {
   clearTimeout(timer);
   timer = visit = null;
+  lost = 0;
   queue = [];
   bindCall();
   for (const stop of observers) stop.cancel();
@@ -88,18 +106,19 @@ function enable(on) {
       let prior;
       try { prior = JSON.parse(sessionStorage.getItem(key)); } catch {}
       if (
-        typeof prior?.id === "string" &&
+        typeof prior?.id === "string" && (prior.epoch ?? null) === epoch &&
         /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(prior.id) &&
         Date.now() >= prior.time &&
         Date.now() - prior.time < 1800000
       )
         visit = prior.id;
-      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, time: Date.now() })); } catch {}
+      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch, time: Date.now() })); } catch {}
     }
     const ua = navigator.userAgent;
     const match = /Edg(?:A|iOS)?\/(\d+)/.exec(ua) || /(?:Firefox|FxiOS|Chrome|CriOS|Version)\/(\d+)/.exec(ua);
     const band = (n) => (n ? Math.max(1, Math.min(16, 2 ** Math.ceil(Math.log2(n)))) : 0);
     device = {
+      ...(typeof __APP_BUILD__ !== "undefined" && {app_build:__APP_BUILD__}),
       browser: /Edg(?:A|iOS)?\//.test(ua)
         ? "edge"
         : /Firefox|FxiOS/.test(ua)
@@ -143,6 +162,7 @@ export function metric(event, action, data = {}) {
       client,
       ...device,
       ...data,
+      missing_events: lost ? Math.min(10000, lost) : undefined,
       id: crypto.randomUUID(),
       visit,
       event,
@@ -150,6 +170,7 @@ export function metric(event, action, data = {}) {
       surface: panel ? "panel" : "web",
       edition: directoryBuild ? "focused" : "full",
     });
+    lost = 0;
     if (queue.length >= 8 || event === "run_started") flush();
     else timer ??= setTimeout(flush, 450);
   } catch {
@@ -162,14 +183,18 @@ export function startMetrics(page, embedded = false) {
   if (!panel) {
     const sync = () => {
       try {
-        enable(localStorage.getItem(key) === "on");
+        const next = localStorage.getItem(key + "-epoch");
+        const on = localStorage.getItem(key) === "on";
+        if (visit && on && epoch === next) return;
+        epoch = next;
+        enable(on);
       } catch {
         enable(false);
       }
     };
     sync();
     window.addEventListener("storage", (e) => {
-      if (!e.key || e.key === key) sync();
+      if (!e.key || e.key === key || e.key === key + "-epoch") sync();
     });
     window.addEventListener("pageshow", (e) => {
       if (e.persisted) sync();
@@ -204,7 +229,15 @@ export function offerPanelMetrics(settings) {
 export function opened(id, action) {
   if (id !== tool) bindCall();
   tool = id;
-  metric("tool_opened", action);
+  const route = {};
+  if (visit && !panel && id === "voice" && action === "route") {
+    try {
+      const nav = performance.getEntriesByType("navigation")[0];
+      if (nav?.responseStart > 0) route.ttfb_ms = Math.round(nav.responseStart);
+      route.mount_ms = Math.min(86400000, Math.round(performance.now()));
+    } catch {}
+  }
+  metric("tool_opened", action, route);
 }
 
 export function connected(name, caps) {

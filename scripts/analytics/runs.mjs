@@ -37,24 +37,27 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
   };
   const seen = new Set();
   const runs = new Map();
+  // Runs with an otherwise valid event for a tool outside the allowlist. Their tool is
+  // contested, so a narrower allowlist must not turn them into unknown or orphan runs.
+  const disallowed = new Set();
 
   for (const e of Array.isArray(events) ? events : []) {
     if (e?.event !== "td_run_started" && e?.event !== "td_run_finished") continue;
     const p = e.properties;
     const time = Date.parse(e.timestamp);
     const visit = e.distinct_id;
-    if (
-      !p ||
-      typeof p !== "object" ||
-      !UUID.test(e.uuid ?? "") ||
-      !UUID.test(visit ?? "") ||
-      !UUID.test(p.run ?? "") ||
-      (p.distinct_id !== undefined && p.distinct_id !== visit) ||
-      !Number.isFinite(time) ||
-      !allowed.has(p.tool) ||
-      !SURFACES.has(p.surface) ||
-      !(e.event === "td_run_started" ? STARTS : ENDINGS).has(p.action)
-    ) {
+    const wellFormed =
+      p &&
+      typeof p === "object" &&
+      UUID.test(e.uuid ?? "") &&
+      UUID.test(visit ?? "") &&
+      UUID.test(p.run ?? "") &&
+      (p.distinct_id === undefined || p.distinct_id === visit) &&
+      Number.isFinite(time) &&
+      SURFACES.has(p.surface) &&
+      (e.event === "td_run_started" ? STARTS : ENDINGS).has(p.action);
+    if (!wellFormed || !allowed.has(p.tool)) {
+      if (wellFormed) disallowed.add(visit + "|" + p.run);
       excluded.invalid++;
       continue;
     }
@@ -99,7 +102,8 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
     return rows.get(k);
   };
 
-  for (const run of runs.values()) {
+  for (const [key, run] of runs) {
+    if (disallowed.has(key)) run.conflict = true;
     if (run.conflict || run.starts.length > 1) {
       // Starts with different ids for one run, or tool/surface disagreement: attribution unclear.
       excluded[run.conflict ? "conflicting_events" : "ambiguous_runs"]++;
@@ -115,11 +119,13 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
     let outcome = "unknown";
     let ending;
     if (run.ends.length > 1) r.duplicate_endings++;
+    // Endings that disagree leave the outcome unknown. When they agree, use the earliest
+    // copy at or after the start: one from before the start has an untrustworthy time.
     const actions = new Set(run.ends.map((x) => x.action));
-    if (actions.size === 1) {
-      ending = run.ends.reduce((a, b) => (b.time < a.time ? b : a));
-      if (ending.time >= start) outcome = ending.action;
-      else ending = undefined;
+    const inOrder = run.ends.filter((x) => x.time >= start);
+    if (actions.size === 1 && inOrder.length) {
+      ending = inOrder.reduce((a, b) => (b.time < a.time ? b : a));
+      outcome = ending.action;
     }
     if (outcome === "timeout" || outcome === "blocked") outcome = "failed";
     r[outcome]++;
@@ -132,13 +138,18 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
     groups.set(run, { start, ending, first, row: r });
   }
 
-  // A new job after a failure may be unrelated. Only link explicit retries.
+  // A new job after a failure may be unrelated. Only link explicit retries, and recover
+  // each failed run at most once even if several successful retries cite it.
+  const recovered = new Set();
   for (const [run, {start, ending, first, row}] of groups) {
     if (!first.retry || !UUID.test(first.retry_of) || !SUCCESSES.has(ending?.action)) continue;
     const prior = runs.get(run.visit + "|" + first.retry_of);
     const terminal = groups.get(prior)?.ending;
-    if (prior?.tool === run.tool && prior.surface === run.surface &&
-        FAILURES.has(terminal?.action) && terminal.time <= start) row.recovered++;
+    if (prior?.tool === run.tool && prior.surface === run.surface && !recovered.has(prior) &&
+        FAILURES.has(terminal?.action) && terminal.time <= start) {
+      recovered.add(prior);
+      row.recovered++;
+    }
   }
 
   const out = [...rows.values()]

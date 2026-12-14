@@ -16,7 +16,7 @@ export function benchmarkSummary(pages, plays) {
   if (pages.length !== 100 || plays.length !== 21 || plays.some(p=>typeof p.warm!=="boolean"))
     throw Error("Incomplete browser benchmark");
   return {
-    unit:"ms", method:"nearest rank", navigation:group(pages,["ttfb","dom","load","fcp","ready"]),
+    unit:"ms", method:"nearest rank", navigation:group(pages,["ttfb","dom","load","fcp","ready","interactive"]),
     ...Object.fromEntries([true,false].map(warm=>{
       const samples = plays.filter(p=>p.warm===warm);
       return [warm?"warm":"not_warm",samples.length ? group(samples,["ms","generation","compute"]) : null];
@@ -25,9 +25,14 @@ export function benchmarkSummary(pages, plays) {
 }
 
 const essential = ["ChatGPT consent, Worker","ChatGPT reports blocked","early stream records","voice sample helpful feedback"];
+export function requiredTitles(mode) {
+  return mode==="bench" ? ["repeated navigation and click"] :
+    mode==="quick" ? essential : [...essential, "ChatGPT plays Nova", "all twelve voices", "autoplay denied once", "web choice gates reports",
+      "ChatGPT direct results", "ChatGPT routed results", "Redact and Voice keep typed content",
+      "full underrun while synthesizing", "take that finishes after opting in", "editing a local sample"];
+}
 export function verifySuite(data, mode) {
-  const required = mode==="bench" ? ["repeated navigation and click"] :
-    mode==="quick" ? essential : [...essential, "ChatGPT plays Nova", "all twelve voices", "autoplay denied once", "web choice gates reports"];
+  const required = requiredTitles(mode);
   const flatten = s => [...(s.specs ?? []), ...(s.suites ?? []).flatMap(flatten)];
   const specs = flatten(data);
   const missing = required.filter(text => !specs.some(s=>s.title.includes(text) &&
@@ -46,8 +51,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const commit = git("rev-parse","HEAD");
   const dirty = !!git("status","--porcelain");
   const args = bench ? ["tests/qa/perf/voice-loop.spec.mjs"] : [
+    "--workers",quick ? "1" : "2",
     "--grep",quick ? essential.join("|") :
-      "@voice|voice sample helpful feedback|web choice gates reports|/voice ChatGPT shortcut",
+      "@voice|voice sample helpful feedback|web choice gates reports|/voice ChatGPT shortcut|ChatGPT (direct|routed) results|Redact and Voice keep typed content|Duo preserves edits|Clear cache removes local models",
     "--grep-invert","Grok|Claude|@transcribe|Links-only host|restricted Voice|host script survives|host input, context|delayed first host|host WAV|built-in story plays|repeated navigation and click",
   ];
   const dir = "dist/qa"+(env.QA_PORT?"-"+env.QA_PORT:"");

@@ -10,7 +10,7 @@ The strongest test is a controlled edit. Ask for one thing in chat, change just 
 
 | Evidence from the signed-in test | What we could independently establish |
 |---|---|
-| An earlier conversation produced a non-silent take in 752 ms, then playback was blocked | The old panel attempted a media path restricted by ChatGPT. PostHog recorded ready and blocked for the same run. Sentry recorded the block with the same event ID after removing hyphens. The Worker had already been updated. |
+| An earlier conversation produced a non-silent take in 752 ms, then playback was blocked | The player field was missing. A cached panel or a suspended audio context could explain the block. PostHog recorded ready and blocked for the same run. Sentry recorded the block with the same event ID after removing hyphens. The Worker had already been updated. |
 | After refreshing the connector's tools and opening fresh conversations | Nova and George both played. The app used Web Audio for finished takes and streamed longer scripts. The refresh and new conversations changed together. Which one was necessary is unproven. |
 | Nova, two sentences, silver bicycle changed to blue | The edited run reused one sentence. The saved file said blue. Its bytes matched the simulated panel fixture made from the edited text. PCM16 mono, 24 kHz, 5.925 seconds, no clipping. |
 | George, six sentences | Speed, pause/resume and a jump worked in the panel. The original WAV was 22.225 seconds, 24 kHz mono PCM16, no clipping or apparent tail truncation. Listening at 1.5× did not speed up the export. A second save was declined. |
@@ -89,7 +89,7 @@ The 50 Opus assignments were independent questions. They included static inspect
 
 ## 4. Define value before counting it
 
-**Primary outcome to build toward.** Of distinct observed attempts where someone explicitly pressed Play on their own script, how many produced advancing audio and then either sustained playback or an intentional handoff? Keep export-only requests, samples, developer tests and automatic previews separate. Report the underlying outcomes next to the combined number. A high export rate is not required for a successful listening session.
+**Primary outcome to build toward.** Of distinct observed attempts where someone explicitly pressed Play on their own script, how many produced advancing audio and then either reached the end without seeking or received a host WAV acknowledgement? Text copy, context acknowledgement and browser download initiation stay separate. Keep export-only requests, samples, developer tests and automatic previews separate. Report the underlying outcomes next to the combined number. A high export rate is not required for a successful listening session.
 
 | Stage | Count once at this boundary | Question to act on |
 |---|---|---|
@@ -149,6 +149,7 @@ npm run check
 npm run qa:voice -- --quick
 npm run qa:voice
 npm run qa:voice -- --bench
+npm run qa:voice:gate -- dist/qa/voice-{quick,sweep,bench}.json
 ```
 
 The quick command checks blocked → recovered, opt-in through the real local Worker to a simulated host and in-memory vendor sink, early stream pause and feedback. The sweep covers the Voice browser cases, including storage failure, denied playback, worker fallback, all twelve preview voices, 48 sample combinations, IME, sentence reuse, A→B→A, rapid switches, mobile layouts, cancellation and WAV contents. The benchmark is deliberately separate. Chrome runs muted. PCM and clock checks are objective evidence of signal and scheduling. Listen to a controlled output separately.
@@ -227,3 +228,19 @@ Score a swarm by reproducible unique defects, share of high-risk paths with inde
 **Operating rhythm to adopt.** Run the quick suite per change, the full sweep and idle benchmark per candidate, and the real host + vendor check after each approved release. Review emerging failures daily and compare comparable completed weeks. Keep a separate data-quality alert if a known probe is missing after ten minutes. For an initial performance warning use a repeatable P95 increase above both 15% and 150 ms on matched scripts, then rerun in alternating order. For user-impact triage use affected attempts, share of failed first tries, extra wait and verified severity. Escalate a reproducible wrong-output or content leak immediately regardless of frequency. Thresholds here are proposed starting points. No scheduler, billing change, vendor alert, automatic rollback or new release was enabled by writing this runbook.
 
 The highest leverage change is to require the same failing scenario to pass again at the same evidence level. A unit fix closes a unit failure. A ChatGPT failure closes only after a real ChatGPT retest and the expected receipts.
+
+## 9. Second verification pass and implementation
+
+**Signed-in retest on the published build.** A later controlled window repeated the Nova recipe on a warm GPU. The edit reused one of two sentences. Repeated playback starts described the same played takes. The confirmed Nova WAV matched the first saved file byte for byte. The save interval includes the host confirmation dialog and automation delay. It does not measure encoding time. A direct MCP invocation with client family unknown is excluded from ChatGPT counts.
+
+Across the controlled ChatGPT windows the identifiers still join no initial offers to panel runs. This is a measurement boundary when consent comes after launch. Never backfill prior activity. Treat it as unknown coverage. The first query during the repeat returned only part of the records. A subsequent read of the same window returned the rest, including both completions and the save confirmation.
+
+**Independent collector control.** The public collector accepted six labelled synthetic events. All six event IDs, names, actions and audit releases matched in PostHog. Only the playback block matched in Sentry under audit. A separate production reconciliation matched the earlier genuine playback block. These are two independent positive checks. Keep the other five audit records as negative controls for Sentry routing. The collector test started with a synthetic request and never exercised a ChatGPT iframe.
+
+**PostHog.** The Voice dashboard holds ten trends and one recovery query. Use it to check future coverage. These windows can exclude coincident real activity. The weekly export applies the same exclusions to Voice. The compact release checker still uses inclusive QA data for explicit windows. The content fingerprint in the new UI identifies built sources independently from the deployed Worker release. It does not prove the version of every cached model or nested engine.
+
+**Reproducible candidate checks.** Run `npm run qa:voice:loop` from a clean development commit. This runs the project check, quick suite, full sweep, serial measurements and receipt gate. The gate checks all three receipts against the current clean commit, requires fresh results within 24 hours and reports signed-in and delivery evidence separately. A missing, stale, skipped or flaky check blocks the local verdict. This is a local command. It does not publish. Chrome checks the first Edit interaction that actually focused the editor. Real opt-in web sessions provide navigation response and tool mount timing where available. Mounting does not prove that a person could interact at that instant.
+
+**How to verify a vendor delivery.** Run `node scripts/analytics/sentry-receipts.mjs` with a JSON object on stdin. Supply `expected` from an independent source count, a complete `events` array with uuid, event and properties (action, release, audit_release), and matching-window `rows` with event_id, release and environment. Use `environment` equal to production or audit. Check actual event identities against the originating test before reconciliation. A window without an expected failure proves nothing about Sentry. Output is counts only. Keep raw exports local and out of Git.
+
+**What the second 50 assignments changed.** The app now distinguishes advancing clocks, transport changes, save-only runs, full stream drains, local reuse and same-visit feedback. Drained audio can restart before synthesis finishes. A consent version prevents a suspended tab from inheriting an earlier visit. An explicit 429 or 503 can retry once in the same visit. Other transport errors remain ambiguous. A later event can carry the number of unconfirmed deliveries. This is a lower bound because a closed page cannot report its own final loss. The report now separates observed starts from unobserved endings, ambiguous startup times, missing build data, silent output, text handoffs and confirmed audio exports. Compare failures using all eligible attempts before looking at warm or reuse breakdowns. Generation, speed, waveform and clipping tests cannot verify every word or pronunciation. The synthetic speech corpus is a repeatable listening checklist.

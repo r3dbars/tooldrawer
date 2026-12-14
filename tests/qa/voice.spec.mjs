@@ -1,3 +1,4 @@
+import { capture } from "./capture-metrics.mjs";
 import { test, expect, wav, download, fits } from "./fixture.mjs";
 
 async function open(page, query = "") {
@@ -21,6 +22,8 @@ async function playing(page, after = 0.08) {
 }
 
 test("@voice pause, resume, export while playing, finish and replay", async ({ page }) => {
+  const events = await capture(page);
+  await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
   await open(page);
   await play(page);
   const first = await playing(page);
@@ -40,6 +43,10 @@ test("@voice pause, resume, export while playing, finish and replay", async ({ p
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
   await play(page);
   expect((await playing(page)).src).toBe(first.src);
+  const actions = () => events.filter(e => e.event === "playback").map(e => e.action);
+  await expect.poll(actions).toContain("replayed");
+  expect(actions().filter(a => a === "started")).toHaveLength(1);
+  expect(actions()).toEqual(expect.arrayContaining(["paused", "resumed", "speed", "ended"]));
 });
 
 test("@voice @mobile switch samples during loading, playback and replay, latest wins", async ({ page }, info) => {

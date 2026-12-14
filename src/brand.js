@@ -55,6 +55,7 @@ export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSi
 
 // Keep all page shells on the same revision when the exported artwork changes.
 export const iconLinks = '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=4"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=4">';
-export const tagline = "Give your AI a tool drawer.";
+import { tagline } from "./tagline.js";
+export { tagline };
 export const shareImage = "/art/minimal/share.png?v=5";
 export const shareImageAlt = "ToolDrawer. " + tagline + " An open drawer holds photo, audio and spreadsheet tools.";

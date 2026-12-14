@@ -6,7 +6,7 @@ import { youtubeResponse } from "./youtube.js";
 import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL } from "../connectors.js";
-import { HOME_VERSION, HOME_CSS, CLIENT_JS, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import { APP_BUILD, HOME_VERSION, HOME_CSS, CLIENT_JS, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -904,6 +904,7 @@ ${urls.join("\n")}
       const mcpUrl = new URL("/mcp", request.url).toString();
       const payload = JSON.stringify({
         ok: true,
+        app_build: APP_BUILD,
         release: env?.RELEASE_SHA || "local",
         name: SERVER_INFO.name,
         version: SERVER_INFO.version,

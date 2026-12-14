@@ -117,19 +117,42 @@ export function handoffs(events) {
     list.filter((e) => e.event === "run_finished" && e.run && ENDINGS.includes(e.action)),
     (e) => e.run,
   );
-  const exportsByRun = new Map();
-  function rootOf(e) {
+  // Retries and later steps keep the workflow of the first run, so one workflow
+  // can span several calls when a later call binds a retry or step. A run belongs
+  // to the latest call-bound start of its workflow at or before it; when the
+  // order is unclear it belongs to none.
+  const bound = new Map();
+  const chain = s => `${s.visit}|${s.tool}|${s.workflow || s.run}`;
+  for (const s of list)
+    if (s.event === "run_started" && s.call && s.run && s.visit && s.tool) {
+      if (!bound.has(chain(s))) bound.set(chain(s), []);
+      bound.get(chain(s)).push(s);
+    }
+  function callOf(s) {
+    if (s.call) return s.run;
+    let last, tie = false;
+    for (const b of bound.get(chain(s)) || []) {
+      if (b.t === s.t) return;
+      if (b.t > s.t || (last && b.t < last.t)) continue;
+      tie = last?.t === b.t;
+      last = b;
+    }
+    return tie ? undefined : last?.run;
+  }
+  // The call-bound run an event is reported for.
+  function ownerOf(e) {
     const start = allStarts.one.get(e.run);
     if (!start || start.tool !== e.tool || start.visit !== e.visit || start.t > e.t) return;
     if (e.workflow && start.workflow !== e.workflow) return;
-    return start.workflow || start.run;
+    return callOf(start);
   }
+  const exportsByRun = new Map();
   for (const e of list) {
     if (e.event !== "export" || !EXPORTS.includes(e.action)) continue;
-    const root = rootOf(e);
-    if (!root) continue;
-    if (!exportsByRun.has(root)) exportsByRun.set(root, []);
-    exportsByRun.get(root).push(e);
+    const owner = ownerOf(e);
+    if (!owner) continue;
+    if (!exportsByRun.has(owner)) exportsByRun.set(owner, []);
+    exportsByRun.get(owner).push(e);
   }
   const contexts = new Map();
   for (const e of list) {
@@ -208,15 +231,19 @@ export function handoffs(events) {
       for (const a of new Set(ex.map((e) => e.action))) out.exports[a]++;
     }
 
+    // Prefer acknowledgments that name this run. Attribute unscoped ones only
+    // when nothing names it and the visit has no other run of this tool.
     const key = `${start.visit}|${start.tool}`;
-    const ctx = (contexts.get(key) || []).filter(e => matches(e) && (!e.run || rootOf(e) === start.run));
+    const later = (contexts.get(key) || []).filter(matches);
+    let ctx = later.filter(e => e.run && ownerOf(e) === start.run);
+    if (!ctx.length && later.some(e => !e.run)) {
+      if (runsPerVisitTool.get(key) === 1) ctx = later.filter(e => !e.run);
+      else bump(out.dropped, "context_ambiguous_run");
+    }
     if (ctx.length) {
-      if (ctx.some(e => !e.run) && runsPerVisitTool.get(key) !== 1) bump(out.dropped, "context_ambiguous_run");
-      else {
-        out.context++;
-        if (ctx.some(e => e.action === "context_sent")) series.context_sent++;
-        for (const a of new Set(ctx.map((e) => e.action))) out.contexts[a]++;
-      }
+      out.context++;
+      if (ctx.some(e => e.action === "context_sent")) series.context_sent++;
+      for (const a of new Set(ctx.map((e) => e.action))) out.contexts[a]++;
     }
   }
   out.by_client_tool = [...groups.values()].sort((a,b) => b.offered - a.offered || a.client.localeCompare(b.client) || a.tool.localeCompare(b.tool));

@@ -1,3 +1,4 @@
+import { continuesSentence } from "./voice-boundary.js";
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
@@ -96,7 +97,15 @@ function noise(i, s) {
 // Prefer word boundaries and keep Unicode code points intact.
 export function splitSentences(text) {
   // Do not turn a decimal, a domain or an email address into separate utterances.
-  const groups = text.replace(/\s+/g, " ").trim().match(/.+?(?:[.!?]+["'”’)\]]*(?= |$)|$)/gu) || [];
+  const clean = text.replace(/\s+/g, " ").trim(), groups = [];
+  let start = 0;
+  for (const m of clean.matchAll(/[.!?]+["'”’)\]]*(?= |$)/gu)) {
+    if (m[0] === "." && continuesSentence(clean, m.index)) continue;
+    const end = m.index + m[0].length;
+    groups.push(clean.slice(start, end));
+    start = end;
+  }
+  groups.push(clean.slice(start));
   return groups.flatMap(group => {
     const parts = [];
     let rest = group.trim();
@@ -192,14 +201,16 @@ export function createVoiceTool({
   // the same local Web Audio clock used for streaming. Exports stay WAV.
   let stream;
   // A transport action can reschedule a Web Audio source without starting a new take.
-  const played = typeof __SITE_BUILD__ === "undefined" ? new WeakSet() : null;
+  const played = new WeakSet();
+  let mediaStart;
   function reportControl(action) {
-    if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.()) outcome("playback", "voice")(action, { rate_pct: Math.round(state.speed * 100) });
+    if (stream || state.activeTake) outcome("playback", "voice")(action, { rate_pct: Math.round(state.speed * 100) });
   }
   const queue = new SpeechQueue(() => {
     if (!stream) return;
     if (state.synthesizing) {
-      stream.stalled = true;
+      stream.stalled = performance.now();
+      stream.stats.stalls++;
       setPlayingVisual(false);
       playBtn.disabled = true;
       playBtn.setAttribute("aria-label", "Buffering");
@@ -218,6 +229,7 @@ export function createVoiceTool({
     setPlayingVisual(false);
   }
   function pausePlayback() {
+    mediaStart = null;
     playRevision++;
     stopStream();
     audio.pause();
@@ -318,7 +330,7 @@ export function createVoiceTool({
     modelSelect.hidden = !modelSelect.hidden;
     options.setAttribute("aria-expanded", String(!modelSelect.hidden));
   };
-  let choice, clearing, preferenceRevision = 0, trialEligible = false;
+  let choice, clearing, preferenceRevision = 0, trialEligible = false, trialSpent = false;
   async function prepareChoice(override) {
     trialEligible = false;
     const token = ++preferenceRevision;
@@ -339,7 +351,7 @@ export function createVoiceTool({
     ]);
     if (token !== preferenceRevision) return;
     modelSelect.value = !available || reuseSmall || preferSmallVoice(saved) ? "small" : "fast";
-    trialEligible = !saved && !override && modelSelect.value === "fast";
+    trialEligible = !trialSpent && !saved && !override && modelSelect.value === "fast";
     engine.setSmallModel(modelSelect.value === "small");
     options.hidden = !available;
     modelSelect.hidden = !available || options.getAttribute("aria-expanded") !== "true";
@@ -686,12 +698,14 @@ export function createVoiceTool({
     const report = outcome("playback", "voice");
     const player = isChatGPT?.() ? "web_audio" : "media";
     const attempt = ++playRevision;
+    if (action && !played.has(take)) action = "started";
     syncDeckHeader();
     try {
       if (typeof __SITE_BUILD__ === "undefined" && player === "web_audio") {
         await Promise.all([queue.unlock(), pcmReady]);
         if (attempt !== playRevision || take !== state.activeTake) return;
         if (queue.ctx?.state !== "running" || !pcm?.length || take.sampleRate !== 24000) throw Error();
+
         queue.offset = state.t;
         if (queue.offset >= take.total) return;
         stream = { parts: [{ bytes: pcm, start: 0, end: take.total }], report:action && report, start, action, player };
@@ -699,8 +713,12 @@ export function createVoiceTool({
         setPlayingVisual(true);
         return;
       }
+      const offset = audio.currentTime;
       await audio.play();
-      if (attempt === playRevision && take === state.activeTake) report("started", {player, ms: start == null ? undefined : Math.round(performance.now() - start)});
+      if (attempt === playRevision && take === state.activeTake) {
+        mediaStart = {attempt, offset, take, action, report, start};
+        requestFrame();
+      }
     } catch (error) {
       if (attempt !== playRevision || take !== state.activeTake || error.name === "AbortError") return;
       stopStream();
@@ -875,6 +893,12 @@ export function createVoiceTool({
     if (state.playing && (state.activeTake || stream)) {
       state.t = stream ? queue.time : clamp(audio.currentTime || 0, 0, state.total);
       // A scheduled source is not playing yet. Observe the audio clock first.
+      if (!stream && mediaStart?.attempt === playRevision && state.t > mediaStart.offset) {
+        const {take, action, report, start} = mediaStart;
+        mediaStart = null;
+        played.add(take);
+        report(action, {player:"media", ms: start == null ? undefined : Math.round(performance.now() - start)});
+      }
       if (stream?.report && state.t > queue.offset) {
         if (state.activeTake) played?.add(state.activeTake);
         stream.report(stream.action, { player: stream.player, ms: stream.start == null ? undefined : Math.round(performance.now() - stream.start) });
@@ -1091,9 +1115,10 @@ export function createVoiceTool({
       ? assignExperiment({ experiment: "voice_startup", eligible: true, inCooldown: false, sampleFraction: 1 })
       : undefined;
     trialEligible = false;
-    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,...assignment});
+    trialSpent = true;
+    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,...assignment});
     const start = performance.now();
-    const stats = {stage:"load",reused:0,mb:0,fallback:false,cache:false};
+    const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
     let compute = 0;
     const key = takeKeyFor(state.voice.id, raw);
     const cached = takeCache.get(key);
@@ -1193,6 +1218,7 @@ export function createVoiceTool({
         stats.stage = "infer";
         let out;
         if (clips) out = clips[i];
+        else if (match?.out) { stats.reused++; out = match.out; }
         else if (match) {
           stats.reused++;
           const { take, seg } = match;
@@ -1215,6 +1241,7 @@ export function createVoiceTool({
           // A WebGPU failure switched to CPU. Rebuild the prefix with one model.
           model = modelSelect.value;
           reuse.clear();
+          stats.reused = 0;
           if (i) {
             if (stream) autoPlay = false;
             stopStream();
@@ -1226,6 +1253,7 @@ export function createVoiceTool({
             continue;
           }
         }
+        if (!clips && !match) reuse.set(sentences[i], {out});
         sampleRate = out.sampling_rate || 24000;
         const segDur = out.audio.byteLength / 2 / sampleRate;
         chunks.push(out.audio);
@@ -1241,12 +1269,21 @@ export function createVoiceTool({
           const part = {bytes:new Uint8Array(out.audio.buffer ?? out.audio, out.audio.byteOffset || 0, out.audio.byteLength),
             start:segMeta[i].start, end:cursorSec};
           parts.push(part);
-          if (stream) queue.append(part);
-          else if (queue.ctx.state === "running" && i < sentences.length - 1 && plan.canStart(cursorSec,state.speed,0)) {
+          if (stream) {
+            queue.append(part);
+            if (stream.stalled && !stream.paused && queue.ctx.state === "running" &&
+                (cursorSec - queue.offset >= state.speed || plan.canStart(cursorSec - queue.offset, state.speed, 0))) {
+              stats.stall_ms += Math.round(performance.now() - stream.stalled);
+              stream.stalled = false;
+              queue.start(parts, state.speed);
+              playBtn.disabled = false;
+              setPlayingVisual(true);
+            }
+          } else if (queue.ctx.state === "running" && i < sentences.length - 1 && plan.canStart(cursorSec,state.speed,0)) {
             for (const [n,seg] of buildRealSegments(segMeta.slice(0,i)).entries()) Object.assign(state.segs[n],seg);
             queue.offset = 0;
             queue.start(parts,state.speed);
-            stream = {parts, start, report:outcome("playback","voice"), player:"stream", action:"started"};
+            stream = {parts, stats, start, report:outcome("playback","voice"), player:"stream", action:"started"};
             playBtn.classList.remove("is-loading");
             playBtn.disabled = false;
             setPlayingVisual(true);
@@ -1302,6 +1339,7 @@ export function createVoiceTool({
 
       applyTake(finalKey, take, true);
       showVoiceStatus();
+      if (stream?.stalled) stats.stall_ms += Math.round(performance.now() - stream.stalled);
       finish("ready",{...stats,model:clips ? "recording" : voice.quick ? "quick" : model,
         backend:!compute || restricted ? "other" : engine.backend.toLowerCase(),
         execution:compute ? engine.execution : "unknown",
@@ -1430,6 +1468,7 @@ export function createVoiceTool({
       audio.playbackRate = state.speed;
       await playTake(undefined, played?.has(state.activeTake) ? (state.t ? "resumed" : "replayed") : "started");
     } else {
+      reportControl("paused");
       playRevision++;
       audio.pause();
     }
@@ -1444,6 +1483,7 @@ export function createVoiceTool({
   });
   audio.addEventListener("ended", () => {
     if (audio.src !== state.activeTake?.url || !audio.ended) return;
+    reportControl("ended");
     setPlayingVisual(false);
     state.t = state.total;
     syncUI();
@@ -1629,7 +1669,7 @@ export function createVoiceTool({
     if (await save(take.blob, `tooldrawer-${state.voice.id}.wav`) && take === state.activeTake) flashDone(wavBtn);
   });
 
-  sendBtn.addEventListener("click", async () => {
+  if (typeof __SITE_BUILD__ === "undefined") sendBtn.addEventListener("click", async () => {
     const raw = state.text.trim();
     if (!raw) return;
     const revision = sendRevision;

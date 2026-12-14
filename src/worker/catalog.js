@@ -1,5 +1,5 @@
 import { workflowIntent } from "../tools/workflow-intent.js";
-import { tagline } from "../brand.js";
+import { tagline } from "../tagline.js";
 import { DRAWERS } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
@@ -156,7 +156,19 @@ const outcomes = {
   clip: /\b(?:trim\w*|snippets?|excerpts?|sound ?bites?|segment|portion|shorten|cut (?:\w+ ){0,3}(?:down|off|section|part|from)|find (?:\w+ ){0,2}(?:part|quote|moment)|keep (?:just|only))\b/,
 };
 
+// Written notes the person wants to hear. "Voice notes" are already audio, and
+// "audio into notes" or "take notes" point the other way.
+const NOTES = String.raw`(?<!\bvoice[\s-]*)notes?\b`;
+const notesToSpeech = new RegExp([
+  String.raw`\b${NOTES}[\s-]+(?:(?:in)?to|as)[\s-]+(?:an? |some )?(?:\w+ )?(?:audio|speech|sound|spoken|voice|mp3|wav|podcast)\b`,
+  String.raw`\bnotes?[\s-]+(?:(?:in)?to|as)[\s-]+something (?:i|we) can (?:listen to|hear)\b`,
+  String.raw`\b(?:audio|spoken|listenable) (?:version|recording|file|copy|track) of (?:\w+ ){0,3}${NOTES}`,
+  String.raw`\b(?:audio|speech|sound|mp3|wav) (?:out of|of|from) (?:\w+ ){0,3}${NOTES}`,
+  String.raw`\b(?:listen to|hear) (?:(?:my|our|the|these|those|this|all|your) )?(?:\w+ )?${NOTES}`,
+].join("|"));
+
 function outcomeScore(id, phrase) {
+  if (id === "voice" && notesToSpeech.test(phrase)) return 24;
   if (id === "audiobook" && /\.md\b.*\b(wav|audio|listen)\b/.test(phrase)) return 24;
   if (id === "upscale" && /\b(?:enlarge|upscal\w*|larger|super resolution)\b/.test(phrase)) return 26;
   if (id === "extract" && /\b(?:scans?|scanned)\b/.test(phrase) && /\b(?:plain text|get the text)\b/.test(phrase)) return 24;

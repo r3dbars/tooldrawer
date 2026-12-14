@@ -3,6 +3,9 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { exportQuery, connectorRows, normalizeProperties } from "./analytics/export.mjs";
+import { voiceOutcomes } from "./analytics/voice-outcomes.mjs";
+import { voiceCoverage } from "./analytics/voice-coverage.mjs";
+import { voiceLatency } from "./analytics/voice-latency.mjs";
 import { voiceSummary } from "./analytics/voice.mjs";
 import { journeys } from "./analytics/journeys.mjs";
 import { scoreRuns } from "./analytics/runs.mjs";
@@ -61,6 +64,9 @@ export function report(current, baseline) {
   }
   const chatgpt_voice = voiceSummary(events);
   const next = [];
+  const missing = events.reduce((n, {properties:p}) => n + (Number.isInteger(p.missing_events) &&
+    p.missing_events > 0 && p.missing_events <= eventSchema.numeric.missing_events ? p.missing_events : 0), 0);
+  if (missing) next.push("Check collector availability and rejected batches. Clients could not confirm delivery of " + missing + " events.");
   if (chatgpt_voice.blocked_without_start) next.push("Reproduce ChatGPT Read Aloud playback. " + chatgpt_voice.blocked_without_start + " ready runs reported blocked playback without a start. Check cached panels and the audio context.");
   if (!events.length) next.push("No eligible events. Check the window, release and delivery before interpreting traffic.");
   if (funnel.offered && !funnel.run_started)
@@ -76,6 +82,8 @@ export function report(current, baseline) {
   return {
     coverage: { accepted: events.length, skipped, baseline:previous?.events.length ?? null, baseline_skipped:previous?.skipped ?? null },
     next,
+    unconfirmed_events: missing,
+    voice: { outcomes: voiceOutcomes(events), coverage: voiceCoverage(events), latency: voiceLatency(events) },
     chatgpt_voice, clients, journeys:activity, handoffs:funnel, runs, quality:results, performance,
     demand, navigation:navigation(events), experiments:experiments(events), regression,
     interpretation:[

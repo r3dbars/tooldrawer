@@ -95,6 +95,53 @@ test("a rise driven by one temporary group is a watch item", () => {
   assert.equal(report.watch[0].reason, "concentrated_in_one_group");
 });
 
+const as = (rows, distinct_id) => rows.map((e) => ({ ...e, distinct_id }));
+
+test("the one-group check measures the rise over the baseline rate, not all failures", () => {
+  const voice = { tool: "voice", surface: "panel" };
+  const spread = () => [...runs(240, voice), ...runs(60, { ...voice, action: "failed" })];
+  // Without the one visit, the current window matches the baseline exactly.
+  const oneVisit = regressions([...spread(), ...as(runs(55, { ...voice, action: "failed" }), "visitor-x")], spread());
+  assert.deepEqual(oneVisit.regressions, []);
+  assert.equal(oneVisit.watch[0].reason, "concentrated_in_one_group");
+  // A heavy visit at the baseline rate holds most failures but none of the rise.
+  const heavy = [...as(runs(900, voice), "visitor-x"), ...as(runs(100, { ...voice, action: "failed" }), "visitor-x")];
+  const widespread = regressions(
+    [...heavy, ...runs(120, voice), ...runs(80, { ...voice, action: "failed" })],
+    [...runs(1800, voice), ...runs(200, { ...voice, action: "failed" })],
+  );
+  assert.equal(widespread.regressions.length, 1);
+  assert.equal(widespread.regressions[0].current.count, 180);
+});
+
+test("failures without a group id count as one group", () => {
+  const anonymous = runs(38, { action: "failed" }).map(({ distinct_id, ...e }) => e);
+  const report = regressions([...runs(160), ...runs(2, { action: "failed" }), ...anonymous], runs(200));
+  assert.deepEqual(report.regressions, []);
+  assert.equal(report.watch[0].reason, "concentrated_in_one_group");
+});
+
+test("joins starts to endings in any order and counts each open run once", () => {
+  const run = (i, ending) => {
+    const started = {
+      event: "td_run_started",
+      uuid: `u-${++n}`,
+      distinct_id: `visitor-${i % 20}`,
+      properties: { tool: "voice", surface: "panel", action: "script", release: "abc123", run: `run-${n}` },
+    };
+    if (!ending) return [started, started, { ...started, uuid: `u-${++n}` }];
+    return [{ ...started, event: "td_run_finished", uuid: `u-${++n}`, properties: { ...started.properties, action: ending } }, started];
+  };
+  const window = (ready, open) => [
+    ...Array.from({ length: ready }, (_, i) => run(i, "ready")),
+    ...Array.from({ length: open }, (_, i) => run(i)),
+  ].flat();
+  const report = regressions(window(160, 40), window(200, 0));
+  assert.equal(report.regressions.length, 1);
+  assert.equal(report.regressions[0].kind, "unfinished");
+  assert.deepEqual(report.regressions[0].current, { runs: 200, count: 40, rate: 0.2, distinct_groups: 20 });
+});
+
 test("small noise stays out of regressions", () => {
   const current = [...runs(193), ...runs(7, { action: "failed" })];
   const baseline = [...runs(195), ...runs(5, { action: "failed" })];

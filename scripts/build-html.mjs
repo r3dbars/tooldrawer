@@ -13,6 +13,16 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
 
+// Stable client source fingerprint. A retained panel can outlive its serving Worker.
+const digest = crypto.createHash("sha256");
+const sources = ["src/tools", "src/ui"].flatMap(dir =>
+  fs.readdirSync(path.join(root,dir), {recursive:true}).map(name => dir + "/" + name));
+for (const file of [...sources, "src/edition.js", "src/brand.js", "src/tagline.js", "src/worker/catalog.js",
+  "scripts/build-html.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
+  if (/\.(?:m?js|html|css|json)$/.test(file))
+    digest.update(file).update("\0").update(fs.readFileSync(path.join(root,file))).update("\0");
+}
+const appBuild = digest.digest("hex").slice(0,12);
 const tpl = fs.readFileSync(path.join(root, "src/ui/template.html"), "utf8");
 const styles = ["studio.css", "tape-keys.css"].map(file => fs.readFileSync(path.join(root, "src/ui", file), "utf8")).join("\n");
 // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
@@ -75,7 +85,7 @@ const compactManifest = {
 const site = await Bun.build({
   entrypoints: [path.join(root,"src/ui/standalone.js")],
   plugins: [compactManifest],
-  target: "browser", minify: true, splitting: true, write: false, define: { __SITE_BUILD__: "true" },
+  target: "browser", minify: true, splitting: true, write: false, define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
 });
 const voiceEngine = await Bun.build({
   entrypoints: [path.join(root, "src/ui/voice-engine.js")], target: "browser", minify: true, write: false,
@@ -114,7 +124,7 @@ const packed = gzipSync(embeddedCss, { level: 9 }).toString("base64");
 async function chatSource(define) {
   const bundle = await Bun.build({
     entrypoints: [path.join(root, "src/ui/embedded.js")],
-    target: "browser", minify: true, write: false, define,
+    target: "browser", minify: true, write: false, define: {...define, __APP_BUILD__: JSON.stringify(appBuild)},
     plugins: [compactManifest, {
       name: "compact-mcp-client",
       setup(build) {
@@ -176,7 +186,7 @@ const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
 fs.writeFileSync(
   path.join(root, "src/worker/html.generated.js"),
-  `export const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+  `export const APP_BUILD = ${JSON.stringify(appBuild)};\nexport const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
 );
 console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
 console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

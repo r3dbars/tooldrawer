@@ -28,6 +28,9 @@ test("@telemetry web choice gates reports and WAV export stays audible", async (
   await expect
     .poll(() => events.some((e) => e.event === "playback" && e.action === "started"), { timeout: 120000 })
     .toBe(true);
+  const route = events.find(e => e.event === "tool_opened" && e.tool === "voice");
+  expect(route.mount_ms).toBeGreaterThanOrEqual(route.ttfb_ms);
+  expect(route.app_build).toMatch(/^[0-9a-f]{12}$/);
   const seconds = wav(await download(page, page.locator("#v-wavBtn"), /\.wav$/));
   await expect.poll(() => events.some((e) => e.action === "browser_started")).toBe(true);
   const run = events.find((e) => e.event === "run_started");
