@@ -71,7 +71,15 @@ test("@mobile @iphone Duo preserves edits, selection and active playback through
     await expect(page.locator("#v-voiceMeta")).toContainText("Adam");
     const stage = await page.locator(".stage").boundingBox();
     const deck = await page.locator(".deck").boundingBox();
-    expect(deck.x >= stage.x + stage.width).toBe(size === inner);
+    // The shared player now stays in a centered column on both displays.
+    expect(deck.y).toBeGreaterThanOrEqual(stage.y + stage.height - 1);
+    expect(deck.x).toBeGreaterThanOrEqual(stage.x - 1);
+    expect(deck.x + deck.width).toBeLessThanOrEqual(stage.x + stage.width + 1);
+    expect(Math.abs(deck.x * 2 + deck.width - size.width)).toBeLessThan(2);
+    const play = await page.locator("#v-playBtn").boundingBox();
+    expect(play.y).toBeGreaterThanOrEqual(0);
+    expect(play.y + play.height).toBeLessThanOrEqual(size.height + 1);
+    await expect(page.locator("#v-reader")).toHaveText(text);
     await expect.poll(() => page.locator("#v-wave").evaluate(c =>
       Math.abs(c.width - c.getBoundingClientRect().width * Math.min(devicePixelRatio, 3)))).toBeLessThan(2);
   }
