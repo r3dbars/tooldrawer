@@ -10,6 +10,8 @@ routes = [
 ]
 
 [assets]
+binding = "ASSETS"
+run_worker_first = ["/.well-known/agent-skills/*"]
 directory = "./public"
 html_handling = "none"
 

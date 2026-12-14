@@ -1,29 +1,9 @@
+import { capture } from "./capture-metrics.mjs";
 import { test, expect } from "@playwright/test";
 import { rpc, localMedia, wav, download } from "./fixture.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 
 const canary = "this-must-stay-local-4378";
-async function capture(page) {
-  const events = [];
-  // Fulfil both browser and panel requests locally. No vendor or real collector.
-  await page.route("**/api/events", async (route) => {
-    const req = route.request();
-    if (req.method() === "POST") {
-      expect(req.headers().referer).toBeUndefined();
-      expect(req.headers().cookie).toBeUndefined();
-      events.push(...req.postDataJSON());
-    }
-    return route.fulfill({
-      status: 202,
-      headers: {
-        "access-control-allow-origin": "*",
-        "access-control-allow-methods": "POST",
-        "access-control-allow-headers": "content-type",
-      },
-    });
-  });
-  return events;
-}
 function verify(events, surface) {
   expect(events.length).toBeGreaterThan(0);
   expect(JSON.stringify(events)).not.toContain(canary);
@@ -125,6 +105,27 @@ test("@telemetry simulated MCP panel keeps an independent choice and excludes ar
   await page.evaluate((result) => window.deliver(result), result);
   await expect.poll(() => events.some((e) => e.action === "unchanged")).toBe(true);
   expect(events.filter((e) => e.action === "result").at(-1).call_id).toBeUndefined();
+  const contacts = await rpc(request, "tools/call", { name: "clean_contacts", arguments: {} });
+  const runRef = crypto.randomUUID();
+  contacts._meta["tooldrawer/call"] = runRef;
+  await page.evaluate((result) => window.deliver(result), contacts);
+  const panel = app.locator('main[data-panel="clean-contacts"]');
+  await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: "Try a sample", exact: true }).click();
+  await expect
+    .poll(
+      () =>
+        events.some((e) => e.event === "host" && e.action === "result" && e.tool === "clean-contacts") &&
+        events.some((e) => e.event === "run_started" && e.tool === "clean-contacts") &&
+        events.some((e) => e.event === "run_finished" && e.tool === "clean-contacts"),
+    )
+    .toBe(true);
+  const hostResult = events.find((e) => e.event === "host" && e.action === "result" && e.tool === "clean-contacts");
+  const started = events.find((e) => e.event === "run_started" && e.tool === "clean-contacts");
+  const finished = events.find((e) => e.event === "run_finished" && e.tool === "clean-contacts");
+  expect(hostResult.call_id).toBe(runRef);
+  expect(started).toMatchObject({ call_id: hostResult.call_id });
+  expect(finished).toMatchObject({ run: started.run, call_id: hostResult.call_id });
   verify(events, "panel");
 });
 

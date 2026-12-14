@@ -5,13 +5,23 @@ import { workflowIntent } from "../tools/workflow-intent.js";
 import { selectForCopy } from "../connectors.js";
 import { takeAudio } from "./handoff.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
+import { classifyIntent } from "../tools/intent-category.js";
 
 (function () {
   "use strict";
   startMetrics("home");
   document.addEventListener("click", e => {
     const card = e.target.closest("[data-tool-card]");
-    if (card?.dataset.status === "live") metric("action_taken", "tool_card", {tool:card.dataset.tool});
+    if (card?.dataset.status === "live") {
+      // Rank of the first pick after a search: 1-based among visible cards.
+      var data = {tool:card.dataset.tool};
+      if (pickRank && search?.value.trim() && !card.hidden) {
+        var rank = all("a[data-tool-card]:not([hidden])").indexOf(card) + 1;
+        if (Number.isInteger(rank) && rank > 0 && rank <= 1000) data.rank = rank;
+        pickRank = false;
+      }
+      metric("action_taken", "tool_card", data);
+    }
     else if (e.target.closest(".skip")) metric("action_taken","tour_skip");
     else if (e.target.closest("[data-deeplink]")) metric("action_taken","install_open",{target:e.target.closest("[data-deeplink]").dataset.deeplink});
   });
@@ -294,7 +304,9 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
   var soonCount = byId("soonCount");
   var statusEl = byId("drawerStatus");
   var state = { cat: "all" };
+  var pickRank = false;
   function apply() {
+    pickRank = true;
     clear.hidden = !search.value;
     var query = search.value.trim();
     var q = query.toLowerCase();
@@ -361,7 +373,7 @@ import { intentFor, fallbackTools } from "../tools/intent.js";
     search.addEventListener("change", () => {
       if (!search.value.trim()) return;
       const matches = all("a[data-tool-card]:not([hidden])").length;
-      metric("action_taken", matches ? "search_hit" : "search_empty", {matches});
+      metric("action_taken", matches ? "search_hit" : "search_empty", {matches, intent: classifyIntent(search.value)});
     });
     window.addEventListener("pageshow", function () { if (search.value || !clear.hidden) apply(); });
     search.addEventListener("keydown", function (e) {

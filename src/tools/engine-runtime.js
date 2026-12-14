@@ -4,8 +4,16 @@ import modelFiles from "./model-files.json" with { type: "json" };
 
 // Keep this function self-contained. Its source is also the module worker's
 // runtime, so an MCP resource needs no extra script URL or server round-trip.
-function createRuntime(files, startTransfer, pack, compact) {
+function createRuntime(files, startTransfer, pack, compact, stats = {}) {
   let model;
+  // Delivery adds download_ms, verify_ms, transfer_kb and mirror_fallback to
+  // stats. Report them once, with load time and threads, on the ready event.
+  const timing = (began, threads) => {
+    const out = { load_ms: Math.round(performance.now() - began) };
+    for (const key in stats) out[key] = typeof stats[key] === "number" ? Math.round(stats[key]) : stats[key];
+    if (threads) out.threads = threads;
+    return out;
+  };
   const validated = new Set();
   async function checkVoice(id) {
     if (validated.has(id)) return;
@@ -25,7 +33,7 @@ function createRuntime(files, startTransfer, pack, compact) {
     } catch { /* Cache Storage can be unavailable in embedded tools. */ }
     validated.add(id);
   }
-  async function load(kind, gpu, progress) {
+  async function load(kind, gpu, progress, began) {
     const voice = kind === "voice";
     const url = voice
       ? "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js"
@@ -39,6 +47,7 @@ function createRuntime(files, startTransfer, pack, compact) {
         value: { open: async () => { throw denied; } },
       });
     }
+    const importStart = performance.now();
     let lib;
     try {
       lib = await import(url);
@@ -57,6 +66,7 @@ function createRuntime(files, startTransfer, pack, compact) {
         wasm.wasmPaths = { mjs: mirror(mjs), wasm: mirror(binary) };
       }
     }
+    stats.import_ms = performance.now() - importStart;
     const wasm = lib.env?.backends?.onnx?.wasm;
     if (wasm) {
       wasm.numThreads = self.crossOriginIsolated
@@ -84,29 +94,34 @@ function createRuntime(files, startTransfer, pack, compact) {
         if (performance.now() - lastUpdate >= 120) flush();
       },
     };
+    const initStart = performance.now();
     model = voice
       ? await lib.KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", options)
       : await lib.pipeline("automatic-speech-recognition", "onnx-community/moonshine-tiny-ONNX", options);
+    stats.init_ms = performance.now() - initStart;
     flush();
-    progress({ phase: "ready", gpu });
+    progress({ phase: "ready", gpu, ...timing(began, gpu ? 0 : wasm?.numThreads) });
   }
 
   return async ({ kind, gpu, input }, progress, current = () => true) => {
     if (kind === "voice" && input?.quick) {
       if (!model) {
+        const began = performance.now();
         model = await compact(true).kitten(input.quick === "kitten08");
-        progress({ phase: "ready", gpu: false });
+        progress({ phase: "ready", gpu: false, load_ms: Math.round(performance.now() - began) });
       }
       if (input.prepare || !current()) return {};
       return pack(await model(input.text, input.voice, current), 24000);
     }
     if (!model) {
+      const began = performance.now();
+      for (const key in stats) delete stats[key];
       // Overlap the selected weights with the library import on explicit Play.
       const release = kind === "voice" && input?.prepare && startTransfer
         ? startTransfer("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/" +
             (gpu ? "model.onnx" : "model_quantized.onnx"))
         : null;
-      try { await load(kind, gpu, progress); }
+      try { await load(kind, gpu, progress, began); }
       finally { release?.(); }
     }
     if (!current()) return;
@@ -137,8 +152,9 @@ function serve(run) {
 
 export function makeWorker(compact) {
   const source = `const files = ${JSON.stringify(modelFiles)};
-    const startTransfer = (${installDelivery.toString()})(files,self);
-    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"}));`;
+    const stats = {};
+    const startTransfer = (${installDelivery.toString()})(files,self,stats);
+    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`;
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   try {
     return new Worker(url, { type: "module", name: "ToolDrawer inference" });
@@ -150,6 +166,7 @@ export function makeWorker(compact) {
 // Sandboxed hosts can block blob workers. Install the same verified download
 // path once per document, even when a cancelled job recreates the runtime.
 let directTransfer;
+
 export function directRuntime(compact) {
   if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self);
   return createRuntime(modelFiles, directTransfer, packVoice, compact);

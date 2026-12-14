@@ -1,3 +1,5 @@
+import { metric } from "./metrics.js";
+
 // Standalone only. The chat iframe never asks for screen capture.
 // getDisplayMedia always requires video. Only a browser tab with audio is
 // accepted, and the screen track is stopped before the recorder is created.
@@ -34,9 +36,10 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
     take.stream?.getTracks().forEach(track => track.stop());
   }
 
-  function reset(take, reason = "") {
+  function reset(take, reason = "", outcome) {
     if (active !== take) return;
     active = null;
+    if (outcome) metric("action_taken", outcome);
     if (take.recorder?.state === "recording") take.recorder.stop();
     release(take);
     error.textContent = reason;
@@ -58,7 +61,7 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
     finish.disabled = true;
     if (take.recorder.state === "recording") take.recorder.stop();
     release(take);
-    take.timeout = setTimeout(() => reset(take, "Couldn’t finish the recording. Please try again."), 10000);
+    take.timeout = setTimeout(() => reset(take, "Couldn’t finish the recording. Please try again.", "tab_failed"), 10000);
   }
 
   discard.onclick = () => {
@@ -70,6 +73,7 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
   start.onclick = async () => {
     if (active || !canStart()) return;
     const take = active = {};
+    metric("action_taken", "tab_request");
     error.hidden = true;
     guide.hidden = true;
     live.hidden = false;
@@ -89,11 +93,11 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
       if (active !== take) return release(take);
       const screen = stream.getVideoTracks()[0];
       if (screen?.getSettings().displaySurface !== "browser")
-        return reset(take, "Choose a browser tab instead of a window or screen.");
+        return reset(take, "Choose a browser tab instead of a window or screen.", "tab_failed");
       screen.stop();
       const [audio] = stream.getAudioTracks();
       if (!audio || audio.readyState === "ended")
-        return reset(take, "No tab audio shared. Choose the tab again and enable Share tab audio.");
+        return reset(take, "No tab audio shared. Choose the tab again and enable Share tab audio.", "tab_missing_audio");
 
       const chunks = [];
       const recorder = take.recorder = new MediaRecorder(new MediaStream([audio]));
@@ -101,15 +105,16 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
       recorder.ondataavailable = event => {
         if (active === take && event.data.size) chunks.push(event.data);
       };
-      recorder.onerror = () => reset(take, "Couldn’t record this tab. Try another tab or paste a transcript.");
+      recorder.onerror = () => reset(take, "Couldn’t record this tab. Try another tab or paste a transcript.", "tab_failed");
       recorder.onstop = () => {
         if (active !== take) return;
-        if (!chunks.length) return reset(take, "No audio recorded. Play the video and try again.");
+        if (!chunks.length) return reset(take, "No audio recorded. Play the video and try again.", "tab_failed");
         const blob = new Blob(chunks, { type: chunks[0].type });
         reset(take);
         ready(blob, "tab-audio.webm", "tab");
       };
       recorder.start(5000);
+      metric("action_taken", "tab_started");
       take.timeout = setTimeout(() => stop(take), 1800000);
       heading.textContent = "Recording tab audio";
       finish.hidden = finish.disabled = false;
@@ -122,8 +127,13 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
       take.timer = setInterval(tick, 1000);
       tick();
     } catch (err) {
-      reset(take, err.name === "NotAllowedError" ? "Nothing was shared. Choose a tab when you’re ready."
-        : "Tab audio is unavailable here. Try desktop Chrome or Edge, or paste the transcript.");
+      const denied = err?.name === "NotAllowedError";
+      reset(
+        take,
+        denied ? "Nothing was shared. Choose a tab when you’re ready."
+          : "Tab audio is unavailable here. Try desktop Chrome or Edge, or paste the transcript.",
+        denied ? "tab_denied" : "tab_failed",
+      );
     }
   };
 

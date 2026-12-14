@@ -5,14 +5,14 @@ import { installDelivery } from "../src/tools/delivery.js";
 
 const url = "https://huggingface.co/onnx-community/test/resolve/main/weights";
 const sha = data => createHash("sha256").update(data).digest();
-function fixture(data, fetch) {
+function fixture(data, fetch, stats) {
   const parts = [];
   for (let i = 0; i < data.length; i += 4194304) {
     parts.push(sha(data.subarray(i, i + 4194304)).toString("base64"));
   }
   const weights = { bytes: data.length, parts, sha256: sha(data).toString("hex") };
   const scope = { fetch };
-  scope.start = installDelivery({ test: { revision: "pinned", files: { weights } } }, scope);
+  scope.start = installDelivery({ test: { revision: "pinned", files: { weights } } }, scope, stats);
   return scope;
 }
 
@@ -168,4 +168,23 @@ test("failed import cancels the unclaimed download", async () => {
   release();
   await new Promise(setImmediate);
   assert.equal(cancelled, true);
+});
+
+test("optional stats record network wait, verification, size and mirror fallback", async () => {
+  const data = Buffer.alloc(4194304 + 1024, 9);
+  const stats = {};
+  let calls = 0;
+  const scope = fixture(data, () => ++calls === 1 ? new Response("error", { status: 503 }) : new Response(data), stats);
+  assert.deepEqual(Buffer.from(await (await scope.fetch(url)).arrayBuffer()), data);
+  assert.equal(calls, 2);
+  assert.equal(stats.mirror_fallback, true);
+  assert.equal(stats.transfer_kb, 4097);
+  assert.ok(stats.download_ms >= 0 && stats.verify_ms > 0);
+  assert.equal(Object.keys(stats).sort().join(), "download_ms,mirror_fallback,transfer_kb,verify_ms");
+
+  const clean = {};
+  const direct = fixture(Buffer.from("voice"), () => new Response("voice"), clean);
+  assert.equal(await (await direct.fetch(url)).text(), "voice");
+  assert.equal(clean.mirror_fallback, undefined);
+  assert.equal(clean.transfer_kb, 5 / 1024);
 });

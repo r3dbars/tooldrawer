@@ -159,7 +159,7 @@ test("every reporting action, category and numeric bound survives the event cont
   const { actions, options, binary, numeric } = eventSchema;
   const examples = [];
   for (const [name, variants] of Object.entries(actions)) {
-    for (const action of variants) examples.push({ ...event, id: crypto.randomUUID(), event: name, action });
+    for (const action of variants) examples.push({ ...event, id: crypto.randomUUID(), event: name, action, ...(name === "quality" && {check:"sheet_rows",items:1,issues:0}) });
   }
   for (const [key, values] of Object.entries(options)) {
     for (const value of values) assert.ok(validEvent({...event, [key]: value}), key);

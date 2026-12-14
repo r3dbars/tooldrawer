@@ -919,3 +919,6 @@ body:not(.standalone) .studio {
 
 .studio .photo-range:has(input[type=number]){grid-template-columns:auto auto 1fr;gap:8px}
 .photo-range input[type=number]{width:6em;flex:none;padding:6px;color:var(--text);background:var(--field);border:1px solid var(--line-strong);border-radius:8px;font:inherit}
+
+.td-feedback { display:flex; align-items:center; justify-content:flex-end; font-size:.85em; padding:4px var(--pad) }
+.td-feedback button { background:none; border:0; font-size:16px; width:44px; height:44px; cursor:pointer }

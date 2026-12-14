@@ -468,10 +468,10 @@ export function renderPrivacyPage(origin) {
     <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
 
     <h3 id="usage">Optional usage and error reports</h3>
-    <p>When enabled, ToolDrawer sends tool and button choices, coarse device and browser details, model settings, audio duration, timing, error categories and save outcomes through Cloudflare to PostHog and Sentry. Reports exclude file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
+    <p>When enabled, ToolDrawer sends tool choices and sequences, button actions, feedback, coarse device, browser and return-day buckets, model settings, experiment variant, audio duration, timings, device pressure, local quality counts (never inputs), error categories and save outcomes through Cloudflare to PostHog and Sentry. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share usage and error reports in this browser</label>
     <p id="usage-state" role="status"></p>
-    <p>Your choice stays on this browser. A random visit ID in tab storage groups activity. Turn this off to stop future reports. Embedded panels have a separate, temporary choice in Device &amp; privacy. Some hosts prevent reporting.</p>
+    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. A random visit ID in tab storage groups activity. Turn this off to stop future reports and clear that local day. Embedded panels have a separate, temporary choice in Device &amp; privacy. Some hosts prevent reporting.</p>
     <script>
       (() => {
         const box = document.getElementById("usage-choice"), key = "td-metrics-v1";
@@ -484,7 +484,7 @@ export function renderPrivacyPage(origin) {
         box.onchange = () => {
           try {
             if (box.checked) localStorage.setItem(key,"on");
-            else { localStorage.removeItem(key); sessionStorage.removeItem(key); }
+            else { localStorage.removeItem(key); localStorage.removeItem("td-report-day"); sessionStorage.removeItem(key); }
           } catch { unavailable(); }
         };
       })();
@@ -498,7 +498,7 @@ export function renderPrivacyPage(origin) {
 
     <p>If you share a YouTube link in chat, the server receives it as a tool argument. When you paste a link into the video field or select Get transcript, ToolDrawer sends the video ID to YouTube to request public captions. Your browser loads the thumbnail from YouTube after a successful lookup. Pasted transcripts stay on your device. If you choose to share a browser tab, ToolDrawer stops the video track immediately and records only the tab’s audio. Your device transcribes it locally. You choose whether to send captions to chat.</p>
 
-    <p>Cloudflare counts protocol requests by time, endpoint, client family when recognizable, tool, request category, result type and latency. A call can be automatic. PostHog MCP Analytics receives these categories, advertised tools, recognized argument names and random identifiers for calls and short-lived connections. If you opt in inside a panel, a call ID can show that the panel received a result. These measurements exclude conversation IDs, raw user agents, argument values and result content.</p>
+    <p>Cloudflare counts protocol requests by time, endpoint, client family when recognizable, tool, request category, result type and latency. A call can be automatic. PostHog MCP Analytics receives these categories, advertised tools, recognized argument names, bounded intent categories, missing-capability reasons and random identifiers for calls and short-lived connections. If you opt in inside a panel, a call ID can show that the panel received a result. These measurements exclude conversation IDs, raw user agents, raw search queries, argument values and result content.</p>
     <h2>4. Model and library downloads</h2>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>), public face and sound models from Google Cloud Storage (<code>storage.googleapis.com</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
 

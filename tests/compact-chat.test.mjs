@@ -1,0 +1,23 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { compactChat } from "../scripts/compact-chat.mjs";
+
+test("embedded scripts share strings without changing attributes, scopes or standalone workers", () => {
+  const source = `
+    const $0 = "outside";
+    function worker(){ return "a shared long constant" }
+    function run(x){ "use strict"; return x ? "a shared long constant" : "outside" }
+    const a = {"a shared long constant":"a shared long constant"};
+    JSON.stringify([$0, run(true), a["a shared long constant"], worker.toString(), "a shared long constant"])
+  `;
+  const packed = compactChat(source);
+  assert.ok(packed.length < source.length);
+  assert.equal(runInNewContext(packed),runInNewContext(source));
+  assert.equal(runInNewContext("("+JSON.parse(runInNewContext(packed))[3]+")()"), "a shared long constant");
+});
+
+test("embedded constant pool keeps the strict mode directive", () => {
+  const source = '"use strict"; ["a shared long constant","a shared long constant","a shared long constant"]; (function(){return this})()';
+  assert.equal(runInNewContext(compactChat(source)), undefined);
+});

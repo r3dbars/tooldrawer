@@ -17,7 +17,8 @@
     "qa": "playwright test --config=tests/qa/playwright.config.mjs",
     "qa:report": "playwright show-report dist/qa/html",
     "package:plugin": "node scripts/package-plugin.mjs",
-    "bench:models": "node scripts/bench/run.mjs"
+    "bench:models": "node scripts/bench/run.mjs",
+    "analytics:report": "node scripts/agent-report.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4"
@@ -25,6 +26,7 @@
   "devDependencies": {
     "@modelcontextprotocol/client": "2.5.0",
     "@playwright/test": "1.66.0",
+    "acorn": "8.19.2",
     "hash-wasm": "4.12.0",
     "terser": "5.51.4"
   }

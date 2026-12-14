@@ -1,7 +1,10 @@
 // Serialized into dedicated workers. Keep the libraries' original Cache Storage
 // keys, so switching hosts never invalidates previously downloaded models.
-export function installDelivery(lock, scope) {
+// Optional stats accumulate download_ms (network wait), verify_ms, transfer_kb
+// and mirror_fallback across downloads.
+export function installDelivery(lock, scope, stats) {
   const send = scope.fetch.bind(scope);
+  const add = (key, value) => { if (stats) stats[key] = (stats[key] || 0) + value; };
   const inactivityMs = 12000;
   const files = new Map();
   for (const [model, { files: entries, revision, repo, base }] of Object.entries(lock)) {
@@ -27,14 +30,18 @@ export function installDelivery(lock, scope) {
     // backpressure can take arbitrarily long without stalling the download.
     async function readChunk() {
       let timeout;
+      const start = performance.now();
       try {
-        return await Promise.race([
+        const result = await Promise.race([
           reader.read(),
           new Promise((_, reject) => {
             timeout = setTimeout(() => reject(new Error("Model download timed out")), inactivityMs);
           }),
         ]);
+        if (result.value) add("transfer_kb", result.value.length / 1024);
+        return result;
       } finally {
+        add("download_ms", performance.now() - start);
         clearTimeout(timeout);
       }
     }
@@ -62,7 +69,9 @@ export function installDelivery(lock, scope) {
         remaining -= count;
       }
       if (block.length) {
+        const start = performance.now();
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", block));
+        add("verify_ms", performance.now() - start);
         if (btoa(String.fromCharCode(...hash)) !== file.parts[index++]) {
           throw new Error("Corrupt model download");
         }
@@ -150,8 +159,10 @@ export function installDelivery(lock, scope) {
     for (const target of [file.object, file.source]) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), inactivityMs);
+      const start = performance.now();
       try {
-        const response = await send(target, { credentials: "omit", signal: controller.signal });
+        const response = await Promise.resolve(send(target, { credentials: "omit", signal: controller.signal }))
+          .finally(() => add("download_ms", performance.now() - start));
         if (response.status !== 200 || !response.body) {
           throw new Error("Model download failed with HTTP " + response.status);
         }
@@ -162,6 +173,7 @@ export function installDelivery(lock, scope) {
       } catch (error) {
         controller.abort();
         if (target === file.source) throw error;
+        if (stats) stats.mirror_fallback = true;
       } finally {
         clearTimeout(timeout);
       }

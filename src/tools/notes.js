@@ -74,6 +74,7 @@ export async function sortNotes(ctx, file) {
     const vectors = await infer(job, "cluster", notes);
     job.signal.throwIfAborted();
     const auto = groupNotes(vectors);
+    job.measure?.("note_groups", notes.length, auto.filter(group => group.length === 1).length);
     const labelFor = n => n + (n === 1 ? " group" : " groups");
     const count = select("Number of groups", { auto: "Auto · " + labelFor(auto.length) });
     for (let i = 1; i <= Math.min(12, notes.length); i++)

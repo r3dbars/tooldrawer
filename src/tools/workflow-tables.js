@@ -72,8 +72,11 @@ export async function contacts(ctx, file) {
   if (!Array.isArray(name) && name < 0 && email < 0) throw Error("Include a Name, Company or Email heading.");
   const log = [["Decision", ...headers]],
     skipped = new Map();
+  let firstReview = true;
   function draw() {
     const pair = duplicate(rows, name, email, skipped);
+    if (firstReview) ctx.measure?.("contacts_merge_suggested", 1, pair ? 1 : 0);
+    firstReview = false;
     const panel = el("div", "wf-list");
     const exportButtons = line(
       button("Save CSV", () => download("contacts", [headers, ...rows]), !pair),
@@ -172,6 +175,7 @@ export async function receipts(ctx, files) {
   );
   const result = reconcile(headers, rows, slips),
     list = el("div", "wf-list");
+  ctx.measure?.("receipts_unmatched_rows", result.length, result.filter((r) => r[0] !== "Matched").length);
   for (const row of result) {
     const status = select("Match status", { Missing: "Missing", Matched: "Matched", Review: "Review" });
     status.value = row[0];

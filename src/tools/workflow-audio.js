@@ -5,6 +5,15 @@ import { mono, wav } from "./sound.js";
 import { audioStrip } from "./transport.js";
 import { infer } from "./inference.js";
 const rate = 16000;
+// Count timed items that fall outside the recording or run backwards.
+function badRanges(items, seconds, ordered = true) {
+  let issues = 0, last = 0;
+  for (const { start, end } of items) {
+    if (!(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end >= start && end <= seconds + 0.05 && (!ordered || start >= last - 0.05))) issues++;
+    else last = Math.max(last, start);
+  }
+  return issues;
+}
 export function parseCues(text) {
   const cues = [];
   for (const block of text
@@ -52,6 +61,14 @@ export async function subtitlesWorkflow(ctx, file) {
     ctx,
     "translate-subtitles",
     cues.map((c) => c.text),
+  );
+  ctx.measure?.(
+    "subtitle_cue_translations",
+    cues.length,
+    cues.filter((c, i) => {
+      const n = english[i]?.trim().length || 0;
+      return !n || n > c.text.length * 4 + 20 || n * 4 + 20 < c.text.length;
+    }).length,
   );
   const list = el("div", "wf-list");
   function download(vtt) {
@@ -153,7 +170,7 @@ function modify(ctx, pcm, words) {
   const mode = select("Replacement", { bleep: "Bleep", mute: "Mute" });
   const marked = new Set();
   const keepInView = followWords(choices);
-  let current;
+  let current, measured = false;
   function follow(cuts) {
     const timeline = wordTimeline(words, cuts);
     let i = 0;
@@ -181,6 +198,12 @@ function modify(ctx, pcm, words) {
         words.filter((w) => marked.has(w)),
         cut ? "cut" : mode.value,
       );
+      if (!measured) {
+        // First preview only: marked words that cover no samples, or an edit that removes everything.
+        measured = true;
+        const silent = [...marked].filter((w) => !(Math.ceil(w.end * rate) > Math.floor(w.start * rate))).length;
+        ctx.measure?.("audio_edit_first_preview", marked.size, silent + (audio.length ? 0 : 1));
+      }
       if (!audio.length) return out.append(note("Keep some of the recording."));
       const result = wav(audio, rate);
       original.pause();
@@ -298,6 +321,7 @@ async function sounds(ctx, pcm) {
     maxResults: 4,
   });
   const events = [];
+  let unlabeled = 0;
   try {
     for (let i = 0; i < pcm.length; i += rate) {
       ctx.status("Listening for sounds…", i / pcm.length);
@@ -305,6 +329,7 @@ async function sounds(ctx, pcm) {
       frame.set(pcm.subarray(i, i + rate));
       const [prediction] = model.classify(frame, rate);
       const labels = prediction.classifications[0].categories;
+      if (!labels.length) unlabeled++;
       events.push({
         start: i / rate,
         end: Math.min(i + rate, pcm.length) / rate,
@@ -315,6 +340,7 @@ async function sounds(ctx, pcm) {
   } finally {
     model.close();
   }
+  ctx.measure?.("sound_label_frames", events.length, unlabeled);
   return events;
 }
 function clips(ctx, pcm, events, sound, words = events) {
@@ -423,9 +449,12 @@ async function speakers(ctx, pcm, words) {
   const filter = select("Keep turns", { all: "Both speakers", 0: "A only", 1: "B only" });
   const blocks = [];
   const player = playFile(ctx, wav(pcm, rate));
+  ctx.measure?.("speaker_turn_times", turns.length, badRanges(turns, pcm.length / rate, false));
+  let uncovered = 0;
   for (const w of words) {
     const mid = (w.start + w.end) / 2;
     const t = turns.find((t) => t.start <= mid && t.end >= mid);
+    if (!t) uncovered++;
     const id = t?.id ?? blocks.at(-1)?.id ?? 0;
     const last = blocks.at(-1);
     if (!last || last.id !== id || w.start - last.end > 1.2 || w.start - last.start > 10)
@@ -435,6 +464,7 @@ async function speakers(ctx, pcm, words) {
       last.end = w.end;
     }
   }
+  ctx.measure?.("speaker_word_coverage", words.length, uncovered);
   function refresh() {
     out.replaceChildren(
       report(
@@ -479,8 +509,13 @@ export async function audioWorkflow(ctx, file) {
     throw Error("Choose up to 2 minutes for speakers or 10 minutes for audio edits.");
   if (id === "find-sound") return clips(ctx, pcm, await sounds(ctx, pcm), true);
   const words = await infer(ctx, "speech", pcm.slice());
+  ctx.measure?.("speech_word_times", words.length, badRanges(words, pcm.length / rate));
   if (!words.length) throw Error("No clear speech found.");
   if (id === "speaker-turns") return speakers(ctx, pcm, words);
-  if (id === "clip-proof") return clips(ctx, pcm, phrases(words), false, words);
+  if (id === "clip-proof") {
+    const passages = phrases(words);
+    ctx.measure?.("clip_passage_times", passages.length, badRanges(passages, pcm.length / rate));
+    return clips(ctx, pcm, passages, false, words);
+  }
   modify(ctx, pcm, words);
 }

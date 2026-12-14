@@ -1,3 +1,4 @@
+import { compactChat } from "./compact-chat.mjs";
 import { toolWordmark, iconSvg, markSvg, tagline } from "../src/brand.js";
 import { receipt } from "../src/tools/formats.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
@@ -51,6 +52,11 @@ function expandManifest(manifest) {
 const compactManifest = {
   name: "compact-model-manifest",
   setup(build) {
+    // The app picker never displays the server's sample prompts.
+    build.onLoad({filter: /\/(drawers|workflow-list)\.js$/}, async ({path}) => ({
+      contents: (await fs.promises.readFile(path,"utf8")).replace("    examplePrompt,", ""),
+      loader: "js",
+    }));
     build.onLoad({filter: /\/model-files\.json$/}, async ({path}) => {
       const modelFiles = JSON.parse(await fs.promises.readFile(path, "utf8"));
       const packed = structuredClone(modelFiles);
@@ -153,10 +159,10 @@ ${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", 
 // Only shorten private implementation fields of the bundled MCP client.
 // Keep transport events, JSON-RPC fields (especially _meta) and public APIs intact.
 const sdkFields = /^_(?:request[A-Z]|notification[A-Z]|responseHandlers|progressHandlers|timeoutInfo|pendingDebounced|negotiated|instrumentation|supportedProtocol|shouldDrop|outbound|envelopeOutbound|resolve[A-Z]|getRequest|withMiddleware|setupTimeout|resetTimeout|cleanupTimeout|startInbound|startOutbound|sendNotification|isAccepted|operationSession|wrapHandler|middlewareFor|eventSlots|ensureEventSlot|appCapabilities|hostCapabilities|hostContext|registered|initializedSent|assert[A-Z]|everHadListener|toolHandlers|acceptedResult|extensionMiddleware|customSchema|transport$)/;
-const chatHtml = async source => makeHtml((await minify(source, {
+const chatHtml = async source => makeHtml(compactChat((await minify(source, {
   ecma: 2022, toplevel: true, compress: { passes: 3 },
   mangle: { properties: { regex: sdkFields } },
-})).code);
+})).code));
 const html = await chatHtml(await chatSource({}));
 const directoryHtml = await chatHtml(await chatSource({ __DIRECTORY_BUILD__: "true" }));
 const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);

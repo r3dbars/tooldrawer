@@ -1,4 +1,4 @@
-import { begin, metric } from "../ui/metrics.js";
+import { begin, metric, outcome, reporting } from "../ui/metrics.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { sortNotes } from "./notes.js";
 import { samples, openReview } from "./review.js";
@@ -113,6 +113,7 @@ export function mountDrawer(tool, options) {
     warn(retry.onclick ? "Stopped. You can try again." : "Stopped.");
   }
   function reset(preserveInput = false) {
+    container.querySelector(".td-feedback")?.remove();
     job?.abort();
     job = retry.onclick = null;
     if (preserveInput !== true) edited = false;
@@ -137,7 +138,9 @@ export function mountDrawer(tool, options) {
   }
   async function run(work, source = "step", inputs) {
     if (job) return;
-    const finish = begin(tool.id, source, inputs);
+    container.querySelector(".td-feedback")?.remove();
+    const finish = begin(tool.id, source, inputs),
+      quality = outcome("quality", tool.id);
     const local = (job = new AbortController()),
       signal = local.signal,
       start = urls.length;
@@ -153,6 +156,11 @@ export function mountDrawer(tool, options) {
       signal,
       mode: mode?.value,
       run,
+      measure(check, items, issues = 0) {
+        const n = (v) => Number.isSafeInteger(v) && v >= 0 && v <= 1e6;
+        if (!signal.aborted && typeof check === "string" && n(items) && n(issues))
+          quality("checked", { check, items, issues });
+      },
       cleanup(f) {
         if (signal.aborted) f();
         else disposers.push(f);
@@ -176,6 +184,7 @@ export function mountDrawer(tool, options) {
         body.replaceChildren(...nodes);
       },
     };
+    if (!reporting()) ctx.measure = undefined;
     ctx.status("Opening locally…");
     view();
     try {
@@ -188,7 +197,8 @@ export function mountDrawer(tool, options) {
       options.onCacheChanged?.();
     } catch (e) {
       if (!signal.aborted) {
-        finish(executionBlocked(e) ? "blocked" : "failed", {stage:"work"}, e);
+        const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
+        finish(executionBlocked(e) ? "blocked" : timedOut ? "timeout" : "failed", {stage: face.hidden ? "work" : "load"}, e);
         local.abort();
         recordBlock(tool.id, executionBlocked(e) ? "runtime-blocked" : "processing");
         if (executionBlocked(e)) unavailable("Local processing blocked. Open ");
@@ -206,7 +216,7 @@ export function mountDrawer(tool, options) {
       }
     }
   }
-  const acceptFiles = (files, sample = false, pasted = false) => {
+  const acceptFiles = (files, sample = false, pasted = false, again = false) => {
     if (job || !canOpen()) return;
     if (face.hidden) return warn("Choose Start over before opening another file.");
     retry.onclick = null;
@@ -215,7 +225,7 @@ export function mountDrawer(tool, options) {
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
     retry.onclick = () => {
       if (face.hidden) reset(true);
-      acceptFiles(files, sample, pasted);
+      acceptFiles(files, sample, pasted, true);
     };
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
@@ -260,6 +270,7 @@ export function mountDrawer(tool, options) {
       }
     }, sample ? "sample" : pasted ? "paste" : "file", {
       layout:mode?.value,
+      retry:again || undefined,
       files:sample || pasted ? undefined : Math.min(files.length, 1000),
       mb:sample ? undefined : Math.min(10000, Math.ceil(files.reduce((n,f) => n + f.size, 0) / 1e6)),
     });

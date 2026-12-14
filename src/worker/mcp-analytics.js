@@ -1,6 +1,7 @@
 // PostHog MCP Analytics event contract. Only compiled tool names, descriptions,
 // bounded categories and server-generated identifiers cross the boundary.
 import { clientFamily, rpcSummary, sendPostHog } from "./observability.js";
+import { classifyIntent } from "../tools/intent-category.js";
 
 const names = new Map([
   ["initialize", "$mcp_initialize"],
@@ -79,6 +80,38 @@ function invalidReason(schema, args) {
   return "invalid_value";
 }
 
+// Intent comes from the find_tool query category only, otherwise from the
+// resolved live tool id. Raw queries never leave this function.
+const label = /^[a-z][a-z0-9_-]{0,39}$/;
+function intentOf(msg, info) {
+  const query = msg.params?.arguments?.query;
+  if (msg.params?.name === "find_tool" && typeof query === "string" && query.trim()) {
+    let category;
+    try {
+      category = classifyIntent(query);
+    } catch {
+      /* Fall through to unknown. */
+    }
+    return [typeof category === "string" && label.test(category) ? category : "unknown", "query"];
+  }
+  if (info.tool !== "none" && info.tool !== "home") return [info.tool, "tool"];
+  return ["unknown", "none"];
+}
+
+// Bounded reason a call found no usable tool: a search miss, a known tool
+// that is not available here, an unknown tool, or an unknown input key.
+function missingCapability(info, tool, reason) {
+  if (!tool) return "unknown_tool";
+  if (info.outcome === "no_matches") return "no_match";
+  if (info.outcome === "soon") return "unavailable";
+  if (info.outcome === "not_found") return "unknown_tool";
+  if (info.outcome === "-32602") {
+    if (reason === "unsupported_key") return "unknown_input_key";
+    if (reason === "unavailable" || reason === "unknown_tool") return reason;
+  }
+  return undefined;
+}
+
 export async function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
   if (
     env?.MCP_POSTHOG !== "on" ||
@@ -139,6 +172,8 @@ export async function mcpAnalytics(env, ctx, request, body, tools, server, hostH
             const args = msg.params?.arguments;
             const failed = ["error", "exception"].includes(info.outcome) || info.outcome.startsWith("-");
             const invalid = info.outcome === "-32602";
+            const reason = invalid ? info.reason ?? invalidReason(tool?.inputSchema, args) : undefined;
+            const [intent, intentSource] = intentOf(msg, info);
             Object.assign(props, {
               $mcp_tool_name: tool?.name || "unknown",
               $mcp_tool_description: tool?.description?.slice(0, 512),
@@ -146,7 +181,7 @@ export async function mcpAnalytics(env, ctx, request, body, tools, server, hostH
               $mcp_error_type: failed ? (invalid ? "validation" : "internal") : undefined,
               $mcp_error_message: failed
                 ? invalid
-                  ? invalidReason(tool?.inputSchema, args)
+                  ? reason
                   : info.outcome
                 : undefined,
               $mcp_input_keys: Object.keys(tool?.inputSchema.properties || {}).filter((k) =>
@@ -159,6 +194,9 @@ export async function mcpAnalytics(env, ctx, request, body, tools, server, hostH
               top_match: info.first,
               match_count: info.count,
               call_id: id,
+              intent,
+              intent_source: intentSource,
+              missing_capability: missingCapability(info, tool, reason),
             });
           }
           events.push({ id, visit: s.id, event: names.get(msg.method), data: props });

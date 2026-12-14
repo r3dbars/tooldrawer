@@ -77,9 +77,13 @@ function showSave(ok) {
 export function save(blob, name) {
   const report = outcome("export");
   const kind = blob.type.split("/")[0];
-  report("requested",{format:["audio","video","image","text","application"].includes(kind)?kind:"other",
-    bytes_mb:Math.min(1024,Math.ceil(blob.size/1e6))});
-  if (hostSave) return hostSave(blob, name).then(showSave);
+  const info = {
+    format: ["audio", "video", "image", "text", "application"].includes(kind) ? kind : "other",
+    bytes_mb: Math.min(1024, Math.ceil(blob.size / 1e6)),
+  };
+  if (hostSave) return hostSave(blob, name, report, info).then(showSave);
+  const start = performance.now();
+  report("requested", info);
   const a = el("a");
   a.download = name;
   a.href = URL.createObjectURL(blob);
@@ -87,7 +91,7 @@ export function save(blob, name) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-  report("browser_started");
+  report("browser_started", { ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))) });
   return showSave(true);
 }
 // A native chooser can return after host cancellation or a panel switch.

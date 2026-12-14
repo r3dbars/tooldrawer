@@ -203,6 +203,7 @@ export async function openReview(ctx, file, example) {
     if (thread) {
       const limit = Number(budget.value),
         selected = rankedLines(a, vectors, limit);
+      job.measure?.("thread_excerpts", a.length, selected.size ? 0 : 1);
       const checks = a.map(({ value, n }, i) => {
         const label = el("label", "review-option");
         const box = el("input");
@@ -231,6 +232,11 @@ export async function openReview(ctx, file, example) {
       refresh();
     } else {
       const changes = compare ? compareRows(a, b, vectors) : reviewNames(a, vectors, second.value);
+      job.measure?.(
+        compare ? "compare_changes" : "client_name_flags",
+        compare ? a.length + b.length : a.length,
+        compare ? changes.filter((c) => c[0] === "Review pair").length : changes.length,
+      );
       note.textContent = compare
         ? changes.length
           ? changes.length + " changes to review. Check suggested pairs against the originals."

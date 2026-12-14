@@ -1,4 +1,4 @@
-import { metric, connected } from "./metrics.js";
+import { metric, connected, bindCall } from "./metrics.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./library.js";
 import { resolveTool, toolById } from "../tools/registry.js";
@@ -39,13 +39,16 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (pending.length > 8) pending.shift();
   }
   function launchFailed() {
+    bindCall();
     metric("host", "launch_failed", {tool:"home"});
     hostNotice("Couldn’t open that tool. Use Switch tool to choose another.", true);
     return true;
   }
   function applyToolPayload(payload, fallback, source, call_id) {
+    if (source) bindCall();
     if (payload?.isError || payload?.status === "not_found" || payload?.status === "soon") return launchFailed();
     const hint = payload?.tab ?? payload?.tool_id ?? fallback;
+    // A new request drops the previous call until its own result is accepted.
     if (hint === "home") {
       if (source) metric("host", source, { tool: "home", call_id });
       if (source === "input") track({ id: "home" });
@@ -96,8 +99,11 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       return true;
     }
     const prev = lastPrefill?.id === id ? lastPrefill : null;
+    // Attribute later runs only to a result that was accepted and applied.
+    const bind = () => { if (source === "result" && call_id) bindCall(id, call_id); };
     if (prev && (!text || text === prev.text) && (!voice || voice === prev.voice)) {
       if (source) metric("host", "unchanged", {tool:id, call_id});
+      if (state.activeTab === id && prev.revision === state.panelRevision) bind();
       return true;
     }
     // A new request must restore both supplied fields, even after local edits.
@@ -114,8 +120,11 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     }
     if (input.text || input.voice) {
       const applied = state.mountedTools.get(id).applyInput?.(input, { host: true });
-      if (applied !== false) hostNotice(toolById(id).label + " updated");
+      if (applied === false) return true;
+      hostNotice(toolById(id).label + " updated");
     }
+    lastPrefill.revision = state.panelRevision;
+    bind();
     return true;
   }
 
@@ -205,12 +214,14 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   window.addEventListener("openai:set_globals", onGlobals);
   let closed = false;
   const cancel = () => {
+    bindCall();
     metric("host","cancel");
     supersedeInputs();
     stopActiveTool();
   };
   app.addEventListener("toolcancelled", cancel);
   app.onteardown = () => {
+    bindCall();
     if (closed) return {};
     closed = true;
     metric("host","closed");

@@ -1,3 +1,4 @@
+import { intercepted } from "./capture-metrics.mjs";
 import { test as base, expect } from "@playwright/test";
 import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer } from "node:http";
@@ -50,11 +51,11 @@ export const test = base.extend({
         } });
       });
     }
-    const errors = [];
+    const errors = [], writes = [];
     page.on("pageerror", error => errors.push(error.message));
     page.on("request", request => {
       if (!["GET", "HEAD", "OPTIONS"].includes(request.method()))
-        errors.push(request.method() + " " + new URL(request.url()).origin);
+        writes.push(request);
     });
     await page.addInitScript(() => {
       // Never touch the machine's clipboard. Keep the actual audio element and decoder.
@@ -78,6 +79,9 @@ export const test = base.extend({
     if (!page.isClosed()) {
       const log = await page.evaluate(() => window.mediaLog).catch(() => []);
       if (log?.length) await info.attach("playback.json", { body: JSON.stringify(log, null, 2), contentType: "application/json" });
+    }
+    for (const request of writes) {
+      if (!intercepted.has(request)) errors.push(request.method() + " " + new URL(request.url()).origin);
     }
     expect(errors, "Uncaught errors or unexpected writes").toEqual([]);
   },

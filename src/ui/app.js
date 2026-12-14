@@ -1,4 +1,5 @@
-import { opened, startMetrics, metric, outcome } from "./metrics.js";
+import { opened, startMetrics, metric, outcome, reporting } from "./metrics.js";
+import { classifyIntent } from "../tools/intent-category.js";
 import { assetBase } from "../tools/examples.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";
@@ -210,6 +211,45 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   }
 }
 
+// One-tap "was this helpful" for opted-in visitors. Sends only the vote,
+// tied to the run that produced the result. Never blocks the tool.
+function offerFeedback(panel, id) {
+  try {
+    if (!reporting()) return;
+    panel.querySelector(":scope > .td-feedback")?.remove();
+    const report = outcome("feedback", id);
+    const box = document.createElement("div");
+    box.className = "td-feedback";
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Was this result helpful?");
+    const label = document.createElement("span");
+    label.textContent = "Helpful?";
+    label.setAttribute("aria-live", "polite");
+    box.append(label);
+    let voted = false;
+    for (const [action, glyph, name] of [["helpful", "👍", "Helpful"], ["unhelpful", "👎", "Not helpful"]]) {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = glyph;
+      b.setAttribute("aria-label", name);
+      b.title = name;
+      b.addEventListener("click", () => {
+        if (voted) return;
+        voted = true;
+        box.querySelectorAll("button").forEach((x) => x.remove());
+        label.textContent = "Thanks";
+        label.tabIndex = -1;
+        label.focus({preventScroll:true});
+        try { report(action); } catch {}
+      });
+      box.append(b);
+    }
+    panel.append(box);
+  } catch {
+    /* Feedback is optional. */
+  }
+}
+
 function nudge() {
   if (!state.standalone || state.nudged || !standaloneBar) return;
   state.nudged = true;
@@ -245,6 +285,7 @@ function ensureTool(id) {
       onResult() {
         if (app && state.activeTab === id) hostNotice(def.label + " result ready");
         nudge();
+        offerFeedback(panel, id);
       },
       openLocal(id, payload) {
         setActiveTab(id, true);
@@ -625,6 +666,10 @@ function chooseTool(id) {
   if (!toolById(id)) return;
   state.chosePanel = true;
   state.panelRevision = (state.panelRevision || 0) + 1;
+  if (drawerSearch.value.trim()) {
+    const rank = [...drawerList.querySelectorAll("button.dr-item")].findIndex(b => b.dataset.tool === id) + 1;
+    if (rank) metric("action_taken", "tool_card", {tool:id, rank, intent:classifyIntent(drawerSearch.value)});
+  }
   if (id !== state.activeTab) setActiveTab(id, true);
   closeDrawer({ focusSwitcher: true });
 }
@@ -652,7 +697,11 @@ function setupDrawer() {
   });
 
   drawerSearch.addEventListener("change", () => {
-    if (drawerSearch.value.trim()) metric("action_taken",drawerCount.textContent.startsWith("0 ") ? "search_empty" : "search_hit");
+    if (!drawerSearch.value.trim()) return;
+    const matches = drawerList.querySelectorAll("button.dr-item").length;
+    metric("action_taken", matches ? "search_hit" : "search_empty", {
+      matches, intent: classifyIntent(drawerSearch.value), fallback: !!state.suggestions.length,
+    });
   });
   drawerSearch.addEventListener("input", () => {
     state.drawerQuery = drawerSearch.value;

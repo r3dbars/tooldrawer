@@ -1,0 +1,121 @@
+// Read a bounded PostHog export locally. No credentials, network or model access.
+import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { randomUUID } from "node:crypto";
+import { exportQuery, connectorRows, normalizeProperties } from "./analytics/export.mjs";
+import { journeys } from "./analytics/journeys.mjs";
+import { scoreRuns } from "./analytics/runs.mjs";
+import { regressions } from "./analytics/regressions.mjs";
+import { handoffs, MAX_EVENTS, mcpClient } from "./analytics/handoffs.mjs";
+import { experiments } from "./analytics/experiments.mjs";
+import { gaps } from "./analytics/gaps.mjs";
+import { performanceReport } from "./analytics/performance.mjs";
+import { quality } from "./analytics/quality.mjs";
+import { navigation } from "./analytics/navigation.mjs";
+import { eventSchema } from "../src/worker/observability.js";
+
+const allowed = new Set(["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(k => "td_" + k)]);
+function rows(input) {
+  const data = typeof input?.results === "string" ? connectorRows(input.results) :
+    Array.isArray(input) ? input : input?.results;
+  if (!Array.isArray(data) || data.length > MAX_EVENTS || input?.hasMore || input?.next)
+    throw Error("Expected a complete, bounded export");
+  const seen = new Set(), events = [];
+  for (let row of data) {
+    if (Array.isArray(row)) {
+      if (row.length !== input.columns?.length) throw Error("Incomplete export row");
+      row = Object.fromEntries(input.columns.map((key,i) => [key, row[i]]));
+    }
+    const { uuid, event, timestamp, distinct_id } = row ?? {};
+    let p = row?.properties ?? row;
+    if (typeof p === "string") p = JSON.parse(p);
+    if (!allowed.has(event) || !p || !/^[a-f0-9]{7,40}$/.test(p.release) || p.audit_release ||
+        typeof uuid !== "string" || !uuid || typeof timestamp !== "string" || !Number.isFinite(Date.parse(timestamp)) ||
+        typeof distinct_id !== "string" || !distinct_id || seen.has(uuid)) continue;
+    seen.add(uuid);
+    events.push({ uuid, event, timestamp, distinct_id, properties:normalizeProperties(p) });
+  }
+  return { events, skipped:data.length - events.length };
+}
+
+export function report(current, baseline) {
+  const { events, skipped } = rows(current);
+  const previous = baseline ? rows(baseline) : null;
+  const runs = scoreRuns(events);
+  const regression = previous ? regressions(events, previous.events) : null;
+  const demand = gaps(events);
+  const results = quality(events);
+  const funnel = handoffs(events);
+  const activity = journeys(events);
+  const performance = performanceReport(events);
+  const clients = {};
+  for (const {event, properties:p} of events) {
+    if (event !== "$mcp_tool_call") continue;
+    const family = mcpClient(p.$mcp_client_name);
+    const row = clients[family] ??= {calls:0, continued:0, rejected:0, offered:0};
+    row.calls++;
+    if (p.session_evidence === "continued") row.continued++;
+    if (p.outcome === "-32602") row.rejected++;
+    if (p.outcome === "panel_offered") row.offered++;
+  }
+  const next = [];
+  if (!events.length) next.push("No eligible events. Check the window, release and delivery before interpreting traffic.");
+  if (funnel.offered && !funnel.run_started)
+    next.push("No linked panel starts. Verify consent, collector origin, call IDs and host delivery before investigating abandonment.");
+  for (const r of (regression?.regressions ?? []).slice(0, 5)) next.push(r.advice);
+  for (const r of runs.rows.filter(r => r.unknown >= 3))
+    next.push(`Check ${r.tool} on ${r.surface} for ${r.unknown} unmatched starts. Exclude cutoff effects, duplicate endings and delivery loss before reproducing interruption.`);
+  for (const r of results.feedback.filter(r => r.unhelpful >= 3))
+    next.push(`Reproduce ${r.tool} with synthetic inputs. Compare ${r.unhelpful} negative votes out of ${r.total} with output checks and export outcomes.`);
+  for (const r of demand.comparison.filter(r => r.total >= 3).slice(0,3))
+    next.push(`Review ${r.category} discovery misses with synthetic queries across editions, including unsupported arguments and unavailable tools.`);
+  if (!next.length) next.push("No priority crossed the evidence threshold. Check coverage before changing defaults.");
+  return {
+    coverage: { accepted: events.length, skipped, baseline:previous?.events.length ?? null, baseline_skipped:previous?.skipped ?? null },
+    next,
+    clients, journeys:activity, handoffs:funnel, runs, quality:results, performance,
+    demand, navigation:navigation(events), experiments:experiments(events), regression,
+    interpretation:[
+      "A session ID groups requests. A visit ID groups opt-in reports. Neither identifies a person.",
+      "Panel offers, observed starts, completed steps, explicit feedback and save acknowledgments answer different questions.",
+      "Review flags include possible duplicates and missing detections. Confirm correctness on known fixtures.",
+      "Reproduce, add a regression test and compare like-for-like releases. Require approval before publishing.",
+    ],
+  };
+}
+
+// Show the entire handoff without relying on customer traffic.
+export function example() {
+  const call_id = randomUUID(), visit = randomUUID(), run = randomUUID(), session = randomUUID();
+  return [
+    ["$mcp_tool_call", { $mcp_tool_name:"find_tool", route:"search", outcome:"matches", top_match:"voice", tool:"none" }],
+    ["$mcp_tool_call", { $mcp_tool_name:"read_aloud", route:"direct", outcome:"panel_offered", call_id }],
+    ["td_host", { action:"result", call_id }],
+    ["td_run_started", { action:"script", call_id, run }],
+    ["td_run_finished", { action:"ready", call_id, run, ms:1500, warm:false, backend:"wasm", load_ms:800 }],
+    ["td_feedback", { action:"helpful", run }],
+    ["td_export", { action:"host_confirmed", run }],
+  ].map(([event, p], i) => ({
+    event, uuid:randomUUID(), timestamp:new Date(1700000000000 + i * 1000).toISOString(), distinct_id:i < 2 ? session : visit,
+    properties:{ release:"deadbeef", tool:"voice", surface:i < 2 ? "mcp" : "panel",
+      ...(i < 2 && { $session_id:session, session_evidence:"continued" }), ...p },
+  }));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [input, baseline] = process.argv.slice(2);
+  const read = async file => JSON.parse(await readFile(file, "utf8"));
+  try {
+    if (!input) throw Error();
+    if (input === "--query") {
+      console.log(exportQuery(baseline === "--baseline"));
+      process.exit(0);
+    }
+    const demo = input === "--demo";
+    const result = report(demo ? example() : await read(input), baseline ? await read(baseline) : undefined);
+    console.log(JSON.stringify({ source:demo ? "synthetic" : "export", ...result }, null, 2));
+  } catch {
+    console.error("Usage: npm run analytics:report -- --demo | current.json [baseline.json]. Use complete JSON event arrays up to 200,000 rows per window.");
+    process.exitCode = 1;
+  }
+}

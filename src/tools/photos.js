@@ -44,6 +44,7 @@ export async function trace(ctx, file) {
   original.width = 0;
   const { width, height } = photo;
   const edges = await infer(ctx, "trace", { width, height, rgb: pixels(photo).data });
+  ctx.measure?.("trace_blank_outline", 1, edges.some((v) => v > 0.53) ? 0 : 1);
   const outline = canvas(width, height);
   const g = outline.getContext("2d");
   const paper = g.createImageData(width, height);
@@ -90,10 +91,21 @@ export async function trace(ctx, file) {
 
 // MI-GAN uses a white keep mask. Expand its working area but apply the
 // generated pixels only to the user's original selection, including taps.
-export function composite(data, output, mask) {
+export function composite(data, output, mask, measure) {
   const n = mask.length / 4;
-  for (let i = 0; i < n; i++)
-    if (mask[i * 4 + 3]) for (let c = 0; c < 3; c++) data[i * 4 + c] = output[i + c * n];
+  let marked = 0, changed = 0;
+  for (let i = 0; i < n; i++) {
+    if (!mask[i * 4 + 3]) continue;
+    marked++;
+    let differs = false;
+    for (let c = 0; c < 3; c++) {
+      const value = output[i + c * n];
+      if (measure && Math.abs(data[i * 4 + c] - value) > 1) differs = true;
+      data[i * 4 + c] = value;
+    }
+    if (differs) changed++;
+  }
+  measure?.("erase_unchanged_selection", 1, marked && changed / marked < 0.05 ? 1 : 0);
 }
 export async function erase(ctx, file) {
   const source = await raster(file, true);
@@ -183,7 +195,7 @@ export async function erase(ctx, file) {
     draw();
     const result = await infer(job, "erase", { width, height, rgb: original.data, mask: keep });
     job.signal.throwIfAborted();
-    composite(original.data, result, selection.data);
+    composite(original.data, result, selection.data, job.measure);
     m.putImageData(original, 0, 0);
     g.drawImage(mask, 0, 0);
     compare.textContent = "Show original";
@@ -204,6 +216,7 @@ export async function upscale(ctx, file) {
   try {
     const luma = await infer(ctx, "upscale", { width, height, rgb: pixels(source).data });
     ctx.signal.throwIfAborted();
+    ctx.measure?.("upscale_invalid_detail", 1, luma.length === width * height * 9 ? 0 : 1);
     const photo = canvas(width * 3, height * 3);
     photo.className = "";
     const g = photo.getContext("2d");

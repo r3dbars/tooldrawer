@@ -1,3 +1,4 @@
+import { intentCategories } from "../tools/intent-category.js";
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 import { TOOLS_CATALOG } from "./catalog.js";
 
@@ -22,7 +23,7 @@ export function clientFamily(name) {
 }
 
 const results = new WeakMap();
-export function tagReply(response, result, code) {
+export function tagReply(response, result, code, reason) {
   const data = result?.structuredContent;
   const outcome = code
     ? String(code)
@@ -37,7 +38,7 @@ export function tagReply(response, result, code) {
           : result?._meta?.ui
             ? "panel_offered"
             : "ok";
-  results.set(response, [outcome, data?.readyNow?.length || 0, data?.readyNow?.[0]?.id]);
+  results.set(response, [outcome, data?.readyNow?.length || 0, data?.readyNow?.[0]?.id, reason]);
   return response;
 }
 
@@ -61,7 +62,7 @@ export function rpcSummary(msg, response) {
       : mode === "direct"
         ? live.find((t) => t.mcpToolName === name)?.id
         : undefined;
-  const [outcome, count, first] = results.get(response) || [
+  const [outcome, count, first, reason] = results.get(response) || [
     response?.status === 202 ? "notification" : "exception",
     0,
   ];
@@ -75,6 +76,7 @@ export function rpcSummary(msg, response) {
           : "launch";
   return {
     method,
+    reason: ["unsupported_key", "unavailable", "unknown_tool"].includes(reason) ? reason : undefined,
     mode: outcome === "-32602" ? "rejected" : mode,
     tool: ids.has(id) ? id : "none",
     outcome,
@@ -114,6 +116,8 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
 
 // Only allow documented discovery routes, never the raw request path or query.
 const discoveryRoutes = new Map([
+  ["/.well-known/agent-skills/index.json", "agent_skills_index"],
+  ["/.well-known/agent-skills/tooldrawer/SKILL.md", "agent_skill"],
   ["/robots.txt", "robots"],
   ["/sitemap.xml", "sitemap"],
   ["/tools.json", "catalog"],
@@ -149,6 +153,9 @@ export function observeDiscovery(env, path, method, host, tool) {
 }
 
 const actions = {
+  quality: ["checked"],
+  feedback: ["helpful", "unhelpful"],
+  artifact: ["restored"],
   page_viewed: ["home", "app", "panel"],
   action_taken: [
     "tour_skip",
@@ -162,6 +169,7 @@ const actions = {
     "sample",
     "cache_clear", "cache_failed", "favorite", "unfavorite", "recent_clear",
     "tour_start", "tour_replay", "setup_host", "install_open", "library_filter",
+    "tab_request", "tab_denied", "tab_missing_audio", "tab_started", "tab_failed",
     "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "picker_cancel",
   ],
   host: [
@@ -205,6 +213,23 @@ const actions = {
   ],
 };
 const options = {
+  intent: intentCategories,
+  check: [
+    "expression_frames", "sticker_output", "form_destinations", "handwriting_lines", "product_regions", "note_groups",
+    "extract_pages", "redact_text_auto", "redact_auto", "redact_export_fixes", "sheet_rows", "receipt_rows", "sheet_fixes",
+    "speech_word_times", "speaker_turn_times", "speaker_word_coverage", "clip_passage_times", "sound_label_frames",
+    "subtitle_cue_translations", "audio_edit_first_preview", "ocr_pages_without_words", "face_photos_without_detection",
+    "face_photos_export_unmasked", "face_photos_masks_adjusted", "contacts_merge_suggested", "receipts_unmatched_rows",
+    "private_copy_names", "estimate_lines", "estimate_related", "audiobook_chapters", "queue_sections", "ticket_steps",
+    "feedback_themes", "search_words", "search_related", "clean_audio_output", "clip_words", "caption_rows",
+    "trace_blank_outline", "erase_unchanged_selection", "upscale_invalid_detail", "attention_flat_map", "grab_empty_mask",
+    "board_default_corners", "charts_pages_without_figures", "takes_without_markers", "thread_excerpts", "compare_changes",
+    "client_name_flags", "ocr_pages", "cutout_images",
+  ],
+  error: ["no_captions", "lookup_blocked", "busy", "video_unavailable", "other", "bad_json"],
+  experiment: ["voice_startup"],
+  variant: ["control", "treatment"],
+  return_band: ["first", "same_day", "week", "month", "later", "unknown"],
   layout: ["receipts", "table"],
   target: ["claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
   browser: ["chrome", "safari", "firefox", "edge", "other"],
@@ -221,6 +246,7 @@ const options = {
   format: ["audio", "video", "image", "text", "application", "other"],
 };
 const binary = new Set([
+  "hidden", "edited", "regenerated", "retry", "silent", "mirror_fallback",
   "gpu",
   "fallback",
   "worker",
@@ -234,6 +260,9 @@ const binary = new Set([
   "saveData",
 ]);
 const numeric = {
+  items: 1000000, issues: 1000000, rank: 1000, words: 1000000, cues: 1000000, status: 599,
+  heap_pct: 100, long_tasks: 100, blocked_ms: 600000, read_ms: 86400000, decode_ms: 86400000,
+  import_ms: 86400000, init_ms: 86400000, load_ms: 86400000, download_ms: 86400000, verify_ms: 86400000, encode_ms: 86400000, transfer_kb: 10000000, threads: 64,
   ms: 86400000,
   compute_ms: 86400000,
   first_ms: 86400000,
@@ -268,13 +297,14 @@ export function validEvent(e) {
     !e.edition ||
     !e.visit ||
     !e.id ||
-    (e.event.startsWith("run_") && !e.run)
+    (e.event === "quality" && (!e.check || e.items == null || e.issues == null)) ||
+    ((e.event.startsWith("run_") || ["feedback","quality","artifact"].includes(e.event)) && !e.run)
   )
     return false;
   return Object.entries(e).every(([key, value]) => {
     if (["event", "action", "tool"].includes(key)) return true;
-    if (key === "call_id" && (e.surface !== "panel" || e.event !== "host")) return false;
-    if (["id", "visit", "run", "workflow", "call_id"].includes(key)) return typeof value === "string" && uuid.test(value);
+    if (key === "call_id" && (e.surface !== "panel" || !["host", "run_started", "run_finished"].includes(e.event))) return false;
+    if (["id", "visit", "run", "workflow", "call_id", "retry_of"].includes(key)) return typeof value === "string" && uuid.test(value);
     if (binary.has(key)) return typeof value === "boolean";
     if (Object.hasOwn(numeric, key)) return Number.isInteger(value) && value >= 0 && value <= numeric[key];
     return Object.hasOwn(options, key) && options[key].includes(value);

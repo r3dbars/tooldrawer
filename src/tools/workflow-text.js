@@ -35,6 +35,7 @@ async function privateCopy(ctx, pages) {
     ctx.signal.throwIfAborted();
     return null;
   });
+  ctx.measure?.("private_copy_names", new Set(detected?.flat()).size, detected === null ? 1 : 0);
   const names = editor([...new Set(detected?.flat())].join("\n"), "Names to hide, one per line");
   const results = el("div", "wf-list");
   names.oninput = () => results.replaceChildren();
@@ -95,6 +96,7 @@ export function compareLines(pages, items, suggestions) {
     })
     .join("\n\n");
 }
+const unclear = (text) => (text.match(/ — Unclear$/gm) || []).length;
 function estimates(ctx, pages) {
   const defaults = pages
     .flatMap((p) => p.text.split("\n"))
@@ -113,7 +115,10 @@ function estimates(ctx, pages) {
       .split("\n")
       .map((t) => t.trim())
       .filter(Boolean);
-    result.replaceChildren(...(items.length ? [report(ctx, compareLines(pages, items))] : []));
+    if (!items.length) return result.replaceChildren();
+    const text = compareLines(pages, items);
+    ctx.measure?.("estimate_lines", items.length * pages.length, unclear(text));
+    result.replaceChildren(report(ctx, text));
   }
   const related = button("Related wording", () =>
     ctx.run(async (job) => {
@@ -141,7 +146,9 @@ function estimates(ctx, pages) {
         });
         matches.set(term, byPage);
       });
-      result.replaceChildren(report(ctx, compareLines(pages, items, matches)));
+      const text = compareLines(pages, items, matches);
+      job.measure?.("estimate_related", items.length * pages.length, unclear(text));
+      result.replaceChildren(report(ctx, text));
     }),
   );
   terms.oninput = () => result.replaceChildren();
@@ -168,6 +175,8 @@ function assemble(ctx, pages) {
     () => {
       const chosen = pages.filter((p) => p.keep && p.area.value.trim());
       if (!chosen.length) return result.replaceChildren(note("Include at least one nonempty section."));
+      const empty = pages.filter((p) => p.keep && !p.area.value.trim()).length;
+      if (!ticket) ctx.measure?.("queue_sections", chosen.length, empty);
       if (!ticket)
         return narrate(ctx, chosen.map((p, i) => "Chapter " + (i + 1) + ".\n" + p.area.value).join("\n\n"));
       const steps = chosen.map((p, i) => i + 1 + ". " + p.area.value);
@@ -175,6 +184,7 @@ function assemble(ctx, pages) {
         .join("\n")
         .split("\n")
         .filter((s) => /error|fail|exception|denied|timeout/i.test(s));
+      ctx.measure?.("ticket_steps", chosen.length, errors.length ? 0 : 1);
       result.replaceChildren(
         report(
           ctx,
@@ -233,6 +243,7 @@ export async function feedback(ctx, file) {
 
 async function groupFeedback(ctx, notes, positions) {
   const groups = groupNotes(await infer(ctx, "cluster", notes));
+  ctx.measure?.("feedback_themes", notes.length, groups.filter((g) => g.length === 1).length);
   const out = el("div"),
     list = el("div", "wf-list");
   const enabled = notes.map(() => true);
@@ -334,6 +345,7 @@ function search(ctx, pages) {
       .filter((p) => p.score >= (semantic ? 0.35 : 0.4))
       .sort((a, b) => b.score - a.score)
       .slice(0, 25);
+    job.measure?.(semantic ? "search_related" : "search_words", passages.length, ranked.length ? 0 : 1);
     const selection = new Map();
     list.replaceChildren(
       note(

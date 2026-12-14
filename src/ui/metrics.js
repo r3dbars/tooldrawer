@@ -2,6 +2,9 @@
 // tool arguments, media or user identifiers. A panel opts in for this view only.
 import { directoryBuild } from "../edition.js";
 
+import { watchPressure } from "./pressure.js";
+import { returnBand } from "./return-band.js";
+
 const key = "td-metrics-v1";
 let panel = false,
   tool = "home",
@@ -13,6 +16,30 @@ let queue = [],
   errors = 0,
   capabilities;
 const runs = new Map(), workflows = new Map();
+const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
+let binding;
+export const reporting = () => !!visit;
+
+export function bindCall(id, call) {
+  binding = visit && panel && id && call ? { id, call } : undefined;
+}
+
+export function rememberArtifact(take) {
+  if (visit && runs.has("voice")) artifacts.set(take, { visit, run: runs.get("voice") });
+}
+
+export function restoreArtifact(take) {
+  const saved = artifacts.get(take);
+  if (visit && saved?.visit === visit) {
+    runs.set("voice", saved.run);
+    workflows.set("voice", saved.run);
+    outcome("artifact", "voice")("restored");
+  } else {
+    runs.delete("voice");
+    workflows.delete("voice");
+  }
+}
+
 function flush() {
   clearTimeout(timer);
   timer = null;
@@ -21,15 +48,20 @@ function flush() {
   queue = [];
   try {
     if (!panel && localStorage.getItem(key) !== "on") return;
-    fetch(panel ? "https://tooldrawer.app/api/events" : "/api/events", {
-      method: "POST",
-      credentials: "omit",
-      referrerPolicy: "no-referrer",
-      keepalive: true,
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(events),
-      redirect: "error",
-    }).catch(() => {});
+    // Only fixed ASCII labels, UUIDs and numbers reach this queue.
+    while (events.length) {
+      const batch = events.splice(0, 8);
+      while (batch.length > 1 && JSON.stringify(batch).length > 8192) events.unshift(batch.pop());
+      fetch(panel ? "https://tooldrawer.app/api/events" : "/api/events", {
+        method: "POST",
+        credentials: "omit",
+        referrerPolicy: "no-referrer",
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(batch),
+        redirect: "error",
+      }).catch(() => {});
+    }
   } catch {
     /* Offline, unsupported or blocked by the host. */
   }
@@ -39,7 +71,12 @@ function enable(on) {
   clearTimeout(timer);
   timer = visit = null;
   queue = [];
+  bindCall();
+  for (const stop of observers) stop.cancel();
+  observers.clear();
+  failed.clear();
   runs.clear();
+  globalThis.document?.querySelectorAll?.(".td-feedback").forEach(el => el.remove());
   workflows.clear();
   if (!on) {
     if (!panel) try { sessionStorage.removeItem(key); } catch {}
@@ -143,7 +180,7 @@ export function startMetrics(page, embedded = false) {
     window.addEventListener(event, () => {
       if (visit && errors++ < 3) metric("issue", event === "error" ? "script" : "promise");
     });
-  metric("page_viewed", page);
+  metric("page_viewed", page, visit && !panel ? { return_band: returnBand(localStorage) } : {});
 }
 
 export function offerPanelMetrics(settings) {
@@ -159,12 +196,13 @@ export function offerPanelMetrics(settings) {
   };
   label.append(
     box,
-    " Share tool use, device capabilities, timing and error categories with ToolDrawer, PostHog and Sentry for this panel. No files or chat content.",
+    " Share tool use, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel. No files or chat content.",
   );
   settings.append(label);
 }
 
 export function opened(id, action) {
+  if (id !== tool) bindCall();
   tool = id;
   metric("tool_opened", action);
 }
@@ -188,15 +226,23 @@ export function begin(id, action, data = {}) {
   } catch {
     return () => {};
   }
+  const stop = watchPressure();
+  observers.add(stop);
+  const retry_of = data.retry ? failed.get(id) : undefined;
+  failed.delete(id);
+  const call_id = binding?.id === id ? binding.call : undefined;
+  bindCall();
   runs.set(id, run);
-  if (action !== "step" || !workflows.has(id)) workflows.set(id, run);
-  data = { ...data, workflow: workflows.get(id) };
+  if ((!retry_of && action !== "step") || !workflows.has(id)) workflows.set(id, run);
+  data = { ...data, retry_of, call_id, workflow: workflows.get(id) };
   const start = performance.now();
   metric("run_started", action, { ...data, tool: id, run });
   let done = false;
   return (result, info = {}, err) => {
     if (done || active !== visit) return;
     done = true;
+    observers.delete(stop);
+    if (runs.get(id) === run && ["failed", "timeout", "blocked"].includes(result)) failed.set(id, run);
     const problem =
       !err ? undefined :
       ({
@@ -215,6 +261,7 @@ export function begin(id, action, data = {}) {
     metric("run_finished", result, {
       ...data,
       ...info,
+      ...stop(),
       tool: id,
       run,
       problem,
@@ -223,9 +270,8 @@ export function begin(id, action, data = {}) {
   };
 }
 
-export function outcome(event) {
-  const id = tool,
-    run = runs.get(id),
+export function outcome(event, id = tool) {
+  const run = runs.get(id),
     workflow = workflows.get(id),
     active = visit;
   return (action, data) => {

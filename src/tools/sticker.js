@@ -117,6 +117,7 @@ async function expressions(ctx, file) {
       if (scores) seq.push(Object.fromEntries(scores.map((s) => [s.categoryName, s.score])));
       else seq.push(null);
     }
+    ctx.measure?.("expression_frames", seq.length, seq.filter(s => !s).length);
     const first = seq.find(Boolean);
     if (!first) throw Error("No face found. Try a brighter, front-facing selfie.");
     let last = first;
@@ -153,6 +154,7 @@ export async function sticker(ctx, file, example) {
   }
   gif.finish();
   const blob = new Blob([gif.bytes()], { type: "image/gif" });
+  ctx.measure?.("sticker_output", 1, blob.size > 6 ? 0 : 1);
   const preview = el("img", "photo-preview dumpling");
   preview.alt = "Animated dumpling reaction";
   preview.src = ctx.url(blob);

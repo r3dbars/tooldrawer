@@ -103,6 +103,7 @@ export async function scanFiles(ctx, files, visit) {
   let worker, currentName;
   const redact = ["redact", "searchable-pdf"].includes(ctx.tool.id);
   const retained = [];
+  let scanned = 0, blank = 0;
   async function scan(source, name) {
     ctx.signal.throwIfAborted();
     currentName = name;
@@ -123,6 +124,8 @@ export async function scanFiles(ctx, files, visit) {
     const data = await recognize(input);
     ctx.signal.throwIfAborted();
     const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
+    scanned++;
+    if (!data.text.trim()) blank++;
     await visit({ name, canvas: redact ? canvas : undefined, text: data.text.trim(), lines });
   }
   async function recognize(input) {
@@ -202,6 +205,7 @@ export async function scanFiles(ctx, files, visit) {
         await visit({ name: file.name, text: await file.text() });
       else await scan(file, file.name);
     }
+    if (scanned) ctx.measure?.("ocr_pages", scanned, blank);
     if (retained.length) ctx.cleanup(() => retained.forEach(release));
   } catch (error) {
     retained.forEach(release);
@@ -233,6 +237,7 @@ export async function cutout(ctx, file) {
   const { width, height } = original;
   const url = ctx.url(await png(original, true));
   const blob = await infer(ctx, "cutout", url);
+  ctx.measure?.("cutout_images", 1, blob?.size ? 0 : 1);
   const stage = el("div", "checker"),
     pic = el("img"),
     before = el("img", "before"),

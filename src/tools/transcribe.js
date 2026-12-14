@@ -294,7 +294,7 @@ export function createTranscribeTool({
     recovery.hidden = !take;
   }
   $("#tx-retry").onclick = () => {
-    if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind);
+    if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind, {retry:true});
   };
   $("#tx-discard").onclick = () => {
     keepTake(null);
@@ -475,7 +475,7 @@ export function createTranscribeTool({
     setProgress(0, "Looking for captions…");
     progPct.hidden = true;
     const finish = begin("transcribe", "captions");
-    let reason = "failed";
+    let reason = "failed", info = {stage:"read"};
     const timeout = setTimeout(() => current.abort(), 18000);
     let failure = "Couldn’t load captions. Try again or paste the transcript below.";
     try {
@@ -483,7 +483,10 @@ export function createTranscribeTool({
         signal: current.signal, credentials: "omit", referrerPolicy: "no-referrer",
       });
       const data = await response.json().catch(() => null);
+      info.status = response.status;
       if (!response.ok || !data?.cues?.length) {
+        info.error = ["no_captions","lookup_blocked","busy","video_unavailable"].includes(data?.error) ? data.error : data ? "other" : "bad_json";
+        if (data?.cues && !data.cues.length) reason = "empty";
         if (data?.error === "no_captions") reason = "empty";
         if (data?.error === "lookup_blocked") reason = "blocked";
         if (data?.error === "busy") failure = "Too many requests. Try again in a minute.";
@@ -495,9 +498,9 @@ export function createTranscribeTool({
       if (job !== current) return;
       if (current.signal.aborted) throw Error();
       displayCaptions(id, data);
-      finish("ready");
+      finish("ready", {cues:data.cues.length});
     } catch {
-      finish(job !== current ? "cancelled" : current.signal.aborted ? "timeout" : reason, {stage:"read"});
+      finish(job !== current ? "cancelled" : current.signal.aborted ? "timeout" : reason, info);
       if (job === current) {
         issue.textContent = failure;
         issue.hidden = false;
@@ -514,7 +517,7 @@ export function createTranscribeTool({
     }
   };
 
-  async function transcribe(source, filename, kind) {
+  async function transcribe(source, filename, kind, extra) {
     if (busy || recorder || !canTranscribeHere()) return;
     sourceMode(false);
     lastTranscript = "";
@@ -522,9 +525,9 @@ export function createTranscribeTool({
     $(".yt-view")?.remove();
     outputEl.hidden = false;
     keepTake(null);
-    const finish = begin("transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready});
+    const finish = begin("transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,...extra});
     const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
-    let processed = 0, compute = 0;
+    let processed = 0, compute = 0, mark = performance.now();
     const take = kind ? { blob: source, name: filename, kind } : null;
     const current = job = new AbortController();
     setBusy(true);
@@ -561,10 +564,13 @@ export function createTranscribeTool({
       }
       const buffer = await source.arrayBuffer();
       if (job !== current) return;
+      stats.read_ms = Math.round(performance.now() - mark);
+      mark = performance.now();
       failure = "Could not read that file as audio. Try MP3, WAV, M4A or WebM.";
       setProgress(6, "Decoding audio…");
       stats.stage = "decode";
       const pcm = await decodeTo16kMono(buffer);
+      stats.decode_ms = Math.round(performance.now() - mark);
       clearTimeout(timeout);
       if (job !== current) return;
       if (sampleCopy) sampleCache.put(SAMPLE_CLIP_URL, sampleCopy).catch(() => {});
@@ -595,7 +601,12 @@ export function createTranscribeTool({
         stats.stage = engine.ready ? "infer" : "load";
         const res = await engine.run(slice, event => {
           if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
-          if(event.phase === "ready") { stats.stage = "infer"; began = performance.now(); }
+          if(event.phase === "ready") {
+            stats.stage = "infer";
+            for (const k of ["load_ms","import_ms","init_ms","download_ms","verify_ms","transfer_kb","mirror_fallback","threads"])
+              if (event[k] != null) stats[k] = typeof event[k] === "number" ? Math.round(event[k]) : event[k];
+            began = performance.now();
+          }
           if (job !== current) return;
           if (event.phase === "ready") {
             onCacheChanged?.();
@@ -637,6 +648,8 @@ export function createTranscribeTool({
       setProgress(null);
       progLabel.textContent = "Done";
       announce(words ? "Transcript ready" : lastTranscript);
+      stats.words = words;
+      stats.silent = !heardAudio || undefined;
       finish(words ? "ready" : "empty",stats);
       onResult?.({ tool: "transcribe" });
     } catch (err) {

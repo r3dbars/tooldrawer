@@ -1,6 +1,7 @@
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
-import { begin, outcome } from "../ui/metrics.js";
+import { assignExperiment } from "../ui/assignment.js";
+import { reporting, begin, outcome, rememberArtifact, restoreArtifact } from "../ui/metrics.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
@@ -309,8 +310,9 @@ export function createVoiceTool({
     modelSelect.hidden = !modelSelect.hidden;
     options.setAttribute("aria-expanded", String(!modelSelect.hidden));
   };
-  let choice, clearing, preferenceRevision = 0;
+  let choice, clearing, preferenceRevision = 0, trialEligible = false;
   async function prepareChoice(override) {
+    trialEligible = false;
     const token = ++preferenceRevision;
     if (clearing) await clearing;
     if (token !== preferenceRevision) return;
@@ -329,6 +331,7 @@ export function createVoiceTool({
     ]);
     if (token !== preferenceRevision) return;
     modelSelect.value = !available || reuseSmall || preferSmallVoice(saved) ? "small" : "fast";
+    trialEligible = !saved && !override && modelSelect.value === "fast";
     engine.setSmallModel(modelSelect.value === "small");
     options.hidden = !available;
     modelSelect.hidden = !available || options.getAttribute("aria-expanded") !== "true";
@@ -359,6 +362,7 @@ export function createVoiceTool({
   const wavBtn = $("#v-wavBtn");
   const sendBtn = $("#v-sendBtn");
   let sending = false, sendRevision = 0;
+  let edited = false, takes = 0;
   let locallyEdited = false, narratorChosen = false, receivedHostInput = false;
   const copyBtn = $("#v-copyBtn");
   const voiceMeta = $("#v-voiceMeta");
@@ -1055,7 +1059,12 @@ export function createVoiceTool({
     if (!alternate.hidden) return null;
 
     const script = scriptId(raw);
-    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready});
+    // A/A calibration only. Assignment never changes model choice or starts a download.
+    const assignment = reporting() && !script && trialEligible && !engine.ready && !takeCache.size
+      ? assignExperiment({ experiment: "voice_startup", eligible: true, inCooldown: false, sampleFraction: 1 })
+      : undefined;
+    trialEligible = false;
+    const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,...assignment});
     const start = performance.now();
     const stats = {stage:"load",reused:0,mb:0,fallback:false,cache:false};
     let compute = 0;
@@ -1064,6 +1073,7 @@ export function createVoiceTool({
     if (cached) {
       finish("ready",{cache:true,model:"cached",audio_s:Math.round(cached.total)});
       if (state.activeTakeKey !== key) applyTake(key, cached, true);
+      restoreArtifact(cached);
       if (jumpToSentence !== null && state.segs[jumpToSentence]) {
         seek(state.segs[jumpToSentence].start);
       }
@@ -1118,10 +1128,20 @@ export function createVoiceTool({
           setProgress(45 + 55 * i / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
           showVoiceStatus();
         };
+        const timingKeys = ["load_ms","import_ms","init_ms","download_ms","verify_ms","transfer_kb","mirror_fallback","threads"];
+        let resumed;
         const report = event => {
           if (typeof event.gpu === "boolean") stats.backend = event.gpu ? "webgpu" : "wasm";
-          if (event.phase === "fallback") stats.fallback = true;
+          if (event.phase === "fallback") {
+            stats.fallback = true;
+            before = compute = 0;
+            for (const key of timingKeys) delete stats[key];
+          }
           if (event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
+          if (event.phase === "ready") {
+            resumed = performance.now();
+            for (const k of timingKeys) if (event[k] != null) stats[k] = event[k];
+          }
           if (job !== revision) return;
           if (typeof __SITE_BUILD__ === "undefined" && event.phase === "synthesis") {
             setProgress(45 + 55 * (i + event.fraction) / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
@@ -1134,9 +1154,11 @@ export function createVoiceTool({
           }
         };
         const match = reuse.get(sentences[i]);
-        const before = compute;
+        let before = compute;
         if (!clips && !match && (preparation || !engine.ready)) {
+          const t = performance.now();
           await prepare(report);
+          stats.load_ms ??= Math.round(performance.now() - t);
           if (job !== revision) return null;
         }
         generating();
@@ -1155,7 +1177,7 @@ export function createVoiceTool({
             ? { text: sentences[i], voice: voice.speaker, quick: voice.quick }
             : { text: sentences[i], voice: voice.id };
           out = await engine.run(input, report);
-          compute += performance.now() - started;
+          compute += performance.now() - Math.max(started, resumed || 0);
           if (job === revision && model === modelSelect.value && !restricted && !voice.quick)
             recordVoiceSpeed(model, performance.now() - started, out.audio.byteLength / (2 * out.sampling_rate));
         }
@@ -1213,11 +1235,13 @@ export function createVoiceTool({
 
       // Keep a compact waveform, not a full copy of the audio per cached take.
       const peaks = new Float32Array(waveforms.reduce((n, bins) => n + bins.length, 0));
-      let pos = 0;
+      let pos = 0, loud = 0;
       for (const bins of waveforms) {
         peaks.set(bins, pos);
         pos += bins.length;
       }
+      if (reporting()) for (const v of peaks) loud = Math.max(loud, v);
+      stats.silent = loud < 0.01;
       const total = cursorSec;
       stats.stage = "output";
       const wavBlob = encodeWav(chunks, sampleRate);
@@ -1237,6 +1261,10 @@ export function createVoiceTool({
       };
       const finalKey = takeKeyFor(voice.id, raw);
       storeTake(finalKey, take);
+      rememberArtifact(take);
+      stats.edited = edited;
+      stats.regenerated = takes++ > 0;
+      edited = false;
       setSynthesizingVisual(false);
       if (clips) setProgress(null);
       else {
@@ -1312,6 +1340,7 @@ export function createVoiceTool({
     if (cached) {
       if (!alternate.hidden) alternatePlayback(false);
       applyTake(key, cached, morphWave);
+      restoreArtifact(cached);
       return;
     }
     playRevision++;
@@ -1682,7 +1711,7 @@ export function createVoiceTool({
   });
 
   editor.addEventListener("input", () => {
-    locallyEdited = true;
+    locallyEdited = edited = true;
     clearSampleDraft();
     hasTypedText = true;
     state.text = editor.value;

@@ -85,6 +85,7 @@ async function denoise(ctx, pcm, model) {
   } finally {
     state.destroy();
   }
+  ctx.measure?.("clean_audio_output", 1, out.some(v => Math.abs(v) > 1e-4) ? 0 : 1);
   function version(samples, name) {
     const file = new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" });
     return { file, plot: waveform(samples), label: "Save " + name + " WAV" };
@@ -168,7 +169,7 @@ export async function soundTool(ctx, file) {
   if (clean) return denoise(ctx, pcm, model);
   const words = await infer(ctx, "speech", pcm.slice());
   if (!words.length) throw new Error("No English speech found. Try a clearer recording.");
-  if (ctx.tool.id === "caption") captions(ctx, file, phrases(words));
+  if (ctx.tool.id === "caption") captions(ctx, file, phrases(words), pcm.length / 16000);
   else clip(ctx, pcm, words);
 }
 
@@ -216,6 +217,7 @@ function indexTranscript(words) {
 }
 
 function clip(ctx, pcm, words) {
+  ctx.measure?.("clip_words", words.length, badTimes(words, pcm.length / 16000));
   const player = playFile(ctx, wav(pcm, 16000));
   const search = el("input");
   search.type = "search";
@@ -375,7 +377,12 @@ function clip(ctx, pcm, words) {
   }
   ctx.show(search, list, transport(player, plot), trim, line(preview, download));
 }
-function captions(ctx, file, rows) {
+// Count rows with no text or a time range outside the recording.
+function badTimes(rows, duration = Infinity) {
+  return rows.filter((r) => !r.text?.trim() || !(r.end > r.start) || r.start < 0 || r.end > duration + 0.5).length;
+}
+function captions(ctx, file, rows, duration) {
+  ctx.measure?.("caption_rows", rows.length, badTimes(rows, duration));
   const video = file.type.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(file.name);
   const player = playFile(ctx, file, video);
   const list = el("div", "quotes"),
@@ -500,7 +507,7 @@ export function narrate(ctx, text) {
         }, { once: true });
         const book = [],
           players = [];
-        let rate;
+        let rate, empty = 0;
         for (let i = 0; i < chapters.length; i++) {
           const audio = [];
           for (const [j, sentence] of chapters[i].entries()) {
@@ -515,6 +522,7 @@ export function narrate(ctx, text) {
             rate = part.sampling_rate;
             audio.push(part.audio, new Uint8Array(Math.round(rate * 0.18) * 2));
           }
+          if (!audio.some((a, k) => k % 2 === 0 && a?.length)) empty++;
           const blob = encodeWav(audio, rate);
           book.push(...audio);
           const media = playFile(job, blob);
@@ -548,6 +556,7 @@ export function narrate(ctx, text) {
           output.prepend(
             button("Save full audiobook", () => save(encodeWav(book, rate), "audiobook.wav"), true),
           );
+        job.measure?.("audiobook_chapters", chapters.length, empty);
         engine.deactivate();
       }),
     true,

@@ -521,11 +521,11 @@ function jsonRpcOk(id, result) {
   }), result);
 }
 
-function jsonRpcError(id, code, message) {
+function jsonRpcError(id, code, message, reason) {
   return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), {
     status: 200,
     headers: { "content-type": "application/json", ...corsHeaders() },
-  }), null, code);
+  }), null, code, reason);
 }
 
 async function handleRpc(msg, request, callId) {
@@ -623,14 +623,14 @@ async function handleRpc(msg, request, callId) {
       if (name === "open_tool") {
         const tool = getToolById(args.tool_id.trim().toLowerCase());
         if (args.tool_id.trim().toLowerCase() === "home") {
-          if (Object.keys(args).length !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.");
+          if (Object.keys(args).length !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.", "unsupported_key");
           return resultFor(textResult({ tab: "home", webUrl: origin + "/",
             note: "Choose a task in ToolDrawer. Pick files inside the panel to process them on this device without a separate ToolDrawer subscription. No files were accessed." }, true));
         }
-        if (focused && !directoryIds.includes(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.");
+        if (focused && !directoryIds.includes(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
         const direct = tools.find(t => t.name === tool?.mcpToolName);
         if (direct && Object.keys(args).some(key => key !== "tool_id" && !Object.hasOwn(direct.inputSchema.properties, key)))
-          return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.");
+          return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.", "unsupported_key");
         return resultFor(buildOpenToolResult(args, origin));
       }
 
@@ -779,6 +779,13 @@ export default {
         return Response.redirect(url.href, 308);
       }
       if (env?.MCP_METRICS === "on") observeDiscovery(env, url.pathname, request.method, resourceHost(request));
+      if (url.pathname.startsWith("/.well-known/agent-skills/") && env?.ASSETS) {
+        const asset = await env.ASSETS.fetch(request);
+        const headers = new Headers(asset.headers);
+        headers.set("Access-Control-Allow-Origin", "*");
+        headers.set("X-Content-Type-Options", "nosniff");
+        return new Response(asset.body, { status: asset.status, headers });
+      }
       if (url.pathname === "/robots.txt") {
         const agents = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"];
         const rules = agents.map(agent => "User-agent: " + agent).join("\n");

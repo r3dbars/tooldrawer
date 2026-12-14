@@ -1,3 +1,5 @@
+import { capture } from "./capture-metrics.mjs";
+import { validEvent } from "../../src/worker/observability.js";
 import { workflows } from "../../src/tools/workflow-list.js";
 import { createHash } from "node:crypto";
 import { devices } from "@playwright/test";
@@ -219,7 +221,14 @@ for (const [profile, { defaultBrowserType, ...options }] of [
 for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflows.map(t=>[t.mcpToolName,t.id])]) {
   test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
     await connect(page, request, true);
+    const events = await capture(page);
+    const frame = page.frameLocator("iframe");
+    await frame.getByRole("button", { name: "Open ToolDrawer home" }).click();
+    await frame.getByText("Device & privacy").click();
+    await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
     const result = await rpc(request, "tools/call", { name, arguments: args });
+    const call = crypto.randomUUID();
+    result._meta["tooldrawer/call"] = call;
     await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
       jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
     }, "*"), result);
@@ -312,6 +321,13 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     expect(await page.evaluate(() => [window.saves.length, window.sent.length])).toEqual([0, 0]);
     await app.getByRole("button", { name: "Save via chat app" }).click();
     await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+    await expect.poll(() => events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
+    for (const event of events) expect(validEvent(event), JSON.stringify(event)).toBe(true);
+    const start = events.find(e => e.event === "run_started" && e.tool === id);
+    expect(start?.call_id).toBe(call);
+    if (id !== "transcribe") expect(events.some(e => e.tool === id && e.event === "quality"), id).toBe(true);
+    expect(events.some(e => e.event === "run_finished" && e.run === start.run)).toBe(true);
+    expect(events.find(e => e.action === "host_confirmed")?.workflow).toBe(start.workflow);
     const file = await page.evaluate(() => window.saves[0]);
     expect(await page.evaluate(() => window.downloads[0].map(item => item.type))).toEqual(["resource"]);
     if (file.text) expect(file).not.toHaveProperty("blob");

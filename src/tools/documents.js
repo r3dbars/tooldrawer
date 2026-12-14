@@ -34,6 +34,8 @@ function reviewActions(ctx, area, name, original, ready, ...extra) {
 function textReview(ctx, text) {
   const source = editor(text, "Original text"),
     result = editor(mask(text), "Review redacted text");
+  const auto = result.value.split("[redacted]").length - 1;
+  ctx.measure?.("redact_text_auto", auto, auto ? 0 : 1);
   const custom = el("input");
   custom.placeholder = "Name or phrase to hide";
   custom.setAttribute("aria-label", custom.placeholder);
@@ -252,6 +254,10 @@ function redact(ctx, pages) {
     pages.length === 1 ? "Save flattened PNG" : "Save flattened PDF",
     () =>
       ctx.run(async (job) => {
+        const all = pages.flatMap((p) => p.boxes),
+          auto = pages.flatMap((p) => p.auto);
+        job.measure?.("redact_export_fixes", all.length,
+          all.filter((b) => !auto.includes(b)).length + auto.filter((b) => !all.includes(b)).length);
         if (pages.length === 1) {
           const blob = await png(canvas);
           job.signal.throwIfAborted();
@@ -275,6 +281,7 @@ function redact(ctx, pages) {
     true,
   );
   const guidance = liveNote("div");
+  ctx.measure?.("redact_auto", pages.length, pages.filter((p) => !p.auto.length).length);
   draw();
   ctx.show(
     guidance,
@@ -292,6 +299,20 @@ function spreadsheet(ctx, pages) {
     ? [["Source", "Merchant", "Date", "Total"], ...pages.map(receipt)]
     : pages.flatMap(tableRows);
   let width = rows.reduce((n, r) => Math.max(n, r.length), 1);
+  const blanks = (rs) => rs.reduce((n, r) => n + width - r.filter((c) => String(c ?? "").trim()).length, 0);
+  const snapshot = r => {
+    let end = r.length;
+    while (end && !r[end - 1]) end--;
+    return JSON.stringify(r.slice(0, end).map(v => v ?? ""));
+  };
+  const initial = ctx.measure && new Map(rows.map(r => [r, snapshot(r)]));
+  ctx.measure?.(receipts ? "receipt_rows" : "sheet_rows", rows.length, blanks(rows));
+  const measureFixes = () => {
+    if (!initial) return;
+    const current = new Set(rows);
+    const deleted = [...initial.keys()].filter(r => !current.has(r)).length;
+    ctx.measure("sheet_fixes", rows.length + deleted, rows.filter(r => initial.get(r) !== snapshot(r)).length + deleted);
+  };
   const wrap = el("div", "gridwrap"),
     table = el("table"),
     count = el("div", "note");
@@ -309,7 +330,10 @@ function spreadsheet(ctx, pages) {
   });
   const download = button(
     "Save CSV",
-    () => save(new Blob(["\ufeff", csv(rows)], { type: "text/csv;charset=utf-8" }), "spreadsheet.csv"),
+    () => {
+      measureFixes();
+      save(new Blob(["\ufeff", csv(rows)], { type: "text/csv;charset=utf-8" }), "spreadsheet.csv");
+    },
     true,
   );
   let restore;
@@ -318,6 +342,7 @@ function spreadsheet(ctx, pages) {
   let sending = false;
   const send = button("Send to chat", async () => {
     const text = csv(rows);
+    measureFixes();
     sending = true;
     update(" · Sending…");
     let ok = false;
@@ -421,6 +446,7 @@ export async function documentTool(ctx, files) {
         throw new Error("This document is too large for review. Split it into smaller PDFs.");
       p.canvas = canvas;
       p.boxes = maskedLines(lines).map((l) => padded(l.bbox));
+      p.auto = p.boxes.slice();
     }
     pages.push(p);
   });
@@ -428,6 +454,7 @@ export async function documentTool(ctx, files) {
   if (ctx.tool.id === "redact") return pages[0].canvas ? redact(ctx, pages) : textReview(ctx, pages[0].text);
   if (!pages.some((p) => p.text)) throw new Error("No text found. Try a sharper image of printed English.");
   if (ctx.tool.id === "spreadsheet") return spreadsheet(ctx, pages);
+  ctx.measure?.("extract_pages", pages.length, pages.filter((p) => !p.text?.trim()).length);
   const area = editor(pages.map((p) => p.text).join("\n\n"), "Extracted text");
   const review = quoteReview(() => area.value);
   area.addEventListener("input", () => review.refresh());

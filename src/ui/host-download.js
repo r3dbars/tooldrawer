@@ -1,7 +1,8 @@
-import { outcome } from "../ui/metrics.js";
 // Only installed in the MCP frame. A host save shares file contents, even
 // when it posts no chat message. Never retry it without another confirmation.
 import { el, button, line, setHostSave, browserLink } from "../tools/controls.js";
+
+const elapsed = start => Math.min(86400000, Math.max(0, Math.round(performance.now() - start)));
 
 async function encodePart(blob, signal) {
   signal.throwIfAborted();
@@ -34,10 +35,11 @@ async function base64(blob, signal) {
 
 export function installHostDownloads(app) {
   let pending;
-  setHostSave(async (blob, name) => {
+  setHostSave(async (blob, name, report, info) => {
     if (pending) return false;
-    const report = outcome("export");
-    let status = "declined";
+    const start = performance.now();
+    report("requested", info);
+    let status = "declined", encode_ms;
     const dialog = pending = el("dialog", "host-save");
     const content = el("div", "studio");
     const message = el("div", "note");
@@ -88,12 +90,14 @@ export function installHostDownloads(app) {
       close.textContent = "Stop waiting";
       close.focus();
       message.textContent = "Waiting for the chat app. The file may still save if you stop waiting.";
+      const encodeStart = performance.now();
       try {
         const resource = { uri: "file:///" + encodeURIComponent(name), mimeType: blob.type.split(";")[0] || "application/octet-stream" };
         // Preserve the CSV byte order mark for spreadsheets opened in Excel.
         if (isText) resource.text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await blob.arrayBuffer());
         else resource.blob = await base64(blob, signal);
         if (!dialog.open) return;
+        encode_ms = elapsed(encodeStart);
         const result = await app.downloadFile({ contents: [{ type: "resource", resource }] }, { signal, timeout: 60000 });
         if (!dialog.open) return;
         if (!result.isError) return dialog.close("saved");
@@ -127,7 +131,9 @@ export function installHostDownloads(app) {
         await fallback("This chat cannot save files.");
       }
       await closed;
-      report(dialog.returnValue === "saved" ? "host_confirmed" : status);
+      const data = { ms: elapsed(start) };
+      if (encode_ms !== undefined) data.encode_ms = encode_ms;
+      report(dialog.returnValue === "saved" ? "host_confirmed" : status, data);
       return dialog.returnValue === "saved";
     } finally {
       controller.abort();

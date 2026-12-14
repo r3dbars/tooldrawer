@@ -73,6 +73,7 @@ function saveImage(ctx, c, name = "Save PNG") {
 function attention(ctx, photo, values) {
   const max = values.reduce((a, b) => Math.max(a, b), -Infinity);
   const peak = values.indexOf(max);
+  ctx.measure?.("attention_flat_map", 1, Number.isFinite(max) && values.some((v) => v < max) ? 0 : 1);
   const heat = surface(256, 256),
     h = heat.getContext("2d"),
     map = h.createImageData(256, 256);
@@ -168,6 +169,7 @@ function grab(ctx, photo) {
         if (v > 0.5) count++;
         data.data[i * 4 + 3] = 255 * clamp((v - 0.25) * 2);
       });
+      job.measure?.("grab_empty_mask", 1, count ? 0 : 1);
       if (!count) throw Error("No object found. Tap closer to its center.");
       m.putImageData(data, 0, 0);
       c.clearRect(0, 0, output.width, output.height);
@@ -199,6 +201,8 @@ function grab(ctx, photo) {
 }
 function board(ctx, photo, values) {
   const pts = corners(values);
+  const fallback = (v) => Math.abs(v - 0.04) < 1e-9 || Math.abs(v - 0.96) < 1e-9;
+  ctx.measure?.("board_default_corners", 4, pts.filter((p) => p.every(fallback)).length);
   const frame = el("div", "visual-board");
   const box = surface(photo.width, photo.height),
     g = box.getContext("2d");
@@ -266,10 +270,13 @@ function board(ctx, photo, values) {
 async function charts(ctx, file) {
   const cards = [],
     files = {};
-  let bytes = 0;
+  let bytes = 0,
+    pages = 0,
+    empty = 0;
   await session(ctx, (infer) =>
     readPDF(file, ctx, async (page, num) => {
       if (num > 30) throw Error("Choose a PDF with up to 30 pages.");
+      pages = num;
       const c = await raster(page, true);
       try {
         const rows = await infer(c);
@@ -317,11 +324,13 @@ async function charts(ctx, file) {
           );
           cards.push(card);
         }
+        if (!found.length) empty++;
       } finally {
         c.width = 0;
       }
     }),
   );
+  ctx.measure?.("charts_pages_without_figures", pages, empty);
   if (!cards.length) throw Error("No figures found. Try a PDF with larger charts or tables.");
   const all = button("Save all as ZIP", () =>
     ctx.run(async (job) => {
@@ -396,6 +405,7 @@ async function takes(ctx, file) {
     if (mark.start - from >= 0.25) ranges.push([from, mark.start]);
     from = mark.last + 0.25;
   }
+  ctx.measure?.("takes_without_markers", 1, ranges.length ? 0 : 1);
   const options = select(
     "Take",
     Object.fromEntries(ranges.map(([s, e], i) => [i, "Take " + (i + 1) + " · " + s + "–" + e + "s"])),

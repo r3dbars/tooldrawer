@@ -56,6 +56,8 @@ export async function forms(ctx, files) {
           for (const r of refs) if (r.selected) pdf.getForm().getTextField(r.name).setText(r.group.input.value);
           results.push(new Blob([await pdf.save()], { type: "application/pdf" }));
         }
+        const selected = items.flatMap(i => i.refs).filter(r => r.selected);
+        job.measure?.("form_destinations", selected.length, selected.filter(r => !r.group.input.value.trim()).length);
         await downloadBatch(job, results, "filled");
       }),
     true,
@@ -81,6 +83,7 @@ export async function searchable(ctx, files) {
     const blob = await png(canvas, true);
     pages.push({ name, width, height, blob, words: lines.flatMap((l) => l.words), rotation: 0 });
   });
+  ctx.measure?.("ocr_pages_without_words", pages.length, pages.filter((p) => !p.words.length).length);
   if (!pages.some((p) => p.words.length)) throw Error("No words found. Choose a clearer scan.");
   const list = ordered(pages, (p) => {
     const img = el("img", "wf-preview");
@@ -154,6 +157,7 @@ function crop(ctx, canvas) {
       ctx.run(async (job) => {
         const value = await infer(job, "handwriting", job.url(await png(preview)));
         job.signal.throwIfAborted();
+        job.measure?.("handwriting_lines", 1, value.trim() ? 0 : 1);
         if (!value.trim()) throw Error("Try a tighter crop around one line.");
         const area = result.querySelector("textarea");
         area.value = [area.value, value.trim()].filter(Boolean).join("\n");
@@ -193,6 +197,7 @@ async function product(ctx, file) {
         t = Math.min(y, t);
         b = Math.max(y, b);
       }
+  ctx.measure?.("product_regions", 1, r <= l || b <= t ? 1 : 0);
   if (r <= l || b <= t) throw Error("No product found. Try a clearer photo.");
   const scale = 1056 / Math.max(r - l, b - t);
   const canvas = el("canvas", "wf-preview");
@@ -294,7 +299,8 @@ export async function images(ctx, files) {
   if (ctx.tool.id === "handwriting") return crop(ctx, await raster(files[0], true));
   const faces = ctx.tool.id === "blur-faces";
   const list = el("div", "wf-list"),
-    results = [];
+    results = [],
+    masks = [];
   let model;
   if (faces) {
     const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/";
@@ -325,6 +331,7 @@ export async function images(ctx, files) {
             b.height * 1.4,
           ]);
         const { canvas, tools } = maskEditor(original, boxes);
+        masks.push({ boxes, detected: boxes.slice() });
         results.push(canvas);
         card.append(canvas, tools);
       } else {
@@ -337,10 +344,19 @@ export async function images(ctx, files) {
   } finally {
     model?.close();
   }
+  if (faces) ctx.measure?.("face_photos_without_detection", masks.length, masks.filter((m) => !m.detected.length).length);
   const go = button(
     results.length > 1 ? "Save ZIP" : "Save PNG",
     () =>
       ctx.run(async (job) => {
+        if (faces) {
+          job.measure?.("face_photos_export_unmasked", masks.length, masks.filter((m) => !m.boxes.length).length);
+          job.measure?.(
+            "face_photos_masks_adjusted",
+            masks.length,
+            masks.filter((m) => m.boxes.length !== m.detected.length || m.boxes.some((b,i) => b !== m.detected[i])).length,
+          );
+        }
         const blobs = [];
         for (const c of results) {
           job.signal.throwIfAborted();

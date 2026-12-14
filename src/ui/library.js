@@ -4,6 +4,7 @@ import { downloadHint } from "../tools/studio.js";
 import { TOOL_REGISTRY, toolById, toolMatchesQuery } from "../tools/registry.js";
 import { intentFor } from "../tools/intent.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
+import { classifyIntent } from "../tools/intent-category.js";
 import { el, button } from "../tools/controls.js";
 import { assetBase } from "../tools/examples.js";
 import { directoryBuild } from "../edition.js";
@@ -83,7 +84,15 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
       results.append(el("h3", "", name));
       for (const tool of rows) {
         const row = el("div", "lib-row");
-        const open = button("", () => choose(tool.id));
+        const open = button("", () => {
+          // Rank of the first pick after a search: 1-based among listed rows.
+          if (pickRank && search.value.trim()) {
+            const rank = [...results.querySelectorAll(".lib-open")].indexOf(open) + 1;
+            if (Number.isInteger(rank) && rank > 0 && rank <= 1000) metric("action_taken", "tool_card", {tool:tool.id, rank});
+            pickRank = false;
+          }
+          choose(tool.id);
+        });
         open.className = "lib-open";
         const image = el("img");
         image.alt = "";
@@ -123,10 +132,11 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     status.textContent = matches.length + " tools";
     results.scrollTop = 0;
   }
-  search.oninput = draw;
+  let pickRank = false;
+  search.oninput = () => { pickRank = true; draw(); };
   search.onchange = () => {
     const matches = parseInt(status.textContent, 10);
-    if (search.value.trim()) metric("action_taken", matches ? "search_hit" : "search_empty", {matches});
+    if (search.value.trim()) metric("action_taken", matches ? "search_hit" : "search_empty", {matches, intent: classifyIntent(search.value)});
   };
   search.onkeydown = e => {
     if (e.key === "Enter" && !e.isComposing) results.querySelector(".lib-open")?.click();
