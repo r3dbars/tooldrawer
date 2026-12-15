@@ -6,7 +6,42 @@ const privateText = new RegExp(email.source + "|" + otherPrivateText.source, "gi
 
 // Without @, skip retrying the email pattern at every suffix of long OCR tokens.
 export const maskPattern = (text) => (text.includes("@") ? privateText : otherPrivateText);
-export const mask = (text) => text.replace(maskPattern(text), "[redacted]");
+
+// The matches of maskPattern(text) as [start, end] pairs, with the email first
+// at equal starts as in privateText. Emails are found from each "@" instead of
+// trying every position, which rescans long OCR tokens.
+function privateSpans(text) {
+  const spans = [], local = /[\w.+-]/, domain = /\s?[\w.-]+\.[a-z]{2,}/iy;
+  // The leftmost email match starting at or after `from`.
+  const findEmail = (from) => {
+    for (let at = from - 1; (at = text.indexOf("@", at + 1)) >= 0; ) {
+      let end = /\s/.test(text[at - 1]) ? at - 1 : at, start = end;
+      while (start > from && local.test(text[start - 1])) start--;
+      domain.lastIndex = at + 1;
+      if (start < end && domain.test(text)) return [start, domain.lastIndex];
+    }
+  };
+  const findOther = (from) => {
+    otherPrivateText.lastIndex = from;
+    const match = otherPrivateText.exec(text);
+    return match && [match.index, otherPrivateText.lastIndex];
+  };
+  let email = findEmail(0), other = findOther(0), span;
+  while ((span = !email || other?.[0] < email[0] ? other : email)) {
+    spans.push(span);
+    if (email?.[0] < span[1]) email = findEmail(span[1]);
+    if (other?.[0] < span[1]) other = findOther(span[1]);
+  }
+  return spans;
+}
+export function mask(text) {
+  let out = "", last = 0;
+  for (const [start, end] of privateSpans(text)) {
+    out += text.slice(last, start) + "[redacted]";
+    last = end;
+  }
+  return out + text.slice(last);
+}
 export function csv(rows) {
   return rows
     .map((row) =>
@@ -117,10 +152,9 @@ export function maskedLines(lines) {
   });
   const found = new Set();
   let offset = 0;
-  for (const match of text.matchAll(maskPattern(text))) {
-    while (offset < spans.length && spans[offset].end <= match.index) offset++;
-    for (let i = offset; i < spans.length && spans[i].start < match.index + match[0].length; i++)
-      found.add(spans[i].line);
+  for (const [start, end] of privateSpans(text)) {
+    while (offset < spans.length && spans[offset].end <= start) offset++;
+    for (let i = offset; i < spans.length && spans[i].start < end; i++) found.add(spans[i].line);
   }
   return [...found];
 }

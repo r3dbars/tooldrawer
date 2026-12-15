@@ -1,11 +1,33 @@
-// Equivalence checks for the faster document tools. Each "reference" below is
+// Equivalence checks for the faster document helpers. Each "reference" below is
 // the previous implementation, kept here so the new code is compared against it
-// on seeded random input. Timings are reported, never asserted.
+// on edge cases and seeded random input. Timings are reported, never asserted.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { groupNotes } from "../src/tools/notes.js";
 import { compareRows, passages, rankedLines } from "../src/tools/review.js";
 import { documentTool } from "../src/tools/documents.js";
+import { mask, maskPattern, maskedLines } from "../src/tools/formats.js";
+
+// Previous formats.js behavior.
+const refMask = (text) => text.replace(maskPattern(text), "[redacted]");
+function refMaskedLines(lines) {
+  let text = "";
+  const spans = lines.map((line) => {
+    const start = text.length;
+    text += line.text.trim();
+    const end = text.length;
+    text += "\n";
+    return { start, end, line };
+  });
+  const found = new Set();
+  let offset = 0;
+  for (const match of text.matchAll(maskPattern(text))) {
+    while (offset < spans.length && spans[offset].end <= match.index) offset++;
+    for (let i = offset; i < spans.length && spans[i].start < match.index + match[0].length; i++)
+      found.add(spans[i].line);
+  }
+  return [...found];
+}
 
 // Previous notes.js and review.js behavior, with the reduce-based dot product.
 const refDot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
@@ -93,6 +115,76 @@ function bench(t, name, fresh, previous, ms = 150) {
   };
   t.diagnostic(`${name}: previous ${time(previous)} ms, new ${time(fresh)} ms`);
 }
+
+const lineIndexes = (lines, picked) => picked.map((line) => lines.indexOf(line));
+function sameMasks(text) {
+  assert.equal(mask(text), refMask(text), JSON.stringify(text));
+  const lines = text.split("\n").map((t) => ({ text: t }));
+  assert.deepEqual(lineIndexes(lines, maskedLines(lines)), lineIndexes(lines, refMaskedLines(lines)), JSON.stringify(text));
+}
+
+test("masks match the previous patterns on edge cases", () => {
+  for (const text of [
+    "",
+    "@",
+    "@@",
+    "a@b.co",
+    "a@b.c",
+    "a @b.co",
+    "a  @b.co",
+    "a@ b.co",
+    "a\n@\nb.co",
+    " @b.co",
+    "a@b.co@c.org",
+    "a@b.com1@c.org",
+    "x.y+z-w_q@sub.example.CO.UK.",
+    "123-456-7890@example.com",
+    "Call 312-555-0144.ana@example.org",
+    "312-555-0144x@example.org",
+    "(312) 555-0144 ana@example.org",
+    "Name: ana@example.org\nNext",
+    "ACCOUNT # 4111 1111 1111 1111",
+    "4111-1111-1111-1111 @ 10:00",
+    "123-45-6789@x.io",
+    "Ana @ example.org",
+    "Ana @example.org",
+    "é@example.org ſ@example.org K@example.org",
+    "Patient: Bo Tester\r\nAddress: 1 Main St\r\nana@example.org\r\n",
+    "Invoice 42 @ 10:00 / user@localhost",
+    "OCR_7X.-".repeat(500) + "@\n" + "Call +1 312-555-0144",
+  ])
+    sameMasks(text);
+});
+
+test("masks match the previous patterns on seeded random text", () => {
+  const rnd = random(20261214);
+  const pieces = ["a", "Z", "0", "7", "@", " @ ", " ", "  ", "\n", "\r\n", "\t", ".", "-", "+", "_", "(", ")", ":", "#",
+    "com", ".org", ".co.uk", "Name", "name:", "Address #", "patient", "CUSTOMER:", "account", "312-555-0144",
+    "+1 (312) 555 0144", "4111 1111 1111 1111", "123-45-6789", "ana.lima", "ana@example.org", " ", "é"];
+  const chars = ["a", "1", "@", " ", "\n", ".", "-", "+", "_", ":", "#", "c", "o", "m"];
+  for (let n = 0; n < 6000; n++) {
+    let text = "";
+    if (n % 2) for (let i = rnd() * 30; i > 0; i--) text += pieces[Math.floor(rnd() * pieces.length)];
+    else for (let i = rnd() * 24; i > 0; i--) text += chars[Math.floor(rnd() * chars.length)];
+    sameMasks(text);
+  }
+});
+
+test("a long OCR token next to an email is masked in linear time", (t) => {
+  const page = "Item 7   Paper clips   $2.50\nContact ana@example.org\nCall 312-555-0144\n".repeat(40);
+  sameMasks(page);
+  const token = "OCR_7X.-".repeat(1024) + " ana@example.org\n" + page;
+  sameMasks(token);
+  bench(t, "mask, page with emails", () => mask(page), () => refMask(page));
+  bench(t, "mask, 8 KB token and an email", () => mask(token), () => refMask(token));
+  const lines = page.split("\n").map((text) => ({ text }));
+  bench(t, "maskedLines, page with emails", () => maskedLines(lines), () => refMaskedLines(lines));
+  // The previous pattern takes seconds here, so only the new path runs.
+  const huge = "OCR_7X.-".repeat(65536) + " ana@example.org";
+  const start = performance.now();
+  assert.equal(mask(huge), "OCR_7X.-".repeat(65536) + " [redacted]");
+  t.diagnostic(`mask, 512 KB token and an email: new ${(performance.now() - start).toFixed(1)} ms`);
+});
 
 test("note groups and review rankings match the previous arithmetic", (t) => {
   const rnd = random(7);
