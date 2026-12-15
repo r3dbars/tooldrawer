@@ -5,23 +5,25 @@
 // this module.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { eventSchema } from "../../src/worker/observability.js";
+import { eventTime, DEDUPED_UUIDS } from "./journeys.mjs";
 
 export const LIVE_TOOLS = Object.freeze(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id));
 export const SURFACES = Object.freeze([...eventSchema.options.surface]);
 export const RETURN_BANDS = Object.freeze(["first", "same_day", "week", "month", "later", "unknown"]);
 
+const DEFAULT_TOOLS_SET = new Set(LIVE_TOOLS);
 const SURFACE_SET = new Set(SURFACES);
 const BAND_SET = new Set(RETURN_BANDS);
 
 const nonEmpty = (v) => (typeof v === "string" && v.length > 0 ? v : undefined);
-const emptyBands = () => Object.fromEntries(RETURN_BANDS.map((b) => [b, 0]));
+const emptyBands = () => ({ first: 0, same_day: 0, week: 0, month: 0, later: 0, unknown: 0 });
 
 /**
  * @param {Array<{event:string, properties:object, timestamp:string, uuid?:string, distinct_id:string}>} events
  * @param {{tools?: Iterable<string>}} [options]
  */
 export function navigation(events, { tools = LIVE_TOOLS } = {}) {
-  const allowedTools = new Set(tools);
+  const allowedTools = tools === LIVE_TOOLS ? DEFAULT_TOOLS_SET : new Set(tools);
   const excluded = {
     invalid: 0,
     duplicate_events: 0,
@@ -37,10 +39,13 @@ export function navigation(events, { tools = LIVE_TOOLS } = {}) {
     ]),
   );
 
-  const seen = new Set();
-  const visits = new Map();
+  const listIn = Array.isArray(events) ? events : [];
+  const seen = listIn[DEDUPED_UUIDS] === true ? null : new Set();
+  const visitsBySurface = new Map();
+  for (let i = 0; i < SURFACES.length; i++) visitsBySurface.set(SURFACES[i], new Map());
 
-  for (const row of Array.isArray(events) ? events : []) {
+  for (let idx = 0; idx < listIn.length; idx++) {
+    const row = listIn[idx];
     if (!row || typeof row !== "object") {
       excluded.invalid++;
       continue;
@@ -49,12 +54,12 @@ export function navigation(events, { tools = LIVE_TOOLS } = {}) {
     if (kind !== "td_tool_opened" && kind !== "td_page_viewed") continue;
 
     const p = row.properties;
-    const time = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
     const rowVisit = nonEmpty(row.distinct_id);
     const propVisit = p && typeof p === "object" && !Array.isArray(p) ? nonEmpty(p.distinct_id) : undefined;
     const visit = rowVisit ?? propVisit;
     const hasUuid = row.uuid !== undefined && row.uuid !== null;
     const uuid = hasUuid ? nonEmpty(row.uuid) : undefined;
+    let time = NaN;
 
     if (
       !p ||
@@ -64,8 +69,9 @@ export function navigation(events, { tools = LIVE_TOOLS } = {}) {
       (row.distinct_id !== undefined && !rowVisit) ||
       (p.distinct_id !== undefined && (!propVisit || propVisit !== visit)) ||
       (hasUuid && !uuid) ||
-      !Number.isFinite(time) ||
-      !SURFACE_SET.has(p.surface)
+      !SURFACE_SET.has(p.surface) ||
+      typeof row.timestamp !== "string" ||
+      !Number.isFinite((time = eventTime(row)))
     ) {
       excluded.invalid++;
       continue;
@@ -84,7 +90,7 @@ export function navigation(events, { tools = LIVE_TOOLS } = {}) {
       continue;
     }
 
-    if (uuid) {
+    if (seen && uuid) {
       if (seen.has(uuid)) {
         excluded.duplicate_events++;
         continue;
@@ -93,67 +99,80 @@ export function navigation(events, { tools = LIVE_TOOLS } = {}) {
     }
 
     const surface = p.surface;
-    const key = visit + "\u0000" + surface;
-    let v = visits.get(key);
-    if (!v) visits.set(key, (v = { surface, opens: [], pageViews: [] }));
+    const surfVisits = visitsBySurface.get(surface);
+    let v = surfVisits.get(visit);
+    if (!v) surfVisits.set(visit, (v = { opens: null, firstPvTime: Infinity, firstPvBand: null, pvAmbiguous: false }));
 
     if (kind === "td_tool_opened") {
+      if (!v.opens) v.opens = [];
       v.opens.push({ time, tool: p.tool });
       by_surface[surface].tool_opens++;
     } else {
-      v.pageViews.push({ time, band: p.return_band });
+      const band = p.return_band;
+      if (time < v.firstPvTime) {
+        v.firstPvTime = time;
+        v.firstPvBand = band;
+        v.pvAmbiguous = false;
+      } else if (time === v.firstPvTime && band !== v.firstPvBand) {
+        v.pvAmbiguous = true;
+      }
     }
   }
 
   const transitionCounts = new Map();
 
-  for (const { surface, opens, pageViews } of visits.values()) {
+  for (const [surface, surfVisits] of visitsBySurface) {
     const summary = by_surface[surface];
-    summary.visits++;
+    for (const v of surfVisits.values()) {
+      summary.visits++;
+      const opens = v.opens;
+      if (opens) {
+        const oLen = opens.length;
+        if (oLen > 1) {
+          let sorted = true;
+          const t0Tool = opens[0].tool;
+          let multi = false;
+          for (let i = 1; i < oLen; i++) {
+            if (opens[i - 1].time > opens[i].time) sorted = false;
+            if (opens[i].tool !== t0Tool) multi = true;
+          }
+          if (!sorted) opens.sort((a, b) => a.time - b.time);
+          if (multi) summary.multi_tool_visits++;
+        }
 
-    if (opens.length) {
-      opens.sort((a, b) => a.time - b.time);
-      if (new Set(opens.map((o) => o.tool)).size >= 2) summary.multi_tool_visits++;
-
-      let prev = null;
-      for (let i = 0; i < opens.length; ) {
-        const t = opens[i].time;
-        const atTime = new Set();
-        while (i < opens.length && opens[i].time === t) {
-          atTime.add(opens[i].tool);
+        let prev = null;
+        for (let i = 0; i < oLen; ) {
+          const t = opens[i].time;
+          const tool0 = opens[i].tool;
+          let sameTool = true;
           i++;
+          while (i < oLen && opens[i].time === t) {
+            if (opens[i].tool !== tool0) sameTool = false;
+            i++;
+          }
+          if (!sameTool) {
+            excluded.ambiguous_order++;
+            prev = null;
+            continue;
+          }
+          if (prev && prev !== tool0) {
+            const tk = surface + "\u0000" + prev + "\u0000" + tool0;
+            let pair = transitionCounts.get(tk);
+            if (!pair) transitionCounts.set(tk, (pair = { surface, from: prev, to: tool0, count: 0 }));
+            pair.count++;
+            summary.transitions++;
+          }
+          prev = tool0;
         }
-        if (atTime.size > 1) {
-          excluded.ambiguous_order++;
-          prev = null;
-          continue;
-        }
-        const [tool] = atTime;
-        if (prev && prev !== tool) {
-          const tk = surface + "\u0000" + prev + "\u0000" + tool;
-          let pair = transitionCounts.get(tk);
-          if (!pair) transitionCounts.set(tk, (pair = { surface, from: prev, to: tool, count: 0 }));
-          pair.count++;
-          summary.transitions++;
-        }
-        prev = tool;
       }
-    }
 
-    if (pageViews.length) {
-      pageViews.sort((a, b) => a.time - b.time);
-      const firstTime = pageViews[0].time;
-      const firstBands = new Set();
-      for (const pv of pageViews) {
-        if (pv.time !== firstTime) break;
-        firstBands.add(pv.band);
-      }
-      if (firstBands.size === 1) {
-        const [band] = firstBands;
-        return_bands[band]++;
-        summary.return_bands[band]++;
-      } else {
-        excluded.ambiguous_return_band++;
+      if (v.firstPvBand !== null) {
+        if (!v.pvAmbiguous) {
+          return_bands[v.firstPvBand]++;
+          summary.return_bands[v.firstPvBand]++;
+        } else {
+          excluded.ambiguous_return_band++;
+        }
       }
     }
   }

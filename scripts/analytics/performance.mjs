@@ -4,6 +4,7 @@
 // Never emits uuids, distinct ids, timestamps, or raw strings. Missing values stay null.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { eventSchema } from "../../src/worker/observability.js";
+import { eventTime, qselect, DEDUPED_UUIDS } from "./journeys.mjs";
 
 const LIVE_TOOLS = new Set(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id));
 export const TARGET_TOOLS = Object.freeze(["voice", "transcribe"].filter((id) => LIVE_TOOLS.has(id)));
@@ -30,11 +31,17 @@ const SUCCESSES = new Set(["ready", "step_complete"]);
 const MAX_MS = eventSchema.numeric.ms;
 
 const nonEmptyStr = (v) => typeof v === "string" && v.length > 0;
-const boundedMs = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_MS ? v : null);
+const isBoundedMs = (v) => Number.isInteger(v) && v >= 0 && v <= MAX_MS;
 
-function percentile(sorted, p) {
-  if (!sorted.length) return null;
-  return sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)];
+function summarizeTimings(arr) {
+  const len = arr.length;
+  if (!len) return { count: 0, p50: null, p95: null };
+  if (len === 1) return { count: 1, p50: arr[0], p95: arr[0] };
+  const k50 = Math.ceil(0.5 * len) - 1;
+  const k95 = Math.ceil(0.95 * len) - 1;
+  const p50 = qselect(arr, k50, 0, len - 1);
+  const p95 = k95 === k50 ? p50 : qselect(arr, k95, k50 + 1, len - 1);
+  return { count: len, p50, p95 };
 }
 
 const cmpStr = (a, b) => (a === b ? 0 : a === null ? 1 : b === null ? -1 : a < b ? -1 : 1);
@@ -51,23 +58,25 @@ export function performanceReport(events) {
     non_ready: 0,
     other_tools: 0,
   };
-  const seen = new Set();
+  const listIn = Array.isArray(events) ? events : [];
+  const seen = listIn[DEDUPED_UUIDS] === true ? null : new Set();
   const buckets = new Map();
 
-  for (const e of Array.isArray(events) ? events : []) {
+  for (let idx = 0; idx < listIn.length; idx++) {
+    const e = listIn[idx];
     if (e?.event !== "td_run_finished") continue;
     const p = e.properties;
     if (
       !p ||
       typeof p !== "object" ||
       Array.isArray(p) ||
+      !ENDINGS.has(p.action) ||
+      !LIVE_TOOLS.has(p.tool) ||
       !nonEmptyStr(e.uuid) ||
       !nonEmptyStr(e.distinct_id) ||
       (p.distinct_id !== undefined && p.distinct_id !== e.distinct_id) ||
       typeof e.timestamp !== "string" ||
-      !Number.isFinite(Date.parse(e.timestamp)) ||
-      !ENDINGS.has(p.action) ||
-      !LIVE_TOOLS.has(p.tool)
+      !Number.isFinite(eventTime(e))
     ) {
       excluded.invalid++;
       continue;
@@ -82,11 +91,13 @@ export function performanceReport(events) {
       continue;
     }
 
-    if (seen.has(e.uuid)) {
-      excluded.duplicate_events++;
-      continue;
+    if (seen) {
+      if (seen.has(e.uuid)) {
+        excluded.duplicate_events++;
+        continue;
+      }
+      seen.add(e.uuid);
     }
-    seen.add(e.uuid);
 
     if (!TARGET_SET.has(p.tool)) {
       excluded.other_tools++;
@@ -107,45 +118,68 @@ export function performanceReport(events) {
         warm,
         cache,
         runs: 0,
-        samples: Object.fromEntries(TIMING_FIELDS.map((f) => [f, []])),
+        load_ms: [],
+        import_ms: [],
+        init_ms: [],
+        read_ms: [],
+        decode_ms: [],
+        blocked_ms: [],
+        download_ms: [],
+        verify_ms: [],
+        compute_ms: [],
+        first_ms: [],
+        ms: [],
+        processed_ms: [],
       };
       buckets.set(key, bucket);
     }
     bucket.runs++;
-    for (const field of TIMING_FIELDS) {
-      const value = boundedMs(p[field]);
-      if (value !== null) bucket.samples[field].push(value);
-    }
+    let v;
+    if ((v = p.load_ms) !== undefined && isBoundedMs(v)) bucket.load_ms.push(v);
+    if ((v = p.import_ms) !== undefined && isBoundedMs(v)) bucket.import_ms.push(v);
+    if ((v = p.init_ms) !== undefined && isBoundedMs(v)) bucket.init_ms.push(v);
+    if ((v = p.read_ms) !== undefined && isBoundedMs(v)) bucket.read_ms.push(v);
+    if ((v = p.decode_ms) !== undefined && isBoundedMs(v)) bucket.decode_ms.push(v);
+    if ((v = p.blocked_ms) !== undefined && isBoundedMs(v)) bucket.blocked_ms.push(v);
+    if ((v = p.download_ms) !== undefined && isBoundedMs(v)) bucket.download_ms.push(v);
+    if ((v = p.verify_ms) !== undefined && isBoundedMs(v)) bucket.verify_ms.push(v);
+    if ((v = p.compute_ms) !== undefined && isBoundedMs(v)) bucket.compute_ms.push(v);
+    if ((v = p.first_ms) !== undefined && isBoundedMs(v)) bucket.first_ms.push(v);
+    if ((v = p.ms) !== undefined && isBoundedMs(v)) bucket.ms.push(v);
+    if ((v = p.processed_ms) !== undefined && isBoundedMs(v)) bucket.processed_ms.push(v);
   }
 
-  const rows = [...buckets.values()]
-    .map(({ tool, backend, warm, cache, runs, samples }) => ({
-      tool,
-      backend,
-      warm,
-      cache,
-      runs,
-      timings: Object.fromEntries(
-        TIMING_FIELDS.map((field) => {
-          const sorted = samples[field].sort((a, b) => a - b);
-          return [
-            field,
-            {
-              count: sorted.length,
-              p50: percentile(sorted, 0.5),
-              p95: percentile(sorted, 0.95),
-            },
-          ];
-        }),
-      ),
-    }))
-    .sort(
-      (a, b) =>
-        cmpStr(a.tool, b.tool) ||
-        cmpStr(a.backend, b.backend) ||
-        cmpBool(a.warm, b.warm) ||
-        cmpBool(a.cache, b.cache),
-    );
+  const rows = [];
+  for (const b of buckets.values()) {
+    rows.push({
+      tool: b.tool,
+      backend: b.backend,
+      warm: b.warm,
+      cache: b.cache,
+      runs: b.runs,
+      timings: {
+        load_ms: summarizeTimings(b.load_ms),
+        import_ms: summarizeTimings(b.import_ms),
+        init_ms: summarizeTimings(b.init_ms),
+        read_ms: summarizeTimings(b.read_ms),
+        decode_ms: summarizeTimings(b.decode_ms),
+        blocked_ms: summarizeTimings(b.blocked_ms),
+        download_ms: summarizeTimings(b.download_ms),
+        verify_ms: summarizeTimings(b.verify_ms),
+        compute_ms: summarizeTimings(b.compute_ms),
+        first_ms: summarizeTimings(b.first_ms),
+        ms: summarizeTimings(b.ms),
+        processed_ms: summarizeTimings(b.processed_ms),
+      },
+    });
+  }
+  rows.sort(
+    (a, b) =>
+      cmpStr(a.tool, b.tool) ||
+      cmpStr(a.backend, b.backend) ||
+      cmpBool(a.warm, b.warm) ||
+      cmpBool(a.cache, b.cache),
+  );
 
   return { rows, excluded };
 }

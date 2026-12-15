@@ -3,6 +3,7 @@
 // tool and check: never uuids, distinct ids, timestamps or free-form strings.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { eventSchema } from "../../src/worker/observability.js";
+import { eventTime, DEDUPED_UUIDS } from "./journeys.mjs";
 
 export const LIVE_TOOLS = Object.freeze(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id));
 const DEFAULT_MAX_COUNT = 1_000_000;
@@ -19,6 +20,10 @@ function allowlist(values) {
   return out;
 }
 
+const DEFAULT_TOOLS_SET = allowlist(LIVE_TOOLS);
+const DEFAULT_CHECKS = eventSchema.options.check;
+const DEFAULT_CHECKS_SET = allowlist(DEFAULT_CHECKS);
+
 /**
  * Aggregate td_quality ('checked') items/issues by allowlisted tool and check,
  * plus td_feedback ('helpful' / 'unhelpful') counts by allowlisted tool.
@@ -26,9 +31,9 @@ function allowlist(values) {
  * @param {Array<{event:string, properties:object, distinct_id:string, uuid:string, timestamp:string}>} events
  * @param {{tools?: Iterable<string>, checks?: Iterable<string>}} [options]
  */
-export function quality(events, { tools = LIVE_TOOLS, checks = eventSchema.options.check } = {}) {
-  const allowedTools = allowlist(tools);
-  const allowedChecks = allowlist(checks);
+export function quality(events, { tools = LIVE_TOOLS, checks = DEFAULT_CHECKS } = {}) {
+  const allowedTools = tools === LIVE_TOOLS ? DEFAULT_TOOLS_SET : allowlist(tools);
+  const allowedChecks = checks === DEFAULT_CHECKS ? DEFAULT_CHECKS_SET : allowlist(checks);
   const maxItems = eventSchema.numeric?.items ?? DEFAULT_MAX_COUNT;
   const maxIssues = eventSchema.numeric?.issues ?? DEFAULT_MAX_COUNT;
 
@@ -38,7 +43,8 @@ export function quality(events, { tools = LIVE_TOOLS, checks = eventSchema.optio
     unlisted_tool: 0,
     unlisted_check: 0,
   };
-  const seen = new Set();
+  const listIn = Array.isArray(events) ? events : [];
+  const seen = listIn[DEDUPED_UUIDS] === true ? null : new Set();
   const checkRows = new Map();
   const feedbackRows = new Map();
   const totals = {
@@ -46,7 +52,8 @@ export function quality(events, { tools = LIVE_TOOLS, checks = eventSchema.optio
     feedback: { helpful: 0, unhelpful: 0, total: 0 },
   };
 
-  for (const e of Array.isArray(events) ? events : []) {
+  for (let idx = 0; idx < listIn.length; idx++) {
+    const e = listIn[idx];
     const kind = e?.event;
     if (kind !== "td_quality" && kind !== "td_feedback") continue;
 
@@ -61,8 +68,8 @@ export function quality(events, { tools = LIVE_TOOLS, checks = eventSchema.optio
       !uuid ||
       !visit ||
       !ts ||
-      !Number.isFinite(Date.parse(ts)) ||
-      (p.distinct_id !== undefined && p.distinct_id !== visit)
+      (p.distinct_id !== undefined && p.distinct_id !== visit) ||
+      !Number.isFinite(eventTime(e))
     ) {
       excluded.invalid++;
       continue;
@@ -90,11 +97,13 @@ export function quality(events, { tools = LIVE_TOOLS, checks = eventSchema.optio
         excluded.invalid++;
         continue;
       }
-      if (seen.has(uuid)) {
-        excluded.duplicate_events++;
-        continue;
+      if (seen) {
+        if (seen.has(uuid)) {
+          excluded.duplicate_events++;
+          continue;
+        }
+        seen.add(uuid);
       }
-      seen.add(uuid);
 
       const key = p.tool + "\u0000" + p.check;
       let row = checkRows.get(key);
@@ -118,11 +127,13 @@ export function quality(events, { tools = LIVE_TOOLS, checks = eventSchema.optio
       excluded.invalid++;
       continue;
     }
-    if (seen.has(uuid)) {
-      excluded.duplicate_events++;
-      continue;
+    if (seen) {
+      if (seen.has(uuid)) {
+        excluded.duplicate_events++;
+        continue;
+      }
+      seen.add(uuid);
     }
-    seen.add(uuid);
 
     let row = feedbackRows.get(p.tool);
     if (!row) {

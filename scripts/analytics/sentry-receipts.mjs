@@ -11,15 +11,19 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{1
 const eventId = /^[a-f0-9]{32}$/;
 const release = /^[a-f0-9]{7,40}$/;
 export const FAILURE_ACTIONS = ["failed", "timeout", "blocked"];
+const FAILURE_ACTION_SET = new Set(FAILURE_ACTIONS);
+const ACTION_BY_EVENT = new Map(
+  Object.entries(eventSchema.actions).map(([k, list]) => ["td_" + k, new Set(list)]),
+);
 export const ENVIRONMENT = "production";
 
 export function sentryExpected(event, action) {
   return typeof event === "string" && event.startsWith("td_") &&
-    (event === "td_issue" || FAILURE_ACTIONS.includes(action));
+    (event === "td_issue" || FAILURE_ACTION_SET.has(action));
 }
 
 export function reconcileSentry(events, sentryRows, {environment = ENVIRONMENT} = {}) {
-  if (!["production", "audit"].includes(environment)) throw Error("Invalid receipt environment");
+  if (environment !== "production" && environment !== "audit") throw Error("Invalid receipt environment");
   if (!Array.isArray(events) || !Array.isArray(sentryRows)) throw Error("Expected event and Sentry row arrays");
   const out = {
     failures: 0, verified: 0, missing: 0, wrong_release: 0, wrong_environment: 0,
@@ -27,52 +31,72 @@ export function reconcileSentry(events, sentryRows, {environment = ENVIRONMENT} 
   };
 
   // A uuid seen twice is ambiguous even when only one copy is a failure.
+  // Key `seen` by dashed uuid (avoiding string allocation on non-failure events),
+  // and map failure event_id (dashless) -> { expected, rawUuid }.
   const seen = new Map(), failures = new Map();
-  for (const e of events) {
+  const audit = environment === "audit";
+  let lastValidRelease = null;
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
     const p = e?.properties;
     if (!e || typeof e !== "object" || typeof e.event !== "string" || !p || typeof p !== "object") {
       out.skipped_events++;
       continue;
     }
-    const failure = sentryExpected(e.event, p.action);
-    const kind = e.event.slice(3);
-    const known = e.event === "$mcp_tool_call" || (e.event.startsWith("td_") &&
-      Object.hasOwn(eventSchema.actions, kind) && eventSchema.actions[kind].includes(p.action));
-    if (!known || typeof e.uuid !== "string" || !uuid.test(e.uuid)) {
+    const ev = e.event;
+    let known = false;
+    if (ev === "$mcp_tool_call") {
+      known = true;
+    } else {
+      const actSet = ACTION_BY_EVENT.get(ev);
+      if (actSet && actSet.has(p.action)) known = true;
+    }
+    const rawId = e.uuid;
+    if (!known || typeof rawId !== "string" || rawId.length !== 36 || !uuid.test(rawId)) {
       out.skipped_events++;
       continue;
     }
-    const id = e.uuid.replaceAll("-", "");
-    seen.set(id, (seen.get(id) || 0) + 1);
-    const audit = environment === "audit";
+    seen.set(rawId, (seen.get(rawId) || 0) + 1);
     const build = audit ? p.audit_release : p.release;
-    if (typeof build !== "string" || !release.test(build) || (audit ? p.release !== "local" : p.audit_release != null)) {
+    let buildOk = false;
+    if (build === lastValidRelease && build !== null) {
+      buildOk = true;
+    } else if (typeof build === "string" && release.test(build)) {
+      lastValidRelease = build;
+      buildOk = true;
+    }
+    if (!buildOk || (audit ? p.release !== "local" : p.audit_release != null)) {
       out.skipped_events++;
       continue;
     }
-    if (failure) failures.set(id, build);
+    if (ev === "td_issue" || (ev !== "$mcp_tool_call" && FAILURE_ACTION_SET.has(p.action))) {
+      const id = rawId.slice(0, 8) + rawId.slice(9, 13) + rawId.slice(14, 18) + rawId.slice(19, 23) + rawId.slice(24);
+      failures.set(id, { expected: build, rawId });
+    }
   }
 
   const rows = new Map();
-  for (const row of sentryRows) {
-    if (!row || typeof row !== "object" || typeof row.event_id !== "string" || !eventId.test(row.event_id)) {
+  for (let i = 0; i < sentryRows.length; i++) {
+    const row = sentryRows[i];
+    const eid = row?.event_id;
+    if (!row || typeof row !== "object" || typeof eid !== "string" || eid.length !== 32 || !eventId.test(eid)) {
       out.invalid_rows++;
       continue;
     }
-    if (!failures.has(row.event_id)) {
+    if (!failures.has(eid)) {
       out.unknown_rows++;
       continue;
     }
-    const list = rows.get(row.event_id);
+    const list = rows.get(eid);
     if (list) list.push(row);
-    else rows.set(row.event_id, [row]);
+    else rows.set(eid, [row]);
   }
 
   // Each failure lands in exactly one bucket, so the buckets sum to `failures`.
-  for (const [id, expected] of failures) {
+  for (const [id, { expected, rawId }] of failures) {
     out.failures++;
     const found = rows.get(id);
-    if (seen.get(id) > 1) out.duplicate_events++;
+    if (seen.get(rawId) > 1) out.duplicate_events++;
     else if (!found) out.missing++;
     else if (found.length > 1) out.duplicate_rows++;
     else if (found[0].release !== expected) out.wrong_release++;
