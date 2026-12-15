@@ -388,9 +388,9 @@ test("@showcase @mobile the chat and setup fit through the whole scroll", async 
   }
 });
 
-test("@showcase direct links, browser history, and Pro preview with a footer link", async ({ page }) => {
+test("@showcase direct links, browser history, and footer-only Pro link", async ({ page }) => {
   await page.goto("/#drawer");
-  await expect(page.locator(".pro-preview")).toContainText("Coming soon");
+  await expect(page.locator("main")).not.toContainText(/\bPro\b/);
   await expect(page.locator("header a[href='/pro'],main a[href='/pro']")).toHaveCount(0);
   await page.locator(".tour").click();
   await expect(page.locator(".opening")).toBeVisible();
@@ -402,7 +402,8 @@ test("@showcase direct links, browser history, and Pro preview with a footer lin
   await expect(page.locator("#sum")).toHaveText("$24.75");
   await page.locator(".skip").click();
   await page.locator("footer a[href='/pro']").click();
-  await expect(page.locator("h1")).toContainText("coming soon");
+  await expect(page.locator("h1")).toHaveText("ToolDrawer Pro is coming soon.");
+  await expect(page.locator("main")).toContainText("AI models too large to run on your device");
   await page.getByText("Explore the free tools").click();
   await expect(page.locator("#toolSearch")).toBeVisible();
   await page.goto("/cutout");
