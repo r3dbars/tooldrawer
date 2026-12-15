@@ -1,84 +1,424 @@
 // A reader for the pinned Kokoro Q8 graph only. The caller must verify the
 // model's SHA-256 first. This is not a loader for user-supplied ONNX files.
 const utf8 = new TextDecoder();
-const text = (bytes) => utf8.decode(bytes);
-function fields(bytes, packed = false) {
-  const out = {};
-  let i = 0;
-  function int() {
-    let n = 0,
-      shift = 0,
-      byte;
-    do {
-      byte = bytes[i++];
-      if (shift < 32) n |= (byte & 127) << shift;
-      shift += 7;
-    } while (byte & 128);
-    return n;
+const ASCII = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
+
+let nextPos = 0;
+function readVarintSlow(bytes, i, b0) {
+  let n = b0 & 127;
+  let b = bytes[i++];
+  if (b < 128) {
+    nextPos = i;
+    return n | (b << 7);
   }
-  if (packed) {
-    const list = [];
-    while (i < bytes.length) list.push(int());
-    return list;
+  n |= (b & 127) << 7;
+  b = bytes[i++];
+  if (b < 128) {
+    nextPos = i;
+    return n | (b << 14);
   }
-  while (i < bytes.length) {
-    const tag = int(),
-      wire = tag & 7;
-    const list = (out[tag >>> 3] ??= []);
-    if (wire === 0) list.push(int());
-    else if (wire === 2) {
-      const size = int();
-      list.push(bytes.subarray(i, (i += size)));
-    } else if (wire === 5) {
-      list.push(new DataView(bytes.buffer, bytes.byteOffset + i, 4).getFloat32(0, true));
-      i += 4;
-    } else throw Error("Unexpected Kokoro graph field");
+  n |= (b & 127) << 14;
+  b = bytes[i++];
+  if (b < 128) {
+    nextPos = i;
+    return n | (b << 21);
+  }
+  n |= (b & 127) << 21;
+  b = bytes[i++];
+  n |= (b & 127) << 28;
+  while (b >= 128) b = bytes[i++];
+  nextPos = i;
+  return n;
+}
+
+function decodeStr(bytes, start, end) {
+  const len = end - start;
+  if (len === 0) return "";
+  if (len > 128) return utf8.decode(bytes.subarray(start, end));
+  let out = "";
+  let i = start;
+  const end8 = end - 7;
+  for (; i < end8; i += 8) {
+    const c0 = bytes[i],
+      c1 = bytes[i + 1],
+      c2 = bytes[i + 2],
+      c3 = bytes[i + 3],
+      c4 = bytes[i + 4],
+      c5 = bytes[i + 5],
+      c6 = bytes[i + 6],
+      c7 = bytes[i + 7];
+    if ((c0 | c1 | c2 | c3 | c4 | c5 | c6 | c7) >= 128) return utf8.decode(bytes.subarray(start, end));
+    out += String.fromCharCode(c0, c1, c2, c3, c4, c5, c6, c7);
+  }
+  if (i < end - 3) {
+    const c0 = bytes[i],
+      c1 = bytes[i + 1],
+      c2 = bytes[i + 2],
+      c3 = bytes[i + 3];
+    if ((c0 | c1 | c2 | c3) >= 128) return utf8.decode(bytes.subarray(start, end));
+    out += String.fromCharCode(c0, c1, c2, c3);
+    i += 4;
+  }
+  for (; i < end; i++) {
+    const c = bytes[i];
+    if (c >= 128) return utf8.decode(bytes.subarray(start, end));
+    out += ASCII[c];
   }
   return out;
 }
 
-function weight(t) {
-  const s = t[1] || [],
-    kind = t[2][0],
-    raw = t[9]?.[0];
-  if (!raw) {
-    const values = t[4] || t[5] || t[7];
-    const packed = values[0] instanceof Uint8Array;
-    if (packed && kind === 1) {
-      const v = values[0];
-      return { s, d: new Float32Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.length)) };
+function readPackedVarints(bytes, start, end) {
+  const list = [];
+  let i = start;
+  while (i < end) {
+    let v = bytes[i++];
+    if (v >= 128) {
+      v = readVarintSlow(bytes, i, v);
+      i = nextPos;
     }
-    return { s, d: Float32Array.from(packed ? fields(values[0], true) : values) };
+    list.push(v);
   }
-  if (kind === 2) return { s, d: raw };
-  if (kind === 3) return { s, d: new Int8Array(raw.buffer, raw.byteOffset, raw.length) };
-  const buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length);
-  if (kind === 1) return { s, d: new Float32Array(buf) };
-  if (kind === 6) return { s, d: new Int32Array(buf) };
-  if (kind === 7) return { s, d: Float32Array.from(new BigInt64Array(buf), Number) };
-  throw Error("Unknown weight type");
+  return new Float32Array(list);
+}
+
+function viewFloat32(buf, baseOffset, start, end) {
+  const abs = baseOffset + start;
+  const len = end - start;
+  if ((abs & 3) === 0 && (len & 3) === 0) return new Float32Array(buf, abs, len >>> 2);
+  return new Float32Array(buf.slice(abs, abs + len));
+}
+
+function viewInt32(buf, baseOffset, start, end) {
+  const abs = baseOffset + start;
+  const len = end - start;
+  if ((abs & 3) === 0 && (len & 3) === 0) return new Int32Array(buf, abs, len >>> 2);
+  return new Int32Array(buf.slice(abs, abs + len));
+}
+
+function readInt64AsFloat32(buf, baseOffset, dv, start, end) {
+  const len = end - start;
+  if ((len & 7) !== 0) {
+    const abs = baseOffset + start;
+    return Float32Array.from(new BigInt64Array(buf.slice(abs, abs + len)), Number);
+  }
+  const count = len >>> 3;
+  const out = new Float32Array(count);
+  for (let k = 0, p = start; k < count; k++, p += 8) {
+    out[k] = dv.getInt32(p + 4, true) * 4294967296 + dv.getUint32(p, true);
+  }
+  return out;
+}
+
+function parseTensor(bytes, buf, baseOffset, dv, start, end, initial) {
+  let i = start;
+  const s = [];
+  let kind = -1;
+  let rawStart = -1,
+    rawEnd = 0;
+  let nameStart = -1,
+    nameEnd = 0;
+  let f4Start = -1,
+    f4End = 0,
+    f4;
+  let i5Start = -1,
+    i5End = 0,
+    i5;
+  let i7Start = -1,
+    i7End = 0,
+    i7;
+
+  while (i < end) {
+    let tag = bytes[i++];
+    if (tag >= 128) {
+      tag = readVarintSlow(bytes, i, tag);
+      i = nextPos;
+    }
+    const wire = tag & 7;
+    const num = tag >>> 3;
+    if (wire === 0) {
+      if (num === 1 || num === 2 || num === 5 || num === 7) {
+        let v = bytes[i++];
+        if (v >= 128) {
+          v = readVarintSlow(bytes, i, v);
+          i = nextPos;
+        }
+        if (num === 1) s.push(v);
+        else if (num === 2) {
+          if (kind === -1) kind = v;
+        } else if (num === 5) (i5 ??= []).push(v);
+        else (i7 ??= []).push(v);
+      } else {
+        while (bytes[i++] >= 128) {}
+      }
+    } else if (wire === 2) {
+      let size = bytes[i++];
+      if (size >= 128) {
+        size = readVarintSlow(bytes, i, size);
+        i = nextPos;
+      }
+      const fStart = i;
+      i += size;
+      if (num === 9) {
+        if (rawStart === -1) {
+          rawStart = fStart;
+          rawEnd = i;
+        }
+      } else if (num === 8) {
+        if (initial && nameStart === -1) {
+          nameStart = fStart;
+          nameEnd = i;
+        }
+      } else if (num === 4) {
+        if (f4Start === -1) {
+          f4Start = fStart;
+          f4End = i;
+        }
+      } else if (num === 5) {
+        if (i5Start === -1) {
+          i5Start = fStart;
+          i5End = i;
+        }
+      } else if (num === 7) {
+        if (i7Start === -1) {
+          i7Start = fStart;
+          i7End = i;
+        }
+      }
+    } else if (wire === 5) {
+      if (num === 4) (f4 ??= []).push(dv.getFloat32(i, true));
+      i += 4;
+    } else {
+      throw Error("Unexpected Kokoro graph field");
+    }
+  }
+
+  let d;
+  if (rawStart === -1) {
+    if (f4Start !== -1) d = kind === 1 ? viewFloat32(buf, baseOffset, f4Start, f4End) : readPackedVarints(bytes, f4Start, f4End);
+    else if (f4) d = new Float32Array(f4);
+    else if (i5Start !== -1) d = readPackedVarints(bytes, i5Start, i5End);
+    else if (i5) d = new Float32Array(i5);
+    else if (i7Start !== -1) d = readPackedVarints(bytes, i7Start, i7End);
+    else d = new Float32Array(i7);
+  } else if (kind === 2) {
+    d = bytes.subarray(rawStart, rawEnd);
+  } else if (kind === 3) {
+    d = new Int8Array(buf, baseOffset + rawStart, rawEnd - rawStart);
+  } else if (kind === 1) {
+    d = viewFloat32(buf, baseOffset, rawStart, rawEnd);
+  } else if (kind === 6) {
+    d = viewInt32(buf, baseOffset, rawStart, rawEnd);
+  } else if (kind === 7) {
+    d = readInt64AsFloat32(buf, baseOffset, dv, rawStart, rawEnd);
+  } else {
+    throw Error("Unknown weight type");
+  }
+
+  const tensor = { s, d };
+  if (initial) initial.set(decodeStr(bytes, nameStart, nameEnd), tensor);
+  return tensor;
+}
+
+function parseAttr(bytes, buf, baseOffset, dv, start, end, attrs) {
+  let i = start;
+  let nameStart = -1,
+    nameEnd = 0;
+  let f, iv, ints;
+  let sStart = -1,
+    sEnd = 0;
+  let tStart = -1,
+    tEnd = 0;
+
+  while (i < end) {
+    let tag = bytes[i++];
+    if (tag >= 128) {
+      tag = readVarintSlow(bytes, i, tag);
+      i = nextPos;
+    }
+    const wire = tag & 7;
+    const num = tag >>> 3;
+    if (wire === 0) {
+      if (num === 3 || num === 8) {
+        let v = bytes[i++];
+        if (v >= 128) {
+          v = readVarintSlow(bytes, i, v);
+          i = nextPos;
+        }
+        if (num === 3) {
+          if (iv === undefined) iv = v;
+        } else {
+          (ints ??= []).push(v);
+        }
+      } else {
+        while (bytes[i++] >= 128) {}
+      }
+    } else if (wire === 2) {
+      let size = bytes[i++];
+      if (size >= 128) {
+        size = readVarintSlow(bytes, i, size);
+        i = nextPos;
+      }
+      const fStart = i;
+      i += size;
+      if (num === 1) {
+        if (nameStart === -1) {
+          nameStart = fStart;
+          nameEnd = i;
+        }
+      } else if (num === 4) {
+        if (sStart === -1) {
+          sStart = fStart;
+          sEnd = i;
+        }
+      } else if (num === 5) {
+        if (tStart === -1) {
+          tStart = fStart;
+          tEnd = i;
+        }
+      }
+    } else if (wire === 5) {
+      if (num === 2 && f === undefined) f = dv.getFloat32(i, true);
+      i += 4;
+    } else {
+      throw Error("Unexpected Kokoro graph field");
+    }
+  }
+
+  attrs[decodeStr(bytes, nameStart, nameEnd)] =
+    f !== undefined
+      ? f
+      : iv !== undefined
+        ? iv
+        : ints !== undefined
+          ? ints
+          : sStart !== -1
+            ? decodeStr(bytes, sStart, sEnd)
+            : parseTensor(bytes, buf, baseOffset, dv, tStart, tEnd, null).d[0];
+}
+
+function parseNode(bytes, buf, baseOffset, dv, start, end, index, last) {
+  let i = start;
+  const inputs = [],
+    outputs = [],
+    attrs = {};
+  let opStart = -1,
+    opEnd = 0;
+
+  while (i < end) {
+    let tag = bytes[i++];
+    if (tag >= 128) {
+      tag = readVarintSlow(bytes, i, tag);
+      i = nextPos;
+    }
+    const wire = tag & 7;
+    const num = tag >>> 3;
+    if (wire === 0) {
+      while (bytes[i++] >= 128) {}
+    } else if (wire === 2) {
+      let size = bytes[i++];
+      if (size >= 128) {
+        size = readVarintSlow(bytes, i, size);
+        i = nextPos;
+      }
+      const fStart = i;
+      i += size;
+      if (num === 1) {
+        const name = decodeStr(bytes, fStart, i);
+        inputs.push(name);
+        last.set(name, index);
+      } else if (num === 2) {
+        outputs.push(decodeStr(bytes, fStart, i));
+      } else if (num === 4) {
+        if (opStart === -1) {
+          opStart = fStart;
+          opEnd = i;
+        }
+      } else if (num === 5) {
+        parseAttr(bytes, buf, baseOffset, dv, fStart, i, attrs);
+      }
+    } else if (wire === 5) {
+      i += 4;
+    } else {
+      throw Error("Unexpected Kokoro graph field");
+    }
+  }
+
+  return { op: decodeStr(bytes, opStart, opEnd), attrs, inputs, outputs };
 }
 
 export function parseModel(bytes) {
-  const graph = fields(fields(bytes)[7][0]);
-  const initial = new Map(),
-    last = new Map();
-  for (const entry of graph[5]) {
-    const t = fields(entry);
-    initial.set(text(t[8][0]), weight(t));
-  }
-  const nodes = graph[1].map((entry, index) => {
-    const node = fields(entry);
-    const op = text(node[4][0]),
-      attrs = {};
-    for (const field of node[5] || []) {
-      const a = fields(field);
-      attrs[text(a[1][0])] =
-        a[2]?.[0] ?? a[3]?.[0] ?? a[8] ?? (a[4] ? text(a[4][0]) : weight(fields(a[5][0])).d[0]);
+  const buf = bytes.buffer;
+  const baseOffset = bytes.byteOffset;
+  const dv = new DataView(buf, baseOffset, bytes.byteLength);
+
+  // 1. Scan ModelProto for GraphProto (field 7)
+  let graphStart = -1,
+    graphEnd = 0;
+  let i = 0;
+  const totalLen = bytes.length;
+  while (i < totalLen) {
+    let tag = bytes[i++];
+    if (tag >= 128) {
+      tag = readVarintSlow(bytes, i, tag);
+      i = nextPos;
     }
-    const inputs = node[1].map(text);
-    for (const name of inputs) last.set(name, index);
-    return { op, attrs, inputs, outputs: node[2].map(text) };
-  });
+    const wire = tag & 7;
+    if (wire === 0) {
+      while (bytes[i++] >= 128) {}
+    } else if (wire === 2) {
+      let size = bytes[i++];
+      if (size >= 128) {
+        size = readVarintSlow(bytes, i, size);
+        i = nextPos;
+      }
+      const fStart = i;
+      i += size;
+      if ((tag >>> 3) === 7 && graphStart === -1) {
+        graphStart = fStart;
+        graphEnd = i;
+      }
+    } else if (wire === 5) {
+      i += 4;
+    } else {
+      throw Error("Unexpected Kokoro graph field");
+    }
+  }
+
+  if (graphStart === -1) throw TypeError("Missing Kokoro graph");
+
+  // 2. Parse GraphProto initializers (field 5) and nodes (field 1)
+  const initial = new Map(),
+    last = new Map(),
+    nodes = [];
+  i = graphStart;
+  while (i < graphEnd) {
+    let tag = bytes[i++];
+    if (tag >= 128) {
+      tag = readVarintSlow(bytes, i, tag);
+      i = nextPos;
+    }
+    const wire = tag & 7;
+    if (wire === 0) {
+      while (bytes[i++] >= 128) {}
+    } else if (wire === 2) {
+      let size = bytes[i++];
+      if (size >= 128) {
+        size = readVarintSlow(bytes, i, size);
+        i = nextPos;
+      }
+      const fStart = i;
+      i += size;
+      const num = tag >>> 3;
+      if (num === 5) {
+        parseTensor(bytes, buf, baseOffset, dv, fStart, i, initial);
+      } else if (num === 1) {
+        nodes.push(parseNode(bytes, buf, baseOffset, dv, fStart, i, nodes.length, last));
+      }
+    } else if (wire === 5) {
+      i += 4;
+    } else {
+      throw Error("Unexpected Kokoro graph field");
+    }
+  }
   return { initial, nodes, last };
 }
