@@ -1,21 +1,34 @@
 import { pageData, renderGuide } from "../guides.js";
 import { HOSTED_MCP_URL, CLI_COMMANDS } from "../connectors.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
+import { websiteApps } from "../website.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const EM_DASH = /\u2014/g;
+const ESC_TEST = /[\u2014&<>"']/;
+const ESC_ALL = /[\u2014&<>"']/g;
+const ESC_MAP = {
+  "\u2014": " - ",
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
 
 function clean(value) {
   return String(value ?? "").replace(EM_DASH, " - ");
 }
 
 function escapeHtml(value) {
-  return clean(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+  const s = String(value ?? "");
+  return ESC_TEST.test(s) ? s.replace(ESC_ALL, (c) => ESC_MAP[c]) : s;
+}
+
+const ORIGIN_SPECIAL_RE = /[\u2014&<>"'\\\u0000-\u001f\ud800-\udfff]/;
+const JSON_ESC_TEST = /[\\"<\u0000-\u001f\ud800-\udfff]/;
+function jsonEscapeFragment(str) {
+  return JSON_ESC_TEST.test(str) ? JSON.stringify(str).slice(1, -1).replaceAll("<", "\\u003c") : str;
 }
 
 const BRAND_NAME = typeof BRAND?.name === "string" && BRAND.name ? clean(BRAND.name) : "ToolDrawer";
@@ -23,88 +36,331 @@ const BRAND_SLOGAN =
   typeof BRAND?.slogan === "string" && BRAND.slogan
     ? clean(BRAND.slogan)
     : "Your AI is the brain. ToolDrawer is the hands.";
+const ESC_BRAND_NAME = escapeHtml(BRAND_NAME);
+const ESC_BRAND_SLOGAN = escapeHtml(BRAND_SLOGAN);
+const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
 
-function catalog() {
-  return Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG.filter(Boolean) : [];
+// Precompute catalog partitions and path lookup once at module load.
+const CATALOG = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG.filter(Boolean) : [];
+const LIVE_TOOLS = [];
+const UPCOMING_TOOLS = [];
+const LIVE_BY_PATH = new Map();
+for (let i = 0; i < CATALOG.length; i++) {
+  const tool = CATALOG[i];
+  if (tool.status === "live") {
+    LIVE_TOOLS.push(tool);
+    if (!LIVE_BY_PATH.has(tool.path)) LIVE_BY_PATH.set(tool.path, tool);
+  } else if (tool.status === "soon") {
+    UPCOMING_TOOLS.push(tool);
+  }
 }
 
-function liveTools() {
-  return catalog().filter((tool) => tool.status === "live");
+const ORIGIN_TOKEN = "__TOOLDRAWER_ORIGIN__";
+const HEAD_RE = /<title>.*?<\/title>\s*<meta name="description"[^>]*>/;
+const ICON_RE = /<link rel="icon"[^>]*>/;
+const BEFORE_HEAD_CONFLICT_RE =
+  /<link rel="icon"|<body>|id="topbar" aria-label="ToolDrawer" hidden|class="intro" id="intro" hidden|<h1><\/h1>|<p><\/p>|<!--TOOL_GUIDE-->/;
+
+const toolRouteMetaCache = Object.create(null);
+
+function getToolRouteMeta(tool) {
+  let meta = toolRouteMetaCache[tool.id];
+  if (meta) return meta;
+  const { title, description, schema } = pageData(tool.id, ORIGIN_TOKEN);
+  const escTitle = escapeHtml(title);
+  const escDesc = escapeHtml(description);
+  const escName = escapeHtml(websiteApps[tool.id] || tool.name);
+  const escTagline = escapeHtml(tool.tagline);
+  const escPath = escapeHtml("/" + tool.id);
+  const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
+  const [j0, j1, j2, j3, j4] = JSON.stringify(schema).replaceAll("<", "\\u003c").split(ORIGIN_TOKEN);
+  meta = {
+    h0: `<title>${escTitle}</title>\n<meta name="description" content="${escDesc}">\n<link rel="canonical" href="`,
+    h1: `${escPath}">\n<meta property="og:title" content="${escTitle}">\n<meta property="og:description" content="${escDesc}">\n<meta property="og:url" content="`,
+    h2: `${escPath}">\n<meta property="og:type" content="website">\n<meta property="og:site_name" content="ToolDrawer">\n<meta property="og:image" content="`,
+    h3: `${escImgPath}">\n<meta property="og:image:alt" content="ToolDrawer ${escName} icon">\n<meta name="twitter:card" content="summary">\n<link rel="alternate" type="text/markdown" href="`,
+    h4: `${escPath}.md" title="Markdown guide">\n<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">\n<script type="application/ld+json">${j0}`,
+    j1,
+    j2,
+    j3,
+    h5: `${j4}</script>\n<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>`,
+    h1Tag: `<h1>${escName}</h1>`,
+    pTag: `<p>${escTagline}</p>`,
+    guideBlock: `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/docs">Read the docs</a></p></noscript>
+      <section id="tool-guide" data-tool="${tool.id}">
+      ${renderGuide(tool.id)}</section>`,
+  };
+  toolRouteMetaCache[tool.id] = meta;
+  return meta;
 }
 
-function upcomingTools() {
-  return catalog().filter((tool) => tool.status === "soon");
+function buildToolHead(meta, escOrigin, jsonOrigin) {
+  return (
+    meta.h0 +
+    escOrigin +
+    meta.h1 +
+    escOrigin +
+    meta.h2 +
+    escOrigin +
+    meta.h3 +
+    escOrigin +
+    meta.h4 +
+    jsonOrigin +
+    meta.j1 +
+    jsonOrigin +
+    meta.j2 +
+    jsonOrigin +
+    meta.j3 +
+    jsonOrigin +
+    meta.h5
+  );
+}
+
+const TEMPLATE_CACHE_HALF = 4;
+const ROUTE_ORIGIN_HALF = 4;
+let tplCurr = new Map();
+let tplPrev = new Map();
+let lastTemplateHtml;
+let lastTemplate;
+
+const BODY_OPEN = "<body>";
+const BODY_STANDALONE = '<body class="standalone">';
+const TOPBAR_HIDDEN = 'id="topbar" aria-label="ToolDrawer" hidden';
+const TOPBAR_SHOWN = 'id="topbar" aria-label="ToolDrawer"';
+const INTRO_HIDDEN = 'class="intro" id="intro" hidden';
+const INTRO_SHOWN = 'class="intro" id="intro"';
+const ICON_PREFIX = '<link rel="icon"';
+
+function compileAppTemplate(html) {
+  const mHead = HEAD_RE.exec(html);
+  if (mHead) {
+    const beforeHead = html.slice(0, mHead.index);
+    if (!BEFORE_HEAD_CONFLICT_RE.test(beforeHead)) {
+      const afterHead = html.slice(mHead.index + mHead[0].length);
+      const iIcon = afterHead.indexOf(ICON_PREFIX);
+      const iIconEnd = iIcon !== -1 ? afterHead.indexOf(">", iIcon + ICON_PREFIX.length) : -1;
+      const iBody = iIconEnd !== -1 ? afterHead.indexOf(BODY_OPEN, iIconEnd + 1) : -1;
+      const iTopbar = iBody !== -1 ? afterHead.indexOf(TOPBAR_HIDDEN, iBody + BODY_OPEN.length) : -1;
+      const iIntro = iTopbar !== -1 ? afterHead.indexOf(INTRO_HIDDEN, iTopbar + TOPBAR_HIDDEN.length) : -1;
+      const iH1 = iIntro !== -1 ? afterHead.indexOf("<h1></h1>", iIntro + INTRO_HIDDEN.length) : -1;
+      if (iH1 !== -1) {
+        const iP = afterHead.indexOf("<p></p>", iH1 + 9);
+        if (iP !== -1) {
+          const iGuide = afterHead.indexOf("<!--TOOL_GUIDE-->", iP + 7);
+          if (iGuide !== -1) {
+            return {
+              fast: true,
+              s0: beforeHead,
+              s1:
+                afterHead.slice(0, iIcon) +
+                iconLinks +
+                afterHead.slice(iIconEnd + 1, iBody) +
+                BODY_STANDALONE +
+                afterHead.slice(iBody + BODY_OPEN.length, iTopbar) +
+                TOPBAR_SHOWN +
+                afterHead.slice(iTopbar + TOPBAR_HIDDEN.length, iIntro) +
+                INTRO_SHOWN +
+                afterHead.slice(iIntro + INTRO_HIDDEN.length, iH1),
+              s2: afterHead.slice(iH1 + 9, iP),
+              s3: afterHead.slice(iP + 7, iGuide),
+              s4: afterHead.slice(iGuide + 17),
+              tails: Object.create(null),
+              curr: null,
+              prev: null,
+              lastOrigin: undefined,
+              lastOriginMap: null,
+            };
+          }
+        }
+      }
+      const staticAfterHead = afterHead
+        .replace(ICON_RE, iconLinks)
+        .replace(BODY_OPEN, BODY_STANDALONE)
+        .replace(TOPBAR_HIDDEN, TOPBAR_SHOWN)
+        .replace(INTRO_HIDDEN, INTRO_SHOWN);
+      const fH1 = staticAfterHead.indexOf("<h1></h1>");
+      if (fH1 !== -1) {
+        const fP = staticAfterHead.indexOf("<p></p>", fH1 + 9);
+        if (fP !== -1) {
+          const fGuide = staticAfterHead.indexOf("<!--TOOL_GUIDE-->", fP + 7);
+          if (fGuide !== -1) {
+            return {
+              fast: true,
+              s0: beforeHead,
+              s1: staticAfterHead.slice(0, fH1),
+              s2: staticAfterHead.slice(fH1 + 9, fP),
+              s3: staticAfterHead.slice(fP + 7, fGuide),
+              s4: staticAfterHead.slice(fGuide + 17),
+              tails: Object.create(null),
+              curr: null,
+              prev: null,
+              lastOrigin: undefined,
+              lastOriginMap: null,
+            };
+          }
+        }
+      }
+    }
+  }
+  return {
+    fast: false,
+    raw: html,
+    curr: null,
+    prev: null,
+    lastOrigin: undefined,
+    lastOriginMap: null,
+  };
+}
+
+function storeTemplate(html, tpl) {
+  if (tplCurr.size >= TEMPLATE_CACHE_HALF) {
+    tplPrev = tplCurr;
+    tplCurr = new Map();
+  }
+  tplCurr.set(html, tpl);
+}
+
+function getAppTemplate(html) {
+  if (html === lastTemplateHtml) return lastTemplate;
+  let tpl = tplCurr.get(html);
+  if (tpl === undefined) {
+    tpl = tplPrev.get(html);
+    if (tpl !== undefined) {
+      storeTemplate(html, tpl);
+    } else {
+      tpl = compileAppTemplate(html);
+      storeTemplate(html, tpl);
+    }
+  }
+  lastTemplateHtml = html;
+  lastTemplate = tpl;
+  return tpl;
+}
+
+function getOriginRouteMap(tpl, origin) {
+  if (origin === tpl.lastOrigin) return tpl.lastOriginMap;
+  let curr = tpl.curr;
+  let originMap;
+  if (curr === null) {
+    if (tpl.lastOrigin !== undefined) {
+      curr = new Map();
+      curr.set(tpl.lastOrigin, tpl.lastOriginMap);
+      tpl.curr = curr;
+      originMap = Object.create(null);
+      curr.set(origin, originMap);
+    } else {
+      originMap = Object.create(null);
+    }
+  } else {
+    originMap = curr.get(origin);
+    if (originMap === undefined) {
+      originMap = tpl.prev !== null ? tpl.prev.get(origin) : undefined;
+      if (originMap === undefined) originMap = Object.create(null);
+      if (curr.size >= ROUTE_ORIGIN_HALF) {
+        tpl.prev = curr;
+        curr = new Map();
+        tpl.curr = curr;
+      }
+      curr.set(origin, originMap);
+    }
+  }
+  tpl.lastOrigin = origin;
+  tpl.lastOriginMap = originMap;
+  return originMap;
 }
 
 export function injectAppRouteMeta(html, pathname, origin) {
-  const tool = liveTools().find(t => t.path === pathname);
-  const { title, description, url, image, schema } = pageData(tool.id, origin);
-  const head = `<title>${escapeHtml(title)}</title>
-<meta name="description" content="${escapeHtml(description)}">
-<link rel="canonical" href="${escapeHtml(url)}">
-<meta property="og:title" content="${escapeHtml(title)}">
-<meta property="og:description" content="${escapeHtml(description)}">
-<meta property="og:url" content="${escapeHtml(url)}">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="ToolDrawer">
-<meta property="og:image" content="${escapeHtml(image)}">
-<meta property="og:image:alt" content="ToolDrawer ${escapeHtml(tool.name)} icon">
-<meta name="twitter:card" content="summary">
-<link rel="alternate" type="text/markdown" href="${escapeHtml(url)}.md" title="Markdown guide">
-<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
-<script type="application/ld+json">${JSON.stringify(schema).replaceAll("<", "\\u003c")}</script>
-<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>`;
+  if (html === lastTemplateHtml && typeof origin === "string" && typeof pathname === "string") {
+    if (origin === lastTemplate.lastOrigin) {
+      const hit = lastTemplate.lastOriginMap[pathname];
+      if (hit !== undefined) return hit;
+    } else if (lastTemplate.curr !== null) {
+      const map = lastTemplate.curr.get(origin);
+      if (map !== undefined) {
+        const hit = map[pathname];
+        if (hit !== undefined) {
+          lastTemplate.lastOrigin = origin;
+          lastTemplate.lastOriginMap = map;
+          return hit;
+        }
+      }
+    }
+  }
+
+  const tool = LIVE_BY_PATH.get(pathname);
+  if (!tool) {
+    // Preserve exact error behavior for unknown pathnames.
+    pageData(tool.id, origin);
+  }
+  const tpl = getAppTemplate(html);
+  let originMap = null;
+  if (typeof origin === "string") {
+    originMap = getOriginRouteMap(tpl, origin);
+    const cached = originMap[pathname];
+    if (cached !== undefined) return cached;
+  }
+
+  const meta = getToolRouteMeta(tool);
+  const rawOrigin = String(origin);
+  let escOrigin;
+  let jsonOrigin;
+  if (!ORIGIN_SPECIAL_RE.test(rawOrigin)) {
+    escOrigin = rawOrigin;
+    jsonOrigin = rawOrigin;
+  } else {
+    escOrigin = escapeHtml(rawOrigin);
+    jsonOrigin = jsonEscapeFragment(rawOrigin);
+  }
+  const head = buildToolHead(meta, escOrigin, jsonOrigin);
+
   // The embedded MCP document never passes through this renderer.
-  return html
-    .replace(/<title>.*?<\/title>\s*<meta name="description"[^>]*>/, () => head)
-    .replace(/<link rel="icon"[^>]*>/, iconLinks)
-    .replace("<body>", '<body class="standalone">')
-    .replace('id="topbar" aria-label="ToolDrawer" hidden', 'id="topbar" aria-label="ToolDrawer"')
-    .replace('class="intro" id="intro" hidden', 'class="intro" id="intro"')
-    .replace("<h1></h1>", () => `<h1>${escapeHtml(tool.name)}</h1>`)
-    .replace("<p></p>", () => `<p>${escapeHtml(tool.tagline)}</p>`)
-    .replace("<!--TOOL_GUIDE-->", () => `<noscript><p class="js-notice">Enable JavaScript to run the tool on your device. <a href="/docs">Read the docs</a></p></noscript>
-      <section id="tool-guide" data-tool="${tool.id}">
-      ${renderGuide(tool.id)}</section>`);
+  let rendered;
+  if (tpl.fast) {
+    let tail = tpl.tails[tool.id];
+    if (tail === undefined) {
+      tail = tpl.s1 + meta.h1Tag + tpl.s2 + meta.pTag + tpl.s3 + meta.guideBlock + tpl.s4;
+      tpl.tails[tool.id] = tail;
+    }
+    rendered = tpl.s0 + head + tail;
+  } else {
+    rendered = tpl.raw
+      .replace(HEAD_RE, () => head)
+      .replace(ICON_RE, iconLinks)
+      .replace(BODY_OPEN, BODY_STANDALONE)
+      .replace(TOPBAR_HIDDEN, TOPBAR_SHOWN)
+      .replace(INTRO_HIDDEN, INTRO_SHOWN)
+      .replace("<h1></h1>", () => meta.h1Tag)
+      .replace("<p></p>", () => meta.pTag)
+      .replace("<!--TOOL_GUIDE-->", () => meta.guideBlock);
+  }
+
+  if (originMap) originMap[pathname] = rendered;
+  return rendered;
 }
 
-function renderShell({ title, description, pathname, origin, activeNav, bodyHtml }) {
-  const canonicalUrl = `${origin}${pathname}`;
-  const navLinks = [
-    { href: "/", label: "Home", key: "home" },
-    { href: "/voice", label: "Text to Speech", key: "voice" },
-    { href: "/transcribe", label: "Transcribe", key: "transcribe" },
-    { href: "/docs", label: "Docs", key: "docs" },
-    { href: "/privacy", label: "Privacy", key: "privacy" },
-    { href: "/terms", label: "Terms", key: "terms" },
-  ]
-    .map(
-      (item) =>
-        `<a href="${item.href}"${item.key === activeNav ? ' aria-current="page"' : ""}>${item.label}</a>`
-    )
-    .join("");
+const NAV_ITEMS = [
+  { href: "/", label: "Home", key: "home" },
+  { href: "/voice", label: "Text to Speech", key: "voice" },
+  { href: "/transcribe", label: "Transcribe", key: "transcribe" },
+  { href: "/docs", label: "Docs", key: "docs" },
+  { href: "/privacy", label: "Privacy", key: "privacy" },
+  { href: "/terms", label: "Terms", key: "terms" },
+];
 
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#5421e2">
-<title>${escapeHtml(title)}</title>
-<meta name="description" content="${escapeHtml(description)}">
-<link rel="canonical" href="${escapeHtml(canonicalUrl)}">
-<meta property="og:title" content="${escapeHtml(title)}">
-<meta property="og:description" content="${escapeHtml(description)}">
-<meta property="og:url" content="${escapeHtml(canonicalUrl)}">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="ToolDrawer">
-<meta property="og:image" content="${escapeHtml(origin)}${shareImage}">
-<meta property="og:image:alt" content="${escapeHtml(shareImageAlt)}">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
-<meta name="twitter:title" content="${escapeHtml(title)}">
-<meta name="twitter:description" content="${escapeHtml(description)}">
-${iconLinks}
+function buildNavLinks(activeNav) {
+  return NAV_ITEMS.map(
+    (item) => `<a href="${item.href}"${item.key === activeNav ? ' aria-current="page"' : ""}>${item.label}</a>`
+  ).join("");
+}
+
+const DEFAULT_NAV_HTML = buildNavLinks("");
+const NAV_BY_ACTIVE = new Map([
+  ...NAV_ITEMS.map((item) => [item.key, buildNavLinks(item.key)]),
+  ["pro", DEFAULT_NAV_HTML],
+  ["support", DEFAULT_NAV_HTML],
+]);
+
+const SHELL_STYLE_TO_TOPBAR = `${iconLinks}
 <style>
 @font-face{font-family:Inter;src:url(/fonts/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
 :root{
@@ -285,18 +541,16 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
 <a class="skip" href="#main">Skip to content</a>
 <header class="topbar">
   <div class="topbar-inner">
-    <a class="brand" href="/" aria-label="${escapeHtml(BRAND_NAME)} home">
+    <a class="brand" href="/" aria-label="${ESC_BRAND_NAME} home">
       ${wordmarkSvg}
     </a>
-    <nav class="nav" aria-label="Primary">${navLinks}</nav>
-  </div>
-</header>
-<main class="content" id="main" tabindex="-1">
-  ${bodyHtml}
+    <nav class="nav" aria-label="Primary">`;
+
+const SHELL_AFTER_BODY = `
 </main>
 <footer class="foot">
   <div class="foot-inner">
-    <span class="foot-brand">${iconSvg}<span>${escapeHtml(BRAND_SLOGAN)}</span></span>
+    <span class="foot-brand">${iconSvg}<span>${ESC_BRAND_SLOGAN}</span></span>
     <div class="foot-links">
       <a href="/">Home</a>
       <a href="/docs">Docs</a>
@@ -310,6 +564,99 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
 </footer>
 </body>
 </html>`;
+
+const PAGE_ORIGIN_HALF = 8;
+
+function makeOriginPageRenderer({ title, description, pathname, activeNav, bodyParts }) {
+  const escTitle = escapeHtml(title);
+  const escDescription = escapeHtml(description);
+  const escPath = escapeHtml(pathname);
+  const navLinks = NAV_BY_ACTIVE.get(activeNav) ?? DEFAULT_NAV_HTML;
+
+  const s0 = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#5421e2">
+<title>${escTitle}</title>
+<meta name="description" content="${escDescription}">
+<link rel="canonical" href="`;
+
+  const s1 = `${escPath}">
+<meta property="og:title" content="${escTitle}">
+<meta property="og:description" content="${escDescription}">
+<meta property="og:url" content="`;
+
+  const s2 = `${escPath}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ToolDrawer">
+<meta property="og:image" content="`;
+
+  const midPrefix = `${shareImage}">
+<meta property="og:image:alt" content="${ESC_SHARE_ALT}">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
+<meta name="twitter:title" content="${escTitle}">
+<meta name="twitter:description" content="${escDescription}">
+${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
+  </div>
+</header>
+<main class="content" id="main" tabindex="-1">
+  `;
+
+  const s3 = midPrefix + bodyParts[0] + (bodyParts.length === 1 ? SHELL_AFTER_BODY : "");
+  const s4 = bodyParts.length >= 2 ? bodyParts[1] + (bodyParts.length === 2 ? SHELL_AFTER_BODY : "") : "";
+  const s5 = bodyParts.length >= 3 ? bodyParts[2] + SHELL_AFTER_BODY : "";
+  const partCount = bodyParts.length;
+
+  let curr = new Map();
+  let prev = new Map();
+  let lastOrigin;
+  let lastHtml = "";
+
+  function store(origin, html) {
+    if (curr.size >= PAGE_ORIGIN_HALF) {
+      prev = curr;
+      curr = new Map();
+    }
+    curr.set(origin, html);
+  }
+
+  return function renderPage(origin) {
+    if (typeof origin === "string") {
+      if (origin === lastOrigin) return lastHtml;
+      let hit = curr.get(origin);
+      if (hit !== undefined) {
+        lastOrigin = origin;
+        lastHtml = hit;
+        return hit;
+      }
+      hit = prev.get(origin);
+      if (hit !== undefined) {
+        store(origin, hit);
+        lastOrigin = origin;
+        lastHtml = hit;
+        return hit;
+      }
+    }
+    const escOrigin = escapeHtml(origin);
+    const escCanonOrigin = origin == null ? String(origin) : escOrigin;
+    let html;
+    if (partCount === 1) {
+      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3;
+    } else if (partCount === 2) {
+      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3 + escOrigin + s4;
+    } else {
+      html = s0 + escCanonOrigin + s1 + escCanonOrigin + s2 + escOrigin + s3 + escOrigin + s4 + escOrigin + s5;
+    }
+    if (typeof origin === "string") {
+      store(origin, html);
+      lastOrigin = origin;
+      lastHtml = html;
+    }
+    return html;
+  };
 }
 
 function renderCatalogCard(tool) {
@@ -336,12 +683,17 @@ function copyBlock(value, kind) {
     <p class="copy-status" role="status"></p>`;
 }
 
-export function renderDocsPage(origin) {
-  const live = liveTools();
-  const upcoming = upcomingTools();
-  const drawerCards = [...live, ...upcoming].map(renderCatalogCard).join("\n      ");
+const DOCS_CARDS_HTML = [...LIVE_TOOLS, ...UPCOMING_TOOLS].map(renderCatalogCard).join("\n      ");
+const DOCS_CLI_HTML = CLI_COMMANDS.map(({ name, cmd }) => `<h3>${name}</h3>${copyBlock(cmd, "command")}`).join("");
 
-  const bodyHtml = `
+export const renderDocsPage = makeOriginPageRenderer({
+  title: "Claude & ChatGPT MCP Server Documentation | ToolDrawer",
+  description:
+    "Connect ToolDrawer to Claude or ChatGPT, try example prompts for each MCP tool, and learn how local file processing and chat sharing work.",
+  pathname: "/docs",
+  activeNav: "docs",
+  bodyParts: [
+    `
     <p class="eyebrow">Documentation</p>
     <h1>How ToolDrawer works</h1>
     <p class="lead">Open a tool in your browser or ask your assistant to open it in chat. Choose your file inside the tool to process it on your device.</p>
@@ -368,7 +720,7 @@ export function renderDocsPage(origin) {
 
     <h2 id="tools">MCP tools and example prompts</h2>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
-    <p>Ask for any of the ${live.length} ready tools by name, or use these two shortcuts.</p>
+    <p>Ask for a tool by name, or use these two shortcuts.</p>
     <div class="grid">
       <div class="card">
         <span class="tag">find_tool</span>
@@ -380,7 +732,7 @@ export function renderDocsPage(origin) {
         <p>Open a ready tool by its <code>tool_id</code>, such as <code>voice</code>.</p>
         <p class="prompt">"Open Text to Speech in ToolDrawer so I can paste my draft."</p>
       </div>
-      ${drawerCards}
+      ${DOCS_CARDS_HTML}
     </div>
 
     <h2>How local model caching works</h2>
@@ -388,7 +740,7 @@ export function renderDocsPage(origin) {
 
     <h2>Other MCP clients</h2>
     <p>In Cursor, VS Code, LM Studio or a terminal client, add the URL above with Streamable HTTP and no authentication. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
-    ${CLI_COMMANDS.map(({ name, cmd }) => `<h3>${name}</h3>${copyBlock(cmd, "command")}`).join("")}
+    ${DOCS_CLI_HTML}
     <script>
       for (const button of document.querySelectorAll(".copy")) {
         const code = button.previousElementSibling;
@@ -411,36 +763,29 @@ export function renderDocsPage(origin) {
         });
       }
     </script>
-  `;
+  `,
+  ],
+});
 
-  return renderShell({
-    title: "Claude & ChatGPT MCP Server Documentation | ToolDrawer",
-    description:
-      "Connect ToolDrawer to Claude or ChatGPT, try example prompts for each MCP tool, and learn how local file processing and chat sharing work.",
-    pathname: "/docs",
-    origin,
-    activeNav: "docs",
-    bodyHtml,
-  });
-}
-
-export function renderProPage(origin) {
-  const description = "ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.";
-  return renderShell({
-    title: "Pro is coming soon | ToolDrawer",
-    description,
-    pathname: "/pro", origin, activeNav: "pro",
-    bodyHtml: `<h1>ToolDrawer Pro is coming soon.</h1>
-    <p>${description}</p>
+export const renderProPage = makeOriginPageRenderer({
+  title: "Pro is coming soon | ToolDrawer",
+  description: "ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.",
+  pathname: "/pro",
+  activeNav: "pro",
+  bodyParts: [
+    `<h1>ToolDrawer Pro is coming soon.</h1>
+    <p>ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.</p>
     <p><a href="/#drawer">Explore the free tools</a></p>`,
-  });
-}
+  ],
+});
 
-export function renderSupportPage(origin) {
-  return renderShell({
-    title: "Support | ToolDrawer", description: "Help with ToolDrawer, private files, downloads and chat connectors.",
-    pathname: "/support", origin, activeNav: "support",
-    bodyHtml: `<h1>ToolDrawer support</h1>
+export const renderSupportPage = makeOriginPageRenderer({
+  title: "Support | ToolDrawer",
+  description: "Help with ToolDrawer, private files, downloads and chat connectors.",
+  pathname: "/support",
+  activeNav: "support",
+  bodyParts: [
+    `<h1>ToolDrawer support</h1>
     <p>For help, privacy requests or a security concern, email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a>. Include the tool name, device and the step that failed. Keep recordings, private documents and account details out of your message.</p>
     <h2>Get started in chat</h2>
     <p><a href="/docs">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
@@ -450,11 +795,17 @@ export function renderSupportPage(origin) {
     <p>Use Copy if the host blocks a download. Send to chat shares a reviewed result where supported. A successful send can update the assistant’s context without a new message.</p>
     <h2>Check your device</h2>
     <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it. No report is sent automatically.</p>`,
-  });
-}
+  ],
+});
 
-export function renderPrivacyPage(origin) {
-  const bodyHtml = `
+export const renderPrivacyPage = makeOriginPageRenderer({
+  title: "Privacy Policy | ToolDrawer",
+  description:
+    "Learn which files ToolDrawer processes locally, what the remote MCP server receives, and how you can share results with your chat provider.",
+  pathname: "/privacy",
+  activeNav: "privacy",
+  bodyParts: [
+    `
     <p class="eyebrow">Privacy Policy</p>
     <h1>What stays on your device?</h1>
     <p class="lead">Effective December 11, 2026. ToolDrawer processes files you choose inside a tool on your device. Chat messages and remote tool calls travel over the network.</p>
@@ -493,7 +844,8 @@ export function renderPrivacyPage(origin) {
     <p>Redact suggests masks and can miss details. Review every page and black out anything else before saving or sharing.</p>
 
     <h2>3. Remote MCP requests</h2>
-    <p>When your assistant calls a tool, it sends the tool name and arguments to <code>${escapeHtml(origin)}/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>, <code>redact</code>, <code>audiobook</code>, <code>compare</code>, <code>client_check</code>, <code>cluster</code> or <code>fit_thread</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
+    <p>When your assistant calls a tool, it sends the tool name and arguments to <code>`,
+    `/mcp</code>. These can include search words for <code>find_tool</code>, a tool ID for <code>open_tool</code>, or a draft for <code>read_aloud</code>, <code>redact</code>, <code>audiobook</code>, <code>compare</code>, <code>client_check</code>, <code>cluster</code> or <code>fit_thread</code>. ToolDrawer sends the tool details back to your chat provider. A prefilled link can contain text, so review it before sharing.</p>
 
     <p>If you share a YouTube link in chat, the server receives it as a tool argument. When you paste a link into the video field or select Get transcript, ToolDrawer sends the video ID to YouTube to request public captions. Your browser loads the thumbnail from YouTube after a successful lookup. Pasted transcripts stay on your device. If you choose to share a browser tab, ToolDrawer stops the video track immediately and records only the tab’s audio. Your device transcribes it locally. You choose whether to send captions to chat.</p>
 
@@ -513,37 +865,36 @@ export function renderPrivacyPage(origin) {
     <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. Your provider’s privacy policy applies to what you share.</p>
 
     <h2>8. Infrastructure</h2>
-    <p>The static web shell and stateless MCP endpoint (<code>${escapeHtml(origin)}/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>
+    <p>The static web shell and stateless MCP endpoint (<code>`,
+    `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>
 
     <h2>9. Contact</h2>
     <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
-  `;
+  `,
+  ],
+});
 
-  return renderShell({
-    title: "Privacy Policy | ToolDrawer",
-    description:
-      "Learn which files ToolDrawer processes locally, what the remote MCP server receives, and how you can share results with your chat provider.",
-    pathname: "/privacy",
-    origin,
-    activeNav: "privacy",
-    bodyHtml,
-  });
-}
+const TERMS_MODELS = [...new Set(LIVE_TOOLS.map((tool) => tool.model).filter(Boolean))];
+const TERMS_MODEL_LIST = (TERMS_MODELS.length ? TERMS_MODELS : ["Kokoro-82M", "Moonshine-Tiny"])
+  .map((model) => `<code>${escapeHtml(model)}</code>`)
+  .join(", ");
 
-export function renderTermsPage(origin) {
-  const models = [...new Set(liveTools().map((tool) => tool.model).filter(Boolean))];
-  const modelList = (models.length ? models : ["Kokoro-82M", "Moonshine-Tiny"])
-    .map((model) => `<code>${escapeHtml(model)}</code>`)
-    .join(", ");
-
-  const bodyHtml = `
+export const renderTermsPage = makeOriginPageRenderer({
+  title: "Terms of Use | ToolDrawer",
+  description:
+    "ToolDrawer Terms of Use: MIT open-source license, as-is free local AI tools, and user responsibility.",
+  pathname: "/terms",
+  activeNav: "terms",
+  bodyParts: [
+    `
     <p class="eyebrow">Terms of Use</p>
     <h1>Simple terms for a free local tool drawer.</h1>
-    <p class="lead">Effective date: December 11, 2026. ToolDrawer is an open-source, free-to-use local AI toolbox served from ${escapeHtml(origin)}.</p>
-    <p class="slogan"><strong>${escapeHtml(BRAND_NAME)}:</strong> ${escapeHtml(BRAND_SLOGAN)}</p>
+    <p class="lead">Effective date: December 11, 2026. ToolDrawer is an open-source, free-to-use local AI toolbox served from `,
+    `.</p>
+    <p class="slogan"><strong>${ESC_BRAND_NAME}:</strong> ${ESC_BRAND_SLOGAN}</p>
 
     <h2>1. Open-source license</h2>
-    <p>ToolDrawer's source code is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${modelList}) remain subject to their own open-source model licenses.</p>
+    <p>ToolDrawer's source code is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${TERMS_MODEL_LIST}) remain subject to their own open-source model licenses.</p>
 
     <h2>2. Provided as is</h2>
     <p>ToolDrawer is provided free of charge on an "as is" and "as available" basis, without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy of transcriptions or speech, or uninterrupted availability. Tools marked "coming soon" are plans, not promises.</p>
@@ -559,15 +910,6 @@ export function renderTermsPage(origin) {
 
     <h2>6. Changes and contact</h2>
     <p>We may update these terms as new local tools are added to the drawer. Continued use after an update means you accept the updated terms. Questions? Reach out at <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
-  `;
-
-  return renderShell({
-    title: "Terms of Use | ToolDrawer",
-    description:
-      "ToolDrawer Terms of Use: MIT open-source license, as-is free local AI tools, and user responsibility.",
-    pathname: "/terms",
-    origin,
-    activeNav: "terms",
-    bodyHtml,
-  });
-}
+  `,
+  ],
+});

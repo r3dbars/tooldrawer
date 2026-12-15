@@ -1,6 +1,33 @@
 import { validVideoId, videoUrl } from "../youtube.js";
 
 const origin = "https://www.youtube.com";
+const INNERTUBE_KEY_PREFIX = '"INNERTUBE_API_KEY"';
+const INNERTUBE_KEY_TAIL_RE = /^:\s*"([A-Za-z0-9_-]+)"/;
+const INNERTUBE_KEY_FULL_RE = /"INNERTUBE_API_KEY":\s*"([A-Za-z0-9_-]+)"/;
+const ENGLISH_LANG_RE = /^en(-|$)/i;
+const CAPTION_TOKEN_RE = /^[a-f0-9]{64}$/;
+const WS_RUN_RE = /\s+/g;
+const NEEDS_WS_COLLAPSE_RE = /[^\S ]|  /;
+
+const PLAYER_HEADERS = Object.freeze({ "content-type": "application/json" });
+const YOUTUBE_HEADERS = new Headers({
+  "cache-control": "no-store",
+  "access-control-allow-origin": "*",
+  "cross-origin-resource-policy": "cross-origin",
+  "x-content-type-options": "nosniff",
+});
+const YOUTUBE_JSON_HEADERS = new Headers({
+  "content-type": "application/json",
+  "cache-control": "no-store",
+  "access-control-allow-origin": "*",
+  "cross-origin-resource-policy": "cross-origin",
+  "x-content-type-options": "nosniff",
+});
+const INVALID_INIT = Object.freeze({ status: 400, headers: YOUTUBE_JSON_HEADERS });
+const UNAVAILABLE_INIT = Object.freeze({ status: 503, headers: YOUTUBE_JSON_HEADERS });
+const UTF8_ENCODER = new TextEncoder();
+const INVALID_BODY = UTF8_ENCODER.encode('{"error":"invalid"}');
+const UNAVAILABLE_BODY = UTF8_ENCODER.encode('{"error":"unavailable"}');
 
 class CaptionError extends Error {
   constructor(code, status) {
@@ -23,7 +50,7 @@ async function read(request, url, options, limit, internal = false) {
     if (res.status === 503 && code === "lookup_blocked") throw new CaptionError(code, 503);
     throw Error("Caption server unavailable");
   }
-  if ([403, 429].includes(res.status)) throw new CaptionError("lookup_blocked", 503);
+  if (res.status === 403 || res.status === 429) throw new CaptionError("lookup_blocked", 503);
   if (!res.ok || !res.body) throw Error("Unavailable");
   const reader = res.body.getReader(), decoder = new TextDecoder();
   let body = "";
@@ -38,13 +65,118 @@ async function read(request, url, options, limit, internal = false) {
   } finally { await reader.cancel().catch(() => {}); }
 }
 
+function normalizeCaptionText(raw) {
+  const len = raw.length;
+  let i = 0;
+  let prevSpace = false;
+  // Fast scan: return raw unchanged if already trimmed with single ASCII spaces.
+  for (; i < len; i++) {
+    const c = raw.charCodeAt(i);
+    if (c === 32) {
+      if (prevSpace || i === 0 || i === len - 1) break;
+      prevSpace = true;
+    } else if (c >= 9 && c <= 13) {
+      break;
+    } else if (c === 160 || c >= 0x1680) {
+      const trimmed = raw.trim();
+      if (!trimmed) return "";
+      return NEEDS_WS_COLLAPSE_RE.test(trimmed) ? trimmed.replace(WS_RUN_RE, " ") : trimmed;
+    } else {
+      prevSpace = false;
+    }
+  }
+  if (i === len) return raw;
+
+  // Single-pass ASCII whitespace collapse without entering the RegExp engine.
+  let out = "";
+  let pos = 0;
+  // If we broke after a valid prefix without leading whitespace, seed `out` with it.
+  if (i > 0) {
+    // If we broke on the second space of "  " or a trailing space at len-1, exclude the preceding space if any.
+    const prefixEnd = prevSpace ? i - 1 : i;
+    if (prefixEnd > 0) out = raw.slice(0, prefixEnd);
+    pos = i;
+  }
+  while (pos < len) {
+    // Skip ASCII whitespace run
+    while (pos < len) {
+      const c = raw.charCodeAt(pos);
+      if (c === 32 || (c >= 9 && c <= 13)) {
+        pos++;
+      } else if (c === 160 || c >= 0x1680) {
+        const trimmed = raw.trim();
+        if (!trimmed) return "";
+        return NEEDS_WS_COLLAPSE_RE.test(trimmed) ? trimmed.replace(WS_RUN_RE, " ") : trimmed;
+      } else {
+        break;
+      }
+    }
+    if (pos >= len) break;
+    const wordStart = pos;
+    while (pos < len) {
+      const c = raw.charCodeAt(pos);
+      if (c === 32 || (c >= 9 && c <= 13)) break;
+      if (c === 160 || c >= 0x1680) {
+        const trimmed = raw.trim();
+        if (!trimmed) return "";
+        return NEEDS_WS_COLLAPSE_RE.test(trimmed) ? trimmed.replace(WS_RUN_RE, " ") : trimmed;
+      }
+      pos++;
+    }
+    const chunk = raw.slice(wordStart, pos);
+    out = out ? out + " " + chunk : chunk;
+  }
+  return out;
+}
+
 export function parseCaptions(data) {
+  const events = data.events;
+  if (!events) return [];
   const cues = [];
   let length = 0;
-  for (const event of data.events || []) {
+  const isArr = Array.isArray(events);
+  const count = isArr ? events.length : 0;
+  if (isArr) {
+    for (let i = 0; i < count; i++) {
+      const event = events[i];
+      const ms = event.tStartMs;
+      if (!Number.isSafeInteger(ms) || ms < 0) continue;
+      const segs = event.segs;
+      if (!Array.isArray(segs)) continue;
+      const segLen = segs.length;
+      if (segLen === 0) continue;
+      let raw;
+      if (segLen === 1) {
+        const u = segs[0].utf8;
+        if (typeof u !== "string" || u.length === 0 || u === "\n") continue;
+        raw = u;
+      } else {
+        raw = "";
+        for (let j = 0; j < segLen; j++) {
+          const u = segs[j].utf8;
+          if (typeof u === "string") raw += u;
+        }
+        if (raw.length === 0 || raw === "\n") continue;
+      }
+      const text = normalizeCaptionText(raw);
+      if (!text) continue;
+      length += text.length;
+      if (length > 500000 || cues.length >= 15000) throw Error("Too large");
+      cues.push({ ms, text });
+    }
+    return cues;
+  }
+  for (const event of events) {
     const ms = event.tStartMs;
     if (!Number.isSafeInteger(ms) || ms < 0 || !Array.isArray(event.segs)) continue;
-    const text = event.segs.map(s => typeof s.utf8 === "string" ? s.utf8 : "").join("").replace(/\s+/g, " ").trim();
+    const segs = event.segs;
+    let raw = "";
+    for (let j = 0; j < segs.length; j++) {
+      const u = segs[j].utf8;
+      if (typeof u === "string") raw += u;
+    }
+    if (!raw || raw === "\n") continue;
+    const text = normalizeCaptionText(raw);
     if (!text) continue;
     length += text.length;
     if (length > 500000 || cues.length >= 15000) throw Error("Too large");
@@ -53,14 +185,29 @@ export function parseCaptions(data) {
   return cues;
 }
 
+function extractInnertubeKey(page) {
+  let pos = 0;
+  for (;;) {
+    const idx = page.indexOf(INNERTUBE_KEY_PREFIX, pos);
+    if (idx === -1) return null;
+    const after = idx + INNERTUBE_KEY_PREFIX.length;
+    const match = INNERTUBE_KEY_TAIL_RE.exec(page.slice(after, after + 128));
+    if (match) return match[1];
+    if (page.charCodeAt(after) === 58 /* ':' */) {
+      return page.match(INNERTUBE_KEY_FULL_RE)?.[1] ?? null;
+    }
+    pos = after;
+  }
+}
+
 // Public player metadata can change independently of the YouTube Data API.
 // No account, video download or retry against restricted videos.
 async function lookup(id, request, signal) {
   const page = await read(request, videoUrl(id), { signal }, 4000000);
-  const key = page.match(/"INNERTUBE_API_KEY":\s*"([A-Za-z0-9_-]+)"/)?.[1];
+  const key = extractInnertubeKey(page);
   if (!key) throw Error("Unavailable");
   const player = JSON.parse(await read(request, origin + "/youtubei/v1/player?key=" + key, {
-    signal, method: "POST", headers: { "content-type": "application/json" },
+    signal, method: "POST", headers: PLAYER_HEADERS,
     body: JSON.stringify({ context: { client: { clientName: "ANDROID", clientVersion: "20.10.38" } }, videoId: id }),
   }, 3000000));
   // A 200 can contain a sign-in challenge instead of video metadata.
@@ -69,10 +216,24 @@ async function lookup(id, request, signal) {
   if (status === "LOGIN_REQUIRED") throw new CaptionError("lookup_blocked", 503);
   if (status !== "OK" || player.videoDetails?.videoId !== id)
     throw new CaptionError("video_unavailable", 422);
-  const tracks = player.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
-  const english = tracks.filter(t => /^en(-|$)/i.test(t.languageCode));
-  const manual = t => t.kind !== "asr";
-  const track = english.find(manual) || english[0] || tracks.find(manual) || tracks[0];
+  const tracks = player.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+  let enManual, enAny, anyManual, anyFirst;
+  if (tracks) {
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      const isManual = t.kind !== "asr";
+      if (!anyFirst) anyFirst = t;
+      if (isManual && !anyManual) anyManual = t;
+      if (ENGLISH_LANG_RE.test(t.languageCode)) {
+        if (isManual) {
+          enManual = t;
+          break;
+        }
+        if (!enAny) enAny = t;
+      }
+    }
+  }
+  const track = enManual || enAny || anyManual || anyFirst;
   if (!track) throw new CaptionError("no_captions", 404);
   const url = new URL(track.baseUrl);
   if (url.origin !== origin || url.username || url.password || url.pathname !== "/api/timedtext" ||
@@ -81,44 +242,52 @@ async function lookup(id, request, signal) {
   const cues = parseCaptions(JSON.parse(await read(request, url.href, { signal }, 6000000)));
   if (!cues.length) throw Error("Empty track");
   return { title: String(player.videoDetails.title || id).slice(0, 200),
-    language: track.languageCode, automatic: !manual(track), cues };
+    language: track.languageCode, automatic: track.kind === "asr", cues };
 }
 
 // When configured, the same ToolDrawer lookup runs on our private caption
 // origin. Never forward request headers, user URLs or credentials to YouTube.
 async function fromOrigin(id, request, signal, env) {
-  const origin = new URL(env.CAPTION_ORIGIN);
-  if (origin.protocol !== "https:" || origin.origin !== env.CAPTION_ORIGIN ||
-      !/^[a-f0-9]{64}$/.test(env.CAPTION_TOKEN || "")) throw Error("Invalid caption configuration");
-  const data = JSON.parse(await read(request, origin.origin + "/captions/" + id, {
+  const captionOrigin = new URL(env.CAPTION_ORIGIN);
+  if (captionOrigin.protocol !== "https:" || captionOrigin.origin !== env.CAPTION_ORIGIN ||
+      !CAPTION_TOKEN_RE.test(env.CAPTION_TOKEN || "")) throw Error("Invalid caption configuration");
+  const data = JSON.parse(await read(request, captionOrigin.origin + "/captions/" + id, {
     signal, headers: { authorization: "Bearer " + env.CAPTION_TOKEN },
   }, 4000000, true));
   const { title, language, automatic, cues } = data;
   if (typeof title !== "string" || typeof language !== "string" || typeof automatic !== "boolean" ||
       !Array.isArray(cues) || !cues.length || cues.length > 15000) throw Error("Bad caption data");
   let remaining = 500000;
-  return { title: title.slice(0, 200), language: language.slice(0, 32), automatic,
-    cues: cues.map(({ ms, text }) => {
-      if (!Number.isSafeInteger(ms) || ms < 0 || typeof text !== "string" || !text.trim() ||
-          (remaining -= text.length) < 0) throw Error("Invalid caption");
-      return { ms, text };
-    }) };
+  const n = cues.length;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const cue = cues[i];
+    const ms = cue.ms;
+    const text = cue.text;
+    if (!Number.isSafeInteger(ms) || ms < 0 || typeof text !== "string" || text.length === 0) {
+      throw Error("Invalid caption");
+    }
+    const c0 = text.charCodeAt(0);
+    if ((c0 <= 32 || c0 >= 127) && !text.trim()) throw Error("Invalid caption");
+    if ((remaining -= text.length) < 0) throw Error("Invalid caption");
+    out[i] = { ms, text };
+  }
+  return { title: title.slice(0, 200), language: language.slice(0, 32), automatic, cues: out };
 }
 
 export async function youtubeResponse(id, request = fetch, env = {}) {
-  const headers = { "cache-control": "no-store", "access-control-allow-origin": "*",
-    "cross-origin-resource-policy": "cross-origin", "x-content-type-options": "nosniff" };
-  const reply = (data, status) => Response.json(data, { status, headers });
-  if (!validVideoId(id)) return reply({ error: "invalid" }, 400);
+  if (!validVideoId(id)) return new Response(INVALID_BODY, INVALID_INIT);
   const controller = new AbortController();
   const hosted = !!(env.CAPTION_ORIGIN || env.CAPTION_TOKEN);
   const timer = setTimeout(() => controller.abort(), hosted ? 15000 : 12000);
   try {
     const result = hosted ? await fromOrigin(id, request, controller.signal, env)
       : await lookup(id, request, controller.signal);
-    return reply(result, 200);
+    return Response.json(result, { status: 200, headers: YOUTUBE_HEADERS });
   } catch (err) {
-    if (err instanceof CaptionError) return reply({ error: err.message }, err.status);
-    return reply({ error: "unavailable" }, 503);
+    if (err instanceof CaptionError) {
+      return new Response(JSON.stringify({ error: err.message }), { status: err.status, headers: YOUTUBE_JSON_HEADERS });
+    }
+    return new Response(UNAVAILABLE_BODY, UNAVAILABLE_INIT);
   } finally { clearTimeout(timer); }
 }

@@ -10,7 +10,7 @@ export function setupTapeKeys({ useThock = () => true } = {}) {
   const pending = new Map();
   function press(key, input) {
     if (!key || key.disabled || held.has(input) || key.hasAttribute("data-down")) return;
-    const pitch = pitches[key.id] ?? (key.matches(".speed") ? 1.14 : key.matches(".wav") ? 1.05 : 1);
+    const pitch = pitches[key.id] ?? (key.classList.contains("speed") ? 1.14 : key.classList.contains("wav") ? 1.05 : 1);
     const audible = useThock(key) && key.id !== "sound" && document.documentElement.dataset.sound === "on";
     const start = performance.now();
     held.set(input, { key, start, pitch, audible });

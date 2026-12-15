@@ -240,3 +240,14 @@ test("text, save attempts, silent takes and save-only requests cannot inflate li
   assert.equal(value.copied,3);
   assert.deepEqual(value.primary,{script_attempts:2, advancing:2,sustained_or_handoff:0});
 });
+
+test("an event without a release stays invalid before the first valid release", () => {
+  const missing = visit({ release: null }), run = randomUUID();
+  missing.emit("td_run_started", "script", { run });
+  const v = visit(), other = randomUUID();
+  v.emit("td_run_started", "script", { run: other });
+  v.emit("td_run_finished", "ready", { run: other });
+  const r = voiceOutcomes([...missing.rows, ...v.rows]);
+  assert.equal(r.data_quality.invalid, 1);
+  assert.equal(r.totals.attempts, 1);
+});

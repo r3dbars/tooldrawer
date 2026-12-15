@@ -17,35 +17,42 @@ export const DEFAULTS = Object.freeze({
 });
 
 const PCM = 1, FLOAT = 3, EXTENSIBLE = 0xfffe;
-const round = (n, d = 4) => Number.isFinite(n) ? Math.round(n * 10 ** d) / 10 ** d : null;
+const RIFF_ID = 0x46464952, WAVE_ID = 0x45564157, FMT_ID = 0x20746d66, DATA_ID = 0x61746164;
+const IS_LE = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+const round = (n, d = 4) => {
+  if (!Number.isFinite(n)) return null;
+  const p = d === 4 ? 10000 : d === 3 ? 1000 : d === 2 ? 100 : 10 ** d;
+  return Math.round(n * p) / p;
+};
 const db = amp => round(20 * Math.log10(amp), 2); // null means digital silence
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
 // Reads the RIFF chunk list without trusting the 44-byte layout. Never throws on bad input.
 export function parseWav(bytes) {
-  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const len = buf.length;
   const out = { problems: [] };
-  if (buf.length < 12 || buf.toString("latin1", 0, 4) !== "RIFF" || buf.toString("latin1", 8, 12) !== "WAVE") {
+  if (len < 12 || buf.readUInt32LE(0) !== RIFF_ID || buf.readUInt32LE(8) !== WAVE_ID) {
     out.problems.push("not_riff_wave");
     return out;
   }
-  out.riff_size_ok = buf.readUInt32LE(4) + 8 === buf.length;
+  out.riff_size_ok = buf.readUInt32LE(4) + 8 === len;
   if (!out.riff_size_ok) out.problems.push("riff_size");
   let offset = 12;
-  while (offset + 8 <= buf.length) {
-    const id = buf.toString("latin1", offset, offset + 4), size = buf.readUInt32LE(offset + 4);
+  while (offset + 8 <= len) {
+    const id = buf.readUInt32LE(offset), size = buf.readUInt32LE(offset + 4);
     const start = offset + 8, end = start + size;
-    if (end > buf.length) out.problems.push(id === "data" ? "data_truncated" : "chunk_truncated");
-    if (id === "fmt " && !out.fmt) {
-      if (size < 16 || end > buf.length) out.problems.push("fmt_short");
+    if (end > len) out.problems.push(id === DATA_ID ? "data_truncated" : "chunk_truncated");
+    if (id === FMT_ID && !out.fmt) {
+      if (size < 16 || end > len) out.problems.push("fmt_short");
       else {
         let format = buf.readUInt16LE(start);
         if (format === EXTENSIBLE && size >= 40) format = buf.readUInt16LE(start + 24);
         out.fmt = { format, channels: buf.readUInt16LE(start + 2), sample_rate: buf.readUInt32LE(start + 4),
           byte_rate: buf.readUInt32LE(start + 8), block_align: buf.readUInt16LE(start + 12), bits: buf.readUInt16LE(start + 14) };
       }
-    } else if (id === "data" && !out.data) {
-      out.data = { start, end: Math.min(end, buf.length) };
+    } else if (id === DATA_ID && !out.data) {
+      out.data = { start, end: end < len ? end : len };
     }
     offset = end + (size & 1);
   }
@@ -53,7 +60,7 @@ export function parseWav(bytes) {
   if (!out.data) out.problems.push("data_missing");
   const f = out.fmt;
   if (f) {
-    if (![PCM, FLOAT].includes(f.format)) out.problems.push("not_pcm");
+    if (f.format !== PCM && f.format !== FLOAT) out.problems.push("not_pcm");
     if (!f.channels || !f.sample_rate || !f.bits || f.bits % 8) out.problems.push("fmt_values");
     else {
       if (f.block_align !== f.channels * f.bits / 8) out.problems.push("block_align");
@@ -66,7 +73,7 @@ export function parseWav(bytes) {
     out.frames = Math.floor(length / f.block_align);
     out.duration_s = f.sample_rate ? out.frames / f.sample_rate : null;
   }
-  out.problems = [...new Set(out.problems)];
+  if (out.problems.length > 1) out.problems = [...new Set(out.problems)];
   return out;
 }
 
@@ -75,41 +82,159 @@ export function analyzePcm16(view, rate, options = {}) {
   const o = { ...DEFAULTS, ...options };
   const n = view.byteLength >> 1, win = Math.max(1, Math.round(rate / 100));
   const floor = 32768 * 10 ** (o.floor_db / 20);
+  const clipRun = o.clip_run;
   let peak = 0, sumSq = 0, fullScale = 0, run = 0, clipRuns = 0, longestClip = 0;
-  let windows = 0, silentWindows = 0, firstLoud = -1, lastLoud = -1, gap = 0, longestGap = 0, winPeak = 0;
-  for (let i = 0; i < n; i++) {
-    const s = view.getInt16(i * 2, true), a = Math.abs(s);
-    if (a > peak) peak = a;
-    if (a > winPeak) winPeak = a;
-    sumSq += s * s;
-    if (s >= 32767 || s <= -32767) { // the Voice packer scales by 0x7fff, so its clamp lands on ±32767
-      fullScale++;
-      if (++run === o.clip_run) clipRuns++;
-      if (run > longestClip) longestClip = run;
-    } else run = 0;
-    if ((i + 1) % win === 0 || i === n - 1) {
-      windows++;
-      if (winPeak < floor) { silentWindows++; gap++; }
-      else {
-        if (firstLoud < 0) firstLoud = windows - 1;
+  let windows = 0, silentWindows = 0, firstLoud = -1, lastLoud = -1, gap = 0, longestGap = 0;
+  let lastWinPeak = 0;
+
+  if (IS_LE && (view.byteOffset & 1) === 0) {
+    const samples = new Int16Array(view.buffer, view.byteOffset, n);
+    for (let wStart = 0; wStart < n; wStart += win) {
+      const wEnd = wStart + win < n ? wStart + win : n;
+      let wMin0 = 0, wMax0 = 0, wMin1 = 0, wMax1 = 0;
+      let a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+      let i = wStart;
+      const wEnd4 = wEnd - 3;
+      for (; i < wEnd4; i += 4) {
+        const s0 = samples[i];
+        const s1 = samples[i + 1];
+        const s2 = samples[i + 2];
+        const s3 = samples[i + 3];
+        if (s0 < wMin0) wMin0 = s0;
+        if (s0 > wMax0) wMax0 = s0;
+        if (s1 < wMin1) wMin1 = s1;
+        if (s1 > wMax1) wMax1 = s1;
+        if (s2 < wMin0) wMin0 = s2;
+        if (s2 > wMax0) wMax0 = s2;
+        if (s3 < wMin1) wMin1 = s3;
+        if (s3 > wMax1) wMax1 = s3;
+        a0 += s0 * s0;
+        a1 += s1 * s1;
+        a2 += s2 * s2;
+        a3 += s3 * s3;
+      }
+      let wMin = wMin0 < wMin1 ? wMin0 : wMin1;
+      let wMax = wMax0 > wMax1 ? wMax0 : wMax1;
+      let remSq = 0;
+      for (; i < wEnd; i++) {
+        const s = samples[i];
+        if (s < wMin) wMin = s;
+        if (s > wMax) wMax = s;
+        remSq += s * s;
+      }
+      sumSq += (a0 + a1) + (a2 + a3) + remSq;
+      if (wMax >= 32767 || wMin <= -32767) {
+        // the Voice packer scales by 0x7fff, so its clamp lands on ±32767
+        for (let k = wStart; k < wEnd; k++) {
+          const s = samples[k];
+          if (s >= 32767 || s <= -32767) {
+            fullScale++;
+            if (++run === clipRun) clipRuns++;
+            if (run > longestClip) longestClip = run;
+          } else run = 0;
+        }
+      } else {
+        run = 0;
+      }
+      const winPeak = -wMin > wMax ? -wMin : wMax;
+      if (winPeak > peak) peak = winPeak;
+      lastWinPeak = winPeak;
+      if (winPeak < floor) {
+        silentWindows++;
+        gap++;
+      } else {
+        if (firstLoud < 0) firstLoud = windows;
         else if (gap > longestGap) longestGap = gap;
-        lastLoud = windows - 1;
+        lastLoud = windows;
         gap = 0;
       }
-      winPeak = 0;
+      windows++;
+    }
+    let endPeak = 0;
+    if (n > 0) {
+      if (n % win === 0) {
+        endPeak = lastWinPeak;
+      } else {
+        const tailStart = n > win ? n - win : 0;
+        let tMin = 0, tMax = 0;
+        for (let i = tailStart; i < n; i++) {
+          const s = samples[i];
+          if (s < tMin) tMin = s; else if (s > tMax) tMax = s;
+        }
+        endPeak = -tMin > tMax ? -tMin : tMax;
+      }
+    }
+    const duration = n / rate;
+    const lead = firstLoud < 0 ? duration : Math.min(duration, firstLoud * win / rate);
+    const tail = lastLoud < 0 ? duration : Math.max(0, duration - (lastLoud + 1) * win / rate);
+    return {
+      levels: { peak_dbfs: db(peak / 32768), rms_dbfs: n ? db(Math.sqrt(sumSq / n) / 32768) : null,
+        silent_fraction: windows ? round(silentWindows / windows) : null },
+      silence: { lead_s: round(lead, 3), longest_gap_s: round(longestGap * win / rate, 3) },
+      clipping: { full_scale_samples: fullScale, clipped_runs: clipRuns, longest_run: longestClip },
+      tail: { tail_s: round(tail, 3), end_peak_dbfs: db(endPeak / 32768) },
+    };
+  }
+
+  // Fallback for unaligned offsets or big-endian hosts: manual LE int16 decode via Uint8Array.
+  const u8 = new Uint8Array(view.buffer, view.byteOffset, n << 1);
+  for (let wStart = 0; wStart < n; wStart += win) {
+    const wEnd = wStart + win < n ? wStart + win : n;
+    let wMin = 0, wMax = 0;
+    for (let i = wStart; i < wEnd; i++) {
+      const b = i << 1;
+      const s = ((u8[b] | (u8[b + 1] << 8)) << 16) >> 16;
+      if (s < wMin) wMin = s; else if (s > wMax) wMax = s;
+      sumSq += s * s;
+    }
+    if (wMax >= 32767 || wMin <= -32767) {
+      for (let k = wStart; k < wEnd; k++) {
+        const b = k << 1;
+        const s = ((u8[b] | (u8[b + 1] << 8)) << 16) >> 16;
+        if (s >= 32767 || s <= -32767) {
+          fullScale++;
+          if (++run === clipRun) clipRuns++;
+          if (run > longestClip) longestClip = run;
+        } else run = 0;
+      }
+    } else {
+      run = 0;
+    }
+    const winPeak = -wMin > wMax ? -wMin : wMax;
+    if (winPeak > peak) peak = winPeak;
+    lastWinPeak = winPeak;
+    if (winPeak < floor) {
+      silentWindows++;
+      gap++;
+    } else {
+      if (firstLoud < 0) firstLoud = windows;
+      else if (gap > longestGap) longestGap = gap;
+      lastLoud = windows;
+      gap = 0;
+    }
+    windows++;
+  }
+  const duration = n / rate;
+  let endPeak = 0;
+  if (n > 0) {
+    if (n % win === 0) {
+      endPeak = lastWinPeak;
+    } else {
+      const tailStart = n > win ? n - win : 0;
+      for (let i = tailStart; i < n; i++) {
+        const b = i << 1;
+        const s = ((u8[b] | (u8[b + 1] << 8)) << 16) >> 16;
+        const a = s < 0 ? -s : s;
+        if (a > endPeak) endPeak = a;
+      }
     }
   }
-  const seconds = w => round(w * win / rate, 3);
-  const duration = n / rate;
-  const tailStart = Math.max(0, n - win);
-  let endPeak = 0;
-  for (let i = tailStart; i < n; i++) endPeak = Math.max(endPeak, Math.abs(view.getInt16(i * 2, true)));
   const lead = firstLoud < 0 ? duration : Math.min(duration, firstLoud * win / rate);
   const tail = lastLoud < 0 ? duration : Math.max(0, duration - (lastLoud + 1) * win / rate);
   return {
     levels: { peak_dbfs: db(peak / 32768), rms_dbfs: n ? db(Math.sqrt(sumSq / n) / 32768) : null,
       silent_fraction: windows ? round(silentWindows / windows) : null },
-    silence: { lead_s: round(lead, 3), longest_gap_s: seconds(longestGap) },
+    silence: { lead_s: round(lead, 3), longest_gap_s: round(longestGap * win / rate, 3) },
     clipping: { full_scale_samples: fullScale, clipped_runs: clipRuns, longest_run: longestClip },
     tail: { tail_s: round(tail, 3), end_peak_dbfs: db(endPeak / 32768) },
   };

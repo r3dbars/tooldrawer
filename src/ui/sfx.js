@@ -1,4 +1,22 @@
 let ac = null;
+const EFFECT_GAIN = 10 ** (-2 / 20);
+const cache = new Map();
+
+function memo(key, make) {
+  let val = cache.get(key);
+  if (!val) {
+    val = make();
+    if (cache.size < 48) cache.set(key, val);
+  }
+  return val;
+}
+
+function synth(ctx, sec, fill, floor) {
+  const rate = ctx.sampleRate, len = (floor ? Math.floor : Math.ceil)(rate * sec);
+  const buf = ctx.createBuffer(1, len, rate);
+  fill(buf.getChannelData(0), rate, len);
+  return buf;
+}
 
 export function getAudioContext() {
   if (document.documentElement.dataset.sound !== "on") return null;
@@ -7,10 +25,9 @@ export function getAudioContext() {
       const Ctx = window.AudioContext || window.webkitAudioContext;
       if (!Ctx) return null;
       ac = new Ctx();
+      cache.clear();
     }
-    if (ac.state === "suspended") {
-      ac.resume().catch(() => {});
-    }
+    if (ac.state === "suspended") ac.resume().catch(() => {});
     return ac;
   } catch {
     return null;
@@ -22,14 +39,14 @@ export function tick(soft = false) {
   if (!a) return;
   try {
     const t = a.currentTime + 0.002;
-    const len = Math.floor(a.sampleRate * 0.016);
-    const buf = a.createBuffer(1, len, a.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 5);
-    }
     const src = a.createBufferSource();
-    src.buffer = buf;
+    // Fresh noise on every play, so repeated ticks never sound identical.
+    src.buffer = synth(a, 0.016, (d, _, len) => {
+      for (let i = 0; i < len; i++) {
+        const x = 1 - i / len, x2 = x * x;
+        d[i] = (Math.random() * 2 - 1) * x2 * x2 * x;
+      }
+    }, 1);
     const bp = a.createBiquadFilter();
     bp.type = "bandpass";
     bp.frequency.value = soft ? 2600 : 3400;
@@ -73,17 +90,21 @@ export function cue(kind) {
   if (!audio) return;
   try {
     const now = audio.currentTime;
-    for (const [delay, hz, level] of sounds[kind]) {
-      const rate = audio.sampleRate;
-      const buffer = audio.createBuffer(1, Math.ceil(rate * 0.065), rate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < data.length; i++) {
-        const t = i / rate;
-        const phase = 2 * Math.PI * hz * t;
-        const attack = (Math.random() - 0.5) * Math.exp(-850 * t);
-        const body = Math.sin(phase) + 0.32 * Math.sin(2.68 * phase);
-        data[i] = level * (attack + body * Math.exp(-125 * t));
-      }
+    // The attack is random noise. Synthesize it per play rather than caching it.
+    const parts = sounds[kind].map(([delay, hz, level]) => [
+      delay,
+      synth(audio, 0.065, (data, rate, len) => {
+        const w = 2 * Math.PI * hz / rate, ad = Math.exp(-850 / rate), bd = Math.exp(-125 / rate);
+        let att = 1, env = 1;
+        for (let i = 0; i < len; i++) {
+          const p = w * i;
+          data[i] = level * ((Math.random() - 0.5) * att + (Math.sin(p) + 0.32 * Math.sin(2.68 * p)) * env);
+          att *= ad;
+          env *= bd;
+        }
+      }),
+    ]);
+    for (const [delay, buffer] of parts) {
       const source = audio.createBufferSource();
       source.buffer = buffer;
       source.connect(audio.destination);
@@ -126,7 +147,7 @@ function playEffect(ctx, buffer) {
   const src = ctx.createBufferSource();
   const gain = ctx.createGain();
   src.buffer = buffer;
-  gain.gain.value = effectVolume * 10 ** (-2 / 20);
+  gain.gain.value = effectVolume * EFFECT_GAIN;
   src.connect(gain).connect(ctx.destination);
   src.onended = () => activeEffects.delete(src);
   src.start();
@@ -141,43 +162,35 @@ function powerChime(on) {
     gain.gain.setTargetAtTime(0, ctx.currentTime, .003);
     src.stop(ctx.currentTime + .015);
   }
-  const rate = ctx.sampleRate;
-  const buf = ctx.createBuffer(1, Math.ceil(rate * (on ? .46 : .38)), rate);
-  const samples = buf.getChannelData(0);
-  const notes = on ? [392, 587.33, 783.99] : [783.99, 587.33, 392];
-  notes.forEach((hz, n) => {
-    const start = Math.round(n * (on ? .074 : .061) * rate);
-    for (let i = start; i < samples.length; i++) {
-      const t = (i - start) / rate;
-      const phase = 2 * Math.PI * hz * (t + (on ? -.001 : .001) * (1 - Math.exp(-60 * t)));
-      const envelope = (1 - Math.exp(-520 * t)) * Math.exp(-(n === 2 ? 16 : 27) * t);
-      const bell = Math.sin(phase) + .18 * Math.sin(phase * 2.01) * Math.exp(-30 * t);
-      samples[i] += (on ? .095 : .072) * envelope * bell * Math.min(1, (samples.length - i) / 500);
-    }
-  });
-  playEffect(ctx, buf);
+  playEffect(ctx, memo(on ? "p1" : "p0", () => synth(ctx, on ? .46 : .38, (samples, rate, len) => {
+    const notes = on ? [392, 587.33, 783.99] : [783.99, 587.33, 392];
+    notes.forEach((hz, n) => {
+      const start = Math.round(n * (on ? .074 : .061) * rate);
+      for (let i = start; i < len; i++) {
+        const t = (i - start) / rate;
+        const p = 2 * Math.PI * hz * (t + (on ? -.001 : .001) * (1 - Math.exp(-60 * t)));
+        const env = (1 - Math.exp(-520 * t)) * Math.exp(-(n === 2 ? 16 : 27) * t);
+        samples[i] += (on ? .095 : .072) * env * (Math.sin(p) + .18 * Math.sin(p * 2.01) * Math.exp(-30 * t)) * Math.min(1, (len - i) / 500);
+      }
+    });
+  })));
 }
 
 export function keySound(pitch = 1, release = false, quick = false) {
   const ctx = getAudioContext();
   if (!ctx) return;
-  const rate = ctx.sampleRate;
-  const buf = ctx.createBuffer(1, Math.ceil(rate * (release ? .10 : .20)), rate);
-  const data = buf.getChannelData(0);
-  const f = 158 * pitch * (release ? 1.76 : 1);
-  const gain = release ? (quick ? .055 : .085) : .19;
-  let noise = 0;
-  for (let i = 0; i < data.length; i++) {
-    const t = i / rate;
-    const phase = 2 * Math.PI * f * (t + .0018 * (1 - Math.exp(-350 * t)));
-    noise = .63 * noise + .37 * (Math.random() * 2 - 1);
-    const body = Math.sin(phase) * Math.exp(-t * (release ? 90 : 47));
-    const cap = .54 * Math.sin(phase * 2.27) * Math.exp(-t * 96);
-    const click = noise * 1.35 * Math.exp(-t * 340);
-    const bottom = Math.max(0, t - .058);
-    const impact = release ? 0 : .075 * Math.sin(2 * Math.PI * f * .83 * bottom) * Math.exp(-bottom * 62);
-    const spring = release ? .32 * Math.sin(phase * 3.1) * Math.exp(-t * 130) : 0;
-    data[i] = impact + gain * (body + cap + click + spring) * Math.min(1, t * 3500);
-  }
-  playEffect(ctx, buf);
+  // The click is random noise, so each press gets its own buffer.
+  playEffect(ctx, synth(ctx, release ? .10 : .20, (data, rate, len) => {
+    const f = 158 * pitch * (release ? 1.76 : 1), w = 2 * Math.PI * f;
+    const gain = release ? (quick ? .055 : .085) : .19;
+    let noise = 0;
+    for (let i = 0; i < len; i++) {
+      const t = i / rate, p = w * (t + .0018 * (1 - Math.exp(-350 * t)));
+      noise = .63 * noise + .37 * (Math.random() * 2 - 1);
+      const bottom = Math.max(0, t - .058);
+      const impact = release ? 0 : .075 * Math.sin(w * .83 * bottom) * Math.exp(-bottom * 62);
+      const spring = release ? .32 * Math.sin(p * 3.1) * Math.exp(-t * 130) : 0;
+      data[i] = impact + gain * (Math.sin(p) * Math.exp(-t * (release ? 90 : 47)) + .54 * Math.sin(p * 2.27) * Math.exp(-t * 96) + noise * 1.35 * Math.exp(-t * 340) + spring) * Math.min(1, t * 3500);
+    }
+  }));
 }

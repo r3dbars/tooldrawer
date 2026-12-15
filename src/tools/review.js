@@ -28,7 +28,12 @@ export const samples = {
   ],
 };
 
-const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+// A plain loop sums in the same order as reduce, without a callback per element.
+const dot = (a, b) => {
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+  return s;
+};
 export function passages(text) {
   if (text.length > 60000) throw Error("Choose an excerpt under 60,000 characters.");
   const rows = [];

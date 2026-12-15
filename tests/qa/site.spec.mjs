@@ -1,34 +1,35 @@
 import { test, expect, rpc, fits, download, wav } from "./fixture.mjs";
-import { TOOL_REGISTRY } from "../../src/tools/registry.js";
+import { toolById } from "../../src/tools/registry.js";
+import { websiteApps } from "../../src/website.js";
 
-test("@site @mobile landing, categories, search, help, connect and docs", async ({ page }) => {
+const apps = Object.keys(websiteApps).map(toolById);
+
+test("@site @mobile landing, search, help, connect and docs", async ({ page }) => {
   await page.goto("/");
   await fits(page);
-  await page.locator(".skip").click();
+  await expect(page.locator("#story")).toBeHidden();
   await expect(page.locator(".welcome h1")).toHaveText("Give your AI a tool drawer.");
   await page.locator("#toolSearch").fill("make a voiceover");
   await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("href", "/voice");
   await page.locator("#clearSearch").click();
   const links = page.locator("a[data-tool-card]");
-  expect(await links.evaluateAll(nodes => nodes.map(n => n.pathname).sort()))
-    .toEqual(TOOL_REGISTRY.map(t => t.path).sort());
+  expect(await links.evaluateAll(nodes => nodes.map(n => n.pathname)))
+    .toEqual(apps.map(t => t.path));
   expect(await links.evaluateAll(nodes => nodes.map(n => n.querySelector("img")?.getAttribute("src")).sort()))
-    .toEqual(TOOL_REGISTRY.map(t => "/art/" + t.id + ".webp").sort());
-  for (const filter of await page.locator("button[data-filter]").all()) {
-    await filter.click();
-    await expect(filter).toHaveAttribute("aria-pressed", "true");
-    const category = await filter.getAttribute("data-filter");
-    if (category !== "all") {
-      await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(
-        TOOL_REGISTRY.filter(t => t.category.toLowerCase() === category).length);
-    }
-  }
+    .toEqual(apps.map(t => "/art/" + t.id + ".webp").sort());
   await page.locator("#toolSearch").fill("no-such-tool");
   await page.locator("#resetSearch").click();
-  await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(TOOL_REGISTRY.length);
+  await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(apps.length);
+  await expect(links.locator("h2")).toHaveText(Object.values(websiteApps));
+  for (const [id, name] of Object.entries(websiteApps)) {
+    await page.locator("#toolSearch").fill(name);
+    await expect(page.locator("a[data-tool-card]:visible")).toHaveAttribute("data-tool", id);
+  }
   await page.locator("#toolSearch").fill("receipts");
+  await expect(page.locator("#drawerEmpty")).toBeVisible();
+  await page.locator("#toolSearch").fill("enhancer");
   expect(await page.locator("a[data-tool-card]:visible").evaluateAll(nodes => nodes.map(n => n.pathname)))
-    .toEqual(["/spreadsheet", "/missing-receipts"]);
+    .toEqual(["/clean-audio"]);
   await page.locator('.foot a[href="#how"]').click();
   await expect(page.locator("#how")).toBeInViewport();
   await page.locator("#how [data-open-add]").click();
@@ -59,23 +60,27 @@ test("@site @mobile landing, categories, search, help, connect and docs", async 
   }
 });
 
-test("@site @desktop keyboard search, switch through every registered tool and escape", async ({ page }) => {
+test("@site @desktop keyboard search, switch through all five website apps and escape", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/voice");
   await page.keyboard.press("Control+k");
   const search = page.locator("#drawerSearch");
   await search.fill("no-such-tool");
   await expect(page.locator("button.dr-item:visible")).toHaveCount(0);
-  await search.fill("receipts");
+  await search.fill("upscale");
   await search.press("Enter");
-  await expect(page).toHaveURL(/\/spreadsheet$/);
-  for (const tool of TOOL_REGISTRY) {
+  await expect(page).toHaveURL(/\/upscale$/);
+  for (const tool of apps) {
     await page.locator("#toolSwitch").click();
+    await expect(page.locator(".dr-item b")).toHaveText(Object.values(websiteApps));
+    await expect(page.locator(".dr-cat")).toHaveCount(3);
+    await search.fill(websiteApps[tool.id]);
+    await expect(page.locator(".dr-item")).toHaveCount(1);
     await page.locator('.dr-item[data-tool="' + tool.id + '"]').click();
     await expect(page).toHaveURL(new RegExp(tool.path + "$"));
     await expect(page.locator("main:visible")).toHaveCount(1);
-    await expect(page.locator("#toolSwitchName")).toHaveText(tool.label);
-    await expect(page.locator("#intro h1")).toHaveAccessibleName(tool.label);
+    await expect(page.locator("#toolSwitchName")).toHaveText(websiteApps[tool.id]);
+    await expect(page.locator("#intro h1")).toHaveAccessibleName(websiteApps[tool.id]);
     const icon = page.locator("#toolSwitchIcon img");
     await expect(icon).toHaveAttribute("src", "/art/" + tool.id + ".webp");
     await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(360);

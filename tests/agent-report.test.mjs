@@ -104,3 +104,21 @@ test("ChatGPT release advice isolates stale runs even when only one receipt lack
   assert.equal(report(data).chatgpt_voice.runs, 3);
   assert.throws(() => report(data, null, {build:"bad"}));
 });
+
+test("rows without a release are skipped even before the first valid release", async () => {
+  const { columns } = await import("../scripts/analytics/export.mjs");
+  const data = example();
+  delete data[0].properties.release;
+  data[1].properties.release = null;
+  const r = report(data);
+  assert.deepEqual([r.coverage.accepted, r.coverage.skipped], [data.length - 2, 2]);
+  assert.equal(r.journeys.searches.total, 0);
+
+  const flat = data.map(({properties,...row}) => ({...row,...properties}));
+  const results = ["<taxonomy_warnings></taxonomy_warnings>", columns.join("|"),
+    ...flat.map(row => columns.map(k => row[k] === false ? "False" : row[k] ?? "(null)").join("|"))].join("\n");
+  assert.deepEqual([report({results}).coverage.accepted, report({results}).coverage.skipped], [data.length - 2, 2]);
+  const projected = [...new Set(flat.flatMap(row => Object.keys(row))), "release"];
+  const arrays = report({columns:projected, results:flat.map(row => projected.map(k => row[k] ?? null))});
+  assert.deepEqual([arrays.coverage.accepted, arrays.coverage.skipped], [data.length - 2, 2]);
+});

@@ -1,10 +1,11 @@
 import { boot } from "./app.js";
-let active;
+let active, storageEl, storageDetails, guideEl;
 
-// Keep the full guide available without JS. Keep audio tools compact after the player loads.
+// Keep the full guide available without JS. Fold audio guides below the player once it loads.
 function foldAudioGuide(guide) {
+  if (!["voice", "transcribe"].includes(guide.dataset.tool)) return;
   const heading = guide.querySelector(":scope > h2");
-  if (!["voice","transcribe"].includes(guide.dataset.tool) || !heading) return;
+  if (!heading) return;
   const details = document.createElement("details");
   const summary = document.createElement("summary");
   summary.append(heading);
@@ -15,18 +16,26 @@ function foldAudioGuide(guide) {
 // The first guide is server-rendered. Fetch other guides only on a switch.
 async function syncPage(id, name) {
   active = id;
-  const storage = document.querySelector("#standaloneBar .sb-left");
-  const audio = id === "voice" || id === "transcribe";
-  if (audio && !storage.closest("details")) {
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Storage";
-    storage.replaceWith(details);
-    details.append(summary, storage);
-  } else if (!audio) {
-    storage.closest("details")?.replaceWith(storage);
+  storageEl ??= document.querySelector("#standaloneBar .sb-left");
+  if (storageEl) {
+    const parent = storageEl.parentElement;
+    const audio = id === "voice" || id === "transcribe";
+    if (audio && parent?.tagName !== "DETAILS") {
+      if (!storageDetails) {
+        storageDetails = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Storage";
+        storageDetails.append(summary);
+      }
+      // Reopen the audio tools with Storage collapsed, like a freshly built expander.
+      storageDetails.open = false;
+      storageEl.replaceWith(storageDetails);
+      storageDetails.append(storageEl);
+    } else if (!audio && parent?.tagName === "DETAILS") {
+      parent.replaceWith(storageEl);
+    }
   }
-  const guide = document.getElementById("tool-guide");
+  const guide = (guideEl ??= document.getElementById("tool-guide"));
   if (!guide) return;
   guide.hidden = guide.dataset.tool !== id;
   if (!guide.hidden) return foldAudioGuide(guide);

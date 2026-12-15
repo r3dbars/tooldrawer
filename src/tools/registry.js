@@ -1,3 +1,4 @@
+import { websiteApps } from "../website.js";
 import { inEdition } from "../edition.js";
 import { DRAWERS } from "./drawers.js";
 import { intentFor } from "./intent.js";
@@ -71,6 +72,12 @@ export const TOOL_REGISTRY = [
     mount: options => mountDrawer(tool, options),
   })),
 ].filter(t => inEdition(t.id));
+
+if (typeof __SITE_BUILD__ !== "undefined") {
+  for (const tool of TOOL_REGISTRY) {
+    if (websiteApps[tool.id]) tool.label = websiteApps[tool.id];
+  }
+}
 
 export function toolById(id) {
   return TOOL_REGISTRY.find((t) => t.id === id) || null;

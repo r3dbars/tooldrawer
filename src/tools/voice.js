@@ -22,42 +22,28 @@ const DEFAULT_TEXT = "A tiny radio sat on the windowsill. Every morning at seven
 
 // One-tap samples for first visits. Each pairs a script with a voice that suits it.
 const SAMPLES = [
-  {
-    id: "draft",
-    label: "Draft check",
-    voice: "af_heart",
-    text:
-      "Quick update before Friday. The launch is still on track, but I need two more days for testing. " +
-      "Can we move the review to Tuesday? Hearing a draft out loud makes the clumsy parts easy to spot.",
-  },
-  {
-    id: "pitch",
-    label: "Pitch",
-    voice: "am_adam",
-    text:
-      "ToolDrawer gives you free AI tools that run on your own device. " +
-      "No uploads. No sign-up. No waiting on a server. Open it, pick a tool, and it just works.",
-  },
-  {
-    id: "story",
-    label: "Story",
-    voice: "bm_george",
-    text:
-      "The lighthouse keeper climbed the stairs one last time. Below him, the sea was calm and silver. " +
-      "He lit the lamp, sat down in his old chair, and waited for the boats to come home.",
-  },
-];
+  ["draft", "Draft check", "af_heart",
+    "Quick update before Friday. The launch is still on track, but I need two more days for testing. " +
+    "Can we move the review to Tuesday? Hearing a draft out loud makes the clumsy parts easy to spot."],
+  ["pitch", "Pitch", "am_adam",
+    "ToolDrawer gives you free AI tools that run on your own device. " +
+    "No uploads. No sign-up. No waiting on a server. Open it, pick a tool, and it just works."],
+  ["story", "Story", "bm_george",
+    "The lighthouse keeper climbed the stairs one last time. Below him, the sea was calm and silver. " +
+    "He lit the lamp, sat down in his old chair, and waited for the boats to come home."],
+].map(([id, label, voice, text]) => ({ id, label, voice, text }));
 
 export const KOKORO_VOICES = [
-  { id: "af_heart", name: "Heart", reg: "US", tone: "Warm", seed: 11, base: 0.84, varr: 0.16, rough: 0.1, fall: 0.22, syl: 0.3, rate: 1.0, hz: 523.25 },
-  { id: "af_bella", name: "Bella", reg: "US", tone: "Soft", seed: 23, base: 0.66, varr: 0.12, rough: 0.05, fall: 0.16, syl: 0.2, rate: 0.97, hz: 587.33 },
-  { id: "af_nova", name: "Nova", reg: "US", tone: "Bright", seed: 37, base: 0.92, varr: 0.26, rough: 0.22, fall: 0.1, syl: 0.46, rate: 1.05, hz: 783.99 },
-  { id: "af_sky", name: "Sky", reg: "US", tone: "Airy", seed: 41, base: 0.6, varr: 0.22, rough: 0.28, fall: 0.08, syl: 0.38, rate: 1.03, hz: 880.0 },
-  { id: "am_michael", name: "Michael", reg: "US", tone: "Deep", seed: 53, base: 0.95, varr: 0.1, rough: 0.04, fall: 0.3, syl: 0.16, rate: 0.93, hz: 329.63 },
-  { id: "am_adam", name: "Adam", reg: "US", tone: "Crisp", seed: 67, base: 0.88, varr: 0.24, rough: 0.16, fall: 0.2, syl: 0.42, rate: 1.02, hz: 392.0 },
-  { id: "bf_emma", name: "Emma", reg: "UK", tone: "Clear", seed: 71, base: 0.8, varr: 0.18, rough: 0.11, fall: 0.24, syl: 0.34, rate: 0.99, hz: 659.25 },
-  { id: "bm_george", name: "George", reg: "UK", tone: "Classic", seed: 89, base: 0.9, varr: 0.14, rough: 0.07, fall: 0.32, syl: 0.26, rate: 0.95, hz: 440.0 },
-];
+  ["af_heart", "Heart", "US", "Warm", 11, 0.84, 0.16, 0.1, 0.22, 0.3, 1.0, 523.25],
+  ["af_bella", "Bella", "US", "Soft", 23, 0.66, 0.12, 0.05, 0.16, 0.2, 0.97, 587.33],
+  ["af_nova", "Nova", "US", "Bright", 37, 0.92, 0.26, 0.22, 0.1, 0.46, 1.05, 783.99],
+  ["af_sky", "Sky", "US", "Airy", 41, 0.6, 0.22, 0.28, 0.08, 0.38, 1.03, 880.0],
+  ["am_michael", "Michael", "US", "Deep", 53, 0.95, 0.1, 0.04, 0.3, 0.16, 0.93, 329.63],
+  ["am_adam", "Adam", "US", "Crisp", 67, 0.88, 0.24, 0.16, 0.2, 0.42, 1.02, 392.0],
+  ["bf_emma", "Emma", "UK", "Clear", 71, 0.8, 0.18, 0.11, 0.24, 0.34, 0.99, 659.25],
+  ["bm_george", "George", "UK", "Classic", 89, 0.9, 0.14, 0.07, 0.32, 0.26, 0.95, 440.0],
+].map(([id, name, reg, tone, seed, base, varr, rough, fall, syl, rate, hz]) =>
+  ({ id, name, reg, tone, seed, base, varr, rough, fall, syl, rate, hz }));
 
 // The document reader and restricted speech frame support the original bank.
 const QUICK_VOICES = [
@@ -72,20 +58,42 @@ const QUICK_VOICES = [
 const CPS = 17.8;
 
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const bind = (el, ev, fn, opt) => el.addEventListener(ev, fn, opt);
+const setAttr = (el, k, v) => el.setAttribute(k, v);
+const ce = tag => document.createElement(tag);
+const wholeSec = s => Math.max(0, Math.floor((Number.isFinite(s) ? s : 0) + 1e-6));
 
-function fmt(s) {
-  s = Math.max(0, Math.floor((Number.isFinite(s) ? s : 0) + 1e-6));
-  return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+function fmtSec(s) {
+  const m = (s / 60) | 0, r = s % 60;
+  return m + ":" + (r < 10 ? "0" : "") + r;
 }
 
+function fmt(s) {
+  return fmtSec(wholeSec(s));
+}
+
+const WS_RE = /\s{2,}|[^\S ]/g;
+const SENT_END_RE = /[.!?]+["'”’)\]]*(?= |$)/g;
+const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
+const HAS_SPOKEN_RE = /[\p{L}\p{N}]/u;
+const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "transfer_kb", "mirror_fallback", "threads"];
+
+const normalizeText = s => s.replace(WS_RE, " ").trim();
+
 function mulberry32(a) {
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  a = ((a | 0) + 0x6d2b79f5) | 0;
+  let t = Math.imul(a ^ (a >>> 15), 1 | a);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function wordLen(w) {
+  let n = 0;
+  for (let i = 0; i < w.length; i++) {
+    const c = w.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 39) n++;
+  }
+  return n || 1;
 }
 
 function noise(i, s) {
@@ -97,48 +105,67 @@ function noise(i, s) {
 // Prefer word boundaries and keep Unicode code points intact.
 export function splitSentences(text) {
   // Do not turn a decimal, a domain or an email address into separate utterances.
-  const clean = text.replace(/\s+/g, " ").trim(), groups = [];
-  let start = 0;
-  for (const m of clean.matchAll(/[.!?]+["'”’)\]]*(?= |$)/gu)) {
-    if (m[0] === "." && continuesSentence(clean, m.index)) continue;
-    const end = m.index + m[0].length;
-    groups.push(clean.slice(start, end));
+  const clean = normalizeText(text);
+  if (!clean) return [];
+  const out = [];
+  const emit = (a, b) => {
+    if (b > a && clean.charCodeAt(b - 1) === 32) b--;
+    if (b > a) {
+      const part = clean.slice(a, b);
+      if (ASCII_ALNUM_RE.test(part) || HAS_SPOKEN_RE.test(part)) out.push(part);
+    }
+  };
+  const push = (from, to) => {
+    if (from < to && clean.charCodeAt(from) === 32) from++;
+    if (to > from && clean.charCodeAt(to - 1) === 32) to--;
+    while (to - from > 220) {
+      let cut = from + 220, min = from + 90;
+      while (cut >= min && clean.charCodeAt(cut) !== 32) cut--;
+      if (cut < min) cut = from + ((clean.charCodeAt(from + 219) & 0xfc00) === 0xd800 ? 219 : 220);
+      emit(from, cut);
+      from = cut + (clean.charCodeAt(cut) === 32 ? 1 : 0);
+    }
+    emit(from, to);
+  };
+  SENT_END_RE.lastIndex = 0;
+  let start = 0, m;
+  while ((m = SENT_END_RE.exec(clean)) !== null) {
+    const idx = m.index;
+    if (m[0] === "." && idx && idx + 1 < clean.length) {
+      const p = clean.charCodeAt(idx - 1);
+      if ((p >= 128 || (p >= 65 && p <= 90) || p === 114 || p === 115 || p === 102 || p === 116 || clean.charCodeAt(idx - 2) === 46) &&
+          continuesSentence(clean.slice(Math.max(0, idx - 24), idx + 3), Math.min(idx, 24))) continue;
+    }
+    const end = idx + m[0].length;
+    push(start, end);
     start = end;
   }
-  groups.push(clean.slice(start));
-  return groups.flatMap(group => {
-    const parts = [];
-    let rest = group.trim();
-    while (rest.length > 220) {
-      let cut = rest.lastIndexOf(" ", 220);
-      if (cut < 90) cut = /[\uD800-\uDBFF]/.test(rest[219]) ? 219 : 220;
-      parts.push(rest.slice(0, cut).trim());
-      rest = rest.slice(cut).trimStart();
-    }
-    return [...parts, rest].filter(s => /[\p{L}\p{N}]/u.test(s));
-  });
+  push(start, clean.length);
+  return out;
 }
 
 function computePcmPeaks(pcm, barCount) {
   const peaks = new Float32Array(barCount);
-  if (!pcm || !pcm.length) return peaks;
-  const samplesPerBar = pcm.length / barCount;
+  const len = pcm ? pcm.length : 0;
+  if (!len) return peaks;
+  const samplesPerBar = len / barCount;
   let maxVal = 0.001;
   for (let i = 0; i < barCount; i++) {
-    const start = Math.floor(i * samplesPerBar);
-    const end = Math.min(pcm.length, Math.max(start + 1, Math.floor((i + 1) * samplesPerBar)));
+    const start = (i * samplesPerBar) | 0;
+    const end = Math.min(len, Math.max(start + 1, ((i + 1) * samplesPerBar) | 0));
     let sumSq = 0;
     for (let j = start; j < end; j++) {
       const v = pcm[j];
       sumSq += v * v;
     }
-    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+    const rms = Math.sqrt(sumSq / (end - start));
     peaks[i] = rms;
     if (rms > maxVal) maxVal = rms;
   }
+  const invMax = 1 / maxVal;
   for (let i = 0; i < barCount; i++) {
-    const norm = peaks[i] / maxVal;
-    peaks[i] = norm < 0.02 ? 0.03 : clamp(Math.pow(norm, 0.72), 0.04, 1);
+    const norm = peaks[i] * invMax;
+    peaks[i] = norm < 0.02 ? 0.03 : clamp(norm ** 0.72, 0.04, 1);
   }
   return peaks;
 }
@@ -171,22 +198,20 @@ export function createVoiceTool({
   let pendingTouch = null;
   const MAX_TAKES = 6;
 
-  const state = {
-    voice: voices[0],
-    text: DEFAULT_TEXT,
-    segs: [],
-    total: 0,
-    t: 0,
-    playing: false,
-    synthesizing: false,
-    speed: 1,
-    editing: false,
-    hoverX: null,
-    dragging: false,
-    activeTakeKey: null,
-    activeTake: null,
-    audioUnlocked: false,
-  };
+  let curVoice = voices[0],
+    curText = DEFAULT_TEXT,
+    curSegs = [],
+    curTotal = 0,
+    playT = 0,
+    isPlaying = false,
+    isSynth = false,
+    playSpeed = 1,
+    isEditing = false,
+    hoverX = null,
+    isDragging = false,
+    activeTakeKey = null,
+    activeTake = null,
+    audioUnlocked = false;
 
   let scrubber, auditions;
   let cue = () => {};
@@ -195,7 +220,16 @@ export function createVoiceTool({
     cue = fx.cue;
     auditions = fx.createAuditions(assetBase, () => { pausePlayback(); device?.stop(); }, showError);
   }).catch(() => {});
-  let pcm, pcmReady, resumeDrag;
+  let pcm, pcmReady, pcmTake, resumeDrag;
+  function ensurePcm(take) {
+    if (!take) return null;
+    if (pcmTake === take) return pcmReady;
+    pcmTake = take;
+    pcm = null;
+    return (pcmReady = take.blob.slice(44).arrayBuffer().then(bytes => {
+      if (activeTake === take) pcm = new Int16Array(bytes);
+    }).catch(() => {}));
+  }
   const audio = new Audio();
   // ChatGPT disallows blob: and data: media. Keep its finished takes on
   // the same local Web Audio clock used for streaming. Exports stay WAV.
@@ -204,16 +238,16 @@ export function createVoiceTool({
   const played = new WeakSet();
   let mediaStart;
   function reportControl(action) {
-    if (stream || state.activeTake) outcome("playback", "voice")(action, { rate_pct: Math.round(state.speed * 100) });
+    if (stream || activeTake) outcome("playback", "voice")(action, { rate_pct: Math.round(playSpeed * 100) });
   }
   const queue = new SpeechQueue(() => {
     if (!stream) return;
-    if (state.synthesizing) {
+    if (isSynth) {
       stream.stalled = performance.now();
       stream.stats.stalls++;
       setPlayingVisual(false);
       playBtn.disabled = true;
-      playBtn.setAttribute("aria-label", "Buffering");
+      setAttr(playBtn, "aria-label", "Buffering");
       return;
     }
     reportControl("ended");
@@ -224,8 +258,8 @@ export function createVoiceTool({
     if (!stream) return;
     queue.pause();
     stream = null;
-    state.t = queue.offset;
-    if (state.activeTake) audio.currentTime = state.t;
+    playT = queue.offset;
+    if (activeTake) audio.currentTime = playT;
     setPlayingVisual(false);
   }
   function pausePlayback() {
@@ -315,20 +349,24 @@ export function createVoiceTool({
   `;
 
   const $ = (s) => container.querySelector(s);
+  const stageLabel = $("#v-stageLabel");
   const reader = $("#v-reader");
   const follow = followWords(reader);
   const editor = $("#v-editor");
   const editBtn = $("#v-editBtn");
   const deckLeft = $("#v-deckLeft");
   const deckHeader = $(".deck-top");
-  function scriptId(text) {
+  const cancelBtn = $("#v-cancel");
+  const timeEl = $(".time");
+  function scriptId(text = curText.trim()) {
     return text === DEFAULT_TEXT ? "radio" : SAMPLES.find(s => s.text === text)?.id;
   }
   const modelSelect = $("#v-model");
+  const autoOpt = modelSelect.querySelector('[value="auto"]');
   const options = $("#v-options");
   options.onclick = () => {
     modelSelect.hidden = !modelSelect.hidden;
-    options.setAttribute("aria-expanded", String(!modelSelect.hidden));
+    setAttr(options, "aria-expanded", String(!modelSelect.hidden));
   };
   let choice, clearing, preferenceRevision = 0, trialEligible = false, trialSpent = false;
   async function prepareChoice(override) {
@@ -336,7 +374,7 @@ export function createVoiceTool({
     const token = ++preferenceRevision;
     if (clearing) await clearing;
     if (token !== preferenceRevision) return;
-    if (state.voice.quick) {
+    if (curVoice.quick) {
       engine.setSmallModel(true);
       modelSelect.value = "small";
       options.hidden = modelSelect.hidden = true;
@@ -355,14 +393,14 @@ export function createVoiceTool({
     engine.setSmallModel(modelSelect.value === "small");
     options.hidden = !available;
     modelSelect.hidden = !available || options.getAttribute("aria-expanded") !== "true";
-    modelSelect.querySelector('[value="auto"]').disabled = !saved;
-    if (!engine.ready && !state.synthesizing) showVoiceStatus();
+    autoOpt.disabled = !saved;
+    if (!engine.ready && !isSynth) showVoiceStatus();
   }
   function showVoiceStatus() {
     container.dataset.backend = engine.ready ? engine.backend : "";
     onStatusHtml?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
   }
-  modelSelect.addEventListener("change", () => {
+  bind(modelSelect, "change", () => {
     const mode = modelSelect.value;
     try {
       if (mode === "auto") localStorage.removeItem("tooldrawer:voice-model");
@@ -400,11 +438,13 @@ export function createVoiceTool({
   const chips = $("#v-chips");
   examples.onclick = () => {
     chips.hidden = !chips.hidden;
-    examples.setAttribute("aria-expanded", String(!chips.hidden));
+    setAttr(examples, "aria-expanded", String(!chips.hidden));
   };
-  const chipEls = Array.from(container.querySelectorAll(".chip[data-sample]"));
+  const chipPairs = Array.from(container.querySelectorAll(".chip[data-sample]"), c => [c, SAMPLES.find(x => x.id === c.dataset.sample), "false"]);
 
   const alternate = $("#v-alternate");
+  const altReason = $("#v-alternate .reason");
+  const altRetry = alternate.querySelector(".retry");
   const deck = $(".deck"), transport = $(".transport");
   let device, chatDraft;
   function alternatePlayback(show, error) {
@@ -421,11 +461,11 @@ export function createVoiceTool({
       };
       const [code, message] = reasons[error.name] || ["voice-start", "This voice couldn’t start in this chat."];
       recordBlock("voice", code);
-      $("#v-alternate .reason").textContent = message;
+      altReason.textContent = message;
       device ??= deviceSpeech(alternate, {
-        draft: () => state.text,
+        draft: () => curText,
         chatDraft: () => chatDraft,
-        narrator: () => state.voice,
+        narrator: () => curVoice,
         voiceLinkOpener,
         browserLink,
         retry() {
@@ -436,7 +476,7 @@ export function createVoiceTool({
       });
       device.reset();
       onStatusHtml?.("Text to Speech unavailable");
-      alternate.querySelector(".retry").focus({ preventScroll: true });
+      altRetry.focus({ preventScroll: true });
     } else {
       showVoiceStatus();
       syncDeckHeader();
@@ -444,16 +484,19 @@ export function createVoiceTool({
     buildReader();
   }
 
-  function syncChips() {
-    const cur = state.text.replace(/\s+/g, " ").trim();
-    chipEls.forEach((c) => {
-      const s = SAMPLES.find((x) => x.id === c.dataset.sample);
-      c.setAttribute("aria-pressed", s && s.text === cur ? "true" : "false");
-    });
+  function syncChips(cur = normalizeText(curText)) {
+    for (let i = 0; i < chipPairs.length; i++) {
+      const pair = chipPairs[i];
+      const next = pair[1] && pair[1].text === cur ? "true" : "false";
+      if (pair[2] !== next) {
+        pair[2] = next;
+        setAttr(pair[0], "aria-pressed", next);
+      }
+    }
   }
 
-  function takeKeyFor(voiceId, text) {
-    return `${modelSelect.value}::${voiceId}::${text.replace(/\s+/g, " ").trim()}`;
+  function takeKeyFor(voiceId, text, normalized) {
+    return `${modelSelect.value}::${voiceId}::${normalized ?? normalizeText(text)}`;
   }
 
   function showError(msg) {
@@ -491,205 +534,251 @@ export function createVoiceTool({
 
   // ---------- Preview timeline (before synthesis) ----------
   function buildPreviewTimeline() {
-    const v = state.voice;
-    const sents = splitSentences(state.text);
-    const segs = [];
+    const v = curVoice;
+    const sents = splitSentences(curText);
+    const segs = new Array(sents.length);
+    const invRate = 1 / (CPS * v.rate);
+    const seedBase = v.seed * 7919;
     let t = 0.14;
-    sents.forEach((s, i) => {
+    for (let i = 0; i < sents.length; i++) {
+      const s = sents[i];
       const words = s.split(" ");
       const start = t;
-      const ws = [];
-      words.forEach((w, j) => {
-        const len = Math.max(1, w.replace(/[^A-Za-z0-9']/g, "").length);
-        const d = (len + 2.4) / (CPS * v.rate);
-        const r = mulberry32(v.seed * 7919 + i * 131 + j * 17 + len)();
+      const ws = new Array(words.length);
+      const sentSeed = seedBase + i * 131;
+      for (let j = 0; j < words.length; j++) {
+        const w = words[j];
+        const len = wordLen(w);
+        const d = (len + 2.4) * invRate;
+        const r = mulberry32(sentSeed + j * 17 + len);
         const amp = clamp(v.base * (1 - v.varr + 2 * v.varr * r) * (0.86 + Math.min(len, 9) * 0.02), 0.16, 1);
-        ws.push({ start: t, end: t + d, amp, syl: Math.max(1, Math.round(len / 3)), text: w });
-        t += d + (/[,;:]$/.test(w) ? 0.16 : 0);
-      });
-      segs.push({ start, end: t, words: ws, text: s });
+        ws[j] = { start: t, end: t + d, amp, syl: Math.max(1, Math.round(len / 3)), text: w };
+        const last = w.charCodeAt(w.length - 1);
+        t += d + (last === 44 || last === 59 || last === 58 ? 0.16 : 0);
+      }
+      segs[i] = { start, end: t, words: ws, text: s };
       t += i < sents.length - 1 ? 0.42 : 0.2;
-    });
-    state.segs = segs;
-    state.total = segs.length ? t : 0;
+    }
+    curSegs = segs;
+    curTotal = segs.length ? t : 0;
   }
 
-  function previewAmpAt(t, i) {
-    const v = state.voice;
-    const n = noise(i, v.seed);
-    let seg = null;
-    for (const s of state.segs) {
-      if (t < s.start) break;
-      if (t < s.end) {
-        seg = s;
-        break;
-      }
+  function buildRealSegment(seg) {
+    const words = seg.text.split(" ");
+    const n = words.length;
+    const weights = new Float64Array(n);
+    let totalWeight = 0;
+    for (let i = 0; i < n; i++) {
+      const wt = wordLen(words[i]) + 1.8;
+      weights[i] = wt;
+      totalWeight += wt;
     }
-    if (!seg) return 0.02 + n * 0.02;
-    let w = null;
-    for (const x of seg.words) {
-      if (t >= x.start && t < x.end) {
-        w = x;
-        break;
-      }
+    const scale = Math.max(0.05, seg.end - seg.start) / (totalWeight || 1);
+    let cursor = seg.start;
+    const ws = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const wd = weights[i] * scale;
+      ws[i] = { start: cursor, end: cursor + wd, text: words[i] };
+      cursor += wd;
     }
-    if (!w) return 0.035 + n * 0.03;
-    const p = (t - w.start) / Math.max(0.01, w.end - w.start);
-    const q = p / 0.86;
-    if (q >= 1) return 0.04 + n * 0.03;
-    const body = Math.pow(Math.sin(Math.PI * q), 0.6);
-    const syl = 1 - v.syl + v.syl * Math.abs(Math.sin(Math.PI * q * w.syl));
-    const prog = (t - seg.start) / Math.max(0.01, seg.end - seg.start);
-    const contour = 1 - v.fall * prog + 0.08 * Math.sin(prog * Math.PI);
-    const jitter = 1 - v.rough + v.rough * 2 * n;
-    return clamp(w.amp * body * syl * contour * jitter, 0.035, 1);
+    return { ...seg, words: ws };
   }
 
   function buildRealSegments(segMeta) {
-    return segMeta.map((seg) => {
-      const words = seg.text.split(/\s+/).filter(Boolean);
-      const weights = words.map((w) => Math.max(1, w.replace(/[^A-Za-z0-9']/g, "").length) + 1.8);
-      const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
-      const dur = Math.max(0.05, seg.end - seg.start);
-      let cursor = seg.start;
-      const ws = words.map((w, idx) => {
-        const wd = (weights[idx] / totalWeight) * dur;
-        const item = { start: cursor, end: cursor + wd, text: w };
-        cursor += wd;
-        return item;
-      });
-      return { ...seg, words: ws };
-    });
+    return segMeta.map(buildRealSegment);
   }
 
   // ---------- Reader ----------
   let lastIdx = -1;
   let lastOn = -1;
+  let lastStageLabel = "";
 
-  function buildReader() {
+  function buildReader(sync = true) {
     reader.textContent = "";
     reader.scrollTop = 0;
-    const hasAudio = Boolean(state.activeTake);
+    const hasAudio = Boolean(activeTake);
     reader.classList.toggle("preview-only", !hasAudio);
-    $("#v-stageLabel").textContent = hasAudio ? "Follow along" : "Your script";
-    if (!state.segs.length) {
-      const e = document.createElement("span");
+    const heading = hasAudio ? "Follow along" : "Your script";
+    if (lastStageLabel !== heading) stageLabel.textContent = lastStageLabel = heading;
+    lastIdx = -1;
+    lastOn = -1;
+    if (!curSegs.length) {
+      const e = ce("span");
       e.className = "empty";
       e.textContent = "Paste any text you want to hear.";
       reader.appendChild(e);
       return;
     }
-    state.segs.forEach((seg, i) => {
-      const s = document.createElement("span");
+    const frag = document.createDocumentFragment();
+    const labelPrefix = hasAudio ? "Jump to sentence " : "Edit sentence ";
+    for (let i = 0; i < curSegs.length; i++) {
+      const seg = curSegs[i];
+      const s = ce("span");
       s.className = "sent";
       s.dataset.i = String(i);
       s.tabIndex = 0;
-      s.setAttribute("role", "button");
-      s.setAttribute("aria-label", !hasAudio
-        ? "Edit sentence " + (i + 1) : "Jump to sentence " + (i + 1));
-      seg.words.forEach((w, j) => {
+      setAttr(s, "role", "button");
+      setAttr(s, "aria-label", labelPrefix + (i + 1));
+      const words = seg.words;
+      const wEls = new Array(words.length);
+      for (let j = 0; j < words.length; j++) {
         if (j) s.appendChild(document.createTextNode(" "));
-        const e = document.createElement("span");
+        const e = ce("span");
         e.className = "w";
-        e.textContent = w.text;
+        e.textContent = words[j].text;
         s.appendChild(e);
-      });
+        wEls[j] = e;
+      }
       seg.el = s;
-      seg.wEls = Array.from(s.children);
-      reader.appendChild(s);
-      if (i < state.segs.length - 1) reader.appendChild(document.createTextNode(" "));
-    });
-    lastIdx = -1;
-    lastOn = -1;
-    updateReader();
-  }
-
-  function currentPos() {
-    const segs = state.segs;
-    const t = state.t + 1e-4;
-    let idx = 0, end = stream && !state.activeTake ? stream.parts.length : segs.length;
-    while (idx + 1 < end) {
-      const mid = (idx + end) >>> 1;
-      if (segs[mid].start <= t) idx = mid;
-      else end = mid;
+      seg.wEls = wEls;
+      frag.appendChild(s);
+      if (i < curSegs.length - 1) frag.appendChild(document.createTextNode(" "));
     }
-    let on = 0;
-    const seg = segs[idx];
-    if (seg) for (const w of seg.words) if (w.start <= t) on++;
-    return { idx, on };
+    reader.appendChild(frag);
+    if (sync) updateReader();
   }
 
   function updateReader() {
-    if (state.editing || !state.segs.length || !state.segs[0].el) return;
-    if (!state.activeTake && !stream) {
-      state.segs.forEach((s) => {
-        s.el.classList.remove("past", "active");
-        s.wEls.forEach((w) => w.classList.remove("on"));
-      });
-      lastIdx = -1;
-      lastOn = -1;
+    if (isEditing || !curSegs.length || !curSegs[0].el) return;
+    if (!activeTake && !stream) {
+      if (lastIdx >= 0) {
+        const lim = Math.min(lastIdx, curSegs.length - 1);
+        for (let i = 0; i <= lim; i++) curSegs[i].el.classList.remove("past", "active");
+        if (lastIdx < curSegs.length && lastOn > 0) {
+          const prevWEls = curSegs[lastIdx].wEls;
+          for (let j = 0, wLim = Math.min(lastOn, prevWEls.length); j < wLim; j++) prevWEls[j].classList.remove("on");
+        }
+        lastIdx = -1;
+        lastOn = -1;
+      }
       return;
     }
-    const pos = currentPos();
-    if (pos.idx !== lastIdx || pos.on !== lastOn)
-      follow(state.segs[pos.idx].wEls[Math.max(0, pos.on - 1)]);
-    if (pos.idx !== lastIdx) {
-      if (lastIdx >= 0) state.segs[lastIdx].wEls.forEach(w => w.classList.remove("on"));
-      for (let i = Math.max(0, Math.min(lastIdx, pos.idx)); i <= Math.max(lastIdx, pos.idx); i++) {
-        const el = state.segs[i].el;
-        el.classList.toggle("past", i < pos.idx);
-        el.classList.toggle("active", i === pos.idx);
+    const t = playT + 1e-4;
+    const endLimit = stream && !activeTake ? stream.parts.length : curSegs.length;
+    let idx = lastIdx;
+    if (!(idx >= 0 && idx < endLimit && curSegs[idx].start <= t && (idx + 1 >= endLimit || curSegs[idx + 1].start > t))) {
+      let lo = 0, hi = endLimit;
+      while (lo + 1 < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (curSegs[mid].start <= t) lo = mid;
+        else hi = mid;
       }
-      lastIdx = pos.idx;
-      lastOn = -1;
+      idx = lo;
     }
-    if (pos.on !== lastOn) {
-      state.segs[pos.idx].wEls.forEach((w, j) => w.classList.toggle("on", j < pos.on));
-      lastOn = pos.on;
+    const seg = curSegs[idx];
+    let on = 0;
+    if (seg) {
+      const words = seg.words, wLen = words.length;
+      if (idx === lastIdx && lastOn >= 0 && lastOn <= wLen &&
+          (!lastOn || words[lastOn - 1].start <= t) &&
+          (lastOn === wLen || words[lastOn].start > t)) {
+        on = lastOn;
+      } else {
+        let lo = 0, hi = wLen;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (words[mid].start <= t) lo = mid + 1;
+          else hi = mid;
+        }
+        on = lo;
+      }
     }
+    if (idx === lastIdx && on === lastOn) return;
+    follow(seg.wEls[on > 0 ? on - 1 : 0]);
+    let prevOn = lastOn;
+    if (idx !== lastIdx) {
+      if (lastIdx >= 0 && lastOn > 0) {
+        const prevWEls = curSegs[lastIdx].wEls;
+        for (let j = 0, lim = Math.min(lastOn, prevWEls.length); j < lim; j++) prevWEls[j].classList.remove("on");
+      }
+      const lo = lastIdx < 0 ? 0 : Math.min(lastIdx, idx);
+      const hi = Math.max(lastIdx, idx);
+      for (let i = lo; i <= hi; i++) {
+        const cl = curSegs[i].el.classList;
+        cl.toggle("past", i < idx);
+        cl.toggle("active", i === idx);
+      }
+      lastIdx = idx;
+      prevOn = 0;
+    }
+    if (on !== prevOn) {
+      const wEls = seg.wEls;
+      if (on > prevOn) {
+        for (let j = prevOn; j < on; j++) wEls[j].classList.add("on");
+      } else {
+        for (let j = on; j < prevOn; j++) wEls[j].classList.remove("on");
+      }
+    }
+    lastOn = on;
   }
 
+  let lastCurSec = -1, lastTotSec = -1, lastApprox = null, lastAriaNow = NaN, lastCurStr = "", lastTotStr = "";
   function updatePosition() {
-    const current = fmt(state.t);
-    const total = (!state.activeTake && state.total ? "≈ " : "") + fmt(state.total);
-    if (curEl.textContent !== current) curEl.textContent = current;
-    if (totEl.textContent !== total) totEl.textContent = total;
-    const position = `${current} of ${total}`;
-    const now = String(Math.min(state.total, Math.floor(state.t * 10) / 10));
-    if (canvas.getAttribute("aria-valuenow") !== now) canvas.setAttribute("aria-valuenow", now);
-    if (canvas.getAttribute("aria-valuetext") !== position)
-      canvas.setAttribute("aria-valuetext", position);
+    const curSec = wholeSec(playT);
+    const totSec = wholeSec(curTotal);
+    const approx = !activeTake && curTotal > 0;
+    let timeChanged = false;
+    if (curSec !== lastCurSec) {
+      lastCurSec = curSec;
+      curEl.textContent = lastCurStr = fmtSec(curSec);
+      timeChanged = true;
+    }
+    if (totSec !== lastTotSec || approx !== lastApprox) {
+      lastTotSec = totSec;
+      lastApprox = approx;
+      totEl.textContent = lastTotStr = (approx ? "≈ " : "") + fmtSec(totSec);
+      timeChanged = true;
+    }
+    const now = Math.min(curTotal, Math.floor(playT * 10) / 10);
+    if (now !== lastAriaNow) {
+      lastAriaNow = now;
+      setAttr(canvas, "aria-valuenow", String(now));
+    }
+    if (timeChanged) setAttr(canvas, "aria-valuetext", `${lastCurStr} of ${lastTotStr}`);
   }
 
+  let lastAriaMax = NaN, lastCanvasActive = null, lastHearDisabled = null;
   function updateTime() {
     updatePosition();
-    canvas.setAttribute("aria-valuemax", state.total);
-    canvas.tabIndex = state.activeTake ? 0 : -1;
-    canvas.setAttribute("aria-disabled", String(!state.activeTake));
-    copyBtn.disabled = !state.text.trim();
-    sendBtn.disabled = sending || copyBtn.disabled;
-    for (const btn of keysEl.querySelectorAll(".hear")) btn.disabled = state.synthesizing;
-    playBtn.disabled = (state.synthesizing && !stream) || !state.segs.length;
+    if (lastAriaMax !== curTotal) {
+      lastAriaMax = curTotal;
+      setAttr(canvas, "aria-valuemax", curTotal);
+    }
+    const active = Boolean(activeTake);
+    if (lastCanvasActive !== active) {
+      lastCanvasActive = active;
+      canvas.tabIndex = active ? 0 : -1;
+      setAttr(canvas, "aria-disabled", String(!active));
+    }
+    const empty = !curSegs.length && !curText.trim();
+    copyBtn.disabled = empty;
+    sendBtn.disabled = sending || empty;
+    if (lastHearDisabled !== isSynth) {
+      lastHearDisabled = isSynth;
+      for (let i = 0; i < hearEls.length; i++) hearEls[i].disabled = isSynth;
+    }
+    playBtn.disabled = (isSynth && !stream) || !curSegs.length;
     wavBtn.hidden = (typeof __SITE_BUILD__ === "undefined" && grok()) && !canDownload?.();
-    wavBtn.disabled = state.synthesizing || !state.segs.length;
-
+    wavBtn.disabled = isSynth || !curSegs.length;
   }
 
   function syncDeckHeader() {
     syncSpeedHint();
     // A synthetic waveform can look like completed audio in a restricted chat.
     if (restricted) {
-      waveBox.hidden = $(".time").hidden = !state.activeTake;
-      deck.hidden = !alternate.hidden || (!state.synthesizing && !state.activeTake);
+      waveBox.hidden = timeEl.hidden = !activeTake;
+      deck.hidden = !alternate.hidden || (!isSynth && !activeTake);
     }
-    if (preparation?.background && !state.synthesizing && !state.activeTake && !scriptId(state.text.trim())) {
+    const trimmed = curText.trim();
+    const isScript = !isSynth && !activeTake && scriptId(trimmed);
+    if (preparation?.background && !isSynth && !activeTake && !isScript) {
       reportLoading(preparation.latest);
       return;
     }
-    deckHeader.hidden = !state.synthesizing;
-    deckLeft.textContent = state.synthesizing ? "Preparing audio…" : "";
-    if (!restricted && !state.synthesizing && !state.activeTake && !engine.ready &&
-        deferVoiceDownload() && state.text.trim() && !scriptId(state.text.trim())) {
+    deckHeader.hidden = !isSynth;
+    deckLeft.textContent = isSynth ? "Preparing audio…" : "";
+    if (!restricted && !isSynth && !activeTake && !engine.ready &&
+        deferVoiceDownload() && trimmed && !isScript) {
       deckHeader.hidden = false;
       deckLeft.textContent = "First play downloads the voice";
     }
@@ -697,7 +786,7 @@ export function createVoiceTool({
 
   async function playTake(start, action = "started") {
     stopAudition();
-    const take = state.activeTake;
+    const take = activeTake;
     if (!take) return;
     const report = outcome("playback", "voice");
     const player = isChatGPT?.() ? "web_audio" : "media";
@@ -706,25 +795,25 @@ export function createVoiceTool({
     syncDeckHeader();
     try {
       if (typeof __SITE_BUILD__ === "undefined" && player === "web_audio") {
-        await Promise.all([queue.unlock(), pcmReady]);
-        if (attempt !== playRevision || take !== state.activeTake) return;
+        await Promise.all([queue.unlock(), ensurePcm(take)]);
+        if (attempt !== playRevision || take !== activeTake) return;
         if (queue.ctx?.state !== "running" || !pcm?.length || take.sampleRate !== 24000) throw Error();
 
-        queue.offset = state.t;
+        queue.offset = playT;
         if (queue.offset >= take.total) return;
         stream = { parts: [{ bytes: pcm, start: 0, end: take.total }], report:action && report, start, action, player };
-        queue.start(stream.parts, state.speed);
+        queue.start(stream.parts, playSpeed);
         setPlayingVisual(true);
         return;
       }
       const offset = audio.currentTime;
       await audio.play();
-      if (attempt === playRevision && take === state.activeTake) {
+      if (attempt === playRevision && take === activeTake) {
         mediaStart = {attempt, offset, take, action, report, start};
         requestFrame();
       }
     } catch (error) {
-      if (attempt !== playRevision || take !== state.activeTake || error.name === "AbortError") return;
+      if (attempt !== playRevision || take !== activeTake || error.name === "AbortError") return;
       stopStream();
       setPlayingVisual(false);
       report("blocked", {player});
@@ -746,7 +835,8 @@ export function createVoiceTool({
   let cw = 0;
   let ch = 0;
   let waveScale = 1;
-  let lastPaint = null;
+  let hasLastPaint = false, lastPx = 0, lastHx = null, lastDragging = false;
+  let dragLeft = null;
   let target = new Float32Array(0);
   let disp = new Float32Array(0);
   let from = null;
@@ -760,13 +850,36 @@ export function createVoiceTool({
   function computeTargets(morph) {
     const n = Math.max(1, Math.floor(cw / STEP));
     let next;
-    if (state.activeTake) {
-      next = computePcmPeaks(state.activeTake.peaks, n);
+    if (activeTake) {
+      next = computePcmPeaks(activeTake.peaks, n);
     } else {
       next = new Float32Array(n);
-      const T = state.total;
-      for (let i = 0; i < n; i++) {
-        next[i] = T ? previewAmpAt(((i + 0.5) / n) * T, i) : 0.02 + noise(i, 3) * 0.015;
+      const T = curTotal;
+      if (!T) {
+        for (let i = 0; i < n; i++) next[i] = 0.02 + noise(i, 3) * 0.015;
+      } else {
+        const v = curVoice, segs = curSegs, segCount = segs.length;
+        const dt = T / n;
+        let si = 0, wi = 0;
+        for (let i = 0; i < n; i++) {
+          const t = (i + 0.5) * dt;
+          const nv = noise(i, v.seed);
+          while (si < segCount && t >= segs[si].end) { si++; wi = 0; }
+          const seg = si < segCount && t >= segs[si].start ? segs[si] : null;
+          if (!seg) { next[i] = 0.02 + nv * 0.02; continue; }
+          const words = seg.words, wLen = words.length;
+          while (wi < wLen && t >= words[wi].end) wi++;
+          const w = wi < wLen && t >= words[wi].start ? words[wi] : null;
+          if (!w) { next[i] = 0.035 + nv * 0.03; continue; }
+          const q = (t - w.start) / (Math.max(0.01, w.end - w.start) * 0.86);
+          if (q >= 1) { next[i] = 0.04 + nv * 0.03; continue; }
+          const body = Math.sin(Math.PI * q) ** 0.6;
+          const syl = 1 - v.syl + v.syl * Math.abs(Math.sin(Math.PI * q * w.syl));
+          const prog = (t - seg.start) / Math.max(0.01, seg.end - seg.start);
+          const contour = 1 - v.fall * prog + 0.08 * Math.sin(prog * Math.PI);
+          const jitter = 1 - v.rough + v.rough * 2 * nv;
+          next[i] = clamp(w.amp * body * syl * contour * jitter, 0.035, 1);
+        }
       }
     }
     if (morph && !reducedMotion.matches && disp.length === n) {
@@ -774,10 +887,10 @@ export function createVoiceTool({
       morphStart = performance.now();
     } else {
       from = null;
-      disp = next.slice();
+      disp = next;
     }
     target = next;
-    lastPaint = null;
+    hasLastPaint = false;
     requestFrame();
   }
 
@@ -785,6 +898,7 @@ export function createVoiceTool({
     const r = waveBox.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const dpr = Math.min(3, window.devicePixelRatio || 1);
+    dragLeft = null;
     if (cw === r.width && ch === r.height && waveScale === dpr) return;
     waveScale = dpr;
     cw = Math.max(1, r.width);
@@ -801,26 +915,34 @@ export function createVoiceTool({
     const H = ch;
     const n = disp.length;
     if (!n || !W || !H) return;
-    const T = state.total || 1;
+    const T = curTotal || 1;
     const mid = H / 2;
     const maxH = H - 10;
-    const px = state.total ? (state.t / T) * W : 0;
-    const hx = state.hoverX;
-    const sweep = state.synthesizing && !reducedMotion.matches ? ((now / 900) % 1) * W : null;
+    const px = curTotal ? (playT / T) * W : 0;
+    const hx = hoverX;
+    const sweep = isSynth && !reducedMotion.matches ? ((now / 900) % 1) * W : null;
     // Morph and sweep change bar heights. Otherwise only repaint where a
     // cursor moved, including the bars that changed color along the way.
-    const previous = lastPaint;
-    lastPaint = from || sweep != null ? null : { px, hx, dragging: state.dragging };
+    const hadPrev = hasLastPaint;
+    const prevPx = lastPx, prevHx = lastHx, prevDrag = lastDragging;
+    const canPartial = !from && sweep == null;
+    hasLastPaint = canPartial;
+    if (canPartial) {
+      lastPx = px;
+      lastHx = hx;
+      lastDragging = isDragging;
+    }
     let left = 0, right = W;
-    if (previous && lastPaint) {
-      const moved = previous.px !== px;
-      const hovered = previous.hx !== hx || previous.dragging !== state.dragging;
+    const clipped = hadPrev && canPartial;
+    if (clipped) {
+      const moved = prevPx !== px;
+      const hovered = prevHx !== hx || prevDrag !== isDragging;
       if (!moved && !hovered) return;
-      left = moved ? Math.min(previous.px, px) : W;
-      right = moved ? Math.max(previous.px, px) : 0;
+      left = moved ? Math.min(prevPx, px) : W;
+      right = moved ? Math.max(prevPx, px) : 0;
       if (hovered) {
-        left = Math.min(left, previous.hx ?? 0, hx ?? 0);
-        right = Math.max(right, previous.hx ?? 0, hx ?? 0);
+        left = Math.min(left, prevHx ?? 0, hx ?? 0);
+        right = Math.max(right, prevHx ?? 0, hx ?? 0);
       }
       // Cover the clamped playhead dot and clip on physical pixel edges
       // so repeated translucent fills cannot leave seams.
@@ -832,15 +954,14 @@ export function createVoiceTool({
       ctx.clip();
     }
     ctx.clearRect(left, 0, right - left + 1, H + 1);
-    const unplayed = new Path2D();
-    const preview = new Path2D();
-    const played = new Path2D();
-
+    let unplayed = null, preview = null, playedPath = null;
+    const hasTake = Boolean(activeTake);
+    const barStep = W / n, halfBW = BW / 2;
     const first = Math.max(0, Math.floor((left - BW) * n / W));
     const end = Math.min(n, Math.ceil((right + BW) * n / W));
     for (let i = first; i < end; i++) {
-      const cx = (i + 0.5) * W / n;
-      const x = cx - BW / 2;
+      const cx = (i + 0.5) * barStep;
+      const x = cx - halfBW;
       let a = disp[i];
       if (sweep != null) {
         const d = Math.abs(cx - sweep);
@@ -850,40 +971,59 @@ export function createVoiceTool({
         }
       }
       const h = Math.max(BW, a * maxH);
-      const p = state.activeTake && cx <= px ? played : hx != null && cx <= hx ? preview : unplayed;
-      rr(p, x, mid - h / 2, BW, h, BW / 2);
+      let p;
+      if (hasTake && cx <= px) p = (playedPath ??= new Path2D());
+      else if (hx != null && cx <= hx) p = (preview ??= new Path2D());
+      else p = (unplayed ??= new Path2D());
+      rr(p, x, mid - h / 2, BW, h, halfBW);
     }
-    ctx.fillStyle = state.activeTake ? "#ad89b4" : "#dbb1f5";
-    ctx.fill(unplayed);
-    ctx.fillStyle = "#f3f1ecac";
-    ctx.fill(preview);
-    ctx.fillStyle = "#e9bdff";
-    ctx.fill(played);
+    if (unplayed) {
+      ctx.fillStyle = hasTake ? "#ad89b4" : "#dbb1f5";
+      ctx.fill(unplayed);
+    }
+    if (preview) {
+      ctx.fillStyle = "#f3f1ecac";
+      ctx.fill(preview);
+    }
+    if (playedPath) {
+      ctx.fillStyle = "#e9bdff";
+      ctx.fill(playedPath);
+    }
 
-    // Sentence boundary ticks
-    ctx.fillStyle = "rgba(243,241,236,0.16)";
-    state.segs.forEach((s, i) => {
-      if (!i) return;
-      const x = Math.round((s.start / T) * W) - 0.5;
-      if (x + 1 < left || x > right) return;
-      ctx.fillRect(x, 0, 1, 3);
-      ctx.fillRect(x, H - 3, 1, 3);
-    });
+    // Sentence boundary ticks (binary search first visible tick)
+    if (curSegs.length > 1) {
+      const scale = W / T;
+      let lo = 1, hi = curSegs.length;
+      if (left > 0) while (lo < hi) {
+        const midI = (lo + hi) >>> 1;
+        if (curSegs[midI].start * scale < left - 1.5) lo = midI + 1;
+        else hi = midI;
+      }
+      ctx.fillStyle = "rgba(243,241,236,0.16)";
+      for (; lo < curSegs.length; lo++) {
+        const x = Math.round(curSegs[lo].start * scale) - 0.5;
+        if (x > right) break;
+        if (x + 1 >= left) {
+          ctx.fillRect(x, 0, 1, 3);
+          ctx.fillRect(x, H - 3, 1, 3);
+        }
+      }
+    }
 
     // Hover cursor
-    if (hx != null && !state.dragging) {
+    if (hx != null && !isDragging) {
       ctx.fillStyle = "rgba(243,241,236,0.45)";
       ctx.fillRect(Math.round(hx) - 0.5, 3, 1, H - 6);
     }
 
     // Playhead
-    if (state.total && (state.activeTake || state.t > 0)) {
+    if (curTotal && (hasTake || playT > 0)) {
       const x = clamp(px, 1, W - 1);
-      const width = state.dragging ? 5 : 3;
+      const width = isDragging ? 5 : 3;
       ctx.fillStyle = "#ff632b";
       ctx.fillRect(clamp(x - width/2, 0, W-width), 0, width, H);
     }
-    if (previous && lastPaint) ctx.restore();
+    if (clipped) ctx.restore();
   }
 
   // ---------- Frame loop ----------
@@ -894,17 +1034,17 @@ export function createVoiceTool({
   function frame(now) {
     raf = 0;
     let again = false;
-    if (state.playing && (state.activeTake || stream)) {
-      state.t = stream ? queue.time : clamp(audio.currentTime || 0, 0, state.total);
+    if (isPlaying && (activeTake || stream)) {
+      playT = stream ? queue.time : clamp(audio.currentTime || 0, 0, curTotal);
       // A scheduled source is not playing yet. Observe the audio clock first.
-      if (!stream && mediaStart?.attempt === playRevision && state.t > mediaStart.offset) {
+      if (!stream && mediaStart?.attempt === playRevision && playT > mediaStart.offset) {
         const {take, action, report, start} = mediaStart;
         mediaStart = null;
         played.add(take);
         report(action, {player:"media", ms: start == null ? undefined : Math.round(performance.now() - start)});
       }
-      if (stream?.report && state.t > queue.offset) {
-        if (state.activeTake) played?.add(state.activeTake);
+      if (stream?.report && playT > queue.offset) {
+        if (activeTake) played?.add(activeTake);
         stream.report(stream.action, { player: stream.player, ms: stream.start == null ? undefined : Math.round(performance.now() - stream.start) });
         stream.report = null;
       }
@@ -912,12 +1052,12 @@ export function createVoiceTool({
       updateReader();
       updatePosition();
       again = true;
-    } else if (state.synthesizing && !reducedMotion.matches) {
+    } else if (isSynth && !reducedMotion.matches) {
       again = true;
     }
     if (from) {
       const k = clamp((now - morphStart) / MORPH, 0, 1);
-      const e = 1 - Math.pow(1 - k, 3);
+      const e = 1 - (1 - k) ** 3;
       for (let i = 0; i < disp.length; i++) disp[i] = from[i] + (target[i] - from[i]) * e;
       if (k >= 1) from = null;
       else again = true;
@@ -927,20 +1067,20 @@ export function createVoiceTool({
   }
 
   function setPlayingVisual(on) {
-    if (on && !queue.playing && (state.synthesizing || audio.src !== state.activeTake?.url || audio.paused)) return;
-    state.playing = on;
+    if (on && !queue.playing && (isSynth || audio.src !== activeTake?.url || audio.paused)) return;
+    isPlaying = on;
     playBtn.classList.toggle("is-playing", on);
-    playBtn.setAttribute("aria-label", on ? "Pause" : "Play");
+    setAttr(playBtn, "aria-label", on ? "Pause" : "Play");
     appEl.classList.toggle("playing", on);
     requestFrame();
   }
 
   function setSynthesizingVisual(on) {
-    state.synthesizing = on;
+    isSynth = on;
     syncDeckHeader();
-    $("#v-cancel").hidden = !on;
+    cancelBtn.hidden = !on;
     playBtn.classList.toggle("is-loading", on);
-    playBtn.setAttribute("aria-label", on ? "Generating audio" : "Play");
+    setAttr(playBtn, "aria-label", on ? "Generating audio" : "Play");
     playBtn.title = on ? "Generating audio" : "Play or pause (Space)";
     appEl.classList.toggle("synthesizing", on);
     onBusyChange?.(on);
@@ -949,17 +1089,17 @@ export function createVoiceTool({
   }
 
   function unlockAudioGesture() {
-    if (state.audioUnlocked) return;
+    if (audioUnlocked) return;
     try {
       audio.src = SILENT_WAV_URI;
       // Let this one-frame clip finish. A delayed pause could stop the real take.
-      audio.play().then(() => { state.audioUnlocked = true; }).catch(() => {});
+      audio.play().then(() => { audioUnlocked = true; }).catch(() => {});
     } catch {
       // ignore
     }
   }
 
-  $("#v-cancel").addEventListener("click", cancelSynthesis);
+  bind(cancelBtn, "click", cancelSynthesis);
 
   // Keep one script-free model load across quick sample changes. Actual
   // synthesis and explicit cancellation never wait for the next interaction.
@@ -972,16 +1112,16 @@ export function createVoiceTool({
     preload = null;
   }
   function preloadExample() {
-    const text = state.text.trim();
+    const text = curText.trim();
     const script = scriptId(text);
     if (!script || container.hidden || document.hidden || deferVoiceDownload() ||
-        state.activeTake || state.synthesizing || (!isStandalone() && !isConnected?.())) return;
-    const voice = state.voice.id;
+        activeTake || isSynth || (!isStandalone() && !isConnected?.())) return;
+    const voice = curVoice.id;
     if (preload?.voice === voice && preload.script === script) return;
     discardRecording();
     const controller = new AbortController();
     const entry = preload = { voice, script, controller };
-    entry.pending = recordedSpeech(voice, script, splitSentences(text).length, controller).then(clips => {
+    entry.pending = recordedSpeech(voice, script, curSegs.length || splitSentences(text).length, controller).then(clips => {
       if (preload === entry && !clips) preload = null;
       entry.clips = clips;
       return clips;
@@ -989,13 +1129,13 @@ export function createVoiceTool({
   }
 
   function reportLoading(event = {}) {
-    if (preparation?.background && (state.activeTake || state.synthesizing || scriptId(state.text.trim()))) return;
+    if (preparation?.background && (activeTake || isSynth || scriptId())) return;
     const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.gpu ? 326 : 92)));
     const label = event.phase === "fallback" ? "Trying another way…" :
       pct ? "Preparing voice · " + pct + "%" : "Preparing voice…";
     deckHeader.hidden = false;
-    $("#v-cancel").hidden = false;
-    setProgress(state.synthesizing ? pct * 0.45 : pct, label);
+    cancelBtn.hidden = false;
+    setProgress(isSynth ? pct * 0.45 : pct, label);
   }
 
   // A single script-free request serves both opening the panel and Play.
@@ -1008,7 +1148,7 @@ export function createVoiceTool({
     }
     const load = preparation = { report, background };
     if (background) syncDeckHeader();
-    load.done = engine.run(state.voice.quick ? { prepare: true, quick: state.voice.quick } : { prepare: true }, event => {
+    load.done = engine.run(curVoice.quick ? { prepare: true, quick: curVoice.quick } : { prepare: true }, event => {
       if (preparation !== load) return;
       if (event.phase === "fallback") fallbackToCPU();
       load.latest = event;
@@ -1028,7 +1168,7 @@ export function createVoiceTool({
     recordVoiceSpeed("fallback");
   }
   function finishPreparation() {
-    $("#v-cancel").hidden = true;
+    cancelBtn.hidden = true;
     setProgress(null);
     syncDeckHeader();
     showVoiceStatus();
@@ -1037,15 +1177,15 @@ export function createVoiceTool({
     preloadExample();
     if (restricted || container.hidden || deferVoiceDownload()) return;
     if (document.hidden) {
-      document.addEventListener("visibilitychange", prepareOnOpen, { once: true });
+      bind(document, "visibilitychange", prepareOnOpen, { once: true });
       return;
     }
     const selection = choice ??= prepareChoice();
     selection.then(() => {
-      if (choice !== selection || container.hidden || document.hidden || (state.synthesizing && !scriptId(state.text.trim())) ||
+      if (choice !== selection || container.hidden || document.hidden || (isSynth && !scriptId()) ||
           engine.ready || preparation || !alternate.hidden) return;
       prepare(reportLoading, true).catch(error => {
-        if (error.name !== "AbortError" && !container.hidden && !state.synthesizing && !preparation)
+        if (error.name !== "AbortError" && !container.hidden && !isSynth && !preparation)
           onStatusHtml?.("Press Play to retry");
       });
     });
@@ -1057,16 +1197,16 @@ export function createVoiceTool({
     clearTimeout(releaseTimer);
     if (keepLoad === true && preparation) {
       if (!preparation.background) releaseTimer = setTimeout(() => { if (preparation) cancelSynthesis(); }, 1500);
-    } else if (state.synthesizing || preparation) {
+    } else if (isSynth || preparation) {
       const background = preparation?.background;
       preparation = null;
       engine.cancel();
-      if (background && !state.synthesizing) finishPreparation();
+      if (background && !isSynth) finishPreparation();
     }
-    if (!state.synthesizing) return;
-    state.t = 0;
+    if (!isSynth) return;
+    playT = 0;
     buildPreviewTimeline();
-    if (!state.editing) buildReader();
+    if (!isEditing) buildReader();
     revision++;
     setSynthesizingVisual(false);
     setProgress(null);
@@ -1076,25 +1216,29 @@ export function createVoiceTool({
 
   function applyTake(key, take, morphWave = true) {
     playRevision++;
-    state.activeTakeKey = key;
+    activeTakeKey = key;
     pcm = null;
-    state.activeTake = take;
-    pcmReady = take.blob.slice(44).arrayBuffer().then(bytes => {
-      if (state.activeTake === take) pcm = new Int16Array(bytes);
-    });
-    state.segs = take.segs;
-    state.total = take.total;
-    state.t = 0;
+    pcmTake = null;
+    activeTake = take;
+    if (isChatGPT?.()) ensurePcm(take);
+    curSegs = take.segs;
+    curTotal = take.total;
+    playT = 0;
     if (!isChatGPT?.()) audio.src = take.url;
-    audio.playbackRate = state.speed;
+    audio.playbackRate = playSpeed;
     audio.currentTime = 0;
-    if (!state.editing) buildReader();
+    if (!isEditing) buildReader(false);
     syncDeckHeader();
     syncUI();
     computeTargets(morphWave);
   }
 
   function storeTake(key, take) {
+    const prev = takeCache.get(key);
+    if (prev) {
+      URL.revokeObjectURL(prev.url);
+      takeCache.delete(key);
+    }
     let bytes = take.bytes;
     for (const item of takeCache.values()) bytes += item.bytes;
     while (takeCache.size && (takeCache.size >= MAX_TAKES || bytes > 32 * 1024 * 1024)) {
@@ -1109,8 +1253,8 @@ export function createVoiceTool({
 
   async function synthesizeCurrent({ autoPlay = true, jumpToSentence = null } = {}) {
     stopAudition();
-    const raw = state.text.trim();
-    if (!raw || state.synthesizing) return null;
+    const raw = curText.trim();
+    if (!raw || isSynth) return null;
     if (!alternate.hidden) return null;
 
     const script = scriptId(raw);
@@ -1125,14 +1269,14 @@ export function createVoiceTool({
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
     let compute = 0;
-    const key = takeKeyFor(state.voice.id, raw);
+    const key = takeKeyFor(curVoice.id, raw);
     const cached = takeCache.get(key);
     if (cached) {
       finish("ready",{cache:true,model:"cached",audio_s:Math.round(cached.total)});
-      if (state.activeTakeKey !== key) applyTake(key, cached, true);
+      if (activeTakeKey !== key) applyTake(key, cached, true);
       restoreArtifact(cached);
-      if (jumpToSentence !== null && state.segs[jumpToSentence]) {
-        seek(state.segs[jumpToSentence].start);
+      if (jumpToSentence !== null && curSegs[jumpToSentence]) {
+        seek(curSegs[jumpToSentence].start);
       }
       if (autoPlay) {
         await playTake(start);
@@ -1143,7 +1287,7 @@ export function createVoiceTool({
     showError("");
     audio.pause();
     setPlayingVisual(false);
-    const selected = script && preload?.script === script && preload.voice === state.voice.id ? preload : null;
+    const selected = script && preload?.script === script && preload.voice === curVoice.id ? preload : null;
     preload = null;
     // With decoded samples the actual play() runs inside the tap, including on iOS.
     if (autoPlay && isChatGPT?.()) queue.unlock();
@@ -1158,14 +1302,14 @@ export function createVoiceTool({
 
     try {
       const request = script && (clipRequest = selected?.controller ?? new AbortController());
-      const recording = selected?.pending ?? (script && recordedSpeech(state.voice.id, script, sentences.length, request));
+      const recording = selected?.pending ?? (script && recordedSpeech(curVoice.id, script, sentences.length, request));
       const selection = choice ??= prepareChoice();
       const clips = selected?.clips ?? await recording;
       if (job !== revision) return null;
       clipRequest = null;
       if (!clips) await selection;
       if (job !== revision) return null;
-      const voice = state.voice;
+      const voice = curVoice;
       clearTimeout(progressTimer);
       if (!sentences.length) throw new Error("Add some words first.");
 
@@ -1186,19 +1330,18 @@ export function createVoiceTool({
           setProgress(45 + 55 * i / sentences.length, `Preparing audio · ${i + 1} of ${sentences.length}`);
           showVoiceStatus();
         };
-        const timingKeys = ["load_ms","import_ms","init_ms","download_ms","verify_ms","transfer_kb","mirror_fallback","threads"];
         let resumed;
         const report = event => {
           if (typeof event.gpu === "boolean") stats.backend = event.gpu ? "webgpu" : "wasm";
           if (event.phase === "fallback") {
             stats.fallback = true;
             before = compute = 0;
-            for (const key of timingKeys) delete stats[key];
+            for (const key of TIMING_KEYS) delete stats[key];
           }
           if (event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
           if (event.phase === "ready") {
             resumed = performance.now();
-            for (const k of timingKeys) if (event[k] != null) stats[k] = event[k];
+            for (const k of TIMING_KEYS) if (event[k] != null) stats[k] = event[k];
           }
           if (job !== revision) return;
           if (typeof __SITE_BUILD__ === "undefined" && event.phase === "synthesis") {
@@ -1277,17 +1420,17 @@ export function createVoiceTool({
           if (stream) {
             queue.append(part);
             if (stream.stalled && !stream.paused && queue.ctx.state === "running" &&
-                (cursorSec - queue.offset >= state.speed || plan.canStart(cursorSec - queue.offset, state.speed, 0))) {
+                (cursorSec - queue.offset >= playSpeed || plan.canStart(cursorSec - queue.offset, playSpeed, 0))) {
               stats.stall_ms += Math.round(performance.now() - stream.stalled);
               stream.stalled = false;
-              queue.start(parts, state.speed);
+              queue.start(parts, playSpeed);
               playBtn.disabled = false;
               setPlayingVisual(true);
             }
-          } else if (queue.ctx.state === "running" && i < sentences.length - 1 && plan.canStart(cursorSec,state.speed,0)) {
-            for (const [n,seg] of buildRealSegments(segMeta.slice(0,i)).entries()) Object.assign(state.segs[n],seg);
+          } else if (queue.ctx.state === "running" && i < sentences.length - 1 && plan.canStart(cursorSec,playSpeed,0)) {
+            for (let n = 0; n < i; n++) Object.assign(curSegs[n], buildRealSegment(segMeta[n]));
             queue.offset = 0;
-            queue.start(parts,state.speed);
+            queue.start(parts,playSpeed);
             stream = {parts, stats, start, report:outcome("playback","voice"), player:"stream", action:"started"};
             playBtn.classList.remove("is-loading");
             playBtn.disabled = false;
@@ -1295,23 +1438,25 @@ export function createVoiceTool({
           }
           if (stream) {
             // Keep the rendered words aligned without rebuilding the reader.
-            const seg = state.segs[i];
-            Object.assign(seg, buildRealSegments([segMeta[i]])[0]);
-            state.total = Math.max(state.total, cursorSec);
-            if (state.segs[i+1]) state.segs[i+1].start = cursorSec;
+            Object.assign(curSegs[i], buildRealSegment(segMeta[i]));
+            curTotal = Math.max(curTotal, cursorSec);
+            if (curSegs[i+1]) curSegs[i+1].start = cursorSec;
           }
         }
       }
 
       // Keep a compact waveform, not a full copy of the audio per cached take.
-      const peaks = new Float32Array(waveforms.reduce((n, bins) => n + bins.length, 0));
-      let pos = 0, loud = 0;
+      const peaks = new Float32Array(peakOffset);
+      let pos = 0;
       for (const bins of waveforms) {
         peaks.set(bins, pos);
         pos += bins.length;
       }
-      if (reporting()) for (const v of peaks) loud = Math.max(loud, v);
-      stats.silent = loud < 0.01;
+      let silent = true;
+      if (reporting()) {
+        for (let k = 0; k < peaks.length; k++) if (peaks[k] >= 0.01) { silent = false; break; }
+      }
+      stats.silent = silent;
       const total = cursorSec;
       stats.stage = "output";
       const wavBlob = encodeWav(chunks, sampleRate);
@@ -1351,18 +1496,18 @@ export function createVoiceTool({
         compute_ms:Math.round(compute),audio_s:Math.round(total),chunks:sentences.length});
       onResult?.({ tool: "voice" });
 
-      if (jumpToSentence !== null && state.segs[jumpToSentence]) {
-        seek(state.segs[jumpToSentence].start);
+      if (jumpToSentence !== null && curSegs[jumpToSentence]) {
+        seek(curSegs[jumpToSentence].start);
       }
       if (stream) {
         if (queue.playing) {
-          state.t = queue.time;
+          playT = queue.time;
           setPlayingVisual(true);
           if (!stream.report) played?.add(take);
         } else {
           const resume = stream.stalled && !stream.paused;
           stopStream();
-          if (resume && state.t < state.total) await playTake(undefined,"resumed");
+          if (resume && playT < curTotal) await playTake(undefined,"resumed");
         }
       } else if (autoPlay) {
         await playTake(start);
@@ -1381,7 +1526,7 @@ export function createVoiceTool({
         showError(/download|fetch/i.test(err.message)
           ? "Check your connection and press Play again."
           : "Try a shorter English sentence and press Play again.");
-      } else if (restricted && state.segs.length) alternatePlayback(true, err);
+      } else if (restricted && curSegs.length) alternatePlayback(true, err);
       else showError(modelError(err));
       return null;
     } finally {
@@ -1399,15 +1544,16 @@ export function createVoiceTool({
     clearTimeout(progressTimer);
     setProgress(null);
     pendingTouch = null;
-    state.dragging = false;
-    state.hoverX = null;
+    isDragging = false;
+    hoverX = null;
     hideTip();
     showError("");
-    syncChips();
+    const normalized = normalizeText(curText);
+    syncChips(normalized);
     if (!audio.paused) audio.pause();
     setPlayingVisual(false);
     container.querySelector(".td-feedback")?.remove();
-    const key = takeKeyFor(state.voice.id, state.text);
+    const key = takeKeyFor(curVoice.id, curText, normalized);
     const cached = takeCache.get(key);
     if (cached) {
       if (!alternate.hidden) alternatePlayback(false);
@@ -1421,13 +1567,14 @@ export function createVoiceTool({
       audio.removeAttribute("src");
       audio.load();
     }
-    state.activeTakeKey = null;
+    activeTakeKey = null;
     pcm = null;
+    pcmTake = null;
     scrubber?.end(false);
-    state.activeTake = null;
-    state.t = 0;
+    activeTake = null;
+    playT = 0;
     buildPreviewTimeline();
-    if (!state.editing) buildReader();
+    if (!isEditing) buildReader(false);
     syncDeckHeader();
     syncUI();
     computeTargets(morphWave);
@@ -1436,13 +1583,15 @@ export function createVoiceTool({
 
   function seek(t, play = false) {
     playRevision++;
+    const wasStreaming = Boolean(stream);
     const resume = queue.playing;
     stopStream();
-    state.t = clamp(t, 0, state.total);
-    if (state.activeTake) audio.currentTime = state.t;
+    playT = clamp(t, 0, curTotal);
+    if (activeTake) audio.currentTime = playT;
     if (resume || (play && audio.paused)) playTake(undefined,"seek");
-    else if (state.activeTake && !state.dragging && t > 0) reportControl("seek");
-    syncUI();
+    else if (activeTake && !isDragging && t > 0) reportControl("seek");
+    if (isDragging && !wasStreaming) { updatePosition(); updateReader(); }
+    else syncUI();
     requestFrame();
   }
 
@@ -1450,28 +1599,28 @@ export function createVoiceTool({
     stopAudition();
     if (stream) {
       reportControl(queue.playing ? "paused" : "resumed");
-      if (!state.synthesizing) return stopStream();
+      if (!isSynth) return stopStream();
       if (queue.playing) {
         queue.pause();
         stream.paused = true;
       } else if (!stream.stalled) {
-        queue.start(stream.parts, state.speed);
+        queue.start(stream.parts, playSpeed);
         stream.paused = false;
       }
       setPlayingVisual(queue.playing);
       return;
     }
-    if (state.synthesizing) return;
-    if (state.editing) exitEdit();
+    if (isSynth) return;
+    if (isEditing) exitEdit();
 
-    if (!state.activeTake) {
+    if (!activeTake) {
       await synthesizeCurrent({ autoPlay: true });
       return;
     }
     if (audio.paused || audio.ended) {
-      if (state.t >= state.total - 0.06) seek(0);
-      audio.playbackRate = state.speed;
-      await playTake(undefined, played?.has(state.activeTake) ? (state.t ? "resumed" : "replayed") : "started");
+      if (playT >= curTotal - 0.06) seek(0);
+      audio.playbackRate = playSpeed;
+      await playTake(undefined, played?.has(activeTake) ? (playT ? "resumed" : "replayed") : "started");
     } else {
       reportControl("paused");
       playRevision++;
@@ -1479,62 +1628,78 @@ export function createVoiceTool({
     }
   }
 
-  audio.addEventListener("play", () => setPlayingVisual(true));
-  audio.addEventListener("pause", () => {
-    if (audio.src !== state.activeTake?.url || !audio.paused) return;
+  bind(audio, "play", () => setPlayingVisual(true));
+  bind(audio, "pause", () => {
+    if (audio.src !== activeTake?.url || !audio.paused) return;
     setPlayingVisual(false);
-    state.t = clamp(audio.currentTime || 0, 0, state.total);
+    playT = clamp(audio.currentTime || 0, 0, curTotal);
     syncUI();
   });
-  audio.addEventListener("ended", () => {
-    if (audio.src !== state.activeTake?.url || !audio.ended) return;
+  bind(audio, "ended", () => {
+    if (audio.src !== activeTake?.url || !audio.ended) return;
     reportControl("ended");
     setPlayingVisual(false);
-    state.t = state.total;
+    playT = curTotal;
     syncUI();
   });
 
   const picker = keysEl.closest("details");
+  const pickerSummary = picker.querySelector("summary");
+  const voiceTone = voiceMeta.nextElementSibling;
   function stopAudition() { auditions?.stop(); }
-  picker.addEventListener("toggle", () => { if (!picker.open) stopAudition(); });
-  picker.querySelector("summary").onclick = () => cue(picker.open ? "close" : "open");
-  $("#v-editBtn").addEventListener("click", () => { if (state.editing) cue("done"); }, true);
+  bind(picker, "toggle", () => { if (!picker.open) stopAudition(); });
+  pickerSummary.onclick = () => cue(picker.open ? "close" : "open");
+  bind(editBtn, "click", () => { if (isEditing) cue("done"); }, true);
 
   // ---------- Voices ----------
+  const hearEls = [];
+  const kregEls = [];
+  const keysFrag = document.createDocumentFragment();
   const keyEls = voices.map((v) => {
-    const b = document.createElement("button");
+    const b = ce("button");
     b.type = "button";
     b.className = "key";
-    b.setAttribute("role", "radio");
-    b.setAttribute("aria-label", `${v.name}, ${v.reg}, ${v.tone}`);
+    setAttr(b, "role", "radio");
+    setAttr(b, "aria-label", `${v.name}, ${v.reg}, ${v.tone}`);
     b.innerHTML =
       `<span class="krow"><i class="kled"></i><span class="kreg">${v.reg}</span></span>` +
       `<span class="kname">${v.name}</span><span class="ktone">${v.tone}</span>`;
-    b.addEventListener("click", () => {
+    kregEls.push(b.querySelector(".kreg"));
+    bind(b, "click", () => {
       cue("pick");
       selectVoice(v);
       picker.open = false;
-      picker.querySelector("summary").focus({preventScroll:true});
+      pickerSummary.focus({preventScroll:true});
     });
     if (v === QUICK_VOICES[0]) {
-      const label = document.createElement("span");
+      const label = ce("span");
       label.className = "quick-label";
       label.textContent = "Quick voices";
-      keysEl.appendChild(label);
+      keysFrag.appendChild(label);
     }
-    const row = document.createElement("div");
+    const row = ce("div");
     row.className = "voice-row";
     row.innerHTML = `<button type="button" class="hear" aria-pressed="false" aria-label="Hear ${v.name}">▶</button>`;
     const listen = row.firstChild;
+    hearEls.push(listen);
     listen.onclick = () => auditions ? auditions.hear(v, listen) : showError("Voice previews are unavailable. Reload the page.");
     row.prepend(b);
-    keysEl.append(row);
+    keysFrag.appendChild(row);
     return b;
   });
+  keysEl.appendChild(keysFrag);
+
+  let activeVoiceIdx = -1;
+  function applyVoiceKey(i, on) {
+    const k = keyEls[i];
+    setAttr(k, "aria-checked", on ? "true" : "false");
+    k.tabIndex = on ? 0 : -1;
+    kregEls[i].textContent = (on ? "✓ " : "") + voices[i].reg;
+  }
 
   function setVoiceUI(v) {
-    const switchModel = state.voice.quick !== v.quick;
-    state.voice = v;
+    const switchModel = curVoice.quick !== v.quick;
+    curVoice = v;
     if (switchModel) {
       cancelSynthesis();
       engine.clear();
@@ -1544,21 +1709,23 @@ export function createVoiceTool({
       warmTimer = setTimeout(prepareOnOpen, 350);
     }
     stopAudition();
-    keyEls.forEach((k, i) => {
-      const on = voices[i] === v;
-      k.setAttribute("aria-checked", on ? "true" : "false");
-      k.tabIndex = on ? 0 : -1;
-      k.querySelector(".kreg").textContent = (on ? "✓ " : "") + voices[i].reg;
-    });
+    const nextIdx = voices.indexOf(v);
+    if (activeVoiceIdx < 0) {
+      for (let i = 0; i < keyEls.length; i++) applyVoiceKey(i, i === nextIdx);
+    } else if (activeVoiceIdx !== nextIdx) {
+      applyVoiceKey(activeVoiceIdx, false);
+      if (nextIdx >= 0) applyVoiceKey(nextIdx, true);
+    }
+    activeVoiceIdx = nextIdx;
     voiceMeta.textContent = v.name;
-    voiceMeta.nextElementSibling.textContent = v.tone;
+    voiceTone.textContent = v.tone;
   }
 
-  setVoiceUI(state.voice);
+  setVoiceUI(curVoice);
 
   function selectVoice(v) {
     narratorChosen = true;
-    if (v === state.voice) return;
+    if (v === curVoice) return;
     unlink();
     setVoiceUI(v);
     invalidateTake(true);
@@ -1573,12 +1740,12 @@ export function createVoiceTool({
     undoSample.hidden = true;
   }
 
-  undoSample.addEventListener("click", () => {
+  bind(undoSample, "click", () => {
     if (!sampleDraft) return;
     unlink();
-    if (state.editing) exitEdit();
+    if (isEditing) exitEdit();
     setVoiceUI(sampleDraft.voice);
-    state.text = editor.value = sampleDraft.text;
+    curText = editor.value = sampleDraft.text;
     hasTypedText = true;
     clearSampleDraft();
     invalidateTake();
@@ -1589,31 +1756,28 @@ export function createVoiceTool({
   function trySample(sample) {
     locallyEdited = true;
     unlink();
-    if (state.editing) exitEdit();
-    const { text, voice } = state;
+    if (isEditing) exitEdit();
+    const text = curText, voice = curVoice;
     if (hasTypedText && text.trim() && text !== DEFAULT_TEXT && !SAMPLES.some((s) => s.text === text)) {
       sampleDraft = { text, voice };
-      undoSample.setAttribute("aria-label", "Undo sample");
+      setAttr(undoSample, "aria-label", "Undo sample");
       undoSample.hidden = false;
     }
     const v = voices.find((x) => x.id === sample.voice);
-    if (v && v !== state.voice) setVoiceUI(v);
+    if (v && v !== curVoice) setVoiceUI(v);
     hasTypedText = false;
-    state.text = sample.text;
+    curText = sample.text;
     editor.value = sample.text;
     invalidateTake(true, true);
   }
 
-  chipEls.forEach((c) =>
-    c.addEventListener("click", () => {
-      const s = SAMPLES.find((x) => x.id === c.dataset.sample);
-      if (s) trySample(s);
-    })
-  );
+  for (const [c, s] of chipPairs) {
+    if (s) bind(c, "click", () => trySample(s));
+  }
 
-  keysEl.addEventListener("keydown", (e) => {
+  bind(keysEl, "keydown", (e) => {
     if (e.target.matches(".hear")) return;
-    const i = voices.indexOf(state.voice);
+    const i = activeVoiceIdx;
     let j = -1;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") j = (i + 1) % voices.length;
     if (e.key === "ArrowLeft" || e.key === "ArrowUp") j = (i - 1 + voices.length) % voices.length;
@@ -1628,30 +1792,35 @@ export function createVoiceTool({
   });
 
   // ---------- Speed ----------
+  let lastSpeedHint = "";
   function syncSpeedHint() {
-    speed.title = state.total
-      ? `${state.activeTake ? "" : "≈ "}${fmt(state.total / state.speed)} at ${state.speed}× · WAV stays at 1×`
+    const hint = curTotal
+      ? `${activeTake ? "" : "≈ "}${fmt(curTotal / playSpeed)} at ${playSpeed}× · WAV stays at 1×`
       : "Playback speed";
-    speed.setAttribute("aria-description", speed.title);
+    if (hint !== lastSpeedHint) {
+      lastSpeedHint = hint;
+      speed.title = hint;
+      setAttr(speed, "aria-description", hint);
+    }
   }
 
   setupSpeedKey(speed);
   speed.onchange = () => {
-    state.speed = Number(speed.value);
-    audio.playbackRate = state.speed;
+    playSpeed = Number(speed.value);
+    audio.playbackRate = playSpeed;
     reportControl("speed");
     if (queue.playing) {
-      if (state.activeTake) { stopStream(); playTake(undefined,null); }
-      else { queue.pause(); queue.start(stream.parts, state.speed); }
+      if (activeTake) { stopStream(); playTake(undefined,null); }
+      else { queue.pause(); queue.start(stream.parts, playSpeed); }
     }
-    speed.toggleAttribute("data-adjusted", state.speed !== 1);
+    speed.toggleAttribute("data-adjusted", playSpeed !== 1);
     syncSpeedHint();
   };
 
-  canvas.addEventListener("keydown", e => {
-    if (!state.activeTake || e.altKey || e.metaKey || e.ctrlKey) return;
-    const target = { Home: 0, End: state.total, ArrowLeft: state.t - (e.shiftKey ? 5 : 1), ArrowRight: state.t + (e.shiftKey ? 5 : 1),
-      ArrowDown: state.t - 1, ArrowUp: state.t + 1 }[e.key];
+  bind(canvas, "keydown", e => {
+    if (!activeTake || e.altKey || e.metaKey || e.ctrlKey) return;
+    const target = { Home: 0, End: curTotal, ArrowLeft: playT - (e.shiftKey ? 5 : 1), ArrowRight: playT + (e.shiftKey ? 5 : 1),
+      ArrowDown: playT - 1, ArrowUp: playT + 1 }[e.key];
     if (typeof target !== "number") return;
     e.preventDefault();
     e.stopPropagation();
@@ -1659,7 +1828,7 @@ export function createVoiceTool({
   });
 
   // ---------- Transport & Actions ----------
-  playBtn.addEventListener("click", togglePlay);
+  bind(playBtn, "click", togglePlay);
   function flashDone(btn) {
     clearTimeout(btn._t);
     btn.classList.remove("done");
@@ -1668,17 +1837,17 @@ export function createVoiceTool({
     btn._t = setTimeout(() => btn.classList.remove("done"), 1800);
   }
 
-  wavBtn.addEventListener("click", async () => {
-    let take = state.activeTake;
+  bind(wavBtn, "click", async () => {
+    let take = activeTake;
     if (!take) {
       take = await synthesizeCurrent({ autoPlay: false });
     }
     if (!take) return;
-    if (await save(take.blob, `tooldrawer-${state.voice.id}.wav`) && take === state.activeTake) flashDone(wavBtn);
+    if (await save(take.blob, `tooldrawer-${curVoice.id}.wav`) && take === activeTake) flashDone(wavBtn);
   });
 
-  if (typeof __SITE_BUILD__ === "undefined") sendBtn.addEventListener("click", async () => {
-    const raw = state.text.trim();
+  if (typeof __SITE_BUILD__ === "undefined") bind(sendBtn, "click", async () => {
+    const raw = curText.trim();
     if (!raw) return;
     const revision = sendRevision;
     if (isConnected?.()) {
@@ -1688,12 +1857,12 @@ export function createVoiceTool({
       sending = sendBtn.disabled = true;
       const ok = await onSendToHost?.({
         tool: "read_aloud",
-        summary: `ToolDrawer Text to Speech script, voice ${state.voice.name} (${state.voice.id}), ${fmt(state.total)}:\n\n${raw}`,
+        summary: `ToolDrawer Text to Speech script, voice ${curVoice.name} (${curVoice.id}), ${fmt(curTotal)}:\n\n${raw}`,
         structured: {
           source: "tooldrawer",
           tool: "read_aloud",
-          voice: state.voice.id,
-          durationSec: Math.round(state.total * 10) / 10,
+          voice: curVoice.id,
+          durationSec: Math.round(curTotal * 10) / 10,
           text: raw,
         },
       });
@@ -1707,8 +1876,8 @@ export function createVoiceTool({
     }
   });
 
-  copyBtn.addEventListener("click", async () => {
-    const raw = state.text.trim();
+  bind(copyBtn, "click", async () => {
+    const raw = curText.trim();
     if (!raw) return;
     const revision = sendRevision;
     try {
@@ -1717,7 +1886,7 @@ export function createVoiceTool({
     } catch {
       if (revision !== sendRevision) return;
       if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.()) {
-        if (!state.editing) enterEdit();
+        if (!isEditing) enterEdit();
         editor.focus();
         editor.select();
         showError("Copy blocked. Use your device’s Copy command on the selected text.");
@@ -1728,27 +1897,27 @@ export function createVoiceTool({
   // ---------- Sentence jump ----------
   async function jumpSentence(idx) {
 
-    if (!state.activeTake) {
+    if (!activeTake) {
       await synthesizeCurrent({ autoPlay: true, jumpToSentence: idx });
       return;
     }
-    if (state.segs[idx]) {
-      seek(state.segs[idx].start, true);
+    if (curSegs[idx]) {
+      seek(curSegs[idx].start, true);
     }
   }
 
   function editPreview() {
-    if (state.activeTake || state.synthesizing) return false;
+    if (activeTake || isSynth) return false;
     enterEdit();
     return true;
   }
-  reader.addEventListener("click", (e) => {
+  bind(reader, "click", (e) => {
     if (editPreview()) return;
     const s = e.target.closest(".sent");
     if (!s) return;
     jumpSentence(Number(s.dataset.i));
   });
-  reader.addEventListener("keydown", (e) => {
+  bind(reader, "keydown", (e) => {
     const s = e.target.closest && e.target.closest(".sent");
     if (!s || (e.key !== "Enter" && e.key !== " ")) return;
     e.preventDefault();
@@ -1768,8 +1937,8 @@ export function createVoiceTool({
     playRevision++;
     audio.pause();
     const h = reader.offsetHeight;
-    state.editing = true;
-    editor.value = state.text;
+    isEditing = true;
+    editor.value = curText;
     editor.style.minHeight = Math.max(54, h) + "px";
     reader.hidden = true;
     editor.hidden = false;
@@ -1782,64 +1951,84 @@ export function createVoiceTool({
   }
 
   function exitEdit() {
-    if (!state.editing) return;
-    state.editing = false;
+    if (!isEditing) return;
+    isEditing = false;
     editor.hidden = true;
     reader.hidden = false;
     editBtn.textContent = "Edit text";
     appEl.classList.remove("editing");
-    buildReader();
+    buildReader(false);
     syncUI();
   }
 
-  editBtn.addEventListener("click", () => {
-    if (state.editing) exitEdit();
+  bind(editBtn, "click", () => {
+    if (isEditing) exitEdit();
     else enterEdit();
   });
 
-  editor.addEventListener("input", () => {
+  bind(editor, "input", () => {
     locallyEdited = edited = true;
     unlink();
     clearSampleDraft();
     hasTypedText = true;
-    state.text = editor.value;
+    curText = editor.value;
     invalidateTake(true);
     autosize();
   });
 
   // ---------- Scrubbing ----------
-  const xOf = (e) => clamp(e.clientX - canvas.getBoundingClientRect().left, 0, cw);
-  const tOf = (x) => (cw ? (x / cw) * state.total : 0);
+  const xOf = (e) => clamp(e.clientX - (dragLeft !== null ? dragLeft : canvas.getBoundingClientRect().left), 0, cw);
+  const tOf = (x) => (cw ? (x / cw) * curTotal : 0);
+  const sampleAt = i => (pcm[activeTake.sampleRate === 24000 ? i : Math.round(i * activeTake.sampleRate / 24000)] || 0) / 32768;
 
+  let tipShown = false, lastTipSec = -1, lastTipLeft = "";
   function showTip(x) {
-    tip.textContent = fmt(tOf(x));
-    tip.style.left = clamp(x, 16, Math.max(16, cw - 16)) + "px";
-    tip.classList.add("show");
+    const sec = wholeSec(tOf(x));
+    if (sec !== lastTipSec) {
+      lastTipSec = sec;
+      tip.textContent = fmtSec(sec);
+    }
+    const leftPx = clamp(x, 16, Math.max(16, cw - 16)) + "px";
+    if (leftPx !== lastTipLeft) {
+      lastTipLeft = leftPx;
+      tip.style.left = leftPx;
+    }
+    if (!tipShown) {
+      tipShown = true;
+      tip.classList.add("show");
+    }
   }
   function hideTip() {
-    tip.classList.remove("show");
+    if (tipShown) {
+      tipShown = false;
+      tip.classList.remove("show");
+    }
   }
 
 
   function beginDrag(e) {
     resumeDrag = queue.playing || !audio.paused;
     pausePlayback();
-    state.dragging = true;
+    isDragging = true;
+    dragLeft = canvas.getBoundingClientRect().left;
+    ensurePcm(activeTake);
     scrubber?.begin(tOf(xOf(e)), e.timeStamp, resumeDrag);
   }
   function scrub(e) {
     const x = xOf(e);
-    state.hoverX = x;
-    if (state.dragging) {
+    hoverX = x;
+    if (isDragging) {
       seek(tOf(x));
-      if (pcm) scrubber?.move(state.t, e.timeStamp, i => (pcm[Math.round(i * state.activeTake.sampleRate / 24000)] || 0) / 32768);
+      if (pcm) scrubber?.move(playT, e.timeStamp, sampleAt);
     }
     showTip(x);
     requestFrame();
   }
-  deck.addEventListener("pointerdown", (e) => {
+  bind(deck, "pointerenter", () => { if (activeTake) ensurePcm(activeTake); });
+  bind(deck, "pointerdown", (e) => {
     pendingTouch = null;
-    if (!state.activeTake || !e.isPrimary || e.target.closest("button")) return;
+    if (!activeTake || !e.isPrimary || e.target.closest("button")) return;
+    ensurePcm(activeTake);
     try {
       deck.setPointerCapture(e.pointerId);
     } catch {
@@ -1853,8 +2042,8 @@ export function createVoiceTool({
     beginDrag(e);
     scrub(e);
   });
-  deck.addEventListener("pointermove", (e) => {
-    if (!state.activeTake || !e.isPrimary) return;
+  bind(deck, "pointermove", (e) => {
+    if (!activeTake || !e.isPrimary) return;
     if (pendingTouch) {
       const dx = Math.abs(e.clientX - pendingTouch.x);
       const dy = Math.abs(e.clientY - pendingTouch.y);
@@ -1863,31 +2052,30 @@ export function createVoiceTool({
       if (dy >= dx) return;
       beginDrag(e);
     }
-    if (e.pointerType === "mouse" || state.dragging) scrub(e);
+    if (e.pointerType === "mouse" || isDragging) scrub(e);
   });
   function endDrag(e) {
     if (!e.isPrimary) return;
     if (pendingTouch) {
       pendingTouch = null;
-      if (e.type === "pointerup" && state.activeTake) seek(tOf(xOf(e)));
+      if (e.type === "pointerup" && activeTake) seek(tOf(xOf(e)));
     }
-    if (!state.dragging) return;
-    state.dragging = false;
+    if (!isDragging) return;
+    isDragging = false;
+    dragLeft = null;
     scrubber?.end();
-    if (resumeDrag && state.activeTake) void playTake(undefined,"seek");
-    else if (state.activeTake) reportControl("seek");
+    if (resumeDrag && activeTake) void playTake(undefined,"seek");
+    else if (activeTake) reportControl("seek");
     if (e.pointerType !== "mouse") {
-      state.hoverX = null;
+      hoverX = null;
       hideTip();
     }
     requestFrame();
   }
-  deck.addEventListener("pointerup", endDrag);
-  deck.addEventListener("pointercancel", endDrag);
-  deck.addEventListener("lostpointercapture", endDrag);
-  deck.addEventListener("pointerleave", () => {
-    if (state.dragging) return;
-    state.hoverX = null;
+  for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) bind(deck, ev, endDrag);
+  bind(deck, "pointerleave", () => {
+    if (isDragging) return;
+    hoverX = null;
     hideTip();
     requestFrame();
   });
@@ -1895,7 +2083,7 @@ export function createVoiceTool({
   // ---------- Keyboard ----------
   // Space: play or pause anywhere outside the editor. Cmd/Ctrl + Enter: play from the editor.
   function playNow() {
-    if (state.synthesizing || state.playing) return;
+    if (isSynth || isPlaying) return;
     togglePlay();
   }
 
@@ -1907,7 +2095,7 @@ export function createVoiceTool({
     }
   }
 
-  document.addEventListener("keydown", (e) => {
+  function onKeydown(e) {
     if (container.hidden || e.isComposing || e.keyCode === 229) return;
     if (document.body.classList.contains("modal-open") || document.querySelector("dialog[open]")) return;
     const tg = e.target || {};
@@ -1933,14 +2121,20 @@ export function createVoiceTool({
       e.preventDefault();
       if (e.repeat) return;
       togglePlay();
-    } else if (e.key === "ArrowLeft" && state.activeTake) {
+    } else if (e.key === "ArrowLeft" && activeTake) {
       e.preventDefault();
-      seek(state.t - 5);
-    } else if (e.key === "ArrowRight" && state.activeTake) {
+      seek(playT - 5);
+    } else if (e.key === "ArrowRight" && activeTake) {
       e.preventDefault();
-      seek(state.t + 5);
+      seek(playT + 5);
     }
-  });
+  }
+  bind(document, "keydown", onKeydown);
+
+  const clearTakes = () => {
+    for (const take of takeCache.values()) URL.revokeObjectURL(take.url);
+    takeCache.clear();
+  };
 
   // Boot voice view
   syncSendLabel();
@@ -1976,20 +2170,25 @@ export function createVoiceTool({
       playRevision++;
       engine.deactivate();
       audio.pause();
-      if (state.editing) exitEdit();
+      if (isEditing) exitEdit();
     },
     dispose() {
       pausePlayback();
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
       queue.ctx?.close();
       clearTimeout(warmTimer);
+      clearTimeout(progressTimer);
+      clearTimeout(releaseTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
+      document.removeEventListener("keydown", onKeydown);
       stopAudition();
       device?.dispose();
       clearSampleDraft();
+      clearTakes();
       engine.clear();
     },
-    hasAudioWork: () => state.synthesizing || takeCache.size > 0,
+    hasAudioWork: () => isSynth || takeCache.size > 0,
     clearCache(deletion) {
       clearTimeout(warmTimer);
       clearing = deletion;
@@ -1997,8 +2196,7 @@ export function createVoiceTool({
       choice = null;
       cancelSynthesis();
       engine.clear();
-      for (const take of takeCache.values()) URL.revokeObjectURL(take.url);
-      takeCache.clear();
+      clearTakes();
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
@@ -2020,23 +2218,23 @@ export function createVoiceTool({
     applyInput(args, { host = false } = {}) {
       if (host && !receivedHostInput) {
         receivedHostInput = true;
-        if (locallyEdited || state.editing) return false;
+        if (locallyEdited || isEditing) return false;
         if (narratorChosen) args = { text: args.text };
       }
-      const draft = host && hasTypedText && state.text.trim() && args?.text?.trim() && state.text !== args.text.trim()
-        ? { text: state.text, voice: state.voice } : null;
+      const draft = host && hasTypedText && curText.trim() && args?.text?.trim() && curText !== args.text.trim()
+        ? { text: curText, voice: curVoice } : null;
       let changed = false;
       if (typeof args?.text === "string" && args.text.trim()) {
         hasTypedText = false;
-        state.text = args.text.trim();
-        chatDraft = host ? state.text : undefined;
-        editor.value = state.text;
+        curText = args.text.trim();
+        chatDraft = host ? curText : undefined;
+        editor.value = curText;
         changed = true;
       }
       if (args?.voice) {
         const wanted = String(args.voice).trim().toLowerCase();
         const found = voices.find((v) => v.id === wanted || v.name.toLowerCase() === wanted);
-        if (found && found !== state.voice) {
+        if (found && found !== curVoice) {
           setVoiceUI(found);
           changed = true;
         }
@@ -2045,10 +2243,10 @@ export function createVoiceTool({
         if (!host) unlink();
         if (draft) {
           sampleDraft = draft;
-          undoSample.setAttribute("aria-label", "Restore my draft");
+          setAttr(undoSample, "aria-label", "Restore my draft");
           undoSample.hidden = false;
         } else if (!host) clearSampleDraft();
-        if (state.editing) exitEdit();
+        if (isEditing) exitEdit();
         invalidateTake(true);
       }
     },

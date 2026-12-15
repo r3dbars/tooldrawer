@@ -86,32 +86,55 @@ export function gaps(events) {
   );
 
   const seen = new Set();
-  for (const raw of Array.isArray(events) ? events : []) {
+  const listIn = Array.isArray(events) ? events : [];
+  for (let idx = 0; idx < listIn.length; idx++) {
+    const raw = listIn[idx];
     rows.total++;
-    const item = classify(raw);
-    if (!item) {
+    if (!raw || typeof raw !== "object") {
       rows.skipped++;
       continue;
     }
-    if (item.uuid) {
-      if (seen.has(item.uuid)) {
-        rows.duplicates++;
+    const ev = raw.event;
+    if (ev === "$mcp_tool_call") {
+      const p = raw.properties;
+      if (!p || typeof p !== "object" || Array.isArray(p) ||
+          typeof p.missing_capability !== "string" || !ALLOWED_CAPABILITIES.has(p.missing_capability)) {
+        rows.skipped++;
         continue;
       }
-      seen.add(item.uuid);
-    }
-    rows.valid++;
-    if (item.channel === "mcp") {
+      const uuid = typeof raw.uuid === "string" && raw.uuid ? raw.uuid : undefined;
+      if (uuid) {
+        if (seen.has(uuid)) { rows.duplicates++; continue; }
+        seen.add(uuid);
+      }
+      rows.valid++;
+      const cat = categoryOf(p.intent);
+      const cap = p.missing_capability;
+      const src = sourceOf(p.intent_source);
       mcp.total++;
-      mcp.by_category[item.category]++;
-      mcp.by_capability[item.capability]++;
-      mcp.by_intent_source[item.intentSource]++;
-      const detail = perCategory.get(item.category);
-      detail.capabilities[item.capability]++;
-      detail.sources[item.intentSource]++;
-    } else {
+      mcp.by_category[cat]++;
+      mcp.by_capability[cap]++;
+      mcp.by_intent_source[src]++;
+      const detail = perCategory.get(cat);
+      detail.capabilities[cap]++;
+      detail.sources[src]++;
+    } else if (ev === "td_action_taken" || ev === "action_taken") {
+      const p = raw.properties;
+      if (!p || typeof p !== "object" || Array.isArray(p) || p.action !== "search_empty" ||
+          (p.surface !== undefined && (typeof p.surface !== "string" || !WEB_SURFACES.has(p.surface)))) {
+        rows.skipped++;
+        continue;
+      }
+      const uuid = typeof raw.uuid === "string" && raw.uuid ? raw.uuid : undefined;
+      if (uuid) {
+        if (seen.has(uuid)) { rows.duplicates++; continue; }
+        seen.add(uuid);
+      }
+      rows.valid++;
       web.total++;
-      web.by_category[item.category]++;
+      web.by_category[categoryOf(p.intent)]++;
+    } else {
+      rows.skipped++;
     }
   }
 

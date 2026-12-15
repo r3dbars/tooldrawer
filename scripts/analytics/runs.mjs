@@ -4,6 +4,7 @@
 // the rows and only counted in `excluded`.
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { eventSchema } from "../../src/worker/observability.js";
+import { eventTime, qselect, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const SURFACES = new Set(eventSchema.options.surface);
@@ -12,13 +13,16 @@ const ENDINGS = new Set(eventSchema.actions.run_finished);
 const FAILURES = new Set(["failed", "timeout", "blocked"]);
 const SUCCESSES = new Set(["ready", "step_complete"]);
 export const LIVE_TOOLS = Object.freeze(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => t.id));
+const DEFAULT_LIVE_SET = new Set(LIVE_TOOLS);
 
+const isUuid = (v) => typeof v === "string" && v.length === 36 && UUID.test(v);
 const bounded = (value, max) => (Number.isInteger(value) && value >= 0 && value <= max ? value : undefined);
 
-function p95(values) {
-  if (!values.length) return null;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.ceil(0.95 * sorted.length) - 1];
+function p95InPlace(values) {
+  const len = values.length;
+  if (!len) return null;
+  if (len === 1) return values[0];
+  return qselect(values, Math.ceil(0.95 * len) - 1, 0, len - 1);
 }
 
 /**
@@ -27,7 +31,7 @@ function p95(values) {
  * @returns {{rows: object[], excluded: Record<string, number>}}
  */
 export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
-  const allowed = new Set(tools);
+  const allowed = tools === LIVE_TOOLS ? DEFAULT_LIVE_SET : new Set(tools);
   const excluded = {
     invalid: 0,
     duplicate_events: 0,
@@ -35,54 +39,119 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
     orphan_endings: 0,
     ambiguous_runs: 0,
   };
-  const seen = new Set();
-  const runs = new Map();
+  const listIn = Array.isArray(events) ? events : [];
+  const deduped = listIn[DEDUPED_UUIDS] === true;
+  const seen = deduped ? null : new Set();
+  const validVisits = new Set();
+  const runsById = new Map();
+  const runList = [];
   // Runs with an otherwise valid event for a tool outside the allowlist. Their tool is
   // contested, so a narrower allowlist must not turn them into unknown or orphan runs.
-  const disallowed = new Set();
+  let disallowed = null;
 
-  for (const e of Array.isArray(events) ? events : []) {
-    if (e?.event !== "td_run_started" && e?.event !== "td_run_finished") continue;
+  for (let idx = 0; idx < listIn.length; idx++) {
+    const e = listIn[idx];
+    const kind = e?.event;
+    if (kind !== "td_run_started" && kind !== "td_run_finished") continue;
     const p = e.properties;
-    const time = Date.parse(e.timestamp);
     const visit = e.distinct_id;
-    const wellFormed =
+    const isStart = kind === "td_run_started";
+    let wellFormed = false;
+    let time = NaN;
+    if (
       p &&
       typeof p === "object" &&
-      UUID.test(e.uuid ?? "") &&
-      UUID.test(visit ?? "") &&
-      UUID.test(p.run ?? "") &&
       (p.distinct_id === undefined || p.distinct_id === visit) &&
-      Number.isFinite(time) &&
       SURFACES.has(p.surface) &&
-      (e.event === "td_run_started" ? STARTS : ENDINGS).has(p.action);
+      (isStart ? STARTS : ENDINGS).has(p.action)
+    ) {
+      let uuidOk = e[UUID_V4_VALID];
+      if (uuidOk === undefined) {
+        uuidOk = isUuid(e.uuid);
+        if (deduped) e[UUID_V4_VALID] = uuidOk;
+      }
+      if (uuidOk) {
+        let visitOk = validVisits.has(visit);
+        if (!visitOk && isUuid(visit)) {
+          validVisits.add(visit);
+          visitOk = true;
+        }
+        if (visitOk) {
+          const runId = p.run;
+          const runOk = runsById.has(runId) || isUuid(runId);
+          if (runOk) {
+            time = eventTime(e);
+            if (Number.isFinite(time)) wellFormed = true;
+          }
+        }
+      }
+    }
     if (!wellFormed || !allowed.has(p.tool)) {
-      if (wellFormed) disallowed.add(visit + "|" + p.run);
+      if (wellFormed) {
+        if (!disallowed) disallowed = new Set();
+        disallowed.add(visit + "|" + p.run);
+      }
       excluded.invalid++;
       continue;
     }
     // The same uuid delivered twice is one event.
-    const fingerprint = e.uuid;
-    if (seen.has(fingerprint)) {
-      excluded.duplicate_events++;
-      continue;
+    if (seen) {
+      const fingerprint = e.uuid;
+      if (seen.has(fingerprint)) {
+        excluded.duplicate_events++;
+        continue;
+      }
+      seen.add(fingerprint);
     }
-    seen.add(fingerprint);
 
-    const key = visit + "|" + p.run;
-    let run = runs.get(key);
-    if (!run) runs.set(key, (run = { visit, tool: p.tool, surface: p.surface, starts: [], ends: [], conflict: false }));
+    const runId = p.run;
+    let run = runsById.get(runId);
+    if (!run) {
+      run = {
+        visit, runId, tool: p.tool, surface: p.surface,
+        starts: [], ends: [], conflict: false, next: null,
+        _start: 0, _ending: undefined, _first: undefined, _row: undefined, _grouped: false,
+      };
+      runsById.set(runId, run);
+      runList.push(run);
+    } else {
+      let cur = run;
+      while (cur.visit !== visit) {
+        if (!cur.next) {
+          cur.next = {
+            visit, runId, tool: p.tool, surface: p.surface,
+            starts: [], ends: [], conflict: false, next: null,
+            _start: 0, _ending: undefined, _first: undefined, _row: undefined, _grouped: false,
+          };
+          runList.push(cur.next);
+          cur = cur.next;
+          break;
+        }
+        cur = cur.next;
+      }
+      run = cur;
+    }
     if (run.tool !== p.tool || run.surface !== p.surface) run.conflict = true;
-    const entry = { time, retry: p.retry === true, retry_of: p.retry_of, processed_ms: bounded(p.processed_ms, 86400000), action: p.action, ms: bounded(p.ms, 86400000), processed_s: bounded(p.processed_s, 86400) };
-    (e.event === "td_run_started" ? run.starts : run.ends).push(entry);
+    if (isStart) {
+      run.starts.push({ time, retry: p.retry === true, retry_of: p.retry_of });
+    } else {
+      run.ends.push({
+        time,
+        action: p.action,
+        ms: bounded(p.ms, 86400000),
+        processed_ms: bounded(p.processed_ms, 86400000),
+        processed_s: bounded(p.processed_s, 86400),
+      });
+    }
   }
 
   const rows = new Map();
-  const groups = new Map();
-  const row = (tool, surface) => {
+  const retryRuns = [];
+  const getRow = (tool, surface) => {
     const k = tool + "|" + surface;
-    if (!rows.has(k))
-      rows.set(k, {
+    let r = rows.get(k);
+    if (!r) {
+      r = {
         tool,
         surface,
         starts: 0,
@@ -98,12 +167,15 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
         transcription_minutes: 0,
         p95_ms: null,
         _ms: [],
-      });
-    return rows.get(k);
+      };
+      rows.set(k, r);
+    }
+    return r;
   };
 
-  for (const [key, run] of runs) {
-    if (disallowed.has(key)) run.conflict = true;
+  for (let i = 0; i < runList.length; i++) {
+    const run = runList[i];
+    if (disallowed && disallowed.has(run.visit + "|" + run.runId)) run.conflict = true;
     if (run.conflict || run.starts.length > 1) {
       // Starts with different ids for one run, or tool/surface disagreement: attribution unclear.
       excluded[run.conflict ? "conflicting_events" : "ambiguous_runs"]++;
@@ -113,19 +185,36 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
       excluded.orphan_endings++;
       continue;
     }
-    const r = row(run.tool, run.surface);
-    const start = run.starts[0].time;
+    const r = getRow(run.tool, run.surface);
+    const first = run.starts[0];
+    const start = first.time;
     r.starts++;
     let outcome = "unknown";
     let ending;
-    if (run.ends.length > 1) r.duplicate_endings++;
-    // Endings that disagree leave the outcome unknown. When they agree, use the earliest
-    // copy at or after the start: one from before the start has an untrustworthy time.
-    const actions = new Set(run.ends.map((x) => x.action));
-    const inOrder = run.ends.filter((x) => x.time >= start);
-    if (actions.size === 1 && inOrder.length) {
-      ending = inOrder.reduce((a, b) => (b.time < a.time ? b : a));
-      outcome = ending.action;
+    const ends = run.ends;
+    const endLen = ends.length;
+    if (endLen === 1) {
+      const e0 = ends[0];
+      if (e0.time >= start) {
+        ending = e0;
+        outcome = e0.action;
+      }
+    } else if (endLen > 1) {
+      r.duplicate_endings++;
+      // Endings that disagree leave the outcome unknown. When they agree, use the earliest
+      // copy at or after the start: one from before the start has an untrustworthy time.
+      const act0 = ends[0].action;
+      let disagree = false;
+      let earliest;
+      for (let j = 0; j < endLen; j++) {
+        const x = ends[j];
+        if (x.action !== act0) { disagree = true; break; }
+        if (x.time >= start && (!earliest || x.time < earliest.time)) earliest = x;
+      }
+      if (!disagree && earliest) {
+        ending = earliest;
+        outcome = earliest.action;
+      }
     }
     if (outcome === "timeout" || outcome === "blocked") outcome = "failed";
     r[outcome]++;
@@ -133,22 +222,32 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
     if (ending && run.tool === "transcribe")
       r.transcription_minutes += (ending.processed_ms ?? (ending.processed_s ?? 0) * 1000) / 60000;
 
-    const first = run.starts[0];
-    if (first.retry) r.retries++;
-    groups.set(run, { start, ending, first, row: r });
+    if (first.retry) {
+      r.retries++;
+      if (SUCCESSES.has(ending?.action) && isUuid(first.retry_of)) retryRuns.push(run);
+    }
+    run._start = start;
+    run._ending = ending;
+    run._first = first;
+    run._row = r;
+    run._grouped = true;
   }
 
   // A new job after a failure may be unrelated. Only link explicit retries, and recover
   // each failed run at most once even if several successful retries cite it.
-  const recovered = new Set();
-  for (const [run, {start, ending, first, row}] of groups) {
-    if (!first.retry || !UUID.test(first.retry_of) || !SUCCESSES.has(ending?.action)) continue;
-    const prior = runs.get(run.visit + "|" + first.retry_of);
-    const terminal = groups.get(prior)?.ending;
-    if (prior?.tool === run.tool && prior.surface === run.surface && !recovered.has(prior) &&
-        FAILURES.has(terminal?.action) && terminal.time <= start) {
-      recovered.add(prior);
-      row.recovered++;
+  if (retryRuns.length) {
+    const recovered = new Set();
+    for (let i = 0; i < retryRuns.length; i++) {
+      const run = retryRuns[i];
+      let prior = runsById.get(run._first.retry_of);
+      while (prior && prior.visit !== run.visit) prior = prior.next;
+      if (!prior || !prior._grouped) continue;
+      const terminal = prior._ending;
+      if (prior.tool === run.tool && prior.surface === run.surface && !recovered.has(prior) &&
+          FAILURES.has(terminal?.action) && terminal.time <= run._start) {
+        recovered.add(prior);
+        run._row.recovered++;
+      }
     }
   }
 
@@ -156,7 +255,7 @@ export function scoreRuns(events, { tools = LIVE_TOOLS } = {}) {
     .map(({ _ms, ...r }) => ({
       ...r,
       transcription_minutes: Math.round(r.transcription_minutes * 100) / 100,
-      p95_ms: p95(_ms),
+      p95_ms: p95InPlace(_ms),
     }))
     .sort((a, b) => a.tool.localeCompare(b.tool) || a.surface.localeCompare(b.surface));
   return { rows: out, excluded };

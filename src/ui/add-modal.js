@@ -3,14 +3,18 @@ import markup from "./add-modal.html" with { type: "text" };
 import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
 
 const MCP_NAME = "tooldrawer";
-function moveThumb(seg, noAnim = false) {
+function moveThumb(seg, noAnim = false, thumbEl) {
   if (!seg) return;
   const active = seg.querySelector('[aria-selected="true"],[aria-checked="true"]');
-  const thumb = seg.querySelector(".thumb");
-  if (!active || !thumb || !active.offsetWidth) return;
+  const thumb = thumbEl || seg.querySelector(".thumb");
+  if (!active || !thumb) return;
+  // Batch layout reads before style writes to avoid a forced reflow.
+  const w = active.offsetWidth;
+  if (!w) return;
+  const left = active.offsetLeft;
   if (noAnim) thumb.style.transition = "none";
-  thumb.style.width = active.offsetWidth + "px";
-  thumb.style.transform = `translateX(${active.offsetLeft - 2}px)`;
+  thumb.style.width = w + "px";
+  thumb.style.transform = `translateX(${left - 2}px)`;
   if (noAnim) {
     void thumb.offsetWidth;
     thumb.style.transition = "";
@@ -26,6 +30,13 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
   const hostSeg = document.getElementById("hostSeg");
   const hostPanel = document.getElementById("hostPanel");
   const cliList = document.getElementById("cliList");
+  const hostBtns = [...hostSeg.querySelectorAll("button[data-host]")];
+  const hostThumb = hostSeg.querySelector(".thumb");
+  const mcpCopyBtn = modalEl.querySelector("[data-copy='mcp']");
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+  let staticRendered = false;
+  let lastPanelKey = "";
+  let hostStatusEl = null;
 
   const b64json = (obj) => btoa(JSON.stringify(obj));
 
@@ -51,6 +62,12 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 16 16 8M9.5 8H16v6.5"/></svg>';
 
   function renderHostPanel() {
+    const key = modalHost + "\0" + state.activeTab;
+    if (key === lastPanelKey && hostStatusEl) {
+      if (hostStatusEl.textContent) hostStatusEl.textContent = "";
+      return;
+    }
+    lastPanelKey = key;
     const h = HOSTS[modalHost];
     hostPanel.setAttribute("aria-label", h.name + " setup");
     hostPanel.innerHTML = `
@@ -58,9 +75,12 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
       <p class="step-tx" role="status"></p>
       <p class="step-tx" style="margin-top:12px"><span>${escapeHtml(h.steps)}</span></p>
       <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(firstRun(modalHost, toolById(state.activeTab)))}</span></p>`;
+    hostStatusEl = hostPanel.querySelector('[role="status"]');
   }
 
   function renderModalStatic() {
+    if (staticRendered) return;
+    staticRendered = true;
     const url = HOSTED_MCP_URL;
     mcpUrlText.textContent = url;
     document.getElementById("connectorPrivacy").textContent = PRIVACY_TIP;
@@ -89,11 +109,14 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
   function setHost(host) {
     if (!HOSTS[host]) return;
     modalHost = host;
-    hostSeg.querySelectorAll("button[data-host]").forEach((b) => {
-      b.tabIndex = b.dataset.host === host ? 0 : -1;
-      b.setAttribute("aria-selected", b.dataset.host === host ? "true" : "false");
-    });
-    moveThumb(hostSeg);
+    for (let i = 0; i < hostBtns.length; i++) {
+      const b = hostBtns[i];
+      const on = b.dataset.host === host;
+      b.tabIndex = on ? 0 : -1;
+      const sel = on ? "true" : "false";
+      if (b.getAttribute("aria-selected") !== sel) b.setAttribute("aria-selected", sel);
+    }
+    moveThumb(hostSeg, false, hostThumb);
     renderHostPanel();
   }
 
@@ -134,9 +157,9 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     requestAnimationFrame(() => {
       if (!state.modalOpen) return;
       modalEl.classList.add("open");
-      moveThumb(hostSeg, true);
+      moveThumb(hostSeg, true, hostThumb);
       if (modalEl.contains(document.activeElement)) return;
-      modalEl.querySelector("[data-copy='mcp']")?.focus({ preventScroll: true });
+      mcpCopyBtn?.focus({ preventScroll: true });
     });
   }
 
@@ -148,8 +171,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     const done = () => {
       if (!state.modalOpen) modalEl.hidden = true;
     };
-    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reduce) done();
+    if (reducedMotion?.matches) done();
     else setTimeout(done, 220);
     if (/^#add(?:-claude|-chatgpt)?$/.test(window.location.hash) && canWriteUrl()) {
       try {
@@ -190,10 +212,10 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
         if (!text) return;
         if (await copyText(text)) {
           flashCopied(copyBtn);
-          hostPanel.querySelector('[role="status"]').textContent = "";
+          if (hostStatusEl) hostStatusEl.textContent = "";
         } else {
           if (id === "mcp" && !modalEl.hidden) selectForCopy(mcpUrlText);
-          hostPanel.querySelector('[role="status"]').textContent = "Copy blocked. Select the text above to copy it manually.";
+          if (hostStatusEl) hostStatusEl.textContent = "Copy blocked. Select the text above to copy it manually.";
         }
         return;
       }
@@ -229,5 +251,5 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
   }
 
   setupModal();
-  return { open: openAddModal, close: closeAddModal, resize: () => moveThumb(hostSeg, true) };
+  return { open: openAddModal, close: closeAddModal, resize: () => moveThumb(hostSeg, true, hostThumb) };
 }

@@ -110,7 +110,7 @@ assert.deepEqual(urls.sort(), pages.map(path => new URL(path, base).href).sort()
 const home = await discovery("/", "text/html");
 const graph = JSON.parse(home.match(/<script type="application\/ld\+json">([\s\S]+?)<\/script>/)?.[1]);
 const items = graph["@graph"].find(node => node["@type"] === "ItemList").itemListElement;
-assert.deepEqual(items.map(item => item.url), live.map(t => new URL(t.path, base).href));
+assert.deepEqual(items.map(item => item.url), ["/voice", "/transcribe", "/cutout", "/clean-audio", "/upscale"].map(path => new URL(path, base).href));
 assert.ok(home.includes('href="/tools.json"'));
 console.log("Verified search crawler declarations, sitemap and homepage listing.");
 

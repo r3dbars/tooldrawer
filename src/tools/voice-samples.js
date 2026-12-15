@@ -27,8 +27,9 @@ export async function recordedSpeech(voice, script, count, controller) {
       load(key + ".mp3").then(r => r.arrayBuffer()),
     ]);
     const lengths = timings[key];
-    if (lengths?.length !== count) return;
+    if (lengths?.length !== count || controller.signal.aborted) return;
     const decoded = await new OfflineAudioContext(1, 1, 24000).decodeAudioData(bytes);
+    if (controller.signal.aborted) return;
     const pcm = decoded.getChannelData(0);
     // WebKit keeps the 24 kHz MP3 encoder padding: one 576-sample
     // frame at the front and one to two at the end. Chrome trims it.

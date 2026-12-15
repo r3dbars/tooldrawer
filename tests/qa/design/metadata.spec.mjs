@@ -43,7 +43,7 @@ async function checkRoute(page, tool, expected) {
 test("@design @desktop Voice metadata and guide follow the drawer and browser Back", async ({ page }) => {
   const voice = await directMetadata(page, "/voice");
   const transcribe = await directMetadata(page, "/transcribe");
-  expect(transcribe.imageAlt).toBe("ToolDrawer Transcribe icon");
+  expect(transcribe.imageAlt).toBe("ToolDrawer Speech to Text icon");
   expect(transcribe.guide).not.toBe(voice.guide);
 
   await page.goto(`/voice?text=${marker}&voice=af_bella`);

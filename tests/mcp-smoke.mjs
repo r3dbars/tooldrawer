@@ -217,7 +217,7 @@ for (const scheme of ["cursor:", "vscode:", "lmstudio:"]) {
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
-assert(landing.text.includes('id="toolSearch"') && landing.text.includes('id="soonGroup"'), "Missing catalog controls");
+assert(landing.text.includes('id="toolSearch"'), "Missing catalog controls");
 assert(/<h1 class="word"[^>]*>[^]*?<canvas\b/.test(landing.text), "Missing opening drawer canvas");
 assert(landing.text.includes(wordmarkSvg) && landing.text.includes(iconSvg), "Missing shared ToolDrawer artwork");
 assert(!landing.text.includes("/art/minimal/drawer.webp"), "The opening should not download the old sprite sheet");
@@ -273,10 +273,13 @@ async function getToolAsset(path, mime) {
   return asset.text;
 }
 
+const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
+deepStrictEqual([...landing.text.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]), homeApps, "Website app order");
+assert(!/\b(?:42|43) (?:free )?tools\b/i.test(landing.text), "Old catalog count on homepage");
 const appRoutePages = {};
 for (const tab of TABS) {
   const route = "/" + tab;
-  assert(landing.text.includes(`href="${route}"`), `Missing card for ${route}`);
+  if (homeApps.includes(tab)) assert(landing.text.includes(`href="${route}" data-tool-card`), `Missing card for ${route}`);
   assert(llmsRes.text.includes(ORIGIN + route), `/llms.txt missing ${route} URL`);
   const page = await getRoute(route);
   assert(page.status === 200, `${route} returned ${page.status}`);

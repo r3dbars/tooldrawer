@@ -10,19 +10,34 @@
 // acknowledged context send or a successful copy. None of these proves attention.
 import { eventSchema } from "../../src/worker/observability.js";
 import { mcpClient } from "./handoffs.mjs";
+import { eventTime, parseIsoTimestamp, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
 
 const TOOL = "voice";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const RELEASE = /^[a-f0-9]{7,40}$/;
+// No event value equals this, so a missing release is always checked.
+const NO_RELEASE = Symbol("no release");
 const { actions, options } = eventSchema;
+const ACTION_SETS = new Map(Object.entries(actions).map(([k, list]) => [k, new Set(list)]));
 const SURFACES = new Set(options.surface);
 const CLIENTS = new Set(options.client);
 const INTENTS = actions.run_started;
 const ENDINGS = actions.run_finished;
 const EXPORTS = actions.export;
+const EXPORT_BIT = new Map(EXPORTS.map((k, i) => [k, 1 << i]));
+const BIT_UNCONFIRMED = EXPORT_BIT.get("unconfirmed");
+const BIT_HOST_CONFIRMED = EXPORT_BIT.get("host_confirmed");
+const BIT_BROWSER_STARTED = EXPORT_BIT.get("browser_started");
+const BIT_EXP_FAILED = EXPORT_BIT.get("failed");
+const BIT_EXP_TIMEOUT = EXPORT_BIT.get("timeout");
+const BIT_EXP_UNSUPPORTED = EXPORT_BIT.get("unsupported");
 const CONTROLS = actions.playback.filter((a) => a !== "started" && a !== "blocked");
+const CONTROL_SET = new Set(CONTROLS);
 const PROBLEMS = options.problem;
+const PROBLEM_SET = new Set(PROBLEMS);
 const FAILED = new Set(["failed", "timeout", "blocked"]);
+const MAX_STALLS = eventSchema.numeric.stalls;
+const MAX_STALL_MS = eventSchema.numeric.stall_ms;
 // Events that belong to one run and are joined on release + visit + run.
 const BOUND = {
   td_run_started: "run_started",
@@ -37,6 +52,7 @@ const RUN_HOST = new Set(["context_sent", "context_failed"]);
 const RUN_ACTIONS = new Set(["copied", "copy_failed"]);
 export const VOICE_GRACE_MS = 10 * 60_000;
 
+const isUuid = (v) => typeof v === "string" && v.length === 36 && UUID.test(v);
 const keys = (list, value = 0) => Object.fromEntries(list.map((k) => [k, value]));
 
 function segmentRow() {
@@ -101,46 +117,78 @@ export function voiceOutcomes(events, { graceMs = VOICE_GRACE_MS, now } = {}) {
   const invocations = new Map();
   const issues = keys(actions.issue);
   const segments = new Map();
-  const runs = new Map();
-  const seen = new Set();
+  const runsById = new Map();
+  const runList = [];
+  const listIn = Array.isArray(events) ? events : [];
+  const deduped = listIn[DEDUPED_UUIDS] === true;
+  const seen = deduped ? null : new Set();
+  const validVisits = new Set();
+  let lastValidRelease = NO_RELEASE;
   let accepted = 0, latest = -Infinity, restored = 0;
-  const segment = ({ surface, client }) => {
+  const segment = (surface, client) => {
     const k = surface + "|" + client;
-    if (!segments.has(k)) segments.set(k, { surface, client, ...segmentRow() });
-    return segments.get(k);
+    let row = segments.get(k);
+    if (!row) segments.set(k, (row = { surface, client, ...segmentRow() }));
+    return row;
   };
 
-  for (const e of Array.isArray(events) ? events : []) {
+  for (let idx = 0; idx < listIn.length; idx++) {
+    const e = listIn[idx];
     const p = e?.properties;
     if (!p || typeof p !== "object" || p.tool !== TOOL) continue;
     const name = typeof e.event === "string" ? e.event : "";
     const kind = name === "$mcp_tool_call" ? "mcp" : name.startsWith("td_") ? name.slice(3) : "";
-    const time = Date.parse(e.timestamp);
-    if (
-      !UUID.test(e.uuid ?? "") || !Number.isFinite(time) ||
-      (kind !== "mcp" && (!UUID.test(e.distinct_id ?? "") || !Object.hasOwn(actions, kind) ||
-        !actions[kind].includes(p.action))) ||
-      (typeof p.release !== "string" || !RELEASE.test(p.release))
-    ) {
+    const actionSet = kind !== "mcp" ? ACTION_SETS.get(kind) : null;
+    const eid = e.uuid;
+    const rel = p.release;
+    let valid = e[UUID_V4_VALID];
+    if (valid === undefined) {
+      valid = isUuid(eid);
+      if (deduped) e[UUID_V4_VALID] = valid;
+    }
+    if (valid && kind !== "mcp") {
+      if (!actionSet || !actionSet.has(p.action)) valid = false;
+      else {
+        const did = e.distinct_id;
+        if (!validVisits.has(did)) {
+          if (isUuid(did)) validVisits.add(did);
+          else valid = false;
+        }
+      }
+    }
+    if (valid && rel !== lastValidRelease) {
+      if (typeof rel === "string" && RELEASE.test(rel)) lastValidRelease = rel;
+      else valid = false;
+    }
+    if (!valid) {
       data_quality.invalid++;
       continue;
     }
-    if (seen.has(e.uuid)) {
-      data_quality.duplicate_events++;
+    const time = eventTime(e);
+    if (!Number.isFinite(time)) {
+      data_quality.invalid++;
       continue;
     }
-    seen.add(e.uuid);
+    if (seen) {
+      if (seen.has(eid)) {
+        data_quality.duplicate_events++;
+        continue;
+      }
+      seen.add(eid);
+    }
     accepted++;
-    latest = Math.max(latest, time);
+    if (time > latest) latest = time;
 
     if (kind === "mcp") {
       const client = mcpClient(p.$mcp_client_name);
-      if (!invocations.has(client)) invocations.set(client, {
-        client, calls: 0, direct: 0, open: 0, offered: 0, rejected: 0, errors: 0, other: 0,
-      });
-      const row = invocations.get(client);
+      let row = invocations.get(client);
+      if (!row) {
+        row = { client, calls: 0, direct: 0, open: 0, offered: 0, rejected: 0, errors: 0, other: 0 };
+        invocations.set(client, row);
+      }
       row.calls++;
-      if (p.route === "direct" || p.route === "open") row[p.route]++;
+      if (p.route === "direct") row.direct++;
+      else if (p.route === "open") row.open++;
       if (p.outcome === "panel_offered") row.offered++;
       else if (p.outcome === "-32602") row.rejected++;
       else if (p.outcome === "error" || p.outcome === "exception" || p.$mcp_is_error === true) row.errors++;
@@ -156,183 +204,325 @@ export function voiceOutcomes(events, { graceMs = VOICE_GRACE_MS, now } = {}) {
       continue;
     }
     if (kind === "host" && p.action === "result") {
-      segment(segmentOf(p)).host_results++;
+      const surf = SURFACES.has(p.surface) ? p.surface : "unknown";
+      const cli = CLIENTS.has(p.client) ? p.client : "unknown";
+      segment(surf, cli).host_results++;
       continue;
     }
     if (!Object.hasOwn(BOUND, name) || (kind === "host" && !RUN_HOST.has(p.action)) ||
         (kind === "action_taken" && !RUN_ACTIONS.has(p.action))) continue;
-    if (!UUID.test(p.run ?? "")) {
-      unknown.unbound[kind]++;
-      continue;
+    const runId = p.run;
+    let run = runsById.get(runId);
+    if (!run) {
+      if (!isUuid(runId)) {
+        unknown.unbound[kind]++;
+        continue;
+      }
+      run = { release: rel, visit: e.distinct_id, runId, events: [], next: null };
+      runsById.set(runId, run);
+      runList.push(run);
+    } else {
+      const visit = e.distinct_id;
+      let cur = run;
+      while (cur.release !== rel || cur.visit !== visit) {
+        if (!cur.next) {
+          cur.next = { release: rel, visit, runId, events: [], next: null };
+          runList.push(cur.next);
+          cur = cur.next;
+          break;
+        }
+        cur = cur.next;
+      }
+      run = cur;
     }
-    const key = p.release + "|" + e.distinct_id + "|" + p.run;
-    if (!runs.has(key)) runs.set(key, { key, events: [] });
-    runs.get(key).events.push({ kind, time, uuid: e.uuid, p });
+    run.events.push({ kind, time, uuid: eid, p });
   }
 
-  const given = typeof now === "number" ? now : typeof now === "string" ? Date.parse(now) : NaN;
+  const given = typeof now === "number" ? now : typeof now === "string" ? parseIsoTimestamp(now) : NaN;
   const reference = Number.isFinite(given) ? given : latest;
   const grace = Number.isFinite(graceMs) && graceMs >= 0 ? graceMs : VOICE_GRACE_MS;
-  const attempts = new Map();
+  const attemptsByRun = new Map();
+  const attemptList = [];
 
-  for (const run of runs.values()) {
+  for (let rIdx = 0; rIdx < runList.length; rIdx++) {
+    const run = runList[rIdx];
+    const evs = run.events;
+    const evLen = evs.length;
     // Receipts arrive in any order. Attribution goes by event time, then id for ties, so
     // the first start, last block and first ending never depend on arrival.
-    run.events.sort((a, b) => a.time - b.time || (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0));
-    const starts = run.events.filter((x) => x.kind === "run_started");
-    if (!starts.length) {
+    if (evLen > 1) {
+      let sorted = true;
+      for (let i = 1; i < evLen; i++) {
+        const prev = evs[i - 1], cur = evs[i];
+        if (prev.time > cur.time || (prev.time === cur.time && prev.uuid > cur.uuid)) {
+          sorted = false;
+          break;
+        }
+      }
+      if (!sorted) {
+        evs.sort((a, b) => a.time - b.time || (a.uuid < b.uuid ? -1 : a.uuid > b.uuid ? 1 : 0));
+      }
+    }
+
+    let start = null;
+    let startCount = 0;
+    for (let i = 0; i < evLen; i++) {
+      if (evs[i].kind === "run_started") {
+        if (!start) start = evs[i];
+        startCount++;
+      }
+    }
+    if (startCount === 0) {
       unknown.orphan_runs++;
       continue;
     }
-    if (starts.length > 1) {
+    if (startCount > 1) {
       data_quality.repeated_starts++;
       continue;
     }
-    const start = starts[0];
-    const seg = segmentOf(start.p);
-    const conflict = run.events.some(({ p }) =>
-      (p.surface !== undefined && p.surface !== start.p.surface) ||
-      (p.client !== undefined && start.p.client !== undefined && p.client !== start.p.client));
+
+    const startP = start.p;
+    const startTime = start.time;
+    const startSurf = startP.surface;
+    const startClient = startP.client;
+    let conflict = false;
+    let firstEnd = null;
+    let endCount = 0;
+    let endingBeforeStart = false;
+    let contradictoryEndings = false;
+    let eventBeforeStart = 0;
+
+    for (let i = 0; i < evLen; i++) {
+      const x = evs[i];
+      const xp = x.p;
+      if ((xp.surface !== undefined && xp.surface !== startSurf) ||
+          (xp.client !== undefined && startClient !== undefined && xp.client !== startClient)) {
+        conflict = true;
+        break;
+      }
+      if (x === start) continue;
+      if (x.kind === "run_finished") {
+        if (x.time < startTime) endingBeforeStart = true;
+        if (!firstEnd) firstEnd = x;
+        else if (xp.action !== firstEnd.p.action) contradictoryEndings = true;
+        endCount++;
+      } else if (x.time < startTime) {
+        eventBeforeStart++;
+      }
+    }
     if (conflict) {
       data_quality.conflicting_attribution++;
       continue;
     }
-    const rest = run.events.filter((x) => x !== start);
-    const ends = rest.filter((x) => x.kind === "run_finished");
-    if (ends.some((x) => x.time < start.time)) {
+    if (endingBeforeStart) {
       data_quality.ending_before_start++;
       continue;
     }
-    const endActions = new Set(ends.map((x) => x.p.action));
-    if (endActions.size > 1) {
+    if (contradictoryEndings) {
       data_quality.contradictory_endings++;
       continue;
     }
-    if (ends.length > 1) data_quality.duplicate_endings++;
-    const later = rest.filter((x) => x.kind !== "run_finished" && x.time >= start.time);
-    data_quality.event_before_start += rest.length - ends.length - later.length;
+    if (endCount > 1) data_quality.duplicate_endings++;
+    data_quality.event_before_start += eventBeforeStart;
 
-    const row = segment(seg);
-    if (seg.surface === "unknown" || seg.client === "unknown") unknown.unknown_segment++;
+    const surf = SURFACES.has(startSurf) ? startSurf : "unknown";
+    const cli = CLIENTS.has(startClient) ? startClient : "unknown";
+    const row = segment(surf, cli);
+    if (surf === "unknown" || cli === "unknown") unknown.unknown_segment++;
     row.attempts++;
-    row.intent[start.p.action]++;
-    row.call[UUID.test(start.p.call_id ?? "") ? "linked" : "unlinked"]++;
+    row.intent[startP.action]++;
+    if (isUuid(startP.call_id)) row.call.linked++;
+    else row.call.unlinked++;
 
     // Production
-    const end = ends[0];
-    let outcome = end?.p.action;
-    if (!end) outcome = reference - start.time < grace ? "pending" : "unresolved";
+    const end = firstEnd;
+    let outcome = end ? end.p.action : (reference - startTime < grace ? "pending" : "unresolved");
     row.outcome[outcome]++;
     if (outcome === "pending" || outcome === "unresolved") unknown[outcome]++;
-    const ep = end?.p ?? {};
-    if (start.p.retry === true) row.production.retries++;
-    if (ep.fallback === true) row.production.fallback++;
-    if (ep.warm === true) row.production.warm++;
-    if (ep.warm === false) row.production.cold++;
-    if (ep.edited === true) row.production.edited++;
-    if (Number.isInteger(ep.reused) && ep.reused > 0) row.production.reused++;
+    const ep = end ? end.p : null;
+    if (startP.retry === true) row.production.retries++;
+    if (ep) {
+      if (ep.fallback === true) row.production.fallback++;
+      if (ep.warm === true) row.production.warm++;
+      else if (ep.warm === false) row.production.cold++;
+      if (ep.edited === true) row.production.edited++;
+      if (Number.isInteger(ep.reused) && ep.reused > 0) row.production.reused++;
+    }
 
-    // Playback. Streaming may start before generation ends.
-    const of = (kind, action) => later.filter((x) => x.kind === kind && (!action || x.p.action === action));
-    const played = of("playback", "started");
-    const blocks = of("playback", "blocked");
-    const first = played[0]?.time ?? Infinity;
-    const lastBlock = blocks.at(-1)?.time;
+    // Playback, Controls, Delivery, Votes in single pass over later events.
+    let playedCount = 0, firstPlay = Infinity, lastPlay = -Infinity;
+    let blockCount = 0, firstBlock = Infinity, lastBlock = -Infinity;
+    let hasControl = false;
+    let exportMask = 0;
+    let copied = 0, copyFailed = 0, sent = 0, sendFailed = 0;
+    let lastVoteTime = -Infinity, lastVoteAction = null, voteConflict = false;
+
+    for (let i = 0; i < evLen; i++) {
+      const x = evs[i];
+      if (x === start || x.kind === "run_finished" || x.time < startTime) continue;
+      const k = x.kind;
+      const act = x.p.action;
+      if (k === "playback") {
+        if (act === "started") {
+          playedCount++;
+          if (x.time < firstPlay) firstPlay = x.time;
+          if (x.time > lastPlay) lastPlay = x.time;
+        } else if (act === "blocked") {
+          blockCount++;
+          if (x.time < firstBlock) firstBlock = x.time;
+          if (x.time > lastBlock) lastBlock = x.time;
+        } else if (CONTROL_SET.has(act)) {
+          hasControl = true;
+        }
+      } else if (k === "export") {
+        const bit = EXPORT_BIT.get(act);
+        if (bit) exportMask |= bit;
+      } else if (k === "action_taken") {
+        if (act === "copied") copied = 1;
+        else if (act === "copy_failed") copyFailed = 1;
+      } else if (k === "host") {
+        if (act === "context_sent") sent = 1;
+        else if (act === "context_failed") sendFailed = 1;
+      } else if (k === "feedback") {
+        if (x.time > lastVoteTime) {
+          lastVoteTime = x.time;
+          lastVoteAction = act;
+          voteConflict = false;
+        } else if (x.time === lastVoteTime && act !== lastVoteAction) {
+          voteConflict = true;
+        }
+      }
+    }
+
     const pb = row.playback;
-    if (Number.isInteger(ep.stalls) && ep.stalls > 0 && ep.stalls <= eventSchema.numeric.stalls) {
+    if (ep && Number.isInteger(ep.stalls) && ep.stalls > 0 && ep.stalls <= MAX_STALLS) {
       pb.stalled++;
       pb.stalls += ep.stalls;
-      if (Number.isInteger(ep.stall_ms) && ep.stall_ms >= 0 && ep.stall_ms <= eventSchema.numeric.stall_ms)
+      if (Number.isInteger(ep.stall_ms) && ep.stall_ms >= 0 && ep.stall_ms <= MAX_STALL_MS)
         pb.stall_ms += ep.stall_ms;
     }
-    pb.starts += played.length;
-    if (played.length) pb.played++;
-    if (played.length > 1) pb.multi_start++;
-    if (blocks.some((x) => x.time < first)) pb.blocked_before_start++;
-    if (blocks.some((x) => x.time > first)) pb.blocked_after_start++;
-    const recovered = blocks.length > 0 && played.some((x) => x.time > lastBlock);
+    pb.starts += playedCount;
+    if (playedCount) pb.played++;
+    if (playedCount > 1) pb.multi_start++;
+    if (blockCount > 0) {
+      if (firstBlock < firstPlay) pb.blocked_before_start++;
+      if (lastBlock > firstPlay) pb.blocked_after_start++;
+    }
+    const recovered = blockCount > 0 && playedCount > 0 && lastPlay > lastBlock;
     if (recovered) pb.recovered++;
-    if (blocks.length && !recovered) pb.unrecovered++;
+    if (blockCount && !recovered) pb.unrecovered++;
 
     // Controls count only after the clock advanced. Before that, the order is suspect.
     let seek = false, ended = false;
-    for (const action of CONTROLS) {
-      const all = of("playback", action);
-      const after = all.filter((x) => x.time >= first);
-      data_quality.controls_without_start += all.length - after.length;
-      row.controls.events[action] += after.length;
-      if (after.length) row.controls.attempts[action]++;
-      if (action === "seek") seek = after.length > 0;
-      if (action === "ended") ended = after.length > 0;
+    if (hasControl) {
+      let seenCtrlMask = 0;
+      const ctrlEvents = row.controls.events;
+      const ctrlAttempts = row.controls.attempts;
+      for (let i = 0; i < evLen; i++) {
+        const x = evs[i];
+        if (x === start || x.kind !== "playback" || x.time < startTime) continue;
+        const act = x.p.action;
+        if (act === "started" || act === "blocked" || !CONTROL_SET.has(act)) continue;
+        if (x.time < firstPlay) {
+          data_quality.controls_without_start++;
+        } else {
+          ctrlEvents[act]++;
+          const ci = CONTROLS.indexOf(act);
+          if (!(seenCtrlMask & (1 << ci))) {
+            seenCtrlMask |= (1 << ci);
+            ctrlAttempts[act]++;
+          }
+          if (act === "seek") seek = true;
+          else if (act === "ended") ended = true;
+        }
+      }
     }
 
     // Delivery
-    const exportsSeen = new Set(of("export").map((x) => x.p.action));
-    for (const a of exportsSeen) row.delivery.export[a]++;
-    const has = (kind, action) => of(kind, action).length > 0;
-    const copied = has("action_taken", "copied"), copyFailed = has("action_taken", "copy_failed");
-    const sent = has("host", "context_sent"), sendFailed = has("host", "context_failed");
+    if (exportMask) {
+      for (let b = 0; b < EXPORTS.length; b++) {
+        if (exportMask & (1 << b)) row.delivery.export[EXPORTS[b]]++;
+      }
+    }
     row.delivery.copied += copied;
     row.delivery.copy_failed += copyFailed;
     row.delivery.context_sent += sent;
     row.delivery.context_failed += sendFailed;
-    if (start.p.save_only || (!played.length && exportsSeen.size)) pb.save_only++;
-    if (outcome === "ready" && !start.p.save_only && !played.length && !blocks.length && !exportsSeen.size) pb.ready_without_playback++;
-    if (exportsSeen.has("unconfirmed") && !exportsSeen.has("host_confirmed")) unknown.unconfirmed_exports++;
+    if (startP.save_only || (!playedCount && exportMask)) pb.save_only++;
+    if (outcome === "ready" && !startP.save_only && !playedCount && !blockCount && !exportMask) pb.ready_without_playback++;
+    if ((exportMask & BIT_UNCONFIRMED) && !(exportMask & BIT_HOST_CONFIRMED)) unknown.unconfirmed_exports++;
 
     // Failures across stages. A cancellation is neither a failure nor a success.
     const f = row.failures;
-    const failures = [
-      FAILED.has(outcome) || outcome === "empty" ? outcome : null,
-      outcome === "ready" && ep.silent === true ? "silent_output" : null,
-      blocks.length && !recovered ? "playback_unrecovered" : null,
-      exportsSeen.has("failed") ? "export_failed" : null,
-      exportsSeen.has("timeout") ? "export_timeout" : null,
-      exportsSeen.has("unsupported") ? "export_unsupported" : null,
-      copyFailed ? "copy_failed" : null,
-      sendFailed ? "context_failed" : null,
-    ].filter(Boolean);
-    for (const k of failures) f[k]++;
-    if (failures.length) f.attempts++;
-    if (FAILED.has(outcome) && PROBLEMS.includes(ep.problem)) f.problem[ep.problem]++;
+    let hasFailure = false;
+    const isFailedOutcome = FAILED.has(outcome);
+    if (isFailedOutcome || outcome === "empty") { f[outcome]++; hasFailure = true; }
+    if (outcome === "ready" && ep?.silent === true) { f.silent_output++; hasFailure = true; }
+    if (blockCount && !recovered) { f.playback_unrecovered++; hasFailure = true; }
+    if (exportMask & BIT_EXP_FAILED) { f.export_failed++; hasFailure = true; }
+    if (exportMask & BIT_EXP_TIMEOUT) { f.export_timeout++; hasFailure = true; }
+    if (exportMask & BIT_EXP_UNSUPPORTED) { f.export_unsupported++; hasFailure = true; }
+    if (copyFailed) { f.copy_failed++; hasFailure = true; }
+    if (sendFailed) { f.context_failed++; hasFailure = true; }
+    if (hasFailure) f.attempts++;
+    if (isFailedOutcome && ep && PROBLEM_SET.has(ep.problem)) f.problem[ep.problem]++;
 
     // Value proxies
     const v = row.value;
-    const listened = played.length > 0 && ended && !seek;
-    const confirmed = exportsSeen.has("host_confirmed"), download = exportsSeen.has("browser_started");
-    const handoff = confirmed || download || sent || copied;
+    const listened = playedCount > 0 && ended && !seek ? 1 : 0;
+    const confirmed = (exportMask & BIT_HOST_CONFIRMED) ? 1 : 0;
+    const download = (exportMask & BIT_BROWSER_STARTED) ? 1 : 0;
+    const handoff = (confirmed || download || sent || copied) ? 1 : 0;
     v.listened_to_end += listened;
-    v.ended_after_seek += played.length > 0 && ended && seek;
+    if (playedCount > 0 && ended && seek) v.ended_after_seek++;
     v.confirmed_export += confirmed;
     v.download_started += download;
     v.context_ack += sent;
     v.copied += copied;
     v.handoff += handoff;
-    v.listened_and_handoff += listened && handoff;
-    v.any += listened || handoff;
-    const votes = of("feedback").sort((a, b) => a.time - b.time);
-    const last = votes.at(-1);
-    if (last && votes.some((x) => x.time === last.time && x.p.action !== last.p.action)) data_quality.conflicting_votes++;
-    else if (last) {
-      v.voted++;
-      v[last.p.action]++;
-    }
-    if (start.p.action === "script" && !start.p.save_only) {
-      v.primary.script_attempts++;
-      if (played.length) {
-        v.primary.advancing++;
-        // Text handoffs and a browser save attempt cannot establish audio value.
-        if (outcome === "ready" && !ep.silent && (listened || confirmed)) v.primary.sustained_or_handoff++;
+    if (listened && handoff) v.listened_and_handoff++;
+    if (listened || handoff) v.any++;
+    if (lastVoteAction !== null) {
+      if (voteConflict) data_quality.conflicting_votes++;
+      else {
+        v.voted++;
+        v[lastVoteAction]++;
       }
     }
-    attempts.set(run.key, { row, start: start.time, end, outcome });
+    if (startP.action === "script" && !startP.save_only) {
+      v.primary.script_attempts++;
+      if (playedCount) {
+        v.primary.advancing++;
+        // Text handoffs and a browser save attempt cannot establish audio value.
+        if (outcome === "ready" && !ep?.silent && (listened || confirmed)) v.primary.sustained_or_handoff++;
+      }
+    }
+    const attempt = {
+      release: run.release,
+      visit: run.visit,
+      row,
+      start: startTime,
+      end,
+      outcome,
+      startP,
+      next: null,
+    };
+    const prevAttempt = attemptsByRun.get(run.runId);
+    if (!prevAttempt) attemptsByRun.set(run.runId, attempt);
+    else {
+      attempt.next = prevAttempt;
+      attemptsByRun.set(run.runId, attempt);
+    }
+    attemptList.push(attempt);
   }
 
   // Only explicit retries count as recovery. A later run after a failure may be unrelated.
-  for (const [key, a] of attempts) {
-    const p = runs.get(key).events.find((x) => x.kind === "run_started").p;
-    if (p.retry !== true || !UUID.test(p.retry_of ?? "") || a.outcome !== "ready") continue;
-    const prior = attempts.get(key.slice(0, key.lastIndexOf("|") + 1) + p.retry_of);
+  for (let i = 0; i < attemptList.length; i++) {
+    const a = attemptList[i];
+    const p = a.startP;
+    if (p.retry !== true || a.outcome !== "ready" || !isUuid(p.retry_of)) continue;
+    let prior = attemptsByRun.get(p.retry_of);
+    while (prior && (prior.release !== a.release || prior.visit !== a.visit)) prior = prior.next;
     if (prior?.row === a.row && FAILED.has(prior.outcome) && prior.end.time <= a.start)
       a.row.production.retry_recovered++;
   }

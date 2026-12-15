@@ -2,12 +2,12 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { exportQuery, connectorRows, normalizeProperties } from "./analytics/export.mjs";
+import { exportQuery, connectorRows, normalizePropertiesFast, KEY_KIND_MAP, coerceString } from "./analytics/export.mjs";
 import { voiceOutcomes } from "./analytics/voice-outcomes.mjs";
 import { voiceCoverage } from "./analytics/voice-coverage.mjs";
 import { voiceLatency } from "./analytics/voice-latency.mjs";
 import { voiceSummary, panelVersions } from "./analytics/voice.mjs";
-import { journeys } from "./analytics/journeys.mjs";
+import { journeys, TS_STR, TS_VAL, DEDUPED_UUIDS, parseIsoTimestamp, hasExplicitUtcZone } from "./analytics/journeys.mjs";
 import { scoreRuns } from "./analytics/runs.mjs";
 import { regressions } from "./analytics/regressions.mjs";
 import { handoffs, MAX_EVENTS, mcpClient } from "./analytics/handoffs.mjs";
@@ -19,27 +19,113 @@ import { navigation } from "./analytics/navigation.mjs";
 import { eventSchema } from "../src/worker/observability.js";
 
 const allowed = new Set(["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(k => "td_" + k)]);
+const RELEASE_RE = /^[a-f0-9]{7,40}$/;
+// No export value equals this, so a missing release is always checked.
+const NO_RELEASE = Symbol("no release");
+const MAX_MISSING = eventSchema.numeric.missing_events;
+
 function rows(input) {
   const data = typeof input?.results === "string" ? connectorRows(input.results) :
     Array.isArray(input) ? input : input?.results;
   if (!Array.isArray(data) || data.length > MAX_EVENTS || input?.hasMore || input?.next)
     throw Error("Expected a complete, bounded export");
   const seen = new Set(), events = [];
-  for (let row of data) {
-    if (Array.isArray(row)) {
-      if (row.length !== input.columns?.length) throw Error("Incomplete export row");
-      row = Object.fromEntries(input.columns.map((key,i) => [key, row[i]]));
+  const cols = Array.isArray(input?.columns) ? input.columns : null;
+  let colPlan = null;
+  if (cols) {
+    const colLen = cols.length;
+    let uuidIdx = -1, eventIdx = -1, tsIdx = -1, didIdx = -1, propsIdx = -1;
+    let relIdx = -1, auditIdx = -1, sessionIdx = -1;
+    const propIdx = [], propNames = [], propKinds = [];
+    for (let i = 0; i < colLen; i++) {
+      const k = cols[i];
+      if (k === "uuid") uuidIdx = i;
+      else if (k === "event") eventIdx = i;
+      else if (k === "timestamp") tsIdx = i;
+      else if (k === "distinct_id") didIdx = i;
+      else if (k === "properties") propsIdx = i;
+      if (k === "release") relIdx = i;
+      else if (k === "audit_release") auditIdx = i;
+      else if (k === "$session_id") sessionIdx = i;
+      const kind = KEY_KIND_MAP[k];
+      if (kind !== undefined) {
+        propIdx.push(i);
+        propNames.push(k);
+        propKinds.push(kind);
+      }
     }
-    const { uuid, event, timestamp, distinct_id } = row ?? {};
-    let p = row?.properties ?? row;
-    if (typeof p === "string") p = JSON.parse(p);
-    if (!allowed.has(event) || !p || !/^[a-f0-9]{7,40}$/.test(p.release) || p.audit_release ||
-        typeof uuid !== "string" || !uuid || typeof timestamp !== "string" || !Number.isFinite(Date.parse(timestamp)) ||
-        typeof distinct_id !== "string" || !distinct_id || seen.has(uuid)) continue;
-    seen.add(uuid);
-    events.push({ uuid, event, timestamp, distinct_id, properties:normalizeProperties(p) });
+    colPlan = { colLen, uuidIdx, eventIdx, tsIdx, didIdx, propsIdx, relIdx, auditIdx, sessionIdx, propIdx, propNames, propKinds };
   }
-  return { events, skipped:data.length - events.length };
+
+  let lastValidRelease = NO_RELEASE;
+  for (let idx = 0; idx < data.length; idx++) {
+    let row = data[idx];
+    if (Array.isArray(row)) {
+      if (!colPlan || row.length !== colPlan.colLen) throw Error("Incomplete export row");
+      if (colPlan.propsIdx < 0) {
+        const event = colPlan.eventIdx >= 0 ? row[colPlan.eventIdx] : undefined;
+        const uuid = colPlan.uuidIdx >= 0 ? row[colPlan.uuidIdx] : undefined;
+        const timestamp = colPlan.tsIdx >= 0 ? row[colPlan.tsIdx] : undefined;
+        const distinct_id = colPlan.didIdx >= 0 ? row[colPlan.didIdx] : undefined;
+        const rel = colPlan.relIdx >= 0 ? row[colPlan.relIdx] : undefined;
+        const auditRel = colPlan.auditIdx >= 0 ? row[colPlan.auditIdx] : undefined;
+        if (!allowed.has(event) || auditRel || typeof uuid !== "string" || !uuid ||
+            typeof distinct_id !== "string" || !distinct_id || typeof timestamp !== "string" ||
+            seen.has(uuid)) continue;
+        if (rel !== lastValidRelease) {
+          if (!RELEASE_RE.test(rel)) continue;
+          lastValidRelease = rel;
+        }
+        const t = parseIsoTimestamp(timestamp);
+        if (!Number.isFinite(t)) continue;
+        seen.add(uuid);
+        const props = {};
+        const pIdx = colPlan.propIdx, pNames = colPlan.propNames, pKinds = colPlan.propKinds;
+        for (let j = 0; j < pIdx.length; j++) {
+          let v = row[pIdx[j]];
+          if (v == null) continue;
+          if (typeof v === "string" && pKinds[j] !== 0) v = coerceString(v, pKinds[j]);
+          props[pNames[j]] = v;
+        }
+        if (!props.$mcp_session_id && colPlan.sessionIdx >= 0 && row[colPlan.sessionIdx]) {
+          props.$mcp_session_id = row[colPlan.sessionIdx];
+        }
+        const evObj = { uuid, event, timestamp, distinct_id, properties: props };
+        if (hasExplicitUtcZone(timestamp)) {
+          evObj[TS_STR] = timestamp;
+          evObj[TS_VAL] = t;
+        }
+        events.push(evObj);
+        continue;
+      }
+      const obj = {};
+      for (let i = 0; i < cols.length; i++) obj[cols[i]] = row[i];
+      row = obj;
+    }
+    if (!row || typeof row !== "object") continue;
+    const { uuid, event, timestamp, distinct_id } = row;
+    let p = row.properties ?? row;
+    if (typeof p === "string") p = JSON.parse(p);
+    if (!allowed.has(event) || !p || p.audit_release ||
+        typeof uuid !== "string" || !uuid || typeof timestamp !== "string" ||
+        typeof distinct_id !== "string" || !distinct_id || seen.has(uuid)) continue;
+    const rel = p.release;
+    if (rel !== lastValidRelease) {
+      if (!RELEASE_RE.test(rel)) continue;
+      lastValidRelease = rel;
+    }
+    const t = parseIsoTimestamp(timestamp);
+    if (!Number.isFinite(t)) continue;
+    seen.add(uuid);
+    const evObj = { uuid, event, timestamp, distinct_id, properties: normalizePropertiesFast(p) };
+    if (hasExplicitUtcZone(timestamp)) {
+      evObj[TS_STR] = timestamp;
+      evObj[TS_VAL] = t;
+    }
+    events.push(evObj);
+  }
+  events[DEDUPED_UUIDS] = true;
+  return { events, skipped: data.length - events.length };
 }
 
 export function report(current, baseline, {build} = {}) {
@@ -53,20 +139,23 @@ export function report(current, baseline, {build} = {}) {
   const activity = journeys(events);
   const performance = performanceReport(events);
   const clients = {};
-  for (const {event, properties:p} of events) {
-    if (event !== "$mcp_tool_call") continue;
-    const family = mcpClient(p.$mcp_client_name);
-    const row = clients[family] ??= {calls:0, continued:0, rejected:0, offered:0};
-    row.calls++;
-    if (p.session_evidence === "continued") row.continued++;
-    if (p.outcome === "-32602") row.rejected++;
-    if (p.outcome === "panel_offered") row.offered++;
+  let missing = 0;
+  for (let i = 0; i < events.length; i++) {
+    const { event, properties: p } = events[i];
+    if (event === "$mcp_tool_call") {
+      const family = mcpClient(p.$mcp_client_name);
+      const row = clients[family] ??= { calls: 0, continued: 0, rejected: 0, offered: 0 };
+      row.calls++;
+      if (p.session_evidence === "continued") row.continued++;
+      if (p.outcome === "-32602") row.rejected++;
+      if (p.outcome === "panel_offered") row.offered++;
+    }
+    const m = p.missing_events;
+    if (Number.isInteger(m) && m > 0 && m <= MAX_MISSING) missing += m;
   }
   const panels = build == null ? null : panelVersions(events, build);
   const chatgpt_voice = panels?.matching ?? voiceSummary(events);
   const next = [];
-  const missing = events.reduce((n, {properties:p}) => n + (Number.isInteger(p.missing_events) &&
-    p.missing_events > 0 && p.missing_events <= eventSchema.numeric.missing_events ? p.missing_events : 0), 0);
   if (missing) next.push("Check collector availability and rejected batches. Clients could not confirm delivery of " + missing + " events.");
   if (panels?.stale_or_unknown.runs)
     next.push("Check the ChatGPT tool refresh and retest in a new conversation. " + panels.stale_or_unknown.runs + " runs had a missing or different panel build. Overall totals include them.");

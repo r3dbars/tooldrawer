@@ -21,29 +21,25 @@ test("@site Back and Forward revisit each tool with drafts intact", async ({ pag
   await page.locator('a[data-tool-card][href="/voice"]').click();
   await editVoice(page);
   await switchTool(page, "transcribe");
-  await switchTool(page, "redact");
-  const redact = page.getByLabel("Or paste text to redact…");
-  const text = "Send the transcript to alex@example.org.";
-  await redact.fill(text);
+  await switchTool(page, "cutout");
 
   // Check Forward even if Back skipped Transcribe and left the tool view.
   await page.goBack();
   expect.soft(new URL(page.url()).pathname).toBe("/transcribe");
   await page.goForward();
-  await expect(page).toHaveURL("/redact");
-  await expect(redact).toHaveValue(text);
+  await expect(page).toHaveURL("/cutout");
+  await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "cutout");
   expect(test.info().errors).toHaveLength(0);
 
   for (const [direction, tool] of [
     ["goBack", "transcribe"], ["goBack", "voice"],
-    ["goForward", "transcribe"], ["goForward", "redact"],
+    ["goForward", "transcribe"], ["goForward", "cutout"],
   ]) {
     await test.step(`${direction} to ${tool}`, async () => {
       await page[direction]();
       await expect(page).toHaveURL("/" + tool);
       await expect(page.locator("main:visible")).toHaveAttribute("data-panel", tool);
       if (tool === "voice") await expect(page.locator("#v-reader")).toHaveText(draft);
-      if (tool === "redact") await expect(redact).toHaveValue(text);
     });
   }
 });
@@ -60,10 +56,23 @@ test("@voice leaving Voice pauses playback and returning keeps the draft silent"
     return !player.paused && player.currentTime > 0.1;
   }, null, { timeout: 120_000 });
   const audio = await page.evaluateHandle(() => window.player);
-  for (const tool of ["transcribe", "redact", "voice"]) {
+  for (const tool of ["transcribe", "cutout", "voice"]) {
     await switchTool(page, tool);
     expect(await audio.evaluate(el => el.paused && !el.ended)).toBe(true);
   }
   await expect(page.locator("#v-reader")).toHaveText(draft);
   await expect(play).toHaveAccessibleName("Play");
+});
+
+test("@site Storage starts collapsed each time Text to Speech is reopened", async ({ page }) => {
+  await page.goto("/voice");
+  const storage = page.locator("#standaloneBar details");
+  const clear = page.getByRole("button", { name: "Clear cache" });
+  await page.locator("#standaloneBar summary").click();
+  await expect(clear).toBeVisible();
+  await switchTool(page, "transcribe");
+  await expect(storage).toHaveCount(0);
+  await switchTool(page, "voice");
+  await expect(storage).not.toHaveAttribute("open");
+  await expect(clear).toBeHidden();
 });

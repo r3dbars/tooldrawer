@@ -9,6 +9,7 @@
 // aggregate counts, rates and latency quantiles only: never identifiers, raw
 // strings or winner claims.
 import { eventSchema } from "../../src/worker/observability.js";
+import { eventTime, qselect, DEDUPED_UUIDS } from "./journeys.mjs";
 
 export const EXPERIMENT = "voice_startup";
 export const VARIANTS = Object.freeze(["control", "treatment"]);
@@ -26,16 +27,21 @@ const PLAYER_SET = new Set(PLAYERS);
 const MAX_MS = eventSchema.numeric.ms;
 const MAX_FIRST_MS = eventSchema.numeric.first_ms;
 
-const nonEmpty = (v) => typeof v === "string" && v.trim().length > 0;
+const nonEmpty = (v) =>
+  typeof v === "string" && v.length > 0 && (v.charCodeAt(0) > 32 || v.trim().length > 0);
 const bounded = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? v : undefined);
 const round = (x) => Math.round(x * 10000) / 10000;
 const rate = (k, n) => (n ? round(k / n) : null);
 
 function summarize(values) {
-  if (!values.length) return { count: 0, p50: null, p95: null };
-  const sorted = [...values].sort((a, b) => a - b);
-  const at = (q) => sorted[Math.max(0, Math.ceil(q * sorted.length) - 1)];
-  return { count: sorted.length, p50: at(0.5), p95: at(0.95) };
+  const len = values.length;
+  if (!len) return { count: 0, p50: null, p95: null };
+  if (len === 1) return { count: 1, p50: values[0], p95: values[0] };
+  const k50 = Math.ceil(0.5 * len) - 1;
+  const k95 = Math.ceil(0.95 * len) - 1;
+  const p50 = qselect(values, k50, 0, len - 1);
+  const p95 = k95 === k50 ? p50 : qselect(values, k95, k50 + 1, len - 1);
+  return { count: len, p50, p95 };
 }
 
 function emptyArm() {
@@ -100,20 +106,28 @@ function finalizeArm(arm) {
   };
 }
 
-// Keep a run's start and block reports that match its tool and surface and
-// arrive after its start. Other playback actions are transport controls.
-function playbackFor(list = [], start, excluded) {
-  const kept = [];
-  for (const play of list) {
-    if (
-      (play.tool !== undefined && play.tool !== (start.tool ?? "voice")) ||
-      (start.surface && play.surface && play.surface !== start.surface)
-    ) excluded.conflicting_playback++;
-    else if (play.time < start.time) excluded.out_of_order_playback++;
-    else kept.push(play);
+function pushRunSlot(map, runId, visit, item) {
+  let slot = map.get(runId);
+  if (!slot) {
+    map.set(runId, { visit, first: item, more: null, next: null });
+    return;
   }
-  const pick = (action) => kept.filter((p) => p.action === action).sort((a, b) => a.time - b.time);
-  return { starts: pick("started"), blocks: pick("blocked") };
+  let cur = slot;
+  while (cur.visit !== visit) {
+    if (!cur.next) {
+      cur.next = { visit, first: item, more: null, next: null };
+      return;
+    }
+    cur = cur.next;
+  }
+  if (!cur.more) cur.more = [item];
+  else cur.more.push(item);
+}
+
+function findRunSlot(map, runId, visit) {
+  let cur = map.get(runId);
+  while (cur && cur.visit !== visit) cur = cur.next;
+  return cur;
 }
 
 /**
@@ -139,39 +153,45 @@ export function experiments(events) {
     out_of_order_playback: 0,
   };
 
-  const seen = new Set();
+  const listIn = Array.isArray(events) ? events : [];
+  const deduped = listIn[DEDUPED_UUIDS] === true;
+  const seen = deduped ? null : new Set();
   const visits = new Map();
-  const assignedKeys = new Set();
-  const endsByKey = new Map();
+  const endsByRun = new Map();
   const finishVariantsByVisit = new Map();
-  const playbackByKey = new Map();
+  const playbackByRun = new Map();
   const invalidPlayback = new Map();
 
-  for (const e of Array.isArray(events) ? events : []) {
-    if (e?.event === "td_playback") {
+  for (let idx = 0; idx < listIn.length; idx++) {
+    const e = listIn[idx];
+    const ev = e?.event;
+    if (ev === "td_playback") {
       // Playback without a visit and run cannot join an assigned run.
       const p = e.properties;
-      if (!p || typeof p !== "object" || Array.isArray(p) || !nonEmpty(e.distinct_id) || !nonEmpty(p.run)) continue;
-      const key = `${e.distinct_id}\u0000${p.run}`;
-      const time = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
+      const visit = e.distinct_id;
+      if (!p || typeof p !== "object" || Array.isArray(p) || !nonEmpty(visit) || !nonEmpty(p.run)) continue;
+      const runId = p.run;
+      let time = NaN;
       if (
-        !nonEmpty(e.uuid) ||
-        !Number.isFinite(time) ||
         !PLAYBACK.has(p.action) ||
-        (p.distinct_id !== undefined && p.distinct_id !== e.distinct_id) ||
-        (p.surface !== undefined && !SURFACES.has(p.surface))
+        !nonEmpty(e.uuid) ||
+        (p.distinct_id !== undefined && p.distinct_id !== visit) ||
+        (p.surface !== undefined && !SURFACES.has(p.surface)) ||
+        typeof e.timestamp !== "string" ||
+        !Number.isFinite((time = eventTime(e)))
       ) {
+        const key = `${visit}\u0000${runId}`;
         invalidPlayback.set(key, (invalidPlayback.get(key) || 0) + 1);
         continue;
       }
-      if (seen.has(e.uuid)) {
-        excluded.duplicate_events++;
-        continue;
+      if (seen) {
+        if (seen.has(e.uuid)) {
+          excluded.duplicate_events++;
+          continue;
+        }
+        seen.add(e.uuid);
       }
-      seen.add(e.uuid);
-      let list = playbackByKey.get(key);
-      if (!list) playbackByKey.set(key, (list = []));
-      list.push({
+      pushRunSlot(playbackByRun, runId, visit, {
         time,
         action: p.action,
         tool: typeof p.tool === "string" ? p.tool : undefined,
@@ -181,10 +201,11 @@ export function experiments(events) {
       });
       continue;
     }
-    if (e?.event !== "td_run_started" && e?.event !== "td_run_finished") continue;
+    if (ev !== "td_run_started" && ev !== "td_run_finished") continue;
     const p = e.properties;
     const visit = e.distinct_id;
-    const time = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
+    const isStart = ev === "td_run_started";
+    let time = NaN;
     if (
       !p ||
       typeof p !== "object" ||
@@ -193,24 +214,25 @@ export function experiments(events) {
       !nonEmpty(visit) ||
       !nonEmpty(p.run) ||
       (p.distinct_id !== undefined && p.distinct_id !== visit) ||
-      !Number.isFinite(time) ||
       (p.surface !== undefined && !SURFACES.has(p.surface)) ||
-      (e.event === "td_run_started"
-        ? p.action !== undefined && !STARTS.has(p.action)
-        : !ENDING_SET.has(p.action))
+      (isStart ? p.action !== undefined && !STARTS.has(p.action) : !ENDING_SET.has(p.action)) ||
+      typeof e.timestamp !== "string" ||
+      !Number.isFinite((time = eventTime(e)))
     ) {
       excluded.invalid++;
       continue;
     }
 
-    if (seen.has(e.uuid)) {
-      excluded.duplicate_events++;
-      continue;
+    if (seen) {
+      if (seen.has(e.uuid)) {
+        excluded.duplicate_events++;
+        continue;
+      }
+      seen.add(e.uuid);
     }
-    seen.add(e.uuid);
 
-    const key = `${visit}\u0000${p.run}`;
-    if (e.event === "td_run_started") {
+    const runId = p.run;
+    if (isStart) {
       if (p.experiment === undefined) {
         if (p.variant !== undefined) excluded.invalid++;
         else excluded.unassigned++;
@@ -226,18 +248,21 @@ export function experiments(events) {
       }
 
       let v = visits.get(visit);
-      if (!v) visits.set(visit, (v = { variants: new Set(), runs: new Map() }));
-      v.variants.add(p.variant);
-      let r = v.runs.get(p.run);
-      if (!r) v.runs.set(p.run, (r = { key, starts: [] }));
-      r.starts.push({
-        time,
-        variant: p.variant,
-        tool: typeof p.tool === "string" ? p.tool : undefined,
-        surface: p.surface,
-        fallback: p.fallback === true,
-      });
-      assignedKeys.add(key);
+      if (!v) visits.set(visit, (v = { variant: p.variant, crossover: false, runs: new Map() }));
+      else if (v.variant !== p.variant) v.crossover = true;
+      let r = v.runs.get(runId);
+      if (!r) {
+        v.runs.set(runId, {
+          runId,
+          ambiguous: false,
+          time,
+          tool: typeof p.tool === "string" ? p.tool : undefined,
+          surface: p.surface,
+          fallback: p.fallback === true,
+        });
+      } else {
+        r.ambiguous = true;
+      }
     } else {
       if (p.experiment !== undefined && p.experiment !== EXPERIMENT) {
         excluded.other_experiment++;
@@ -255,9 +280,7 @@ export function experiments(events) {
         if (!fv) finishVariantsByVisit.set(visit, (fv = new Set()));
         fv.add(p.variant);
       }
-      let list = endsByKey.get(key);
-      if (!list) endsByKey.set(key, (list = []));
-      list.push({
+      pushRunSlot(endsByRun, runId, visit, {
         time,
         action: p.action,
         experiment: p.experiment,
@@ -271,14 +294,25 @@ export function experiments(events) {
     }
   }
 
-  for (const [key, list] of endsByKey) {
-    if (assignedKeys.has(key)) continue;
-    for (const end of list) {
-      if (end.experiment === EXPERIMENT) excluded.orphan_endings++;
+  for (const [runId, head] of endsByRun) {
+    for (let slot = head; slot; slot = slot.next) {
+      const v = visits.get(slot.visit);
+      if (v && v.runs.has(runId)) continue;
+      if (slot.first.experiment === EXPERIMENT) excluded.orphan_endings++;
+      const more = slot.more;
+      if (more) {
+        for (let i = 0; i < more.length; i++) {
+          if (more[i].experiment === EXPERIMENT) excluded.orphan_endings++;
+        }
+      }
     }
   }
-  for (const [key, n] of invalidPlayback) {
-    if (assignedKeys.has(key)) excluded.invalid_playback += n;
+  if (invalidPlayback.size) {
+    for (const [key, n] of invalidPlayback) {
+      const sep = key.indexOf("\u0000");
+      const v = visits.get(key.slice(0, sep));
+      if (v && v.runs.has(key.slice(sep + 1))) excluded.invalid_playback += n;
+    }
   }
 
   const arms = {
@@ -287,19 +321,22 @@ export function experiments(events) {
   };
 
   for (const [visit, v] of visits) {
-    const seenVariants = new Set(v.variants);
-    const finishVariants = finishVariantsByVisit.get(visit);
-    if (finishVariants) {
-      for (const variant of finishVariants) seenVariants.add(variant);
+    let crossover = v.crossover;
+    if (!crossover) {
+      const finishVariants = finishVariantsByVisit.get(visit);
+      if (finishVariants) {
+        for (const variant of finishVariants) {
+          if (variant !== v.variant) { crossover = true; break; }
+        }
+      }
     }
-    if (seenVariants.size > 1) {
+    if (crossover) {
       excluded.crossover_visits++;
       excluded.crossover_runs += v.runs.size;
       continue;
     }
 
-    const [variant] = seenVariants;
-    const arm = arms[variant];
+    const arm = arms[v.variant];
     let includedRuns = 0;
     let visitFinished = false;
     let visitReady = false;
@@ -311,17 +348,48 @@ export function experiments(events) {
     let visitPlaybackMissing = false;
 
     for (const run of v.runs.values()) {
-      if (run.starts.length > 1) {
+      if (run.ambiguous) {
         excluded.ambiguous_runs++;
         continue;
       }
-      const start = run.starts[0];
-      const ends = endsByKey.get(run.key) || [];
-      const hasConflict = ends.some(
-        (end) =>
-          (end.tool !== undefined && end.tool !== (start.tool ?? "voice")) ||
-          (start.surface && end.surface && end.surface !== start.surface),
-      );
+      const startTool = run.tool ?? "voice";
+      const startSurface = run.surface;
+      const startTime = run.time;
+      const endSlot = findRunSlot(endsByRun, run.runId, visit);
+      let hasConflict = false;
+      let totalEnds = 0;
+      let inOrderCount = 0;
+      let usedFallback = run.fallback;
+      let firstAct = null;
+      let actConflict = false;
+      let earliestEnd = null;
+      if (endSlot) {
+        const checkEnd = (end) => {
+          if (
+            (end.tool !== undefined && end.tool !== startTool) ||
+            (startSurface && end.surface && end.surface !== startSurface)
+          ) {
+            hasConflict = true;
+            return false;
+          }
+          if (end.time >= startTime) {
+            inOrderCount++;
+            if (end.fallback) usedFallback = true;
+            if (firstAct === null) firstAct = end.action;
+            else if (end.action !== firstAct) actConflict = true;
+            if (!earliestEnd || end.time < earliestEnd.time) earliestEnd = end;
+          }
+          return true;
+        };
+        totalEnds = 1;
+        if (checkEnd(endSlot.first) && endSlot.more) {
+          const more = endSlot.more;
+          totalEnds += more.length;
+          for (let i = 0; i < more.length; i++) {
+            if (!checkEnd(more[i])) break;
+          }
+        }
+      }
       if (hasConflict) {
         excluded.conflicting_events++;
         continue;
@@ -330,32 +398,30 @@ export function experiments(events) {
       includedRuns++;
       arm.runs++;
 
-      const inOrder = ends.filter((end) => end.time >= start.time);
-      excluded.out_of_order_endings += ends.length - inOrder.length;
-      if (inOrder.length > 1) arm.duplicate_endings++;
+      if (totalEnds) {
+        excluded.out_of_order_endings += totalEnds - inOrderCount;
+      }
+      if (inOrderCount > 1) arm.duplicate_endings++;
 
       let outcome = "missing";
-      if (!inOrder.length) {
+      if (!inOrderCount) {
         arm.missing++;
         arm.outcomes.missing++;
         visitMissing = true;
-        if (start.fallback) {
+        if (run.fallback) {
           arm.fallback++;
           visitFallback = true;
         }
       } else {
-        const usedFallback = start.fallback || inOrder.some((end) => end.fallback);
         if (usedFallback) {
           arm.fallback++;
           visitFallback = true;
         }
-
-        const actions = new Set(inOrder.map((end) => end.action));
-        if (actions.size > 1) {
+        if (actConflict) {
           arm.outcomes.conflicting++;
           outcome = "conflicting";
         } else {
-          const ending = inOrder.reduce((a, b) => (b.time < a.time ? b : a));
+          const ending = earliestEnd;
           outcome = ending.action;
           arm.finished++;
           arm.outcomes[ending.action]++;
@@ -369,29 +435,55 @@ export function experiments(events) {
         }
       }
 
-      const { starts, blocks } = playbackFor(playbackByKey.get(run.key), start, excluded);
-      const playback = arm.playback;
-      if (starts.length) {
-        const [first] = starts;
-        playback.started++;
-        playback.players[first.player]++;
-        visitStarted = true;
-        if (starts.length > 1) playback.repeated_starts++;
-        if (first.ms === undefined) playback.startup_unknown++;
-        else arm._startup_ms.push(first.ms);
+      const pbSlot = findRunSlot(playbackByRun, run.runId, visit);
+      let startCount = 0, firstStart = null, lastStartTime = -Infinity;
+      let blockCount = 0, lastBlockTime = -Infinity;
+      if (pbSlot) {
+        const visitPlay = (play) => {
+          if (
+            (play.tool !== undefined && play.tool !== startTool) ||
+            (startSurface && play.surface && play.surface !== startSurface)
+          ) {
+            excluded.conflicting_playback++;
+          } else if (play.time < startTime) {
+            excluded.out_of_order_playback++;
+          } else if (play.action === "started") {
+            startCount++;
+            if (!firstStart || play.time < firstStart.time) firstStart = play;
+            if (play.time > lastStartTime) lastStartTime = play.time;
+          } else if (play.action === "blocked") {
+            blockCount++;
+            if (play.time > lastBlockTime) lastBlockTime = play.time;
+          }
+        };
+        visitPlay(pbSlot.first);
+        if (pbSlot.more) {
+          const more = pbSlot.more;
+          for (let i = 0; i < more.length; i++) visitPlay(more[i]);
+        }
       }
-      if (blocks.length) {
+
+      const playback = arm.playback;
+      if (startCount) {
+        playback.started++;
+        playback.players[firstStart.player]++;
+        visitStarted = true;
+        if (startCount > 1) playback.repeated_starts++;
+        if (firstStart.ms === undefined) playback.startup_unknown++;
+        else arm._startup_ms.push(firstStart.ms);
+      }
+      if (blockCount) {
         playback.blocked++;
-        if (!starts.length) {
+        if (!startCount) {
           playback.blocked_without_start++;
           visitBlocked = true;
-        } else if (starts.at(-1).time > blocks.at(-1).time) playback.recovered++;
+        } else if (lastStartTime > lastBlockTime) playback.recovered++;
       }
       if (outcome === "ready") {
-        const state = starts.length ? "started" : blocks.length ? "blocked" : "missing";
+        const state = startCount ? "started" : blockCount ? "blocked" : "missing";
         playback.ready[state]++;
         if (state === "missing") visitPlaybackMissing = true;
-      } else if (starts.length) playback.started_without_ready++;
+      } else if (startCount) playback.started_without_ready++;
     }
 
     if (includedRuns > 0) {

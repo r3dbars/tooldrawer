@@ -1,5 +1,15 @@
+import { websiteApps } from "./website.js";
 import { workflowGuides } from "./workflow-guides.js";
 import { examples } from "./examples.js";
+
+const IMG_INPUT = "JPG, PNG or WebP";
+const TEXT_INPUT = "TXT, Markdown or PDF or pasted text";
+const TRACE_LIMIT = "The model looks at up to 512 pixels per side. Large, distinct shapes work best.";
+const ERASE_LIMIT = "The model invents replacement pixels inside your marks. Check textures and edges before sharing. Images are resized to at most 1600 pixels per side.";
+const COMPARE_LIMIT = "Similar lines may pair incorrectly. Each side keeps its original line numbers and headings. Check the source layout separately.";
+const CLIENT_CHECK_LIMIT = "No. Names, logos and hidden content may be missed. Review the original and actual email recipients before sending.";
+const FIT_THREAD_LIMIT = "Ranking stays local. Only selected lines appear in the export. Read adjacent replies for corrections before you copy or send.";
+const DUMPLING_LIMIT = "The first two seconds are sampled. A single photo becomes an animated reaction. Poor light or occlusion can hide expressions.";
 
 // Shared by the Worker, the standalone router and the machine-readable catalog.
 // Keep examples and instructions public and independent of the user's working data.
@@ -46,7 +56,7 @@ export const guides = {
     ]
   },
   grab: {
-    input: "JPG, PNG or WebP",
+    input: IMG_INPUT,
     output: "Transparent PNG",
     limit: "Choose a clear object. Fine details and overlapping items can merge into the selection.",
     linkText: "Tap to cut out one object in my photo",
@@ -66,7 +76,7 @@ export const guides = {
     ]
   },
   whiteboard: {
-    input: "JPG, PNG or WebP",
+    input: IMG_INPUT,
     output: "Straightened PNG",
     limit: "Visible edges help. If a corner is missing, adjust it manually. Faint marks can wash out during cleanup.",
     linkText: "Straighten my whiteboard photo",
@@ -110,7 +120,7 @@ export const guides = {
     output: "PNG at three times the width and height",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
-    title: "Photo Upscaler | Enlarge a Small Image 3×",
+    title: "Image Upscaler | Enlarge a Small Image 3×",
     description: "Enlarge a small photo on your device. Compare the original and enhanced views, adjust edge detail and download a full-size PNG.",
     heading: "How to make a small photo bigger",
     steps: [
@@ -120,7 +130,7 @@ export const guides = {
     ],
     question: "Will this recover missing details?",
     answer: "The model estimates brightness between pixels. It can introduce outlines or change lettering. Check the original for fine print.",
-    related: ["cutout", "erase"],
+    related: ["cutout"],
   },
   cluster: {
     input: "Pasted notes, TXT or Markdown",
@@ -140,9 +150,9 @@ export const guides = {
     related: ["extract", "fit-thread"],
   },
   "trace": {
-    "input": "JPG, PNG or WebP",
+    "input": IMG_INPUT,
     "output": "PNG or printable PDF",
-    "limit": "The model looks at up to 512 pixels per side. Large, distinct shapes work best.",
+    "limit": TRACE_LIMIT,
     "linkText": "Trace My Toy",
     "title": "Trace My Toy | PNG or printable PDF",
     "description": "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Save a PNG or print the PDF with its small reference photo.",
@@ -153,16 +163,16 @@ export const guides = {
       "Save a PNG or print the PDF with its small reference photo."
     ],
     "question": "How sharp is the outline?",
-    "answer": "The model looks at up to 512 pixels per side. Large, distinct shapes work best.",
+    "answer": TRACE_LIMIT,
     "related": [
       "cutout",
       "erase"
     ]
   },
   "erase": {
-    "input": "JPG, PNG or WebP",
+    "input": IMG_INPUT,
     "output": "Retouched PNG",
-    "limit": "The model invents replacement pixels inside your marks. Check textures and edges before sharing. Images are resized to at most 1600 pixels per side.",
+    "limit": ERASE_LIMIT,
     "linkText": "Erase a Distraction",
     "title": "Erase a Distraction | Retouched PNG",
     "description": "Brush away a small object in a photo. Pick a picture and adjust the brush size. Compare the result with the original, then save your PNG.",
@@ -173,16 +183,16 @@ export const guides = {
       "Compare the result with the original, then save your PNG."
     ],
     "question": "Does this recover hidden detail?",
-    "answer": "The model invents replacement pixels inside your marks. Check textures and edges before sharing. Images are resized to at most 1600 pixels per side.",
+    "answer": ERASE_LIMIT,
     "related": [
       "trace",
       "cutout"
     ]
   },
   "compare": {
-    "input": "TXT, Markdown or PDF or pasted text",
+    "input": TEXT_INPUT,
     "output": "Line-by-line revision report or TXT",
-    "limit": "Similar lines may pair incorrectly. Each side keeps its original line numbers and headings. Check the source layout separately.",
+    "limit": COMPARE_LIMIT,
     "linkText": "What Changed?",
     "title": "What Changed? | Line-by-line revision report or TXT",
     "description": "Compare revisions and see exactly what moved. Choose the earlier version or paste its text. Review exact wording, section changes and unmatched lines before saving.",
@@ -193,16 +203,16 @@ export const guides = {
       "Review exact wording, section changes and unmatched lines before saving."
     ],
     "question": "Can the comparison miss a change?",
-    "answer": "Similar lines may pair incorrectly. Each side keeps its original line numbers and headings. Check the source layout separately.",
+    "answer": COMPARE_LIMIT,
     "related": [
       "client-check",
       "extract"
     ]
   },
   "client-check": {
-    "input": "TXT, Markdown or PDF or pasted text",
+    "input": TEXT_INPUT,
     "output": "Review list or TXT",
-    "limit": "No. Names, logos and hidden content may be missed. Review the original and actual email recipients before sending.",
+    "limit": CLIENT_CHECK_LIMIT,
     "linkText": "Wrong Client Check",
     "title": "Wrong Client Check | Review list or TXT",
     "description": "Find leftover client names before sending a proposal. Pick a proposal or paste the draft. Check every recipient line, possible company and spelling against the draft.",
@@ -213,16 +223,16 @@ export const guides = {
       "Check every recipient line, possible company and spelling against the draft."
     ],
     "question": "Does this certify my document?",
-    "answer": "No. Names, logos and hidden content may be missed. Review the original and actual email recipients before sending.",
+    "answer": CLIENT_CHECK_LIMIT,
     "related": [
       "compare",
       "redact"
     ]
   },
   "fit-thread": {
-    "input": "TXT, Markdown or PDF or pasted text",
+    "input": TEXT_INPUT,
     "output": "Selected excerpts or TXT",
-    "limit": "Ranking stays local. Only selected lines appear in the export. Read adjacent replies for corrections before you copy or send.",
+    "limit": FIT_THREAD_LIMIT,
     "linkText": "Fit This Thread",
     "title": "Fit This Thread | Selected excerpts or TXT",
     "description": "Pick relevant messages for your next chat. Paste the conversation with speaker labels or choose a text file. Check corrections and attribution, then copy only the excerpts you approve.",
@@ -233,7 +243,7 @@ export const guides = {
       "Check corrections and attribution, then copy only the excerpts you approve."
     ],
     "question": "What gets shared?",
-    "answer": "Ranking stays local. Only selected lines appear in the export. Read adjacent replies for corrections before you copy or send.",
+    "answer": FIT_THREAD_LIMIT,
     "related": [
       "client-check",
       "extract"
@@ -242,7 +252,7 @@ export const guides = {
   "dumpling": {
     "input": "Photo or short video",
     "output": "Animated GIF",
-    "limit": "The first two seconds are sampled. A single photo becomes an animated reaction. Poor light or occlusion can hide expressions.",
+    "limit": DUMPLING_LIMIT,
     "linkText": "Dumpling Double",
     "title": "Dumpling Double | Animated GIF",
     "description": "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Save the looping GIF. The sticker contains only the drawing.",
@@ -253,7 +263,7 @@ export const guides = {
       "Save the looping GIF. The sticker contains only the drawing."
     ],
     "question": "How much video is used?",
-    "answer": "The first two seconds are sampled. A single photo becomes an animated reaction. Poor light or occlusion can hide expressions.",
+    "answer": DUMPLING_LIMIT,
     "related": [
       "cutout",
       "trace"
@@ -274,14 +284,14 @@ export const guides = {
     ],
     question: "Does playback speed change my download?",
     answer: "The WAV keeps its original speed. Try 0.8× while proofreading to catch missing words, then return to 1× to hear the exported pace.",
-    related: ["audiobook", "transcribe"],
+    related: ["transcribe", "clean-audio"],
   },
   transcribe: {
     input: "MP3, WAV, M4A, OGG, FLAC, video, microphone or YouTube link",
     output: "Plain text or TXT",
     limit: "Choose one recording at a time. Video requires a browser that can decode its audio.",
     linkText: "Transcribe audio",
-    title: "Free Audio to Text Transcription | MP3, M4A & WAV",
+    title: "Free Speech to Text | Transcribe MP3, M4A & WAV",
     description: "Turn a voice memo, meeting recording or microphone input into a text transcript. Transcribe one file at a time in your browser and save a TXT file.",
     heading: "How to transcribe a voice memo",
     steps: [
@@ -291,7 +301,7 @@ export const guides = {
     ],
     question: "Can I get a YouTube transcript?",
     answer: "Choose YouTube and paste a link. ToolDrawer looks for public captions automatically. If that fails, copy the text from Show transcript on YouTube and paste it here. On desktop Chrome or Edge, you can also choose a tab and share its audio. Play the part you want, then stop sharing. Your device transcribes the English speech.",
-    related: ["caption", "clean-audio"],
+    related: ["voice", "clean-audio"],
   },
   redact: {
     input: "Image, PDF, TXT or pasted text",
@@ -315,7 +325,7 @@ export const guides = {
     output: "48 kHz mono WAV",
     limit: "Designed for speech. The export combines stereo channels.",
     linkText: "Clean up audio",
-    title: "Remove Background Noise from Voice Recordings",
+    title: "Audio Enhancer | Remove Background Noise from Voice Recordings",
     description: "Reduce steady background noise in speech with RNNoise. Compare the original and cleaned recording, then save a mono WAV or transcribe it on your device.",
     heading: "How to clean up a noisy recording",
     steps: [
@@ -325,14 +335,14 @@ export const guides = {
     ],
     question: "Will my recording stay in stereo?",
     answer: "Clean Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
-    related: ["transcribe", "clip"],
+    related: ["transcribe", "voice"],
   },
   cutout: {
     input: "One photo such as JPG, PNG or WebP",
     output: "PNG with a transparent, white or dark background",
     limit: "Large photos are scaled to about 3,200 pixels on the longest side.",
     linkText: "Remove a photo background",
-    title: "Free Image Background Remover | Transparent PNG",
+    title: "Free Background Remover | Transparent PNG",
     description: "Remove a photo background locally in your browser. Save a transparent PNG or give the subject a solid white or dark background.",
     heading: "How to make a transparent product photo",
     steps: [
@@ -342,7 +352,7 @@ export const guides = {
     ],
     question: "Will the preview background appear in my PNG?",
     answer: "Only if you choose Save with background. Save transparent PNG keeps the background transparent even when you preview the cutout on White or Dark.",
-    related: ["redact", "extract"],
+    related: ["upscale"],
   },
   extract: {
     input: "One image or PDF",
@@ -431,41 +441,123 @@ export const guides = {
   },
 };
 
+const ESC_TEST = /[&<>"]/;
+const ESC_ALL = /[&<>"]/g;
+const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" };
+
 export function escapeHtml(value) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  return ESC_TEST.test(value) ? value.replace(ESC_ALL, (c) => ESC_MAP[c]) : value;
+}
+
+const FREE_OFFER = { "@type": "Offer", price: 0, priceCurrency: "USD" };
+const pageMetaCache = Object.create(null);
+let pageCurr = new Map();
+let pagePrev = new Map();
+let lastPageOrigin;
+let lastPageBucket;
+
+function getPageMeta(id) {
+  let meta = pageMetaCache[id];
+  if (!meta) {
+    const { title, description } = guides[id];
+    const sep = title.indexOf(" | ");
+    meta = {
+      title: title + " | ToolDrawer",
+      name: websiteApps[id] || (sep === -1 ? title : title.slice(0, sep)),
+      description,
+      path: "/" + id,
+      imagePath: "/art/" + id + ".webp",
+    };
+    pageMetaCache[id] = meta;
+  }
+  return meta;
 }
 
 export function pageData(id, origin) {
-  const { title, description } = guides[id];
-  const url = origin + "/" + id;
-  const image = origin + "/art/" + id + ".webp";
-  const name = title.split(" | ")[0];
-  const schema = {
-    "@context": "https://schema.org",
-    "@type": "WebApplication",
-    "@id": url + "#app", name, description, url, image,
-    applicationCategory: "UtilitiesApplication",
-    operatingSystem: "Any modern web browser",
-    isAccessibleForFree: true,
-    offers: { "@type": "Offer", price: 0, priceCurrency: "USD" },
-    isPartOf: { "@id": origin + "/#website" },
+  let bucket;
+  if (typeof origin === "string") {
+    if (origin === lastPageOrigin) {
+      bucket = lastPageBucket;
+      const cached = bucket[id];
+      if (cached !== undefined) return cached;
+    } else {
+      bucket = pageCurr.get(origin);
+      if (bucket === undefined && pagePrev.size > 0) {
+        bucket = pagePrev.get(origin);
+        if (bucket !== undefined) {
+          if (pageCurr.size >= 4) { pagePrev = pageCurr; pageCurr = new Map(); }
+          pageCurr.set(origin, bucket);
+        }
+      }
+      if (bucket !== undefined) {
+        lastPageOrigin = origin;
+        lastPageBucket = bucket;
+        const cached = bucket[id];
+        if (cached !== undefined) return cached;
+      }
+    }
+  }
+  const meta = getPageMeta(id);
+  const url = origin + meta.path;
+  const image = origin + meta.imagePath;
+  const result = {
+    title: meta.title,
+    description: meta.description,
+    url,
+    image,
+    schema: {
+      "@context": "https://schema.org",
+      "@type": "WebApplication",
+      "@id": url + "#app",
+      name: meta.name,
+      description: meta.description,
+      url,
+      image,
+      applicationCategory: "UtilitiesApplication",
+      operatingSystem: "Any modern web browser",
+      isAccessibleForFree: true,
+      offers: FREE_OFFER,
+      isPartOf: { "@id": origin + "/#website" },
+    },
   };
-  return { title: title + " | ToolDrawer", description, url, image, schema };
+  if (typeof origin === "string") {
+    if (!bucket) {
+      if (pageCurr.size >= 4) { pagePrev = pageCurr; pageCurr = new Map(); }
+      bucket = Object.create(null);
+      pageCurr.set(origin, bucket);
+      lastPageOrigin = origin;
+      lastPageBucket = bucket;
+    }
+    bucket[id] = result;
+  }
+  return result;
 }
 
+const guideHtmlCache = Object.create(null);
+
 export function renderGuide(id) {
+  const cached = guideHtmlCache[id];
+  if (cached !== undefined) return cached;
   const { heading, steps, question, answer, related, input, output, limit } = guides[id];
-  return `<h2>${escapeHtml(heading)}</h2>
+  let stepsHtml = "";
+  for (let i = 0; i < steps.length; i++) stepsHtml += "<li>" + escapeHtml(steps[i]) + "</li>";
+  let relatedHtml = "";
+  for (let i = 0; i < related.length; i++) {
+    const key = related[i];
+    relatedHtml += `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`;
+  }
+  const html = `<h2>${escapeHtml(heading)}</h2>
     <dl><div><dt>Input</dt><dd>${escapeHtml(input)}</dd></div>
       <div><dt>Output</dt><dd>${escapeHtml(output)}</dd></div></dl>
-    <ol>${steps.map(step => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
+    <ol>${stepsHtml}</ol>
     <h3>${escapeHtml(question)}</h3>
     <p>${escapeHtml(answer)}</p>
     <details><summary>Example and limits</summary>
       <p>${escapeHtml(examples[id])}</p><p>${escapeHtml(limit)}</p>
     </details>
-    <nav aria-label="Related tools">${related.map(key =>
-      `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`).join("")}</nav>`;
+    <nav aria-label="Related tools">${relatedHtml}</nav>`;
+  guideHtmlCache[id] = html;
+  return html;
 }
 
 // Only needed after the first tool switch, when the guide module loads.
@@ -477,7 +569,7 @@ export function updateGuide(guide, id, name) {
   canonical.href = url;
   document.querySelector('link[type="text/markdown"]').href = url + ".md";
   document.querySelector('meta[name="description"]').content = description;
-  for (const [key, value] of Object.entries({ title, description, url, image, "image:alt": "ToolDrawer " + name + " icon" })) {
+  for (const [key, value] of [["title", title], ["description", description], ["url", url], ["image", image], ["image:alt", "ToolDrawer " + name + " icon"]]) {
     document.querySelector('meta[property="og:' + key + '"]').content = value;
   }
   document.querySelector('script[type="application/ld+json"]').textContent = JSON.stringify(schema);

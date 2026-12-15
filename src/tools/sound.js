@@ -73,7 +73,10 @@ async function denoise(ctx, pcm, model) {
   try {
     // Flush one frame of latency at EOF.
     for (let i = 0; i < pcm.length + size; i += size) {
-      for (let j = 0; j < size; j++) frame[j] = (pcm[i + j] || 0) * 32768;
+      // Reads past the end of a typed array are slow, so pad the last frame instead.
+      const read = Math.min(size, pcm.length - i);
+      for (let j = 0; j < read; j++) frame[j] = (pcm[i + j] || 0) * 32768;
+      if (read < size) frame.fill(0, Math.max(0, read));
       state.processFrame(frame);
       if (i) for (let j = 0; j < size && i + j - size < out.length; j++) out[i + j - size] = frame[j] / 32768;
       if (i % (size * 300) === 0) {

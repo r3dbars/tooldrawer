@@ -25,7 +25,7 @@ test("@desktop @keyboard arrows keep search focused and Enter opens the highligh
     await page.keyboard.press(key);
     await expect(selected).toHaveAttribute("data-tool", tool);
     await expect(drawer.locator('button[data-tool][tabindex="0"]')).toHaveCount(1);
-    await expect(drawer.getByRole("status")).toHaveText(new RegExp("^" + tool + ", \\d+ of \\d+$", "i"));
+    await expect(drawer.getByRole("status")).toHaveText(new RegExp("^" + (tool === "voice" ? "Text to Speech" : "Speech to Text") + ", \\d+ of \\d+$", "i"));
     await expect(search).toBeFocused();
     await expect(search).toHaveValue("speech");
   }

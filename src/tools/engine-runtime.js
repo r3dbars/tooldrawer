@@ -6,10 +6,14 @@ import modelFiles from "./model-files.json" with { type: "json" };
 // runtime, so an MCP resource needs no extra script URL or server round-trip.
 function createRuntime(files, startTransfer, pack, compact, stats = {}) {
   let model;
+  const now = () => performance.now();
+  const org = "onnx-community/";
+  const kokoroId = "Kokoro-82M-v1.0-ONNX";
+  const kokoroUrl = "https://huggingface.co/" + org + kokoroId + "/resolve/main/";
   // Delivery adds download_ms, verify_ms, transfer_kb and mirror_fallback to
   // stats. Report them once, with load time and threads, on the ready event.
   const timing = (began, threads) => {
-    const out = { load_ms: Math.round(performance.now() - began) };
+    const out = { load_ms: Math.round(now() - began) };
     for (const key in stats) out[key] = typeof stats[key] === "number" ? Math.round(stats[key]) : stats[key];
     if (threads) out.threads = threads;
     return out;
@@ -19,11 +23,11 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     if (validated.has(id)) return;
     // Older kokoro-js releases may have cached an HTTP error as valid PCM.
     const path = "voices/" + id + ".bin";
-    const expected = files["Kokoro-82M-v1.0-ONNX"].files[path];
+    const expected = files[kokoroId].files[path];
     if (!expected) throw new Error("Unknown voice");
     try {
       const cache = await caches.open("kokoro-voices");
-      const url = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + path;
+      const url = kokoroUrl + path;
       const response = await cache.match(url);
       if (response) {
         const bytes = await response.arrayBuffer();
@@ -35,9 +39,11 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
   }
   async function load(kind, gpu, progress, began) {
     const voice = kind === "voice";
-    const url = voice
-      ? "https://cdn.jsdelivr.net/npm/kokoro-js@1.2.1/dist/kokoro.web.js"
-      : "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
+    const cdn = "https://cdn.jsdelivr.net/";
+    const fastly = "https://fastly.jsdelivr.net/";
+    const url = cdn + (voice
+      ? "npm/kokoro-js@1.2.1/dist/kokoro.web.js"
+      : "npm/@huggingface/transformers@4.3.1");
     // Kokoro reads this getter before its error handler. The host can deny
     // access in either a worker or the direct fallback. Keep storage disabled.
     try { void self.caches; } catch (denied) {
@@ -47,7 +53,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
         value: { open: async () => { throw denied; } },
       });
     }
-    const importStart = performance.now();
+    const importStart = now();
     let lib;
     try {
       lib = await import(url);
@@ -55,18 +61,18 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       // A failed DNS lookup also breaks the later ONNX module and WASM
       // requests. Keep all three on the same mirror, without moving model
       // data or retrying inference errors.
-      const mirror = path => path.replace("https://cdn.jsdelivr.net/", "https://fastly.jsdelivr.net/");
+      const mirror = path => path.replace(cdn, fastly);
       lib = await import(mirror(url));
       if (voice) {
         // Kokoro 1.2.1 bundles Transformers 3.5.1 and exposes a setter only.
-        lib.env.wasmPaths = "https://fastly.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/";
+        lib.env.wasmPaths = fastly + "npm/@huggingface/transformers@3.5.1/dist/";
       } else {
         const wasm = lib.env.backends.onnx.wasm;
         const { mjs, wasm: binary } = wasm.wasmPaths;
         wasm.wasmPaths = { mjs: mirror(mjs), wasm: mirror(binary) };
       }
     }
-    stats.import_ms = performance.now() - importStart;
+    stats.import_ms = now() - importStart;
     const wasm = lib.env?.backends?.onnx?.wasm;
     if (wasm) {
       wasm.numThreads = self.crossOriginIsolated
@@ -74,13 +80,12 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     }
 
     const sizes = new Map();
-    let lastUpdate = -Infinity, dirty = false;
-    function flush() {
+    let totalBytes = 0, lastUpdate = -Infinity, dirty = false;
+    function flush(t) {
       if (!dirty) return;
       dirty = false;
-      lastUpdate = performance.now();
-      const mb = [...sizes.values()].reduce((a, b) => a + b, 0) / 1e6;
-      progress({ phase: "download", mb, gpu });
+      lastUpdate = t ?? now();
+      progress({ phase: "download", mb: totalBytes / 1e6, gpu });
     }
     const options = {
       device: gpu ? "webgpu" : "wasm",
@@ -88,17 +93,20 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       dtype: gpu ? "fp32" : "q8",
       progress_callback(p) {
         if (p.status !== "progress" || !p.file || !p.loaded) return;
-        if ((sizes.get(p.file) || 0) >= p.loaded) return;
+        const prev = sizes.get(p.file) || 0;
+        if (prev >= p.loaded) return;
         sizes.set(p.file, p.loaded);
+        totalBytes += p.loaded - prev;
         dirty = true;
-        if (performance.now() - lastUpdate >= 120) flush();
+        const t = now();
+        if (t - lastUpdate >= 120) flush(t);
       },
     };
-    const initStart = performance.now();
+    const initStart = now();
     model = voice
-      ? await lib.KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", options)
-      : await lib.pipeline("automatic-speech-recognition", "onnx-community/moonshine-tiny-ONNX", options);
-    stats.init_ms = performance.now() - initStart;
+      ? await lib.KokoroTTS.from_pretrained(org + kokoroId, options)
+      : await lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options);
+    stats.init_ms = now() - initStart;
     flush();
     progress({ phase: "ready", gpu, ...timing(began, gpu ? 0 : wasm?.numThreads) });
   }
@@ -106,20 +114,19 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
   return async ({ kind, gpu, input }, progress, current = () => true) => {
     if (kind === "voice" && input?.quick) {
       if (!model) {
-        const began = performance.now();
+        const began = now();
         model = await compact(true).kitten(input.quick === "kitten08");
-        progress({ phase: "ready", gpu: false, load_ms: Math.round(performance.now() - began) });
+        progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began) });
       }
       if (input.prepare || !current()) return {};
       return pack(await model(input.text, input.voice, current), 24000);
     }
     if (!model) {
-      const began = performance.now();
+      const began = now();
       for (const key in stats) delete stats[key];
       // Overlap the selected weights with the library import on explicit Play.
       const release = kind === "voice" && input?.prepare && startTransfer
-        ? startTransfer("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/" +
-            (gpu ? "model.onnx" : "model_quantized.onnx"))
+        ? startTransfer(kokoroUrl + "onnx/" + (gpu ? "model.onnx" : "model_quantized.onnx"))
         : null;
       try { await load(kind, gpu, progress, began); }
       finally { release?.(); }
@@ -150,12 +157,19 @@ function serve(run) {
   self.postMessage({ started: true });
 }
 
+let defaultBlob;
+const compactBlobs = new WeakMap();
+
 export function makeWorker(compact) {
-  const source = `const files = ${JSON.stringify(modelFiles)};
+  let blob = compact ? compactBlobs.get(compact) : defaultBlob;
+  if (!blob) {
+    blob = new Blob([`const files = ${JSON.stringify(modelFiles)};
     const stats = {};
     const startTransfer = (${installDelivery.toString()})(files,self,stats);
-    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`;
-  const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
+    (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`], { type: "text/javascript" });
+    compact ? compactBlobs.set(compact, blob) : (defaultBlob = blob);
+  }
+  const url = URL.createObjectURL(blob);
   try {
     return new Worker(url, { type: "module", name: "ToolDrawer inference" });
   } finally {
