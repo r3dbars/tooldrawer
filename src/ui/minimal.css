@@ -108,21 +108,18 @@
  .foot .brand{grid-column:1/-1}
 }
 @media(max-width:650px){
- :root{--mast-height:60px;--add-height:43px;--catalog-gap:30px}
+ :root{--mast-height:52px;--add-height:44px;--catalog-gap:20px}
  .mast .nav{gap:11px}
  .catalog-links{gap:13px}
- .welcome .wrap{grid-template-columns:1fr;text-align:center;padding:20px 0 24px}
- .logo-space{max-width:420px;margin:0 auto 16px}
- .welcome h1{font-size:clamp(21px,6.6vw,30px)}
- .open-drawer{width:66%;max-width:260px;margin:18px auto 0;aspect-ratio:1.6}
- .drawer-art{top:42%;left:51%}
+ .welcome .wrap{grid-template-columns:59% 41%;text-align:left;padding:16px 0 26px}
+ .logo-space{max-width:420px;margin:0 0 18px}
+ .welcome h1{font-size:clamp(20px,5.6vw,29px);text-wrap:balance}
+ .open-drawer{width:110%;max-width:270px;margin:0 0 0 -5%;aspect-ratio:1.35}
+ .drawer-art{top:46%;left:52%;width:103%}
  .action-track .btn{font-size:14px;padding-inline:16px}
  #drawer>h2{font-size:clamp(23px,6.95vw,34px)}
- .browse{width:100%;height:auto;margin:18px 0 13px}
- .browse .search{width:100%;max-width:none;height:48px}
- .live{padding:14px;border-radius:17px}
- .live h2{font-size:19px}
- .live p{font-size:13px}
+ .browse{width:100%;height:auto;margin:13px 0 12px}
+ .browse .search{width:100%;max-width:none;height:44px}
  #faq{display:block;padding:40px 0 46px}
  #faq h2{margin-bottom:25px}
  .foot{padding-top:30px}
@@ -132,7 +129,6 @@
 @media(max-width:375px){
  .mast .nav{gap:5px;font-size:12px}
  .catalog-links{gap:10px}
- .live h2{font-size:17px}
  .action-track .btn{font-size:13px;padding-inline:12px}
 }
 @media(max-width:365px){.mast .nav{width:calc(100% - 26px)}}
@@ -219,9 +215,9 @@ html:is(:not([data-arrival]),[data-at-tools]) :is(#sound,.skip),
 @media(max-width:360px){.sheet[data-view] .url .copy{width:100%}}
 
 @media(max-width:700px){
- .grid-live{grid-template-columns:1fr;gap:10px}
- .live{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:14px;padding:14px;border-radius:17px}
- .live img{grid-area:1/1/3/2;align-self:center;width:clamp(46px,14vw,62px);height:auto;margin:0}
+ .grid-live{grid-template-columns:1fr;gap:8px}
+ .live{display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;column-gap:12px;padding:10px 12px;min-height:74px;border-radius:17px}
+ .live img{grid-area:1/1/3/2;align-self:center;width:clamp(44px,12vw,54px);height:auto;margin:0}
  .live h2{align-self:end;font-size:clamp(17px,5vw,21px)}
- .live p{margin-top:4px;font-size:14px}
+ .live p{margin-top:3px;font-size:14px;text-wrap:wrap}
 }

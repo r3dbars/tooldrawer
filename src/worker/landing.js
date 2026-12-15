@@ -80,13 +80,21 @@ function searchText(t) {
     .toLowerCase();
 }
 
+const cardDescriptions = {
+  voice: "Turn a draft into a voiceover.",
+  transcribe: "Get a transcript from audio or video.",
+  cutout: "Save a transparent PNG.",
+  "clean-audio": "Reduce background noise.",
+  upscale: "Make a photo up to 3× larger.",
+};
+
 function liveCard(t, index) {
   const priority = index < 2 ? "" : ' fetchpriority="low"';
   const file = esc(t.art) + ".webp";
   const art = t.art ? `<img src="/art/${file}" srcset="/art/grid/${file} 204w, /art/${file} 360w" sizes="(max-width:960px) 68px, 78px" alt="" width="360" height="360" loading="lazy" decoding="async"${priority}>` : "";
   return `<a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.name)}">
   <h2>${esc(t.name)}</h2>
-  <p>${esc(t.tagline)}</p>
+  <p>${esc(cardDescriptions[t.id] ?? t.tagline)}</p>
   ${art}
 </a>`;
 }
