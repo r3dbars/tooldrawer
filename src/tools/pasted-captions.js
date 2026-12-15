@@ -1,4 +1,5 @@
 const SUBTITLE_RE = /\d\d:\d\d[.,]\d+[^\S\r\n]+-->/;
+const LINE_SEP_RE = /[\u2028\u2029]/;
 const STAMP_RE = /^\[?(?:(\d{1,3}):)?(\d{1,3}):([0-5]\d)(?:[.,](\d{1,3}))?\]?(?:\s+|$)(.*)$/;
 
 function isAsciiSpace(c) {
@@ -109,10 +110,14 @@ function parseStamp(source, s, e) {
     }
   }
 
-  stampWords =
-    p >= e || (e - p >= 3 && source.charCodeAt(p) === 45 && source.charCodeAt(p + 1) === 45 && source.charCodeAt(p + 2) === 62)
-      ? ""
-      : source.slice(p, e);
+  if (p >= e) {
+    stampWords = "";
+  } else {
+    const words = source.slice(p, e);
+    // STAMP_RE ends in `(.*)$`, which cannot cross U+2028 or U+2029. Keep such a line as text.
+    if (LINE_SEP_RE.test(words)) return -1;
+    stampWords = words.startsWith("-->") ? "" : words;
+  }
   return ((hours * 60 + minutes) * 60 + seconds) * 1000 + frac;
 }
 

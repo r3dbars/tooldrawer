@@ -61,6 +61,10 @@ export function corners(t) {
   });
 }
 
+// Sum as (1 + g*s) + h*t and x + ax*s + ex*t, then round like Math.round. Reordering the sums
+// or rounding with (v + 0.5) | 0 picks a neighboring pixel on exact half-pixel ties.
+// (v + HALF) | 0 equals Math.round(v) for -0.5 <= v < 2^31, which covers clamped corners.
+const HALF = 0.49999999999999994;
 function rectifyRaw(srcW, w, k, x, y, ax, ex, by, fy0, g, h, data, outData, src32, out32) {
   const w1 = w - 1,
     k1 = k - 1;
@@ -68,14 +72,14 @@ function rectifyRaw(srcW, w, k, x, y, ax, ex, by, fy0, g, h, data, outData, src3
     let outIdx = 0;
     for (let j = 0; j < k; j++) {
       const t = j / k1;
-      const rowZ = 1 + h * t,
-        rowX = x + ex * t,
-        rowY = y + fy0 * t;
+      const rowZ = h * t,
+        rowX = ex * t,
+        rowY = fy0 * t;
       for (let i = 0; i < w; i++) {
         const s = i / w1;
-        const z = rowZ + g * s;
-        const px = ((rowX + ax * s) / z + 0.5) | 0;
-        const py = ((rowY + by * s) / z + 0.5) | 0;
+        const z = 1 + g * s + rowZ;
+        const px = ((x + ax * s + rowX) / z + HALF) | 0;
+        const py = ((y + by * s + rowY) / z + HALF) | 0;
         out32[outIdx++] = src32[py * srcW + px];
       }
     }
@@ -84,14 +88,14 @@ function rectifyRaw(srcW, w, k, x, y, ax, ex, by, fy0, g, h, data, outData, src3
   let index = 0;
   for (let j = 0; j < k; j++) {
     const t = j / k1;
-    const rowZ = 1 + h * t,
-      rowX = x + ex * t,
-      rowY = y + fy0 * t;
+    const rowZ = h * t,
+      rowX = ex * t,
+      rowY = fy0 * t;
     for (let i = 0; i < w; i++, index += 4) {
       const s = i / w1;
-      const z = rowZ + g * s;
-      const px = Math.round((rowX + ax * s) / z),
-        py = Math.round((rowY + by * s) / z);
+      const z = 1 + g * s + rowZ;
+      const px = Math.round((x + ax * s + rowX) / z),
+        py = Math.round((y + by * s + rowY) / z);
       const offset = (py * srcW + px) << 2;
       outData[index] = data[offset];
       outData[index + 1] = data[offset + 1];
@@ -130,9 +134,9 @@ function rectifyClean(srcW, w, k, x, y, ax, ex, by, fy0, g, h, data, outData, sr
     if (src32) {
       for (let j = jStart; j < jEnd; j++) {
         const t = j / k1;
-        const rowZ = 1 + h * t,
-          rowX = x + ex * t,
-          rowY = y + fy0 * t;
+        const rowZ = h * t,
+          rowX = ex * t,
+          rowY = fy0 * t;
         let outIdx = j * w;
         for (let tx = 0; tx < stride; tx++) {
           const iStart = tx * 48;
@@ -141,17 +145,17 @@ function rectifyClean(srcW, w, k, x, y, ax, ex, by, fy0, g, h, data, outData, sr
           if (cellMax === 255) {
             for (let i = iStart; i < iEnd; i++) {
               const s = i / w1;
-              const z = rowZ + g * s;
-              const px = ((rowX + ax * s) / z + 0.5) | 0;
-              const py = ((rowY + by * s) / z + 0.5) | 0;
+              const z = 1 + g * s + rowZ;
+              const px = ((x + ax * s + rowX) / z + HALF) | 0;
+              const py = ((y + by * s + rowY) / z + HALF) | 0;
               out32[outIdx++] = src32[py * srcW + px];
             }
           } else {
             for (let i = iStart; i < iEnd; i++) {
               const s = i / w1;
-              const z = rowZ + g * s;
-              const px = ((rowX + ax * s) / z + 0.5) | 0;
-              const py = ((rowY + by * s) / z + 0.5) | 0;
+              const z = 1 + g * s + rowZ;
+              const px = ((x + ax * s + rowX) / z + HALF) | 0;
+              const py = ((y + by * s + rowY) / z + HALF) | 0;
               const pix = src32[py * srcW + px];
               out32[outIdx++] = pix;
               const r = pix & 255;
@@ -170,9 +174,9 @@ function rectifyClean(srcW, w, k, x, y, ax, ex, by, fy0, g, h, data, outData, sr
     } else {
       for (let j = jStart; j < jEnd; j++) {
         const t = j / k1;
-        const rowZ = 1 + h * t,
-          rowX = x + ex * t,
-          rowY = y + fy0 * t;
+        const rowZ = h * t,
+          rowX = ex * t,
+          rowY = fy0 * t;
         let index = (j * w) << 2;
         for (let tx = 0; tx < stride; tx++) {
           const iStart = tx * 48;
@@ -180,9 +184,9 @@ function rectifyClean(srcW, w, k, x, y, ax, ex, by, fy0, g, h, data, outData, sr
           let cellMax = light[tileRowOff + tx];
           for (let i = iStart; i < iEnd; i++, index += 4) {
             const s = i / w1;
-            const z = rowZ + g * s;
-            const px = Math.round((rowX + ax * s) / z),
-              py = Math.round((rowY + by * s) / z);
+            const z = 1 + g * s + rowZ;
+            const px = Math.round((x + ax * s + rowX) / z),
+              py = Math.round((y + by * s + rowY) / z);
             const offset = (py * srcW + px) << 2;
             const r = data[offset],
               g0 = data[offset + 1],

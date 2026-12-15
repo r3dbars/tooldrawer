@@ -343,7 +343,6 @@ export function compactWorker() {
 
       const dim = 384;
       const allVectors = new Float32Array(inputLen * dim);
-      const winSum = new Float64Array(dim);
       const result = new Array(inputLen);
       for (let i = 0; i < inputLen; i++) {
         tell("Reading passages…", i / inputLen);
@@ -375,37 +374,17 @@ export function compactWorker() {
           const out = await session.run(feeds);
           const vData = (out.sentence_embedding || out.last_hidden_state).data;
           const vLen = vData.length;
-          if (vLen === dim) {
-            for (let d = 0; d < dim; d++) vector[d] += vData[d];
-          } else {
-            winSum.fill(0);
-            let base = 0;
-            const step4 = dim * 4;
-            for (; base + step4 <= vLen; base += step4) {
-              const b1 = base + dim, b2 = b1 + dim, b3 = b2 + dim;
-              for (let d = 0; d < dim; d += 4) {
-                winSum[d] += vData[base + d] + vData[b1 + d] + vData[b2 + d] + vData[b3 + d];
-                winSum[d + 1] += vData[base + d + 1] + vData[b1 + d + 1] + vData[b2 + d + 1] + vData[b3 + d + 1];
-                winSum[d + 2] += vData[base + d + 2] + vData[b1 + d + 2] + vData[b2 + d + 2] + vData[b3 + d + 2];
-                winSum[d + 3] += vData[base + d + 3] + vData[b1 + d + 3] + vData[b2 + d + 3] + vData[b3 + d + 3];
-              }
-            }
-            for (; base < vLen; base += dim) {
-              for (let d = 0; d < dim; d++) winSum[d] += vData[base + d];
-            }
-            const invRows = dim / vLen;
-            for (let d = 0; d < dim; d++) vector[d] += winSum[d] * invRows;
+          // Keep the float32 rounding of the original mean: add each value
+          // divided by the row count, row by row, straight into the vector.
+          const rows = vLen / dim;
+          for (let j = 0, d = 0; j < vLen; j++) {
+            vector[d] += vData[j] / rows;
+            if (++d === dim) d = 0;
           }
           if (endPos >= lastIdx) break;
         }
-        let sumSq = 0;
-        for (let d = 0; d < dim; d++) {
-          const x = vector[d];
-          sumSq += x * x;
-        }
-        const norm = sumSq > 0 && Number.isFinite(sumSq) ? Math.sqrt(sumSq) : Math.hypot(...vector) || 1;
-        const invNorm = 1 / norm;
-        for (let d = 0; d < dim; d++) vector[d] *= invNorm;
+        const norm = Math.hypot(...vector) || 1;
+        for (let d = 0; d < dim; d++) vector[d] = vector[d] / norm;
         result[i] = vector;
       }
       self.postMessage({ result }, inputLen ? [allVectors.buffer] : []);

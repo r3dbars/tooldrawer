@@ -532,3 +532,79 @@ test("captionView supports incremental search narrowing, reset and paginated Sho
     restore();
   }
 });
+
+// ---------------------------------------------------------------------------
+// 5. Regressions: results must match the pre-optimization code exactly
+// ---------------------------------------------------------------------------
+test("compactWorker mean pooling keeps the original float32 rounding", async () => {
+  // A line longer than one 208-token window runs several windows with different row counts.
+  const line = Array.from({ length: 300 }, (_, i) => (i % 3 ? "hi" : "hey")).join(" ");
+  const inputs = ["hello world", line];
+  const { result } = await invokeSerializedWorker("cluster", inputs);
+
+  // Original algorithm: add each value divided by the row count straight into a
+  // Float32Array, then divide by Math.hypot of the whole vector.
+  const tokenizer = new globalThis.__TD_TEST_WORKER_MOCK__.Tokenizer();
+  inputs.forEach((text, k) => {
+    const { ids } = tokenizer.encode(text);
+    const vector = new Float32Array(384);
+    for (let pos = 1; pos < ids.length - 1; pos += 176) {
+      const part = [ids[0], ...ids.slice(pos, Math.min(ids.length - 1, pos + 208)), ids.at(-1)];
+      const rows = part.length;
+      for (let j = 0; j < rows * 384; j++) {
+        const value = Math.fround(((part[Math.floor(j / 384)] + (j % 384)) % 13) * 0.1 - 0.5);
+        vector[j % 384] += value / rows;
+      }
+      if (pos + 208 >= ids.length - 1) break;
+    }
+    const norm = Math.hypot(...vector) || 1;
+    assert.deepEqual(Array.from(result[k]), Array.from(vector.map((v) => v / norm)), `line ${k}`);
+  });
+});
+
+test("pastedCaptions keeps a stamped line with U+2028 or U+2029 in its words as text", () => {
+  for (const sep of ["\u2028", "\u2029"]) {
+    assert.deepEqual(pastedCaptions("0:01 first\n0:05 second" + sep + "half"), [
+      { ms: 1000, text: "first 0:05 second" + sep + "half" },
+    ]);
+  }
+  // A separator right after the stamp is still whitespace.
+  assert.deepEqual(pastedCaptions("0:05\u2028words"), [{ ms: 5000, text: "words" }]);
+});
+
+test("youtubeId accepts every link the URL parser maps to YouTube", () => {
+  const id = "abcDE123_-4";
+  for (const link of [
+    "https:youtu.be/" + id,
+    "https:/youtu.be/" + id,
+    "https://\uff59\uff4f\uff55\uff54\uff55.\uff42\uff45/" + id,
+    "https://you\u00adtu.be/" + id,
+    "https://www.\uff59\uff4f\uff55\uff54\uff55\uff42\uff45.com/watch?v=" + id,
+  ]) assert.equal(youtubeId(link), id, JSON.stringify(link));
+  for (const text of ["https:youtu.be/" + id.slice(1), "hello there, no link here", "https://example.com/" + id])
+    assert.equal(youtubeId(text), null, JSON.stringify(text));
+});
+
+test("quoteReview previews do not split a Prepend character from the next letter", () => {
+  const restore = installMinimalDom();
+  try {
+    const prefix = "a".repeat(30) + "\u0600 " + "b".repeat(47);
+    const suffix = "c".repeat(47) + "\u06001" + "d".repeat(20);
+    const target = "target phrase";
+    const details = quoteReview(() => prefix + target + suffix);
+    const quote = details.children[2];
+    const context = details.children[4];
+    quote.value = target;
+    quote.oninput();
+
+    const seg = new Intl.Segmenter();
+    const { index, segment } = seg.segment(prefix).containing(prefix.length - 48 - 1);
+    const expectedBefore = "…" + prefix.slice(index + segment.length);
+    const expectedAfter = suffix.slice(0, seg.segment(suffix).containing(48).index) + "…";
+    assert.equal(expectedBefore, "…" + "b".repeat(47));
+    assert.equal(expectedAfter, "c".repeat(47) + "…");
+    assert.equal(context.textContent, expectedBefore + target + expectedAfter);
+  } finally {
+    restore();
+  }
+});

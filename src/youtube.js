@@ -2,7 +2,7 @@ const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 const FAST_YT_RE =
   /^https:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?v=([A-Za-z0-9_-]{11})(?:&(?!(?:[^#]*&)?v(?:=|&|#|$))[^\x00-\x20#%\\]*)?|(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})\/?(?:\?[^\x00-\x20#\\]*)?)|youtu\.be\/([A-Za-z0-9_-]{11})\/?(?:\?[^\x00-\x20#\\]*)?)(?:#[^\x00-\x1f]*)?$/;
 const HAS_YOUTU_RE = /youtu/i;
-const SPECIAL_URL_CHAR_RE = /[\x00-\x1f%]/;
+const SPECIAL_URL_CHAR_RE = /[^\x20-\x7e]|%/;
 
 // Keep share tokens, playlist IDs and tracking parameters out of lookups.
 export const validVideoId = id => typeof id === "string" && VIDEO_ID_RE.test(id);
@@ -20,15 +20,17 @@ function isYoutubeHost(host) {
 export function youtubeId(input) {
   if (typeof input !== "string" || input.length > 2048) return null;
   const trimmed = input.trim();
-  if (trimmed.length < 28) return null;
 
   const fast = FAST_YT_RE.exec(trimmed);
   if (fast) return fast[1] || fast[2] || fast[3];
 
   // Fast reject strings that cannot parse into an https:// YouTube URL without throwing.
+  // Only plain ASCII without % reaches the URL parser unchanged. The parser maps
+  // full-width letters, drops soft hyphens and decodes % in hosts, so anything
+  // else takes the full path. "https:youtu.be/" plus an ID is the shortest match.
   if (!SPECIAL_URL_CHAR_RE.test(trimmed)) {
     const c0 = trimmed.charCodeAt(0) | 32;
-    if (c0 !== 104 || trimmed.slice(0, 6).toLowerCase() !== "https:" || !HAS_YOUTU_RE.test(trimmed)) {
+    if (trimmed.length < 26 || c0 !== 104 || trimmed.slice(0, 6).toLowerCase() !== "https:" || !HAS_YOUTU_RE.test(trimmed)) {
       return null;
     }
   }
