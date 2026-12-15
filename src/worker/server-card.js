@@ -26,3 +26,6 @@ export const aiCatalog = {
     },
   ],
 };
+
+export const serverCardJson = JSON.stringify(serverCard);
+export const aiCatalogJson = JSON.stringify(aiCatalog);
