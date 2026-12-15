@@ -2,6 +2,10 @@ import { el, button, line, save } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import { infer } from "./inference.js";
 
+const LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+const GRAY32 = new Uint32Array(256);
+for (let i = 0; i < 256; i++) GRAY32[i] = 0xff000000 | (i << 16) | (i << 8) | i;
+
 function canvas(w, h) {
   const c = el("canvas", "photo-preview");
   c.width = w;
@@ -17,13 +21,13 @@ function range(label, min, max, value, oninput) {
   return { wrap, field };
 }
 function pixels(c) {
-  return c.getContext("2d").getImageData(0, 0, c.width, c.height);
+  return c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height);
 }
 function fit(original, max, multiple = 1) {
   const scale = Math.min(1, max / Math.max(original.width, original.height));
   const size = (n) => multiple * Math.max(1, Math.round((n * scale) / multiple));
   const photo = canvas(size(original.width), size(original.height));
-  photo.getContext("2d").drawImage(original, 0, 0, photo.width, photo.height);
+  photo.getContext("2d", { willReadFrequently: true }).drawImage(original, 0, 0, photo.width, photo.height);
   return photo;
 }
 function download(ctx, c, name) {
@@ -44,18 +48,148 @@ export async function trace(ctx, file) {
   original.width = 0;
   const { width, height } = photo;
   const edges = await infer(ctx, "trace", { width, height, rgb: pixels(photo).data });
-  ctx.measure?.("trace_blank_outline", 1, edges.some((v) => v > 0.53) ? 0 : 1);
+  const n = edges.length;
+  let hasEdge = false;
+  for (let i = 0; i < n; i++) {
+    if (edges[i] > 0.53) {
+      hasEdge = true;
+      break;
+    }
+  }
+  ctx.measure?.("trace_blank_outline", 1, hasEdge ? 0 : 1);
   const outline = canvas(width, height);
-  const g = outline.getContext("2d");
+  const g = outline.getContext("2d", { willReadFrequently: true });
   const paper = g.createImageData(width, height);
+  const data = paper.data;
+  const u32 = LE && (data.byteOffset & 3) === 0 ? new Uint32Array(data.buffer, data.byteOffset, n) : null;
+  const clampByte = new Uint8ClampedArray(1);
+  // Detail slider max (95) gives threshold = 0.29; bucket pixels above that floor once
+  // so draw() writes white/full-ink bands branchlessly without scanning white background.
+  const minThreshold = 0.29,
+    buckets = 64,
+    bucketScale = 62 / (1.06 - minThreshold);
+  let activeCount = 0;
+  for (let i = 0; i < n; i++) if (!(edges[i] <= minThreshold)) activeCount++;
+  let bIdx = null,
+    bVal = null,
+    bStarts = null;
+  if (u32 && activeCount < (n * 3) >> 2) {
+    const counts = new Int32Array(buckets);
+    for (let i = 0; i < n; i++) {
+      const v = edges[i];
+      if (v <= minThreshold) continue;
+      let b = 63;
+      if (v === v) {
+        const raw = Math.floor((v - minThreshold) * bucketScale);
+        if (raw >= 0 && raw < 63) b = raw;
+      }
+      counts[b]++;
+    }
+    bStarts = new Int32Array(buckets + 1);
+    for (let b = 0; b < buckets; b++) bStarts[b + 1] = bStarts[b] + counts[b];
+    bIdx = new Int32Array(activeCount);
+    bVal = new Float32Array(activeCount);
+    const cursor = new Int32Array(bStarts.subarray(0, buckets));
+    for (let i = 0; i < n; i++) {
+      const v = edges[i];
+      if (v <= minThreshold) continue;
+      let b = 63;
+      if (v === v) {
+        const raw = Math.floor((v - minThreshold) * bucketScale);
+        if (raw >= 0 && raw < 63) b = raw;
+      }
+      const pos = cursor[b]++;
+      bIdx[pos] = i;
+      bVal[pos] = v;
+    }
+    u32.fill(0xffffffff);
+  } else if (!u32) {
+    for (let p = 3; p < data.length; p += 4) data[p] = 255;
+  }
+  let dirtyFull = false;
   const detail = range("Detail", 1, 95, 55, draw),
     ink = range("Ink", 20, 100, 90, draw);
   function draw() {
     const threshold = 0.86 - Number(detail.field.value) * 0.006;
-    for (let i = 0; i < edges.length; i++) {
-      const edge = Math.max(0, Math.min(1, (edges[i] - threshold) * 5));
-      paper.data.fill(255 - edge * Number(ink.field.value) * 2.55, 4 * i, 4 * i + 3);
-      paper.data[4 * i + 3] = 255;
+    const inkVal = Number(ink.field.value);
+    if (u32) {
+      clampByte[0] = 255 - inkVal * 2.55;
+      const full32 = GRAY32[clampByte[0]];
+      if (bIdx && threshold >= minThreshold) {
+        if (dirtyFull) {
+          u32.fill(0xffffffff);
+          dirtyFull = false;
+        }
+        const loB = Math.max(0, Math.min(62, Math.floor((threshold - minThreshold) * bucketScale) - 1));
+        const hiB = Math.max(0, Math.min(63, Math.ceil((threshold + 0.2 - minThreshold) * bucketScale) + 1));
+        const whiteEnd = bStarts[loB];
+        for (let k = 0; k < whiteEnd; k++) u32[bIdx[k]] = 0xffffffff;
+        const transEnd = bStarts[hiB];
+        for (let k = whiteEnd; k < transEnd; k++) {
+          const e = bVal[k],
+            i = bIdx[k];
+          if (e <= threshold) u32[i] = 0xffffffff;
+          else {
+            const edge = (e - threshold) * 5;
+            if (edge >= 1) u32[i] = full32;
+            else {
+              const p = i << 2;
+              const v = 255 - edge * inkVal * 2.55;
+              data[p] = v;
+              data[p + 1] = v;
+              data[p + 2] = v;
+            }
+          }
+        }
+        const fullEnd = bStarts[63];
+        for (let k = transEnd; k < fullEnd; k++) u32[bIdx[k]] = full32;
+        for (let k = fullEnd; k < activeCount; k++) {
+          const e = bVal[k],
+            i = bIdx[k];
+          if (e !== e) u32[i] = 0xff000000;
+          else if (e <= threshold) u32[i] = 0xffffffff;
+          else {
+            const edge = (e - threshold) * 5;
+            if (edge >= 1) u32[i] = full32;
+            else {
+              const p = i << 2;
+              const v = 255 - edge * inkVal * 2.55;
+              data[p] = v;
+              data[p + 1] = v;
+              data[p + 2] = v;
+            }
+          }
+        }
+      } else {
+        dirtyFull = true;
+        u32.fill(0xffffffff);
+        for (let i = 0; i < n; i++) {
+          const e = edges[i];
+          if (e <= threshold) continue;
+          const edge = (e - threshold) * 5;
+          if (edge >= 1) {
+            u32[i] = full32;
+          } else {
+            const p = i << 2;
+            const v = 255 - edge * inkVal * 2.55;
+            data[p] = v;
+            data[p + 1] = v;
+            data[p + 2] = v;
+          }
+        }
+      }
+    } else {
+      const fullVal = 255 - inkVal * 2.55;
+      for (let i = 0, p = 0; i < n; i++, p += 4) {
+        const d = edges[i] - threshold;
+        if (d <= 0) {
+          data[p] = data[p + 1] = data[p + 2] = 255;
+        } else {
+          const edge = d * 5;
+          const v = edge >= 1 ? fullVal : 255 - edge * inkVal * 2.55;
+          data[p] = data[p + 1] = data[p + 2] = v;
+        }
+      }
     }
     g.putImageData(paper, 0, 0);
   }
@@ -92,20 +226,55 @@ export async function trace(ctx, file) {
 // MI-GAN uses a white keep mask. Expand its working area but apply the
 // generated pixels only to the user's original selection, including taps.
 export function composite(data, output, mask, measure) {
-  const n = mask.length / 4;
-  let marked = 0, changed = 0;
-  for (let i = 0; i < n; i++) {
-    if (!mask[i * 4 + 3]) continue;
-    marked++;
-    let differs = false;
-    for (let c = 0; c < 3; c++) {
-      const value = output[i + c * n];
-      if (measure && Math.abs(data[i * 4 + c] - value) > 1) differs = true;
-      data[i * 4 + c] = value;
+  const n = mask.length >>> 2;
+  const n2 = n + n;
+  const mask32 =
+    LE && mask.buffer instanceof ArrayBuffer && (mask.byteOffset & 3) === 0
+      ? new Uint32Array(mask.buffer, mask.byteOffset, n)
+      : null;
+  if (measure) {
+    let marked = 0, changed = 0;
+    if (mask32) {
+      for (let i = 0; i < n; i++) {
+        if (!(mask32[i] >>> 24)) continue;
+        marked++;
+        const p = i << 2;
+        const v0 = output[i], v1 = output[i + n], v2 = output[i + n2];
+        const d0 = data[p] - v0, d1 = data[p + 1] - v1, d2 = data[p + 2] - v2;
+        if (d0 > 1 || d0 < -1 || d1 > 1 || d1 < -1 || d2 > 1 || d2 < -1) changed++;
+        data[p] = v0;
+        data[p + 1] = v1;
+        data[p + 2] = v2;
+      }
+    } else {
+      for (let i = 0, p = 0; i < n; i++, p += 4) {
+        if (!mask[p + 3]) continue;
+        marked++;
+        const v0 = output[i], v1 = output[i + n], v2 = output[i + n2];
+        const d0 = data[p] - v0, d1 = data[p + 1] - v1, d2 = data[p + 2] - v2;
+        if (d0 > 1 || d0 < -1 || d1 > 1 || d1 < -1 || d2 > 1 || d2 < -1) changed++;
+        data[p] = v0;
+        data[p + 1] = v1;
+        data[p + 2] = v2;
+      }
     }
-    if (differs) changed++;
+    measure("erase_unchanged_selection", 1, marked && changed / marked < 0.05 ? 1 : 0);
+  } else if (mask32) {
+    for (let i = 0; i < n; i++) {
+      if (!(mask32[i] >>> 24)) continue;
+      const p = i << 2;
+      data[p] = output[i];
+      data[p + 1] = output[i + n];
+      data[p + 2] = output[i + n2];
+    }
+  } else {
+    for (let i = 0, p = 0; i < n; i++, p += 4) {
+      if (!mask[p + 3]) continue;
+      data[p] = output[i];
+      data[p + 1] = output[i + n];
+      data[p + 2] = output[i + n2];
+    }
   }
-  measure?.("erase_unchanged_selection", 1, marked && changed / marked < 0.05 ? 1 : 0);
 }
 export async function erase(ctx, file) {
   const source = await raster(file, true);
@@ -117,7 +286,7 @@ export async function erase(ctx, file) {
   preview.classList.add("brush");
   preview.setAttribute("aria-label", "Paint over the object to erase");
   const g = preview.getContext("2d"),
-    m = mask.getContext("2d");
+    m = mask.getContext("2d", { willReadFrequently: true });
   const strokes = [];
   let pointer,
     finished = false;
@@ -146,18 +315,18 @@ export async function erase(ctx, file) {
     g.globalAlpha = 1;
     go.disabled = undo.disabled = clear.disabled = !strokes.length;
   }
-  function pos(e) {
-    const rect = preview.getBoundingClientRect();
+  function pos(e, rect = preview.getBoundingClientRect()) {
     return [((e.clientX - rect.left) * width) / rect.width, ((e.clientY - rect.top) * height) / rect.height];
   }
   preview.onpointerdown = (e) => {
     if (finished || pointer != null || e.button !== 0) return;
     preview.setPointerCapture((pointer = e.pointerId));
+    const rect = preview.getBoundingClientRect();
     const path = new Path2D(),
-      [x, y] = pos(e);
+      [x, y] = pos(e, rect);
     path.moveTo(x, y);
     path.lineTo(x + 0.01, y);
-    strokes.push({ path, r: (Number(size.field.value) * width) / preview.getBoundingClientRect().width });
+    strokes.push({ path, r: (Number(size.field.value) * width) / rect.width });
     draw();
   };
   preview.onpointermove = (e) => {
@@ -190,8 +359,15 @@ export async function erase(ctx, file) {
       selection = pixels(mask);
     draw(Math.max(6, Math.ceil(Math.max(width, height) / 512) * 6));
     const expanded = pixels(mask).data;
-    const keep = new Uint8Array(width * height);
-    for (let i = 0; i < keep.length; i++) keep[i] = expanded[i * 4 + 3] ? 0 : 255;
+    const n = width * height;
+    const keep = new Uint8Array(n);
+    keep.fill(255);
+    if (LE && (expanded.byteOffset & 3) === 0) {
+      const exp32 = new Uint32Array(expanded.buffer, expanded.byteOffset, n);
+      for (let i = 0; i < n; i++) if (exp32[i] >>> 24) keep[i] = 0;
+    } else {
+      for (let i = 0, p = 3; i < n; i++, p += 4) if (expanded[p]) keep[i] = 0;
+    }
     draw();
     const result = await infer(job, "erase", { width, height, rgb: original.data, mask: keep });
     job.signal.throwIfAborted();
@@ -211,7 +387,7 @@ export async function upscale(ctx, file) {
   const source = await raster(file, false, (width, height) => {
     if (Math.max(width, height) > 1024 || width * height > 600000)
       throw Error("Try a smaller crop. Use up to 1,024 pixels per side and 600,000 pixels total.");
-  });
+  }, true);
   const { width, height } = source;
   try {
     const luma = await infer(ctx, "upscale", { width, height, rgb: pixels(source).data });
@@ -219,11 +395,14 @@ export async function upscale(ctx, file) {
     ctx.measure?.("upscale_invalid_detail", 1, luma.length === width * height * 9 ? 0 : 1);
     const photo = canvas(width * 3, height * 3);
     photo.className = "";
-    const g = photo.getContext("2d");
+    const g = photo.getContext("2d", { willReadFrequently: true });
     g.imageSmoothingQuality = "high";
     g.drawImage(source, 0, 0, photo.width, photo.height);
     const base = pixels(photo);
     const adjusted = g.createImageData(photo.width, photo.height);
+    const p = base.data, q = adjusted.data;
+    const n = p.length >>> 2;
+    let baseDiff = null;
     const viewport = el("div", "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
@@ -275,14 +454,39 @@ export async function upscale(ctx, file) {
       // Replace only luminance. Keep interpolated chroma and transparency,
       // fading the correction at translucent edges to avoid a dark fringe.
       const strength = Number(detail.field.value) / 100;
-      const p = base.data, q = adjusted.data;
-      for (let k = 0, i = 0; k < p.length; k += 4, i++) {
-        const delta = (luma[i] - (0.299 * p[k] + 0.587 * p[k + 1] + 0.114 * p[k + 2])) *
-          strength * p[k + 3] / 255;
-        q[k] = p[k] + delta;
-        q[k + 1] = p[k + 1] + delta;
-        q[k + 2] = p[k + 2] + delta;
-        q[k + 3] = p[k + 3];
+      if (!baseDiff) {
+        baseDiff = new Float64Array(n);
+        for (let i = 0, k = 0; i < n; i++, k += 4) {
+          const r = p[k], g0 = p[k + 1], b = p[k + 2], a = p[k + 3];
+          const bd = ((luma[i] - (0.299 * r + 0.587 * g0 + 0.114 * b)) * a) / 255;
+          baseDiff[i] = bd;
+          const delta = bd * strength;
+          q[k] = r + delta;
+          q[k + 1] = g0 + delta;
+          q[k + 2] = b + delta;
+          q[k + 3] = a;
+        }
+      } else if (strength === 0) {
+        q.set(p);
+      } else {
+        const n2 = n & ~1;
+        let i = 0, k = 0;
+        for (; i < n2; i += 2, k += 8) {
+          const d0 = baseDiff[i] * strength;
+          const d1 = baseDiff[i + 1] * strength;
+          q[k] = p[k] + d0;
+          q[k + 1] = p[k + 1] + d0;
+          q[k + 2] = p[k + 2] + d0;
+          q[k + 4] = p[k + 4] + d1;
+          q[k + 5] = p[k + 5] + d1;
+          q[k + 6] = p[k + 6] + d1;
+        }
+        if (i < n) {
+          const d0 = baseDiff[i] * strength;
+          q[k] = p[k] + d0;
+          q[k + 1] = p[k + 1] + d0;
+          q[k + 2] = p[k + 2] + d0;
+        }
       }
       show(false);
     }
@@ -291,7 +495,7 @@ export async function upscale(ctx, file) {
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
         " px. Check fine edges and lettering at full size."),
       dimensions, line(zoom, saveButton));
-    ctx.cleanup(() => { photo.width = 0; });
+    ctx.cleanup(() => { photo.width = 0; baseDiff = null; });
   } finally {
     source.width = 0;
   }
