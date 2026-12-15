@@ -29,8 +29,7 @@ async function mountVoice(page, request) {
   return app;
 }
 
-// The embedded panel and Play button use gradients, so backgroundColor alone
-// is transparent. Check the foreground against every opaque stop underneath.
+// Check the foreground against every opaque stop on gradient backgrounds.
 async function expectContrast(locator, minimum) {
   await expect(locator).toBeVisible();
   const contrast = await locator.evaluate(el => {
@@ -128,6 +127,8 @@ test("@design @mcp @embedded Voice preserves edits, selection and control hierar
       await expect(selected).toHaveText("Classic");
       await expectContrast(selected, 4.5);
       await expect(play).toBeEnabled();
+      await expect(play.locator(".cap")).toHaveCSS("background-color", "rgb(255, 99, 43)");
+      await expectContrast(play.locator(".cap"), 4.5);
       await expectContrast(play.locator(".i-play"), 3);
       await expect(speed).toBeVisible();
       expect(await fontSize(text)).toBeGreaterThan(await fontSize(selected));

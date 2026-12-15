@@ -40,7 +40,6 @@
     border:0;border-radius:12px;background:transparent;box-shadow:none;
     color:#29172f;font:700 15px/1 var(--sans);
   }
-  :is([data-panel=voice],[data-panel=transcribe]) .transport button.play{--face:#ff7927;--wall:#bf460b;color:#321820}
   :is([data-panel=voice],[data-panel=transcribe]) .transport button.wav{--face:#80469a;--wall:#4c295c;color:white}
   :is([data-panel=voice],[data-panel=transcribe]) .transport button:disabled{opacity:.68;filter:saturate(.4)}
   :is([data-panel=voice],[data-panel=transcribe]) .transport button:not(#tx-cancel)::before{
@@ -55,7 +54,6 @@
     box-shadow:inset 0 2px 2px #ffffffbc,inset 0 -2px 3px #2a0a2440,inset 2px 0 2px #ffffff45,0 1px 2px #240e2530;
     transition:transform 155ms cubic-bezier(.3,.06,.28,1),filter 155ms ease;
   }
-  .transport .play .cap{display:grid;place-items:center}
   .transport [data-down] .cap{
     transform:translateY(calc(var(--travel) - 2px));filter:brightness(.92);
     transition:transform 96ms cubic-bezier(.28,.16,.46,1),filter 96ms ease;
@@ -144,7 +142,6 @@
   .app .hd button#sound[aria-pressed]{background:transparent;box-shadow:none;border:none}
   .voice-row button.hear{border:0}
   #v-playBtn.play:not(.is-playing) .i-pause,#v-playBtn.play:not(.is-loading) .i-spin,#v-playBtn:is(.is-playing,.is-loading) .i-play{display:none}
-  #v-playBtn.play .cap{background:linear-gradient(#dc4d14,#c54009)}
   #v-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   @container split-voice (max-width:330px){#v-keys{grid-template-columns:1fr}}
   .voice-row{display:flex;align-items:center;border:1px solid var(--line);border-radius:15px;padding:4px;background:var(--card)}
@@ -158,10 +155,10 @@
   .app [data-panel=voice] :is(.deck,.voices,.transport){margin:14px var(--pad)}
   .app [data-panel=voice] .deck{touch-action:pan-y;cursor:pointer;border-radius:17px;background:linear-gradient(162deg,#37177d,#5424df 62%,#481ac0);box-shadow:inset 0 0 0 2px #351289,inset 0 5px 8px #24095699}
   :is([data-panel=voice],[data-panel=transcribe]) .transport{gap:4px;padding:5px;--travel:8px;--height:60px;background:#2b1e3c;border-radius:17px}
-  :is([data-panel=voice],[data-panel=transcribe]) .transport button.play{--face:#ff632b;--wall:#e44712;color:white;font-size:18px;font-weight:800}
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button.play{--face:var(--action-orange);--wall:#e44712;color:#241c36;font-size:18px;font-weight:800}
+  .transport .play .cap{background:var(--face)}
   :is([data-panel=voice],[data-panel=transcribe]) .transport button.wav{--face:#5324df;--wall:#351880}
   :is([data-panel=voice],[data-panel=transcribe]) .transport button#v-speed{--face:#fffaf2;--wall:#b9a994;font-size:16px;color:#241c36;box-shadow:none;background:none}
-  .transport #v-playBtn .cap{display:flex}
   #v-playBtn[aria-label=Play] .cap:after{content:"Play"}
   #v-playBtn[aria-label=Pause] .cap:after{content:"Pause"}
 }

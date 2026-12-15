@@ -1,5 +1,5 @@
 import { createDrawer } from "./intro-drawer.js";
-import { closePose, drawerLayers, placeTargets, restingDrawer } from "./drawer-layers.js";
+import { closePose, drawerLayers, openingDuration, placeTargets, restingDrawer } from "./drawer-layers.js";
 
 const clamp = value => Math.max(0, Math.min(1, value));
 
@@ -14,6 +14,10 @@ export function initDrawerPlay(artwork, reduced, schedule) {
   let paint, width, last = 0, playing = false, lastTime;
   let layout, layers, range;
   const visible = new Set();
+  const root = document.documentElement;
+  let opening = !root.dataset.arrival && !location.hash && !reduced.matches &&
+    performance.getEntriesByType("navigation")[0]?.type !== "back_forward";
+  let started;
 
   // The transparent buttons share the camera with the art. Translate their
   // 44px hit areas without laying out four new boxes on every scroll tick.
@@ -40,6 +44,7 @@ export function initDrawerPlay(artwork, reduced, schedule) {
     // The current frame may be resting on a hover, with no more ticks due.
     // Never leave that hover or half a tap frozen on the canvas.
     lastTime = undefined;
+    opening = false;
     for (const effect of effects) {
       effect.start = null;
       effect.level = 0;
@@ -103,8 +108,7 @@ export function initDrawerPlay(artwork, reduced, schedule) {
     near.observe(canvas);
   } else resize.observe(canvas);
 
-  // Scroll, focus, taps and hover share one animation frame. The first tile
-  // starts descending at 1440. Before then every pixel is identical.
+  // Scroll, focus, taps and hover share one animation frame.
   function draw(progress, now, next = layout) {
     closing = progress;
     layout = next;
@@ -127,7 +131,21 @@ export function initDrawerPlay(artwork, reduced, schedule) {
       }
       lastTime = undefined;
     }
-    const { time, open } = closePose(closing);
+    // Start with the first paint. A swipe can catch the drawer mid-rise
+    // and take over at exactly the same pose, without delaying the scroll.
+    let progressToPaint = closing;
+    if (opening) {
+      started ??= now;
+      const remaining = 1 - clamp((now - started) / openingDuration);
+      if (remaining <= closing || root.dataset.arrival || location.hash || document.hidden) {
+        opening = false;
+        lastTime = undefined;
+      } else {
+        progressToPaint = remaining;
+        schedule();
+      }
+    }
+    const { time, open } = closePose(progressToPaint);
     const moved = time !== lastTime;
     if (!moved && !playing) return;
     lastTime = time;
@@ -148,7 +166,7 @@ export function initDrawerPlay(artwork, reduced, schedule) {
 
     // Use the original live illustration for hover, focus and tap feedback.
     // During ordinary scrolling only the browser's layer transforms change.
-    const layered = layers && !effects.some(e => e.level || e.start !== null);
+    const layered = layers && !opening && !effects.some(e => e.level || e.start !== null);
     canvas.parentElement.toggleAttribute("data-layered", !!layered);
     if (layered) {
       if (moved) placeTargets(ctx, target, time, open);
@@ -156,7 +174,8 @@ export function initDrawerPlay(artwork, reduced, schedule) {
       const handle = effects[3];
       const nudge = Math.sin(handle.pulse * Math.PI) ** 2;
       const travel = open + .026 * handle.level + .075 * nudge * (1 - 2 * open);
-      paint({ ...restingDrawer, open: travel, time, effects, target: moved ? target : null });
+      paint({ ...restingDrawer, open: travel, time, waveTime: opening ? time : restingDrawer.waveTime,
+        effects, target: moved ? target : null });
     }
     if (moved) controls.forEach((button, i) => {
       const hidden = !visible.has(i);

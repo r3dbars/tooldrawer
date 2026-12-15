@@ -1,12 +1,15 @@
 import { camera, tilePose } from "./intro-drawer.js";
 
-export const restingDrawer = { size: 4.33, stem: 0, compact: 0, waveTime: 1180, angle: 1, flat: 0 };
+// Use the opening half of the title animation in both directions. Leave
+// enough space between the three rises to read each icon in the banner.
+export const openingDuration = 1180; // 455 ms lead + 2 × 150 ms stagger + 425 ms rise
+export const restingDrawer = { size: 4.33, stem: 0, compact: 0, waveTime: openingDuration, stagger: 150, angle: 1, flat: 0 };
 const { ca, sa, sp, cp, project } = camera(restingDrawer.angle);
 
 export function closePose(progress) {
-  const time = Math.max(1440, 1334 + progress * (2150 - 1334));
-  const slide = Math.min(1, Math.max(0, (time - 1690) / 460));
-  return { time, open: 1 - slide * slide * (3 - 2 * slide) };
+  const time = (1 - progress) * openingDuration;
+  const slide = Math.min(1, Math.max(0, (time - 60) / 540));
+  return { time, open: slide * slide * (3 - 2 * slide) };
 }
 
 // Bounds in drawer coordinates, including the highlights and outer edges.
@@ -87,7 +90,7 @@ export function drawerLayers(ctx, width, paint, range) {
   }), options);
   for (const i of [-1, 1, 0]) {
     parts.get(i).animate(frames.map(({ time }) => {
-      const { u, v, side, tilt, lift } = tilePose(i, time, -68, project);
+      const { u, v, side, tilt, lift } = tilePose(i, time, -68, project, restingDrawer.stagger);
       return {
         transform: `translate3d(${u * unit}px,${v * unit}px,0) rotate(${tilt}rad) scale(${side / 40})`,
         opacity: Number(lift > .001),
@@ -104,7 +107,7 @@ export function placeTargets(ctx, target, time, open) {
   ctx.save();
   ctx.scale(restingDrawer.size, restingDrawer.size);
   for (const i of [-1, 1, 0]) {
-    const { u, v, tilt, side, lift } = tilePose(i, time, z, project);
+    const { u, v, tilt, side, lift } = tilePose(i, time, z, project, restingDrawer.stagger);
     if (lift <= .6) continue;
     ctx.save();
     ctx.translate(u, v);

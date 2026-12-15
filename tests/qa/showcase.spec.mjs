@@ -4,19 +4,30 @@ async function returningVisitor(page) {
   await page.addInitScript(() => localStorage.setItem("td-intro-seen", "1"));
 }
 
-async function pauseIntro(page) {
+async function pauseHome(page) {
   await page.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
   await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
   await page.goto("/");
+}
+
+async function pauseIntro(page) {
+  await pauseHome(page);
   await expect(page.locator(".word.running")).toBeVisible();
 }
 
-test("@showcase the three tool icons peek out, then the drawer becomes the first letter", async ({ page }) => {
-  await pauseIntro(page);
-  const canvas = page.locator(".word canvas");
-  await page.clock.fastForward(930);
+async function scrollPausedPage(page, top) {
+  // Wait for Chrome to deliver the native scroll before ticking the paused RAF.
+  await page.evaluate(top => new Promise(resolve => {
+    if (scrollY === top) return resolve();
+    window.addEventListener("scroll", () => resolve(), { once: true });
+    scrollTo({ top, behavior: "instant" });
+  }), top);
+  await page.clock.runFor(64);
+}
+
+function paintedTiles(canvas) {
   // Sample the painted pixels, so an empty drawer or missing icons fail the test.
-  const countTiles = () => canvas.evaluate(el => {
+  return canvas.evaluate(el => {
     const { width, height } = el;
     const { data } = el.getContext("2d").getImageData(0, 0, width, height);
     const counts = [0, 0, 0];
@@ -30,6 +41,63 @@ test("@showcase the three tool icons peek out, then the drawer becomes the first
     }
     return counts;
   });
+}
+
+test("@showcase returning home opens in place, reveals each app and holds until scroll", async ({ page }) => {
+  await returningVisitor(page);
+  await pauseHome(page);
+  const art = page.locator(".drawer-art");
+  const canvas = art.locator(":scope > canvas");
+  await expect(canvas).toHaveAttribute("data-painted", "");
+  await expect(page.getByRole("searchbox")).toBeEditable();
+  const handle = art.getByRole("button", { name: "Nudge drawer" });
+  const closed = await handle.boundingBox();
+  const visibleTiles = async () => (await paintedTiles(canvas)).map(count => count > 100);
+  expect(await visibleTiles()).toEqual([false, false, false]);
+  await page.clock.fastForward(710);
+  expect((await handle.boundingBox()).y).toBeGreaterThan(closed.y + 15);
+  expect(await visibleTiles()).toEqual([true, false, false]);
+  await page.clock.fastForward(150);
+  expect(await visibleTiles()).toEqual([true, true, false]);
+  await page.clock.fastForward(170);
+  expect(await visibleTiles()).toEqual([true, true, true]);
+  await page.clock.fastForward(300);
+  const controls = art.getByRole("button");
+  await expect(controls).toHaveCount(4);
+  const open = await handle.boundingBox();
+  await page.clock.fastForward(5000);
+  expect(await handle.boundingBox()).toEqual(open);
+  await scrollPausedPage(page, 220);
+  await expect(controls).toHaveCount(1);
+  await scrollPausedPage(page, 0);
+  await expect(controls).toHaveCount(4);
+  expect(await handle.boundingBox()).toEqual(open);
+});
+
+test("@showcase @mobile a swipe during the opening hands off to scroll without replaying", async ({ page }) => {
+  await returningVisitor(page);
+  await pauseHome(page);
+  const art = page.locator(".drawer-art");
+  const controls = art.getByRole("button");
+  await expect(controls).toHaveCount(1);
+  await page.clock.fastForward(770);
+  await expect(controls).toHaveCount(2);
+  await scrollPausedPage(page, 220);
+  await expect(controls).toHaveCount(1);
+  await scrollPausedPage(page, 0);
+  await expect(controls).toHaveCount(4);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await expect(controls).toHaveCount(4);
+  await scrollPausedPage(page, 220);
+  await expect(controls).toHaveCount(4);
+});
+
+test("@showcase the three tool icons peek out, then the drawer becomes the first letter", async ({ page }) => {
+  await pauseIntro(page);
+  const canvas = page.locator(".word canvas");
+  await page.clock.fastForward(930);
+  const countTiles = () => paintedTiles(canvas);
   for (const count of await countTiles()) expect(count).toBeGreaterThan(100);
   await page.clock.fastForward(640);
   for (const count of await countTiles()) expect(count).toBeGreaterThan(100);
@@ -574,6 +642,7 @@ test("@showcase the fallback drawer responds to each tap, closes on scroll and r
   const art = page.locator(".drawer-art");
   const controls = art.getByRole("button");
   await expect(controls).toHaveCount(4);
+  await page.clock.fastForward(1250);
   // Sample the painted canvas, independent of hover/focus styles on the hit areas.
   const pixels = () => art.locator("canvas").evaluate(canvas => {
     const sample = document.createElement("canvas");
