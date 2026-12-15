@@ -31,6 +31,7 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Locate applause, laughter and other sounds on a timeline. | `find-sound` | `find_sound` |
 | Hear a short text aloud | `voice` | `read_aloud` |
 | Transcribe a recording or microphone input | `transcribe` | `transcribe_audio` |
+| Search or save public YouTube captions from a video link | `youtube` | `youtube_transcript` |
 | Reduce speech background noise | `clean-audio` | `clean_audio` |
 | Create English SRT or VTT subtitles | `caption` | `caption` |
 | Predict attention on my landing page | `attention` | `attention` |
@@ -54,7 +55,8 @@ Choose the panel that matches the requested output. Check [the live catalog](htt
 | Convert a receipt or photographed table to CSV | `spreadsheet` | `spreadsheet` |
 
 **Panel-only options**
-- **Check a quote** compares text in Extract and Transcribe.
+- For YouTube, pass the link in `youtube_url`. The user selects **Get transcript** and can share the text with chat. Opening the panel does not retrieve captions.
+- **Check a quote** compares text in Extract, Speech to Text and YouTube Transcript.
 - Clean Audio offers **Shorten pauses**.
 - Caption exports TXT. Cutout exports flattened PNGs with white or dark backgrounds.
 

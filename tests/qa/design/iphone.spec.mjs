@@ -20,7 +20,7 @@ for (const { id, path } of TOOL_REGISTRY) {
     const main = page.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", id);
     const selector = id === "voice" ? ".transport button, #v-speed, #v-examples, .voices summary" :
-      id === "transcribe" ? "#tx-pickBtn, #tx-recBtn, #tx-sampleBtn" : ".intake .pick, .intake .example";
+      id === "youtube" ? "#yt-url, #yt-submit" : id === "transcribe" ? "#tx-pickBtn, #tx-recBtn, #tx-sampleBtn" : ".intake .pick, .intake .example";
     for (const size of sizes) {
       await page.setViewportSize(size);
       const failures = await main.evaluate((node, selector) => {

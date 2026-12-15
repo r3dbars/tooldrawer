@@ -161,7 +161,7 @@ function syncUrl(tabId) {
     const params = new URLSearchParams(window.location.search);
     ["tab", "text", "voice"].forEach((k) => params.delete(k));
     const qs = params.toString();
-    const hash = tabId !== "transcribe" && location.hash.startsWith("#youtube=") ? "" : location.hash;
+    const hash = tabId !== "youtube" && location.hash.startsWith("#youtube=") ? "" : location.hash;
     const next = (directoryBuild ? "/claude" : "") + def.path + (qs ? `?${qs}` : "") + hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
     if (next !== cur) history.pushState(null, "", next);
@@ -175,6 +175,10 @@ function initialTab() {
   if (q && toolById(q)) return { id: q, explicit: true };
   if (directoryBuild && location.pathname === "/claude/home") return { id: "home", explicit: true };
   const byPath = toolByPath(directoryBuild ? location.pathname.replace(/^\/claude/, "") : location.pathname);
+  if (byPath?.id === "transcribe" && validVideoId(new URLSearchParams(location.hash.slice(1)).get("youtube"))) {
+    history.replaceState(history.state, "", location.pathname.replace(/transcribe\/?$/, "youtube") + location.search + location.hash);
+    return { id: "youtube", explicit: true };
+  }
   if (byPath) return { id: byPath.id, explicit: true };
   return { id: TOOL_REGISTRY[0].id, explicit: false };
 }
@@ -330,8 +334,8 @@ function applyQueryPrefill(route) {
   const params = new URLSearchParams(window.location.search);
   const fragment = new URLSearchParams(window.location.hash.slice(1));
   const video = fragment.get("youtube");
-  if (route.id === "transcribe" && validVideoId(video)) {
-    ensureTool("transcribe")?.applyInput({ text: videoUrl(video) });
+  if (route.id === "youtube" && validVideoId(video)) {
+    ensureTool("youtube")?.applyInput({ text: videoUrl(video) });
     return;
   }
   if (directoryBuild) return;
@@ -379,7 +383,7 @@ function syncSwitcher(tabId) {
   if (tabId === "voice" && hasVoiceModes) appEl.querySelector(".tool-info").prepend(voiceModes);
   else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
   const sound = document.getElementById("sound");
-  const target = appEl.querySelector(tabId === "voice" || tabId === "transcribe" ? ".hd" : ".tool-info");
+  const target = appEl.querySelector(tabId === "voice" || tabId === "transcribe" || tabId === "youtube" ? ".hd" : ".tool-info");
   if (sound.parentElement !== target) target.append(sound);
   voiceModes.hidden = !narration;
   if (narration) {
@@ -388,7 +392,7 @@ function syncSwitcher(tabId) {
   }
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = narration || tabId === "transcribe" ? "" : def.blurb + ".";
+  introEl.querySelector("p").textContent = narration || tabId === "transcribe" || tabId === "youtube" ? "" : def.blurb + ".";
   switchIconEl.innerHTML = toolIcon(def.id);
   const ready = drawerTools.length;
   switchBtn.setAttribute(
@@ -980,7 +984,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     }, true);
   }
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
-  setupSound({ defaultOn: route.id === "voice" || route.id === "transcribe", volume: .85 });
+  setupSound({ defaultOn: route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
   state.activeTab = route.id;
   setActiveTab(route.id, false, { updateUrl: false });
   window.addEventListener("pagehide", stopActiveTool);

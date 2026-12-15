@@ -96,6 +96,7 @@ const FILE_DRAWERS = [
 const DRAWERS = [
   { name: "read_aloud", tab: "voice", fields: ["text", "voice"], required: ["text"] },
   { name: "transcribe_audio", tab: "transcribe", fields: ["hint", "youtube_url"] },
+  { name: "youtube_transcript", tab: "youtube", fields: ["youtube_url"] },
   ...FILE_DRAWERS,
 ];
 const CONTRACTS = [
@@ -273,7 +274,7 @@ async function getToolAsset(path, mime) {
   return asset.text;
 }
 
-const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale"];
+const homeApps = ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"];
 deepStrictEqual([...landing.text.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]), homeApps, "Website app order");
 assert(!/\b(?:42|43) (?:free )?tools\b/i.test(landing.text), "Old catalog count on homepage");
 const appRoutePages = {};
@@ -511,7 +512,7 @@ for (const path of ["/mcp", "/mcp/claude"]) {
     name: "transcribe_audio", arguments: { youtube_url: "https://youtu.be/abcDE123_-4?si=drop-me" },
   }, 1, {}, path);
   const prefix = path === "/mcp" ? "" : "/claude";
-  assert(result.structuredContent.webUrl === ORIGIN + prefix + "/transcribe#youtube=abcDE123_-4", "Video prefill URL");
+  assert(result.structuredContent.webUrl === ORIGIN + prefix + "/youtube#youtube=abcDE123_-4", "Video prefill URL");
   assert(!JSON.stringify(result).includes("drop-me"), "Remove video tracking parameters");
 }
 await expectInvalidParams("read_aloud", {}, "missing text");
@@ -618,7 +619,7 @@ assert((await rpc("tools/call", homeCall)).structuredContent.tab === "home", "fu
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
-  "transcribe_audio", "extract", "spreadsheet", "redact", "compare", "client_check",
+  "transcribe_audio", "youtube_transcript", "extract", "spreadsheet", "redact", "compare", "client_check",
   "fit_thread", "cluster", "clean_contacts", "missing_receipts", "find_source", "private_copy",
   "support_ticket", "compare_estimates", "feedback", "fill_forms", "open_tool", "find_tool",
 ].sort());

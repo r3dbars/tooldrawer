@@ -8,8 +8,8 @@ test("@site @examples play local examples on demand, one at a time", async ({ pa
   });
   await page.goto("/#drawer");
   const group = page.locator("#liveGroup");
-  await expect(group.locator(".card-preview:visible")).toHaveCount(5);
-  await expect(group.locator(".clip-transcript")).toContainText("I could hear the ocean.");
+  await expect(group.locator(".card-preview:visible")).toHaveCount(6);
+  await expect(group.locator("[data-app=transcribe] .clip-transcript")).toContainText("I could hear the ocean.");
   expect(audio).toEqual([]);
   for (const name of ["voiceover sample", "transcript recording", "original noisy audio", "enhanced audio"]) {
     await group.getByRole("button", { name: "Play " + name }).click();
@@ -24,7 +24,7 @@ test("@site @examples play local examples on demand, one at a time", async ({ pa
   await expect(group.locator(".app-card:visible").first()).toHaveAttribute("data-app", "cutout");
   await expect(group.locator(".app-card:visible").first().getByRole("slider")).toHaveAccessibleName(/headphones/);
   await page.locator("#clearSearch").click();
-  await expect(group.locator(".app-card:visible")).toHaveCount(5);
+  await expect(group.locator(".app-card:visible")).toHaveCount(6);
   await expect(group.locator(".app-card").first()).toHaveAttribute("data-app", "voice");
 });
 
@@ -32,7 +32,7 @@ test("@site @examples @mobile expand each example and compare both images with t
   await page.setViewportSize({ width: 320, height: 700 });
   await page.goto("/#drawer");
   const cards = page.locator(".app-card");
-  await expect(cards).toHaveCount(5);
+  await expect(cards).toHaveCount(6);
   for (const card of await cards.all()) {
     const toggle = card.locator(".preview-toggle");
     const preview = card.locator(".card-preview");
@@ -51,6 +51,8 @@ test("@site @examples @mobile expand each example and compare both images with t
       await expect(slider).toHaveAttribute("aria-valuetext", "0% original");
       const split = await preview.locator(".split").boundingBox();
       expect(Math.abs(split.x - (await preview.boundingBox()).x)).toBeLessThan(2);
+    } else if (await card.getAttribute("data-app") === "youtube") {
+      await expect(preview.locator(".clip-transcript")).toContainText("00:12");
     } else {
       await preview.locator("[data-clip]").first().tap();
       await page.waitForFunction(() => !player.paused && player.currentTime > 0);

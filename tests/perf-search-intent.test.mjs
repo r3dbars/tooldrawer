@@ -76,7 +76,7 @@ test("intentFor and serializedIntentFor agree on all discovery, holdout, and edg
   assert.equal(intentFor("remove background music"), null);
   assert.equal(intentFor("transcribe this interview and make subtitles"), null);
   assert.equal(intentFor("clip the intro"), "clip");
-  assert.equal(intentFor("transcribing youtube video"), "transcribe");
+  assert.equal(intentFor("transcribing youtube video"), "youtube");
   assert.equal(intentFor("charts in screenshots"), null);
   assert.equal(intentFor("charts in a pdf"), "charts");
   assert.equal(intentFor("false starts thumbs up"), null);

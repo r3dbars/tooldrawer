@@ -7,7 +7,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 const endpoint = new URL("/mcp", process.argv[2] || "http://127.0.0.1:8787");
 const client = new Client({ name: "tooldrawer-qa", version: "1.0.0" });
 const tabs = {
-  read_aloud: "voice", transcribe_audio: "transcribe", redact: "redact", clean_audio: "clean-audio",
+  read_aloud: "voice", transcribe_audio: "transcribe", youtube_transcript: "youtube", redact: "redact", clean_audio: "clean-audio",
   cutout: "cutout", extract: "extract", spreadsheet: "spreadsheet", caption: "caption",
   audiobook: "audiobook", clip: "clip",
   trace: "trace",
@@ -80,6 +80,7 @@ const prompts = {
   "fit-thread": "Find relevant messages in a long thread",
   dumpling: "Make a dumpling reaction GIF from my selfie",
   voice: "Read my draft aloud",
+  youtube: "Get YouTube captions",
   transcribe: "Turn this voice memo into a transcript",
   redact: "Hide contact details in a screenshot",
   "clean-audio": "Remove background chatter from my voice memo",
@@ -143,13 +144,13 @@ try {
     for (const method of [entry.mcpToolName, "open_tool"]) {
       const output = await call(method, method === name ? args : { ...entry.openArgs, ...args });
       assert.equal(output.tab, tab);
-      assert.match(output.note, /press Play|sample|Review text|Set up chapters|Continue/, method);
+      assert.match(output.note, tab === "youtube" ? /Paste a YouTube link/ : /press Play|sample|Review text|Set up chapters|Continue/, method);
       const fallback = new URL(output.webUrl);
       assert.equal(fallback.origin + fallback.pathname, entry.webUrl);
       for (const [key, value] of Object.entries(args)) assert.equal(output[key], value);
     }
   }
-  console.log("SDK verified discovery, all 43 direct and 43 routed calls, and", uri);
+  console.log("SDK verified discovery, all 44 direct and 44 routed calls, and", uri);
 } finally {
   await client.close();
 }

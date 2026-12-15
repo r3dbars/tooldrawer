@@ -71,7 +71,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       }
       return true;
     }
-    const id = typeof hint === "string" && resolveTool(hint)?.id;
+    const requested = typeof hint === "string" && resolveTool(hint)?.id;
+    const id = requested === "transcribe" && payload.youtube_url ? "youtube" : requested;
     if (!id || !toolById(id)) {
       if (source === "input" && typeof payload.text === "string") track({ text: payload.text });
       return false;
@@ -80,7 +81,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (source) metric("host", source, {tool:id, call_id});
     const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
-    const video = id === "transcribe" && youtubeId(payload.youtube_url);
+    const video = id === "youtube" && youtubeId(payload.youtube_url);
     const text = video ? videoUrl(video) : id === "voice" ? raw.trim() : raw;
     const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
     const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id
@@ -143,7 +144,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     // Several tools accept text. Wait for the result when the target is ambiguous.
     // toolInfo can still describe the previous invocation on a reused frame.
     const initialTool = !lastPrefill?.text && !state.chosePanel ? app.getHostContext()?.toolInfo?.tool?.name : undefined;
-    return applyToolPayload(args, args.youtube_url ? "transcribe" : typeof args.voice === "string" ? "voice" : initialTool, "input");
+    return applyToolPayload(args, args.youtube_url ? "youtube" : typeof args.voice === "string" ? "voice" : initialTool, "input");
   }
 
   // A bridge result links its call once. ChatGPT can leave the reference only

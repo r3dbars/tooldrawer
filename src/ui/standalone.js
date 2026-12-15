@@ -3,7 +3,7 @@ let active, storageEl, storageDetails, guideEl;
 
 // Keep the full guide available without JS. Fold audio guides below the player once it loads.
 function foldAudioGuide(guide) {
-  if (!["voice", "transcribe"].includes(guide.dataset.tool)) return;
+  if (!["voice", "transcribe", "youtube"].includes(guide.dataset.tool)) return;
   const heading = guide.querySelector(":scope > h2");
   if (!heading) return;
   const details = document.createElement("details");
@@ -19,7 +19,7 @@ async function syncPage(id, name) {
   storageEl ??= document.querySelector("#standaloneBar .sb-left");
   if (storageEl) {
     const parent = storageEl.parentElement;
-    const audio = id === "voice" || id === "transcribe";
+    const audio = id === "voice" || id === "transcribe" || id === "youtube";
     if (audio && parent?.tagName === "DETAILS") {
       parent.open = false;
     } else if (audio) {

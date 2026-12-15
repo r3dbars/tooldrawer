@@ -6,6 +6,7 @@ import { resolveTool } from "../src/tools/registry.js";
 const calls = {
   read_aloud: "voice",
   transcribe_audio: "transcribe",
+  youtube_transcript: "youtube",
   redact: "redact",
   clean_audio: "clean-audio",
   cutout: "cutout",

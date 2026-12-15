@@ -17,7 +17,7 @@ async function mountTabAudio({ importer, browserLink }) {
       slot.hidden = !id || disabled;
       if (slot.hidden) return;
       const link = browserLink();
-      link.href = "https://tooldrawer.app/transcribe#youtube=" + id;
+      link.href = "https://tooldrawer.app/youtube#youtube=" + id;
       link.textContent = "Transcribe tab audio in desktop Chrome or Edge";
       slot.replaceChildren(link);
     },

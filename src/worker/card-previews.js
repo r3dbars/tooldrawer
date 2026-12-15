@@ -32,6 +32,10 @@ export const cardPreviews = {
     <p>“A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.”</p>
     ${recording("speech/v1/af_heart-radio", "voiceover sample", radio, "0:06")}
   </div>`,
+  youtube: `<div class="clip-panel">
+    <p>Search the transcript or jump to a moment in the video.</p>
+    <p class="clip-transcript"><span>00:12</span>Start with a sheet of paper.<span>00:16</span>Fold it in half.</p>
+  </div>`,
   transcribe: `<div class="clip-panel">
     ${recording("original", "transcript recording", street, "0:05")}
     <p class="clip-transcript"><span>00:00</span>A red kite flew across the sky.<span>00:03</span>I could hear the ocean.</p>

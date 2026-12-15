@@ -211,10 +211,10 @@ html:is(:not([data-arrival]),[data-at-tools]) :is(#sound,.skip),
 .app-card[data-app=clean-audio]{--wash:#f2f0ff}
 .grid-live:has(>.app-card[hidden]) .app-card{grid-column:span 3}
 @media(min-width:981px){
- .app-card:nth-child(n+3) .live{column-gap:11px;padding:19px 16px}
- .app-card:nth-child(n+3) .live img{width:46px}
- .app-card:nth-child(n+3) .live h2{font-size:clamp(18px,1.6vw,21px)}
- .app-card:nth-child(n+3) .live>svg{width:23px}
+ .app-card .live{column-gap:11px;padding:19px 16px}
+ .app-card .live img{width:46px}
+ .app-card .live h2{font-size:clamp(18px,1.6vw,21px)}
+ .app-card .live>svg{width:23px}
 }
 .grid-live[data-previews] .card-preview{display:grid;min-height:var(--preview-height);margin:0 14px 14px;border-radius:15px;background:var(--wash);overflow:hidden}
 .clip-panel{display:flex;flex-direction:column;justify-content:center;gap:15px;padding:16px clamp(16px,2vw,28px)}
@@ -254,7 +254,6 @@ html:is(:not([data-arrival]),[data-at-tools]) :is(#sound,.skip),
 }
 @media(min-width:701px) and (max-width:980px){
  .app-card{--preview-height:192px}
- .grid-live:not(:has(>.app-card[hidden])) .app-card:last-child{grid-column:span 6}
  .live{column-gap:12px}
  .clip-panel{gap:10px}
 }

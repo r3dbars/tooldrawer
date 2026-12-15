@@ -95,7 +95,7 @@ test("renderLandingPage preserves origin normalization, JSON-LD, showcase markup
     assert.deepEqual(ld["@graph"][1].itemListElement.map(t => [t.url, t.name]), [
       [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
       [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Audio Enhancer"],
-      [origin + "/upscale", "Image Upscaler"],
+      [origin + "/upscale", "Image Upscaler"], [origin + "/youtube", "YouTube Transcript"],
     ]);
   }
   assert.equal(renderLandingPage("https://tooldrawer.app"), canonical);

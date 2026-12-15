@@ -83,7 +83,8 @@ function searchText(t) {
 
 const cardDescriptions = {
   voice: "Turn a draft into a voiceover.",
-  transcribe: "Get a transcript from audio or video.",
+  transcribe: "Turn a recording into text.",
+  youtube: "Search and save video captions.",
   cutout: "Save a transparent cutout.",
   "clean-audio": "Clear up a noisy recording.",
   upscale: "Enlarge a photo to 3× its size.",
@@ -155,7 +156,6 @@ button{font-family:inherit}
 #drawer{scroll-margin-top:68px}
 .grid-live{display:grid;gap:18px;grid-template-columns:repeat(6,minmax(0,1fr))}
 .app-card{min-width:0;grid-column:span 2;display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:0 3px 0 #43277108}
-.app-card:nth-child(-n+2){grid-column:span 3}
 .live{display:grid;grid-template-columns:auto 1fr auto;align-items:center;column-gap:16px;flex:1;padding:22px;color:inherit;text-decoration:none;border-radius:inherit}
 .live h2{align-self:end;font-size:clamp(19px,1.85vw,25px);font-weight:760;letter-spacing:-.05em;line-height:1.14;margin:0;overflow-wrap:anywhere}
 .live p{grid-column:2;align-self:start;font-size:15px;line-height:1.36;letter-spacing:-.021em;color:#655e77;margin:5px 0 0;text-wrap:pretty}
@@ -315,7 +315,7 @@ const DEEP_LINKS = deepLinks(HOSTED_MCP_URL);
 
 const TITLE = "ToolDrawer | Free AI tools for audio and images";
 const DESCRIPTION =
-  "Turn text into speech, transcribe or clean up audio, remove backgrounds and enlarge images on your device. Free to use without an account.";
+  "Turn text into speech, transcribe or clean up audio, search YouTube captions, remove backgrounds and enlarge images on your device. Free to use without an account.";
 
 const LIVE_CARDS_HTML = LIVE_TOOLS.map(liveCard).join("");
 

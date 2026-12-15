@@ -12,7 +12,7 @@ test.describe("@design @site @mobile home catalog search", () => {
     const links = page.locator("#liveGroup").getByRole("link");
     const query = "no-such-tool-" + "x".repeat(50);
     await expect(search).toHaveValue("");
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(6);
 
     await search.fill(query);
     await expect(links).toHaveCount(0);
@@ -24,10 +24,10 @@ test.describe("@design @site @mobile home catalog search", () => {
     await expect(search).toHaveValue("");
     await expect(search).toBeFocused();
     await expect(page.locator("#drawerEmpty")).toBeHidden();
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(6);
   });
 
-  test("Clear search restores all five apps and a matching card opens its tool", async ({ page }) => {
+  test("Clear search restores all six apps and a matching card opens its tool", async ({ page }) => {
     const search = page.getByRole("searchbox", { name: "Search tools" });
     const clear = page.getByRole("button", { name: "Clear search" });
     const links = page.locator("#liveGroup").getByRole("link");
@@ -39,7 +39,7 @@ test.describe("@design @site @mobile home catalog search", () => {
     await expect(search).toHaveValue("");
     await expect(search).toBeFocused();
     await expect(clear).toBeHidden();
-    await expect(links).toHaveCount(5);
+    await expect(links).toHaveCount(6);
 
     await search.fill("  UpScAlE   espcn  ");
     await expect(links).toHaveCount(1);

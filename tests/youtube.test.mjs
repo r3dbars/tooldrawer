@@ -21,8 +21,8 @@ test("YouTube shares normalize to one ID and cannot change the lookup origin", a
   const response = await youtubeResponse("https://example.org/", () => assert.fail("unexpected fetch"));
   assert.equal(response.status, 400);
   for (const query of ["youtube", "get YouTube captions", "YouTube transcript"])
-    assert.equal(searchCatalog(query).liveMatches[0].id, "transcribe");
-  assert.equal(intentFor("get YouTube captions"), "transcribe");
+    assert.equal(searchCatalog(query).liveMatches[0].id, "youtube");
+  assert.equal(intentFor("get YouTube captions"), "youtube");
 });
 
 function fakePlayer(tracks, status = "OK") {

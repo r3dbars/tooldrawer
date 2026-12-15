@@ -883,8 +883,8 @@ test("@voice @mcp restricted Voice sends no input to an unverified opaque frame"
 for (const host of ["Claude", "ChatGPT"]) {
   test(`@youtube @mcp simulated ${host} prefills a video and sends only on request`, async ({ page, request }) => {
     const args = { youtube_url: "https://youtu.be/abcDE123_-4?si=private" };
-    const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: args });
-    expect(result.structuredContent.webUrl).toContain("/transcribe#youtube=abcDE123_-4");
+    const result = await rpc(request, "tools/call", { name: "youtube_transcript", arguments: args });
+    expect(result.structuredContent.webUrl).toContain("/youtube#youtube=abcDE123_-4");
     expect(JSON.stringify(result)).not.toContain("private");
     await connect(page, request, false, host);
     let hits = 0;
@@ -905,7 +905,7 @@ for (const host of ["Claude", "ChatGPT"]) {
     await expect(panel.locator("#yt-url")).toHaveValue(video);
     await expect(panel.locator("#yt-share")).toHaveCount(0);
     await expect(panel.getByText("Transcribe tab audio in desktop Chrome or Edge"))
-      .toHaveAttribute("href", "https://tooldrawer.app/transcribe#youtube=abcDE123_-4");
+      .toHaveAttribute("href", "https://tooldrawer.app/youtube#youtube=abcDE123_-4");
     expect(hits).toBe(0);
     await panel.locator("#yt-submit").click();
     await expect(panel.locator(".yt-list")).toContainText("Lemon trees.");
@@ -913,7 +913,7 @@ for (const host of ["Claude", "ChatGPT"]) {
     expect(await page.evaluate(() => window.sent)).toEqual([]);
     await panel.locator("#tx-sendBtn").click();
     await expect.poll(() => page.evaluate(() => window.sent[0]?.structuredContent))
-      .toMatchObject({ video, transcript: "[00:02] Lemon trees." });
+      .toMatchObject({ tool: "youtube_transcript", video, transcript: "[00:02] Lemon trees." });
     await panel.locator("#yt-submit").click();
     await expect(panel.locator("#yt-issue")).toContainText("blocked");
     await panel.locator("#yt-paste").fill("0:04\nA second passage.");

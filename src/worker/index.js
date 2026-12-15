@@ -170,9 +170,9 @@ const TOOLS = [
   },
   {
     name: "transcribe_audio",
-    title: "Transcribe Audio or Get YouTube Captions",
+    title: "Transcribe Audio",
     description:
-      "Open a panel for local audio transcription or a searchable YouTube transcript. Pass youtube_url for a public video. The user selects Get transcript to check for captions. They can also paste captions or transcribe a playing tab in desktop Chrome or Edge. Sharing with chat is optional. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
+      "Transcribe a recording or microphone input locally. For YouTube links use youtube_transcript. Sharing with chat is optional. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -187,6 +187,17 @@ const TOOLS = [
           description: "Optional short note about what the user wants to do with the transcript.",
         },
       },
+    },
+    _meta: { ...UI_TOOL_META },
+  },
+  {
+    name: "youtube_transcript",
+    title: "YouTube Transcript",
+    description: "Open a searchable transcript panel for public YouTube captions. Pass youtube_url to prefill a link. The user selects Get transcript and can share the result with chat.",
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: { youtube_url: { type: "string", description: "Optional HTTPS YouTube video link." } },
     },
     _meta: { ...UI_TOOL_META },
   },
@@ -296,7 +307,9 @@ for (const tool of LIVE_TOOLS) {
       ? `Call ${tool.mcpToolName} directly, or ${viaOpen}.`
       : `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`
   );
-  if (tool.id !== "voice" && tool.id !== "transcribe") {
+  if (tool.id === "youtube") {
+    TOOL_STATIC_NOTE.set(tool.id, "Paste a YouTube link to look up public captions. If lookup fails, paste the transcript from YouTube. No transcript has been fetched yet. Sharing with chat is optional. If the panel doesn’t open, share the webUrl.");
+  } else if (tool.id !== "voice" && tool.id !== "transcribe") {
     const next =
       tool.id === "cutout"
         ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
@@ -563,9 +576,9 @@ function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolv
     const ytId = resolvedYtId !== undefined ? resolvedYtId : youtubeId(args.youtube_url);
     if (ytId) {
       return {
-        tab: "transcribe",
+        tab: "youtube",
         youtube_url: videoUrl(ytId),
-        webUrl: (focused ? origin + "/claude/transcribe#youtube=" : origin + "/transcribe#youtube=") + ytId,
+        webUrl: (focused ? origin + "/claude/youtube#youtube=" : origin + "/youtube#youtube=") + ytId,
         note: "The video link is ready. Select Get transcript in the panel. If lookup fails, paste the text from Show transcript or open the browser tool to transcribe shared tab audio in desktop Chrome or Edge. If no panel appears, share the webUrl. No transcript has been fetched yet.",
       };
     }
@@ -1005,9 +1018,9 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
         return jsonRpcOkPayload(id, buildLiveToolPayload(VOICE_TOOL, args, origin, false, resolvedVoice), true, false, callId);
       }
 
-      if (name === "transcribe_audio") {
+      if (name === "transcribe_audio" || name === "youtube_transcript") {
         if (argCount === 0) {
-          return replyCachedLaunch(id, origin, focused, TRANSCRIBE_TOOL, callId);
+          return replyCachedLaunch(id, origin, focused, name === "youtube_transcript" ? getToolById("youtube") : TRANSCRIBE_TOOL, callId);
         }
         let resolvedYtId = null;
         if (args.youtube_url !== undefined) {

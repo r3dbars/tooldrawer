@@ -19,7 +19,7 @@ for (const { id, path } of TOOL_REGISTRY) {
     await page.goto(path);
     const panel = page.locator(`main[data-panel="${id}"]`);
     const action = panel.locator(id === "voice" ? "#v-playBtn" :
-      id === "transcribe" ? "#tx-browse" : ".intake button.pick");
+      id === "youtube" ? "#yt-submit" : id === "transcribe" ? "#tx-browse" : ".intake button.pick");
     const draft = id === "redact" || id === "audiobook" ? panel.locator(".intake textarea") : null;
     if (id === "voice") {
       await panel.locator("#v-examples").click();

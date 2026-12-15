@@ -16,7 +16,7 @@ test("@youtube @transcribe capture speech from another tab and export it locally
   await source.waitForFunction(() => document.querySelector("audio").readyState >= 3);
   await page.bringToFront();
   const requests = [];
-  page.on("request", r => { if (/youtube|youtu\.be/.test(r.url().split("#")[0])) requests.push(r.url()); });
+  page.on("request", r => { if (/youtube|youtu\.be/.test(new URL(r.url()).hostname) || new URL(r.url()).pathname.startsWith("/api/youtube/")) requests.push(r.url()); });
   await page.goto(route);
   await expect(page.locator(".tab-guide a")).toHaveAttribute("href", "https://www.youtube.com/watch?v=abcDE123_-4");
   if (!await page.locator("#yt-share").isVisible()) await page.locator(".tab-guide summary").click();
@@ -48,6 +48,5 @@ test("@youtube closing a silent shared tab stops capture without inventing speec
   await source.close();
   await expect(page.locator("#tx-err")).toContainText("No sound captured");
   await expect(page.locator("#tx-result")).toBeHidden();
-  await page.locator("#tx-youtube").click();
   await expect(page.locator("#yt-share")).toBeEnabled();
 });

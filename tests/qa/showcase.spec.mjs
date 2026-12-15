@@ -196,14 +196,14 @@ test("@showcase the title and square drawer icons share rounded outer corners", 
   }
 });
 
-test("@showcase the tour is optional and a refresh opens the five tools", async ({ page }) => {
+test("@showcase the tour is optional and a refresh opens the six tools", async ({ page }) => {
   await pauseIntro(page);
   await expect(page.locator(".skip")).toBeInViewport();
   await page.clock.fastForward(5650);
   await expect(page.locator(".opening")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBeNull();
   await page.reload();
-  await expect(page.locator("#liveGroup a")).toHaveCount(5);
+  await expect(page.locator("#liveGroup a")).toHaveCount(6);
   await expect(page.locator("#story")).toBeHidden();
   await page.locator(".tour").click();
   await expect(page.locator("#story")).toBeFocused();

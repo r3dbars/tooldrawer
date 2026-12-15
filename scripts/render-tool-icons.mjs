@@ -6,7 +6,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { tilePurple as plum, tileCream as cream, tileOrange as orange } from "../src/brand.js";
 
 const purpleTiles = new Set([
-  "voice", "redact", "extract", "caption", "audiobook", "trace",
+  "voice", "youtube", "redact", "extract", "caption", "audiobook", "trace",
   "client-check", "dumpling", "upscale", "find-source", "clip-proof", "blur-faces",
   "compare-estimates", "product-photos", "bleep", "feedback", "edit-audio", "find-screenshot",
   "listening-queue", "attention", "grab", "takes",

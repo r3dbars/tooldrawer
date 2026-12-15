@@ -11,6 +11,12 @@ if (process.env.QA_DESIGN === "1") {
       if (tool.id === "transcribe") {
         await main.locator("#tx-sampleBtn").click();
         await expect(main.locator("#tx-output")).toContainText(/fellow Americans/i, { timeout: 120_000 });
+      } else if (tool.id === "youtube") {
+        await main.locator("#yt-url").fill("https://youtu.be/abcDE123_-4");
+        await main.locator("#yt-import summary").click();
+        await main.locator("#yt-paste").fill("0:12 Start with a sheet of paper.\n0:16 Fold it in half.");
+        await main.locator("#yt-use").click();
+        await expect(main.locator(".yt-list")).toContainText("Fold it in half.");
       } else if (tool.id === "voice") {
         await main.locator("#v-examples").click();
         await main.locator('[data-sample="draft"]').click();

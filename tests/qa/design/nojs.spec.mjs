@@ -50,6 +50,8 @@ for (const { id, path } of TOOL_REGISTRY) {
     if (websiteApps[id]) {
       const others = Object.keys(websiteApps).filter(key => key !== id &&
         TOOL_REGISTRY.find(t => t.id === key).category === TOOL_REGISTRY.find(t => t.id === id).category);
+      if (id === "youtube") others.push("transcribe", "voice");
+      if (id === "transcribe") others.push("youtube");
       expect(related).toEqual(new Set(others.map(key => "/" + key)));
     } else expect(related.size).toBeGreaterThanOrEqual(2);
 

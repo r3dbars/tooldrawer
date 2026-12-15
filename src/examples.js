@@ -15,6 +15,7 @@ export const examples = {
   "fit-thread": "Find relevant messages in a long thread and save the result for review.",
   "dumpling": "Make a dumpling reaction GIF from my selfie and save the result for review.",
   voice: "Paste the welcome script for the Maple Street Art Fair and save the narration as a WAV file for the opening slideshow.",
+  youtube: "Find a quote in a YouTube interview and open the video at that timestamp.",
   transcribe: "Turn a voice memo about repairs to the theater roof into a TXT transcript you can search for the contractor’s estimate.",
   redact: "Cover the booking code on a train ticket screenshot and save a flattened PNG to share the departure time with friends.",
   "clean-audio": "Compare a kitchen interview before and after reducing the hum of the fridge, then save the cleaned speech as a mono WAV file.",

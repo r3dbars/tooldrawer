@@ -12,18 +12,18 @@ Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and W
 
 Search the home page or tool drawer by task, such as “shorten pauses” or “check a quote in a PDF.” These searches run locally.
 
-One hosted connector exposes 43 read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
+One hosted connector exposes 44 read-only tools with interactive panels. They share a versioned MCP resource, along with two discovery and routing calls, `find_tool` and `open_tool`.
 
 - **Text to Speech (`read_aloud`):** Natural voice reader powered by `Kokoro-82M` (~92 MB on CPU or 326 MB on WebGPU, cached once in your browser). Includes 8 voices (`af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`), word-by-word follow-along, real PCM waveform scrubbing, speed controls, in-memory take caching, and WAV export. After trying a sample, choose **Undo** to restore your draft and narrator.
 - **Audio Transcriber (`transcribe_audio`):** Private audio transcription powered by `Moonshine-Tiny` (~50 MB, cached once in your browser). Record directly from your microphone or drop MP3, M4A, WAV, OGG, WebM, and MP4 files with chunked timestamps, one-click handoff to Text to Speech, and optional transcript sharing.
 
-For YouTube, choose **Transcribe → YouTube**, paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. In chat, pass the link as `youtube_url` to `transcribe_audio`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
+For YouTube, open [YouTube Transcript](https://tooldrawer.app/youtube), paste a video link and the lookup starts. For a typed or prefilled link, press **Get transcript**. In chat, pass the link as `youtube_url` to `youtube_transcript`. The panel searches existing captions, links each timestamp to the video and lets you copy, save or share the full transcript. It prefers manual English captions, then automatic English, then an available language. If YouTube blocks the hosted lookup, open the video, select **Show transcript** in its description and copy the text with timestamps. In ToolDrawer, select **Paste a transcript**. Timestamped text opens immediately. For plain text, select **Use pasted transcript**. Pasted text is processed locally.
 
-**Without captions**, open the video in desktop Chrome or Edge. In the [browser tool](https://tooldrawer.app/transcribe), choose **YouTube → Record tab audio instead → Choose tab**. Select the video tab, enable **Share tab audio**, then play the part you have permission to record. Stop sharing to transcribe it on your device. The first use downloads about 50 MB for English speech recognition. Recording takes playback time and stops after 30 minutes. Times start at the beginning of the recording. The browser asks to share a tab, but ToolDrawer stops its video track immediately and records only audio. Use **Discard** to stop without transcribing. On phones, you can also select **Audio** to transcribe your own file.
+**Without captions**, open the video in desktop Chrome or Edge. In the [YouTube Transcript tool](https://tooldrawer.app/youtube), choose **Record tab audio instead → Choose tab**. Select the video tab, enable **Share tab audio**, then play the part you have permission to record. Stop sharing to transcribe it on your device. The first use downloads about 50 MB for English speech recognition. Recording takes playback time and stops after 30 minutes. Times start at the beginning of the recording. The browser asks to share a tab, but ToolDrawer stops its video track immediately and records only audio. Use **Discard** to stop without transcribing. On phones, you can also select **Audio** to transcribe your own file.
 
 In Transcribe and Extract, **Check a quote** highlights a matching passage and flags differences in spacing or quotation marks. Matching is case-sensitive. Verify the passage against the original recording or document because transcription and OCR can introduce errors.
 
-For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The library supports search, favorites and recent tools. Use the logo to return to it. The focused directory candidate at `https://tooldrawer.app/mcp/claude` uses the same protocol with 16 tools plus search and routing. Public directory approval is separate from hosting.
+For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The library supports search, favorites and recent tools. Use the logo to return to it. The focused directory candidate at `https://tooldrawer.app/mcp/claude` uses the same protocol with 17 tools plus search and routing. Public directory approval is separate from hosting.
 
 ### File tools
 
@@ -97,7 +97,8 @@ Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and
 
 - App home: `https://tooldrawer.app/`
 - Text to Speech: `https://tooldrawer.app/voice`
-- Audio Transcriber: `https://tooldrawer.app/transcribe`
+- Speech to Text: `https://tooldrawer.app/transcribe`
+- YouTube Transcript: `https://tooldrawer.app/youtube`
 - Documentation: `https://tooldrawer.app/docs`
 - Privacy Policy: `https://tooldrawer.app/privacy`
 - Terms of Use: `https://tooldrawer.app/terms`

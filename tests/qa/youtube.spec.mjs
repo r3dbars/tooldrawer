@@ -33,7 +33,8 @@ test("@youtube @transcribe search, jump, export full captions and return to loca
   await expect(page.locator(".yt-list")).toBeEmpty();
   await page.locator("#yt-url").fill("https://youtu.be/zzzzzzzzzzz");
   await expect(page.locator("#tx-result")).toBeHidden();
-  await page.locator("#tx-audio").click();
+  await page.goto("/transcribe");
+  await expect(page.locator("#yt-form")).toHaveCount(0);
   await expect(page.locator("#tx-recBtn")).toBeVisible();
 });
 
@@ -43,8 +44,7 @@ test("@youtube invalid links, missing captions, cancelled lookup and file fallba
     if (++hits === 1) return route.fulfill({ status: 404, json: { error: "no_captions" } });
     pending = route;
   });
-  await page.goto("/transcribe");
-  await page.locator("#tx-youtube").click();
+  await page.goto("/youtube");
   const input = page.locator("#yt-url");
   await input.fill("https://youtube.com.invalid/watch?v=" + id);
   await input.press("Enter");
@@ -58,7 +58,8 @@ test("@youtube invalid links, missing captions, cancelled lookup and file fallba
   await page.locator("#tx-cancel").click();
   await expect(page.locator("#yt-submit")).toBeEnabled();
   await pending.fulfill({ json: { cues } });
-  await page.locator("#tx-audio").click();
+  await page.goto("/transcribe");
+  await expect(page.locator("#yt-form")).toHaveCount(0);
   await expect(page.locator("#tx-browse")).toBeVisible();
   await expect(page.locator("#tx-result")).toBeHidden();
 });
@@ -98,7 +99,7 @@ test("@youtube @mobile pasted timestamps become searchable locally without a loo
   });
   const requests = [];
   page.on("request", request => {
-    if (/youtube|ytimg|models\.tooldrawer/.test(request.url().split("#")[0])) requests.push(request.url());
+    if (/youtube|ytimg|models\.tooldrawer/.test(new URL(request.url()).hostname) || new URL(request.url()).pathname.startsWith("/api/youtube/")) requests.push(request.url());
   });
   await page.goto("/transcribe#youtube=" + id);
   await page.locator("#yt-import summary").click();
@@ -169,8 +170,7 @@ test("@youtube one paste requests only the public ID and exports the whole video
     lookups.push(new URL(route.request().url()).pathname + new URL(route.request().url()).search);
     return route.fulfill({ json: { title: "Public talk", language: "en", cues: lines } });
   });
-  await page.goto("/transcribe");
-  await page.locator("#tx-youtube").click();
+  await page.goto("/youtube");
   const paste = text => page.locator("#yt-url").evaluate((input, text) => {
     const clipboardData = new DataTransfer();
     clipboardData.setData("text/plain", text);
@@ -185,4 +185,20 @@ test("@youtube one paste requests only the public ID and exports the whole video
   expect(bytes.toString()).toContain("[24:48] Line 124");
   expect(lookups).toEqual(["/api/youtube/" + id]);
   expect(media).toEqual([]);
+});
+
+test("@youtube the sixth card opens a separate tool and switching keeps the draft", async ({ page }) => {
+  await page.goto("/");
+  const card = page.locator("[data-tool-card]").nth(5);
+  await expect(card).toHaveAttribute("href", "/youtube");
+  await card.click();
+  await expect(page.locator("#tx-recBtn")).toHaveCount(0);
+  await page.locator("#yt-url").fill("https://youtu.be/" + id);
+  for (const tool of ["transcribe", "youtube"]) {
+    await page.locator("#toolSwitch").click();
+    await page.locator('.dr-item[data-tool="' + tool + '"]').click();
+    await expect(page.locator("#tx-result")).toHaveCount(1);
+    if (tool === "transcribe") await expect(page.locator("#tx-recBtn")).toBeVisible();
+  }
+  await expect(page.locator("#yt-url")).toHaveValue("https://youtu.be/" + id);
 });

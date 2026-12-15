@@ -15,6 +15,7 @@ const featured = {
   voice: ["Make a voiceover from a script", "8 voices · WAV"],
   cutout: ["Remove a photo background", "Transparent PNG"],
   "clean-audio": ["Clean up a noisy recording", "WAV"],
+  youtube: ["Search video captions", "TXT"],
   transcribe: ["Turn a recording into text", "TXT"],
   spreadsheet: ["Turn receipts into a spreadsheet", "Editable CSV"],
   redact: ["Hide private details before sharing", "Text, image or PDF"],

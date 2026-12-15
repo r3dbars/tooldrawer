@@ -2,10 +2,6 @@ import { el } from "./controls.js";
 import { videoUrl } from "../youtube.js";
 
 export const youtubeForm = `
-  <div class="tx-source" role="group" aria-label="Transcript source">
-    <button type="button" aria-pressed="true" id="tx-audio">Audio</button>
-    <button type="button" aria-pressed="false" id="tx-youtube">YouTube</button>
-  </div>
   <form id="yt-form" hidden>
     <label for="yt-url">YouTube video link</label>
     <input type="url" id="yt-url" placeholder="https://youtu.be/…" autocomplete="off" maxlength="2048" required>
