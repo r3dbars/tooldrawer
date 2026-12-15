@@ -21,3 +21,22 @@ test("embedded constant pool keeps the strict mode directive", () => {
   const source = '"use strict"; ["a shared long constant","a shared long constant","a shared long constant"]; (function(){return this})()';
   assert.equal(runInNewContext(compactChat(source)), undefined);
 });
+
+test("shared DOM member names preserve receivers, optional chains and workers", () => {
+  const src = `function worker(){ return self.querySelector("x") }
+    const obj = {textContent:"ok",querySelector(){return this.textContent}};
+    const a = [${"obj.querySelector(),".repeat(12)}null?.querySelector(),worker.toString()];
+    JSON.stringify(a)`;
+  const out = compactChat(src);
+  assert.ok(out.length < src.length);
+  assert.equal(runInNewContext(out), runInNewContext(src));
+});
+
+test("shared browser constants leave module imports and dynamic chunks intact", () => {
+  const src = 'import a from "./module.js"; const b=import("./module.js");' +
+    'const list=[' + '"./module.js",'.repeat(10) + '];';
+  const out = compactChat(src, "module");
+  assert.ok(out.length < src.length);
+  assert.ok(out.includes('from "./module.js"'));
+  assert.ok(out.includes('import("./module.js")'));
+});

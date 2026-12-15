@@ -29,3 +29,32 @@ test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the t
   const txt = await download(page, page.locator("#tx-txtBtn"), /^story-transcript\.txt$/);
   expect(txt.toString("utf8")).toBe(transcript + "\n");
 });
+
+test("@transcribe replay, seek and correct before copying, saving and reading", async ({ page }) => {
+  await page.goto("/transcribe");
+  await page.locator("#tx-sampleBtn").tap();
+  await expect(page.locator("#tx-output")).toContainText(/my fellow Americans/i, { timeout: 120_000 });
+  const play = page.locator("#tx-play"), original = page.locator("#tx-original");
+  await play.tap();
+  await expect(play).toHaveAccessibleName("Pause recording");
+  await expect.poll(() => original.evaluate(a => a.currentTime)).toBeGreaterThan(.1);
+  await play.tap();
+  await page.getByRole("slider", { name:"Recording position" }).tap();
+  await expect.poll(() => original.evaluate(a => a.currentTime)).toBeGreaterThan(4);
+  await expect(play).toHaveAccessibleName("Play recording");
+  await page.locator("#tx-edit").tap();
+  const editor = page.getByLabel("Edit transcript", { exact:true });
+  await editor.fill("");
+  await expect(page.locator("#tx-txtBtn")).toBeDisabled();
+  const revised = "The corrected transcript is ready.";
+  await editor.fill(revised);
+  await page.locator("#tx-edit").tap();
+  await expect(page.locator("#tx-output")).toHaveText(revised);
+  await expect(page.locator("#tx-meta")).toContainText("5 words");
+  await page.locator("#tx-copyBtn").tap();
+  await expect.poll(() => page.evaluate(() => window.copied)).toBe(revised);
+  const txt = await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/);
+  expect(txt.toString()).toBe(revised + "\n");
+  await page.locator("#tx-readBtn").tap();
+  await expect(page.locator("#v-reader")).toHaveText(revised);
+});

@@ -4,6 +4,7 @@ import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
+import { speechCuts } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./examples.js";
 import { resetPicker, save } from "./controls.js";
@@ -12,9 +13,11 @@ import { tick } from "../ui/sfx.js";
 
 import { createEngine, modelError } from "./engine.js";
 
-const SAMPLE_CLIP_URL = "https://huggingface.co/datasets/Xenova/transformers.js-docs/resolve/main/jfk.wav";
+// JFK inaugural address, 11 s. Same public sample as Xenova/transformers.js-docs
+// (resolve/main/jfk.wav), downmixed to the model's 16 kHz mono input rate.
+const SAMPLE_CLIP_URL = assetBase + "/examples/jfk.wav";
 const TARGET_SR = 16000;
-const CHUNK_SECONDS = 25;
+
 const MEDIA_EXT = /\.(mp3|m4a|mp4|m4v|mov|wav|wave|ogg|oga|opus|flac|aac|webm|caf|aif|aiff|weba|3gp|amr)$/i;
 
 function looksLikeMedia(file) {
@@ -41,19 +44,9 @@ function fmtPad(sec) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-function mulberry32(a) {
-  return function () {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 async function decodeTo16kMono(arrayBuffer) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
-  // full-length offline render. Keep the input private and discard it here.
+  // full-length offline render. The original Blob stays local for replay.
   const offline = new OfflineAudioContext(1, 1, TARGET_SR);
   const decoded = await offline.decodeAudioData(arrayBuffer);
   return mixMono(decoded);
@@ -75,7 +68,7 @@ export function createTranscribeTool({
   isConnected,
 }) {
   let busy = false, tabAudio;
-  let lastTranscript = "";
+  let lastTranscript = "", hasTranscript = false;
   let video;
   let lastFilename = "";
   let recorder = null;
@@ -83,7 +76,7 @@ export function createTranscribeTool({
   const engine = createEngine("transcribe");
   let job, micTimer, failedTake;
   let micRevision = 0;
-  let resultRevision = 0;
+  let resultRevision = 0, sending = false;
   let recTimer = 0;
   let recStart = 0;
 
@@ -96,16 +89,21 @@ export function createTranscribeTool({
       ${youtubeForm}
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
-        <button type="button" class="pick" id="tx-pickBtn" aria-labelledby="tx-browse" aria-describedby="tx-formats">
-          <strong id="tx-browse">Choose audio</strong>
-          <span id="tx-formats"><small>MP3, M4A, WAV, OGG, FLAC, WebM or MP4</small><small>First use downloads about 50 MB</small></span>
-        </button>
-        <div class="meter" id="tx-meter" aria-hidden="true"></div>
-        <div class="tx-sub"><strong>Recording <span id="tx-recTime" role="timer">0:00</span></strong></div>
-        <div class="tx-actions">
-          <button type="button" class="hw-btn rec" id="tx-recBtn" aria-label="Start recording"><i></i><span class="start">Record</span><span class="stop">Stop</span></button>
-          <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
+        <div class="tx-screen">
+          <div class="meter" id="tx-meter" aria-hidden="true"></div>
+          <span class="tx-sub">Recording <span id="tx-recTime" role="timer">0:00</span></span>
+          <span id="tx-formats">Audio or video · English</span>
         </div>
+        <div class="transport tx-actions">
+          <button type="button" class="tx-key" id="tx-pickBtn" aria-describedby="tx-formats">
+            <span class="cap" id="tx-browse">${icon("M2 7V5h7l2 2h11v12H2z")}Choose audio</span>
+          </button>
+          <button type="button" class="tx-key" id="tx-recBtn" aria-label="Start recording">
+            <span class="cap"><i></i><span class="start">Record</span><span class="stop">Stop</span></span>
+          </button>
+        </div>
+        <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
+        <small class="tx-size">First use downloads about 50 MB</small>
       </div>
 
       <span id="tx-status" role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
@@ -116,9 +114,11 @@ export function createTranscribeTool({
         <div class="deck-prog show"><i id="tx-progFill"></i></div>
       </div>
 
+      <div id="tx-draft" class="tx-out" hidden></div>
       <div class="tx-deck" id="tx-result" role="region" aria-label="Transcript" hidden>
         <div class="tx-deck-bar">
           <span class="tx-deck-meta" id="tx-meta"></span>
+          <button type="button" class="ghost" id="tx-edit">Edit text</button>
           <div class="tx-deck-acts">
             <button type="button" class="act" id="tx-readBtn" title="Open transcript in Text to Speech">
               ${icon("M11 4 6 9H2v6h4l5 5zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12")}
@@ -141,6 +141,15 @@ export function createTranscribeTool({
             </button>
           </div>
         </div>
+        <div id="tx-listen" hidden>
+          <audio preload="metadata" id="tx-original"></audio>
+          <button type="button" id="tx-play" aria-label="Play recording">${icon("M7 4v16l13-8z")}${icon("M8 5v14M16 5v14","pause")}</button>
+          <div class="tx-seek"><canvas width="700" height="88" aria-hidden="true"></canvas>
+            <input type="range" value="0" min="0" step=".01" aria-label="Recording position">
+          </div>
+          <span></span>
+        </div>
+        <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
         <div class="tx-out" id="tx-output" tabindex="0"></div>
       </div>
 
@@ -172,7 +181,77 @@ export function createTranscribeTool({
   const cancelBtn = $("#tx-cancel");
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
+  const audio = $("#tx-original");
+  const listen = $("#tx-listen"), play = $("#tx-play"), seek = $(".tx-seek input");
+  const clock = $("#tx-listen span");
+  function waveform(pcm) {
+    const ctx = $(".tx-seek canvas").getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, 700, 88);
+    ctx.fillStyle = "#eee5ff";
+    const step = pcm.length / 70;
+    const stride = Math.max(1, Math.floor(step / 400));
+    for (let i = 0; i < 70; i++) {
+      let peak = 0;
+      for (let j = Math.floor(i * step); j < (i + 1) * step && j < pcm.length; j += stride)
+        peak = Math.max(peak, Math.abs(pcm[j]));
+      const h = 3 + 40 * Math.sqrt(Math.min(1, peak));
+      ctx.fillRect(i * 10, 44 - h, 5, 2 * h);
+    }
+  }
+  play.onclick = () => {
+    if (audio.paused) audio.play().catch(e => {
+      if (e.name !== "AbortError") showError("Could not play this recording.");
+    });
+    else audio.pause();
+  };
+  audio.onplay = audio.onpause = () => {
+    play.classList.toggle("playing", !audio.paused);
+    play.setAttribute("aria-label", audio.paused ? "Play recording" : "Pause recording");
+  };
+  audio.ontimeupdate = () => {
+    seek.value = audio.currentTime;
+    clock.textContent = fmt(+seek.max - audio.currentTime);
+    seek.setAttribute("aria-valuetext", fmt(audio.currentTime) + " of " + fmt(+seek.max));
+  };
+  seek.oninput = () => { audio.currentTime = +seek.value; };
+  function clearAudio() {
+    audio.pause();
+    if (audio.hasAttribute("src")) {
+      URL.revokeObjectURL(audio.src);
+      audio.removeAttribute("src");
+      audio.load();
+    }
+    listen.hidden = true;
+  }
+  audio.onerror = () => { if (audio.error) clearAudio(); };
+  const draft = $("#tx-draft");
   const outputEl = $("#tx-output");
+  const edit = $("#tx-edit"), editor = $("#tx-editor");
+  function editing(on) {
+    editor.hidden = !on;
+    outputEl.hidden = on || !!video;
+    edit.textContent = on ? "Done" : "Edit text";
+    if (on) {
+      editor.value = lastTranscript;
+      editor.focus();
+    } else editor.value = "";
+  }
+  edit.onclick = () => editing(editor.hidden);
+  editor.oninput = () => {
+    lastTranscript = outputEl.textContent = editor.value;
+    for (const btn of [copyBtn, txtBtn, sendBtn]) btn.classList.remove("done");
+    review.refresh();
+    updateMeta();
+  };
+  editor.onkeydown = e => { if (e.key === "Escape") { editing(false); edit.focus(); } };
+  function updateMeta(empty = false) {
+    const count = empty ? 0 : lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
+    metaEl.textContent = `${lastFilename === "jfk-sample.wav" ? "Sample" : lastFilename} · ${count} ${count === 1 ? "word" : "words"}`;
+    for (const button of [copyBtn, txtBtn, readBtn, ...nextTools.children]) button.disabled = !count;
+    sendBtn.disabled = !count || sending;
+    return count;
+  }
   const review = quoteReview(() => lastTranscript);
   outputEl.after(review);
   const readBtn = $("#tx-readBtn");
@@ -197,14 +276,32 @@ export function createTranscribeTool({
   const sendBtn = $("#tx-sendBtn");
   const errEl = $("#tx-err");
 
-  for (let i = 0; i < 31; i++) {
-    const s = document.createElement("span");
-    const r = mulberry32(i * 97 + 5);
-    const center = 1 - Math.abs(i - 15) / 17;
-    s.style.setProperty("--h", Math.round(6 + 18 * center * (0.5 + 0.5 * r())) + "px");
-    s.style.setProperty("--d", (0.28 + r() * 0.4).toFixed(2) + "s");
-    s.style.setProperty("--dl", (-r()).toFixed(2) + "s");
-    meterEl.appendChild(s);
+  // The idle waveform is decorative. During capture, show only actual mic levels.
+  let meterContext, meterTimer;
+  const bars = Array.from({ length: 55 }, (_, i) => {
+    const bar = document.createElement("i");
+    bar.style.height = 5 + Math.abs(Math.sin(i * .27) * Math.cos(i * 8)) * 41 + "px";
+    meterEl.append(bar);
+    return bar;
+  });
+  function monitor(stream) {
+    try {
+      const ctx = meterContext = new AudioContext();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      ctx.createMediaStreamSource(stream).connect(analyser);
+      const data = new Float32Array(analyser.fftSize);
+      const levels = bars.map(() => 0);
+      if (ctx.state === "suspended") void ctx.resume().catch(() => {});
+      meterTimer = setInterval(() => {
+        analyser.getFloatTimeDomainData(data);
+        let peak = 0;
+        for (const n of data) peak = Math.max(peak, Math.abs(n));
+        levels.shift();
+        levels.push(Math.min(1, Math.sqrt(peak * 4)));
+        bars.forEach((bar, i) => bar.style.setProperty("--level", levels[i]));
+      }, 65);
+    } catch { /* Recording still works without Web Audio. */ }
   }
 
   function showError(msg) {
@@ -234,9 +331,12 @@ export function createTranscribeTool({
 
   function setProgress(pct, label, announcement = label) {
     if (pct === null) {
+      draft.hidden = true;
+      draft.textContent = "";
       progDeck.hidden = true;
       return;
     }
+    if (!progDeck.hidden) pct = Math.max(pct, +progPct.getAttribute("aria-valuenow"));
     progDeck.hidden = false;
     progPct.hidden = false;
     cancelBtn.hidden = false;
@@ -273,7 +373,7 @@ export function createTranscribeTool({
 
   function resetActions() {
     resultRevision++;
-    sendBtn.disabled = false;
+    sending = sendBtn.disabled = false;
     for (const btn of [sendBtn, copyBtn, txtBtn]) btn.classList.remove("done");
   }
 
@@ -325,7 +425,7 @@ export function createTranscribeTool({
 
   // Never present the previous video's actions under a new link.
   function syncResult() {
-    resultWrap.hidden = !lastTranscript || (form.hidden ? !!video : !video || youtubeId(link.value) !== youtubeId(video));
+    resultWrap.hidden = !hasTranscript || (form.hidden ? !!video : !video || youtubeId(link.value) !== youtubeId(video));
   }
   let importId;
   function syncTab() {
@@ -375,6 +475,7 @@ export function createTranscribeTool({
   link.oninput = syncLink;
 
   function sourceMode(youtube) {
+    audio.pause();
     dropEl.hidden = youtube;
     form.hidden = !youtube;
     syncResult();
@@ -392,8 +493,13 @@ export function createTranscribeTool({
     showError("");
     for (const cue of data.cues) if (cue.ms != null) cue.time = fmtPad(cue.ms / 1000);
     const view = captionView(id, data, browserLink);
+    clearAudio();
     video = videoUrl(id);
+    editing(false);
+    edit.hidden = true;
+    for (const button of [copyBtn, txtBtn, readBtn, ...nextTools.children]) button.disabled = false;
     lastFilename = id;
+    hasTranscript = true;
     lastTranscript = data.cues.map(c => c.time ? `[${c.time}] ${c.text}` : c.text).join("\n");
     outputEl.textContent = lastTranscript;
     outputEl.hidden = true;
@@ -520,8 +626,11 @@ export function createTranscribeTool({
   async function transcribe(source, filename, kind, extra) {
     if (busy || recorder || !canTranscribeHere()) return;
     sourceMode(false);
+    hasTranscript = false;
     lastTranscript = "";
+    clearAudio();
     video = null;
+    editing(false);
     $(".yt-view")?.remove();
     outputEl.hidden = false;
     keepTake(null);
@@ -562,6 +671,8 @@ export function createTranscribeTool({
           if (sampleCache) sampleCopy = res.clone();
         }
       }
+      if (source instanceof Response) source = await source.blob();
+      if (job !== current) return;
       const buffer = await source.arrayBuffer();
       if (job !== current) return;
       stats.read_ms = Math.round(performance.now() - mark);
@@ -576,23 +687,24 @@ export function createTranscribeTool({
       if (sampleCopy) sampleCache.put(SAMPLE_CLIP_URL, sampleCopy).catch(() => {});
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
+      waveform(pcm);
       stats.audio_s = Math.round(durationSec);
       stats.stage = "load";
-      const chunkLen = CHUNK_SECONDS * TARGET_SR;
-      const totalChunks = Math.ceil(pcm.length / chunkLen);
+      const cuts = speechCuts(pcm, TARGET_SR);
+      const totalChunks = cuts.length - 1;
       const segments = [];
       let heardAudio = false;
       for (let i = 0; i < totalChunks; i++) {
         const processing = () => {
           setProgress(45 + 55 * i / totalChunks, totalChunks > 1
-            ? `Transcribing ${i + 1}/${totalChunks} (${fmtPad(i * CHUNK_SECONDS)})…`
+            ? `Transcribing ${i + 1}/${totalChunks} (${fmtPad(cuts[i] / TARGET_SR)})…`
             : `Transcribing ${durationSec.toFixed(1)}s locally…`);
           onStatusHtml?.(`<b>Moonshine</b> · ${i + 1}/${totalChunks}`);
         };
         if (engine.ready) processing();
         // A single chunk can transfer its buffer directly. Longer clips still
         // need independent slices so the worker doesn't detach later samples.
-        let slice = totalChunks === 1 ? pcm : pcm.slice(i * chunkLen, (i + 1) * chunkLen);
+        let slice = totalChunks === 1 ? pcm : pcm.slice(cuts[i], cuts[i + 1]);
         if (kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
         if (!slice) continue;
         heardAudio = true;
@@ -613,7 +725,7 @@ export function createTranscribeTool({
             processing();
           } else {
             const mb = Math.round(event.mb || 0);
-            setProgress(8 + Math.min(35, mb), mb ? `Loading Moonshine · ${mb} MB` : "Preparing Moonshine…", "Loading Moonshine");
+            setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : "Preparing transcription…", "Loading Moonshine");
             onStatusHtml?.("<b>Moonshine</b> · Loading");
           }
         });
@@ -627,7 +739,11 @@ export function createTranscribeTool({
         stats.chunks++;
         const text = res.text.trim();
         if (!text) stats.empty++;
-        if (text) segments.push(totalChunks > 1 ? `[${fmtPad(i * CHUNK_SECONDS)}] ${text}` : text);
+        if (text) segments.push(totalChunks > 1 ? `[${fmtPad(cuts[i] / TARGET_SR)}] ${text}` : text);
+        if (text && i + 1 < totalChunks) {
+          draft.hidden = false;
+          draft.textContent = segments.join("\n\n");
+        }
       }
       if (kind === "tab" && !heardAudio) {
         setProgress(null);
@@ -635,10 +751,18 @@ export function createTranscribeTool({
         showError("No sound captured. Choose YouTube, share tab audio and play the video.");
         return;
       }
+      if (source instanceof Blob) {
+        audio.src = URL.createObjectURL(source);
+        seek.max = durationSec;
+        audio.ontimeupdate();
+        listen.hidden = false;
+      }
+      hasTranscript = true;
       lastFilename = filename;
       lastTranscript = segments.join("\n\n") || "(No speech detected)";
-      const words = segments.join(" ").replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
-      metaEl.textContent = `${filename} · ${words} ${words === 1 ? "word" : "words"}`;
+      const words = updateMeta(segments.length === 0);
+      if (!words) metaEl.textContent = filename;
+      edit.hidden = !words;
       outputEl.textContent = lastTranscript;
       review.hidden = !words;
       review.refresh();
@@ -689,6 +813,9 @@ export function createTranscribeTool({
     micRevision++;
     clearTimeout(micTimer);
     clearInterval(recTimer);
+    clearInterval(meterTimer);
+    meterContext?.close().catch(() => {});
+    meterContext = null;
     recTimer = 0;
     appEl.classList.remove("recording");
     recBtn.setAttribute("aria-label", "Start recording");
@@ -715,13 +842,13 @@ export function createTranscribeTool({
 
   async function toggleRecording() {
     if (busy) return;
-    tick(false);
     if (recorder) {
       stopRecording(true);
       return;
     }
     if (!canTranscribeHere()) return;
     showError("");
+    audio.pause();
     metric("action_taken", "mic_request");
     const policy = document.permissionsPolicy || document.featurePolicy;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
@@ -775,13 +902,14 @@ export function createTranscribeTool({
         void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`, "mic");
       };
       recorder.start();
+      monitor(stream);
       metric("action_taken", "mic_started");
       keepTake(null);
       appEl.classList.add("recording");
       announce("Recording started");
       recBtn.setAttribute("aria-label", "Stop recording");
       sampleBtn.hidden = true;
-      sampleBtn.before(cancelBtn);
+      recBtn.after(cancelBtn);
       recStart = performance.now();
       recTimeEl.textContent = "0:00";
       recTimer = setInterval(() => {
@@ -812,7 +940,6 @@ export function createTranscribeTool({
   }
   function chooseAudio() {
     if (!canTranscribeHere()) return;
-    tick(true);
     clearTimeout(pickerTimer);
     showError("");
     try {
@@ -872,8 +999,9 @@ export function createTranscribeTool({
     showError("");
     copyBtn.classList.remove("done");
     try {
-      await copyResult(lastTranscript);
-      if (revision === resultRevision) flashDone(copyBtn);
+      const text = lastTranscript;
+      await copyResult(text);
+      if (text === lastTranscript && revision === resultRevision) flashDone(copyBtn);
     } catch {
       if (revision !== resultRevision) return;
       if (video) outputEl.hidden = false;
@@ -885,9 +1013,10 @@ export function createTranscribeTool({
   txtBtn.addEventListener("click", async () => {
     if (!lastTranscript || resultWrap.hidden) return;
     try {
-      const blob = new Blob([lastTranscript + "\n"], { type: "text/plain;charset=utf-8" });
+      const text = lastTranscript;
+      const blob = new Blob([text + "\n"], { type: "text/plain;charset=utf-8" });
       const revision = resultRevision;
-      if (await save(blob, `${safeBase(lastFilename)}-transcript.txt`) && resultRevision === revision) flashDone(txtBtn);
+      if (await save(blob, `${safeBase(lastFilename)}-transcript.txt`) && resultRevision === revision && text === lastTranscript) flashDone(txtBtn);
     } catch {
       showError("Download blocked here. Use Copy instead.");
     }
@@ -898,7 +1027,8 @@ export function createTranscribeTool({
     const revision = resultRevision;
     showError("");
     sendBtn.classList.remove("done");
-    sendBtn.disabled = true;
+    sending = sendBtn.disabled = true;
+    const sent = lastTranscript;
     let ok;
     try {
       ok = await onSendToHost?.({
@@ -908,7 +1038,9 @@ export function createTranscribeTool({
       });
     } catch { /* Host may reject context updates. */ }
     if (revision !== resultRevision) return;
-    sendBtn.disabled = false;
+    sending = false;
+    sendBtn.disabled = copyBtn.disabled;
+    if (sent !== lastTranscript) return;
     if (ok) flashDone(sendBtn);
     else showError("Could not send to chat. Use Copy and paste the transcript into chat.");
   });
@@ -922,6 +1054,7 @@ export function createTranscribeTool({
       syncHostButton();
     },
     onDeactivate() {
+      audio.pause();
       tabAudio?.cancel?.();
       clearTimeout(pickerTimer);
       fileInput = resetPicker(fileInput);

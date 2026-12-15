@@ -38,7 +38,7 @@ body:not(.standalone) .studio {
   outline-offset: 2px;
 }
 /* One file control, including the supporting text and the drop area. */
-:is(.studio, .tx) .pick {
+.studio .pick {
   appearance: none;
   display: flex;
   flex-direction: column;
@@ -56,8 +56,8 @@ body:not(.standalone) .studio {
   font-family: inherit;
   transition: border-color .2s, background-color .2s;
 }
-:is(.studio,.tx) .pick:disabled { cursor: wait; opacity: .6 }
-:is(.studio,.tx) .pick strong, #hostPanel .primary {
+.studio .pick:disabled { cursor: wait; opacity: .6 }
+.studio .pick strong, #hostPanel .primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -91,34 +91,6 @@ body:not(.standalone) .studio {
 .pick small + small { margin-top: 3px; font-size: 13px; color: var(--dim) }
 .studio .intake textarea:placeholder-shown:not(:focus) { min-height: 64px; height: 64px }
 .studio .intake textarea + .rail:has(:disabled) { display:none }
-.tx .tx-hero { padding: 0; gap: 10px }
-.tx .tx-actions { margin:0; gap:8px; flex-wrap:wrap }
-.tx .tx-actions .hw-btn {
-  min-height: 46px;
-  border-radius: 99px;
-  font-size: 15px;
-  padding: 9px 16px;
-  flex: 1 0 auto;
-}
-.tx .tx-actions .tx-sample { margin:0; padding: 10px 8px; min-height:46px; flex:1 0 auto; justify-content:center }
-.recording .tx :is(.pick,.tx-sample) {display:none}
-.recording .tx .rec {background:var(--purple-tint);color:var(--purple-ink)}
-.tx:has(#tx-result:not([hidden])) .pick { min-height:0; padding:0; border:0; background:none }
-.tx:has(#tx-result:not([hidden])) :is(#tx-formats,#tx-sampleBtn) { display:none }
-.app:not(.recording) .tx:has(#tx-result:not([hidden])) .tx-hero {
-  display:grid;
-  grid-template-columns:minmax(0, 1.45fr) minmax(0, 1fr);
-}
-.tx:has(#tx-result:not([hidden])) .pick strong {
-  width:100%;
-  min-height:46px;
-  padding-inline:8px;
-  font-size:15px;
-}
-@media (max-width:350px) {
-  .tx:has(#tx-result:not([hidden])) .pick strong::before {display:none}
-  .tx:has(#tx-result:not([hidden])) .tx-actions .hw-btn {padding-inline:6px}
-}
 .tx-next {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .tx-next .act {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
 [data-panel="clean-audio"] .output > .rail:first-child {
@@ -135,7 +107,7 @@ body:not(.standalone) .studio {
   box-shadow: none;
 }
 @media (hover: hover) {
-  :is(.studio,.tx) .pick:hover {
+  .studio .pick:hover {
     border-color: var(--purple);
     background-color: var(--card-2);
   }
@@ -524,8 +496,8 @@ body:not(.standalone) .studio {
   padding: 0 12px;
 }
 @media (max-width: 560px) {
-  :is(.studio,.tx) .pick { min-height: 152px; padding: 20px 10px }
-  :is(.studio,.tx) .pick strong { font-size:15px; padding-inline:16px }
+  .studio .pick { min-height: 152px; padding: 20px 10px }
+  .studio .pick strong { font-size:15px; padding-inline:16px }
   .studio td input:not([type="range"]) { width: 108px; padding-inline: 6px }
   [data-panel="extract"] .output > .rail > :nth-child(3):nth-last-child(3) {
     grid-column: 1 / -1;
@@ -712,7 +684,7 @@ body:not(.standalone) .studio {
 
 /* Keep the picker and its alternatives visible together on shorter displays. */
 @media (max-height: 680px) {
-  :where(.standalone) :is(.studio,.tx) .pick { min-height: 124px; padding-block: 14px }
+  :where(.standalone) .studio .pick { min-height: 124px; padding-block: 14px }
   :where(.standalone) .studio .intake { gap: 10px }
 }
 @container (min-width: 600px) {

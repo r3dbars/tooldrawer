@@ -1,6 +1,6 @@
 /* Voice keeps the host's dark palette, with a warm shell in light mode. */
 @media screen {
-  .app:has([data-panel=voice]:not([hidden])){
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){
     background:linear-gradient(125deg,var(--card),color-mix(in srgb,var(--card) 52%,var(--well)));
     box-shadow:inset 0 0 0 1px var(--line),inset 0 -3px 5px #683b1510,0 3px var(--line-strong),0 10px 18px #32152c0d;
   }
@@ -20,7 +20,7 @@
     user-select:none;
     -webkit-touch-callout:none;
   }
-  [data-panel=voice] .transport{
+  :is([data-panel=voice],[data-panel=transcribe]) .transport{
     display:grid;
     grid-template-columns:minmax(96px,1.7fr) minmax(64px,.8fr) minmax(72px,1fr);
     margin:12px var(--pad);
@@ -33,17 +33,17 @@
     --height:62px;
   }
   /* The well and hit targets never move. The top of each key travels alone. */
-  [data-panel=voice] .transport button:is(.speed,.play,.wav){
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button:is(.speed,.play,.wav,.tx-key){
     --face:#fff7e8;--wall:#bdab95;
     position:relative;display:block;
     min-width:0;width:100%;height:var(--height);margin:0;padding:0;
     border:0;border-radius:12px;background:transparent;box-shadow:none;
     color:#29172f;font:700 15px/1 var(--sans);
   }
-  [data-panel=voice] .transport button.play{--face:#ff7927;--wall:#bf460b;color:#321820}
-  [data-panel=voice] .transport button.wav{--face:#80469a;--wall:#4c295c;color:white}
-  [data-panel=voice] .transport button:disabled{opacity:.68;filter:saturate(.4)}
-  [data-panel=voice] .transport button::before{
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button.play{--face:#ff7927;--wall:#bf460b;color:#321820}
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button.wav{--face:#80469a;--wall:#4c295c;color:white}
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button:disabled{opacity:.68;filter:saturate(.4)}
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button:not(#tx-cancel)::before{
     content:"";position:absolute;inset:var(--travel) 0 0;border-radius:12px;
     background:linear-gradient(90deg,#0002,transparent 18%,transparent 83%,#0002),var(--wall);
     box-shadow:inset 0 -2px 2px #21062233;
@@ -63,10 +63,10 @@
   #v-playBtn .cap svg{width:25px;height:25px}
   #v-keys .quick-label{grid-column:1/-1;text-align:left;font-size:14px;font-weight:600;margin-top:6px}
   @container split-voice (min-width:532px){
-    [data-panel=voice] .transport{margin:0}
+    :is([data-panel=voice],[data-panel=transcribe]) .transport{margin:0}
   }
   @media(max-height:740px){
-    [data-panel=voice] .transport{--height:52px;--travel:7px;margin-block:6px}
+    :is([data-panel=voice],[data-panel=transcribe]) .transport{--height:52px;--travel:7px;margin-block:6px}
   }
   :is([data-panel=voice] .stage button,[data-panel=voice] .voices :is(button,summary),#voiceModes button,#sound,#v-cancel,#v-alternate button){
     transition:translate 155ms cubic-bezier(.3,.06,.28,1),filter 155ms ease;
@@ -75,7 +75,7 @@
     translate:0 3px;filter:brightness(.91);transition-duration:96ms;
   }
   [data-panel=voice] :is(.key,.chip):active{transform:none}
-  .app:has([data-panel=voice]:not([hidden])) #sound{
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])) #sound{
     min-height:44px;padding:0 10px;border-radius:12px;
     background:var(--card);box-shadow:inset 0 0 0 1px var(--line),0 3px var(--line-strong);color:var(--text);
   }
@@ -118,8 +118,8 @@
   .tool-info #voiceModes{margin:0;padding:0;background:none;order:0}
   .tool-info #voiceModes [aria-pressed=true]{display:none}
   .tool-info #voiceModes button{padding:0;font-size:14px}
-  .app:has([data-panel=voice]:not([hidden])) .tool-info .status{display:none}
-  .app:has([data-panel=voice]:not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])) .tool-info .status{display:none}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
   [data-panel=voice] .voices summary{border:none;background:none;padding-inline:4px;min-height:44px}
   [data-panel=voice] #v-voiceMeta{background:none;padding:0}
   [data-panel=voice] .voices{margin-bottom:6px}
@@ -133,7 +133,7 @@
   #sound[aria-pressed=true] .mute,#sound[aria-pressed=false] .waves{display:none}
   .app .hd #sound{order:2;flex:none;background:none;box-shadow:none;padding:0;width:44px;justify-content:center;color:var(--purple-ink)}
   .app .hd #sound svg{display:block;width:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
-  .app:has([data-panel=voice]:not([hidden])){max-width:540px;margin-inline:auto}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){max-width:540px;margin-inline:auto}
   .app [data-panel=voice]:not([hidden]){display:block;padding:0}
   .app [data-panel=voice] .stage{padding:10px var(--pad)}
   .app [data-panel=voice] .voices summary{padding:8px 13px;border:1px solid var(--line);background:var(--card);box-shadow:0 2px var(--line);min-height:60px;color:var(--purple-ink);font-size:14px}
@@ -157,15 +157,83 @@
   @media(prefers-reduced-motion:no-preference){.hear i{animation:listen .39s ease-in-out infinite alternate}@keyframes listen{to{transform:scaleY(.36)}}}
   .app [data-panel=voice] :is(.deck,.voices,.transport){margin:14px var(--pad)}
   .app [data-panel=voice] .deck{touch-action:pan-y;cursor:pointer;border-radius:17px;background:linear-gradient(162deg,#37177d,#5424df 62%,#481ac0);box-shadow:inset 0 0 0 2px #351289,inset 0 5px 8px #24095699}
-  [data-panel=voice] .transport{gap:4px;padding:5px;--travel:8px;--height:60px;background:#2b1e3c;border-radius:17px}
-  [data-panel=voice] .transport button.play{--face:#ff632b;--wall:#e44712;color:white;font-size:18px;font-weight:800}
-  [data-panel=voice] .transport button.wav{--face:#5324df;--wall:#351880}
-  [data-panel=voice] .transport button#v-speed{--face:#fffaf2;--wall:#b9a994;font-size:16px;color:#241c36;box-shadow:none;background:none}
+  :is([data-panel=voice],[data-panel=transcribe]) .transport{gap:4px;padding:5px;--travel:8px;--height:60px;background:#2b1e3c;border-radius:17px}
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button.play{--face:#ff632b;--wall:#e44712;color:white;font-size:18px;font-weight:800}
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button.wav{--face:#5324df;--wall:#351880}
+  :is([data-panel=voice],[data-panel=transcribe]) .transport button#v-speed{--face:#fffaf2;--wall:#b9a994;font-size:16px;color:#241c36;box-shadow:none;background:none}
   .transport #v-playBtn .cap{display:flex}
   #v-playBtn[aria-label=Play] .cap:after{content:"Play"}
   #v-playBtn[aria-label=Pause] .cap:after{content:"Pause"}
 }
 @media screen and (max-height:510px) {
   .app [data-panel=voice] :is(.deck,.voices,.transport){margin-block:6px}
-  .app [data-panel=voice] .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
+  .app :is([data-panel=voice],[data-panel=transcribe]) .transport{position:sticky;bottom:4px;z-index:2;--height:48px}
+}
+
+/* Transcribe shares the same shell and key travel as Text to Speech. */
+.app:has([data-panel=transcribe]:not([hidden])) .tool-info {display:none}
+.tx .tx-hero{padding:0;gap:12px}
+.tx .tx-actions{order:0}
+.tx-actions button{cursor:pointer}
+.tx-screen{
+  width:100%;padding:20px 12px 13px;border-radius:17px;
+  color:white;font:550 14px var(--sans);
+  background:linear-gradient(162deg,#37177d,#5424df 62%,#481ac0);
+  box-shadow:inset 0 0 0 2px #351289,inset 0 5px 8px #24095699;
+}
+.tx-hero.drag .tx-screen{outline:3px solid var(--signal)}
+.meter{display:flex;align-items:center;gap:3px;height:52px;margin-bottom:10px}
+.meter i{flex:1;border-radius:4px;background:#dfceff}
+.recording .meter i{height:50px!important;transform:scaleY(max(.06,var(--level,0)));background:white}
+.tx-sub{font-variant-numeric:tabular-nums}
+.tx-size{font:400 13px var(--sans);color:var(--mute)}
+.app .tx .transport{position:static;width:100%;grid-template-columns:1.4fr 1fr;margin:0}
+.app .tx #tx-pickBtn{--face:#5324df;--wall:#351880;color:white}
+.tx-actions .cap{gap:7px;font-size:16px;letter-spacing:-.025em}
+.tx-actions svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.tx-actions i{width:14px;height:14px;background:#da430c;border-radius:50%}
+.recording .tx-actions i{background:white;border-radius:3px}
+.recording .tx #tx-recBtn{--face:#cf410b;--wall:#aa370b;color:white}
+.recording .tx #tx-cancel{color:white;min-height:48px;font:600 15px var(--sans)}
+.tx-actions .stop,.recording :is(#tx-pickBtn,#tx-formats,.tx-size,.tx-actions .start),
+.app:not(.recording) .tx-sub,.tx:has(#tx-result:not([hidden])) :is(.tx-size,#tx-sampleBtn),
+.app:not(.recording) .tx:has(#tx-result:not([hidden])) .tx-screen{display:none}
+.recording .tx-actions .stop{display:inline}
+.recording .tx #tx-result{display:none}
+.tx #tx-edit{min-height:44px;color:var(--purple-ink);padding:0;font:600 14px var(--sans);margin:0}
+.tx-deck-bar{display:grid;grid-template-columns:1fr auto;gap:4px;padding-bottom:8px}
+.tx-deck-acts{grid-column:1/-1}
+.tx-deck-acts button{flex:1}
+#tx-listen{display:flex;align-items:center;gap:8px;padding:7px 10px 7px 7px;background:linear-gradient(155deg,#391987,#5525de);border-radius:14px;color:white;margin-bottom:12px;font:550 12px var(--mono)}
+#tx-play{width:44px;height:44px;border-radius:50%;background:#fffaf2;color:#5221da;border:none;display:grid;place-items:center;cursor:pointer}
+#tx-play svg{width:22px;fill:currentColor}
+#tx-play .pause{stroke-width:4}
+#tx-play.playing .i-idle,#tx-play:not(.playing) .pause{display:none}
+.tx-seek{position:relative;flex:1;min-width:0}
+.tx-seek canvas{display:block;width:100%;height:36px}
+.tx-seek input{position:absolute;inset:-4px 0;width:100%;height:44px;cursor:pointer;appearance:none;margin:0;background:transparent;border:none;padding:0}
+.tx-seek input::-webkit-slider-thumb{appearance:none;width:5px;height:42px;border-radius:4px;background:#ff632b}
+.tx-seek input::-moz-range-thumb{width:5px;height:42px;border:none;border-radius:4px;background:#ff632b}
+.tx-seek input:active::-webkit-slider-thumb{transform:scaleX(1.55)}
+#tx-draft{padding:12px;background:var(--field);border-radius:12px}
+.tx:has(#tx-progDeck:not([hidden])) :is(.tx-screen,.tx-size){display:none}
+.tx .tx-status-deck{background:linear-gradient(155deg,#37177d,#5424df);color:white}
+.tx-status-deck .ghost{color:white;font-size:14px}
+.tx-status-deck .deck-prog{height:5px;background:#ffffff36}
+@media(prefers-reduced-motion:no-preference){
+  .tx-status-deck .deck-prog:after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,#fff9,transparent);animation:tx-progress 1.6s linear infinite}
+  @keyframes tx-progress{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+}
+.tx #tx-editor{display:block;width:100%;resize:vertical;font:400 17px/1.55 var(--sans);color:var(--text);background:var(--field);border:1px solid var(--line-strong);border-radius:12px;padding:10px}
+.tx-status-deck{font:550 14px var(--sans);color:var(--text);padding:10px 14px 14px}
+.tx-status-deck #tx-cancel{min-height:44px}
+.tx-deck-meta{font:500 14px var(--sans)}
+@media(max-width:355px){
+  .tx-actions .cap{font-size:14px;gap:4px}
+  .tx-actions svg{display:none}
+}
+@media(max-height:520px){
+  .tx-screen{padding-block:10px}
+  .meter{height:24px;margin:0 0 6px}
+  .meter i{max-height:24px}
 }

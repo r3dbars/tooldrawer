@@ -426,29 +426,6 @@ details.voices{margin:0 var(--pad) 14px}
   background:var(--purple-tint);
   box-shadow:inset 0 0 0 1.5px var(--purple);
 }
-.rec{
-  appearance:none;border:0;cursor:pointer;width:62px;height:62px;border-radius:50%;
-  display:grid;place-items:center;background:var(--card);
-  box-shadow:inset 0 0 0 1px var(--line-strong),var(--raise);
-  transition:transform .08s ease,opacity .15s;
-}
-.rec:active{transform:translateY(1px)}
-.rec:disabled{opacity:.45;cursor:default}
-.rec i{
-  display:block;width:20px;height:20px;border-radius:50%;background:var(--signal);
-  box-shadow:0 0 0 3px #ff5a1f24;
-  transition:border-radius .25s var(--ease),width .25s var(--ease),height .25s var(--ease);
-}
-.app.recording .rec i{width:16px;height:16px;border-radius:3.5px}
-.meter{display:flex;align-items:center;gap:3px;height:24px;margin-top:16px}
-.meter span{width:2px;height:3px;border-radius:1px;background:var(--line-strong);transition:height .09s linear}
-.app.recording .meter span{background:var(--purple);animation:lvl var(--d) ease-in-out var(--dl) infinite alternate}
-@keyframes lvl{from{height:3px}to{height:var(--h)}}
-.tx-sub{margin-top:10px;font:400 11px/1 var(--mono);color:var(--dim);font-variant-numeric:tabular-nums}
-
-.tx-actions{
-  display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;margin-top:14px;
-}
 .hw-btn{
   appearance:none;border:0;cursor:pointer;display:inline-flex;align-items:center;gap:7px;
   padding:8px 13px;border-radius:12px;font:550 12px/1 var(--sans);color:var(--text);
@@ -551,13 +528,6 @@ body.standalone{--sans:InterLocal,-apple-system,BlinkMacSystemFont,"Helvetica Ne
 .stage .reader.preview-only:hover{box-shadow:inset 0 0 0 1.5px var(--line-strong)}
 #v-undoSample{color:var(--purple-ink);font-weight:650}
 
-.tx-actions .rec i{width:15px;height:15px}
-.tx-actions .rec{width:auto;display:flex;height:auto}
-.tx-actions .stop,.recording .tx-actions .start,.app:not(.recording) .tx-sub,.app:not(.recording) .meter{display:none}
-.recording .tx-actions .stop{display:inline}
-.tx-actions .hw-btn{min-height:42px;justify-content:center;font-size:14px;flex:1}
-.tx-actions{width:100%}
-.tx-sample{cursor:pointer;font-size:14px;background:none;border:none;text-decoration:underline;text-underline-offset:4px;padding:10px 8px}
 .tx-sample:disabled{opacity:.55}
 .tx-sample:hover{color:var(--purple-ink)}
 

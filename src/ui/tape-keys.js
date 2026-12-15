@@ -2,8 +2,8 @@
 // never schedule a return until the finger or keyboard key actually lifts.
 import { keySound } from "./sfx.js";
 
-const selector = '[data-panel="voice"] :is(button,summary), #voiceModes button, #sound';
-const pitches = { "v-playBtn": .85, "v-wavBtn": 1.05, play: .85, "v-speed": 1.14 };
+const selector = '.tx-actions button, [data-panel="voice"] :is(button,summary), #voiceModes button, #sound';
+const pitches = { "tx-recBtn": 1.12, "tx-pickBtn": .85, "v-playBtn": .85, "v-wavBtn": 1.05, play: .85, "v-speed": 1.14 };
 
 export function setupTapeKeys({ useThock = () => true } = {}) {
   const held = new Map();

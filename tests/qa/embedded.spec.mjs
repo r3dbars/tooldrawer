@@ -275,6 +275,9 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       await panel.locator("#tx-pickBtn").click();
       await (await picker).setFiles("public/examples/story.mp4");
       await expect(panel.locator("#tx-output")).toContainText(/red kite flew across the sky\b.*hear the ocean\b/is, { timeout: 120_000 });
+      await panel.locator("#tx-edit").click();
+      await panel.locator("#tx-editor").fill((await panel.locator("#tx-editor").inputValue()) + " Reviewed.");
+      await panel.locator("#tx-edit").click();
       await panel.locator("#tx-txtBtn").click();
     } else {
       const ready = async () => {
@@ -372,7 +375,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     if (id === "spreadsheet") expect(file.text).toMatch(/^\ufeff[\s\S]*43\.21/);
     if (id === "extract") expect(file.text).toMatch(/Lemon dressing/i);
     if (id === "handwriting") expect(file.text.trim()).toBe("Bread and butter");
-    if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b/is);
+    if (id === "transcribe") expect(file.text).toMatch(/red kite flew across the sky\b.*hear the ocean\b.*Reviewed\./is);
     expect(await page.evaluate(() => window.sent.length)).toBe(0);
     if(workflows.some(t=>t.id===id)&&file.uri.endsWith(".txt")){
       const area=panel.locator(".wf-report .paper");

@@ -374,7 +374,7 @@ function syncSwitcher(tabId) {
   if (tabId === "voice" && hasVoiceModes) appEl.querySelector(".tool-info").prepend(voiceModes);
   else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
   const sound = document.getElementById("sound");
-  const target = appEl.querySelector(tabId === "voice" ? ".hd" : ".tool-info");
+  const target = appEl.querySelector(tabId === "voice" || tabId === "transcribe" ? ".hd" : ".tool-info");
   if (sound.parentElement !== target) target.append(sound);
   voiceModes.hidden = !narration;
   if (narration) {
@@ -383,7 +383,7 @@ function syncSwitcher(tabId) {
   }
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = narration ? "" : def.blurb + ".";
+  introEl.querySelector("p").textContent = narration || tabId === "transcribe" ? "" : def.blurb + ".";
   switchIconEl.innerHTML = toolIcon(def.id);
   const ready = TOOL_REGISTRY.length;
   switchBtn.setAttribute(
@@ -955,7 +955,7 @@ function setupResizeObservers() {
 }
 
 export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
-  setupTapeKeys({ useThock: key => key.matches(".transport button") });
+  setupTapeKeys({ useThock: key => key.matches(".transport button") && !key.closest(".recording") });
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;
@@ -974,7 +974,7 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     }, true);
   }
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
-  setupSound({ defaultOn: route.id === "voice", volume: .85 });
+  setupSound({ defaultOn: route.id === "voice" || route.id === "transcribe", volume: .85 });
   state.activeTab = route.id;
   setActiveTab(route.id, false, { updateUrl: false });
   window.addEventListener("pagehide", stopActiveTool);
