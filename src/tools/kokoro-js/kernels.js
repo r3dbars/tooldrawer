@@ -1,4 +1,4 @@
-import { accelerated } from "./accelerator.js";
+import { accelerated, CACHE_ROWS, CACHE_COLS } from "./accelerator.js";
 // Row-major, single-utterance kernels for Kokoro-82M v1.0.
 export function product(s) {
   let p = 1;
@@ -345,7 +345,8 @@ export function multiply(a, b, transposed, zero = 0) {
     x instanceof Uint8Array &&
     w instanceof Int8Array &&
     n % 4 === 0 &&
-    accelerated(x, () => shiftSignedWeights(w), zero, 128, y, m, k, n)
+    // x is a quantized activation the graph may refill; only the weights are cacheable.
+    accelerated(x, () => shiftSignedWeights(w), zero, 128, y, m, k, n, CACHE_COLS)
   )
     return out;
   const wLen = w.length;
@@ -716,7 +717,8 @@ export function conv([a, w, b, c], attr) {
     c &&
     stride === 1 &&
     weights instanceof Uint8Array &&
-    accelerated(weights, windows, wz, az, y, filters, channels * kernel, length)
+    // windows() refills a shared scratch buffer; only the weights are cacheable.
+    accelerated(weights, windows, wz, az, y, filters, channels * kernel, length, CACHE_ROWS)
   )
     return out;
   if (filters === 0 || length === 0) return out;
