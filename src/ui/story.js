@@ -1,5 +1,5 @@
 import { csv } from "../tools/formats.js";
-import { initTourClip } from "./tour-clip.js";
+import { initTourClip, syncBars } from "./tour-clip.js";
 import { pageTimeline } from "./scroll-motion.js";
 import { cue } from "./sfx.js";
 
@@ -15,8 +15,11 @@ export function initStory(onComplete) {
   let completed = false;
   const config = { rows: JSON.parse(stage.querySelector(".slips").dataset.rows) };
   const opening = $(".opening");
+  const openingType = $(".opening .type");
   const bridgePath = $(".bridge-path");
   const bridge = $(".bridge");
+  const connectBold = $(".connect b");
+  const connectStatus = $(".connection-status");
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const entries = all(".enter");
   const scroll = (top) => window.scrollTo({ top, behavior: motion.matches ? "instant" : "smooth" });
@@ -36,13 +39,14 @@ export function initStory(onComplete) {
     pending.forEach(clearTimeout);
     pending.clear();
   }
+  const sparksEl = $(".sparks");
+  const sparksFrag = document.createDocumentFragment();
   for (let i = 0; i < 18; i++) {
     const spark = document.createElement("i");
-    spark.style.setProperty("--a", i * 137 + "deg");
-    spark.style.setProperty("--d", 1.7 + (i % 5) * 0.56 + "em");
-    spark.style.setProperty("--delay", (i % 4) * 21 + "ms");
-    $(".sparks").append(spark);
+    spark.style.cssText = `--a:${i * 137}deg;--d:${1.7 + (i % 5) * 0.56}em;--delay:${(i % 4) * 21}ms`;
+    sparksFrag.appendChild(spark);
   }
+  sparksEl.appendChild(sparksFrag);
   // Reserve each line from the beginning. Revealing letters never moves the scroll target.
   for (const el of all(".type")) {
     const line = el.textContent;
@@ -51,10 +55,10 @@ export function initStory(onComplete) {
     label.textContent = line;
     const glyphs = document.createElement("span");
     glyphs.setAttribute("aria-hidden", "true");
-    for (const letter of line) {
+    for (let i = 0; i < line.length; i++) {
       const glyph = document.createElement("span");
-      glyph.textContent = letter;
-      glyphs.append(glyph);
+      glyph.textContent = line[i];
+      glyphs.appendChild(glyph);
     }
     el.replaceChildren(label, glyphs);
   }
@@ -80,9 +84,9 @@ export function initStory(onComplete) {
     advance();
   }
   function inView(el) {
-    const bounds = el.getBoundingClientRect(),
-      viewport = { top: mast.offsetHeight, bottom: innerHeight };
-    return bounds.top < viewport.bottom && bounds.bottom > viewport.top;
+    const bounds = el.getBoundingClientRect();
+    const top = layout ? layout.mast : mast.offsetHeight;
+    return bounds.top < innerHeight && bounds.bottom > top;
   }
   let started = false;
   function intro() {
@@ -91,7 +95,7 @@ export function initStory(onComplete) {
       return;
     }
     opening.classList.add("intro");
-    type($(".opening .type"), 26, () => {
+    type(openingType, 26, () => {
       opening.classList.add("waiting");
       later(920, () => {
         opening.classList.add("replied");
@@ -105,20 +109,22 @@ export function initStory(onComplete) {
     opening.classList.add("ready");
   }
   let joined = false;
+  let isLit = false;
   let advanceTimer;
   function connect() {
     if (joined) return;
     joined = true;
     if (opening.classList.contains("intro")) {
       cancelTimers();
-      $(".opening .type").classList.remove("typing");
+      openingType.classList.remove("typing");
       finishIntro();
     }
     bridge.classList.add("on");
     const contact = () => {
       if (inView(bridge)) click();
+      isLit = true;
       bridge.classList.add("lit");
-      $(".connect b").textContent = $(".connection-status").textContent = "ToolDrawer opens in chat.";
+      connectBold.textContent = connectStatus.textContent = "ToolDrawer opens in chat.";
       frame();
     };
     if (motion.matches) contact();
@@ -143,16 +149,31 @@ export function initStory(onComplete) {
   }
   const holdRate = .58;
   let layout, holdAnimation, offset = 0, scheduled = 0;
+  let atTools = main.hasAttribute("data-at-tools");
   // The tour changes size on rotation, font load and example changes. Measure
   // it then, before revealing anything. Scrolling only needs the viewport.
   function measure() {
     if (!main.dataset.arrival) return;
+    atTools = main.hasAttribute("data-at-tools");
     const y = scrollY;
     const position = el => el.getBoundingClientRect().top + y;
     const start = position(opening), mastHeight = mast.offsetHeight;
     const hold = motion.matches ? 0 : parseFloat(getComputedStyle(again).marginTop);
     const rangeStart = start - mastHeight;
     const rangeChanged = !layout || layout.hold !== hold || layout.start - layout.mast !== rangeStart;
+    const items = [];
+    for (let i = 0; i < entries.length; i++) {
+      const item = entries[i];
+      if (item.closest("[hidden]")) continue;
+      const box = item.getBoundingClientRect();
+      items.push({
+        item,
+        top: box.top + y,
+        bottom: box.bottom + y,
+        inAgain: again.contains(item),
+        shown: item.classList.contains("shown"),
+      });
+    }
     layout = {
       mast: mastHeight,
       start,
@@ -161,10 +182,7 @@ export function initStory(onComplete) {
       // Offsets are relative to .opening and exclude the scrolling transform.
       connector: start + bridgePath.offsetTop + bridgePath.offsetHeight,
       hold,
-      items: entries.filter(el => !el.closest("[hidden]")).map(item => {
-        const box = item.getBoundingClientRect();
-        return { item, top: box.top + y, bottom: box.bottom + y };
-      }),
+      items,
     };
     // The label changes while the plug is moving. Restarting the timeline on
     // that resize flashes its resting position for one frame in mobile Safari.
@@ -196,8 +214,11 @@ export function initStory(onComplete) {
       completed = true;
       onComplete();
     }
-    const atTools = layout.end <= top + 1;
-    if (main.hasAttribute("data-at-tools") !== atTools) main.toggleAttribute("data-at-tools", atTools);
+    const nextAtTools = layout.end <= top + 1;
+    if (atTools !== nextAtTools) {
+      atTools = nextAtTools;
+      main.toggleAttribute("data-at-tools", nextAtTools);
+    }
     if (!started && layout.start < bottom - Math.min(180, height * .3)) {
       started = true;
       intro();
@@ -210,19 +231,25 @@ export function initStory(onComplete) {
     // On short screens let the connector scroll into view before it snaps shut.
     if (!joined && progress > Math.min(80, height * .12) &&
         layout.connector + hold <= bottom + 8) connect();
-    for (const entry of layout.items) {
-      const { item } = entry;
-      if (entry.top >= bottom - 50 || item.classList.contains("shown")) continue;
-      if (entry.top > top && !motion.matches) {
-        if (again.contains(item) && !bridge.classList.contains("lit")) continue;
+    const isReduced = motion.matches;
+    const items = layout.items;
+    const revealLine = bottom - 50;
+    for (let i = 0; i < items.length; i++) {
+      const entry = items[i];
+      if (entry.shown || entry.top >= revealLine) continue;
+      const item = entry.item;
+      if (item.classList.contains("shown")) { entry.shown = true; continue; }
+      if (entry.top > top && !isReduced) {
+        if (entry.inAgain && !isLit) continue;
         if (item.previousElementSibling?.classList.contains("writing")) continue;
       }
+      entry.shown = true;
       reveal(item, entry.bottom > top);
     }
   }
   function onScroll() {
     if (scheduled || !layout || main.dataset.arrival !== "tour") return;
-    if (main.hasAttribute("data-at-tools") && scrollY + layout.mast >= layout.end - 1) return;
+    if (atTools && scrollY + layout.mast >= layout.end - 1) return;
     scheduled = requestAnimationFrame(() => {
       scheduled = 0;
       frame();
@@ -236,49 +263,54 @@ export function initStory(onComplete) {
   bridge.onclick = () => {
     connect();
     clearTimeout(advanceTimer);
-    if (motion.matches || bridge.classList.contains("lit")) go($("#again"));
-    else advanceTimer = later(820, () => go($("#again")));
+    if (motion.matches || isLit) go(again);
+    else advanceTimer = later(820, () => go(again));
   };
   // A swipe or wheel takes priority over the optional tap-to-advance.
   for (const event of ["wheel", "touchstart", "keydown"])
     main.addEventListener(event, () => clearTimeout(advanceTimer), { passive: true });
   // The main tour works by scrolling. Open extra examples only on request.
   const examples = $(".extra-examples");
-  const choices = all(".previews button");
+  const examplesAnchor = $("#examples");
+  const choicePanels = all(".previews button").map(choice => [choice, document.getElementById(choice.getAttribute("aria-controls"))]);
   function selectExample(target) {
     const selected = target?.closest(".extra-examples section");
     examples.hidden = !selected;
-    for (const choice of choices) {
-      const panel = document.getElementById(choice.getAttribute("aria-controls"));
-      choice.setAttribute("aria-expanded", String(panel === selected));
-      panel.hidden = panel !== selected;
+    for (let i = 0; i < choicePanels.length; i++) {
+      const [choice, panel] = choicePanels[i];
+      const on = panel === selected;
+      choice.setAttribute("aria-expanded", String(on));
+      panel.hidden = !on;
     }
     pause();
     measure();
   }
-  for (const choice of choices) choice.onclick = () => {
-    const panel = document.getElementById(choice.getAttribute("aria-controls"));
-    selectExample(panel.hidden ? panel : null);
-    if (!panel.hidden) {
-      panel.focus({ preventScroll: true });
-      go(panel);
-    }
-  };
+  for (let i = 0; i < choicePanels.length; i++) {
+    const [choice, panel] = choicePanels[i];
+    choice.onclick = () => {
+      selectExample(panel.hidden ? panel : null);
+      if (!panel.hidden) {
+        panel.focus({ preventScroll: true });
+        go(panel);
+      }
+    };
+  }
   $(".all-examples").onclick = () => {
     const choice = $('.previews [aria-expanded="true"]');
     selectExample(null);
     choice.focus({ preventScroll: true });
-    go($("#examples"));
+    go(examplesAnchor);
   };
   // Only the button contains the address. The underlying illustration is already
   // masked, so the exported pixels never contain the original text.
   const mask = $(".mask-address");
   const saveCopy = $(".redact-save");
   const maskStatus = $(".redact-status");
+  const redactInstruction = $(".redact-instruction");
   let copyUrl;
   function setMasked(hidden) {
     mask.setAttribute("aria-pressed", String(hidden));
-    $(".redact-instruction").textContent = hidden ? "Address hidden. Tap to undo." : "Tap the address to hide it.";
+    redactInstruction.textContent = hidden ? "Address hidden. Tap to undo." : "Tap the address to hide it.";
     maskStatus.textContent = hidden ? "Check before sharing" : "Sample screenshot";
     saveCopy.removeAttribute("href");
     saveCopy.setAttribute("aria-disabled", "true");
@@ -313,13 +345,19 @@ export function initStory(onComplete) {
   // Going straight to the real tool is also a completed tour.
   for (const link of all("#edit-demo a, .try-tool")) link.addEventListener("click", onComplete);
   const slider = $(".wipe input");
+  const wipeEl = slider.parentElement;
+  let lastSplit = slider.value;
   slider.oninput = () => {
-    slider.parentElement.style.setProperty("--split", slider.value + "%");
-    slider.setAttribute("aria-valuetext", slider.value + "% original");
+    const val = slider.value;
+    if (val === lastSplit) return;
+    lastSplit = val;
+    wipeEl.style.setProperty("--split", val + "%");
+    slider.setAttribute("aria-valuetext", val + "% original");
   };
 
   // Preserve transparency in the exported PNG while keeping the embedded image small.
   const lemon = $(".wipe img");
+  const downloadLemon = $("#download-lemon");
   async function exportLemon() {
     await lemon.decode();
     const c = document.createElement("canvas");
@@ -327,7 +365,7 @@ export function initStory(onComplete) {
     c.height = lemon.naturalHeight;
     c.getContext("2d").drawImage(lemon, 0, 0);
     c.toBlob((blob) => {
-      if (blob) $("#download-lemon").href = URL.createObjectURL(blob);
+      if (blob) downloadLemon.href = URL.createObjectURL(blob);
     });
   }
   // Wait for the photo step so a returning visitor never downloads demo media.
@@ -336,11 +374,15 @@ export function initStory(onComplete) {
     if (preparing) return;
     preparing = true;
     lemon.loading = "eager";
-    exportLemon().catch(() => { $("#download-lemon").hidden = true; });
+    exportLemon().catch(() => { downloadLemon.hidden = true; });
   }
 
+  const tbody = $("tbody");
+  const sumEl = $("#sum");
+  const amountError = $("#amount-error");
+  const csvLink = $(".csv");
   const amounts = config.rows.map(([, shop, date, total]) => {
-    const row = $("tbody").insertRow();
+    const row = tbody.insertRow();
     row.insertCell().textContent = shop;
     row.insertCell().textContent = date.slice(0, 5);
     const field = document.createElement("input");
@@ -360,24 +402,25 @@ export function initStory(onComplete) {
     const rows = config.rows.map(([source, shop, date], i) => {
       const field = amounts[i];
       const valid = /^\d{1,4}(\.\d{0,2})?$/.test(field.value);
-      field.setAttribute("aria-invalid", !valid);
+      const invalidStr = String(!valid);
+      if (field.getAttribute("aria-invalid") !== invalidStr) field.setAttribute("aria-invalid", invalidStr);
       const value = valid ? Number(field.value) : NaN;
       cents += Math.round(value * 100);
       return [source, shop, date, value.toFixed(2)];
     });
     const valid = Number.isFinite(cents);
-    $("#sum").textContent = valid ? "$" + (cents / 100).toFixed(2) : "-";
-    $("#amount-error").textContent = valid ? "" : "Enter an amount from 0 to 9999.99.";
-    const link = $(".csv");
-    link.setAttribute("aria-disabled", !valid);
+    sumEl.textContent = valid ? "$" + (cents / 100).toFixed(2) : "-";
+    amountError.textContent = valid ? "" : "Enter an amount from 0 to 9999.99.";
+    csvLink.setAttribute("aria-disabled", !valid);
     if (valid)
-      link.href =
+      csvLink.href =
         "data:text/csv;charset=utf-8," +
         encodeURIComponent("\ufeff" + csv([["Source", "Merchant", "Date", "Total"], ...rows]));
-    else link.removeAttribute("href");
+    else csvLink.removeAttribute("href");
   }
   updateSheet();
   const clip = initTourClip($("#audio-sample"));
+  const voiceEl = $("#voice");
   const takes = all("#voice audio");
   clip.audio.onplay = () => active.pause();
   const voiceChoice = $("#voice-choice");
@@ -385,6 +428,8 @@ export function initStory(onComplete) {
   const seek = $("#seek");
   const save = $("#download-audio");
   const error = $("#error");
+  const timeEl = $("time");
+  const barsEl = $(".bars");
   // RMS levels from 40 equal slices of each exported ToolDrawer Voice take.
   const levels = [
     [
@@ -396,25 +441,37 @@ export function initStory(onComplete) {
       11, 37, 36, 42, 36, 28, 37, 25, 10, 4, 4,
     ],
   ];
+  const barsFrag = document.createDocumentFragment();
   const bars = levels[0].map(() => {
     const bar = document.createElement("i");
-
-    $(".bars").append(bar);
+    barsFrag.appendChild(bar);
     return bar;
   });
+  barsEl.appendChild(barsFrag);
   let active = takes[0];
+  let lastPlaying = null, lastSeekVal = "", lastSeekText = "", lastTimeText = "", lastPlayedCount = 0;
   function time() {
     const duration = Number.isFinite(active.duration) ? active.duration : active === takes[0] ? 7 : 8;
     const pct = active.ended ? 0 : active.currentTime / duration;
-    seek.value = Math.round(1000 * pct);
-    seek.setAttribute("aria-valuetext", Math.round(duration * pct) + " of " + Math.round(duration) + " seconds");
-    $("time").textContent = "0:" + String(Math.round(duration * (1 - pct))).padStart(2, "0");
-    bars.forEach((b, i) => b.classList.toggle("played", i / bars.length < pct));
+    const seekVal = String(Math.round(1000 * pct));
+    if (seekVal !== lastSeekVal) seek.value = lastSeekVal = seekVal;
+    const seekText = Math.round(duration * pct) + " of " + Math.round(duration) + " seconds";
+    if (seekText !== lastSeekText) {
+      lastSeekText = seekText;
+      seek.setAttribute("aria-valuetext", seekText);
+    }
+    const rem = Math.round(duration * (1 - pct));
+    const timeText = rem >= 0 && rem < 10 ? "0:0" + rem : "0:" + rem;
+    if (timeText !== lastTimeText) timeEl.textContent = lastTimeText = timeText;
+    lastPlayedCount = syncBars(bars, lastPlayedCount, pct);
   }
   function playback() {
     const playing = !active.paused;
-    $("#voice").classList.toggle("playing", playing);
-    play.setAttribute("aria-label", playing ? "Pause voiceover" : "Play voiceover");
+    if (playing !== lastPlaying) {
+      lastPlaying = playing;
+      voiceEl.classList.toggle("playing", playing);
+      play.setAttribute("aria-label", playing ? "Pause voiceover" : "Play voiceover");
+    }
     time();
   }
   async function start() {
@@ -435,7 +492,8 @@ export function initStory(onComplete) {
     active.pause();
     active.currentTime = 0;
     active = takes[i];
-    bars.forEach((bar, k) => (bar.style.height = levels[i][k] + "px"));
+    const lv = levels[i];
+    for (let k = 0; k < bars.length; k++) bars[k].style.height = lv[k] + "px";
     voiceChoice.selectedIndex = i;
     save.href = active.src;
     save.download = i ? "lemonade-george.mp3" : "lemonade-heart.mp3";
@@ -445,8 +503,9 @@ export function initStory(onComplete) {
   }
   voiceChoice.onchange = () => select(voiceChoice.selectedIndex);
   takes.forEach((audio) => {
+    const onEvent = () => { if (audio === active) playback(); };
     for (const event of ["playing", "pause", "ended", "loadedmetadata", "timeupdate"])
-      audio.addEventListener(event, playback);
+      audio.addEventListener(event, onEvent);
     audio.onerror = () => {
       if (active === audio) {
         error.textContent = "Audio unavailable. Try playing it again.";
@@ -472,6 +531,7 @@ export function initStory(onComplete) {
   };
   seek.oninput = () => {
     const duration = active.duration || (active === takes[0] ? 7 : 8);
+    lastSeekVal = seek.value;
     active.currentTime = (duration * seek.value) / 1000;
     time();
   };
@@ -489,14 +549,16 @@ export function initStory(onComplete) {
     clip.reset();
     selectExample(null);
     setMasked(false);
+    lastSplit = "";
     slider.value = 50;
     slider.oninput();
     amounts.forEach((field, i) => (field.value = config.rows[i][3]));
     updateSheet();
     joined = false;
+    isLit = false;
     bridge.classList.remove("on", "lit");
-    $(".connection-status").textContent = "";
-    $(".connect b").textContent = "Scroll to try it";
+    connectStatus.textContent = "";
+    connectBold.textContent = "Scroll to try it";
     // Reset the viewport before evaluating which messages are already in view.
     window.scrollTo({ top: main.scrollTop + opening.getBoundingClientRect().top - mast.offsetHeight - 6, behavior: "instant" });
     opening.classList.remove("intro", "ready", "waiting", "replied");
@@ -514,7 +576,7 @@ export function initStory(onComplete) {
       cancelTimers();
       finishIntro();
       all(".typing,.writing").forEach((el) => el.classList.remove("typing", "writing"));
-      if (joined && !bridge.classList.contains("lit")) {
+      if (joined && !isLit) {
         joined = false;
         connect();
       }

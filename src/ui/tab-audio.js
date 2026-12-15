@@ -142,17 +142,27 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
     // Remove dead air while the user switches tabs. Leave a short margin
     // around the sound so quiet consonants at either end survive.
     trim(samples, rate) {
-      const audible = x => Math.abs(x) > 0.0005;
-      const first = samples.findIndex(audible);
+      const len = samples.length;
+      let first = -1;
+      for (let i = 0; i < len; i++) {
+        const v = samples[i];
+        if (v > 0.0005 || v < -0.0005) { first = i; break; }
+      }
       if (first === -1) return null;
-      const last = samples.findLastIndex(audible);
+      let last = len - 1;
+      while (last > first) {
+        const v = samples[last];
+        if (v > 0.0005 || v < -0.0005) break;
+        last--;
+      }
       const pad = Math.round(0.12 * rate);
       return samples.subarray(Math.max(0, first - pad), last + pad + 1);
     },
     update(id, disabled) {
-      start.disabled = disabled;
-      if (disabled && !active) guide.open = false;
-      open.hidden = !id;
+      if (start.disabled !== disabled) start.disabled = disabled;
+      if (disabled && !active && guide.open) guide.open = false;
+      const hideOpen = !id;
+      if (open.hidden !== hideOpen) open.hidden = hideOpen;
       if (id) open.href = videoUrl(id);
       else open.removeAttribute("href");
     },

@@ -6,6 +6,7 @@ import { setupSound } from "./sfx.js";
 export function initShowcase() {
   const root = document.documentElement;
   const stage = document.getElementById("story");
+  const welcomeHeading = document.querySelector(".welcome h1");
   let demo, settle;
   setupSound();
 
@@ -43,7 +44,7 @@ export function initShowcase() {
     home();
     if (focus) {
       if (location.hash) history.replaceState(null, "", location.pathname + location.search);
-      document.querySelector(".welcome h1").focus({ preventScroll: true });
+      welcomeHeading.focus({ preventScroll: true });
     }
   }
   for (const link of document.querySelectorAll('.skip, .home-mark, #story a[href="#drawer"]')) {
@@ -82,7 +83,7 @@ export function initShowcase() {
     event.preventDefault();
     followLink();
   };
-  window.addEventListener("hashchange", followLink);
+  window.addEventListener("hashchange", followLink, { passive: true });
   if (root.dataset.arrival) {
     // Assemble the hidden tour up front. A swipe can then uncover it without
     // constructing a chat thread or resetting the native scroll position.
