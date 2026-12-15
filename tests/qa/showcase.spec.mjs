@@ -355,7 +355,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
 test("@showcase returning visitors can search and connect with no demo playback or media", async ({ page }) => {
   await returningVisitor(page);
   const assets = [];
-  page.on("request", req => { if (req.url().includes("/examples/")) assets.push(req.url()); });
+  page.on("request", req => { if (req.url().includes("/examples/") && !/\/examples\/headphones(-cutout)?\.webp$/.test(req.url())) assets.push(req.url()); });
   for (const [width, height] of [[1280, 800], [320, 568]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/");

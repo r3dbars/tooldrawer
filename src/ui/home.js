@@ -1,3 +1,4 @@
+import { initPreviews } from "./card-previews.js";
 import { startMetrics, metric } from "./metrics.js";
 import { websiteApps, exactApp } from "../website.js";
 import { initCatalog } from "./catalog.js";
@@ -326,6 +327,7 @@ import { classifyIntent } from "../tools/intent-category.js";
   const search = byId("toolSearch");
   const clear = byId("clearSearch");
   const liveGroup = byId("liveGroup");
+  const stopPreview = initPreviews(liveGroup, stopDemo, toast);
   const hint = byId("suggestionLabel");
   const emptyEl = byId("drawerEmpty");
   const emptyQ = byId("emptyQuery");
@@ -340,6 +342,7 @@ import { classifyIntent } from "../tools/intent-category.js";
     return hit;
   }
   function apply() {
+    stopPreview();
     pickRank = true;
     const raw = search.value;
     hide(clear, !raw);
@@ -379,7 +382,11 @@ import { classifyIntent } from "../tools/intent-category.js";
       }
       live = gLen;
     }
-    for (let m = 0; m < cardItems.length; m++) hide(cardItems[m].el, !showFlags[m]);
+    for (let m = 0; m < cardItems.length; m++) {
+      const link = cardItems[m].el;
+      hide(link, !showFlags[m]);
+      hide(link.parentElement, !showFlags[m]);
+    }
     const orderKey = pLen === 0 ? "" : pLen === 1 ? priority[0] : priority.join("\0");
     if (orderKey !== lastOrderKey) {
       lastOrderKey = orderKey;
@@ -399,7 +406,7 @@ import { classifyIntent } from "../tools/intent-category.js";
         liveOrder = cardItems.slice();
         orderedEls = liveEls;
       }
-      liveGroup.append(...orderedEls);
+      liveGroup.append(...orderedEls.map(link => link.parentElement));
       liveGroup.dataset.ranked = pLen ? "1" : "";
     }
     hide(liveGroup, live === 0);

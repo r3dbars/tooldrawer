@@ -1,6 +1,7 @@
 // ToolDrawer landing page for GET /.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
+import { cardPreviews } from "./card-previews.js";
 import { websiteApps } from "../website.js";
 import { hero, navigation, shortcuts, welcome } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
@@ -83,20 +84,26 @@ function searchText(t) {
 const cardDescriptions = {
   voice: "Turn a draft into a voiceover.",
   transcribe: "Get a transcript from audio or video.",
-  cutout: "Save a transparent PNG.",
-  "clean-audio": "Reduce background noise.",
-  upscale: "Make a photo up to 3× larger.",
+  cutout: "Save a transparent cutout.",
+  "clean-audio": "Clear up a noisy recording.",
+  upscale: "Enlarge a photo to 3× its size.",
 };
 
 function liveCard(t, index) {
   const priority = index < 2 ? "" : ' fetchpriority="low"';
   const file = esc(t.art) + ".webp";
   const art = t.art ? `<img src="/art/${file}" srcset="/art/grid/${file} 204w, /art/${file} 360w" sizes="(max-width:960px) 68px, 78px" alt="" width="360" height="360" loading="lazy" decoding="async"${priority}>` : "";
-  return `<a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.name)}">
+  return `<article class="app-card" data-app="${t.id}">
+  <a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.name)}" aria-describedby="outcome-${t.id}">
   <h2>${esc(t.name)}</h2>
-  <p>${esc(cardDescriptions[t.id] ?? t.tagline)}</p>
-  ${art}
-</a>`;
+  <p id="outcome-${t.id}">${esc(cardDescriptions[t.id] ?? t.tagline)}</p>
+  ${art}${OUT}
+  </a>
+  <button type="button" class="preview-toggle" aria-label="Preview ${esc(t.name)}" aria-expanded="false" aria-controls="preview-${t.id}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+  </button>
+  <div id="preview-${t.id}" class="card-preview">${cardPreviews[t.id]}</div>
+</article>`;
 }
 
 const CSS = `
@@ -146,17 +153,17 @@ button{font-family:inherit}
 .clear svg{width:22px;padding:3px;border-radius:50%;background:#efede8;stroke-width:2.4}
 .clear:is(:hover,:focus-visible) svg{color:white;background:var(--ink)}
 #drawer{scroll-margin-top:68px}
-.grid-live{display:grid;gap:14px;grid-template-columns:repeat(5,minmax(0,1fr))}
-.live{display:flex;flex-direction:column;text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:22px;padding:20px 17px 22px;box-shadow:0 3px 0 #43277108;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
-.live h2{font-size:clamp(19px,1.65vw,22px);font-weight:750;letter-spacing:-.05em;line-height:1.12;margin:0;overflow-wrap:anywhere}
-.live p{font-size:16px;line-height:1.35;letter-spacing:-.025em;color:#655e77;margin:6px 0 0;text-wrap:pretty}
-.live img{order:-1;width:78px;height:78px;object-fit:contain;margin:0 0 16px -3px;border-radius:26%;box-shadow:0 5px 6px -5px #34187754}
-@media(hover:hover){
-  .live img{transition:transform .32s var(--ease)}
-  .live:hover{transform:translateY(-2px);border-color:#b198ef;box-shadow:0 7px 14px -7px #43277129}
-  .live:hover img{transform:rotate(-4deg) scale(1.06)}
-  .live:active{transform:translateY(1px);box-shadow:none}
-}
+.grid-live{display:grid;gap:18px;grid-template-columns:repeat(6,minmax(0,1fr))}
+.app-card{min-width:0;grid-column:span 2;display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:0 3px 0 #43277108}
+.app-card:nth-child(-n+2){grid-column:span 3}
+.live{display:grid;grid-template-columns:auto 1fr auto;align-items:center;column-gap:16px;flex:1;padding:22px;color:inherit;text-decoration:none;border-radius:inherit}
+.live h2{align-self:end;font-size:clamp(19px,1.85vw,25px);font-weight:760;letter-spacing:-.05em;line-height:1.14;margin:0;overflow-wrap:anywhere}
+.live p{grid-column:2;align-self:start;font-size:15px;line-height:1.36;letter-spacing:-.021em;color:#655e77;margin:5px 0 0;text-wrap:pretty}
+.live img{grid-area:1/1/3/2;width:56px;height:auto;border-radius:26%;box-shadow:0 5px 6px -5px #34187754}
+.live>svg{grid-area:1/3/3/4;width:28px;color:#5421e2}
+.preview-toggle,.card-preview{display:none}
+@media(max-width:980px){.app-card{grid-column:span 3}}
+@media(max-width:700px){.app-card:nth-child(n){grid-column:1/-1}}
 summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;font-weight:570;letter-spacing:-.02em;padding:17px 4px}
 summary::-webkit-details-marker{display:none}
 summary:before{content:"";width:9px;height:9px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);transition:transform .2s}
