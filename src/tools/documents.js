@@ -318,14 +318,16 @@ function spreadsheet(ctx, pages) {
     count = el("div", "note");
   wrap.append(table);
   const focusCell = (i, j = 0) => (table.rows[i]?.cells[j + 1].lastChild || addRow).focus();
+  // Adding a row or column only appends cells, so keep the rest of the table.
   const addRow = button("+ Row", () => {
     rows.push([]);
-    refresh(restore);
+    refresh(restore, rows.length - 1);
     focusCell(rows.length - 1);
   });
   const addColumn = button("+ Column", () => {
     width++;
-    refresh(restore);
+    // Going from one column to two adds a remove button to the first cell.
+    refresh(restore, 0, width > 2 ? width - 1 : 0);
     focusCell(0, width - 1);
   });
   const download = button(
@@ -358,26 +360,30 @@ function spreadsheet(ctx, pages) {
     send.disabled = sending || !rows.length;
     announce(count, rows.length + " rows · " + width + " columns" + status);
   };
-  const refresh = (undoDelete) => {
+  // Build rows from `from` on, or with `column` add only that column to each row.
+  const refresh = (undoDelete, from = 0, column = 0) => {
     restore = undoDelete;
     undo.hidden = !restore;
     update();
     download.disabled = addColumn.disabled = !rows.length;
-    table.replaceChildren();
+    if (!from && !column) table.replaceChildren();
     rows.forEach((row, i) => {
-      const tr = table.insertRow();
-      const remove = button("−", () => {
-        rows.splice(i, 1);
-        refresh(() => {
-          rows.splice(i, 0, row);
-          refresh();
-          focusCell(i);
+      if (i < from) return;
+      const tr = column ? table.rows[i] : table.insertRow();
+      if (!column) {
+        const remove = button("−", () => {
+          rows.splice(i, 1);
+          refresh(() => {
+            rows.splice(i, 0, row);
+            refresh();
+            focusCell(i);
+          });
+          focusCell(Math.min(i, rows.length - 1));
         });
-        focusCell(Math.min(i, rows.length - 1));
-      });
-      remove.setAttribute("aria-label", "Remove row " + (i + 1));
-      tr.insertCell().append(remove);
-      for (let j = 0; j < width; j++) {
+        remove.setAttribute("aria-label", "Remove row " + (i + 1));
+        tr.insertCell().append(remove);
+      }
+      for (let j = column; j < width; j++) {
         row[j] ??= "";
         const field = el("input");
         field.value = row[j];

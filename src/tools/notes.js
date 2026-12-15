@@ -13,7 +13,12 @@ export function noteLines(text) {
 // so identical lines remain distinct and each group reads in its original order.
 export function groupNotes(vectors, target = 0) {
   const groups = vectors.map((_, i) => [i]);
-  const scores = vectors.map(a => vectors.map(b => a.reduce((s, x, i) => s + x * b[i], 0)));
+  // A plain loop sums in the same order as reduce, without a callback per element.
+  const scores = vectors.map(a => vectors.map(b => {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+    return s;
+  }));
   while (groups.length > Math.max(1, target)) {
     let best = -Infinity, left, right;
     for (const [i, a] of groups.entries()) {
