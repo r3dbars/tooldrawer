@@ -5,10 +5,11 @@ import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
+// Build first: tests read the generated bundle and must see this checkout's output.
+run("npm", "run", "build:ui");
 run("npm", "test");
 run("node", "tests/discovery-bench.mjs", "--check");
 run("node", "tests/discovery-bench.mjs", "--check", "--holdout");
-run("npm", "run", "build:ui");
 run("node", "tests/metrics-smoke.mjs");
 run("wrangler", "deploy", "--dry-run");
 
