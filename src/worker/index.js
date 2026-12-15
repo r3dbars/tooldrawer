@@ -17,7 +17,7 @@ import {
 } from "./pages.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
-import { agentIndex, fullReference, agentLinks, toolMarkdown, cardResponse } from "./discovery.js";
+import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { guides } from "../guides.js";
@@ -245,8 +245,9 @@ const directoryUri = `ui://tooldrawer/claude-${DIRECTORY_HASH}.html`;
 const directoryMeta = {
   ui: { resourceUri: directoryUri }, "ui/resourceUri": directoryUri,
 };
+const DIRECTORY_ID_SET = new Set(directoryIds);
 const directoryNames = new Set(directoryIds.map(id => getToolById(id).mcpToolName));
-const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || ["open_tool", "find_tool"].includes(t.name))
+const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name === "open_tool" || t.name === "find_tool")
   .map(t => {
     if (t.name === "find_tool") return t;
     const entry = { ...t, _meta: directoryMeta };
@@ -261,34 +262,211 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || ["open_to
     return entry;
   });
 
-const VOICE_NAME_ALIASES = new Map(KOKORO_VOICES.map(id => [id.split("_")[1], id]));
+// O(1) module-load dispatch tables and static catalog projections.
+const CATALOG_LIST = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
+const LIVE_TOOLS = CATALOG_LIST.filter((tool) => tool && tool.status === "live");
+const LIVE_TOOL_BY_PATH = new Map();
+const LIVE_TOOL_BY_MD_PATH = new Map();
+const TOOL_BY_KEY = new Map();
+const TOOL_HOW_TO_OPEN = new Map();
+const TOOL_PATH_BY_ID = new Map();
+const TOOL_STATIC_NOTE = new Map();
+
+for (const tool of CATALOG_LIST) {
+  if (!tool) continue;
+  const idKey = String(tool.id ?? "").toLowerCase().trim();
+  if (idKey && !TOOL_BY_KEY.has(idKey)) TOOL_BY_KEY.set(idKey, tool);
+  const nameKey = String(tool.name ?? "").toLowerCase().trim();
+  if (nameKey && !TOOL_BY_KEY.has(nameKey)) TOOL_BY_KEY.set(nameKey, tool);
+  if (tool.mcpToolName) {
+    const mcpKey = String(tool.mcpToolName).toLowerCase().trim();
+    if (mcpKey && !TOOL_BY_KEY.has(mcpKey)) TOOL_BY_KEY.set(mcpKey, tool);
+  }
+}
+
+for (const tool of LIVE_TOOLS) {
+  const path = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id || ""}`;
+  TOOL_PATH_BY_ID.set(tool.id, path);
+  LIVE_TOOL_BY_PATH.set(tool.path, tool);
+  LIVE_TOOL_BY_MD_PATH.set(tool.path + ".md", tool);
+  const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
+  TOOL_HOW_TO_OPEN.set(
+    tool.id,
+    tool.mcpToolName
+      ? `Call ${tool.mcpToolName} directly, or ${viaOpen}.`
+      : `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`
+  );
+  if (tool.id !== "voice" && tool.id !== "transcribe") {
+    const next =
+      tool.id === "cutout"
+        ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
+        : tool.id === "spreadsheet"
+          ? "Try a sample or select all receipts together, one per page. Review totals and Save CSV before starting over."
+          : "Select “" + tool.pick + "” inside the panel or try a sample.";
+    TOOL_STATIC_NOTE.set(
+      tool.id,
+      `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`
+    );
+  }
+}
+
+const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
+const DIRECTORY_TOOLS_BY_NAME = new Map(directoryTools.map((t) => [t.name, t]));
+const DRAWER_TOOL_MAP = new Map(DRAWER_TOOLS.map((t) => [t.name, TOOL_BY_KEY.get(t.name.toLowerCase())]));
+const TEXT_CAPABLE_TOOL_IDS = new Set(["redact", "audiobook", "fit-thread", "client-check", "compare", "cluster"]);
+const VOICE_TOOL = { id: "voice" };
+const TRANSCRIBE_TOOL = { id: "transcribe" };
+
+const VOICE_NAME_ALIASES = new Map([
+  ...KOKORO_VOICES.map(id => [id, id]),
+  ...KOKORO_VOICES.map(id => [id.split("_")[1], id]),
+]);
+const VOICE_PREFIX_RE = /^[ab][fm]_/;
+const OPENAI_UA_RE = /openai|chatgpt/i;
+const CLAUDE_UA_RE = /anthropic|claude/i;
+const UTF8_ENCODER = new TextEncoder();
+
+const MAX_ORIGINS = 16;
+function boundedSet(map, key, value, max = MAX_ORIGINS) {
+  if (map.size >= max) {
+    map.delete(map.keys().next().value);
+  }
+  map.set(key, value);
+  return value;
+}
+
+const claudeDomainCache = new Map();
+const resourceMetaCache = new Map();
+const healthCache = new Map();
+const robotsCache = new Map();
+const sitemapCache = new Map();
+const toolsJsonCache = new Map();
+const landingHtmlCache = new Map();
+const staticPageCache = new Map();
+const toolHtmlCache = new Map();
+const mdInitCache = new Map();
+const findAllCache = new Map();
+const toolSummaryCache = new Map();
+const defaultLaunchCache = new Map();
+
+let cachedUiHtmlJsonBytes = null;
+let cachedDirectoryHtmlJsonBytes = null;
+let cachedDirectoryHtmlBytes = null;
+let cachedToolsListTailBytes = null;
+let cachedDirectoryToolsListTailBytes = null;
+
+function getUiHtmlJsonBytes(focused) {
+  if (focused) {
+    return cachedDirectoryHtmlJsonBytes ?? (cachedDirectoryHtmlJsonBytes = UTF8_ENCODER.encode(JSON.stringify(DIRECTORY_HTML)));
+  }
+  return cachedUiHtmlJsonBytes ?? (cachedUiHtmlJsonBytes = UTF8_ENCODER.encode(JSON.stringify(UI_HTML)));
+}
+
+function getDirectoryHtmlBytes() {
+  return cachedDirectoryHtmlBytes ?? (cachedDirectoryHtmlBytes = UTF8_ENCODER.encode(DIRECTORY_HTML));
+}
+
+function getToolsListTailBytes(focused) {
+  if (focused) {
+    return cachedDirectoryToolsListTailBytes ?? (cachedDirectoryToolsListTailBytes = UTF8_ENCODER.encode(',"result":' + DIRECTORY_TOOLS_LIST_RESULT_JSON + "}"));
+  }
+  return cachedToolsListTailBytes ?? (cachedToolsListTailBytes = UTF8_ENCODER.encode(',"result":' + TOOLS_LIST_RESULT_JSON + "}"));
+}
+
+const EMPTY_OK_RESULT = Object.freeze({});
+const PANEL_OFFERED_TAG = Object.freeze({ _meta: Object.freeze({ ui: true }) });
+const RPC_PREFIX_BYTES = UTF8_ENCODER.encode('{"jsonrpc":"2.0","id":');
+const READ_RESULT_PREFIX_BYTES = UTF8_ENCODER.encode(',"result":{"contents":[{"uri":');
+const READ_MIME_TEXT_BYTES = UTF8_ENCODER.encode(',"mimeType":"text/html;profile=mcp-app","text":');
+const READ_META_KEY_BYTES = UTF8_ENCODER.encode(',"_meta":');
+const READ_SUFFIX_BYTES = UTF8_ENCODER.encode("}]}}");
+
+const FULL_UI_META_JSON = JSON.stringify(UI_TOOL_META);
+const FULL_UI_META_PREFIX = FULL_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":';
+const DIR_UI_META_JSON = JSON.stringify(directoryMeta);
+const DIR_UI_META_PREFIX = DIR_UI_META_JSON.slice(0, -1) + ',"tooldrawer/call":';
+
+const INITIALIZE_TAIL_BYTES = new Map(
+  ["2025-03-26", "2025-06-18", "2025-11-25"].map((protocolVersion) => [
+    protocolVersion,
+    UTF8_ENCODER.encode(
+      ',"result":' +
+        JSON.stringify({
+          protocolVersion,
+          capabilities: {
+            tools: {},
+            resources: {},
+            extensions: {
+              "io.modelcontextprotocol/ui": {
+                mimeTypes: [RESOURCE_MIME_TYPE],
+              },
+            },
+          },
+          serverInfo: SERVER_INFO,
+        }) +
+        "}"
+    ),
+  ])
+);
+const DEFAULT_INITIALIZE_TAIL_BYTES = INITIALIZE_TAIL_BYTES.get("2025-06-18");
+const PING_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{}}');
+const TEMPLATES_LIST_TAIL_BYTES = UTF8_ENCODER.encode(',"result":{"resourceTemplates":[]}}');
+const TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: TOOLS });
+const DIRECTORY_TOOLS_LIST_RESULT_JSON = JSON.stringify({ tools: directoryTools });
+
+function lookupTool(id) {
+  if (!id) return null;
+  const key = id.trim().toLowerCase();
+  return key ? TOOL_BY_KEY.get(key) ?? null : null;
+}
 
 function normalizeVoice(voice = DEFAULT_VOICE) {
+  const exact = VOICE_NAME_ALIASES.get(voice);
+  if (exact !== undefined) return exact;
   // Older clients send display names or a name with a different voice prefix.
-  return VOICE_NAME_ALIASES.get(voice.trim().toLowerCase().replace(/^[ab][fm]_/, ""));
-}
-
-function catalogList() {
-  return Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
-}
-
-function liveCatalogTools() {
-  return catalogList().filter((tool) => tool && tool.status === "live");
+  return VOICE_NAME_ALIASES.get(voice.trim().toLowerCase().replace(VOICE_PREFIX_RE, ""));
 }
 
 function toolWebUrl(tool, origin) {
-  const path = typeof tool?.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool?.id || ""}`;
-  return new URL(path, origin).toString();
+  const path = TOOL_PATH_BY_ID.get(tool?.id) ??
+    (typeof tool?.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool?.id || ""}`);
+  return origin + path;
 }
 
 function howToOpen(tool) {
+  const cached = TOOL_HOW_TO_OPEN.get(tool.id);
+  if (cached !== undefined) return cached;
   const viaOpen = `call open_tool with {"tool_id":"${tool.id}"}`;
   return tool.mcpToolName
     ? `Call ${tool.mcpToolName} directly, or ${viaOpen}.`
     : `${viaOpen.charAt(0).toUpperCase()}${viaOpen.slice(1)}.`;
 }
 
-function summarizeLiveTool(tool, origin) {
+function getSummaryMap(origin, focused) {
+  const key = focused ? origin + "\0f" : origin;
+  let byId = toolSummaryCache.get(key);
+  if (byId !== undefined) return byId;
+  byId = new Map();
+  for (let i = 0; i < LIVE_TOOLS.length; i++) {
+    const tool = LIVE_TOOLS[i];
+    byId.set(tool.id, {
+      id: tool.id,
+      mcpToolName: tool.mcpToolName,
+      openArgs: { tool_id: tool.id },
+      name: tool.name,
+      model: tool.model,
+      size: tool.size,
+      tagline: tool.tagline,
+      webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
+      howToOpen: howToOpen(tool),
+    });
+  }
+  return boundedSet(toolSummaryCache, key, byId, MAX_ORIGINS * 2);
+}
+
+function summarizeLiveTool(tool, origin, focused = false) {
+  const cached = getSummaryMap(origin, focused).get(tool.id);
+  if (cached !== undefined) return cached;
   return {
     id: tool.id,
     mcpToolName: tool.mcpToolName,
@@ -297,7 +475,7 @@ function summarizeLiveTool(tool, origin) {
     model: tool.model,
     size: tool.size,
     tagline: tool.tagline,
-    webUrl: toolWebUrl(tool, origin),
+    webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
     howToOpen: howToOpen(tool),
   };
 }
@@ -313,153 +491,261 @@ function summarizeUpcomingTool(tool) {
   };
 }
 
-function textResult(payload, withUi = false) {
-  return {
+function getDefaultLaunchEntry(origin, focused, tool) {
+  const originKey = focused ? origin + "\0f" : origin;
+  let byTool = defaultLaunchCache.get(originKey);
+  if (byTool !== undefined) {
+    const hit = byTool.get(tool.id);
+    if (hit !== undefined) return hit;
+  } else {
+    byTool = boundedSet(defaultLaunchCache, originKey, new Map(), MAX_ORIGINS * 2);
+  }
+  let payload;
+  if (tool.id === "home") {
+    payload = {
+      tab: "home",
+      webUrl: focused ? origin + "/claude/home" : origin + "/",
+      note: "Choose a task in ToolDrawer. Pick files inside the panel to process them on this device without a separate ToolDrawer subscription. No files were accessed.",
+    };
+  } else if (tool.id === "voice") {
+    payload = {
+      tab: "voice",
+      text: "",
+      voice: DEFAULT_VOICE,
+      webUrl: focused ? origin + "/claude/voice" : origin + "/voice",
+      note: "This opens the Text to Speech player. No audio has been generated yet. Paste a script in Edit or choose a sample and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.",
+    };
+  } else if (tool.id === "transcribe") {
+    payload = {
+      tab: "transcribe",
+      hint: "",
+      webUrl: focused ? origin + "/claude/transcribe" : origin + "/transcribe",
+      note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
+    };
+  } else {
+    payload = {
+      tab: tool.id,
+      webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
+      note: TOOL_STATIC_NOTE.get(tool.id) ??
+        `ToolDrawer ${tool.name || tool.id} is ready. Select “${tool.pick}” inside the panel or try a sample. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`,
+    };
+  }
+  const resultObj = {
     content: [{ type: "text", text: JSON.stringify(payload) }],
     structuredContent: payload,
-    ...(withUi ? { _meta: { ...UI_TOOL_META } } : {}),
+    _meta: focused ? { ...directoryMeta } : { ...UI_TOOL_META },
   };
+  const noCallJson = JSON.stringify(resultObj);
+  const entry = {
+    tailBytes: UTF8_ENCODER.encode(',"result":' + noCallJson + "}"),
+    prefixWithCall: noCallJson.slice(0, -2) + ',"tooldrawer/call":',
+  };
+  byTool.set(tool.id, entry);
+  return entry;
 }
 
-function buildLiveToolResult(tool, args, origin) {
+function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
-    const voice = normalizeVoice(args.voice) ?? DEFAULT_VOICE;
+    const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
     const webUrl = buildVoiceWebUrl(origin, text, voice);
-    return textResult(
-      {
-        tab: "voice",
-        text,
-        voice,
-        webUrl,
-        note: `This opens the Text to Speech player. No audio has been generated yet. ${text.trim() ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${text.trim() && !new URL(webUrl).hash ? " Paste the script again in the browser." : ""}`,
-      },
-      true
-    );
+    const hasText = text.trim().length > 0;
+    return {
+      tab: "voice",
+      text,
+      voice,
+      webUrl: focused ? origin + "/claude/voice" : webUrl,
+      note: `This opens the Text to Speech player. No audio has been generated yet. ${hasText ? "Review the script" : "Paste a script in Edit or choose a sample"} and press Play. Text supplied through chat reaches the hosted MCP server. If the panel or Kokoro fails to start, offer the webUrl.${hasText && webUrl.indexOf("#") === -1 ? " Paste the script again in the browser." : ""}`,
+    };
   }
 
   if (tool.id === "transcribe") {
-    const id = youtubeId(args.youtube_url);
-    if (id) return textResult({
-      tab: "transcribe", youtube_url: videoUrl(id),
-      webUrl: new URL("/transcribe#youtube=" + id, origin).toString(),
-      note: "The video link is ready. Select Get transcript in the panel. If lookup fails, paste the text from Show transcript or open the browser tool to transcribe shared tab audio in desktop Chrome or Edge. If no panel appears, share the webUrl. No transcript has been fetched yet.",
-    }, true);
-    return textResult(
-      {
+    const ytId = resolvedYtId !== undefined ? resolvedYtId : youtubeId(args.youtube_url);
+    if (ytId) {
+      return {
         tab: "transcribe",
-        hint: typeof args.hint === "string" ? args.hint : "",
-        webUrl: new URL("/transcribe", origin).toString(),
-        note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
-      },
-      true
-    );
+        youtube_url: videoUrl(ytId),
+        webUrl: (focused ? origin + "/claude/transcribe#youtube=" : origin + "/transcribe#youtube=") + ytId,
+        note: "The video link is ready. Select Get transcript in the panel. If lookup fails, paste the text from Show transcript or open the browser tool to transcribe shared tab audio in desktop Chrome or Edge. If no panel appears, share the webUrl. No transcript has been fetched yet.",
+      };
+    }
+    return {
+      tab: "transcribe",
+      hint: typeof args.hint === "string" ? args.hint : "",
+      webUrl: focused ? origin + "/claude/transcribe" : origin + "/transcribe",
+      note: "ToolDrawer Transcribe is ready. Ask the user to choose audio inside the panel, record, or try the 11-second sample. No audio has been transcribed yet. Send to chat is optional where supported. If your host does not render interactive MCP Apps, share the direct webUrl with the user so they can open it in one click.",
+    };
   }
 
-  const payload = { tab: tool.id, webUrl: toolWebUrl(tool, origin) };
-  if (["redact", "audiobook", "fit-thread", "client-check", "compare", "cluster"].includes(tool.id) && typeof args.text === "string" && args.text) payload.text = args.text;
-  const next = payload.text?.trim()
-    ? "In the panel, review the prefilled text and select " + (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.")
-    : tool.id === "cutout" ? "Try a sample or choose a photo in the panel, even if it is attached to chat. Select Save transparent PNG."
-    : tool.id === "spreadsheet" ? "Try a sample or select all receipts together, one per page. Review totals and Save CSV before starting over."
-    : "Select “" + tool.pick + "” inside the panel or try a sample.";
-  payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.${payload.text?.trim() ? " In the browser, paste the text again. The link does not include it." : ""}`;
-  return textResult(payload, true);
+  const payload = {
+    tab: tool.id,
+    webUrl: focused ? origin + "/claude/" + tool.id : toolWebUrl(tool, origin),
+  };
+  if (TEXT_CAPABLE_TOOL_IDS.has(tool.id) && typeof args.text === "string" && args.text) {
+    payload.text = args.text;
+    if (args.text.trim()) {
+      const next =
+        "In the panel, review the prefilled text and select " +
+        (tool.id === "redact" ? "Review text." : tool.id === "audiobook" ? "Set up chapters." : "Continue.");
+      payload.note = `ToolDrawer ${tool.name || tool.id} is ready. ${next} No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl. In the browser, paste the text again. The link does not include it.`;
+      return payload;
+    }
+  }
+  payload.note = TOOL_STATIC_NOTE.get(tool.id) ??
+    `ToolDrawer ${tool.name || tool.id} is ready. Select “${tool.pick}” inside the panel or try a sample. No file has been processed yet. Files chosen in the panel are processed locally. Text supplied through chat reaches the hosted MCP server. If your host does not render interactive MCP Apps, share the direct webUrl.`;
+  return payload;
 }
 
-function buildFindToolResult(args, origin, focused) {
-  const query = typeof args.query === "string" ? args.query.trim() : "";
-  const result = searchCatalog(query) || {};
+function getFindAllCached(origin, focused) {
+  const key = focused ? origin + "\0f" : origin;
+  const cached = findAllCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const result = searchCatalog("") || {};
   if (focused) {
-    result.liveMatches = result.liveMatches.filter(t => directoryIds.includes(t.id));
+    result.liveMatches = result.liveMatches.filter(t => DIRECTORY_ID_SET.has(t.id));
     result.upcomingMatches = [];
     result.totalLive = result.totalCatalog = directoryIds.length;
   }
   const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
   const upcomingMatches = Array.isArray(result.upcomingMatches) ? result.upcomingMatches : [];
-  const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : liveCatalogTools().length;
-  const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : catalogList().length;
+  const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : LIVE_TOOLS.length;
+  const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : CATALOG_LIST.length;
 
   let note;
   if (liveMatches.length > 0) {
     note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
-    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${origin}/#drawer.`;
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   } else {
-    note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${origin}/#drawer.`;
+    note = `No ToolDrawer tool matches yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   }
 
-  return textResult({
-    query,
-    readyNow: liveMatches.map((tool) => summarizeLiveTool(tool, origin)),
+  const readyNow = liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused));
+  const payload = {
+    query: "",
+    readyNow,
     comingSoon: upcomingMatches.map(summarizeUpcomingTool),
     totalLive,
     totalCatalog,
     note,
-  });
+  };
+  const payloadJson = JSON.stringify(payload);
+  const tailBytes = UTF8_ENCODER.encode(
+    ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
+    '}],"structuredContent":' + payloadJson + "}}"
+  );
+  const entry = {
+    tailBytes,
+    tagValue: { structuredContent: payload },
+  };
+  return boundedSet(findAllCache, key, entry, MAX_ORIGINS * 2);
 }
 
-function buildOpenToolResult(args, origin) {
-  const toolId = typeof args.tool_id === "string" ? args.tool_id.trim() : "";
-  const tool = toolId ? getToolById(toolId) || getToolById(toolId.toLowerCase()) : null;
-  const liveTools = liveCatalogTools().map((t) => summarizeLiveTool(t, origin));
-  const drawerUrl = `${origin}/#drawer`;
+function buildFindToolPayload(query, origin, focused) {
+  const result = searchCatalog(query) || {};
+  if (focused) {
+    result.liveMatches = result.liveMatches.filter(t => DIRECTORY_ID_SET.has(t.id));
+    result.upcomingMatches = [];
+    result.totalLive = result.totalCatalog = directoryIds.length;
+  }
+  const liveMatches = Array.isArray(result.liveMatches) ? result.liveMatches : [];
+  const upcomingMatches = Array.isArray(result.upcomingMatches) ? result.upcomingMatches : [];
+  const totalLive = Number.isFinite(result.totalLive) ? result.totalLive : LIVE_TOOLS.length;
+  const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : CATALOG_LIST.length;
+  const drawerLink = focused ? origin + "/claude/home" : origin + "/#drawer";
 
-  if (tool && tool.status === "live") {
-    return buildLiveToolResult(tool, args, origin);
+  let note;
+  if (liveMatches.length > 0) {
+    note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
+  } else if (upcomingMatches.length > 0) {
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${drawerLink}.`;
+  } else {
+    note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
   }
 
+  return {
+    query,
+    readyNow: liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused)),
+    comingSoon: upcomingMatches.map(summarizeUpcomingTool),
+    totalLive,
+    totalCatalog,
+    note,
+  };
+}
+
+function buildOpenToolPayload(args, origin, focused, resolvedTool) {
+  const toolId = typeof args.tool_id === "string" ? args.tool_id.trim() : "";
+  const tool = resolvedTool !== undefined ? resolvedTool : lookupTool(toolId);
+
+  if (tool && tool.status === "live") {
+    return { withUi: true, payload: buildLiveToolPayload(tool, args, origin, focused) };
+  }
+
+  const liveTools = LIVE_TOOLS.map((t) => summarizeLiveTool(t, origin, false));
+  const drawerUrl = `${origin}/#drawer`;
+
   if (tool && tool.status === "soon") {
-    return textResult({
-      status: "soon",
-      tool_id: tool.id,
-      name: tool.name,
-      tagline: tool.tagline,
-      message: `${tool.name || tool.id} is still in the ToolDrawer workshop and is not live yet. Offer the user one of the ready tools below instead, or point them to ${drawerUrl} to see what is coming.`,
-      liveTools,
-      drawerUrl,
-    });
+    return {
+      withUi: false,
+      payload: {
+        status: "soon",
+        tool_id: tool.id,
+        name: tool.name,
+        tagline: tool.tagline,
+        message: `${tool.name || tool.id} is still in the ToolDrawer workshop and is not live yet. Offer the user one of the ready tools below instead, or point them to ${drawerUrl} to see what is coming.`,
+        liveTools,
+        drawerUrl,
+      },
+    };
   }
 
   const search = searchCatalog(toolId) || {};
   const liveMatches = Array.isArray(search.liveMatches) ? search.liveMatches : [];
   const upcomingMatches = Array.isArray(search.upcomingMatches) ? search.upcomingMatches : [];
-  return textResult({
-    status: "not_found",
-    tool_id: toolId,
-    message: toolId
-      ? `ToolDrawer has no tool with id "${toolId}". Call open_tool again with one of the suggested tool_id values, or call find_tool to search.`
-      : "open_tool needs a tool_id. Pick one of the suggested tool_id values, or call find_tool to search.",
-    suggestions: (liveMatches.length > 0 ? liveMatches.map((t) => summarizeLiveTool(t, origin)) : liveTools),
-    comingSoon: upcomingMatches.map(summarizeUpcomingTool),
-    drawerUrl,
-  });
+  return {
+    withUi: false,
+    payload: {
+      status: "not_found",
+      tool_id: toolId,
+      message: toolId
+        ? `ToolDrawer has no tool with id "${toolId}". Call open_tool again with one of the suggested tool_id values, or call find_tool to search.`
+        : "open_tool needs a tool_id. Pick one of the suggested tool_id values, or call find_tool to search.",
+      suggestions: (liveMatches.length > 0 ? liveMatches.map((t) => summarizeLiveTool(t, origin, false)) : liveTools),
+      comingSoon: upcomingMatches.map(summarizeUpcomingTool),
+      drawerUrl,
+    },
+  };
 }
 
 async function computeClaudeDomain(mcpUrl) {
-  const bytes = new TextEncoder().encode(mcpUrl);
-  const digest = await crypto.subtle.digest("SHA-256", bytes);
-  const hex = Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-  return `${hex.slice(0, 32)}.claudemcpcontent.com`;
+  const cached = claudeDomainCache.get(mcpUrl);
+  if (cached !== undefined) return cached;
+  const digest = await crypto.subtle.digest("SHA-256", UTF8_ENCODER.encode(mcpUrl));
+  const bytes = new Uint8Array(digest);
+  let hex = "";
+  for (let i = 0; i < 16; i++) {
+    const b = bytes[i];
+    hex += (b < 16 ? "0" : "") + b.toString(16);
+  }
+  return boundedSet(claudeDomainCache, mcpUrl, `${hex}.claudemcpcontent.com`, MAX_ORIGINS * 2);
 }
 
 function resourceHost(request) {
-  const ua = (request.headers.get("user-agent") || "").toLowerCase();
-  const openai = /openai|chatgpt/.test(ua);
-  const claude = /anthropic|claude/.test(ua);
+  const ua = request.headers.get("user-agent");
+  if (!ua) return null;
+  const openai = OPENAI_UA_RE.test(ua);
+  const claude = CLAUDE_UA_RE.test(ua);
   if (openai === claude) return null;
   return openai ? "openai" : "claude";
 }
 
-async function buildUiMeta(request, host) {
-  const origin = new URL(request.url).origin;
-  const mcpUrl = new URL(request.url).origin + new URL(request.url).pathname;
+async function buildUiMeta(origin, pathname, host) {
+  const mcpUrl = origin + pathname;
   const meta = {
     prefersBorder: true,
     csp: {
-      ...(new URL(request.url).pathname === "/mcp" && { frameDomains: ["https://tooldrawer.app"] }),
+      ...(pathname === "/mcp" && { frameDomains: ["https://tooldrawer.app"] }),
       connectDomains: [...new Set([...CSP_CONFIG.connectDomains, "https://tooldrawer.app", origin])],
       resourceDomains: [...new Set([...CSP_CONFIG.resourceDomains, "https://tooldrawer.app", origin])],
     },
@@ -491,6 +777,49 @@ function buildResourceMeta(uiMeta, isOpenAI) {
   };
 }
 
+function concatBytes(chunks) {
+  let total = 0;
+  for (let i = 0; i < chunks.length; i++) total += chunks[i].byteLength;
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    out.set(chunks[i], offset);
+    offset += chunks[i].byteLength;
+  }
+  return out;
+}
+
+async function getResourceEntry(origin, pathname, host, focused) {
+  const key = origin + "\0" + pathname + "\0" + (host || "");
+  const cached = resourceMetaCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const resourceMeta = buildResourceMeta(await buildUiMeta(origin, pathname, host), host === "openai");
+  const metaJson = JSON.stringify(resourceMeta);
+  const metaBytes = UTF8_ENCODER.encode(metaJson);
+  const uri = focused ? directoryUri : UI_RESOURCE_URI;
+  const listResultJson = JSON.stringify({
+    resources: [
+      {
+        uri,
+        name: "ToolDrawer Interactive App",
+        description: focused
+          ? "ToolDrawer local document and transcription tools."
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Audio Transcriber, and every ready tool in the drawer).",
+        mimeType: RESOURCE_MIME_TYPE,
+        _meta: resourceMeta,
+      },
+    ],
+  });
+  const entry = {
+    metaBytes,
+    listTailBytes: UTF8_ENCODER.encode(',"result":' + listResultJson + "}"),
+    canonicalUri: uri,
+    canonicalReadTailBytes: null,
+  };
+  return boundedSet(resourceMetaCache, key, entry, MAX_ORIGINS * 3);
+}
+
 function isSupportedUiUri(uri) {
   if (!uri) return false;
   const normalized = String(uri);
@@ -500,85 +829,134 @@ function isSupportedUiUri(uri) {
   );
 }
 
-function corsHeaders() {
-  return {
-    "access-control-allow-origin": "*",
-    "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
-    "access-control-allow-headers":
-      "content-type, accept, if-none-match, authorization, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name",
-    "access-control-expose-headers": "mcp-session-id",
-  };
+const CORS_HEADER_OBJ = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
+  "access-control-allow-headers":
+    "content-type, accept, if-none-match, authorization, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name",
+  "access-control-expose-headers": "mcp-session-id",
+};
+
+const CORS_HEADERS = new Headers(CORS_HEADER_OBJ);
+const CORS_202_INIT = Object.freeze({ status: 202, headers: CORS_HEADERS });
+const CORS_204_INIT = Object.freeze({ status: 204, headers: CORS_HEADERS });
+const CORS_404_INIT = Object.freeze({ status: 404, headers: CORS_HEADERS });
+const METHOD_NOT_ALLOWED_GET_INIT = Object.freeze({ status: 405, headers: new Headers({ allow: "GET" }) });
+const METHOD_NOT_ALLOWED_MCP_INIT = Object.freeze({
+  status: 405,
+  headers: new Headers({ allow: "POST, OPTIONS", ...CORS_HEADER_OBJ }),
+});
+const JSON_CORS_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({ "content-type": "application/json", ...CORS_HEADER_OBJ }),
+});
+const JSON_RPC_OK_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "application/json",
+    "cache-control": "no-store",
+    ...CORS_HEADER_OBJ,
+  }),
+});
+const CHALLENGE_HEADERS = new Headers({
+  "content-type": "text/plain; charset=utf-8",
+  "cache-control": "no-store",
+});
+const CHALLENGE_200_INIT = Object.freeze({ status: 200, headers: CHALLENGE_HEADERS });
+const CHALLENGE_404_INIT = Object.freeze({ status: 404, headers: CHALLENGE_HEADERS });
+const HOME_TOOL = Object.freeze({ id: "home" });
+
+function stringifyRpcId(id) {
+  return typeof id === "number" && Number.isFinite(id) ? String(id) : JSON.stringify(id);
 }
 
-function jsonRpcOk(id, result) {
-  return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, result }), {
-    status: 200,
-    headers: {
-      "content-type": "application/json",
-      "cache-control": "no-store",
-      ...corsHeaders(),
-    },
-  }), result);
+function jsonRpcOkTail(id, tailBytes, tagValue = EMPTY_OK_RESULT) {
+  const idStr = stringifyRpcId(id);
+  const idLen = idStr.length;
+  const prefixLen = RPC_PREFIX_BYTES.byteLength;
+  let ascii = true;
+  for (let i = 0; i < idLen; i++) {
+    if (idStr.charCodeAt(i) >= 128) {
+      ascii = false;
+      break;
+    }
+  }
+  let out;
+  if (ascii) {
+    out = new Uint8Array(prefixLen + idLen + tailBytes.byteLength);
+    out.set(RPC_PREFIX_BYTES, 0);
+    for (let i = 0; i < idLen; i++) out[prefixLen + i] = idStr.charCodeAt(i);
+    out.set(tailBytes, prefixLen + idLen);
+  } else {
+    const idBytes = UTF8_ENCODER.encode(idStr);
+    out = new Uint8Array(prefixLen + idBytes.byteLength + tailBytes.byteLength);
+    out.set(RPC_PREFIX_BYTES, 0);
+    out.set(idBytes, prefixLen);
+    out.set(tailBytes, prefixLen + idBytes.byteLength);
+  }
+  return tagReply(new Response(out, JSON_RPC_OK_INIT), tagValue);
+}
+
+function jsonRpcOkRaw(id, resultJson, tagValue = EMPTY_OK_RESULT) {
+  return tagReply(
+    new Response('{"jsonrpc":"2.0","id":' + stringifyRpcId(id) + ',"result":' + resultJson + '}', JSON_RPC_OK_INIT),
+    tagValue
+  );
+}
+
+function jsonRpcOkPayload(id, payload, withUi, focused, callId) {
+  const payloadJson = JSON.stringify(payload);
+  const idStr = stringifyRpcId(id);
+  if (withUi) {
+    const metaJson = focused
+      ? (callId ? DIR_UI_META_PREFIX + JSON.stringify(callId) + "}" : DIR_UI_META_JSON)
+      : (callId ? FULL_UI_META_PREFIX + JSON.stringify(callId) + "}" : FULL_UI_META_JSON);
+    const body =
+      '{"jsonrpc":"2.0","id":' + idStr +
+      ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
+      '}],"structuredContent":' + payloadJson +
+      ',"_meta":' + metaJson + "}}";
+    return tagReply(new Response(body, JSON_RPC_OK_INIT), PANEL_OFFERED_TAG);
+  }
+  const body =
+    '{"jsonrpc":"2.0","id":' + idStr +
+    ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
+    '}],"structuredContent":' + payloadJson + "}}";
+  return tagReply(new Response(body, JSON_RPC_OK_INIT), { structuredContent: payload });
 }
 
 function jsonRpcError(id, code, message, reason) {
-  return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), {
-    status: 200,
-    headers: { "content-type": "application/json", ...corsHeaders() },
-  }), null, code, reason);
+  return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), JSON_CORS_INIT), null, code, reason);
 }
 
-async function handleRpc(msg, request, callId) {
+function replyCachedLaunch(id, origin, focused, tool, callId) {
+  const entry = getDefaultLaunchEntry(origin, focused, tool);
+  if (!callId) {
+    return jsonRpcOkTail(id, entry.tailBytes, PANEL_OFFERED_TAG);
+  }
+  return jsonRpcOkRaw(id, entry.prefixWithCall + JSON.stringify(callId) + "}}", PANEL_OFFERED_TAG);
+}
+
+async function handleRpc(msg, origin, pathname, getHostHint, callId) {
   const { id, method, params } = msg;
   if (id === undefined || id === null) {
-    return new Response(null, { status: 202, headers: corsHeaders() });
+    return new Response(null, CORS_202_INIT);
   }
 
-  const origin = new URL(request.url).origin;
-  const focused = new URL(request.url).pathname === "/mcp/claude";
-  const host = focused ? "claude" : resourceHost(request);
-  const tools = focused ? directoryTools : TOOLS;
-  const panelReply = value => {
-    if (callId && value._meta?.ui) value._meta["tooldrawer/call"] = callId;
-    return jsonRpcOk(id,value);
-  };
-  const resultFor = (value) => {
-    if (!focused) return panelReply(value);
-    const data = value.structuredContent;
-    const link = entry => { entry.webUrl = origin + "/claude/" + (entry.id || entry.tab); };
-    if (data.webUrl) {
-      link(data);
-      if (data.youtube_url) data.webUrl += "#youtube=" + youtubeId(data.youtube_url);
-    }
-    if (data.readyNow) data.readyNow.forEach(link);
-    if (data.note) data.note = data.note.replace(origin + "/#drawer", origin + "/claude/home");
-    return panelReply({ ...textResult(data), ...(value._meta ? { _meta: { ...directoryMeta } } : {}) });
-  };
-  const resourceMeta = method === "resources/read" || method === "resources/list"
-    ? buildResourceMeta(await buildUiMeta(request, host), host === "openai") : undefined;
+  const focused = pathname === "/mcp/claude";
 
   switch (method) {
-    case "initialize":
-      return jsonRpcOk(id, {
-        protocolVersion: ["2025-03-26", "2025-06-18", "2025-11-25"].includes(params?.protocolVersion)
-          ? params.protocolVersion : "2025-06-18",
-        capabilities: {
-          tools: {},
-          resources: {},
-          extensions: {
-            "io.modelcontextprotocol/ui": {
-              mimeTypes: [RESOURCE_MIME_TYPE],
-            },
-          },
-        },
-        serverInfo: SERVER_INFO,
-      });
+    case "initialize": {
+      const pv = params?.protocolVersion;
+      const tailBytes = (pv && INITIALIZE_TAIL_BYTES.get(pv)) || DEFAULT_INITIALIZE_TAIL_BYTES;
+      return jsonRpcOkTail(id, tailBytes);
+    }
 
     case "ping":
-      return jsonRpcOk(id, {});
+      return jsonRpcOkTail(id, PING_TAIL_BYTES);
 
     case "tools/list":
-      return jsonRpcOk(id, { tools });
+      return jsonRpcOkTail(id, getToolsListTailBytes(focused));
 
     case "tools/call": {
       const name = params?.name;
@@ -587,85 +965,134 @@ async function handleRpc(msg, request, callId) {
         return jsonRpcError(id, -32602, "Expected a tool name and an object of arguments.");
       }
 
-      const schema = tools.find(tool => tool.name === name)?.inputSchema;
+      const toolMap = focused ? DIRECTORY_TOOLS_BY_NAME : TOOLS_BY_NAME;
+      const schema = toolMap.get(name)?.inputSchema;
       if (!schema) return jsonRpcError(id, -32602, "Unknown tool.");
-      for (const key of schema.required ?? []) {
-        if (!Object.hasOwn(args, key)) return jsonRpcError(id, -32602, `${name} requires ${key}.`);
+      const required = schema.required;
+      if (required) {
+        for (let i = 0; i < required.length; i++) {
+          const key = required[i];
+          if (!Object.hasOwn(args, key)) return jsonRpcError(id, -32602, `${name} requires ${key}.`);
+        }
       }
-      for (const [key, value] of Object.entries(args)) {
-        if (!Object.hasOwn(schema.properties, key))
+      const props = schema.properties;
+      let argCount = 0;
+      for (const key in args) {
+        if (!Object.hasOwn(args, key)) continue;
+        argCount++;
+        if (!Object.hasOwn(props, key))
           return jsonRpcError(id, -32602, `${name} received an unsupported argument. Choose files in the local panel.`);
-        if (typeof value !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
+        if (typeof args[key] !== "string") return jsonRpcError(id, -32602, `${key} must be a string.`);
       }
-      const drawer = DRAWER_TOOLS.find((tool) => tool.name === name);
-      if (drawer) {
-        return resultFor(buildOpenToolResult({ ...args, tool_id: name }, origin));
+
+      const drawerToolEntry = DRAWER_TOOL_MAP.get(name);
+      if (drawerToolEntry) {
+        if (argCount === 0 || !args.text) {
+          return replyCachedLaunch(id, origin, focused, drawerToolEntry, callId);
+        }
+        return jsonRpcOkPayload(id, buildLiveToolPayload(drawerToolEntry, args, origin, focused), true, focused, callId);
       }
 
       if (name === "read_aloud") {
         // Only the direct call declares a voice enum. open_tool retains its default fallback.
-        if (args.voice !== undefined && !normalizeVoice(args.voice)) {
-          return jsonRpcError(id, -32602, "Choose a supported Kokoro voice or omit voice for the default.");
+        let resolvedVoice = DEFAULT_VOICE;
+        if (args.voice !== undefined) {
+          resolvedVoice = normalizeVoice(args.voice);
+          if (!resolvedVoice) {
+            return jsonRpcError(id, -32602, "Choose a supported Kokoro voice or omit voice for the default.");
+          }
         }
-        return panelReply(buildLiveToolResult({ id: "voice" }, args, origin));
+        return jsonRpcOkPayload(id, buildLiveToolPayload(VOICE_TOOL, args, origin, false, resolvedVoice), true, false, callId);
       }
 
       if (name === "transcribe_audio") {
-        if (args.youtube_url !== undefined && !youtubeId(args.youtube_url))
-          return jsonRpcError(id, -32602, "Use an HTTPS YouTube video link.");
-        return resultFor(buildLiveToolResult({ id: "transcribe" }, args, origin));
+        if (argCount === 0) {
+          return replyCachedLaunch(id, origin, focused, TRANSCRIBE_TOOL, callId);
+        }
+        let resolvedYtId = null;
+        if (args.youtube_url !== undefined) {
+          resolvedYtId = youtubeId(args.youtube_url);
+          if (!resolvedYtId) return jsonRpcError(id, -32602, "Use an HTTPS YouTube video link.");
+        }
+        return jsonRpcOkPayload(id, buildLiveToolPayload(TRANSCRIBE_TOOL, args, origin, focused, undefined, resolvedYtId), true, focused, callId);
       }
 
       if (name === "find_tool") {
-        return resultFor(buildFindToolResult(args, origin, focused));
+        const query = typeof args.query === "string" ? args.query.trim() : "";
+        if (!query) {
+          const cached = getFindAllCached(origin, focused);
+          return jsonRpcOkTail(id, cached.tailBytes, cached.tagValue);
+        }
+        return jsonRpcOkPayload(id, buildFindToolPayload(query, origin, focused), false, focused, callId);
       }
 
       if (name === "open_tool") {
-        const tool = getToolById(args.tool_id.trim().toLowerCase());
-        if (args.tool_id.trim().toLowerCase() === "home") {
-          if (Object.keys(args).length !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.", "unsupported_key");
-          return resultFor(textResult({ tab: "home", webUrl: origin + "/",
-            note: "Choose a task in ToolDrawer. Pick files inside the panel to process them on this device without a separate ToolDrawer subscription. No files were accessed." }, true));
+        const normalizedId = args.tool_id.trim().toLowerCase();
+        if (normalizedId === "home") {
+          if (argCount !== 1) return jsonRpcError(id, -32602, "Home accepts only tool_id.", "unsupported_key");
+          return replyCachedLaunch(id, origin, focused, HOME_TOOL, callId);
         }
-        if (focused && !directoryIds.includes(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
-        const direct = tools.find(t => t.name === tool?.mcpToolName);
-        if (direct && Object.keys(args).some(key => key !== "tool_id" && !Object.hasOwn(direct.inputSchema.properties, key)))
-          return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.", "unsupported_key");
-        return resultFor(buildOpenToolResult(args, origin));
+        const tool = normalizedId ? TOOL_BY_KEY.get(normalizedId) ?? null : null;
+        if (focused && !DIRECTORY_ID_SET.has(tool?.id)) return jsonRpcError(id, -32602, "Tool unavailable in this edition.", tool ? "unavailable" : "unknown_tool");
+        const direct = tool?.mcpToolName ? toolMap.get(tool.mcpToolName) : undefined;
+        if (direct && argCount > 1) {
+          const directProps = direct.inputSchema.properties;
+          for (const key in args) {
+            if (Object.hasOwn(args, key) && key !== "tool_id" && !Object.hasOwn(directProps, key)) {
+              return jsonRpcError(id, -32602, "Unsupported argument for this tool. Use its declared inputs or choose a file in the panel.", "unsupported_key");
+            }
+          }
+        }
+        if (tool && tool.status === "live" && argCount === 1) {
+          return replyCachedLaunch(id, origin, focused, tool, callId);
+        }
+        const { withUi, payload } = buildOpenToolPayload(args, origin, focused, tool);
+        return jsonRpcOkPayload(id, payload, withUi, focused, callId);
       }
 
       return jsonRpcError(id, -32602, `Unknown tool: ${name}`);
     }
 
     case "resources/templates/list":
-      return jsonRpcOk(id, { resourceTemplates: [] });
-    case "resources/list":
-      return jsonRpcOk(id, {
-        resources: [
-          {
-            uri: focused ? directoryUri : UI_RESOURCE_URI,
-            name: "ToolDrawer Interactive App",
-            description: focused ? "ToolDrawer local document and transcription tools." : "ToolDrawer's local on-device MCP App (Text to Speech, Audio Transcriber, and every ready tool in the drawer).",
-            mimeType: RESOURCE_MIME_TYPE,
-            _meta: resourceMeta,
-          },
-        ],
-      });
+      return jsonRpcOkTail(id, TEMPLATES_LIST_TAIL_BYTES);
+
+    case "resources/list": {
+      const host = focused ? "claude" : getHostHint();
+      const entry = await getResourceEntry(origin, pathname, host, focused);
+      return jsonRpcOkTail(id, entry.listTailBytes);
+    }
 
     case "resources/read": {
-      if (focused ? params?.uri !== directoryUri : !isSupportedUiUri(params?.uri)) {
-        return jsonRpcError(id, -32602, `Unknown resource: ${params?.uri}`);
+      const uri = params?.uri;
+      if (focused ? uri !== directoryUri : !isSupportedUiUri(uri)) {
+        return jsonRpcError(id, -32602, `Unknown resource: ${uri}`);
       }
-      return jsonRpcOk(id, {
-        contents: [
-          {
-            uri: params.uri,
-            mimeType: RESOURCE_MIME_TYPE,
-            text: focused ? DIRECTORY_HTML : UI_HTML,
-            _meta: resourceMeta,
-          },
-        ],
-      });
+      const host = focused ? "claude" : getHostHint();
+      const entry = await getResourceEntry(origin, pathname, host, focused);
+      if (uri === entry.canonicalUri) {
+        if (entry.canonicalReadTailBytes === null) {
+          entry.canonicalReadTailBytes = concatBytes([
+            READ_RESULT_PREFIX_BYTES,
+            UTF8_ENCODER.encode(JSON.stringify(uri)),
+            READ_MIME_TEXT_BYTES,
+            getUiHtmlJsonBytes(focused),
+            READ_META_KEY_BYTES,
+            entry.metaBytes,
+            READ_SUFFIX_BYTES,
+          ]);
+        }
+        return jsonRpcOkTail(id, entry.canonicalReadTailBytes);
+      }
+      const tailBytes = concatBytes([
+        READ_RESULT_PREFIX_BYTES,
+        UTF8_ENCODER.encode(JSON.stringify(uri)),
+        READ_MIME_TEXT_BYTES,
+        getUiHtmlJsonBytes(focused),
+        READ_META_KEY_BYTES,
+        entry.metaBytes,
+        READ_SUFFIX_BYTES,
+      ]);
+      return jsonRpcOkTail(id, tailBytes);
     }
 
     default:
@@ -679,7 +1106,154 @@ function brandSlogan() {
     : "Your AI is the brain. ToolDrawer is the hands.";
 }
 
-const publicPaths = ["/", ...liveCatalogTools().map(tool => tool.path), "/docs", "/privacy", "/terms"];
+const publicPaths = ["/", ...LIVE_TOOLS.map(tool => tool.path), "/docs", "/privacy", "/terms"];
+const PUBLIC_PATH_SET = new Set(publicPaths);
+const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
+const HEALTH_BRAND = typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer";
+const HEALTH_SLOGAN = brandSlogan();
+const HEALTH_TOOLS = TOOLS.map((t) => t.name);
+const HEALTH_LIVE_IDS = LIVE_TOOLS.map((t) => t.id);
+const HEALTH_TOTAL = CATALOG_LIST.length;
+const HEALTH_ROUTES = [
+  ...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt",
+  "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json",
+  "/health", "/mcp", "/mcp/claude", "/support",
+];
+const ROBOTS_RULES = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"]
+  .map(agent => "User-agent: " + agent)
+  .join("\n");
+
+const DISCOVERY_TEXT_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    "access-control-allow-origin": "*",
+    "x-content-type-options": "nosniff",
+  }),
+});
+const DISCOVERY_XML_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "application/xml; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    "access-control-allow-origin": "*",
+    "x-content-type-options": "nosniff",
+  }),
+});
+const DISCOVERY_JSON_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    "access-control-allow-origin": "*",
+    "x-content-type-options": "nosniff",
+  }),
+});
+
+const HTML_NO_STORE_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+  }),
+});
+const HTML_CACHE_300_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "public, max-age=300",
+  }),
+});
+const HOME_HTML_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "public, max-age=300",
+    vary: "Accept",
+    link: agentLinks("/"),
+  }),
+});
+const TOOL_HTML_INITS = new Map();
+for (const tool of LIVE_TOOLS) {
+  TOOL_HTML_INITS.set(
+    tool.path,
+    Object.freeze({
+      status: 200,
+      headers: new Headers({
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        vary: "Accept",
+        link: agentLinks(tool.path),
+        "cross-origin-opener-policy": "same-origin",
+        "cross-origin-embedder-policy": "require-corp",
+      }),
+    })
+  );
+}
+
+const VOICE_ENGINE_BYTES = UTF8_ENCODER.encode(
+  `<!doctype html><title>ToolDrawer local speech</title><script type="module" src="${ENGINE_PATH}"></script>`
+);
+const VOICE_ENGINE_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    "referrer-policy": "no-referrer",
+    "content-security-policy":
+      "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
+      "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +
+      "connect-src " + CSP_CONFIG.connectDomains.join(" "),
+  }),
+});
+
+const CHUNK_JS_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/javascript; charset=utf-8",
+    "cache-control": "public, max-age=31536000, immutable",
+  }),
+});
+const CHUNK_JS_CORS_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/javascript; charset=utf-8",
+    "cache-control": "public, max-age=31536000, immutable",
+    "access-control-allow-origin": "*",
+  }),
+});
+const CHUNK_MAP = new Map();
+for (const path of Object.keys(CHUNKS)) {
+  const cors = path === ENGINE_PATH || path.startsWith("/kokoro-local-");
+  CHUNK_MAP.set(path, {
+    data: CHUNKS[path],
+    bytes: null,
+    init: cors ? CHUNK_JS_CORS_INIT : CHUNK_JS_INIT,
+  });
+}
+
+const STATIC_JS_IMMUTABLE_INIT = CHUNK_JS_INIT;
+const STATIC_JS_NO_STORE_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/javascript; charset=utf-8",
+    "cache-control": "no-store",
+  }),
+});
+const STATIC_CSS_IMMUTABLE_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/css; charset=utf-8",
+    "cache-control": "public, max-age=31536000, immutable",
+  }),
+});
+const STATIC_CSS_NO_STORE_INIT = Object.freeze({
+  headers: new Headers({
+    "content-type": "text/css; charset=utf-8",
+    "cache-control": "no-store",
+  }),
+});
+const STATIC_ASSET_MAP = new Map([
+  ["/tools.js", { version: JS_VERSION, exactQuery: "?v=" + JS_VERSION, data: TOOLS_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
+  ["/tools.css", { version: CSS_VERSION, exactQuery: "?v=" + CSS_VERSION, data: TOOLS_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
+  ["/guides.js", { version: GUIDE_VERSION, exactQuery: "?v=" + GUIDE_VERSION, data: GUIDE_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
+  ["/home.js", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: CLIENT_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
+  ["/home.css", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: HOME_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
+]);
 
 function toolDirectory(origin) {
   return {
@@ -687,7 +1261,7 @@ function toolDirectory(origin) {
     mcpUrl: HOSTED_MCP_URL,
     docs: origin + "/docs",
     usage: "Call mcpToolName with inputSchema arguments, or call open_tool with openArgs to open a blank panel. Use webUrl if panels are unavailable. Chat arguments reach the server. Files chosen in the panel are processed locally. Only the user can share results.",
-    tools: liveCatalogTools().map(tool => ({
+    tools: LIVE_TOOLS.map(tool => ({
       ...summarizeLiveTool(tool, origin),
       description: guides[tool.id].description,
       input: guides[tool.id].input,
@@ -696,32 +1270,130 @@ function toolDirectory(origin) {
       example: examples[tool.id],
       guideUrl: origin + tool.path + ".md",
       examplePrompt: tool.examplePrompt,
-      inputSchema: TOOLS.find(def => def.name === tool.mcpToolName).inputSchema,
+      inputSchema: TOOLS_BY_NAME.get(tool.mcpToolName).inputSchema,
     })),
   };
 }
 
-function discoveryResponse(method, body, mime, headers = {}) {
-  return new Response(method === "HEAD" ? null : body, {
-    headers: {
-      "content-type": mime + "; charset=utf-8",
-      "cache-control": "public, max-age=300",
-      "access-control-allow-origin": "*",
-      "x-content-type-options": "nosniff",
-      ...headers,
-    },
-  });
+function getRobotsTxtBytes(site) {
+  const cached = robotsCache.get(site);
+  if (cached !== undefined) return cached;
+  return boundedSet(
+    robotsCache,
+    site,
+    UTF8_ENCODER.encode(`${ROBOTS_RULES}\nAllow: /\n\nSitemap: ${site}/sitemap.xml\n`)
+  );
 }
 
-function htmlResponse(method, html, cacheControl = "no-store", headers = {}) {
-  return new Response(method === "HEAD" ? null : html, {
-    status: 200,
-    headers: {
-      "content-type": "text/html; charset=utf-8",
-      "cache-control": cacheControl,
-      ...headers,
-    },
-  });
+function getSitemapXmlBytes(site) {
+  const cached = sitemapCache.get(site);
+  if (cached !== undefined) return cached;
+  let urls = "";
+  for (let i = 0; i < publicPaths.length; i++) {
+    if (i > 0) urls += "\n";
+    urls += `  <url><loc>${site}${publicPaths[i]}</loc></url>`;
+  }
+  return boundedSet(
+    sitemapCache,
+    site,
+    UTF8_ENCODER.encode(
+      `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`
+    )
+  );
+}
+
+function getToolsJsonBytes(site) {
+  const cached = toolsJsonCache.get(site);
+  if (cached !== undefined) return cached;
+  return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
+}
+
+function getLandingHtmlBytes(site) {
+  const cached = landingHtmlCache.get(site);
+  if (cached !== undefined) return cached;
+  return boundedSet(landingHtmlCache, site, UTF8_ENCODER.encode(renderLandingPage(site)));
+}
+
+function getStaticPageHtmlBytes(site, pathname, renderFn) {
+  const key = site + "\0" + pathname;
+  const cached = staticPageCache.get(key);
+  if (cached !== undefined) return cached;
+  return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(renderFn(site)), MAX_ORIGINS * 5);
+}
+
+function getToolHtmlBytes(site, pathname) {
+  let byPath = toolHtmlCache.get(site);
+  if (byPath !== undefined) {
+    const cached = byPath.get(pathname);
+    if (cached !== undefined) return cached;
+  } else {
+    byPath = boundedSet(toolHtmlCache, site, new Map());
+  }
+  const bytes = UTF8_ENCODER.encode(injectAppRouteMeta(STANDALONE_HTML, pathname, site));
+  byPath.set(pathname, bytes);
+  return bytes;
+}
+
+function getMdInit(site, path, isDotMd) {
+  let byPath = mdInitCache.get(site);
+  if (byPath === undefined) {
+    byPath = boundedSet(mdInitCache, site, new Map());
+  }
+  let pair = byPath.get(path);
+  if (pair === undefined) {
+    const canonical = `<${site}${path}>; rel="canonical"`;
+    pair = {
+      dotMd: Object.freeze({
+        headers: new Headers({
+          "content-type": "text/markdown; charset=utf-8",
+          "cache-control": "public, max-age=300",
+          "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+          link: canonical,
+          "x-robots-tag": "noindex",
+        }),
+      }),
+      accept: Object.freeze({
+        headers: new Headers({
+          "content-type": "text/markdown; charset=utf-8",
+          "cache-control": "no-store",
+          "access-control-allow-origin": "*",
+          "x-content-type-options": "nosniff",
+          link: canonical,
+          vary: "Accept",
+        }),
+      }),
+    };
+    byPath.set(path, pair);
+  }
+  return isDotMd ? pair.dotMd : pair.accept;
+}
+
+async function getHealthJsonBytes(origin, release) {
+  const key = origin + "\0" + release;
+  const cached = healthCache.get(key);
+  if (cached !== undefined) return cached;
+  const mcpUrl = origin + "/mcp";
+  const bytes = UTF8_ENCODER.encode(
+    JSON.stringify({
+      ok: true,
+      app_build: APP_BUILD,
+      release,
+      name: SERVER_INFO.name,
+      version: SERVER_INFO.version,
+      brand: HEALTH_BRAND,
+      slogan: HEALTH_SLOGAN,
+      mcpUrl,
+      claudeDomain: await computeClaudeDomain(mcpUrl),
+      tools: HEALTH_TOOLS,
+      catalog: {
+        live: HEALTH_LIVE_IDS,
+        total: HEALTH_TOTAL,
+      },
+      routes: HEALTH_ROUTES,
+    })
+  );
+  return boundedSet(healthCache, key, bytes);
 }
 
 export default {
@@ -731,7 +1403,8 @@ export default {
       url.hostname = "tooldrawer.app";
       return Response.redirect(url.toString(), 308);
     }
-    const isReadMethod = request.method === "GET" || request.method === "HEAD";
+    const pathname = url.pathname;
+    const method = request.method;
     // Synthetic checks get the same routing, validation and rate limits. Keep
     // their traffic out of adoption dashboards. Never accept arbitrary labels.
     const probe = request.headers.get("X-ToolDrawer-Probe");
@@ -739,243 +1412,214 @@ export default {
       env = Object.assign(Object.create(env || null), { PROBE: probe });
     }
 
-    if (url.pathname === "/api/events") return collect(request, env, ctx);
-    if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: corsHeaders() });
+    if (pathname === "/api/events") return collect(request, env, ctx);
+    if (method === "OPTIONS") {
+      return new Response(null, CORS_204_INIT);
     }
 
-    if (url.pathname.startsWith("/api/youtube/")) {
-      if (request.method !== "GET") return new Response(null, { status: 405, headers: { allow: "GET" } });
-      return youtubeResponse(url.pathname.slice("/api/youtube/".length), fetch, env);
-    }
-
-    if (url.pathname === "/.well-known/openai-apps-challenge" && isReadMethod) {
-      const token =
-        typeof env?.OPENAI_APPS_CHALLENGE === "string"
-          ? env.OPENAI_APPS_CHALLENGE.trim()
-          : "";
-      if (!token) {
-        return new Response(request.method === "HEAD" ? null : "Not Found", {
-          status: 404,
-          headers: {
-            "content-type": "text/plain; charset=utf-8",
-            "cache-control": "no-store",
-          },
-        });
-      }
-      return new Response(request.method === "HEAD" ? null : token, {
-        status: 200,
-        headers: {
-          "content-type": "text/plain; charset=utf-8",
-          "cache-control": "no-store",
-        },
-      });
-    }
-
-    const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
-    if (isReadMethod) {
-      if (url.pathname.endsWith("/") && publicPaths.includes(url.pathname.slice(0, -1))) {
-        url.pathname = url.pathname.slice(0, -1);
-        return Response.redirect(url.href, 308);
-      }
-      if (env?.MCP_METRICS === "on") observeDiscovery(env, url.pathname, request.method, resourceHost(request));
-      if (url.pathname.startsWith("/.well-known/agent-skills/") && env?.ASSETS) {
-        const asset = await env.ASSETS.fetch(request);
-        const headers = new Headers(asset.headers);
-        headers.set("Access-Control-Allow-Origin", "*");
-        headers.set("X-Content-Type-Options", "nosniff");
-        return new Response(asset.body, { status: asset.status, headers });
-      }
-      if (url.pathname === "/robots.txt") {
-        const agents = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"];
-        const rules = agents.map(agent => "User-agent: " + agent).join("\n");
-        return discoveryResponse(request.method, `${rules}\nAllow: /\n\nSitemap: ${site}/sitemap.xml\n`, "text/plain");
-      }
-      if (url.pathname === "/sitemap.xml") {
-        const urls = publicPaths.map(path => `  <url><loc>${site}${path}</loc></url>`);
-        return discoveryResponse(request.method, `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls.join("\n")}
-</urlset>\n`, "application/xml");
-      }
-      if (url.pathname === "/tools.json") {
-        return discoveryResponse(request.method, JSON.stringify(toolDirectory(site)), "application/json");
-      }
-      if (url.pathname === "/llms.txt") {
-        return discoveryResponse(request.method, agentIndex(site), "text/plain");
-      }
-      if (url.pathname === "/llms-full.txt") {
-        return discoveryResponse(request.method, fullReference(site), "text/plain");
-      }
-      if (url.pathname === "/.well-known/ai-catalog.json") return cardResponse(request, true);
-      if (url.pathname === "/mcp/server-card") return cardResponse(request, false);
-
-      const md = url.pathname.endsWith(".md");
-      const path = md ? url.pathname.slice(0, -3) : url.pathname;
-      const tool = liveCatalogTools().find(t => t.path === path);
-      const home = path === "/" && !md;
-      if ((tool || home) && (md || prefersMarkdown(request.headers.get("accept")))) {
-        observeDiscovery(env, path, request.method, resourceHost(request), tool?.id || "home");
-        const body = home ? agentIndex(site) : toolMarkdown(tool, site);
-        return discoveryResponse(request.method, body, "text/markdown", {
-          link: `<${site}${path}>; rel="canonical"`,
-          ...(md ? { "x-robots-tag": "noindex" } : { vary: "Accept", "cache-control": "no-store" }),
-        });
-      }
-    }
-
-    if (isReadMethod && url.pathname === "/voice-engine.html") {
-      return htmlResponse(request.method,
-        `<!doctype html><title>ToolDrawer local speech</title><script type="module" src="${ENGINE_PATH}"></script>`,
-        "no-store", {
-          "referrer-policy": "no-referrer",
-          "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
-            "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +
-            "connect-src " + CSP_CONFIG.connectDomains.join(" "),
-        });
-    }
-    if (isReadMethod && Object.hasOwn(CHUNKS, url.pathname)) {
-      return new Response(request.method === "HEAD" ? null : CHUNKS[url.pathname], {
-        headers: {
-          "content-type": "text/javascript; charset=utf-8",
-          "cache-control": "public, max-age=31536000, immutable",
-          // A sandboxed module request can come from an opaque origin.
-          ...((url.pathname === ENGINE_PATH || url.pathname.startsWith("/kokoro-local-")) && { "access-control-allow-origin": "*" }),
-        },
-      });
-    }
-    if (isReadMethod && ["/tools.css","/tools.js","/guides.js","/home.js","/home.css"].includes(url.pathname)) {
-      const js = url.pathname.endsWith(".js");
-      const [version, data] = url.pathname.startsWith("/home.") ? [HOME_VERSION, js ? CLIENT_JS : HOME_CSS] :
-        url.pathname === "/guides.js" ? [GUIDE_VERSION,GUIDE_JS] :
-        js ? [JS_VERSION,TOOLS_JS] : [CSS_VERSION,TOOLS_CSS];
-      const current = url.searchParams.get("v") === version;
-      return new Response(request.method === "HEAD" ? null : data, {
-        headers: {
-          "content-type": js ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8",
-          "cache-control": current ? "public, max-age=31536000, immutable" : "no-store",
-        },
-      });
-    }
-
-    if (url.pathname === "/" && isReadMethod) {
-      return htmlResponse(request.method, renderLandingPage(site), "public, max-age=300", { vary: "Accept", link: agentLinks("/") });
-    }
-
-    if (liveCatalogTools().some(tool => tool.path === url.pathname) && isReadMethod) {
-      return htmlResponse(
-        request.method,
-        injectAppRouteMeta(STANDALONE_HTML, url.pathname, site),
-        "no-store",
-        // Enable threaded WASM on the site. MCP HTML inherits host isolation.
-        {
-          vary: "Accept",
-          link: agentLinks(url.pathname),
-          "cross-origin-opener-policy": "same-origin",
-          "cross-origin-embedder-policy": "require-corp",
-        }
-      );
-    }
-
-    if (url.pathname === "/pro" && isReadMethod) {
-      return htmlResponse(request.method, renderProPage(site), "public, max-age=300");
-    }
-
-    if (url.pathname === "/support" && isReadMethod) {
-      return htmlResponse(request.method, renderSupportPage(site), "public, max-age=300");
-    }
-    if (isReadMethod && url.pathname.startsWith("/claude/") &&
-        ["home", ...directoryIds].includes(url.pathname.slice(8))) {
-      return htmlResponse(request.method, DIRECTORY_HTML, "no-store");
-    }
-    if (url.pathname === "/docs" && isReadMethod) {
-      return htmlResponse(request.method, renderDocsPage(site), "public, max-age=300");
-    }
-
-    if (url.pathname === "/privacy" && isReadMethod) {
-      return htmlResponse(request.method, renderPrivacyPage(site), "public, max-age=300");
-    }
-
-    if (url.pathname === "/terms" && isReadMethod) {
-      return htmlResponse(request.method, renderTermsPage(site), "public, max-age=300");
-    }
-
-    if (url.pathname === "/health" && isReadMethod) {
-      const mcpUrl = new URL("/mcp", request.url).toString();
-      const payload = JSON.stringify({
-        ok: true,
-        app_build: APP_BUILD,
-        release: env?.RELEASE_SHA || "local",
-        name: SERVER_INFO.name,
-        version: SERVER_INFO.version,
-        brand: typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer",
-        slogan: brandSlogan(),
-        mcpUrl,
-        claudeDomain: await computeClaudeDomain(mcpUrl),
-        tools: TOOLS.map((t) => t.name),
-        catalog: {
-          live: liveCatalogTools().map((t) => t.id),
-          total: catalogList().length,
-        },
-        routes: [...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt", "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json", "/health", "/mcp", "/mcp/claude", "/support"],
-      });
-      return new Response(request.method === "HEAD" ? null : payload, {
-        status: 200,
-        headers: { "content-type": "application/json", ...corsHeaders() },
-      });
-    }
-
-    if (url.pathname === "/mcp" || url.pathname === "/mcp/claude") {
-      if (request.method === "GET") {
-        return new Response("Method Not Allowed (use POST /mcp)", {
-          status: 405,
-          headers: { allow: "POST, OPTIONS", ...corsHeaders() },
-        });
-      }
-      if (request.method === "DELETE") {
-        return new Response(null, { status: 204, headers: corsHeaders() });
-      }
-      if (request.method === "POST") {
-        async function measured(message, batch = false) {
-          const start = Date.now();
-          const callId = analytics && crypto.randomUUID();
-          let response;
-          try {
-            response = await handleRpc(message, request, callId);
-            return response;
-          } finally {
-            const elapsed = Date.now() - start;
-            observeRpc(env, request, message, response, elapsed, resourceHost(request), batch);
-            analytics?.record(message,response,elapsed,callId);
-          }
-        }
+    if (pathname === "/mcp" || pathname === "/mcp/claude") {
+      if (method === "POST") {
+        const origin = url.origin;
+        let cachedHostHint;
+        const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
+        const metricsOn = env?.MCP_METRICS === "on" && env.PROBE !== "smoke";
         let body;
         try {
           body = await request.json();
         } catch {
           const response = jsonRpcError(null, -32700, "Parse error");
-          observeRpc(env, request, {method:"parse_error"}, response, 0, resourceHost(request));
+          if (metricsOn) observeRpc(env, request, { method: "parse_error" }, response, 0, getHostHint());
           return response;
         }
-        const analytics = await mcpAnalytics(env,ctx,request,body,
-          url.pathname === "/mcp/claude" ? directoryTools : TOOLS, SERVER_INFO, resourceHost(request));
+        const focused = pathname === "/mcp/claude";
+        const analytics = env?.MCP_POSTHOG === "on"
+          ? await mcpAnalytics(env, ctx, request, body, focused ? directoryTools : TOOLS, SERVER_INFO, getHostHint())
+          : undefined;
+        async function measured(message, batch = false) {
+          const start = metricsOn || analytics ? Date.now() : 0;
+          const callId = analytics && crypto.randomUUID();
+          let response;
+          try {
+            response = await handleRpc(message, origin, pathname, getHostHint, callId);
+            return response;
+          } finally {
+            if (metricsOn || analytics) {
+              const elapsed = Date.now() - start;
+              if (metricsOn) observeRpc(env, request, message, response, elapsed, getHostHint(), batch);
+              analytics?.record(message, response, elapsed, callId);
+            }
+          }
+        }
         try {
           if (!Array.isArray(body)) return await measured(body);
-          const results = [];
-          for (const item of body) {
-            const r = await measured(item, true);
-            if (r.status === 200) results.push(await r.json());
+          const chunks = [];
+          let totalBytes = 2; // '[' and ']'
+          for (let i = 0; i < body.length; i++) {
+            const r = await measured(body[i], true);
+            if (r.status === 200) {
+              const chunk = new Uint8Array(await r.arrayBuffer());
+              if (chunks.length > 0) totalBytes += 1; // ','
+              totalBytes += chunk.byteLength;
+              chunks.push(chunk);
+            }
           }
-          return new Response(JSON.stringify(results), {
-            status: 200,
-            headers: { "content-type": "application/json", ...corsHeaders() },
-          });
+          const out = new Uint8Array(totalBytes);
+          out[0] = 91; // '['
+          let pos = 1;
+          for (let i = 0; i < chunks.length; i++) {
+            if (i > 0) out[pos++] = 44; // ','
+            out.set(chunks[i], pos);
+            pos += chunks[i].byteLength;
+          }
+          out[pos] = 93; // ']'
+          return new Response(out, JSON_CORS_INIT);
         } finally {
           analytics?.flush();
         }
       }
+      if (method === "GET") {
+        return new Response("Method Not Allowed (use POST /mcp)", METHOD_NOT_ALLOWED_MCP_INIT);
+      }
+      if (method === "DELETE") {
+        return new Response(null, CORS_204_INIT);
+      }
+      return new Response("Not Found", CORS_404_INIT);
     }
 
-    return new Response("Not Found", { status: 404, headers: corsHeaders() });
+    if (pathname.startsWith("/api/youtube/")) {
+      if (method !== "GET") return new Response(null, METHOD_NOT_ALLOWED_GET_INIT);
+      return youtubeResponse(pathname.slice(13), fetch, env);
+    }
+
+    if (method === "GET" || method === "HEAD") {
+      const isHead = method === "HEAD";
+
+      // Hot static assets and hashed JS chunks: single O(1) Map lookup with pre-encoded UTF-8 bytes.
+      const asset = STATIC_ASSET_MAP.get(pathname);
+      if (asset !== undefined) {
+        const search = url.search;
+        const current = search === asset.exactQuery || (search.length > 0 && url.searchParams.get("v") === asset.version);
+        const body = isHead ? null : (asset.bytes ?? (asset.bytes = UTF8_ENCODER.encode(asset.data)));
+        return new Response(body, current ? asset.immutableInit : asset.noStoreInit);
+      }
+      const chunk = CHUNK_MAP.get(pathname);
+      if (chunk !== undefined) {
+        const body = isHead ? null : (chunk.bytes ?? (chunk.bytes = UTF8_ENCODER.encode(chunk.data)));
+        return new Response(body, chunk.init);
+      }
+
+      const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
+
+      switch (pathname) {
+        case "/":
+          if (prefersMarkdown(request.headers.get("accept"))) {
+            if (env?.MCP_METRICS === "on") observeDiscovery(env, "/", method, resourceHost(request), "home");
+            return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
+          }
+          return new Response(isHead ? null : getLandingHtmlBytes(site), HOME_HTML_INIT);
+
+        case "/health": {
+          const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
+          return new Response(isHead ? null : payload, JSON_CORS_INIT);
+        }
+
+        case "/robots.txt":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : getRobotsTxtBytes(site), DISCOVERY_TEXT_INIT);
+
+        case "/sitemap.xml":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : getSitemapXmlBytes(site), DISCOVERY_XML_INIT);
+
+        case "/tools.json":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : getToolsJsonBytes(site), DISCOVERY_JSON_INIT);
+
+        case "/llms.txt":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : agentIndexBytes(site), DISCOVERY_TEXT_INIT);
+
+        case "/llms-full.txt":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return new Response(isHead ? null : fullReferenceBytes(site), DISCOVERY_TEXT_INIT);
+
+        case "/.well-known/ai-catalog.json":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return cardResponse(request, true);
+
+        case "/mcp/server-card":
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+          return cardResponse(request, false);
+
+        case "/voice-engine.html":
+          return new Response(isHead ? null : VOICE_ENGINE_BYTES, VOICE_ENGINE_INIT);
+
+        case "/docs":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/docs", renderDocsPage), HTML_CACHE_300_INIT);
+
+        case "/pro":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/pro", renderProPage), HTML_CACHE_300_INIT);
+
+        case "/support":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/support", renderSupportPage), HTML_CACHE_300_INIT);
+
+        case "/privacy":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/privacy", renderPrivacyPage), HTML_CACHE_300_INIT);
+
+        case "/terms":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/terms", renderTermsPage), HTML_CACHE_300_INIT);
+
+        case "/.well-known/openai-apps-challenge": {
+          const token =
+            typeof env?.OPENAI_APPS_CHALLENGE === "string"
+              ? env.OPENAI_APPS_CHALLENGE.trim()
+              : "";
+          if (!token) {
+            return new Response(isHead ? null : "Not Found", CHALLENGE_404_INIT);
+          }
+          return new Response(isHead ? null : token, CHALLENGE_200_INIT);
+        }
+      }
+
+      const tool = LIVE_TOOL_BY_PATH.get(pathname);
+      if (tool !== undefined) {
+        if (prefersMarkdown(request.headers.get("accept"))) {
+          if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
+          return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
+        }
+        return new Response(
+          isHead ? null : getToolHtmlBytes(site, pathname),
+          TOOL_HTML_INITS.get(pathname)
+        );
+      }
+
+      const mdTool = LIVE_TOOL_BY_MD_PATH.get(pathname);
+      if (mdTool !== undefined) {
+        if (env?.MCP_METRICS === "on") observeDiscovery(env, mdTool.path, method, resourceHost(request), mdTool.id);
+        return new Response(isHead ? null : toolMarkdownBytes(mdTool, site), getMdInit(site, mdTool.path, true));
+      }
+
+      if (CLAUDE_ROUTE_SET.has(pathname)) {
+        return new Response(isHead ? null : getDirectoryHtmlBytes(), HTML_NO_STORE_INIT);
+      }
+
+      if (pathname.startsWith("/.well-known/agent-skills/")) {
+        if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
+        if (env?.ASSETS) {
+          const assetRes = await env.ASSETS.fetch(request);
+          const headers = new Headers(assetRes.headers);
+          headers.set("Access-Control-Allow-Origin", "*");
+          headers.set("X-Content-Type-Options", "nosniff");
+          return new Response(assetRes.body, { status: assetRes.status, headers });
+        }
+      }
+
+      if (pathname.length > 1 && pathname.charCodeAt(pathname.length - 1) === 47 && PUBLIC_PATH_SET.has(pathname.slice(0, -1))) {
+        url.pathname = pathname.slice(0, -1);
+        return Response.redirect(url.href, 308);
+      }
+    }
+
+    return new Response("Not Found", CORS_404_INIT);
   },
 };
