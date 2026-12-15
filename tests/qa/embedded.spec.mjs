@@ -66,6 +66,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
       if (method === "ui/download-file") {
         window.downloads.push(params.contents);
         window.saves.push(params.contents[0].resource);
+        if (window.stallDownload) return;
       }
       if (method === "ui/update-model-context") window.sent.push(params);
       if (id == null) return;
@@ -979,11 +980,16 @@ async function memoryWorker() {
   const env = {RELEASE_SHA:"a".repeat(40), APP_METRICS:"on", MCP_POSTHOG:"on",
     POSTHOG_REGION:"us", POSTHOG_PROJECT_TOKEN:"synthetic", EVENT_LIMIT:{limit:async()=>({success:true})},
     PANEL_ORIGINS:"https://tooldrawer-app.web-sandbox.oaiusercontent.com"};
-  const rows = [];
+  const rows = [], errors = [];
+  env.SENTRY_DSN = "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1";
   async function post(path,body) {
     const jobs = [], previous = globalThis.fetch;
     try {
       globalThis.fetch = async (url,opts) => {
+        if (url === "https://o1.ingest.sentry.io/api/1/envelope/") {
+          errors.push(JSON.parse(opts.body.split("\n")[2]));
+          return new Response();
+        }
         if (url !== "https://us.i.posthog.com/batch/") throw Error("Unexpected sink");
         for (const event of JSON.parse(opts.body).batch) rows.push({...event,
           distinct_id:event.properties.distinct_id, timestamp:new Date().toISOString()});
@@ -997,7 +1003,7 @@ async function memoryWorker() {
     } finally { globalThis.fetch = previous; }
   }
   return {
-    rows,
+    rows, errors,
     // Ask for Read Aloud the way ChatGPT does and return the reply the panel receives.
     async offer(text) {
       const response = await post("/mcp",{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
@@ -1049,13 +1055,13 @@ test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and c
   expect(summary.chatgpt_voice).toMatchObject({ready:1,started:1,blocked_without_start:0});
 });
 
-test("@voice @mcp @telemetry ChatGPT late consent links the Worker offer to one Voice run through playback, WAV and send", async ({page,request}) => {
+async function playAfterConsent(page, request) {
   // Real order: ChatGPT delivers the result first. The person opts in later, from home.
-  const {rows, offer, ingest} = await memoryWorker();
+  const worker = await memoryWorker();
   await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
   const frame = page.frameLocator("iframe");
   const events = await capture(page);
-  const result = await offer(radio);
+  const result = await worker.offer(radio);
   const call = result._meta["tooldrawer/call"];
   expect(call).toMatch(UUID);
   await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
@@ -1076,6 +1082,46 @@ test("@voice @mcp @telemetry ChatGPT late consent links the Worker offer to one 
 
   await frame.locator("#v-playBtn").click();
   await expect.poll(()=>events.some(e=>e.event==="playback"&&e.action==="started")).toBe(true);
+  return {...worker, frame, events, call};
+}
+
+test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and confirms a fresh retry", async ({page,request}) => {
+  const {frame, events, ingest, rows, errors} = await playAfterConsent(page, request);
+  const dialog = frame.getByRole("dialog");
+  const confirm = dialog.getByRole("button",{name:"Save via chat app"});
+  const saves = () => events.filter(e=>e.event==="export");
+  await page.clock.install();
+  await page.evaluate(()=>{ window.stallDownload = true; });
+  await frame.locator("#v-wavBtn").click();
+  await confirm.click();
+  await page.waitForFunction(()=>window.saves.length===1);
+  await page.clock.fastForward(61000);
+  await expect(dialog).toContainText("Check Downloads");
+  await expect.poll(()=>saves().map(e=>e.action)).toEqual(["requested","timeout"]);
+  await expect(dialog).toBeVisible();
+  const timeout = saves()[1];
+  expect(timeout.run).toBe(events.find(e=>e.event==="run_started").run);
+  await ingest(saves());
+  expect(errors).toMatchObject([{event_id:timeout.id.replaceAll("-",""),message:"panel / voice / export / timeout / none / none"}]);
+  expect(rows.find(r=>r.event==="td_export"&&r.properties.action==="timeout")?.uuid).toBe(timeout.id);
+
+  await dialog.getByRole("button",{name:"Close"}).click();
+  await page.evaluate(()=>{ window.stallDownload = false; });
+  await frame.locator("#v-wavBtn").click();
+  await expect(confirm).toBeVisible();
+  expect(await page.evaluate(()=>window.saves.length)).toBe(1);
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(()=>saves().map(e=>e.action)).toEqual(["requested","timeout","requested","host_confirmed"]);
+  await ingest(saves().slice(2));
+  expect(errors).toHaveLength(1);
+  expect(rows.filter(r=>r.event==="td_export").map(r=>r.properties.action))
+    .toEqual(["requested","timeout","requested","host_confirmed"]);
+  expect(JSON.stringify([rows,errors])).not.toMatch(/windowsill|tiny radio|\.wav/i);
+});
+
+test("@voice @mcp @telemetry ChatGPT late consent links the Worker offer to one Voice run through playback, WAV and send", async ({page,request}) => {
+  const {rows, ingest, frame, events, call} = await playAfterConsent(page, request);
   await frame.locator("#v-wavBtn").click();
   await frame.getByRole("button",{name:"Save via chat app"}).click();
   await expect.poll(()=>page.evaluate(()=>window.saves.length)).toBe(1);

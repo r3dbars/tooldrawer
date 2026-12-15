@@ -179,7 +179,8 @@ export function metric(event, action, data = {}) {
       edition: directoryBuild ? "focused" : "full",
     });
     lost = 0;
-    if (queue.length >= 8 || event === "run_started") flush();
+    if (queue.length >= 8 || event === "run_started" ||
+        (event === "export" && ["timeout", "failed", "unsupported"].includes(action))) flush();
     else timer ??= setTimeout(flush, 450);
   } catch {
     /* Reporting is best effort. */

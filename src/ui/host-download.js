@@ -39,7 +39,7 @@ export function installHostDownloads(app) {
     if (pending) return false;
     const start = performance.now();
     report("requested", info);
-    let status = "declined", encode_ms;
+    let closeAction = "declined", encode_ms;
     const dialog = pending = el("dialog", "host-save");
     const content = el("div", "studio");
     const message = el("div", "note");
@@ -58,7 +58,16 @@ export function installHostDownloads(app) {
     const controller = new AbortController();
     const { signal } = controller;
 
-    async function fallback(reason) {
+    function finish(action) {
+      const data = { ms: elapsed(start) };
+      if (encode_ms !== undefined) data.encode_ms = encode_ms;
+      report(action, data);
+    }
+
+    async function fallback(action, reason) {
+      // A user may leave the chat without ever dismissing this message.
+      closeAction = null;
+      finish(action);
       actions.replaceChildren(close);
       close.textContent = "Close";
       message.textContent = reason + " ";
@@ -85,7 +94,7 @@ export function installHostDownloads(app) {
     }
 
     async function download() {
-      status = "unconfirmed";
+      closeAction = "unconfirmed";
       actions.replaceChildren(close);
       close.textContent = "Stop waiting";
       close.focus();
@@ -103,13 +112,11 @@ export function installHostDownloads(app) {
         if (!result.isError) return dialog.close("saved");
       } catch (error) {
         if (!dialog.open) return;
-        if (error.code === -32001 || /timed? ?out/i.test(error.message)) {
-          status = "timeout";
-          return fallback("The chat app did not confirm the save. Check Downloads before retrying.");
+        if (error?.code === -32001 || /timed? ?out/i.test(error?.message)) {
+          return fallback("timeout", "The chat app did not confirm the save. Check Downloads before retrying.");
         }
       }
-      status = "failed";
-      await fallback("Download did not finish. You can try again.");
+      await fallback("failed", "Download did not finish. You can try again.");
     }
 
     try {
@@ -127,13 +134,10 @@ export function installHostDownloads(app) {
         }
         actions.append(button("Save via chat app", download, true));
       } else {
-        status = "unsupported";
-        await fallback("This chat cannot save files.");
+        await fallback("unsupported", "This chat cannot save files.");
       }
       await closed;
-      const data = { ms: elapsed(start) };
-      if (encode_ms !== undefined) data.encode_ms = encode_ms;
-      report(dialog.returnValue === "saved" ? "host_confirmed" : status, data);
+      if (closeAction) finish(dialog.returnValue === "saved" ? "host_confirmed" : closeAction);
       return dialog.returnValue === "saved";
     } finally {
       controller.abort();

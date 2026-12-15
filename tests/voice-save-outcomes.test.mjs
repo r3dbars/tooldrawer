@@ -100,7 +100,7 @@ before(() => {
 });
 after(() => restore.forEach(undo => undo()));
 
-function setup(t, respond) {
+function setup(t, respond, canDownload = true) {
   const body = new FakeNode("body");
   const panel = { dataset: { panel: "voice" } };
   globalThis.document = {
@@ -122,7 +122,7 @@ function setup(t, respond) {
   };
   const calls = [];
   installHostDownloads({
-    getHostCapabilities: () => ({ downloadFile: {}, openLinks: {} }),
+    getHostCapabilities: () => ({ downloadFile: canDownload ? {} : undefined, openLinks: {} }),
     openLink: async () => ({}),
     downloadFile(params, options) {
       const call = { params, options };
@@ -133,6 +133,7 @@ function setup(t, respond) {
     },
   });
   t.after(() => {
+    flush();
     setHostSave(undefined);
     delete globalThis.document;
     delete globalThis.FileReader;
@@ -155,8 +156,8 @@ function setup(t, respond) {
       return node.onclick();
     },
     // Export events this test reported, each checked against the collector.
-    exports() {
-      flush();
+    exports(drain = true) {
+      if (drain) flush();
       const mine = events.slice(events_start).filter(event => event.event === "export");
       for (const event of mine) {
         assert.ok(validEvent(event), `collector would drop ${JSON.stringify(event)}`);
@@ -227,6 +228,7 @@ test("host refusal reports failed, sends one exact copy and offers only a browse
   assert.equal(host.message(), "Download did not finish. You can try again. " + BROWSER);
   assert.deepEqual(host.controls(), ["Open tool", "Close"], "no in-dialog retry without new consent");
   assert.equal(host.link().href, "https://tooldrawer.app/voice");
+  assert.deepEqual(host.exports(false).map(e => e.action), ["requested", "failed"]);
   host.click("Close");
   assert.equal(await saved, false);
   assert.equal(options.signal.aborted, true, "finished saves abort their signal");
@@ -236,6 +238,27 @@ test("host refusal reports failed, sends one exact copy and offers only a browse
   assert.deepEqual(rest, []);
   assert.equal(host.calls.length, 1);
   assert.deepEqual(host.dialogs(), []);
+});
+
+test("an unsupported host reports once while the browser fallback is still open", async t => {
+  const host = setup(t, undefined, false);
+  const saved = save(wav(), NAME);
+  assert.deepEqual(host.exports(false).map(e => e.action), ["requested", "unsupported"]);
+  assert.deepEqual(host.controls(), ["Open tool", "Close"]);
+  assert.equal(host.calls.length, 0);
+  host.click("Close");
+  assert.equal(await saved, false);
+  assert.equal(host.exports().length, 2);
+});
+
+test("a host rejection without an error object still reports one failure before close", async t => {
+  const host = setup(t, call => call.reject(null));
+  const saved = save(wav(), NAME);
+  await host.click("Save via chat app");
+  assert.deepEqual(host.exports(false).map(e => e.action), ["requested", "failed"]);
+  host.click("Close");
+  assert.equal(await saved, false);
+  assert.equal(host.exports().length, 2);
 });
 
 test("an unanswered host times out at 60 s and warns to check Downloads before retrying", async t => {
@@ -253,12 +276,21 @@ test("an unanswered host times out at 60 s and warns to check Downloads before r
   t.mock.timers.tick(59999);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(host.message(), WAITING, "timed out early");
+  assert.deepEqual(host.exports(false).map(e => e.action), ["requested"]);
   t.mock.timers.tick(1);
   await download;
   assert.equal(host.message(), "The chat app did not confirm the save. Check Downloads before retrying. " + BROWSER);
   assert.deepEqual(host.controls(), ["Open tool", "Close"]);
+  // A user can abandon the panel without ever closing this dialog. No pagehide
+  // or timer advance should be necessary to send the outcome.
+  const sent = host.exports(false);
+  assert.deepEqual(sent.map(e => e.action), ["requested", "timeout"]);
+  assert.equal(host.dialogs()[0].open, true);
+  assert.equal(await save(wav(), NAME), false, "still waiting for dismissal");
+  t.mock.timers.tick(10000);
   host.click("Close");
   assert.equal(await saved, false);
+  assert.deepEqual(host.exports(), sent, "closing must not change or repeat the timeout");
   const [requested, timeout, ...rest] = host.exports();
   assertRequested(requested);
   assertFinished(timeout, "timeout", true);

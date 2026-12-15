@@ -25,6 +25,7 @@ export function benchmarkSummary(pages, plays) {
 }
 
 const essential = [
+  "ChatGPT reports a save timeout",
   "ChatGPT consent, Worker", "ChatGPT late consent links",
   "ChatGPT late consent leaves a prefill", "ChatGPT late consent leaves a result",
   "ChatGPT reports blocked", "early stream records", "voice sample helpful feedback",
