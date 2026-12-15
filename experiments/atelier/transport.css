@@ -1,0 +1,120 @@
+/* Standalone audio controls. Keep the original key travel and canvas sizing. */
+@media screen {
+  .standalone
+    :is([data-panel="voice"], [data-panel="transcribe"])
+    :is(.transport, .deck, .tx-screen, #tx-listen) {
+    color-scheme: light dark;
+    --key: light-dark(#fff, #262626);
+    --ink: light-dark(#171717, #fafafa);
+    --quiet: light-dark(#525252, #a1a1a1);
+    --gold: light-dark(#a77a08, #f5cc58);
+    --purple: var(--gold);
+    --signal: var(--gold);
+    background: light-dark(#f5f5f5, #171717);
+    color: var(--ink);
+    box-shadow: none;
+  }
+
+  html[data-theme="light"]
+    .standalone
+    :is([data-panel="voice"], [data-panel="transcribe"])
+    :is(.transport, .deck, .tx-screen, #tx-listen) {
+    color-scheme: light;
+  }
+  html[data-theme="dark"]
+    .standalone
+    :is([data-panel="voice"], [data-panel="transcribe"])
+    :is(.transport, .deck, .tx-screen, #tx-listen) {
+    color-scheme: dark;
+  }
+
+  .standalone
+    .app
+    :is([data-panel="voice"], [data-panel="transcribe"])
+    .transport
+    button:is(#v-speed, #v-wavBtn, #tx-recBtn, #tx-cancel) {
+    --face: var(--key);
+    color: var(--ink);
+  }
+
+  .standalone .app [data-panel="voice"] .transport #v-playBtn,
+  .standalone .app [data-panel="transcribe"] :is(#tx-pickBtn, #tx-play),
+  .standalone .app.recording [data-panel="transcribe"] .transport #tx-recBtn {
+    --face: var(--ink);
+    color: var(--key);
+  }
+
+  .standalone [data-panel="transcribe"] #tx-play {
+    background: var(--face);
+  }
+  .standalone [data-panel="transcribe"] .transport #tx-recBtn i {
+    background: var(--gold);
+  }
+  .standalone .recording [data-panel="transcribe"] .transport #tx-recBtn i {
+    background: currentColor;
+  }
+
+  .standalone :is([data-panel="voice"], [data-panel="transcribe"]) .transport button:not(#tx-cancel)::before,
+  .standalone :is([data-panel="voice"], [data-panel="transcribe"]) .transport .cap {
+    background: var(--face);
+    box-shadow: none;
+  }
+
+  .standalone [data-panel="voice"] .deck {
+    --text: var(--ink);
+    --mute: var(--quiet);
+    --dim: var(--quiet);
+  }
+  .standalone [data-panel="voice"] .deck:has(#v-cancel:not([hidden])) .deck-top {
+    color: var(--ink);
+  }
+  .standalone [data-panel="voice"] .deck:has(#v-cancel:not([hidden])) .lamp {
+    border-color: currentColor transparent currentColor currentColor;
+  }
+  .standalone [data-panel="voice"] .deck:not(:has(#v-cancel:not([hidden]))) .lamp {
+    background: var(--quiet);
+    box-shadow: none;
+  }
+  .standalone
+    .app:is(.playing, .synthesizing)
+    [data-panel="voice"]
+    .deck:not(:has(#v-cancel:not([hidden])))
+    .lamp,
+  .standalone [data-panel="voice"] #v-progFill {
+    background: var(--gold);
+    box-shadow: none;
+  }
+  .standalone [data-panel="voice"] #v-tip {
+    color: #171717;
+    background: #f2cf3b;
+    box-shadow: none;
+  }
+
+  /* Darken pale canvas bars on light surfaces while preserving playback contrast. */
+  .standalone [data-panel="voice"] #v-wave,
+  .standalone [data-panel="transcribe"] .tx-seek canvas {
+    filter: grayscale(1) brightness(0.58) contrast(1.4);
+  }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) .standalone [data-panel="voice"] #v-wave,
+    html:not([data-theme="light"]) .standalone [data-panel="transcribe"] .tx-seek canvas {
+      filter: grayscale(1);
+    }
+  }
+  html[data-theme="dark"] .standalone [data-panel="voice"] #v-wave,
+  html[data-theme="dark"] .standalone [data-panel="transcribe"] .tx-seek canvas {
+    filter: grayscale(1);
+  }
+  .standalone [data-panel="transcribe"] .meter i {
+    background: light-dark(#a1a1a1, #737373);
+  }
+  .standalone .recording [data-panel="transcribe"] .meter i {
+    background: var(--quiet);
+  }
+  .standalone [data-panel="transcribe"] .tx-seek input::-webkit-slider-thumb {
+    background: var(--gold);
+  }
+  .standalone [data-panel="transcribe"] .tx-seek input::-moz-range-thumb {
+    background: var(--gold);
+  }
+}

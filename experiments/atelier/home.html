@@ -1,0 +1,61 @@
+<body id="top">
+<main>
+  <header>
+    <h1 aria-label="ToolDrawer">
+      <button class="brand" type="button" aria-label="Replay the ToolDrawer logo"><!--wordmark--></button>
+    </h1>
+    <!--motion-->
+    <nav aria-label="Shortcuts">
+      <button type="button" aria-label="Search tools" data-search data-tip="Search tools  ⌘ K"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg></button>
+      <a href="/docs" aria-label="Documentation" data-tip="Docs"><svg viewBox="0 0 24 24"><path d="M12 6C9 4 6 4 2 5v14q5-2 10 1 5-3 10-1V5q-6-2-10 1v14"/></svg></a>
+      <a href="/?tour=1" aria-label="Play the tour" data-tip="Tour"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M10 9v6l5-3Z"/></svg></a>
+      <a href="mailto:hello@tooldrawer.app" aria-label="Email ToolDrawer" data-tip="Email"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="m3 7 9 6 9-6"/></svg></a>
+    </nav>
+  </header>
+  <section class="intro" aria-label="About ToolDrawer">
+    <p>Make a <a href="#show-voice">voiceover</a>, <a href="#show-transcribe">transcribe a recording</a>, or <a href="#show-cutout">remove a photo’s background</a>.</p>
+    <p>All {{count}} tools are free. Your files stay on <button type="button" popovertarget="device">your device</button> and you don’t need an account.</p>
+    <p id="device" popover>Models download the first time you use them. Your browser does the work. If you request YouTube captions, ToolDrawer sends the video ID to YouTube. <a href="/privacy">Privacy details</a></p>
+    <div class="actions">
+      <a class="primary" href="/tools"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>All tools</a>
+      <a href="#add" class="secondary"><svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg>Add to your AI</a>
+      <a class="in-chat" href="/compare-apps">See it in chat ↗</a>
+    </div>
+  </section>
+  <section aria-labelledby="samples" id="stage">
+    <div class="bar">
+      <h2 id="samples">Try a sample</h2>
+      <div class="pager"><span id="position"></span>
+        <button aria-label="Previous demo" data-step="-1"><svg viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></svg></button>
+        <button aria-label="Next demo" data-step="1"><svg viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></svg></button>
+      </div>
+    </div>
+    <div id="chooser" role="group" aria-label="Choose a demo"></div>
+    <div id="demo"></div>
+    <noscript><a href="/voice">Text to Speech</a> · <a href="/transcribe">Speech to Text</a> · <a href="/cutout">Background Remover</a> · <a href="/clean-audio">Audio Enhancer</a> · <a href="/upscale">Image Upscaler</a></noscript>
+  </section>
+  <section id="drawer">
+    <div class="bar"><h2>Featured tools</h2><a class="subtle" href="/tools">See all {{count}} <span aria-hidden="true">→</span></a></div>
+    <div id="collection"></div>
+    <a href="/youtube" class="item"><svg class="yt" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9v6l5-3z"/></svg><span>YouTube Transcript<small>Find a quote in a video and jump to it.</small></span><span class="format">TXT</span><span class="launch">↗</span></a>
+  </section>
+  <section id="faq">
+    <div class="bar"><h2>Questions</h2><a class="subtle" href="/docs">Docs ↗</a></div>
+    <details><summary>What happens to my files?</summary><p>Files you choose in a tool stay in your browser. For YouTube transcripts, the video ID goes to ToolDrawer and YouTube. Anything you share in chat is visible to your chat provider. <a href="/privacy">Read about privacy</a>.</p></details>
+    <details><summary>Why does the first run take longer?</summary><p>Your browser downloads the model a tool needs. It can reuse that model on later visits, as long as it’s still in your browser’s cache.</p></details>
+    <details><summary>Can I use these tools in chat?</summary><p>Yes. <a href="#add-chatgpt">Add ToolDrawer to ChatGPT</a> or <a href="#add-claude">connect it to Claude</a> and ask for a tool by name. Your chat app may require a paid plan.</p></details>
+  </section>
+  <footer><div><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/pro">Pro</a><a href="mailto:hello@tooldrawer.app">Contact</a><a href="#top">Back to top ↑</a></div>
+    <!--signature-->
+  </footer>
+</main>
+<dialog id="find" aria-label="Find a tool">
+  <div class="findbar"><input type="search" placeholder="Find a tool…" aria-label="Search tools" spellcheck="false" autocomplete="off" autofocus><button data-close aria-label="Close search">Esc</button></div>
+  <div id="results"></div>
+  <a class="browse" href="/tools">Browse all {{count}} tools →</a>
+</dialog>
+<dialog id="addModal" aria-labelledby="addTitle">
+  <div class="bar"><h2 id="addTitle">Add ToolDrawer to your AI</h2><button data-close aria-label="Close">✕</button></div>
+  <!--setup-->
+</dialog>
+<div id="notice" role="status"></div><div id="drop">Drop audio or video to transcribe</div>
