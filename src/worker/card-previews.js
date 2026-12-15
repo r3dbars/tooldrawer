@@ -36,7 +36,7 @@ function scene(photo, alt, player) {
 }
 
 export const cardPreviews = {
-  voice: scene("radio", "Orange radio on a windowsill overlooking the sea", `<div class="clip-panel">
+  voice: scene("radio", "A cat rests against an orange radio on a windowsill overlooking the sea", `<div class="clip-panel">
     <p class="script-line"><span>A tiny radio sat on the windowsill.</span><span>Every morning at seven, it played the sound of the sea.</span></p>
     ${recording("speech/v1/af_heart-radio", "voiceover sample", radio, "0:06")}
   </div>`),
