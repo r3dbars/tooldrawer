@@ -1,6 +1,16 @@
 import { encodeWav } from "../tools/encode-wav.js";
 import { editSample, sampleRate as rate, join, repeatDuration } from "../tools/edit-sample.js";
 
+export function syncBars(bars, prev, pct) {
+  const n = bars.length;
+  let next = pct <= 0 ? 0 : Math.min(n, Math.ceil(pct * n));
+  while (next > 0 && (next - 1) / n >= pct) next--;
+  while (next < n && next / n < pct) next++;
+  if (next > prev) for (let i = prev; i < next; i++) bars[i].classList.add("played");
+  else if (next < prev) for (let i = next; i < prev; i++) bars[i].classList.remove("played");
+  return next;
+}
+
 // The sample has known word boundaries. Only the full tool downloads Whisper.
 export function initTourClip(panel) {
   const find = selector => panel.querySelector(selector);
@@ -13,8 +23,12 @@ export function initTourClip(panel) {
   const status = find(".clip-status");
   const undo = find(".undo-cut");
   const wave = find(".clip-wave");
-  const bars = Array.from({ length: 38 }, () => wave.appendChild(document.createElement("i")));
+  const clipTime = find(".clip-time");
+  const frag = document.createDocumentFragment();
+  const bars = Array.from({ length: 38 }, () => frag.appendChild(document.createElement("i")));
+  wave.appendChild(frag);
   let tracks, loading = false, cut = false;
+  let lastSpeaking = null, lastTimeText = "", lastPlayLabel = "", lastPlaying = null, lastPlayedCount = 0;
 
   async function prepare() {
     if (loading || tracks) return;
@@ -24,10 +38,17 @@ export function initTourClip(panel) {
       if (!response.ok) throw Error();
       tracks = (await editSample(await response.arrayBuffer())).map(pcm => {
         const step = Math.floor(pcm.length / bars.length);
-        const peaks = bars.map((_, i) => {
-          const slice = pcm.subarray(i * step, (i + 1) * step);
-          return Math.sqrt(slice.reduce((sum, n) => sum + n * n, 0) / step);
-        });
+        const peaks = new Array(bars.length);
+        for (let i = 0; i < bars.length; i++) {
+          let sum = 0;
+          const base = i * step;
+          const end = base + step;
+          for (let j = base; j < end; j++) {
+            const v = pcm[j];
+            sum += v * v;
+          }
+          peaks[i] = Math.sqrt(sum / step);
+        }
         return {url: URL.createObjectURL(encodeWav([pcm], rate)), peaks, duration: pcm.length / rate};
       });
       update();
@@ -44,11 +65,25 @@ export function initTourClip(panel) {
     if (!tracks) return;
     const { duration } = tracks[Number(cut)];
     const time = audio.ended ? 0 : audio.currentTime;
-    phrase.classList.toggle("speaking", !cut && !audio.paused && time >= join / rate && time < join / rate + repeatDuration);
-    find(".clip-time").textContent = "0:0" + Math.round(duration - time);
-    bars.forEach((bar, i) => bar.classList.toggle("played", i / bars.length < time / duration));
-    play.setAttribute("aria-label", audio.paused ? (cut ? "Play edit" : "Play original") : "Pause sample");
-    play.classList.toggle("playing-clip", !audio.paused);
+    const paused = audio.paused;
+    const speaking = !cut && !paused && time >= join / rate && time < join / rate + repeatDuration;
+    if (speaking !== lastSpeaking) {
+      lastSpeaking = speaking;
+      phrase.classList.toggle("speaking", speaking);
+    }
+    const timeText = "0:0" + Math.round(duration - time);
+    if (timeText !== lastTimeText) clipTime.textContent = lastTimeText = timeText;
+    lastPlayedCount = syncBars(bars, lastPlayedCount, time / duration);
+    const playLabel = paused ? (cut ? "Play edit" : "Play original") : "Pause sample";
+    if (playLabel !== lastPlayLabel) {
+      lastPlayLabel = playLabel;
+      play.setAttribute("aria-label", playLabel);
+    }
+    const playing = !paused;
+    if (playing !== lastPlaying) {
+      lastPlaying = playing;
+      play.classList.toggle("playing-clip", playing);
+    }
   }
   function update() {
     audio.pause();

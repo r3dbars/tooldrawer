@@ -70,7 +70,13 @@ export function initLogo(startStory) {
   // Together with the still frames around the pause, the tagline stays
   // fully visible for about 1.7 seconds at this playback rate.
   const titleHold = 1200;
+  const letterCount = letters.length;
+  const lastAppear = new Float64Array(letterCount).fill(-1);
+  const lastLetterOp = new Float64Array(letterCount).fill(-1);
+  const drawArgs = { size: 0, open: 0, stem: 0, time: 0, waveTime: 0, angle: 0, flat: 0 };
   let titleDrawn = false;
+  let lastCanvasX = NaN, lastCanvasY = NaN, lastTagline = -1;
+  let lastWordOpacity = -1, lastBlend = -1, controlsInverted = false;
   function render(now) {
     const time = Math.max(0, now - start);
     // Stretch the 500 ms drawer reveal to 800 ms, then linger with all three
@@ -89,27 +95,59 @@ export function initLogo(startStory) {
     const size = mix(4.19+.14*(1-(1-span(0,300))**3)-1.54*stem, 1, slide);
     const flat = ease(span(2780,3450));
     if (!titleDrawn) {
-      draw({ size, open, stem, time:ms, waveTime:time*playbackRate*(5620/motionDuration), angle:1-ease(span(2530,3470)), flat });
+      drawArgs.size = size;
+      drawArgs.open = open;
+      drawArgs.stem = stem;
+      drawArgs.time = ms;
+      drawArgs.waveTime = time * playbackRate * (5620 / motionDuration);
+      drawArgs.angle = 1 - ease(span(2530, 3470));
+      drawArgs.flat = flat;
+      draw(drawArgs);
       titleDrawn = slide === 1;
     }
 
     // Turn face-on and align the top and baseline with the capital D.
-    const left = mix(wordWidth/2-13-8*stem, initialX, slide);
+    const x = mix(wordWidth/2-13-8*stem, initialX, slide) * unit;
     const top = mix((-6-7*open-39*stem)*size, -67.05, slide) - 21*Math.sin(Math.PI*slide);
     const y = (top + mix(71,82,flat)*stem*size) * unit;
-    canvas.style.transform = `translate(${left*unit}px,${y}px)`;
-    letters.forEach((el,i) => {
+    if (x !== lastCanvasX || y !== lastCanvasY) {
+      lastCanvasX = x;
+      lastCanvasY = y;
+      canvas.style.transform = `translate(${x}px,${y}px)`;
+    }
+    for (let i = 0; i < letterCount; i++) {
       const appear = span(3390+i*42,3850+i*42);
+      if (appear === lastAppear[i]) continue;
+      lastAppear[i] = appear;
+      const el = letters[i];
+      const op = ease(Math.min(1,appear*1.5));
+      if (op !== lastLetterOp[i]) {
+        lastLetterOp[i] = op;
+        el.style.opacity = op;
+      }
       const offset = (1-appear)**3;
-      el.style.opacity = ease(Math.min(1,appear*1.5));
       el.style.transform = `translate(${9*offset}%,${15*offset}%)`;
-    });
-    word.style.setProperty("--tagline", ease(span(3520,4050)));
+    }
+    const tagline = ease(span(3520,4050));
+    if (tagline !== lastTagline) {
+      lastTagline = tagline;
+      word.style.setProperty("--tagline", tagline);
+    }
     if (ms > 4490) {
-      word.style.opacity = 1 - ease(span(4490,5300));
+      const wOp = 1 - ease(span(4490,5300));
+      if (wOp !== lastWordOpacity) {
+        lastWordOpacity = wOp;
+        word.style.opacity = wOp;
+      }
       const blend = ease(span(4780,5620));
-      cover.style.backgroundColor = `rgb(${84+157*blend} ${33+203*blend} ${226+29*blend})`;
-      if (blend > .4) root.style.setProperty("--intro-controls", "var(--signal-ink)");
+      if (blend !== lastBlend) {
+        lastBlend = blend;
+        cover.style.backgroundColor = `rgb(${84+157*blend} ${33+203*blend} ${226+29*blend})`;
+        if (blend > .4 && !controlsInverted) {
+          controlsInverted = true;
+          root.style.setProperty("--intro-controls", "var(--signal-ink)");
+        }
+      }
     }
     // Once the title is still, leave it alone for the reading pause. A swipe
     // or Skip can still settle immediately and cancel the pending resume.
