@@ -22,6 +22,7 @@ export async function siteAssets(ui, minifyCss, appBuild) {
     .replace("<!--signature-->", () => signature);
   return {
     body, signature, name,
+    rank: (await minify(read("rank.client.js").replace("export function rank", "function rank"))).code,
     client: (await build.outputs[0].text()).replace(/<\/script/gi, "<\\/script"),
     home: shared + css("home", "pictures"),
     pages: shared + css("pages", "docs", "privacy"),

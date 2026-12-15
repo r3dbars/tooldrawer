@@ -2,7 +2,7 @@
 @media screen {
   .standalone
     :is([data-panel="voice"], [data-panel="transcribe"])
-    :is(.transport, .deck, .tx-screen, #tx-listen) {
+    :is(.transport, .deck, .tx-screen, #tx-listen, .tx-status-deck) {
     color-scheme: light dark;
     --key: light-dark(#fff, #262626);
     --ink: light-dark(#171717, #fafafa);
@@ -18,13 +18,13 @@
   html[data-theme="light"]
     .standalone
     :is([data-panel="voice"], [data-panel="transcribe"])
-    :is(.transport, .deck, .tx-screen, #tx-listen) {
+    :is(.transport, .deck, .tx-screen, #tx-listen, .tx-status-deck) {
     color-scheme: light;
   }
   html[data-theme="dark"]
     .standalone
     :is([data-panel="voice"], [data-panel="transcribe"])
-    :is(.transport, .deck, .tx-screen, #tx-listen) {
+    :is(.transport, .deck, .tx-screen, #tx-listen, .tx-status-deck) {
     color-scheme: dark;
   }
 
@@ -116,5 +116,17 @@
   }
   .standalone [data-panel="transcribe"] .tx-seek input::-moz-range-thumb {
     background: var(--gold);
+  }
+  .standalone [data-panel="transcribe"] .tx-status-deck .ghost {
+    color: var(--ink);
+  }
+  .standalone [data-panel="transcribe"] .deck-prog {
+    background: light-dark(#d4d4d4, #404040);
+  }
+  .standalone [data-panel="transcribe"] .deck-prog i {
+    box-shadow: none;
+  }
+  .standalone [data-panel="transcribe"] .err {
+    --signal-ink: light-dark(#a77a08, #f5cc58);
   }
 }

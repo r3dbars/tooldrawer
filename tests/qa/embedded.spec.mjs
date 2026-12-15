@@ -188,8 +188,8 @@ for (const [profile, { defaultBrowserType, ...options }] of [
           await expect(app.getByRole("button", { name: "Switch tool. " + label + " is open." })).toBeVisible();
           await expect(app.locator("#intro h1")).toHaveAccessibleName(label);
           const icon = app.locator("#toolSwitchIcon img");
-          await expect(icon).toHaveAttribute("src", "https://tooldrawer.app/art/" + id + ".webp");
-          await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(360);
+          await expect(icon).toHaveAttribute("src", "https://tooldrawer.app/art/flat/" + id + ".svg");
+          await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
           await expect(panel).toHaveCount(1);
           await expect(panel).toHaveAttribute("data-panel", id);
           const control = id === "voice" ? panel.locator("#v-playBtn") : panel.getByRole("button", { name: action });

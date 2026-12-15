@@ -204,11 +204,11 @@ function flower({ c, w, h, ink, paper, gold }, original) {
       for (let y = 0; y < h; y += spacing) {
         const dark = y > near;
         const shade = dark ? 0.7 + 0.25 * noise(i, y) : y > ridge ? 0.25 + 0.27 * noise(i, y) : 0.06;
-        dot(c, x, y, dark ? 1.34 : y > ridge ? 1.14 : 0.78, shade);
+        dot(c, x, y, dark ? 1.34 : y > ridge ? 1.14 : 0.78, shade * 0.52);
       }
     }
     c.fillStyle = gold;
-    dot(c, w * 0.185, h * 0.24, h * 0.099);
+    dot(c, w * 0.185, h * 0.24, h * 0.099, 0.16);
   } else {
     for (let i = 0; i < w; i += 9)
       for (let j = 0; j < h; j += 9) {

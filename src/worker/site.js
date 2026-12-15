@@ -1,14 +1,9 @@
 import * as build from "./html.generated.js";
 import { siteName } from "../brand.js";
 import { websiteApps } from "../website.js";
-import { TOOLS_CATALOG } from "./catalog.js";
+import { siteTools as tools } from "./site-tools.js";
 import { landingHead, setupTabs } from "./landing.js";
 
-const tools = TOOLS_CATALOG.filter(t => t.status === "live").map(
-  ({id, name, path, category, tagline, tags, model, mcpToolName}) => ({
-    id, name:websiteApps[id] || name, path, category, tagline, tags: [...tags, model, mcpToolName],
-  }),
-);
 const json = data => JSON.stringify(data).replaceAll("<", "\\u003c");
 const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
   `<a href="/${id}" data-tool-card data-tool="${id}" class="item">${websiteApps[id]}</a>`

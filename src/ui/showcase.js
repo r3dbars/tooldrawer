@@ -39,19 +39,41 @@ export function initShowcase() {
     window.scrollTo({ top: 0, behavior: "instant" });
   }
 
-  function finishTour(focus = true) {
+  // Leaving the tour opens the compact homepage unless ?classic=1 asks to
+  // stay on this page. Other query parameters carry over.
+  function leave(hash) {
+    const url = new URL(location.href);
+    if (url.searchParams.get("classic") === "1") return false;
+    remember();
+    settle?.();
+    demo?.stop();
+    // The inline bootstrap already dropped tour=1 from the address. Put it back
+    // so that replacing it with the homepage URL loads a new document instead
+    // of only changing the hash.
+    url.searchParams.set("tour", "1");
+    url.hash = "";
+    history.replaceState(null, "", url);
+    url.searchParams.delete("tour");
+    url.hash = hash;
+    location.replace(url);
+    return true;
+  }
+
+  function finishTour(focus = true, hash = "drawer") {
+    if (leave(hash)) return true;
     remember();
     home();
     if (focus) {
       if (location.hash) history.replaceState(null, "", location.pathname + location.search);
       welcomeHeading.focus({ preventScroll: true });
     }
+    return false;
   }
   for (const link of document.querySelectorAll('.skip, .home-mark, #story a[href="#drawer"]')) {
     link.onclick = event => {
       if (!root.dataset.arrival || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
-      finishTour();
+      finishTour(true, link.matches(".home-mark") ? "" : "drawer");
     };
   }
   document.addEventListener("keydown", event => {
@@ -67,6 +89,7 @@ export function initShowcase() {
       target.tabIndex = -1;
       target.focus({ preventScroll: true });
     } else if (root.dataset.arrival) {
+      if (target?.matches("#drawer, #faq") && leave(target.id)) return;
       home();
       if (target?.matches("#drawer, #faq")) target.scrollIntoView({ behavior: "instant" });
     }

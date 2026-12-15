@@ -322,6 +322,7 @@ export function createVoiceTool({
       <div class="deck-prog" id="v-prog"><i id="v-progFill"></i></div>
     </section>
 
+    <p class="note" id="v-rate" hidden style="margin:0 var(--pad);text-align:end"></p>
     <section class="transport">
       <button type="button" class="play" id="v-playBtn" aria-label="Play" title="Play or pause (Space)"><span class="cap">
         <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.5 5.6a1.6 1.6 0 0 1 2.4-1.4l11 6.4a1.6 1.6 0 0 1 0 2.8l-11 6.4a1.6 1.6 0 0 1-2.4-1.4z"/></svg>
@@ -417,7 +418,7 @@ export function createVoiceTool({
   const totEl = $("#v-tot");
   const playBtn = $("#v-playBtn");
   const speed = $("#v-speed");
-  const wavBtn = $("#v-wavBtn");
+  const wavBtn = $("#v-wavBtn"), rateNote = $("#v-rate");
   const sendBtn = $("#v-sendBtn");
   let sending = false, sendRevision = 0;
   let edited = false, takes = 0;
@@ -450,6 +451,7 @@ export function createVoiceTool({
   function alternatePlayback(show, error) {
     alternate.hidden = !show;
     deck.hidden = transport.hidden = show;
+    syncSpeedHint();
     if (show) {
       const reasons = {
         FrameDenied: ["frame-blocked", "This chat won’t let Text to Speech open its player."],
@@ -1797,6 +1799,7 @@ export function createVoiceTool({
     const hint = curTotal
       ? `${activeTake ? "" : "≈ "}${fmt(curTotal / playSpeed)} at ${playSpeed}× · WAV stays at 1×`
       : "Playback speed";
+    rateNote.hidden = playSpeed === 1 || transport.hidden || wavBtn.hidden;
     if (hint !== lastSpeedHint) {
       lastSpeedHint = hint;
       speed.title = hint;
@@ -1807,6 +1810,7 @@ export function createVoiceTool({
   setupSpeedKey(speed);
   speed.onchange = () => {
     playSpeed = Number(speed.value);
+    rateNote.textContent = `Listening at ${playSpeed}× · WAV saves at 1×`;
     audio.playbackRate = playSpeed;
     reportControl("speed");
     if (queue.playing) {

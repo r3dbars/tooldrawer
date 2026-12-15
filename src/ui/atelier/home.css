@@ -831,3 +831,31 @@ code,
 }
 #addModal .manual-value { overflow-wrap: anywhere; user-select: all }
 #addModal .copy-help { font-size: 14px; color: var(--fg) }
+/* Connector setup: 44px touch targets on small or coarse-pointer screens. Desktop keeps the compact sizes above. */
+@media (max-width: 639px), (pointer: coarse) {
+  #addModal .bar {
+    gap: 8px;
+    min-height: 44px;
+  }
+  #addModal h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  #addModal [data-close] {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin-right: -8px;
+  }
+  #addModal .tabs {
+    max-width: 100%;
+  }
+  #addModal .tab {
+    flex: 1 1 auto;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 12px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+}

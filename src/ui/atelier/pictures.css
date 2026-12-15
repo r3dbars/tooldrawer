@@ -142,7 +142,7 @@
     flex-direction: column;
     gap: 4px;
     height: 54px;
-    font-size: 11.5px;
+    font-size: 12.5px;
   }
   #chooser button svg {
     width: 19px;
@@ -195,6 +195,14 @@
   }
 }
 @media (max-width: 400px) {
+  /* Size each demo tab to its label so 12px+ captions fit on one line down to 320px. */
+  #chooser {
+    grid-template-columns: repeat(5, auto);
+  }
+  #chooser button {
+    min-width: max-content;
+    padding-inline: 3px;
+  }
   .actions a:not(.in-chat) {
     padding-inline: 9px;
     font-size: 13px;
@@ -203,7 +211,8 @@
 }
 @media (max-width: 360px) {
   #chooser button {
-    font-size: 10px;
+    font-size: 12px;
+    padding-inline: 2px;
   }
   #demo .options button {
     padding: 5px 6px;
@@ -218,3 +227,16 @@
     height: 25px;
   }
 }
+
+#demo .try-example {
+  grid-column: 1/-1;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 5px;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 500;
+}
+#demo .try-example:hover { text-decoration: underline; text-underline-offset: 3px }

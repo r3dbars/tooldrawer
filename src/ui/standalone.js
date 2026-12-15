@@ -102,4 +102,6 @@ function installAddDialog(options) {
   return { close: () => dialog?.close(), resize: () => dialog?.resize() };
 }
 
-boot(null, { syncPage, mountTabAudio, installAddDialog });
+boot(null, { syncPage, mountTabAudio, installAddDialog,
+  loadSiteSearch: () => import("./atelier/switch-search.js"),
+});

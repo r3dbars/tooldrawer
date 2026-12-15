@@ -408,6 +408,9 @@ code {
     font-size: 14px;
     min-height: 40px;
   }
+  .nav :is([href="/privacy"], [href="/terms"]) {
+    display: none;
+  }
 }
 @media (max-width: 639px) {
   :root {
@@ -433,6 +436,9 @@ code {
   }
 }
 @media (max-width: 420px) {
+  .nav [href="/"] {
+    display: none;
+  }
   .btn {
     flex: 0 1 auto;
     font-size: 14px;

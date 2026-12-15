@@ -235,6 +235,7 @@ class Node {
   get rows() { return this.children.flatMap((c) => (c.tagName === "TBODY" ? c.children : [])); }
   get cells() { return this.children; }
   setAttribute(k, v) { this.attributes[k] = String(v); }
+  removeAttribute(k) { delete this.attributes[k]; }
   getAttribute(k) { return this.attributes[k]; }
   addEventListener() {}
   focus() { globalThis.document.activeElement = this; }
@@ -261,7 +262,8 @@ async function sheet(text) {
     tool: { id: "spreadsheet" }, mode: "table", signal: new AbortController().signal, status() {},
     isStandalone: () => true, show: (...nodes) => shown.push(...nodes),
   }, [new File([text], "table.txt", { type: "text/plain" })]);
-  const table = shown[2].children[0], bar = shown[3];
+  const at = shown.findIndex(node => node.className === "gridwrap");
+  const table = shown[at].children[0], bar = shown[at + 1];
   const click = (label) => bar.children.find((b) => b.textContent === label).onclick();
   return { table, click, focused: () => globalThis.document.activeElement };
 }

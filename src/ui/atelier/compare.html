@@ -43,38 +43,43 @@ iframe{border:0;display:block;width:100%;background:var(--bg)}
 .tabs{display:none}
 .receipt{display:block;border-top:1px solid var(--line);font-size:13px;color:var(--mid);padding:12px 20px;overflow-wrap:anywhere}
 .receipt:empty{display:none}
+.who .tag{display:none;font-size:12px;font-weight:500;line-height:18px;color:var(--mid);border:1px solid var(--line);border-radius:6px;padding:0 6px}
 .receipt a{text-decoration:underline;text-underline-offset:3px}
 @media(prefers-reduced-motion:reduce){select,button{transition:none}button:active{transform:none}}
 @media(max-width:900px){
- body{padding:18px 14px 32px}
- h1{margin-top:22px}
+ body{padding:10px 14px 32px}
+ h1{font-size:19px;line-height:1.25;margin:8px 0 4px}
+ body>p{font-size:13px;line-height:1.4}
  header .atelier-name{font-size:18px}
- .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;background:var(--fill);border-radius:11px;margin-top:20px}
+ .tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;background:var(--fill);border-radius:11px;margin-top:10px}
  .tabs button{border:none;padding:12px;background:none;color:var(--mid);border-radius:8px}
  .tabs button:hover{color:var(--ink)}
  .tabs button:focus-visible{outline-offset:-2px}
  .tabs button[aria-pressed=true]{background:var(--bg);color:var(--ink);box-shadow:0 1px 3px #0001}
- main{display:block;margin-top:18px}
+ main{display:block;margin-top:8px}
+ #agent nav{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
  main[data-view=chat] #site,main[data-view=web] #agent{display:none}
  .chat,.web{margin-inline:-5px}
- .prompt{font-size:13px;padding:10px 14px;margin:0 12px 18px auto}
+ .prompt{font-size:13px;line-height:1.45;padding:8px 14px;margin:0 12px 10px auto}
+ .who{margin:0 16px 6px;line-height:20px}
+ .who .tag{display:inline}
  nav{padding-bottom:10px}
  nav span{font-size:12px}
- .chat{padding-top:14px}
+ .chat{padding-top:10px}
 }
 </style><!--style-->
 </head>
 <body>
 <header><a href="/" aria-label="ToolDrawer home"><!--wordmark--></a><select aria-label="Preview tool"><!--options--></select></header>
 <h1>In chat and on the web</h1>
-<p>Try the same tool in both places. The chat is a simulation that runs in your browser. Files you add stay on your device, and nothing is sent to an AI assistant.</p>
+<p>The chat is simulated in your browser. Files stay on your device, and nothing is sent to an AI assistant.</p>
 <div class="tabs" role="group" aria-label="Preview mode"><button data-view="chat" aria-pressed="true">In chat</button><button data-view="web" aria-pressed="false">On the web</button></div>
 <main data-view="chat">
 <section id="agent">
 <nav><h2>Simulated chat</h2><span>MCP app</span></nav>
 <div class="chat">
 <div class="prompt"><!--request--></div>
-<div class="who"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 0C13 9 15 11 24 12C15 13 13 15 12 24C11 15 9 13 0 12C9 11 11 9 12 0Z"/></svg>Assistant</div>
+<div class="who"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 0C13 9 15 11 24 12C15 13 13 15 12 24C11 15 9 13 0 12C9 11 11 9 12 0Z"/></svg>Assistant<span class="tag">Simulated</span></div>
 <iframe id="panel" title="ToolDrawer in the simulated chat"></iframe>
 <output class="receipt" aria-live="polite"></output>
 </div>

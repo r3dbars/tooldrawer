@@ -338,10 +338,13 @@ export function injectAppRouteMeta(html, pathname, origin) {
   return rendered;
 }
 
+// Pro stays in the footer only. Home and the legal pages collapse on small
+// screens, where the brand and footer already link to them.
 const NAV_ITEMS = [
   { href: "/", label: "Home", key: "home" },
-  { href: "/voice", label: "Text to Speech", key: "voice" },
-  { href: "/transcribe", label: "Transcribe", key: "transcribe" },
+  { href: "/voice", label: websiteApps.voice, key: "voice" },
+  { href: "/transcribe", label: websiteApps.transcribe, key: "transcribe" },
+  { href: "/tools", label: "All tools", key: "tools" },
   { href: "/docs", label: "Docs", key: "docs" },
   { href: "/privacy", label: "Privacy", key: "privacy" },
   { href: "/terms", label: "Terms", key: "terms" },
@@ -349,7 +352,10 @@ const NAV_ITEMS = [
 
 function buildNavLinks(activeNav) {
   return NAV_ITEMS.map(
-    (item) => `<a href="${item.href}"${item.key === activeNav ? ' aria-current="page"' : ""}>${item.label}</a>`
+    (item) =>
+      `<a href="${item.href}"${
+        item.key === activeNav ? ' aria-current="page"' : ""
+      }>${escapeHtml(item.label)}</a>`
   ).join("");
 }
 
@@ -524,8 +530,11 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
   .nav a{font-size:.8125rem}
   .foot-inner{row-gap:8px}
 }
+@media (max-width:720px){
+  .nav :is([href="/privacy"], [href="/terms"]){display:none}
+}
 @media (max-width:420px){
-  .nav a:first-child{display:none}
+  .nav [href="/"]{display:none}
   .btn{flex:1 1 auto;font-size:.8125rem;padding-inline:10px}
   .codebox{padding:10px;border-radius:14px;flex-direction:column;align-items:stretch}
   .codebox code{font-size:.8125rem}

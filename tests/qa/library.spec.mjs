@@ -72,8 +72,8 @@ for (const focused of [true, false]) {
     await expect(main).toHaveAttribute("data-panel", "home");
     await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : TOOL_REGISTRY.length);
     const icon = main.locator(".lib-open img").first();
-    await expect(icon).toHaveAttribute("src", /\/art\/grid\/[^/]+\.webp$/);
-    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(204);
+    await expect(icon).toHaveAttribute("src", /\/art\/flat\/[^/]+\.svg$/);
+    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
     await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(focused ? 0 : 1);
     await expect(main.locator(".lib-open strong").nth(0)).toHaveText(focused ? "Turn a recording into text" : "Make a voiceover from a script");
     await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Remove a photo background");

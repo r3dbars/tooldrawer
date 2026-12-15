@@ -306,6 +306,20 @@ if (process.env.QA_TEXT_FILE) {
 test.describe("Touch playback", () => {
   test.use({ isMobile: true, hasTouch: true, viewport: { width: 390, height: 700 } });
 
+  test("@voice @mobile speed notice sits above Save when changed and hides at 1x", async ({ page }) => {
+    await open(page);
+    const speed = page.locator("#v-speed"), note = page.locator("#v-rate"), save = page.locator("#v-wavBtn");
+    await expect(note).toBeHidden();
+    await speed.tap();
+    await expect(note).toBeVisible();
+    await expect(note).toHaveText("Listening at 1.25× · WAV saves at 1×");
+    const [n, s] = [await note.boundingBox(), await save.boundingBox()];
+    expect(n.y + n.height).toBeLessThanOrEqual(s.y);
+    for (let i = 0; i < 3; i++) await speed.tap();
+    await expect(speed).toHaveAttribute("value", "1");
+    await expect(note).toBeHidden();
+  });
+
   test("@voice @mobile vertical swipes scroll and horizontal gestures seek", async ({ page, browserName }) => {
     test.skip(browserName !== "chromium", "This test sends touch input via CDP");
     await open(page);

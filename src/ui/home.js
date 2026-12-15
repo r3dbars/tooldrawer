@@ -479,7 +479,8 @@ import { classifyIntent } from "../tools/intent-category.js";
   }
   const isTyping = el => !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable);
   function focusSearch() {
-    if (root.dataset.arrival) finishTour();
+    // Leaving the tour loads the compact homepage, which focuses its own search.
+    if (root.dataset.arrival && finishTour(true, "find")) return;
     search.focus();
     search.select();
   }

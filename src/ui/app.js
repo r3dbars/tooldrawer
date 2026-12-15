@@ -1,9 +1,10 @@
+import { browseTools } from "./browse-tools.js";
 import { opened, startMetrics, metric, outcome, reporting } from "./metrics.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { assetBase } from "../tools/examples.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";
-import { websiteApps, websiteIcon, exactApp } from "../website.js";
+import { websiteApps, websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { takeAudio } from "./handoff.js";
@@ -68,8 +69,8 @@ const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.user
 const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 
 // Only the active tool and visible drawer rows should request artwork.
-const toolIcon = (id, small = false) => {
-  const src = site ? websiteIcon(id) : `${assetBase}/art/${small ? "grid/" : ""}${id}.webp`;
+const toolIcon = id => {
+  const src = (site ? "" : assetBase) + websiteIcon(id);
   return `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${src}">`;
 };
 
@@ -163,7 +164,8 @@ function syncUrl(tabId) {
     const params = new URLSearchParams(window.location.search);
     ["tab", "text", "voice"].forEach((k) => params.delete(k));
     const qs = params.toString();
-    const hash = tabId !== "youtube" && location.hash.startsWith("#youtube=") ? "" : location.hash;
+    const hash = (tabId !== "youtube" && location.hash.startsWith("#youtube=")) ||
+      (location.hash === "#example" && location.pathname !== def.path) ? "" : location.hash;
     const next = (directoryBuild ? "/claude" : "") + def.path + (qs ? `?${qs}` : "") + hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
     if (next !== cur) history.pushState(null, "", next);
@@ -212,10 +214,10 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
     p.hidden = p.dataset.panel !== tabId;
   });
 
+  if (updateUrl) syncUrl(tabId);
   tool.onActivate?.();
 
   if (updateUrl) {
-    syncUrl(tabId);
     syncTitle(tabId);
   }
 }
@@ -360,8 +362,7 @@ function applyQueryPrefill(route) {
 }
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
-// Keep both deep links and their drafts, including the original MCP actions.
-// Keep deep links mountable while limiting browsing and suggestions on the site.
+// Show the six featured apps until a search or an explicit request for all tools.
 const site = typeof __SITE_BUILD__ !== "undefined";
 const drawerTools = site ? Object.keys(websiteApps).map(toolById) : TOOL_REGISTRY;
 const drawerTool = id => drawerTools.find(t => t.id === id);
@@ -396,7 +397,7 @@ function syncSwitcher(tabId) {
   introEl.querySelector("h1").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = narration || tabId === "transcribe" || tabId === "youtube" ? "" : def.blurb + ".";
   switchIconEl.innerHTML = toolIcon(def.id);
-  const ready = drawerTools.length;
+  const ready = TOOL_REGISTRY.length;
   switchBtn.setAttribute(
     "aria-label",
     `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
@@ -420,9 +421,20 @@ function finePointer() {
   return Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches);
 }
 
-const matchesDrawer = t => state.drawerExact ? t.id === state.drawerExact : toolMatchesQuery(t, state.drawerQuery, state.drawerIntent);
-const drawerVisible = (list) =>
-  list.filter(t => toolInCategory(t, state.drawerCat) && matchesDrawer(t));
+let searchSite, searchPending, drawerMatches = drawerTools;
+function loadSearch() {
+  if (typeof __SITE_BUILD__ === "undefined" || !state.loadSiteSearch || searchSite || searchPending) return;
+  searchPending = state.loadSiteSearch().then(({ findTools }) => {
+    searchSite = findTools;
+  }).catch(() => { /* Offline: use registry search. */ }).then(() => {
+    searchPending = null;
+    if (state.drawerOpen && state.drawerQuery.trim()) {
+      state.drawerKb = 0;
+      syncDrawerCats();
+      renderDrawerList();
+    }
+  });
+}
 
 function renderDrawerCats() {
   drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => !site || c.id === "all" || drawerTools.some(t => t.category === c.id)).map(
@@ -434,10 +446,13 @@ function renderDrawerCats() {
 }
 
 function syncDrawerCats() {
-  if (site) state.drawerExact = exactApp(state.drawerQuery);
-  const all = drawerTools.filter(matchesDrawer);
-  state.suggestions = all.length ? [] : fallbackTools(state.drawerQuery, site ? websiteApps : undefined).map(drawerTool).filter(Boolean);
-  all.push(...state.suggestions);
+  const q = state.drawerQuery.trim();
+  if (site && !q) drawerMatches = state.showAll ? TOOL_REGISTRY : drawerTools;
+  else if (typeof __SITE_BUILD__ !== "undefined" && searchPending) drawerMatches = [];
+  else if (typeof __SITE_BUILD__ !== "undefined" && searchSite) drawerMatches = searchSite(q).map(toolById).filter(Boolean);
+  else drawerMatches = TOOL_REGISTRY.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
+  state.suggestions = !site && !drawerMatches.length ? fallbackTools(q).map(drawerTool).filter(Boolean) : [];
+  const all = state.suggestions.length ? state.suggestions : drawerMatches;
   drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
     const cat = b.dataset.cat;
     const n = all.filter((t) => toolInCategory(t, cat)).length;
@@ -454,7 +469,7 @@ function liveRow(t, i) {
   return `<li><button type="button" class="dr-item" id="drawer-${escapeHtml(t.id)}" data-tool="${escapeHtml(
     t.id
   )}" data-i="${i}"${active ? ' aria-current="true"' : ""}>
-    <span class="dr-ico">${toolIcon(t.id, true)}</span>
+    <span class="dr-ico">${toolIcon(t.id)}</span>
     <span class="dr-tx">
       <span class="dr-name"><b>${escapeHtml(t.label)}</b>${spec ? `<em>${escapeHtml(spec)}</em>` : ""}</span>
       <span class="dr-blurb">${escapeHtml(t.blurb || t.shortDesc || "")}</span>
@@ -465,7 +480,7 @@ function liveRow(t, i) {
 function renderDrawerList() {
   const live = state.suggestions.length
     ? state.suggestions.filter(t => toolInCategory(t, state.drawerCat))
-    : drawerVisible(drawerTools);
+    : drawerMatches.filter(t => toolInCategory(t, state.drawerCat));
 
   drawerCount.textContent = live.length === 1 ? "1 tool" : live.length + " tools";
   let html = "";
@@ -473,6 +488,7 @@ function renderDrawerList() {
     html = (state.suggestions.length ? '<h3 class="dr-sec-hd">Suggested tools</h3>' : "") +
       `<ul class="dr-list">${live.map(liveRow).join("")}</ul>`;
   }
+  if (typeof __SITE_BUILD__ !== "undefined" && searchPending && state.drawerQuery.trim()) html = '<p role="status">Searching…</p>';
   if (!html) {
     const q = state.drawerQuery.trim();
     html = `<div class="dr-empty">
@@ -549,6 +565,8 @@ function fitDrawer() {
 function openDrawer(opener = document.activeElement) {
   if (state.drawerOpen || state.modalOpen || !drawerEl) return;
   state.drawerOpen = true;
+  state.showAll = false;
+  loadSearch();
   state.drawerLastFocus = opener;
   state.drawerQuery = "";
   state.drawerIntent = null;
@@ -703,6 +721,10 @@ function resetDrawerFilters() {
 
 function setupDrawer() {
   if (!drawerEl || !switchBtn) return;
+  if (typeof __SITE_BUILD__ !== "undefined") {
+    drawerBrowse.addEventListener("click", e => browseTools(e, drawerSearch.value));
+    drawerSearch.placeholder = "Search all " + TOOL_REGISTRY.length + " tools";
+  }
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
   drawerSheet.tabIndex = -1;
   renderDrawerCats();
@@ -750,6 +772,7 @@ function setupDrawer() {
     }
     if (e.target.closest("[data-drawer-reset]")) {
       tick(true);
+      state.showAll = true;
       resetDrawerFilters();
       drawerSearch.focus({ preventScroll: true });
       return;
@@ -796,7 +819,13 @@ function setupDrawer() {
         if (e.key === "Enter" && e.target === drawerSearch) {
           e.preventDefault();
           e.stopPropagation();
-          drawerList.querySelector("button.dr-item.kb")?.click();
+          const open = () => drawerList.querySelector("button.dr-item.kb")?.click();
+          if (typeof __SITE_BUILD__ !== "undefined" && searchPending && state.drawerQuery.trim()) {
+            const query = state.drawerQuery;
+            searchPending.then(() => {
+              if (state.drawerOpen && document.activeElement === drawerSearch && state.drawerQuery === query) open();
+            });
+          } else open();
           return;
         }
         if (e.key === "Tab") {
@@ -942,6 +971,7 @@ function setupStandalone(installAddDialog) {
   if (token !== null && state.activeTab === "transcribe") void pickupAudioHandoff(token);
   else void takeAudio().catch(() => {});
   window.addEventListener("hashchange", () => {
+    state.mountedTools.get(state.activeTab)?.onHashChange?.();
     const fields = new URLSearchParams(location.hash.slice(1));
     if (fields.has("youtube") || fields.has("text")) applyQueryPrefill(initialTab());
   });
@@ -966,8 +996,9 @@ function setupResizeObservers() {
   }
 }
 
-export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
+export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountTabAudio, grokVoice, installAddDialog }) {
   setupTapeKeys({ useThock: key => key.matches(".transport button") && !key.closest(".recording") });
+  if (typeof __SITE_BUILD__ !== "undefined") state.loadSiteSearch = loadSiteSearch;
   state.syncPage = syncPage;
   state.mountTabAudio = mountTabAudio;
   state.grokVoice = grokVoice;

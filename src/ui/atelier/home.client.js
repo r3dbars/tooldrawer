@@ -1,3 +1,4 @@
+import { browseTools } from "../browse-tools.js";
 import { copySetupText } from "../setup-copy.js";
 import { selectForCopy } from "../../connectors.js";
 import { takeAudio } from "../handoff.js";
@@ -15,7 +16,7 @@ document.addEventListener("click", (event) => {
   const link = event.target.closest("a");
   if (!link) return;
   if (link.dataset.deeplink) metric("action_taken", "install_open", {target:link.dataset.deeplink});
-  const tool = tools.find(t => link.getAttribute("href") === t.path);
+  const tool = tools.find(t => link.pathname === t.path && link.origin === location.origin);
   if (tool) metric("action_taken", "tool_card", {tool:tool.id});
 });
 const $ = (selector) => document.querySelector(selector);
@@ -167,6 +168,7 @@ function select(n, fromHash = false) {
           <time></time>
         </div>`
       }
+      <a class="try-example" href="${d.path}#example">Try this example <span aria-hidden="true">→</span></a>
     </div>
   </article>`;
   stop = d.labels ? comparison(d) : audioDemo(d);
@@ -218,6 +220,11 @@ function comparison(d) {
     zoom.setAttribute("aria-pressed", on);
     zoom.textContent = on ? "Zoom out" : "Close-up";
   };
+  if (!box.querySelector("canvas").getContext("2d")) {
+    box.hidden = zoom.hidden = $(".legend").hidden = true;
+    $(".description p").textContent = "Open the tool to try the " + d.subject + " example.";
+    return () => {};
+  }
   return compareArt(box, d);
 }
 
@@ -227,7 +234,11 @@ function audioDemo(d) {
     clock = $(".player time");
   const canvas = $(".track canvas"),
     ctx = canvas.getContext("2d");
-  const scene = audioArt($(".art canvas"), d);
+  const scene = ctx && audioArt($(".art canvas"), d);
+  if (!ctx) {
+    $(".art").hidden = true;
+    seek.style.opacity = "1";
+  }
   $(".art").onclick = () => button.click();
   const lines = $$(".lines span"),
     choices = $$(".options button");
@@ -242,6 +253,7 @@ function audioDemo(d) {
   const offset = () => (cleaned ? 0.01 : 0);
   const mode = matchMedia("(prefers-color-scheme: dark)");
   function draw() {
+    if (!ctx) return;
     const data = waves[url()];
     const color = getComputedStyle(canvas);
     const w = canvas.width / 64,
@@ -282,7 +294,7 @@ function audioDemo(d) {
       if (isFinite(audio.duration)) duration = audio.duration;
       elapsed = Math.max(0, audio.currentTime - offset());
     }
-    scene.update(elapsed, playing, waves[url()], cleaned);
+    scene?.update(elapsed, playing, waves[url()], cleaned);
     seek.value = (1000 * elapsed) / duration;
     seek.setAttribute("aria-valuetext", elapsed.toFixed(1) + " seconds of " + duration.toFixed(1));
     clock.textContent = "0:" + String(Math.max(0, Math.round(duration - elapsed))).padStart(2, "0");
@@ -359,7 +371,7 @@ function audioDemo(d) {
   };
   window.addEventListener("pagehide", suspend);
   return () => {
-    scene.destroy();
+    scene?.destroy();
     disposed = true;
     clear();
     resize.disconnect();
@@ -432,6 +444,7 @@ function highlight(n, announce) {
   if (announce) say(`${row.firstChild.nextSibling.textContent}, ${row.querySelector("small").textContent}, ${current + 1} of ${rows.length}`);
 }
 input.oninput = displayResults;
+find.querySelector(".browse").onclick = (e) => browseTools(e, input.value);
 input.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key === "Escape") {
@@ -576,6 +589,13 @@ function toTour(hash) {
 }
 function navigate() {
   let hash = location.hash.slice(1);
+  if (hash === "find") {
+    history.replaceState(history.state, "", location.pathname + location.search);
+    $("[data-search]").focus();
+    showFind();
+    return;
+  }
+  if (hash === "drawer") $("#drawer").focus({preventScroll:true});
   if (hash === "connect") {
     // Open setup unless another dialog, such as search, is already in use.
     if ($("dialog[open]:not(#addModal)")) return;

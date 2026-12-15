@@ -51,7 +51,7 @@ export const wordmarkSvg = `<svg ${svg} class="td-wordmark" viewBox="0 -2 ${word
 // Small, violet wordmark for the shared standalone stylesheet.
 export const toolWordmark = wordmarkSvg.replace("currentColor", purple).replace('stroke-width="2"', 'stroke-width="8"');
 export const markSvg = `<svg ${svg} class="drawer-t" viewBox="0 0 ${tileSize} ${tileSize}" fill="${cream}">${smallT}</svg>`;
-export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSize} ${tileSize}" fill="${cream}"><rect width="${tileSize}" height="${tileSize}" rx="51" fill="${purple}"/>${smallT}</svg>`;
+export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSize} ${tileSize}" fill="#ececee"><rect width="${tileSize}" height="${tileSize}" rx="51" fill="#17171a"/>${smallT.replaceAll(orange, "#f3c443")}</svg>`;
 
 // Keep all page shells on the same revision when the exported artwork changes.
 export const siteName = '<span class="atelier-name" aria-hidden="true"><svg viewBox="0 0 32 32" fill="currentColor"><rect x="12" y="5" width="8" height="27" rx="1.4"/><rect width="32" height="8" rx="1.45"/><rect x="10.6" y="2.7" width="10.8" height="2.6" rx="1.3" fill="var(--pull,#f3c443)"/></svg><span>oolDrawer</span></span>';

@@ -15,7 +15,11 @@ import { createEngine, modelError } from "./engine.js";
 
 // JFK inaugural address, 11 s. Same public sample as Xenova/transformers.js-docs
 // (resolve/main/jfk.wav), downmixed to the model's 16 kHz mono input rate.
-const SAMPLE_CLIP_URL = assetBase + "/examples/jfk.wav";
+// Standalone /transcribe#example offers the homepage podcast clip instead.
+const SAMPLES = {
+  "jfk-sample.wav": { url: assetBase + "/examples/jfk.wav", label: "Try an 11-second sample", meta: "Sample" },
+  ...typeof __SITE_BUILD__ !== "undefined" && { "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try the 5-second podcast sample", meta: "Podcast sample" } },
+};
 const TARGET_SR = 16000;
 
 const MEDIA_EXT = /\.(mp3|m4a|mp4|m4v|mov|wav|wave|ogg|oga|opus|flac|aac|webm|caf|aif|aiff|weba|3gp|amr)$/i;
@@ -249,7 +253,7 @@ export function createTranscribeTool({
   editor.onkeydown = e => { if (e.key === "Escape") { editing(false); edit.focus(); } };
   function updateMeta(empty = false) {
     const count = empty ? 0 : lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
-    metaEl.textContent = `${lastFilename === "jfk-sample.wav" ? "Sample" : lastFilename} · ${count} ${count === 1 ? "word" : "words"}`;
+    metaEl.textContent = `${SAMPLES[lastFilename]?.meta || lastFilename} · ${count} ${count === 1 ? "word" : "words"}`;
     for (const button of [copyBtn, txtBtn, readBtn, ...nextTools.children]) button.disabled = !count;
     sendBtn.disabled = !count || sending;
     return count;
@@ -649,17 +653,18 @@ export function createTranscribeTool({
     try {
       setProgress(3, source ? "Reading audio…" : "Fetching sample…");
       let sampleCache, sampleCopy;
+      const sampleUrl = SAMPLES[filename]?.url;
       if (!source) {
         try {
           sampleCache = await caches.open("tooldrawer-sample-v1");
-          source = await sampleCache.match(SAMPLE_CLIP_URL);
+          source = await sampleCache.match(sampleUrl);
         } catch { /* Storage is optional. */ }
         if (job !== current) return;
         if (!source) {
-          const res = await fetch(SAMPLE_CLIP_URL, { signal: current.signal });
+          const res = await fetch(sampleUrl, { signal: current.signal });
           if (!res.ok) throw new Error("Sample unavailable");
           source = res;
-          if (sampleCache) sampleCopy = res.clone();
+          if (sampleCache && res.status === 200) sampleCopy = res.clone();
         }
       }
       if (source instanceof Response) source = await source.blob();
@@ -675,7 +680,7 @@ export function createTranscribeTool({
       stats.decode_ms = Math.round(performance.now() - mark);
       clearTimeout(timeout);
       if (job !== current) return;
-      if (sampleCopy) sampleCache.put(SAMPLE_CLIP_URL, sampleCopy).catch(() => {});
+      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(() => {});
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
       waveform(pcm);
@@ -971,10 +976,13 @@ export function createTranscribeTool({
     if (file) handleFile(file);
   });
 
+  const sampleName = () => typeof __SITE_BUILD__ !== "undefined" && location.hash === "#example" ? "podcast-sample.mp3" : "jfk-sample.wav";
+  const syncSample = () => { sampleBtn.textContent = SAMPLES[sampleName()].label; };
+  syncSample();
   sampleBtn.addEventListener("click", () => {
     if (busy || recorder) return;
     tick(true);
-    void transcribe(null, "jfk-sample.wav");
+    void transcribe(null, sampleName());
   });
 
   readBtn.addEventListener("click", () => {
@@ -1046,7 +1054,9 @@ export function createTranscribeTool({
   return {
     id: container.dataset.panel,
     get modelReady() { return engine.ready; },
+    onHashChange: syncSample,
     onActivate() {
+      syncSample();
       container.parentElement.querySelector("main[hidden] > .tx")?.remove();
       if (!root.parentNode) container.prepend(root);
       if (!youtube) void engine.warm();

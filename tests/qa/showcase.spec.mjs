@@ -422,7 +422,8 @@ test("@showcase the default home shows samples, search and setup, and its Tour l
   await expect(page.locator(".hero")).toBeHidden();
   await expect(page.locator("#stage")).toHaveCount(0);
   await page.locator(".skip").click();
-  await expect(page.locator("#toolSearch")).toBeVisible();
+  await expect(page.locator("#chooser")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
 });
 
 test("@showcase the original home lets returning visitors search and connect with no demo playback or media", async ({ page }) => {
@@ -562,7 +563,8 @@ test("@showcase on a failed canvas the tour still works", async ({ page }) => {
   await page.goto("/?tour=1");
   await expect(page.locator(".opening")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.locator("#toolSearch")).toBeVisible();
+  await expect(page.locator("#chooser")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
 });
 
 test("@showcase sound settings are opt-in and resilient to storage failures", async ({ page }) => {

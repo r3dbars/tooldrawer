@@ -102,7 +102,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "cutout",
-    "Remove a photo background locally. Save a transparent PNG or choose White or Dark in the panel and select Save with background for a flattened PNG. For masking private details use redact."
+    "Remove a photo background locally. Save a transparent PNG or choose White or Dark in the panel and select Save with white or dark background for a flattened PNG. For masking private details use redact."
   ),
   drawerTool(
     "extract",

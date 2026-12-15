@@ -283,7 +283,7 @@ export async function cutout(ctx, file) {
   function setSaving(busy) {
     for (const control of [...swatches, exportButton]) control.disabled = busy;
   }
-  const exportButton = button("Save with background", async () => {
+  const exportButton = button("Save with selected color", async () => {
     if (!color || exportButton.disabled || inactive()) return;
     const revision = ctx.activation;
     const cancelled = () => inactive() || ctx.activation !== revision;
@@ -307,15 +307,17 @@ export async function cutout(ctx, file) {
     color = ["", "#fff", "#222"][index];
     stage.style.background = color;
     exportButton.hidden = !color;
+    if (color) exportButton.textContent = "Save with " + (index === 1 ? "white" : "dark") + " background";
     feedback.textContent = "";
     swatches.forEach((b, i) => b.setAttribute("aria-pressed", i === index));
   }
   preview(0);
   // The upscaler has a strict input budget. Show the actual conversion before
   // the user commits and keep the full transparent PNG available separately.
+  // It always receives the transparent cutout, never the preview background.
   const scale = Math.min(1, 1024 / Math.max(width, height), Math.sqrt(600000 / (width * height)));
   const w = Math.max(1, Math.floor(width * scale)), h = Math.max(1, Math.floor(height * scale));
-  const upscale = button(scale === 1 ? "Upscale cutout" : "Resize to " + w + " × " + h + " and upscale", async () => {
+  const upscale = button(scale === 1 ? "Upscale transparent PNG" : "Resize to " + w + " × " + h + " and upscale transparent PNG", async () => {
     const revision = ctx.activation;
     upscale.disabled = true;
     try {
@@ -339,16 +341,20 @@ export async function cutout(ctx, file) {
       upscale.disabled = false;
     }
   });
-  const backgrounds = line(...swatches);
+  const backgroundLabel = el("span", "", "Preview background");
+  backgroundLabel.setAttribute("aria-hidden", "true");
+  const backgrounds = line(backgroundLabel, ...swatches);
   backgrounds.setAttribute("role", "group");
   backgrounds.setAttribute("aria-label", "Preview background");
+  const saves = line(button("Save transparent PNG", () => save(blob, "cutout.png"), true), exportButton);
+  saves.setAttribute("role", "group");
+  saves.setAttribute("aria-label", "Save");
   ctx.show(
     stage,
     line("Cutout", slide, reveal),
     backgrounds,
-    button("Save transparent PNG", () => save(blob, "cutout.png"), true),
+    saves,
     upscale,
-    exportButton,
     feedback,
   );
 }

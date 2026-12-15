@@ -91,7 +91,10 @@ function redact(ctx, pages) {
   index.tabIndex = -1;
   let page = 0,
     drag,
-    preview;
+    preview,
+    kb,
+    listed,
+    words = [];
   const visited = new Set();
   const review = el("input");
   review.type = "checkbox";
@@ -100,7 +103,7 @@ function redact(ctx, pages) {
   const updateExport = () => {
     const unmasked = pages.flatMap((p, i) => p.boxes.length ? [] : [i + 1]);
     const masked = unmasked.length < pages.length;
-    review.disabled = !!drag || !masked || visited.size < pages.length;
+    review.disabled = !!(drag || kb) || !masked || visited.size < pages.length;
     exportBtn.disabled = review.disabled || (pages.length > 1 && !review.checked);
     guidance.textContent = !masked ? "Add a mask before saving. Tap a word or drag over sensitive details." :
       pages.length > 1 && unmasked.length ? "Pages without masks: " + unmasked.join(", ") + ". Check these before saving." :
@@ -115,11 +118,126 @@ function redact(ctx, pages) {
       page++;
       draw();
     });
-  const undo = button("Undo mask", () => {
+  // Every change saves the prior boxes, so Undo also restores a removed mask.
+  const edit = (fn, p = pages[page], before = p.boxes.slice()) => {
     review.checked = false;
-    pages[page].boxes.pop();
+    fn(p.boxes);
+    if (p.boxes.length !== before.length && (p.history ??= []).push(before) > 64) p.history.shift();
+  };
+  const toggle = (x, y) => edit((boxes) => {
+    const hit = boxes.findIndex(([a, b, w, h]) => x >= a && x < a + w && y >= b && y < b + h);
+    if (hit >= 0) boxes.splice(hit, 1);
+    else {
+      const b = pages[page].lines
+        .flatMap((l) => l.words)
+        .find(({ bbox: b }) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)?.bbox;
+      if (b) boxes.push(padded(b));
+    }
+  });
+  const undo = button("Undo mask", () => {
+    const p = pages[page], prior = p.history?.pop();
+    review.checked = false;
+    if (prior) p.boxes.splice(0, p.boxes.length, ...prior);
+    else p.boxes.pop();
     draw();
   });
+  // Keyboard path: one select for detected words and one movable box, so a
+  // dense page never becomes thousands of tab stops. The outline is a DOM
+  // overlay, so export pixels never include it.
+  const mark = el("div", "mask-mark");
+  mark.setAttribute("aria-hidden", "true");
+  mark.style.cssText = "position:absolute;pointer-events:none;outline:3px solid var(--gold,#a77a08);background:#f5cc5844";
+  const show = (r) => {
+    mark.hidden = !r;
+    if (r) {
+      const { width: W, height: H } = pages[page].canvas;
+      ["left", "top", "width", "height"].forEach((k, i) => (mark.style[k] = (r[i] * 100) / (i % 2 ? H : W) + "%"));
+    }
+  };
+  const pick = el("select", "studio-btn"),
+    pickLabel = el("label", "", "Detected word "),
+    masked = el("input"),
+    maskedLabel = el("label", "", " Mask this word");
+  masked.type = "checkbox";
+  pickLabel.append(pick);
+  maskedLabel.prepend(masked);
+  // The checkbox owns only the word's exact padded box. A larger mask that
+  // also covers other content is never removed from here.
+  const cover = el("small");
+  cover.id = "mask-word-cover";
+  masked.setAttribute("aria-describedby", cover.id);
+  const wordState = () => {
+    const b = words[pick.selectedIndex]?.bbox;
+    if (!b) return {};
+    const r = padded(b), boxes = pages[page].boxes,
+      exact = boxes.findIndex((x) => x.every((v, i) => v === r[i])),
+      over = boxes.filter(([a, y, w, h]) => a < b.x1 && b.x0 < a + w && y < b.y1 && b.y0 < y + h),
+      full = over.some(([a, y, w, h]) => a <= b.x0 && y <= b.y0 && a + w >= b.x1 && y + h >= b.y1);
+    return { r, exact, full, part: over.length > 0 };
+  };
+  const syncWord = () => {
+    const s = wordState(), own = s.exact >= 0;
+    masked.checked = own || !!s.full;
+    masked.indeterminate = !own && !s.full && !!s.part;
+    masked.disabled = !!kb || !s.r || (!own && !!s.full);
+    cover.textContent = own ? "" : s.full ? "Covered by a larger mask." : s.part ? "Partly covered. Check to mask the whole word." : "";
+    cover.hidden = !cover.textContent;
+    if (!kb) show([pick, masked].includes(document.activeElement) && s.r);
+  };
+  pick.onchange = syncWord;
+  masked.onchange = () => {
+    const s = wordState();
+    if (s.exact >= 0) edit((boxes) => boxes.splice(s.exact, 1));
+    else if (s.r && !s.full) edit((boxes) => boxes.push(s.r));
+    draw();
+  };
+  const help = el("div", "note", "Arrow keys move the box. Shift with arrows resizes it. Enter adds the mask. Escape cancels."),
+    where = liveNote("span"),
+    stop = (place) => {
+      if (place) edit((boxes) => boxes.push(kb.map(Math.round)));
+      kb = null;
+      boxBar.hidden = true;
+      for (const a of ["tabindex", "aria-label"]) canvas.removeAttribute(a);
+      draw();
+      addBox.focus();
+    },
+    cancel = button("Cancel box", () => stop()),
+    addBox = button("Add box", () => {
+      const { width: W, height: H } = pages[page].canvas;
+      kb ??= [W * 0.35, H * 0.45, W * 0.3, H * 0.06];
+      boxBar.hidden = false;
+      // Keep the box reachable if the user tabs away to review another control.
+      canvas.tabIndex = 0;
+      canvas.setAttribute("aria-label", "Mask box. " + help.textContent);
+      draw();
+      canvas.focus();
+    }),
+    boxBar = el("div");
+  boxBar.append(help, where, " ", cancel);
+  boxBar.hidden = true;
+  canvas.onkeydown = (e) => {
+    if (!kb) return;
+    if (e.key === "Escape" || e.key === "Enter") return e.preventDefault(), e.stopPropagation(), stop(e.key === "Enter");
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    const { width: W, height: H } = pages[page].canvas,
+      [x, y, w, h] = kb,
+      sx = W / 50,
+      sy = H / 50;
+    if (e.shiftKey) {
+      kb[2] = Math.min(W - x, Math.max(sx, w + d[0] * sx));
+      kb[3] = Math.min(H - y, Math.max(sy, h + d[1] * sy));
+    } else {
+      kb[0] = Math.min(W - w, Math.max(0, x + d[0] * sx));
+      kb[1] = Math.min(H - h, Math.max(0, y + d[1] * sy));
+    }
+    draw();
+  };
+  const wordBar = line(pickLabel, maskedLabel, cover, addBox);
+  wordBar.classList.add("mask-words");
+  wordBar.addEventListener("focusin", syncWord);
+  wordBar.addEventListener("focusout", () => { if (!kb) show(null); });
   const paintPage = (g, p) => {
     g.fillStyle = "#fff";
     g.fillRect(0, 0, p.canvas.width, p.canvas.height);
@@ -140,9 +258,21 @@ function redact(ctx, pages) {
     sheet.style.setProperty("--ratio", current.canvas.width / current.canvas.height);
     paint(canvas, current);
     const focused = document.activeElement;
-    prev.disabled = !!drag || !page;
-    next.disabled = !!drag || page === pages.length - 1;
-    undo.disabled = !!drag || !current.boxes.length;
+    prev.disabled = !!(drag || kb) || !page;
+    next.disabled = !!(drag || kb) || page === pages.length - 1;
+    undo.disabled = !!(drag || kb) || !(current.boxes.length || current.history?.length);
+    if (listed !== page) {
+      listed = page;
+      words = current.lines.flatMap((l) => l.words).filter((w) => w.text?.trim());
+      pick.replaceChildren(...words.map((w, i) => new Option(i + 1 + ". " + w.text)));
+      pickLabel.hidden = maskedLabel.hidden = cover.hidden = !words.length;
+    }
+    syncWord();
+    if (kb) {
+      show(kb);
+      const pct = (v, t) => Math.round((v * 100) / t) + "%";
+      announce(where, `Box ${pct(kb[0], current.canvas.width)} across, ${pct(kb[1], current.canvas.height)} down, ${pct(kb[2], current.canvas.width)} wide, ${pct(kb[3], current.canvas.height)} tall.`);
+    }
     announce(
       index,
       (pages.length > 1 ? page + 1 + " / " + pages.length + " · " : "") +
@@ -164,7 +294,7 @@ function redact(ctx, pages) {
   lens.height = 144;
   lens.hidden = true;
   lens.setAttribute("aria-hidden", "true");
-  sheet.append(canvas, lens);
+  sheet.append(canvas, lens, mark);
   function magnify(e, bounds) {
     if (e.pointerType !== "touch") return;
     bounds ??= canvas.getBoundingClientRect();
@@ -188,7 +318,7 @@ function redact(ctx, pages) {
       canvas.onpointercancel(drag);
       return;
     }
-    if (drag || e.button !== 0 || e.isPrimary === false) return;
+    if (drag || kb || e.button !== 0 || e.isPrimary === false) return;
     canvas.setPointerCapture(e.pointerId);
     drag = { pointerId: e.pointerId, start: point(e), moved: false,
       exceedsSlop: (p) => Math.hypot(p.clientX - e.clientX, p.clientY - e.clientY) > (e.pointerType === "touch" ? 6 : 3) };
@@ -230,21 +360,10 @@ function redact(ctx, pages) {
   canvas.onpointerup = (e) => {
     if (drag?.pointerId !== e.pointerId) return;
     review.checked = false;
-    const { boxes, lines } = pages[page];
     if (drag.exceedsSlop(e)) {
       const box = rectangle(e);
-      if (box[2] && box[3]) boxes.push(box);
-    } else if (!drag.moved) {
-      const [x, y] = drag.start;
-      const hit = boxes.findIndex(([a, b, w, h]) => x >= a && x < a + w && y >= b && y < b + h);
-      if (hit >= 0) boxes.splice(hit, 1);
-      else {
-        const b = lines
-          .flatMap((l) => l.words)
-          .find(({ bbox: b }) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1)?.bbox;
-        if (b) boxes.push(padded(b));
-      }
-    }
+      if (box[2] && box[3]) edit((boxes) => boxes.push(box));
+    } else if (!drag.moved) toggle(...drag.start);
     drag = null;
     lens.hidden = true;
     draw();
@@ -286,6 +405,8 @@ function redact(ctx, pages) {
   ctx.show(
     guidance,
     sheet,
+    wordBar,
+    boxBar,
     nav,
     ...(pages.length > 1 ? [confirmation] : []),
     line(undo, exportBtn),
@@ -315,8 +436,37 @@ function spreadsheet(ctx, pages) {
   };
   const wrap = el("div", "gridwrap"),
     table = el("table"),
-    count = el("div", "note");
+    count = el("div", "note"),
+    hint = el("div", "note");
   wrap.append(table);
+  wrap.onkeydown = e => {
+    if (e.target !== wrap || wrap.scrollWidth <= wrap.clientWidth) return;
+    const x = { Home: 0, End: wrap.scrollWidth, ArrowLeft: wrap.scrollLeft - 48, ArrowRight: wrap.scrollLeft + 48 }[e.key];
+    if (x === undefined) return;
+    e.preventDefault();
+    wrap.scrollLeft = x;
+  };
+  // Only an overflowing grid takes keyboard focus and shows the scroll hint.
+  hint.id = "sheet-scroll-hint";
+  const fits = () => {
+    const x = wrap.scrollWidth > wrap.clientWidth + 1,
+      y = wrap.scrollHeight > wrap.clientHeight + 1;
+    hint.hidden = !(x || y);
+    hint.textContent = "Scroll " + (x && y ? "sideways and down" : x ? "sideways" : "down") +
+      " to see every " + (x && y ? "row and column" : x ? "column" : "row") + ". Arrow keys scroll when the table is focused.";
+    if (x || y) {
+      wrap.tabIndex = 0;
+      wrap.setAttribute("role", "region");
+      wrap.setAttribute("aria-label", "Spreadsheet, scrollable");
+      wrap.setAttribute("aria-describedby", hint.id);
+    } else for (const n of ["tabindex", "role", "aria-label", "aria-describedby"]) wrap.removeAttribute(n);
+  };
+  if (typeof ResizeObserver === "function") {
+    const watch = new ResizeObserver(fits);
+    watch.observe(wrap);
+    watch.observe(table);
+    ctx.cleanup(() => watch.disconnect());
+  }
   const focusCell = (i, j = 0) => (table.rows[i]?.cells[j + 1].lastChild || addRow).focus();
   // Adding a row or column only appends cells, so keep the rest of the table.
   const addRow = button("+ Row", () => {
@@ -426,6 +576,7 @@ function spreadsheet(ctx, pages) {
     });
   };
   refresh();
+  fits();
   const source = el("details");
   source.append(
     el("summary", "", "Check scanned text"),
@@ -436,6 +587,7 @@ function spreadsheet(ctx, pages) {
       ? "Source includes filenames. Edit or remove them before saving or sending."
       : "Check the cells against the scanned text."),
     count,
+    hint,
     wrap,
     bar,
     source,

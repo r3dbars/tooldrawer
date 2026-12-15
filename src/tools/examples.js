@@ -77,6 +77,15 @@ export async function examples(id, ctx) {
       ),
     );
   }
+  // A standalone page opened with #example swaps in fixed showcase files.
+  const showcase = typeof __SITE_BUILD__ !== "undefined" && ctx.tool?.id === id && !assetBase && globalThis.location?.hash === "#example" &&
+    { "clean-audio": "original.mp3", cutout: "daisy.png", upscale: "butterfly.png" }[id];
+  if (showcase) {
+    const res = await fetch("/examples/" + showcase, { signal: ctx.signal });
+    if (!res.ok) throw new Error("Sample unavailable. Choose a file instead.");
+    const blob = await res.blob();
+    return [new File([blob], showcase, { type: blob.type })];
+  }
   const thumbnail = id === "upscale";
   if (thumbnail) id = "cutout";
   if (id === "attention" || id === "grab" || id === "trace" || id === "erase") id = "cutout";

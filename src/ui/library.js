@@ -8,6 +8,7 @@ import { classifyIntent } from "../tools/intent-category.js";
 import { el, button } from "../tools/controls.js";
 import { assetBase } from "../tools/examples.js";
 import { directoryBuild } from "../edition.js";
+import { websiteIcon } from "../website.js";
 
 // Keep the task and the deliverable together. Other tools already have
 // action-oriented blurbs in the shared registry.
@@ -99,7 +100,8 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         image.alt = "";
         image.loading = "lazy";
         image.decoding = "async";
-        image.src = assetBase + "/art/grid/" + tool.id + ".webp";
+        // Same flat icon set as the website; chat hosts load it from the site origin.
+        image.src = assetBase + websiteIcon(tool.id);
         image.onerror = () => image.hidden = true;
         const label = el("span");
         const [task, output] = featured[tool.id] || [tool.blurb];

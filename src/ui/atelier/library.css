@@ -26,9 +26,14 @@
     padding: 7px 6px;
     border-radius: var(--control-radius);
   }
+  /* Flat icons fill their viewBox, so inset them to match the row text. */
   .standalone .lib-open img {
+    flex: none;
+    box-sizing: border-box;
     width: 34px;
     height: 34px;
+    padding: 6px;
+    object-fit: contain;
     filter: var(--glyph, grayscale(1));
   }
   .standalone .lib-open strong {

@@ -137,10 +137,10 @@ test("@mobile @mcp @keyboard Duo embedded search fits between the keyboard and h
     }
   }
   const extract = app.locator('.dr-item[data-tool="extract"]');
-  await expect.poll(() => extract.locator("img").evaluate(el => el.naturalWidth)).toBe(204);
+  await expect.poll(() => extract.locator("img").evaluate(el => el.naturalWidth)).toBe(180);
   await extract.tap();
   await expect(app.getByRole("main")).toHaveAttribute("data-panel", "extract");
-  await expect.poll(() => app.locator("#toolSwitchIcon img").evaluate(el => el.naturalWidth)).toBe(360);
+  await expect.poll(() => app.locator("#toolSwitchIcon img").evaluate(el => el.naturalWidth)).toBe(180);
 });
 
 test("@mcp @keyboard tiny inset frame keeps category and result reachable", async ({ page, request }) => {

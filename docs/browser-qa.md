@@ -64,7 +64,23 @@ Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic tex
 - **Spreadsheet** deletes a row or column, undoes the deletion and compares the downloaded CSV byte for byte with the edited copy.
 - **Extract** checks exact matches, formatting changes and a negated quote at 320 px. Editing the source must clear a stale highlight.
 - **Clean Audio** inserts three seconds of silence between two copies of the story sample and checks that Shorten pauses cuts more than a second from the saved WAV.
-- **Cutout** fully reveals the original photo, then compares the white PNG pixel by pixel with the transparent cutout composited over white.
+- **Cutout** fully reveals the original photo, then compares the white and dark PNGs pixel by pixel with the transparent cutout on each background.
+
+## Website search, demo links, keyboard redaction and navigation
+
+```sh
+npm run qa -- site-search-parity.spec.mjs directory-handoff.spec.mjs
+npm run qa -- demo-links.spec.mjs demo-labels.spec.mjs botanical-example.spec.mjs podcast-example.spec.mjs
+npm run qa -- redact-keyboard.spec.mjs mask-group.spec.mjs table-overflow.spec.mjs
+npm run qa -- tour-exit.spec.mjs compare-mobile.spec.mjs
+```
+
+- **Search** checks that the homepage search, `/tools` and the in-tool switcher agree on the top match for a fixed set of synthetic phrases. The directory tests carry the typed filter to `/tools` through session storage and fail if the phrase appears in any URL or request.
+- **Demo links** open each homepage demo at `/<tool>#example`. The tool must show its sample and wait for a click before fetching the sample or starting speech. The example specs then run the daisy, butterfly, noisy recording and podcast samples through real models and check the saved files.
+- **Keyboard redaction** prints a one-line synthetic PDF, toggles a detected word, adds a box, undoes it and compares the exported pixels. Text detection loads Tesseract from its CDN, so this test needs a connection even with `QA_MODEL_CACHE=1`.
+- **Navigation** leaves the phone tour by Skip, Escape and Finish, and expects the compact drawer with focus inside it and the other query parameters kept. The compare test checks the first simulated chat view at phone sizes.
+
+`QA_MODEL_CACHE=1` only serves weights already stored by `npm run models -- --cache`. Libraries, samples and upstream model hosts still go over the network. The chat views here are simulated, so they say nothing about a real Claude or ChatGPT client or a physical phone. Check those separately with the [device checklist](device-qa.md).
 
 ## Stress tests and connector checks
 

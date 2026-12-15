@@ -508,7 +508,7 @@ async function runBuild() {
       return Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
-        define: { ...define, __APP_BUILD__: JSON.stringify(appBuild) },
+        define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
         plugins: [focused ? dirManifest : compactManifest, compactMcpClient, ...(focused ? [directoryPrune] : [])],
       });
     };

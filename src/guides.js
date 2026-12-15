@@ -272,7 +272,7 @@ export const guides = {
   voice: {
     input: "Pasted or typed text",
     output: "WAV audio file",
-    limit: "Playback speed changes do not affect the WAV.",
+    limit: "Playback speed (1×, 1.25×, 1.5× or 0.8×) does not affect the WAV, which saves at 1×.",
     linkText: "Read text aloud",
     title: "Free Text to Speech with Kokoro | WAV Download",
     description: "Choose from 12 voices to hear a draft, replay a sentence or download a WAV file. Your text stays in your browser. No account needed.",
@@ -283,7 +283,7 @@ export const guides = {
       "Select a sentence to hear it again, or save the whole recording as a WAV file.",
     ],
     question: "Does playback speed change my download?",
-    answer: "The WAV keeps its original speed. Try 0.8× while proofreading to catch missing words, then return to 1× to hear the exported pace.",
+    answer: "No. The WAV always saves at 1×. Press the speed button to cycle through 1.25×, 1.5× and 0.8×. Try 0.8× while proofreading to catch missing words, then return to 1× to hear the exported pace.",
     related: ["transcribe", "clean-audio"],
   },
   transcribe: {
@@ -365,10 +365,10 @@ export const guides = {
     steps: [
       "Choose a JPG, PNG or WebP photo with a clear subject.",
       "Slide across the preview to compare the cutout with the original. Check fine edges against light and dark backgrounds.",
-      "Choose Save transparent PNG to use your own background later. For an opaque PNG, select White or Dark, then Save with background.",
+      "Choose Save transparent PNG to use your own background later. For a solid background, pick White or Dark under Preview background, then choose Save with white background or Save with dark background.",
     ],
     question: "Will the preview background appear in my PNG?",
-    answer: "Only if you choose Save with background. Save transparent PNG keeps the background transparent even when you preview the cutout on White or Dark.",
+    answer: "Only if you choose the save button that names the color. Save transparent PNG and Upscale transparent PNG both keep the background transparent.",
     related: ["upscale"],
   },
   extract: {

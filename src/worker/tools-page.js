@@ -1,22 +1,25 @@
 import { iconLinks, siteName } from "../brand.js";
 import { websiteApps, websiteIcon } from "../website.js";
-import { TOOLS_CATALOG } from "./catalog.js";
+import { siteTools } from "./site-tools.js";
+import * as build from "./html.generated.js";
 
 const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 const featured = Object.keys(websiteApps);
 const order = tool => featured.includes(tool.id) ? featured.indexOf(tool.id) : featured.length;
-const tools = TOOLS_CATALOG.filter(t => t.status === "live")
+const tools = siteTools.slice()
   .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
 
 const cards = tools.map(t => {
-  const name = websiteApps[t.id] || t.name;
-  return `<a class="tool" href="${escape(t.path)}" data-category="${escape(t.category)}" data-terms="${escape([t.name, t.id, ...t.tags].join(" "))}">
+  const name = t.name;
+  return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}">
     <img width="62" height="62" src="${websiteIcon(t.id)}" alt="">
     <div><h2>${escape(name)}</h2><p>${escape(t.tagline)}</p></div>
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M5 19 18 6M6 6h12v12"/></svg>
   </a>`;
 }).join("\n");
 const categories = ["All", ...new Set(tools.map(t => t.category))];
+const rankCode = String(build.DESIGN?.rank || "").replaceAll("</script", "<\\/script");
+const toolData = JSON.stringify(siteTools).replaceAll("<", "\\u003c");
 const filters = categories.map(category => `<button type="button" aria-pressed="${category === "All"}">${escape(category)}</button>`).join("");
 
 export function renderToolsPage(origin) {
@@ -94,36 +97,57 @@ footer{padding:36px 0 48px;font-weight:660}
 <main>
 <div class="title"><h1>All tools</h1>
 <label hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
-<input type="search" placeholder="Search tools" aria-label="Search tools" aria-controls="tools" spellcheck="false"></label></div>
+<input type="search" autocomplete="off" placeholder="Search tools" aria-label="Search tools" aria-controls="tools" spellcheck="false"></label></div>
 <div class="filters" role="group" aria-label="Filter tools" hidden>${filters}<output aria-live="polite"></output></div>
 <div id="tools" class="grid">${cards}</div>
 <div id="empty" hidden><p>No matching tools.</p><button type="button">Show all tools</button></div>
 </main>
 <footer><a href="/">← Home</a><a href="#top">Back to top ↑</a></footer>
+<script type="application/json" id="tool-data">${toolData}</script>
 <script>
+${rankCode}
+const catalog = JSON.parse(document.getElementById('tool-data').textContent);
 const input = document.querySelector('input');
 const filters = document.querySelector('.filters');
 const buttons = [...filters.querySelectorAll('button')];
-const cards = [...document.querySelectorAll('.tool')].map(link => ({
-  link, words: (link.textContent + ' ' + link.dataset.terms).toLowerCase()
-}));
+const grid = document.getElementById('tools');
+const cards = [...grid.querySelectorAll('.tool')];
+const byId = new Map(cards.map(card => [card.dataset.tool, card]));
 const empty = document.querySelector('#empty');
 function filter(active) {
-  const tokens = input.value.trim().toLowerCase().split(/\\s+/);
-  let count = 0;
   const selected = active || filters.querySelector('[aria-pressed=true]');
   for (const button of buttons) button.setAttribute('aria-pressed', String(button === selected));
-  for (const { link, words } of cards) {
-    link.hidden = (selected !== buttons[0] && link.dataset.category !== selected.textContent) || !tokens.every(t => words.includes(t));
-    if (!link.hidden) count++;
+  const all = selected === buttons[0];
+  const query = input.value.trim();
+  let order;
+  if (query) {
+    const pool = catalog.filter(t => all || t.category === selected.textContent);
+    order = rank(pool, query).map(t => byId.get(t.id)).filter(Boolean);
+  } else {
+    order = cards.filter(card => all || card.dataset.category === selected.textContent);
   }
-  empty.hidden = count !== 0;
-  filters.querySelector('output').textContent = count + (count === 1 ? ' tool' : ' tools');
+  const visible = new Set(order);
+  for (const card of cards) card.hidden = !visible.has(card);
+  grid.append(...visible, ...cards.filter(card => !visible.has(card)));
+  empty.hidden = visible.size !== 0;
+  filters.querySelector('output').textContent = visible.size + (visible.size === 1 ? ' tool' : ' tools');
 }
 for (const button of buttons) button.onclick = () => filter(button);
 input.oninput = () => filter();
 empty.querySelector('button').onclick = () => { input.value = ''; filter(buttons[0]); input.focus(); };
 window.addEventListener('pageshow', () => filter());
+if (location.hash === '#find') {
+  let query = '';
+  try {
+    const raw = sessionStorage.getItem('td:find');
+    sessionStorage.removeItem('td:find');
+    const entry = JSON.parse(raw);
+    const age = Date.now() - entry?.time;
+    if (age >= 0 && age < 30000 && typeof entry.query === 'string') query = entry.query;
+  } catch {}
+  history.replaceState(history.state, '', location.pathname + location.search);
+  input.value = query.slice(0, 200);
+}
 input.parentElement.hidden = filters.hidden = false;
 filter();
 </script>

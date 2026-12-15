@@ -314,7 +314,16 @@ export function mountDrawer(tool, options) {
     mode = select("Layout", { receipts: "Receipts & invoices", table: "Photographed table" });
     face.prepend(line(el("span", "note", "Layout"), mode));
   }
+  // Homepage demo links arrive with #example; name the sample they promised.
+  const promised = typeof __SITE_BUILD__ !== "undefined" && {
+    cutout: "Cut out the daisy sample",
+    upscale: "Upscale the butterfly sample",
+    "clean-audio": "Clean the noisy clip sample",
+  }[tool.id];
   const sample = button("Try a sample", () => acceptFiles([], true));
+  const syncSample = () => {
+    sample.textContent = promised && location.hash === "#example" ? promised : "Try a sample";
+  };
   sample.className = "example";
   face.append(sample);
   pick.oncancel = () => {
@@ -362,7 +371,9 @@ export function mountDrawer(tool, options) {
       dialog.showModal();
       keep.focus();
     },
+    onHashChange: syncSample,
     onActivate() {
+      syncSample();
       view();
     },
     onHostConnected() {

@@ -222,6 +222,34 @@
   .standalone .studio :is(input:not([type="range"]), textarea, select) {
     border-color: var(--line-strong);
   }
+  .standalone .mask-words label:not([hidden]) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    min-width: 0;
+  }
+  .standalone .mask-words label:first-child,
+  .standalone .rail[aria-label="Preview background"] > span {
+    flex-basis: 100%;
+  }
+  .standalone .mask-words select {
+    flex: 1;
+    min-width: 0;
+  }
+  .standalone .mask-words input[type="checkbox"] {
+    width: 18px;
+    min-height: 18px;
+    height: 18px;
+    padding: 0;
+    margin: 0;
+    accent-color: var(--text);
+    box-shadow: none;
+  }
+  .standalone .mask-words small {
+    order: 1;
+    flex-basis: 100%;
+  }
   .standalone .studio :is(input, textarea, select):focus-visible {
     outline: 2px solid var(--text);
     outline-offset: 1px;

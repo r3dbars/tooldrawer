@@ -390,7 +390,7 @@ body:not(.standalone) .studio {
 .studio td input:not([type="range"]) {
   border: 0;
   border-radius: 0;
-  width: 154px;
+  width: 124px;
   min-width: 100%;
   box-shadow: none;
   background: transparent;
@@ -578,9 +578,9 @@ body:not(.standalone) .studio {
   padding: 0;
   font: 700 18px/1 var(--sans);
   border: 0;
-  color: #fff;
-  background: #fb5219;
-  box-shadow: inset 0 1px 0 #fff4, var(--raise);
+  color: var(--card);
+  background: var(--text);
+  box-shadow: var(--raise);
 }
 .studio .round[aria-label="Play"] path:last-child,
 .studio .round[aria-label="Pause"] path:first-child { display: none }
@@ -605,7 +605,7 @@ body:not(.standalone) .studio {
 .studio .plot .needle {
   position: absolute;
   inset: 0 auto 0 0;
-  background: var(--signal);
+  background: var(--gold, light-dark(#a77a08, #f5cc58));
   width: 2px;
   box-shadow: 0 0 0 1px var(--card);
 }
