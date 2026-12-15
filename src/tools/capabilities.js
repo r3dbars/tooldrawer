@@ -18,12 +18,11 @@ export function recordBlock(tool, code) {
 export function diagnostics(connected, canShare) {
   let storage = false;
   try { storage = !!self.caches; } catch { /* Restricted storage. */ }
-  return [
-    "ToolDrawer 0.4.1",
-    "View: " + (connected ? "MCP" : self === top ? "browser" : "embedded"),
-    "WebAssembly: " + (canCompile() ? "available" : "blocked"),
-    "Cache API: " + (storage ? "present" : "unavailable"),
-    "Send to chat: " + (canShare ? "supported" : "unavailable"),
-    "Last issue: " + (failure ? failure.tool + " / " + failure.code : "none reported"),
-  ].join("\n");
+  const no = "unavailable";
+  return "ToolDrawer 0.4.1" +
+    "\nView: " + (connected ? "MCP" : self === top ? "browser" : "embedded") +
+    "\nWebAssembly: " + (canCompile() ? "available" : "blocked") +
+    "\nCache API: " + (storage ? "present" : no) +
+    "\nSend to chat: " + (canShare ? "supported" : no) +
+    "\nLast issue: " + (failure ? failure.tool + " / " + failure.code : "none reported");
 }
