@@ -147,14 +147,21 @@ export function reconcile(headers, rows, receipts) {
     headers.findIndex((h) => re.test(h)),
   );
   if (Math.min(di, mi, ai) < 0) throw Error("The CSV needs Date, Merchant and Amount columns.");
-  const matches = rows.map((row) => receipts.filter((r) => amount(row[ai]) === amount(r[3])));
+  const amounts = receipts.map((r) => amount(r[3])),
+    uses = new Map();
+  const matches = rows.map((row) => {
+    const a = amount(row[ai]);
+    return receipts.filter((r, k) => a === amounts[k]);
+  });
+  // How many rows could match each receipt.
+  for (const m of matches) for (const r of m) uses.set(r, (uses.get(r) || 0) + 1);
   return rows.map((row, i) => {
     const hits = matches[i],
       r = hits[0],
       unit = row[ci]?.trim().toUpperCase() || currency(row[ai]);
     const clear =
       hits.length === 1 &&
-      matches.filter((m) => m.includes(r)).length === 1 &&
+      uses.get(r) === 1 &&
       simple(row[mi]) &&
       simple(row[mi]) === simple(r[1]) &&
       dateKey(row[di]) &&

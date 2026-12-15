@@ -10,6 +10,8 @@ import { narrate } from "./sound.js";
 export function substitute(text, names) {
   const map = new Map();
   let number = 1;
+  // Aliases already in the text, found in one pass rather than one search each.
+  const taken = new Set(text.match(/\[Private \d+\]/g));
   const terms = [...new Set(names.map((s) => s.trim()).filter(Boolean))].sort((a, b) => b.length - a.length);
   const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, "\\$&");
   const contacts = maskPattern(text).source;
@@ -17,7 +19,7 @@ export function substitute(text, names) {
   const copy = text.replace(pattern, (match) => {
     const key = match.toLowerCase();
     if (!map.has(key)) {
-      while (text.includes("[Private " + number + "]")) number++;
+      while (taken.has("[Private " + number + "]")) number++;
       map.set(key, { alias: "[Private " + number + "]", match });
       number++;
     }
@@ -66,13 +68,17 @@ async function privateCopy(ctx, pages) {
 }
 
 export function compareLines(pages, items, suggestions) {
+  // Split and lowercase each page once rather than once per item.
+  const split = pages.map((p) => p.text.split(/\n/).map((l) => [l, l.toLowerCase()]));
   return items
     .map((term) => {
       const tokens = term.toLowerCase().split(/\s+/);
       return [
         term,
-        ...pages.map((p) => {
-          const lines = p.text.split(/\n/).filter((l) => tokens.every((t) => l.toLowerCase().includes(t)));
+        ...pages.map((p, k) => {
+          const lines = split[k]
+            .filter(([, l]) => tokens.every((t) => l.includes(t)))
+            .map(([l]) => l);
           const suggested = suggestions?.get(term)?.get(p);
           if (!lines.length && suggested) return p.name + " — Possible match · " + suggested;
           return (
@@ -300,11 +306,16 @@ function search(ctx, pages) {
     list = el("div", "wf-list"),
     out = el("div");
   // Overlap adjacent chunks so a match across a boundary remains quotable.
-  const passages = [];
+  // Lowercase each passage once, not on every search.
+  const passages = [],
+    lower = [];
   for (const p of pages) {
     for (let i = 0; i < p.text.length; i += 540) {
       const text = p.text.slice(i, i + 640).trim();
-      if (text) passages.push({ ...p, text });
+      if (text) {
+        passages.push({ ...p, text });
+        lower.push(text.toLowerCase());
+      }
       if (i + 640 >= p.text.length) break;
     }
   }
@@ -334,7 +345,7 @@ function search(ctx, pages) {
     }
     const ranked = passages
       .map((p, i) => {
-        const s = p.text.toLowerCase();
+        const s = lower[i];
         const score = semantic
           ? vectors[i].reduce((sum, v, j) => sum + v * target[j], 0)
           : s.includes(q)
