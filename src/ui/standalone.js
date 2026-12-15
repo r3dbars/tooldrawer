@@ -20,7 +20,9 @@ async function syncPage(id, name) {
   if (storageEl) {
     const parent = storageEl.parentElement;
     const audio = id === "voice" || id === "transcribe";
-    if (audio && parent?.tagName !== "DETAILS") {
+    if (audio && parent?.tagName === "DETAILS") {
+      parent.open = false;
+    } else if (audio) {
       if (!storageDetails) {
         storageDetails = document.createElement("details");
         const summary = document.createElement("summary");
@@ -31,7 +33,7 @@ async function syncPage(id, name) {
       storageDetails.open = false;
       storageEl.replaceWith(storageDetails);
       storageDetails.append(storageEl);
-    } else if (!audio && parent?.tagName === "DETAILS") {
+    } else if (parent?.tagName === "DETAILS") {
       parent.replaceWith(storageEl);
     }
   }
