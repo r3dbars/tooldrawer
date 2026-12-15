@@ -3,6 +3,7 @@ import { classifyIntent } from "../tools/intent-category.js";
 import { assetBase } from "../tools/examples.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";
+import { websiteApps, exactApp } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { takeAudio } from "./handoff.js";
@@ -354,8 +355,12 @@ function applyQueryPrefill(route) {
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
 // Keep both deep links and their drafts, including the original MCP actions.
+// Keep deep links mountable while limiting browsing and suggestions on the site.
+const site = typeof __SITE_BUILD__ !== "undefined";
+const drawerTools = site ? Object.keys(websiteApps).map(toolById) : TOOL_REGISTRY;
+const drawerTool = id => drawerTools.find(t => t.id === id);
 const voiceModes = document.getElementById("voiceModes");
-const hasVoiceModes = toolById("voice") && toolById("audiobook");
+const hasVoiceModes = drawerTool("voice") && drawerTool("audiobook");
 for (const button of voiceModes.children) {
   button.onclick = (event) => {
     if (button.dataset.voiceMode === state.activeTab) return;
@@ -385,7 +390,7 @@ function syncSwitcher(tabId) {
   introEl.querySelector("h1").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = narration ? "" : def.blurb + ".";
   switchIconEl.innerHTML = toolIcon(def.id);
-  const ready = TOOL_REGISTRY.length;
+  const ready = drawerTools.length;
   switchBtn.setAttribute(
     "aria-label",
     `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
@@ -409,12 +414,12 @@ function finePointer() {
   return Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches);
 }
 
-const matchesDrawer = t => toolMatchesQuery(t, state.drawerQuery, state.drawerIntent);
+const matchesDrawer = t => state.drawerExact ? t.id === state.drawerExact : toolMatchesQuery(t, state.drawerQuery, state.drawerIntent);
 const drawerVisible = (list) =>
   list.filter(t => toolInCategory(t, state.drawerCat) && matchesDrawer(t));
 
 function renderDrawerCats() {
-  drawerCats.innerHTML = TOOL_CATEGORIES.map(
+  drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => !site || c.id === "all" || drawerTools.some(t => t.category === c.id)).map(
     (c) =>
       `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="false">${escapeHtml(
         c.label
@@ -423,8 +428,9 @@ function renderDrawerCats() {
 }
 
 function syncDrawerCats() {
-  const all = TOOL_REGISTRY.filter(matchesDrawer);
-  state.suggestions = all.length ? [] : fallbackTools(state.drawerQuery).map(toolById).filter(Boolean);
+  if (site) state.drawerExact = exactApp(state.drawerQuery);
+  const all = drawerTools.filter(matchesDrawer);
+  state.suggestions = all.length ? [] : fallbackTools(state.drawerQuery, site ? websiteApps : undefined).map(drawerTool).filter(Boolean);
   all.push(...state.suggestions);
   drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
     const cat = b.dataset.cat;
@@ -453,7 +459,7 @@ function liveRow(t, i) {
 function renderDrawerList() {
   const live = state.suggestions.length
     ? state.suggestions.filter(t => toolInCategory(t, state.drawerCat))
-    : drawerVisible(TOOL_REGISTRY);
+    : drawerVisible(drawerTools);
 
   drawerCount.textContent = live.length === 1 ? "1 tool" : live.length + " tools";
   let html = "";
@@ -465,7 +471,7 @@ function renderDrawerList() {
     const q = state.drawerQuery.trim();
     html = `<div class="dr-empty">
       <b>${q ? `Nothing in the drawer for "${escapeHtml(q)}" yet` : "Nothing in this drawer yet"}</b>
-      <span>Try voice, transcribe, photo, or privacy.</span>
+      <span>Try voice, transcribe or photo.</span>
       <button type="button" class="hw-btn" data-drawer-reset>Show all tools</button>
     </div>`;
   }
@@ -543,7 +549,7 @@ function openDrawer(opener = document.activeElement) {
   state.suggestions = [];
   state.drawerCat = "all";
   drawerSearch.value = "";
-  state.drawerKb = Math.max(0, TOOL_REGISTRY.findIndex((t) => t.id === state.activeTab));
+  state.drawerKb = Math.max(0, drawerTools.findIndex((t) => t.id === state.activeTab));
   syncDrawerCats();
   renderDrawerList();
   syncDrawerBrowse();

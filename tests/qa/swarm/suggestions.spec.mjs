@@ -13,7 +13,7 @@ for (const surface of ["home", "drawer"]) {
     const items = page.locator(home ? "#liveGroup a[data-tool]:visible" : "#drawerList button[data-tool]:visible");
     const visible = () => items.evaluateAll(els => els.map(el => el.dataset.tool));
     const initial = await visible();
-    expect(initial).toHaveLength(43);
+    expect(initial).toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale"]);
     await search.fill("How do I get my iPhone to read directions I copied at half speed?");
     await expect(page.getByText("Suggested tools", { exact: true })).toBeVisible();
     expect((await visible())[0]).toBe("voice");
@@ -29,12 +29,14 @@ for (const surface of ["home", "drawer"]) {
         const matches = Array.from(document.querySelectorAll(selector)).filter(el => !el.hidden).map(el => el.dataset.tool);
         return { expected, query, matches };
       });
-    }, cases);
+    }, cases.filter(([id]) => initial.includes(id)));
+    expect(results).toHaveLength(100);
+    expect(results.every(r => r.matches.every(id => initial.includes(id)))).toBe(true);
     const found = results.filter(row => row.matches.includes(row.expected)).length;
     const empty = results.filter(row => !row.matches.length).length;
     await info.attach("discovery.json", { contentType: "application/json", body: JSON.stringify({ found, empty, results }) });
-    expect(found).toBeGreaterThanOrEqual(210);
-    expect(empty).toBeLessThanOrEqual(10);
+    expect(found).toBeGreaterThanOrEqual(84);
+    expect(empty).toBeLessThanOrEqual(4);
     await search.fill("");
     expect(await visible()).toEqual(initial);
   });

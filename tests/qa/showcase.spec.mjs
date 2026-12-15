@@ -4,14 +4,14 @@ async function returningVisitor(page) {
   await page.addInitScript(() => localStorage.setItem("td-intro-seen", "1"));
 }
 
-async function pauseHome(page) {
+async function pauseHome(page, path = "/") {
   await page.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
   await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
-  await page.goto("/");
+  await page.goto(path);
 }
 
 async function pauseIntro(page) {
-  await pauseHome(page);
+  await pauseHome(page, "/?tour=1");
   await expect(page.locator(".word.running")).toBeVisible();
 }
 
@@ -196,14 +196,16 @@ test("@showcase the title and square drawer icons share rounded outer corners", 
   }
 });
 
-test("@showcase the logo alone does not count as a completed visit", async ({ page }) => {
+test("@showcase the tour is optional and a refresh opens the five tools", async ({ page }) => {
   await pauseIntro(page);
   await expect(page.locator(".skip")).toBeInViewport();
   await page.clock.fastForward(5650);
   await expect(page.locator(".opening")).toBeVisible();
   expect(await page.evaluate(() => localStorage.getItem("td-intro-seen"))).toBeNull();
   await page.reload();
-  await expect(page.locator(".word.running")).toBeVisible();
+  await expect(page.locator("#liveGroup a")).toHaveCount(5);
+  await expect(page.locator("#story")).toBeHidden();
+  await page.locator(".tour").click();
   await page.locator(".skip").press("Enter");
   await expect(page.locator(".welcome h1")).toBeFocused();
   await page.reload();
@@ -306,7 +308,7 @@ test("@showcase @mobile hide the sample address, verify the saved pixels and und
 
 test("@showcase @mobile three real sample exports and a return to the same home", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await page.goto("/?tour=1");
   await expect(page.locator(".hero")).toBeHidden();
   await expect(page.locator(".opening")).toBeVisible();
   await page.locator('.previews [aria-controls="narrate"]').click();
@@ -393,7 +395,7 @@ test.describe("@showcase @mobile phone opening", () => {
 });
 
 test("@showcase the question types, the reply arrives and scrolling connects the demo", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?tour=1");
   await expect(page.locator(".word.running")).toBeVisible();
   await page.mouse.wheel(0, 30);
   await expect(page.locator(".opening .type")).toHaveClass(/typing/);
@@ -480,7 +482,7 @@ test("@showcase direct links, browser history, and footer-only Pro link", async 
 
 test("@showcase on a failed canvas the tour still works", async ({ page }) => {
   await page.addInitScript(() => { HTMLCanvasElement.prototype.getContext = () => null; });
-  await page.goto("/");
+  await page.goto("/?tour=1");
   await expect(page.locator(".opening")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(page.locator("#toolSearch")).toBeVisible();

@@ -1,4 +1,5 @@
 import { startMetrics, metric } from "./metrics.js";
+import { websiteApps, exactApp } from "../website.js";
 import { initCatalog } from "./catalog.js";
 import { initShowcase } from "./showcase.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
@@ -226,7 +227,7 @@ import { classifyIntent } from "../tools/intent-category.js";
     const card = closest(e.target, "[data-tool-card]");
     if (card) {
       const info = cardByEl.get(card);
-      if (info?.live) {
+      if (info) {
         // Rank of the first pick after a search: 1-based among visible cards.
         const data = { tool: info.tool };
         if (pickRank && search?.value.trim() && !card.hidden) {
@@ -303,46 +304,34 @@ import { classifyIntent } from "../tools/intent-category.js";
     if (modal && !modal.hidden && closest(e.target, "[data-close]")) { e.preventDefault(); closeModal(); }
   });
 
-  /* Drawer search and filters */
+  /* Website search */
   const cardByEl = new Map();
   const liveByTool = new Map();
-  const liveCards = [];
   const liveEls = [];
   const cardItems = all("[data-tool-card]").map(el => {
-    const live = el.getAttribute("data-status") === "live";
     const item = {
       el,
       hay: el.getAttribute("data-search") || "",
-      cat: el.getAttribute("data-cat") || "",
       tool: el.getAttribute("data-tool") || "",
-      live,
       mark: 0,
     };
     cardByEl.set(el, item);
-    if (live) {
-      liveCards.push(item);
-      liveEls.push(el);
-      liveByTool.set(item.tool, item);
-    }
+    liveEls.push(el);
+    liveByTool.set(item.tool, item);
     return item;
   });
-  let liveOrder = liveCards.slice();
+  let liveOrder = cardItems.slice();
   const showFlags = new Uint8Array(cardItems.length);
   const intentCache = new Map();
   const search = byId("toolSearch");
   const clear = byId("clearSearch");
-  const pills = all("[data-filter]");
-  const pillCats = pills.map(p => p.getAttribute("data-filter"));
-  let activePill = pills[0];
   const liveGroup = byId("liveGroup");
-  const soonGroup = byId("soonGroup");
   const hint = byId("suggestionLabel");
   const emptyEl = byId("drawerEmpty");
   const emptyQ = byId("emptyQuery");
-  const soonCount = byId("soonCount");
   const statusEl = byId("drawerStatus");
-  let cat = "all", pickRank = false, orderStamp = 0, lastOrderKey = "";
-  let lastEmptyQ = emptyQ?.textContent, lastSoonCount = soonCount?.textContent, lastStatus = statusEl?.textContent;
+  let pickRank = false, orderStamp = 0, lastOrderKey = "";
+  let lastEmptyQ = emptyQ?.textContent, lastStatus = statusEl?.textContent;
   function resolveIntent(q) {
     if (!q) return null;
     if (intentCache.has(q)) return intentCache.get(q);
@@ -358,12 +347,12 @@ import { classifyIntent } from "../tools/intent-category.js";
     const q = query.toLowerCase();
     const tokens = q ? q.split(/\s+/) : null;
     const tLen = tokens ? tokens.length : 0;
-    const intent = resolveIntent(q);
-    const allCat = cat === "all";
-    let live = 0, soon = 0;
+    const exact = q && exactApp(q);
+    const intent = exact || resolveIntent(q);
+    let live = 0;
     for (let i = 0; i < cardItems.length; i++) {
       const item = cardItems[i];
-      let show = allCat || item.cat === cat;
+      let show = !exact || exact === item.tool;
       if (show && tLen && item.tool !== intent) {
         const hay = item.hay;
         if (tLen === 1) show = hay.indexOf(tokens[0]) !== -1;
@@ -374,11 +363,10 @@ import { classifyIntent } from "../tools/intent-category.js";
         }
       }
       showFlags[i] = show ? 1 : 0;
-      if (show) { if (item.live) live++; else soon++; }
+      if (show) live++;
     }
-    // Preserve explicit filters and literal matches. Only suggest tools if
-    // the search would otherwise leave the visitor with nothing to open.
-    const guesses = live || soon || !allCat || tLen < 2 ? null : fallbackTools(q);
+    // Only suggest tools when there are no literal matches.
+    const guesses = live || tLen < 2 ? null : fallbackTools(q, websiteApps);
     const gLen = guesses ? guesses.length : 0;
     hide(hint, !gLen);
     // Put the matching task first (e.g. Cutout before Clean Audio for
@@ -387,7 +375,7 @@ import { classifyIntent } from "../tools/intent-category.js";
     const pLen = priority ? priority.length : 0;
     if (gLen) {
       for (let g = 0; g < cardItems.length; g++) {
-        if (cardItems[g].live) showFlags[g] = guesses.indexOf(cardItems[g].tool) !== -1 ? 1 : 0;
+        showFlags[g] = guesses.indexOf(cardItems[g].tool) !== -1 ? 1 : 0;
       }
       live = gLen;
     }
@@ -404,31 +392,24 @@ import { classifyIntent } from "../tools/intent-category.js";
           const hit = liveByTool.get(priority[p]);
           if (hit && hit.mark !== stamp) { hit.mark = stamp; liveOrder.push(hit); orderedEls.push(hit.el); }
         }
-        for (let j = 0; j < liveCards.length; j++) {
-          if (liveCards[j].mark !== stamp) { liveOrder.push(liveCards[j]); orderedEls.push(liveCards[j].el); }
+        for (let j = 0; j < cardItems.length; j++) {
+          if (cardItems[j].mark !== stamp) { liveOrder.push(cardItems[j]); orderedEls.push(cardItems[j].el); }
         }
       } else {
-        liveOrder = liveCards.slice();
+        liveOrder = cardItems.slice();
         orderedEls = liveEls;
       }
       liveGroup.append(...orderedEls);
       liveGroup.dataset.ranked = pLen ? "1" : "";
     }
     hide(liveGroup, live === 0);
-    if (soonGroup) {
-      hide(soonGroup, soon === 0);
-      const openSoon = !!q || !allCat;
-      if (soonGroup.open !== openSoon) soonGroup.open = openSoon;
-    }
-    hide(emptyEl, live + soon > 0);
+    hide(emptyEl, live > 0);
     if (emptyQ) {
       const nextEmptyQ = query ? "\u201c" + query + "\u201d" : "that";
       if (nextEmptyQ !== lastEmptyQ) emptyQ.textContent = lastEmptyQ = nextEmptyQ;
     }
-    const nextSoonCount = String(soon);
-    if (nextSoonCount !== lastSoonCount) soonCount.textContent = lastSoonCount = nextSoonCount;
     if (statusEl) {
-      const nextStatus = gLen ? live + " suggested tools" : q || !allCat ? live + " available now" + (soon ? ", " + soon + " in the works" : "") : "";
+      const nextStatus = gLen ? live + " suggested tools" : q ? live + " available now" : "";
       if (nextStatus !== lastStatus) statusEl.textContent = lastStatus = nextStatus;
     }
   }
@@ -470,31 +451,6 @@ import { classifyIntent } from "../tools/intent-category.js";
       if (e.key === "Escape" && search.value) { e.preventDefault(); clearQuery(); }
     });
   }
-  pills.forEach((p, i) => {
-    p.addEventListener("keydown", e => {
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
-      let index = i;
-      if (e.key === "ArrowLeft") index--;
-      else if (e.key === "ArrowRight") index++;
-      else if (e.key === "Home") index = 0;
-      else if (e.key === "End") index = pills.length - 1;
-      else return;
-      e.preventDefault();
-      const next = pills[(index + pills.length) % pills.length];
-      next.focus();
-      next.click();
-    });
-    p.addEventListener("click", () => {
-      cat = pillCats[i];
-      if (activePill !== p) {
-        activePill?.setAttribute("aria-pressed", "false");
-        p.setAttribute("aria-pressed", "true");
-        activePill = p;
-      }
-      apply();
-    });
-  });
-
   if (!/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "")) {
     for (const el of all("[data-kbd]")) el.textContent = "Ctrl K";
   }
@@ -506,7 +462,7 @@ import { classifyIntent } from "../tools/intent-category.js";
   }
   byId("resetSearch").addEventListener("click", () => {
     search.value = "";
-    pills[0].click();
+    apply();
     focusSearch();
   });
 
@@ -589,10 +545,10 @@ import { classifyIntent } from "../tools/intent-category.js";
     if (modal && !modal.hidden) return;
     const file = [...(e.dataTransfer?.files || [])].find(isAudio);
     if (!file) { toast("That one is not audio. Try an MP3, M4A, WAV, or a video clip."); return; }
-    toast("Opening Transcribe with " + file.name);
+    toast("Opening Speech to Text with " + file.name);
     stash(file).then(
       token => { location.href = "/transcribe#handoff=" + token; },
-      () => toast("Could not open that file here. Open Transcribe and choose the file directly."),
+      () => toast("Could not open that file here. Open Speech to Text and choose the file directly."),
     );
   });
   addEventListener("blur", endDrag, { passive: true });

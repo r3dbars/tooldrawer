@@ -92,8 +92,11 @@ test("renderLandingPage preserves origin normalization, JSON-LD, showcase markup
     assert.ok(ldMatch);
     const ld = JSON.parse(ldMatch[1]);
     assert.equal(ld["@graph"][0]["@id"], `${origin}/#website`);
-    assert.equal(ld["@graph"][1].itemListElement.length, LIVE_TOOLS.length);
-    assert.equal(ld["@graph"][1].itemListElement[0].url, origin + LIVE_TOOLS[0].path);
+    assert.deepEqual(ld["@graph"][1].itemListElement.map(t => [t.url, t.name]), [
+      [origin + "/voice", "Text to Speech"], [origin + "/transcribe", "Speech to Text"],
+      [origin + "/cutout", "Background Remover"], [origin + "/clean-audio", "Audio Enhancer"],
+      [origin + "/upscale", "Image Upscaler"],
+    ]);
   }
   assert.equal(renderLandingPage("https://tooldrawer.app"), canonical);
 
@@ -191,7 +194,7 @@ test("injectAppRouteMeta handles all live tools, custom origins, and synthetic t
 
   const conflictOut = injectAppRouteMeta(conflictBeforeHead, "/transcribe", "https://tooldrawer.app");
   assert.ok(conflictOut.startsWith('<body class="standalone"><title>'));
-  assert.ok(conflictOut.includes("<h1>Transcribe</h1>"));
+  assert.ok(conflictOut.includes("<h1>Speech to Text</h1>"));
 
   assert.equal(injectAppRouteMeta(plainText, "/voice", "https://tooldrawer.app"), plainText);
 

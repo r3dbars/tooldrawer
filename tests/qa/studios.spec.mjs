@@ -76,8 +76,8 @@ for (const { id, path } of DRAWERS) {
       expect((await save("Save TXT", /\.txt$/)).toString()).toBe(await area.inputValue());
       await click("Text to Speech");
       await expect(page.locator("#v-reader")).toHaveText("Two lemons and a lime.");
-      await page.locator("#toolSwitch").click();
-      await page.locator('.dr-item[data-tool="extract"]').click();
+      await page.goBack();
+      await expect(page).toHaveURL("/extract");
     }
     if (id === "cutout") {
       const slider = p.getByLabel("Reveal original photo");

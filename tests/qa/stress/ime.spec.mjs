@@ -41,13 +41,13 @@ test("@site @keyboard IME Enter confirms drawer search text without switching to
   await page.goto("/voice");
   await page.locator("#toolSwitch").click();
   const search = page.locator("#drawerSearch");
-  await confirmCandidate(search, "receipts");
+  await confirmCandidate(search, "upscale");
   expect(new URL(page.url()).pathname).toBe("/voice");
   await expect(search).toBeFocused();
-  await expect(search).toHaveValue("receipts");
-  await expect(page.locator('.dr-item[data-tool="spreadsheet"]')).toBeVisible();
+  await expect(search).toHaveValue("upscale");
+  await expect(page.locator('.dr-item[data-tool="upscale"]')).toBeVisible();
 
   // Once composition has ended, a separate Enter should choose the result.
   await search.press("Enter");
-  await expect(page).toHaveURL(/\/spreadsheet$/);
+  await expect(page).toHaveURL(/\/upscale$/);
 });

@@ -23,11 +23,15 @@ test("@redact rapid tool switches keep file edits without idle model downloads",
   const edit = "Reviewed contact: [redacted]";
   await review.fill(edit);
 
-  for (const tool of ["voice", "transcribe", "redact"]) {
+  for (const tool of ["voice", "transcribe"]) {
     await page.locator("#toolSwitch").click();
     await page.locator(`.dr-item[data-tool="${tool}"]`).click();
     await expect(panel).toHaveAttribute("data-panel", tool);
   }
+
+  await page.goBack();
+  await page.goBack();
+  await expect(panel).toHaveAttribute("data-panel", "redact");
 
   // Allow delayed warm-up requests to surface after the last switch.
   await page.waitForTimeout(3000);

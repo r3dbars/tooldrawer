@@ -1,6 +1,7 @@
 // ToolDrawer landing page for GET /.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
+import { websiteApps } from "../website.js";
 import { hero, navigation, shortcuts, welcome } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
@@ -9,8 +10,6 @@ import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
 import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, INVITES, LIBRARY_PROMPT } from "../connectors.js";
-
-const CATEGORIES = ["Audio", "Images", "Text", "Privacy"];
 
 const ESC_TEST = /[&<>"']/;
 const ESC_ALL = /[&<>"']/g;
@@ -85,19 +84,11 @@ function liveCard(t, index) {
   const priority = index < 2 ? "" : ' fetchpriority="low"';
   const file = esc(t.art) + ".webp";
   const art = t.art ? `<img src="/art/${file}" srcset="/art/grid/${file} 204w, /art/${file} 360w" sizes="(max-width:960px) 68px, 78px" alt="" width="360" height="360" loading="lazy" decoding="async"${priority}>` : "";
-  return `<a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-status="live" data-cat="${esc(t.category.toLowerCase())}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.fullName)}">
+  return `<a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.name)}">
   <h2>${esc(t.name)}</h2>
   <p>${esc(t.tagline)}</p>
   ${art}
 </a>`;
-}
-
-function soonCard(t) {
-  return `<article class="tool soon" data-tool-card data-tool="${esc(t.id)}" data-status="soon" data-cat="${esc(t.category.toLowerCase())}" data-search="${esc(searchText(t))}">
-  ${t.art ? `<img src="/art/${esc(t.art)}.webp" alt="" width="24" height="24" loading="lazy">` : ""}
-  <h3>${esc(t.fullName)}</h3>
-  <p>${esc(t.tagline)}</p>
-</article>`;
 }
 
 const CSS = `
@@ -147,15 +138,9 @@ button{font-family:inherit}
 .clear svg{width:22px;padding:3px;border-radius:50%;background:#efede8;stroke-width:2.4}
 .clear:is(:hover,:focus-visible) svg{color:white;background:var(--ink)}
 #drawer{scroll-margin-top:68px}
-.pills{gap:4px}
-.pill-btn{appearance:none;min-width:44px;min-height:44px;border:0;background:none;color:#504f4d;font:550 16px var(--sans);letter-spacing:-.025em;cursor:pointer;padding:0 17px;border-radius:100px;white-space:nowrap;transition:background .18s,color .18s,transform .15s var(--ease)}
-@media(hover:hover){.pill-btn:hover{background:#ebe9e3}}
-.pill-btn[aria-pressed=true]{background:#5421e2;color:#fff;box-shadow:inset 0 1px 0 #ffffff20,0 2px 3px #291b0a12}
-.pill-btn:active{transform:scale(.96)}
-.grid-live,.grid-soon{display:grid;gap:16px}
-.grid-live{grid-template-columns:repeat(4,minmax(0,1fr))}
-.live{display:flex;flex-direction:column;text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:22px;padding:20px 21px 24px;box-shadow:0 3px 0 #43277108;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
-.live h2{font-size:clamp(21px,2vw,26px);font-weight:750;letter-spacing:-.05em;line-height:1.12;margin:0;overflow-wrap:anywhere}
+.grid-live{display:grid;gap:14px;grid-template-columns:repeat(5,minmax(0,1fr))}
+.live{display:flex;flex-direction:column;text-decoration:none;background:#fff;border:1px solid var(--line);border-radius:22px;padding:20px 17px 22px;box-shadow:0 3px 0 #43277108;transition:border-color .2s,transform .2s var(--ease),box-shadow .2s}
+.live h2{font-size:clamp(19px,1.65vw,22px);font-weight:750;letter-spacing:-.05em;line-height:1.12;margin:0;overflow-wrap:anywhere}
 .live p{font-size:16px;line-height:1.35;letter-spacing:-.025em;color:#655e77;margin:6px 0 0;text-wrap:pretty}
 .live img{order:-1;width:78px;height:78px;object-fit:contain;margin:0 0 16px -3px;border-radius:26%;box-shadow:0 5px 6px -5px #34187754}
 @media(hover:hover){
@@ -164,17 +149,10 @@ button{font-family:inherit}
   .live:hover img{transform:rotate(-4deg) scale(1.06)}
   .live:active{transform:translateY(1px);box-shadow:none}
 }
-#soonGroup{margin-top:22px;border-top:1px solid var(--line-2)}
 summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;font-weight:570;letter-spacing:-.02em;padding:17px 4px}
 summary::-webkit-details-marker{display:none}
 summary:before{content:"";width:9px;height:9px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);transition:transform .2s}
 details[open] summary:before{transform:translateY(2px) rotate(225deg)}
-#soonCount{background:#eae8e3;border-radius:16px;padding:2px 9px;font-size:13px}
-.grid-soon{grid-template-columns:repeat(3,minmax(0,1fr));padding-bottom:22px;gap:18px 32px}
-.soon{display:grid;grid-template-columns:26px 1fr;gap:5px 10px;padding:12px 0}
-.soon h3{grid-column:2}
-.soon h3,.soon p{margin:0;letter-spacing:-.022em;font-size:16px}
-.soon p{grid-column:2;color:#5d5b56;font-size:14px}
 .empty{text-align:center;padding:40px 0 64px;overflow-wrap:anywhere}
 .empty button{margin-top:14px}
 .empty b{display:block;letter-spacing:-.025em;font-size:18px}
@@ -269,13 +247,9 @@ html.is-dragging .drop-veil{display:grid}
   .sheet{padding:0 26px 26px;border-radius:26px;opacity:0;transform:translateY(14px) scale(.98);transition:transform .26s var(--ease),opacity .2s;box-shadow:0 40px 80px -30px rgba(0,0,0,.45)}
 }
 @media(max-width:930px){
-  .grid-live{grid-template-columns:repeat(3,minmax(0,1fr))}
   .grid-live{gap:12px}
-  .pill-btn{font-size:15px;padding-inline:13px}
-  .grid-soon{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media(max-width:650px){
-  .grid-live{grid-template-columns:repeat(2,minmax(0,1fr))}
   .search{height:48px;padding-left:13px}
   .search kbd{display:none}
 }
@@ -283,14 +257,7 @@ html.is-dragging .drop-veil{display:grid}
   .wrap{width:calc(100% - 36px)}
   .search{width:100%;max-width:none;gap:10px;border-radius:13px}
   .search input{font-size:16px}
-  .pills{width:100%;justify-content:space-between;gap:0}
-  .pill-btn{padding:0 min(2vw,12px);font-size:clamp(13px,3.65vw,15px)}
   .grid-live{gap:11px}
-  .live{padding:13px 14px 17px;border-radius:17px}
-  .live h2{font-size:clamp(16px,4.9vw,22px)}
-  .live p{font-size:14px;margin:4px 0 0}
-  .live img{width:60px;height:60px;margin:0 0 10px -2px}
-  .grid-soon{grid-template-columns:1fr;gap:0}
   dialog{padding:22px}
   .sheet{padding-inline:14px}
 }
@@ -310,7 +277,6 @@ html.is-dragging .drop-veil{display:grid}
 }
 @media(max-width:365px){
   .wrap{width:calc(100% - 26px)}
-  .pill-btn{padding-inline:1.45vw}
   .sheet-head h2{font-size:20px}
   .app{font-size:13px}
 }
@@ -325,24 +291,18 @@ html.is-dragging .drop-veil{display:grid}
 
 // ---------- Static fragments (computed once at module load) ----------
 
-const LIVE_TOOLS = TOOLS_CATALOG.filter((t) => t.status === "live");
-const SOON_TOOLS = TOOLS_CATALOG.filter((t) => t.status !== "live");
+const LIVE_TOOLS = Object.entries(websiteApps).map(([id, name]) => {
+  const tool = TOOLS_CATALOG.find(t => t.id === id && t.status === "live");
+  if (!tool) throw new Error("Missing website app " + id);
+  return { ...tool, name, tags: [...tool.tags, tool.name] };
+});
 const DEEP_LINKS = deepLinks(HOSTED_MCP_URL);
 
-const TITLE = "ToolDrawer | Free tools for Claude, ChatGPT and coding agents";
+const TITLE = "ToolDrawer | Free AI tools for audio and images";
 const DESCRIPTION =
-  `Use ${LIVE_TOOLS.length} free tools in your browser or connect them to your AI. Edit audio, images and documents on your device. No ToolDrawer account needed.`;
-
-const PILLS_HTML = [
-  `<button type="button" class="pill-btn" data-filter="all" aria-pressed="true">All tools</button>`,
-  ...CATEGORIES.map(
-    (c) =>
-      `<button type="button" class="pill-btn" data-filter="${esc(c.toLowerCase())}" aria-pressed="false">${esc(c)}</button>`
-  ),
-].join("");
+  "Turn text into speech, transcribe or clean up audio, remove backgrounds and enlarge images on your device. Free to use without an account.";
 
 const LIVE_CARDS_HTML = LIVE_TOOLS.map(liveCard).join("");
-const SOON_CARDS_HTML = SOON_TOOLS.map(soonCard).join("");
 
 const CLI_ROWS_HTML = CLI_COMMANDS.map(
   (c) => `<div class="cli-row">
@@ -456,7 +416,7 @@ const HEAD_P3 = `${shareImage}">
 
 const BODY_PRE_YEAR = `</script>
 <style>${CSS}</style>
-<noscript><style>.mast .tour,.browse .search,.pills,.foot [data-how],.foot button{display:none}.action-track{position:static}</style></noscript>
+<noscript><style>.mast .tour,.browse .search,.foot [data-how],.foot button{display:none}.action-track{position:static}</style></noscript>
 <script>
 // Keep the catalog usable with no script, a failed bundle or blocked storage.
 try {
@@ -467,7 +427,7 @@ try {
     url.searchParams.delete("tour");
     history.replaceState(null, "", url);
   }
-  if (!location.hash && (replay || !localStorage.getItem("td-intro-seen")) &&
+  if (replay && !location.hash &&
       performance.getEntriesByType("navigation")[0]?.type !== "back_forward") {
     root.dataset.arrival = matchMedia("(prefers-reduced-motion: reduce)").matches ? "tour" : "splash";
     window.tdIntroTimeout = setTimeout(() => {
@@ -488,7 +448,7 @@ ${navigation}
   <div class="wrap action-track"><a class="btn" href="/docs" data-open-add aria-haspopup="dialog">Add to your AI</a></div>
   <div class="wrap">
   <section id="drawer" aria-label="Tool drawer">
-    <h2>${LIVE_TOOLS.length} free tools</h2>
+    <h2>Free AI tools</h2>
     <div class="browse">
       <div class="search" role="search">
         <label class="search-hit" for="toolSearch"><span class="sr">Search tools</span></label>${MAG}
@@ -496,15 +456,10 @@ ${navigation}
         <kbd data-kbd aria-hidden="true">&#8984;K</kbd>
         <button type="button" id="clearSearch" class="clear" aria-label="Clear search" hidden>${CLOSE}</button>
       </div>
-      <div class="pills" role="group" aria-label="Filter by category">${PILLS_HTML}</div>
     </div>
     <p class="sr" id="drawerStatus" role="status"></p>
     <p id="suggestionLabel" hidden>Suggested tools</p>
     <div class="grid-live" id="liveGroup">${LIVE_CARDS_HTML}</div>
-    <details id="soonGroup"${SOON_TOOLS.length ? "" : " hidden"}>
-      <summary>In the works <span id="soonCount">${SOON_TOOLS.length}</span></summary>
-      <div class="grid-soon">${SOON_CARDS_HTML}</div>
-    </details>
     <div class="empty" id="drawerEmpty" hidden>
       <b>No tools found for <span id="emptyQuery">that</span>.</b>
       <button type="button" id="resetSearch" class="btn btn-ink">Show all tools</button>
@@ -527,7 +482,7 @@ ${navigation}
       </details>
       <details>
         <summary>Where do my files go?</summary>
-        <p>Files you open inside a tool stay on your device. ${esc(PRIVACY_TIP)} Some features need an internet connection. For example, Transcribe sends the video ID to ToolDrawer to find YouTube captions. <a href="/privacy">Read the privacy policy</a>.</p>
+        <p>Files you open inside a tool stay on your device. ${esc(PRIVACY_TIP)} Some features need an internet connection. For example, Speech to Text sends the video ID to ToolDrawer to find YouTube captions. <a href="/privacy">Read the privacy policy</a>.</p>
       </details>
       <details>
         <summary>Is ToolDrawer free?</summary>
@@ -644,7 +599,7 @@ const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></di
 </div>
 
 <div class="drop-veil" aria-hidden="true">
-  <div><img src="/art/transcribe.webp" width="80" height="80" alt="" loading="lazy"><b>Let go to open Transcribe</b><span>Your file stays on this device.</span></div>
+  <div><img src="/art/transcribe.webp" width="80" height="80" alt="" loading="lazy"><b>Let go to open Speech to Text</b><span>Your file stays on this device.</span></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

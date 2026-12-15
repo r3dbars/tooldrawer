@@ -267,24 +267,27 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
  * Search the drawer by plain keywords.
  * Blank queries return everything: live tools first, then the ones in the workshop.
  */
-export function searchCatalog(query) {
+export function searchCatalog(query, scope) {
   const raw = typeof query === "string" ? query : "";
   const phrase = normalize(raw);
-  const base = { query: raw, totalLive: live.length, totalCatalog: TOOLS_CATALOG.length };
+  // Rank against the choices on screen so a hidden tool cannot set the threshold.
+  const available = scope ? live.filter(t => scope[t.id]) : live;
+  const base = { query: raw, totalLive: available.length, totalCatalog: scope ? available.length : TOOLS_CATALOG.length };
 
   // An exact MCP name identifies one drawer, even when its words match other tools.
-  const direct = live.find((entry) => entry.mcpToolName === phrase || entry.name.toLowerCase() === phrase);
+  const direct = available.find((entry) => entry.mcpToolName === phrase || entry.name.toLowerCase() === phrase);
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [] };
 
   const tokens = [...new Set(tokenize(expandPhrases(raw)))].map((token) => ({ token, root: stem(token) }));
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.
   if (!phrase || !tokens.length) {
-    return { ...base, liveMatches: [...live], upcomingMatches: [...soon] };
+    return { ...base, liveMatches: [...available], upcomingMatches: scope ? [] : [...soon] };
   }
 
   searchIndex ??= TOOLS_CATALOG.map(indexTool);
   const preferred = workflowIntent(raw) || visualIntent(phrase);
-  const scored = searchIndex.map(tool => {
+  const index = scope ? searchIndex.filter(t => scope[t.entry.id]) : searchIndex;
+  const scored = index.map(tool => {
     const match = scoreTool(tool, tokens, phrase);
     if (tool.entry.id === preferred) match.score += 35;
     else if (tool.entry.workflow) match.score *= .5;

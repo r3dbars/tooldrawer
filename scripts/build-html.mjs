@@ -2,7 +2,6 @@ import { compactChat } from "./compact-chat.mjs";
 import { toolWordmark, iconSvg, markSvg, tagline } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
 import { receipt } from "../src/tools/formats.js";
-import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -546,7 +545,6 @@ async function runBuild() {
       .replace("{{tagline}}", () => tagline)
       .replaceAll("{{drawer-t}}", () => markSvg)
       .replaceAll("{{app-icon}}", () => iconSvg.replace("<svg ", '<svg class="app-t" '))
-      .replaceAll("{{count}}", String(TOOLS_CATALOG.filter(t=>t.status==="live").length))
       .replace("{{rows}}", () => JSON.stringify(rows))
       .replaceAll("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
       .replace(/{{icon:(.*?)}}/g, (_,name)=>fs.readFileSync(path.join(root,"public/art/apps",name+".svg"),"utf8").replace("<svg ", '<svg aria-hidden="true" '));

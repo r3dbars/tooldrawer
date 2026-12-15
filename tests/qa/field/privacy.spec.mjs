@@ -55,7 +55,9 @@ test("@privacy Redact and Voice keep typed content out of requests, URLs and web
     window.player.currentTime > 0, null, { timeout: 120_000 });
   await checkPrivacy();
 
-  await switchTo("redact");
+  await page.goBack();
+  await expect(page).toHaveURL("/redact");
+  await checkPrivacy();
   await page.reload();
   await expect(studio.getByLabel("Or paste text to redact…")).toHaveValue("");
   await checkPrivacy();

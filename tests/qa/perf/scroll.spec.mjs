@@ -175,10 +175,10 @@ test("@mobile drawer tracks the CSS box, batches scroll and stays idle below the
   await expect(page.locator(".tour")).toBeVisible();
 });
 
-test("@mobile the full catalog uses the phone artwork and the drag target matches Transcribe", async ({ page }) => {
+test("@mobile the website catalog uses the phone artwork and the drag target matches Transcribe", async ({ page }) => {
   await page.goto("/#drawer");
   const images = page.locator(".grid-live img");
-  expect(await images.count()).toBeGreaterThan(30);
+  await expect(images).toHaveCount(5);
   const mismatches = await images.evaluateAll(async nodes => {
     await Promise.all(nodes.map(image => {
       image.loading = "eager";

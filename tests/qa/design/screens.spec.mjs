@@ -1,4 +1,5 @@
 import { test, expect } from "../fixture.mjs";
+import { websiteApps } from "../../../src/website.js";
 import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
 
 async function capture(page, info, name, panel) {
@@ -30,14 +31,14 @@ if (process.env.QA_DESIGN === "1") {
       test("home", async ({ page }, info) => {
         await page.goto("/#drawer");
         expect(TOOL_REGISTRY).toHaveLength(43);
-        await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(TOOL_REGISTRY.length);
+        await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(5);
         await capture(page, info, "home");
       });
 
       for (const tool of TOOL_REGISTRY) {
         test(tool.label, async ({ page }, info) => {
           await page.goto(tool.path);
-          await expect(page.locator("#toolSwitchName")).toHaveText(tool.label);
+          await expect(page.locator("#toolSwitchName")).toHaveText(websiteApps[tool.id] || tool.label);
           await expect(page.locator("main:visible")).toHaveCount(1);
           await capture(page, info, tool.id);
         });

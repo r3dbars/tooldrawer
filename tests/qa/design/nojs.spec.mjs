@@ -1,4 +1,5 @@
 import { test, expect } from "../fixture.mjs";
+import { websiteApps } from "../../../src/website.js";
 import { guides } from "../../../src/guides.js";
 import { examples } from "../../../src/examples.js";
 import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
@@ -46,7 +47,11 @@ for (const { id, path } of TOOL_REGISTRY) {
         related.add(url.pathname);
       }
     }
-    expect(related.size).toBeGreaterThanOrEqual(2);
+    if (websiteApps[id]) {
+      const others = Object.keys(websiteApps).filter(key => key !== id &&
+        TOOL_REGISTRY.find(t => t.id === key).category === TOOL_REGISTRY.find(t => t.id === id).category);
+      expect(related).toEqual(new Set(others.map(key => "/" + key)));
+    } else expect(related.size).toBeGreaterThanOrEqual(2);
 
     const overflow = await guide.evaluate(async node => {
       await document.fonts.ready;

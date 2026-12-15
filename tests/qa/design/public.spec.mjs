@@ -54,7 +54,6 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
     ]) {
       test(`${label} is readable from the landing footer and links home`, async ({ page }) => {
         await page.goto("/");
-        await page.locator(".skip").click();
         await follow(page, page.locator("footer").getByRole("link", { name: label, exact: true }), path);
         await expect(page).toHaveTitle(title);
         const nav = page.getByRole("navigation", { name: "Primary" });
@@ -70,7 +69,7 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
       await follow(page, page.locator('main a[href="/privacy"]'), "/privacy");
       await follow(page, page.locator('header nav a[href="/terms"]'), "/terms");
       await follow(page, page.locator('footer a[href="/docs"]'), "/docs");
-      for (const [path, label] of [["/voice", "Text to Speech"], ["/transcribe", "Transcribe"]]) {
+      for (const [path, label] of [["/voice", "Text to Speech"], ["/transcribe", "Speech to Text"]]) {
         await follow(page, page.locator(`main a[href="${path}"]`), path);
         await expect(page.locator("#toolSwitchName")).toHaveText(label);
         await expect(page.getByRole("main")).toBeVisible();

@@ -1,3 +1,4 @@
+import { websiteApps } from "./website.js";
 import { workflowGuides } from "./workflow-guides.js";
 import { examples } from "./examples.js";
 
@@ -119,7 +120,7 @@ export const guides = {
     output: "PNG at three times the width and height",
     limit: "Use up to 600,000 pixels, 1,024 pixels per side and 12 MB. Crop larger photos first.",
     linkText: "Enlarge a small photo",
-    title: "Photo Upscaler | Enlarge a Small Image 3×",
+    title: "Image Upscaler | Enlarge a Small Image 3×",
     description: "Enlarge a small photo on your device. Compare the original and enhanced views, adjust edge detail and download a full-size PNG.",
     heading: "How to make a small photo bigger",
     steps: [
@@ -129,7 +130,7 @@ export const guides = {
     ],
     question: "Will this recover missing details?",
     answer: "The model estimates brightness between pixels. It can introduce outlines or change lettering. Check the original for fine print.",
-    related: ["cutout", "erase"],
+    related: ["cutout"],
   },
   cluster: {
     input: "Pasted notes, TXT or Markdown",
@@ -283,14 +284,14 @@ export const guides = {
     ],
     question: "Does playback speed change my download?",
     answer: "The WAV keeps its original speed. Try 0.8× while proofreading to catch missing words, then return to 1× to hear the exported pace.",
-    related: ["audiobook", "transcribe"],
+    related: ["transcribe", "clean-audio"],
   },
   transcribe: {
     input: "MP3, WAV, M4A, OGG, FLAC, video, microphone or YouTube link",
     output: "Plain text or TXT",
     limit: "Choose one recording at a time. Video requires a browser that can decode its audio.",
     linkText: "Transcribe audio",
-    title: "Free Audio to Text Transcription | MP3, M4A & WAV",
+    title: "Free Speech to Text | Transcribe MP3, M4A & WAV",
     description: "Turn a voice memo, meeting recording or microphone input into a text transcript. Transcribe one file at a time in your browser and save a TXT file.",
     heading: "How to transcribe a voice memo",
     steps: [
@@ -300,7 +301,7 @@ export const guides = {
     ],
     question: "Can I get a YouTube transcript?",
     answer: "Choose YouTube and paste a link. ToolDrawer looks for public captions automatically. If that fails, copy the text from Show transcript on YouTube and paste it here. On desktop Chrome or Edge, you can also choose a tab and share its audio. Play the part you want, then stop sharing. Your device transcribes the English speech.",
-    related: ["caption", "clean-audio"],
+    related: ["voice", "clean-audio"],
   },
   redact: {
     input: "Image, PDF, TXT or pasted text",
@@ -324,7 +325,7 @@ export const guides = {
     output: "48 kHz mono WAV",
     limit: "Designed for speech. The export combines stereo channels.",
     linkText: "Clean up audio",
-    title: "Remove Background Noise from Voice Recordings",
+    title: "Audio Enhancer | Remove Background Noise from Voice Recordings",
     description: "Reduce steady background noise in speech with RNNoise. Compare the original and cleaned recording, then save a mono WAV or transcribe it on your device.",
     heading: "How to clean up a noisy recording",
     steps: [
@@ -334,14 +335,14 @@ export const guides = {
     ],
     question: "Will my recording stay in stereo?",
     answer: "Clean Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
-    related: ["transcribe", "clip"],
+    related: ["transcribe", "voice"],
   },
   cutout: {
     input: "One photo such as JPG, PNG or WebP",
     output: "PNG with a transparent, white or dark background",
     limit: "Large photos are scaled to about 3,200 pixels on the longest side.",
     linkText: "Remove a photo background",
-    title: "Free Image Background Remover | Transparent PNG",
+    title: "Free Background Remover | Transparent PNG",
     description: "Remove a photo background locally in your browser. Save a transparent PNG or give the subject a solid white or dark background.",
     heading: "How to make a transparent product photo",
     steps: [
@@ -351,7 +352,7 @@ export const guides = {
     ],
     question: "Will the preview background appear in my PNG?",
     answer: "Only if you choose Save with background. Save transparent PNG keeps the background transparent even when you preview the cutout on White or Dark.",
-    related: ["redact", "extract"],
+    related: ["upscale"],
   },
   extract: {
     input: "One image or PDF",
@@ -462,7 +463,7 @@ function getPageMeta(id) {
     const sep = title.indexOf(" | ");
     meta = {
       title: title + " | ToolDrawer",
-      name: sep === -1 ? title : title.slice(0, sep),
+      name: websiteApps[id] || (sep === -1 ? title : title.slice(0, sep)),
       description,
       path: "/" + id,
       imagePath: "/art/" + id + ".webp",

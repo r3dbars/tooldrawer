@@ -3,7 +3,7 @@ import { test, expect } from "../fixture.mjs";
 const searches = [
   ["remove hiss from my voice memo", "clean-audio"],
   ["shorten pauses", "clean-audio"],
-  ["check a quote in a PDF", "extract"],
+  ["enlarge my photo", "upscale"],
   ["make this picture a sticker", "cutout"],
   ["MP4 to text", "transcribe"],
 ];
@@ -20,7 +20,7 @@ for (const surface of ["home", "drawer"]) {
       const result = id => scope.locator(home ? `#liveGroup a[href="/${id}"]` : `button[data-tool="${id}"]`);
 
       // A disabled filter would leave every app visible.
-      await expect(result("spreadsheet")).toBeVisible();
+      await expect(result(tool === "upscale" ? "voice" : "upscale")).toBeVisible();
       const leaks = [];
       const phrase = new RegExp(query.split(" ").join("(?:\\s|%20|\\+)+"), "i");
       page.context().on("request", request => {
@@ -31,7 +31,7 @@ for (const surface of ["home", "drawer"]) {
       });
 
       await search.fill(query);
-      await expect(result("spreadsheet")).toBeHidden();
+      await expect(result(tool === "upscale" ? "voice" : "upscale")).toBeHidden();
       await expect(result(tool)).toBeVisible();
       await page.clock.runFor(1000); // Include debounced requests.
       expect(leaks, "Requests containing the search phrase").toEqual([]);

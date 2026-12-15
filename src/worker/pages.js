@@ -1,6 +1,7 @@
 import { pageData, renderGuide } from "../guides.js";
 import { HOSTED_MCP_URL, CLI_COMMANDS } from "../connectors.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
+import { websiteApps } from "../website.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const EM_DASH = /\u2014/g;
@@ -68,7 +69,7 @@ function getToolRouteMeta(tool) {
   const { title, description, schema } = pageData(tool.id, ORIGIN_TOKEN);
   const escTitle = escapeHtml(title);
   const escDesc = escapeHtml(description);
-  const escName = escapeHtml(tool.name);
+  const escName = escapeHtml(websiteApps[tool.id] || tool.name);
   const escTagline = escapeHtml(tool.tagline);
   const escPath = escapeHtml("/" + tool.id);
   const escImgPath = escapeHtml("/art/" + tool.id + ".webp");
@@ -719,7 +720,7 @@ export const renderDocsPage = makeOriginPageRenderer({
 
     <h2 id="tools">MCP tools and example prompts</h2>
     <p>Agents can read the <a href="/tools.json">JSON tool catalog</a>, <a href="/llms.txt">guide index</a> or <a href="/llms-full.txt">all tool guides</a>. Each live entry includes the MCP call name and a browser link. Calls open an interactive tool. The user chooses files on their device and decides whether to share results.</p>
-    <p>Ask for any of the ${LIVE_TOOLS.length} ready tools by name, or use these two shortcuts.</p>
+    <p>Ask for a tool by name, or use these two shortcuts.</p>
     <div class="grid">
       <div class="card">
         <span class="tag">find_tool</span>

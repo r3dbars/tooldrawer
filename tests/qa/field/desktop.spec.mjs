@@ -33,7 +33,7 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
   await expect(drawer).toBeHidden();
   await expect(add).toBeFocused();
 
-  for (const tool of ["transcribe", "spreadsheet"]) {
+  for (const tool of ["transcribe", "upscale"]) {
     await test.step("Switch to " + tool + " and open Add to chat", async () => {
       await press("Tab"); // All tools
       await press("Tab");
@@ -44,7 +44,7 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
       if (tool === "transcribe") {
         await press("ArrowDown");
       } else {
-        await page.keyboard.type("receipts");
+        await page.keyboard.type("upscale");
       }
       await expect(drawer.locator("button.dr-item.kb")).toHaveAttribute("data-tool", tool);
       await press("Enter");
