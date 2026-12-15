@@ -5,9 +5,16 @@ import { resolveTool, toolById } from "../tools/registry.js";
 import { KOKORO_VOICES } from "../tools/voice.js";
 
 const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const TEXT_TOOLS = new Set(["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"]);
+const EDGES = ["top", "right", "bottom", "left"];
 function callRef(meta) {
   const ref = meta?.["tooldrawer/call"];
   return typeof ref === "string" && CALL_REF.test(ref) ? ref : undefined;
+}
+function legacyRefVal(globals) {
+  const a = callRef(globals?.toolOutput?._meta);
+  const b = callRef(globals?.toolResponseMetadata);
+  return !a ? b : !b || a === b ? a : undefined;
 }
 
 export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse }) {
@@ -26,9 +33,12 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
 
   // Allow the local drop target to handle accepted files first. Never let a
   // drop elsewhere navigate the iframe away from a draft or consent dialog.
-  for (const name of ["dragover", "drop"]) window.addEventListener(name, event => {
-    if (Array.from(event.dataTransfer?.types || []).includes("Files")) event.preventDefault();
-  });
+  const preventFileDrop = event => {
+    const t = event.dataTransfer?.types;
+    if (t && (t.includes ? t.includes("Files") : Array.from(t).includes("Files"))) event.preventDefault();
+  };
+  window.addEventListener("dragover", preventFileDrop);
+  window.addEventListener("drop", preventFileDrop);
 
   // Compare only the last host prefill, never the user's current edits. Hosts can
   // replay the same invocation as input, structured output and legacy JSON.
@@ -78,7 +88,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     }
 
     if (source) metric("host", source, {tool:id, call_id});
-    const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
+    const acceptsText = TEXT_TOOLS.has(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
     const video = id === "transcribe" && youtubeId(payload.youtube_url);
     const text = video ? videoUrl(video) : id === "voice" ? raw.trim() : raw;
@@ -154,9 +164,14 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     const openai = window.openai, data = result?.structuredContent;
     let call = callRef(result?._meta);
     if (!call && data?.tab === "voice" && openai?.toolOutput) {
-      const output = json(data);
-      if (output && json(openai.toolOutput.structuredContent ?? openai.toolOutput) === output)
-        call = legacyRef(openai).ref;
+      const ref = legacyRefVal(openai);
+      if (ref) {
+        const out = openai.toolOutput.structuredContent ?? openai.toolOutput;
+        if (out?.tab === "voice" && out.text === data.text && out.voice === data.voice) {
+          const output = json(data);
+          if (output && json(out) === output) call = ref;
+        }
+      }
     }
     // A replay must neither renew nor erase an unused binding. Keep the
     // replay guard bounded and stop attributing if the panel fills it.
@@ -179,12 +194,22 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     return launchFailed();
   }
 
+  const lastInsets = [];
   function applyHostContext(context) {
     const { toolInfo, theme, safeAreaInsets } = context ?? {};
-    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-    for (const edge of ["top", "right", "bottom", "left"]) {
-      const px = safeAreaInsets?.[edge];
-      if (Number.isFinite(px)) document.body.style.setProperty("--safe-" + edge, Math.min(100, Math.max(0, px)) + "px");
+    if ((theme === "light" || theme === "dark") && document.documentElement.dataset.theme !== theme)
+      document.documentElement.dataset.theme = theme;
+    if (safeAreaInsets) {
+      for (let i = 0; i < 4; i++) {
+        const edge = EDGES[i], px = safeAreaInsets[edge];
+        if (Number.isFinite(px)) {
+          const val = Math.min(100, Math.max(0, px)) + "px";
+          if (lastInsets[i] !== val) {
+            lastInsets[i] = val;
+            document.body.style.setProperty("--safe-" + edge, val);
+          }
+        }
+      }
     }
     if (!state.chosePanel && !lastPrefill && toolInfo) applyToolPayload({ tab: toolInfo.tool?.name });
   }
@@ -195,23 +220,18 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
   // therefore stay unlinked. Before consent only a Voice script can be held.
   const legacyCalls = new Set();
   let legacyResult, legacyInput;
-  function legacyRef(globals) {
-    const refs = new Set([callRef(globals?.toolOutput?._meta), callRef(globals?.toolResponseMetadata)]);
-    refs.delete(undefined);
-    return { refs, ref: refs.size === 1 ? [...refs][0] : undefined };
-  }
   function legacyCall(globals) {
-    const { refs, ref } = legacyRef(globals);
+    const a = callRef(globals?.toolOutput?._meta);
+    const b = callRef(globals?.toolResponseMetadata);
+    const ref = !a ? b : !b || a === b ? a : undefined;
     let input = legacyInput;
     if (globals.toolInput !== undefined) try { input = JSON.stringify(globals.toolInput); } catch { input = {}; }
     // The same result without a new request keeps its link but cannot renew it.
     const replay = !!globals.toolOutput && !!ref && ref === legacyResult && input === legacyInput;
-    const current = !window.openai || legacyRef(window.openai).ref === ref;
+    const current = !window.openai || legacyRefVal(window.openai) === ref;
     const call = ref && current && !legacyCalls.has(ref) ? ref : undefined;
-    for (const seen of refs) {
-      legacyCalls.delete(seen);
-      legacyCalls.add(seen);
-    }
+    if (a) { legacyCalls.delete(a); legacyCalls.add(a); }
+    if (b && b !== a) { legacyCalls.delete(b); legacyCalls.add(b); }
     while (legacyCalls.size > 32) legacyCalls.delete(legacyCalls.values().next().value);
     legacyInput = input;
     if (globals.toolOutput) legacyResult = ref;
