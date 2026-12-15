@@ -1,11 +1,7 @@
 import { tagline, wordmarkSvg } from "../brand.js";
 
-const hosts = [
-  ["ChatGPT", "openai", "chatgpt"],
-  ["Claude", "claude-color", "claude"],
-  ["Codex", "codex-color", "code"],
-];
 const glyph = path => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" aria-hidden="true"><path d="${path}"/></svg>`;
+const chevron = glyph("m9 6 6 6-6 6");
 export const navigation = `
 <header class="mast">
  <nav class="nav" aria-label="Primary">
@@ -32,8 +28,8 @@ export const hero = `
 </section>`;
 
 export const shortcuts = `<div class="hosts" aria-label="Choose your app" role="group">
-  ${hosts.map(([name, icon, host]) => `<button type="button" data-setup="${host}" data-app="${name}"><img src="/art/apps/${icon}.svg" alt="" width="26" height="26">${name}${glyph("m9 6 6 6-6 6")}</button>`).join("")}
-  <button type="button" data-setup="agents" data-app="Other apps">Other apps ${glyph("m9 6 6 6-6 6")}</button>
+  <button type="button" data-setup="chatgpt" data-app="ChatGPT"><img src="/art/apps/openai.svg" alt="" width="26" height="26">ChatGPT${chevron}</button><button type="button" data-setup="claude" data-app="Claude"><img src="/art/apps/claude-color.svg" alt="" width="26" height="26">Claude${chevron}</button><button type="button" data-setup="code" data-app="Codex"><img src="/art/apps/codex-color.svg" alt="" width="26" height="26">Codex${chevron}</button>
+  <button type="button" data-setup="agents" data-app="Other apps">Other apps ${chevron}</button>
 </div>`;
 
 export const welcome = `
