@@ -712,3 +712,67 @@ test("Kokoro accelerator handles threshold, max texture size, FBO failure, conte
     }
   }
 });
+
+test("Kokoro accelerator never reuses a texture for activation buffers the graph refills", async () => {
+  // The graph pool hands the same Uint8Array back to DynamicQuantizeLinear with new
+  // contents. MatMulInteger and ConvInteger must still match the CPU result every time.
+  const mock = createMockWebGL2();
+  const prev = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class {
+    getContext(type) {
+      return type === "webgl2" ? mock.gl : null;
+    }
+  };
+  try {
+    const { multiply, conv } = await import("../src/tools/kokoro-js/kernels.js?refilled-activations");
+    const m = 16, k = 512, n = 512;
+    const x = new Uint8Array(m * k);
+    const w = new Int8Array(makeBuf(k * n, 5).buffer);
+    const a = { s: [1, m, k], d: x };
+    const b = { s: [k, n], d: w };
+    for (let run = 0; run < 4; run++) {
+      x.set(makeBuf(m * k, 100 + run));
+      const zero = 120 + run;
+      const y = multiply(a, b, false, zero).d;
+      const expected = new Float32Array(m * n);
+      for (let i = 0; i < m; i++)
+        for (let j = 0; j < n; j++) {
+          let s = 0;
+          for (let p = 0; p < k; p++) s += (x[i * k + p] - zero) * w[p * n + j];
+          expected[i * n + j] = s;
+        }
+      assert.deepEqual(y, expected, `MatMulInteger run ${run} used stale activations`);
+    }
+    const drawsBefore = mock.stats.drawArrays;
+
+    const channels = 96, time = 256, filters = 64, kernel = 3;
+    const xc = new Uint8Array(channels * time);
+    const wc = makeBuf(filters * channels * kernel, 9);
+    const attr = { strides: [1], dilations: [1], pads: [1, 1] };
+    for (let run = 0; run < 4; run++) {
+      xc.set(makeBuf(channels * time, 300 + run));
+      const az = 100 + run, wz = 128;
+      const y = conv(
+        [{ s: [1, channels, time], d: xc }, { s: [filters, channels, kernel], d: wc }, { d: [az] }, { d: [wz] }],
+        attr,
+      ).d;
+      const expected = new Float32Array(filters * time);
+      for (let f = 0; f < filters; f++)
+        for (let t = 0; t < time; t++) {
+          let s = 0;
+          for (let ch = 0; ch < channels; ch++)
+            for (let ki = 0; ki < kernel; ki++) {
+              const u = t + ki - 1;
+              const v = u < 0 || u >= time ? 0 : xc[ch * time + u] - az;
+              s += v * (wc[(f * channels + ch) * kernel + ki] - wz);
+            }
+          expected[f * time + t] = s;
+        }
+      assert.deepEqual(y, expected, `ConvInteger run ${run} used stale activations`);
+    }
+    assert.ok(mock.stats.drawArrays > drawsBefore, "conv must run on the accelerator");
+  } finally {
+    if (prev === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = prev;
+  }
+});

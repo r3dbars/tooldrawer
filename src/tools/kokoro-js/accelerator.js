@@ -10,6 +10,11 @@ const MAX_SINGLE_CACHE_BYTES = 16 * 1024 * 1024;
 const MAX_SCRATCH_BYTES = 16 * 1024 * 1024;
 const MAX_OUT_INTS = 8 * 1024 * 1024;
 const MAX_PBO_BYTES = 32 * 1024 * 1024;
+// Textures are cached by array identity, so only pass a flag for an operand
+// whose array is never refilled. Model weights qualify; graph activations do
+// not, because the graph reuses their buffers within a synthesis.
+export const CACHE_ROWS = 1;
+export const CACHE_COLS = 2;
 
 const vertex = `#version 300 es
 void main() {
@@ -345,7 +350,7 @@ function setup() {
     return { slot, allocated: true };
   }
 
-  return (rows, getCols, rowZero, colZero, y, m, k, n) => {
+  return (rows, getCols, rowZero, colZero, y, m, k, n, cacheable) => {
     const width = (n + 3) >> 2;
     const height = (m + 3) >> 2;
     const kw = (k + 3) >> 2;
@@ -358,7 +363,8 @@ function setup() {
 
     // 1. Rows texture (unit 0): reuse static cached weight texture or pooled scratch texture.
     const rowBytes = m * kw * 4;
-    let cachedRow = cachedRows.get(rows);
+    const cacheRows = (cacheable & CACHE_ROWS) !== 0;
+    let cachedRow = cacheRows ? cachedRows.get(rows) : undefined;
     if (cachedRow && (cachedRow.d1 !== m || cachedRow.d2 !== k)) {
       removeCacheEntry(cachedRows, rows, cachedRow);
       cachedRow = undefined;
@@ -369,7 +375,7 @@ function setup() {
       bindInputTex(0, cachedRow.tex);
     } else {
       const rSrc = prepareRowsData(rows, m, k, kw);
-      if (rowBytes <= MAX_SINGLE_CACHE_BYTES && seenRows.has(rows)) {
+      if (cacheRows && rowBytes <= MAX_SINGLE_CACHE_BYTES && seenRows.has(rows)) {
         const texBytes = paddedM * kw * 4;
         evictCache(texBytes);
         const tex = gl.createTexture();
@@ -389,7 +395,7 @@ function setup() {
         cachedBytes += texBytes;
         needErrorCheck = true;
       } else {
-        if (rowBytes <= MAX_SINGLE_CACHE_BYTES) seenRows.add(rows);
+        if (cacheRows && rowBytes <= MAX_SINGLE_CACHE_BYTES) seenRows.add(rows);
         if (rowsPool(0, kw, paddedM)) needErrorCheck = true;
         if (uploadBytes(0, kw, m, rSrc, rowBytes)) needErrorCheck = true;
       }
@@ -397,7 +403,8 @@ function setup() {
 
     // 2. Cols texture (unit 1): reuse cached static cols (e.g. if caller caches MatMul weights) or pool.
     const colBytes = width * k * 4;
-    let cachedCol = cachedCols.get(cols);
+    const cacheCols = (cacheable & CACHE_COLS) !== 0;
+    let cachedCol = cacheCols ? cachedCols.get(cols) : undefined;
     if (cachedCol && (cachedCol.d1 !== width || cachedCol.d2 !== k)) {
       removeCacheEntry(cachedCols, cols, cachedCol);
       cachedCol = undefined;
@@ -406,7 +413,7 @@ function setup() {
       cacheLru.delete(cachedCol);
       cacheLru.add(cachedCol);
       bindInputTex(1, cachedCol.tex);
-    } else if (colBytes <= MAX_SINGLE_CACHE_BYTES && seenCols.has(cols)) {
+    } else if (cacheCols && colBytes <= MAX_SINGLE_CACHE_BYTES && seenCols.has(cols)) {
       evictCache(colBytes);
       const tex = gl.createTexture();
       initTex(1, tex);
@@ -425,7 +432,7 @@ function setup() {
       cachedBytes += colBytes;
       needErrorCheck = true;
     } else {
-      if (colBytes <= MAX_SINGLE_CACHE_BYTES) seenCols.add(cols);
+      if (cacheCols && colBytes <= MAX_SINGLE_CACHE_BYTES) seenCols.add(cols);
       if (colsPool(1, width, k)) needErrorCheck = true;
       if (uploadBytes(1, width, k, cols, colBytes)) needErrorCheck = true;
     }
@@ -508,12 +515,12 @@ function setup() {
 }
 
 let run;
-export function accelerated(rows, cols, rowZero, colZero, y, m, k, n) {
+export function accelerated(rows, cols, rowZero, colZero, y, m, k, n, cacheable = CACHE_ROWS | CACHE_COLS) {
   if (m * k * n < MIN_OPS) return false;
   try {
     if (run === undefined) run = typeof OffscreenCanvas === "undefined" ? null : setup();
     if (!run) return false;
-    const status = run(rows, cols, rowZero, colZero, y, m, k, n);
+    const status = run(rows, cols, rowZero, colZero, y, m, k, n, cacheable);
     if (status === 1) return true;
     if (status === -1) {
       y.fill(0);
