@@ -206,6 +206,7 @@ test("@showcase the tour is optional and a refresh opens the five tools", async 
   await expect(page.locator("#liveGroup a")).toHaveCount(5);
   await expect(page.locator("#story")).toBeHidden();
   await page.locator(".tour").click();
+  await expect(page.locator("#story")).toBeFocused();
   await page.locator(".skip").press("Enter");
   await expect(page.locator(".welcome h1")).toBeFocused();
   await page.reload();
