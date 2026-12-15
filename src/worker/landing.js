@@ -2,7 +2,7 @@
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
 
 import { cardPreviews } from "./card-previews.js";
-import { websiteApps } from "../website.js";
+import { websiteApps, websiteIcon } from "../website.js";
 import { hero, navigation, shortcuts, welcome } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
@@ -82,34 +82,32 @@ function searchText(t) {
 }
 
 const cardDescriptions = {
-  voice: "Turn a draft into a voiceover.",
-  transcribe: "Turn a recording into text.",
-  youtube: "Search and save video captions.",
-  cutout: "Save a transparent cutout.",
-  "clean-audio": "Clear up a noisy recording.",
-  upscale: "Enlarge a photo to 3× its size.",
+  voice: "Turn a draft into a voiceover. Pick a voice, listen, and save the audio.",
+  transcribe: "Turn a recording into text. Follow along as the guest speaks, then copy the quote you need.",
+  cutout: "Lift the subject out of a photo. Keep the fine edges and save a transparent PNG.",
+  "clean-audio": "Clear up a noisy recording. Listen to the difference before you save it.",
+  upscale: "Enlarge a photo to three times its size. Drag across the eye to see the difference.",
+  youtube: "Search a video’s captions and jump to the moment you need.",
 };
 
 function liveCard(t, index) {
-  const priority = index < 2 ? "" : ' fetchpriority="low"';
-  const file = esc(t.art) + ".webp";
-  const art = t.art ? `<img src="/art/${file}" srcset="/art/grid/${file} 204w, /art/${file} 360w" sizes="(max-width:960px) 68px, 78px" alt="" width="360" height="360" loading="lazy" decoding="async"${priority}>` : "";
-  return `<article class="app-card" data-app="${t.id}">
-  <a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${esc(t.id)}" data-search="${esc(searchText(t))}" aria-label="Open ${esc(t.name)}" aria-describedby="outcome-${t.id}">
-  <h2>${esc(t.name)}</h2>
-  <p id="outcome-${t.id}">${esc(cardDescriptions[t.id] ?? t.tagline)}</p>
-  ${art}${OUT}
+  const demo = cardPreviews[t.id];
+  const name = esc(t.name);
+  const number = demo ? `<span class="chapter" aria-hidden="true">0${index + 1} <span>/ 05</span></span>` : "";
+  return `<article class="app-card${demo ? " feature" : ""}" data-app="${t.id}" id="show-${t.id}">
+  <a class="tool live" href="${esc(t.path)}" data-tool-card data-tool="${t.id}" data-search="${esc(searchText(t))}" aria-label="Open ${name}" aria-describedby="outcome-${t.id}">
+    <img src="${esc(websiteIcon(t.id))}" alt="" width="180" height="180" loading="lazy" decoding="async">
+    <h2>${name}</h2>
+    <p id="outcome-${t.id}">${esc(cardDescriptions[t.id])}</p>
+    <span class="launch">Open ${name} ${OUT}</span>
   </a>
-  <button type="button" class="preview-toggle" aria-label="Preview ${esc(t.name)}" aria-expanded="false" aria-controls="preview-${t.id}">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
-  </button>
-  <div id="preview-${t.id}" class="card-preview">${cardPreviews[t.id]}</div>
+  ${demo ? `<div id="preview-${t.id}" class="card-preview">${demo}</div>${number}` : ""}
 </article>`;
 }
 
 const CSS = `
 :root{
-  --paper:#faf9ff;--card:#ffffff;--ink:#201934;--ink-2:#2b2925;--mute:#6b675f;--faint:#99948a;
+  --paper:#faf9ff;--card:#ffffff;--ink:#432f62;--ink-2:#493e5b;--mute:#6b675f;--faint:#99948a;
   --line:#e6e0f2;--line-2:#dbd3ef;--tray:#f3eee5;--signal:#ff692e;--signal-ink:#5221cb;--led:#1c8552;--gadget:#151513;
   --sans:Inter,-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
@@ -154,16 +152,14 @@ button{font-family:inherit}
 .clear svg{width:22px;padding:3px;border-radius:50%;background:#efede8;stroke-width:2.4}
 .clear:is(:hover,:focus-visible) svg{color:white;background:var(--ink)}
 #drawer{scroll-margin-top:68px}
-.grid-live{display:grid;gap:18px;grid-template-columns:repeat(6,minmax(0,1fr))}
-.app-card{min-width:0;grid-column:span 2;display:flex;flex-direction:column;background:#fff;border:1px solid var(--line);border-radius:24px;box-shadow:0 3px 0 #43277108}
-.live{display:grid;grid-template-columns:auto 1fr auto;align-items:center;column-gap:16px;flex:1;padding:22px;color:inherit;text-decoration:none;border-radius:inherit}
-.live h2{align-self:end;font-size:clamp(19px,1.85vw,25px);font-weight:760;letter-spacing:-.05em;line-height:1.14;margin:0;overflow-wrap:anywhere}
-.live p{grid-column:2;align-self:start;font-size:15px;line-height:1.36;letter-spacing:-.021em;color:#655e77;margin:5px 0 0;text-wrap:pretty}
-.live img{grid-area:1/1/3/2;width:56px;height:auto;border-radius:26%;box-shadow:0 5px 6px -5px #34187754}
-.live>svg{grid-area:1/3/3/4;width:28px;color:#5421e2}
-.preview-toggle,.card-preview{display:none}
-@media(max-width:980px){.app-card{grid-column:span 3}}
-@media(max-width:700px){.app-card:nth-child(n){grid-column:1/-1}}
+/* Compact, usable list before the external stylesheet arrives. */
+.live{display:grid;grid-template-columns:auto 1fr auto;column-gap:14px;align-items:center;text-decoration:none;padding:16px 0}
+.live img{grid-row:1/3;width:50px;height:auto}
+.live h2{margin:0;font-size:22px;letter-spacing:-.05em;line-height:1.1;color:#5421e2}
+.live p{margin:3px 0 0;grid-column:2;letter-spacing:-.02em;line-height:1.4}
+.launch{grid-area:1/3/3/4;display:flex;align-items:center;color:#5421e2;font-size:0}
+.launch svg{width:28px}
+.card-preview,.chapter{display:none}
 summary{display:flex;align-items:center;gap:12px;cursor:pointer;list-style:none;font-weight:570;letter-spacing:-.02em;padding:17px 4px}
 summary::-webkit-details-marker{display:none}
 summary:before{content:"";width:9px;height:9px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:translateY(-2px) rotate(45deg);transition:transform .2s}
@@ -261,9 +257,6 @@ html.is-dragging .drop-veil{display:grid}
   .modal{align-items:center;padding:24px}
   .sheet{padding:0 26px 26px;border-radius:26px;opacity:0;transform:translateY(14px) scale(.98);transition:transform .26s var(--ease),opacity .2s;box-shadow:0 40px 80px -30px rgba(0,0,0,.45)}
 }
-@media(max-width:930px){
-  .grid-live{gap:12px}
-}
 @media(max-width:650px){
   .search{height:48px;padding-left:13px}
   .search kbd{display:none}
@@ -272,7 +265,6 @@ html.is-dragging .drop-veil{display:grid}
   .wrap{width:calc(100% - 36px)}
   .search{width:100%;max-width:none;gap:10px;border-radius:13px}
   .search input{font-size:16px}
-  .grid-live{gap:11px}
   dialog{padding:22px}
   .sheet{padding-inline:14px}
 }
@@ -472,12 +464,16 @@ ${navigation}
         <button type="button" id="clearSearch" class="clear" aria-label="Clear search" hidden>${CLOSE}</button>
       </div>
     </div>
+    <p class="intro-copy">Run AI on your device. No account, no file uploads.</p>
     <p class="sr" id="drawerStatus" role="status"></p>
     <p id="suggestionLabel" hidden>Suggested tools</p>
-    <div class="grid-live" id="liveGroup">${LIVE_CARDS_HTML}</div>
-    <div class="empty" id="drawerEmpty" hidden>
-      <b>No tools found for <span id="emptyQuery">that</span>.</b>
-      <button type="button" id="resetSearch" class="btn btn-ink">Show all tools</button>
+    <div class="catalog-body">
+      <div class="grid-live" id="liveGroup">${LIVE_CARDS_HTML}</div>
+      <div class="empty" id="drawerEmpty" hidden>
+        <b>No tools found for <span id="emptyQuery">that</span>.</b>
+        <button type="button" id="resetSearch" class="btn btn-ink">Show all tools</button>
+      </div>
+      <a class="see-all" href="/tools">See all tools <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M3 12h17m-7-7 7 7-7 7"/></svg></a>
     </div>
   </section>
   <section id="faq" aria-labelledby="faqTitle">
@@ -507,11 +503,15 @@ ${navigation}
   </section>
   </div>
 </main>
+<nav popover id="tool-menu" aria-label="Open a tool">
+  ${LIVE_TOOLS.map(t => `<a href="${esc(t.path)}" data-direct="${t.id}"><img alt="" width="34" height="34" src="${websiteIcon(t.id)}">${esc(t.name)}${OUT}</a>`).join("")}
+  <a href="/tools">See all tools →</a>
+</nav>
 <footer class="foot">
   <div class="wrap">
     <nav aria-label="Footer">
       <a class="brand" href="#top" aria-label="ToolDrawer">${wordmarkSvg}</a>
-      <div><b>Product</b><a href="#drawer">All tools</a><a href="/?tour=1">Replay tour</a><a href="/pro">Pro</a><button type="button" data-open-add aria-haspopup="dialog">Add to your AI</button></div>
+      <div><b>Product</b><a href="/tools">All tools</a><a href="/?tour=1">Replay tour</a><a href="/pro">Pro</a><button type="button" data-open-add aria-haspopup="dialog">Add to your AI</button></div>
       <div><b>Help</b><a href="#faq">Q&amp;A</a><a href="#how" data-how>How it works</a><a href="/docs">Docs</a><a href="/support">Support</a></div>
       <div><b>ToolDrawer</b><a href="mailto:hello@tooldrawer.app">Contact</a><a href="mailto:hello@tooldrawer.app?subject=Tool%20idea">Suggest a tool</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
     </nav>
@@ -614,7 +614,7 @@ const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></di
 </div>
 
 <div class="drop-veil" aria-hidden="true">
-  <div><img src="/art/transcribe.webp" width="80" height="80" alt="" loading="lazy"><b>Let go to open Speech to Text</b><span>Your file stays on this device.</span></div>
+  <div><img src="${websiteIcon("transcribe")}" width="80" height="80" alt="" loading="lazy"><b>Let go to open Speech to Text</b><span>Your file stays on this device.</span></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

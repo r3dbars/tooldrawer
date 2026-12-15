@@ -368,7 +368,7 @@ const SHELL_STYLE_TO_TOPBAR = `${iconLinks}
   --surface:#fffdf9;
   --well:#f2edff;
   --pill:#eee8ff;
-  --ink:#201934;
+  --ink:#432f62;
   --soft:#3c3454;
   --mute:#5e5478;
   --violet:#5421e2;
@@ -437,8 +437,8 @@ a:hover{color:var(--violet-deep);text-decoration-color:var(--signal);text-decora
   font-size:.72rem;letter-spacing:.09em;text-transform:uppercase;color:var(--violet-ink);
 }
 .eyebrow::before{content:"";flex:none;width:24px;height:3px;border-radius:99px;background:linear-gradient(90deg,#ff7d35,#ff4712)}
-h1,h2,h3,strong{color:var(--ink)}
-h1,h2,h3{text-wrap:balance}
+strong{color:var(--ink)}
+h1,h2,h3{color:var(--violet-ink);text-wrap:balance}
 h1{margin:0 0 16px;font-size:clamp(2rem,6vw,3.35rem);line-height:1.05;letter-spacing:-.052em;font-weight:800;font-feature-settings:"ss01"}
 .lead{margin:0;max-width:62ch;font-size:clamp(1.0625rem,2vw,1.1875rem);line-height:1.55;letter-spacing:-.02em}
 h2{

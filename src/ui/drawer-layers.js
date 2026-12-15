@@ -3,7 +3,7 @@ import { camera, tilePose } from "./intro-drawer.js";
 // Use the opening half of the title animation in both directions. Leave
 // enough space between the three rises to read each icon in the banner.
 export const openingDuration = 1180; // 455 ms lead + 2 × 150 ms stagger + 425 ms rise
-export const restingDrawer = { size: 4.33, stem: 0, compact: 0, waveTime: openingDuration, stagger: 150, angle: 1, flat: 0 };
+export const restingDrawer = { size: 4.33, stem: 0, compact: 0, stagger: 150, angle: 1, flat: 0 };
 const { ca, sa, sp, cp, project } = camera(restingDrawer.angle);
 
 export function closePose(progress) {

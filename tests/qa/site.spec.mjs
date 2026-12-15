@@ -4,16 +4,30 @@ import { websiteApps } from "../../src/website.js";
 
 const apps = Object.keys(websiteApps).map(toolById);
 
-test("@site @mobile the six apps fit on the first phone screen", async ({ page }) => {
+test("@site @mobile five full-screen demos and a shortcut to every app", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
   await page.locator(".welcome[data-drawer]").waitFor();
   await page.evaluate(() => document.fonts.ready);
-  const cards = page.locator("a[data-tool-card]");
-  await expect(cards).toHaveCount(6);
+  const cards = page.locator(".feature");
+  await expect(cards).toHaveCount(5);
   for (const card of await cards.all()) {
-    await expect(card).toBeInViewport({ ratio: 1 });
+    const { height } = await card.boundingBox();
+    expect(height).toBeGreaterThan(844 * .85);
+    expect(height).toBeLessThan(844 * 1.15);
   }
+  const tools = page.locator('[aria-controls="tool-menu"]');
+  const menu = page.locator("#tool-menu");
+  await tools.tap();
+  await expect(menu).toBeInViewport({ ratio: 1 });
+  await expect(menu.locator("[data-direct]")).toHaveText(Object.values(websiteApps));
+  await page.keyboard.press("Escape");
+  await expect(tools).toBeFocused();
+  await expect(menu).toBeHidden();
+  await cards.last().scrollIntoViewIfNeeded();
+  await tools.tap();
+  await menu.locator('[data-direct="voice"]').tap();
+  await expect(page).toHaveURL(/\/voice$/);
   await fits(page);
 });
 
@@ -29,7 +43,7 @@ test("@site @mobile landing, search, help, connect and docs", async ({ page }) =
   expect(await links.evaluateAll(nodes => nodes.map(n => n.pathname)))
     .toEqual(apps.map(t => t.path));
   expect(await links.evaluateAll(nodes => nodes.map(n => n.querySelector("img")?.getAttribute("src")).sort()))
-    .toEqual(apps.map(t => "/art/" + t.id + ".webp").sort());
+    .toEqual(apps.map(t => "/art/flat/" + t.id + ".svg").sort());
   await page.locator("#toolSearch").fill("no-such-tool");
   await page.locator("#resetSearch").click();
   await expect(page.locator("a[data-tool-card]:visible")).toHaveCount(apps.length);
@@ -95,8 +109,8 @@ test("@site @desktop keyboard search, switch through all six website apps and es
     await expect(page.locator("#toolSwitchName")).toHaveText(websiteApps[tool.id]);
     await expect(page.locator("#intro h1")).toHaveAccessibleName(websiteApps[tool.id]);
     const icon = page.locator("#toolSwitchIcon img");
-    await expect(icon).toHaveAttribute("src", "/art/" + tool.id + ".webp");
-    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(360);
+    await expect(icon).toHaveAttribute("src", "/art/flat/" + tool.id + ".svg");
+    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
     await expect(page.locator("#tool-guide")).toHaveAttribute("data-tool", tool.id);
     await expect(page.locator("#tool-guide")).toBeVisible();
   }

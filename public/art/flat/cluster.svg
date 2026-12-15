@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Note Sorter">
+  <rect x="3" y="5" width="25" height="25" rx="5" fill="#FF591F"/>
+  <circle cx="47" cy="17" r="13" fill="#279EEB"/>
+  <circle cx="16" cy="47" r="13" fill="#5915BD"/>
+  <rect x="34" y="34" width="25" height="25" rx="5" fill="#FFBF11"/>
+</svg>

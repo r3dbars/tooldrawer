@@ -105,7 +105,7 @@ for (const bot of ["Googlebot", "Bingbot", "OAI-SearchBot", "Claude-SearchBot", 
 }
 const xml = await discovery("/sitemap.xml", "application/xml");
 const urls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => match[1]);
-const pages = ["/", "/docs", "/privacy", "/terms", ...live.map(t => t.path)];
+const pages = ["/", "/tools", "/docs", "/privacy", "/terms", ...live.map(t => t.path)];
 assert.deepEqual(urls.sort(), pages.map(path => new URL(path, base).href).sort());
 const home = await discovery("/", "text/html");
 const graph = JSON.parse(home.match(/<script type="application\/ld\+json">([\s\S]+?)<\/script>/)?.[1]);

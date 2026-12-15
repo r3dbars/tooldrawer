@@ -1,4 +1,5 @@
 import { test, expect } from "../fixture.mjs";
+import { websiteApps } from "../../../src/website.js";
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3 });
 
@@ -178,17 +179,17 @@ test("@mobile drawer tracks the CSS box, batches scroll and stays idle below the
 test("@mobile the website catalog uses the phone artwork and the drag target matches Transcribe", async ({ page }) => {
   await page.goto("/#drawer");
   const images = page.locator(".grid-live a[data-tool-card] img");
-  await expect(images).toHaveCount(5);
+  await expect(images).toHaveCount(Object.keys(websiteApps).length);
   const mismatches = await images.evaluateAll(async nodes => {
     await Promise.all(nodes.map(image => {
       image.loading = "eager";
       return image.decode();
     }));
-    return nodes.filter(image => image.currentSrc !== image.src.replace("/art/", "/art/grid/"))
+    return nodes.filter(image => image.currentSrc !== new URL("/art/flat/" + image.closest("[data-tool]").dataset.tool + ".svg", location.href).href)
       .map(image => image.src);
   });
   expect(mismatches).toEqual([]);
-  await expect(page.locator(".drop-veil img")).toHaveAttribute("src", "/art/transcribe.webp");
+  await expect(page.locator(".drop-veil img")).toHaveAttribute("src", "/art/flat/transcribe.svg");
 });
 
 test("@mobile the logo follows native scrolling even when the page misses animation frames", async ({ page }) => {
@@ -210,11 +211,11 @@ test("@mobile the logo follows native scrolling even when the page misses animat
     // A sticky mark driven by that handler alone would overlap the headline.
     window.requestAnimationFrame = () => 0;
     try {
-      for (const fraction of [0, .17, .39, 0]) {
+      for (const fraction of [0, .17, .39, .5, 0]) {
         scrollTo({ top: height * fraction, behavior: "instant" });
         await new Promise(resolve => frame(() => frame(resolve)));
         const rect = logo.getBoundingClientRect();
-        views.push({ width: rect.width, gap: heading.getBoundingClientRect().top - rect.bottom,
+        views.push({ width: rect.width, artWidth: art.offsetWidth, gap: heading.getBoundingClientRect().top - rect.bottom,
           handle: front.getBoundingClientRect().top - art.getBoundingClientRect().top,
           alpha: Number(getComputedStyle(heading).opacity) });
       }
@@ -223,12 +224,15 @@ test("@mobile the logo follows native scrolling even when the page misses animat
     }
     return views;
   });
-  const [start, moving, compact, back] = views;
+  const [start, moving, closing, compact, back] = views;
   expect(moving.width).toBeLessThan(start.width);
   expect(moving.alpha).toBeGreaterThan(.9);
   expect(moving.gap).toBeGreaterThan(8);
   expect(compact.width).toBeLessThan(moving.width);
-  expect(compact.handle).toBeLessThan(start.handle - 28);
+  // The perspective slide covers 13.4% of the square canvas, at any size.
+  expect(start.handle - compact.handle).toBeCloseTo(start.artWidth * .134, 0);
+  expect(Math.abs(closing.handle - compact.handle)).toBeLessThan(1);
+  expect(closing.alpha).toBeLessThan(moving.alpha);
   expect(back.handle).toBeCloseTo(start.handle, 1);
   expect(compact.alpha).toBe(0);
   expect(back.width).toBeCloseTo(start.width, 1);
@@ -313,10 +317,34 @@ test("@mobile the toolbar still works without scroll timelines", async ({ page }
   const initial = await mark.boundingBox();
   await page.locator("#liveGroup").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
   await expect(page.locator(".tour")).toBeHidden();
-  expect((await mark.boundingBox()).width).toBeLessThan(initial.width / 2);
+  const compact = await mark.boundingBox();
+  const tools = await page.locator(".catalog-links a:not(.tour)").first().boundingBox();
+  expect(compact.width).toBeLessThan(initial.width);
+  // The compact mark fills the toolbar up to its 13px gap before Tools.
+  expect(tools.x - compact.x - compact.width).toBeCloseTo(13, 0);
   await expect(page.locator(".welcome h1")).toHaveCSS("opacity", "0");
   await page.evaluate(() => scrollTo({ top: 0, behavior: "instant" }));
   await expect(page.locator(".tour")).toBeVisible();
   await expect(page.locator(".welcome h1")).toHaveCSS("opacity", "1");
   await expect.poll(async () => (await mark.boundingBox()).width).toBeCloseTo(initial.width, 1);
+});
+
+test("@mobile a vertical swipe over a photo comparison scrolls the page without changing the split", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "This test sends touch input via CDP");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#show-cutout");
+  const slider = page.locator("#preview-cutout input");
+  await slider.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const box = await slider.boundingBox();
+  const initial = await page.evaluate(() => scrollY);
+  const session = await page.context().newCDPSession(page);
+  for (let step = 0; step <= 10; step++) {
+    await session.send("Input.dispatchTouchEvent", {
+      type: step ? "touchMove" : "touchStart",
+      touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height * .65 - step * 12 }],
+    });
+  }
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(initial + 70);
+  await expect(slider).toHaveValue("50");
 });

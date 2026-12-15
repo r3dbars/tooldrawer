@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 64 64" role="img" aria-label="Extract">
+  <path d="M5 19V6H18M45 6H58V19M5 45V58H18M45 58H58V45" fill="none" stroke="#279EEB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M18 20H46M32 20V46M26 46H38" fill="none" stroke="#5915BD" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="42" y="36" width="10" height="5" rx="2" fill="#FF591F"/>
+</svg>

@@ -73,14 +73,14 @@ export function initLogo(startStory) {
   const letterCount = letters.length;
   const lastAppear = new Float64Array(letterCount).fill(-1);
   const lastLetterOp = new Float64Array(letterCount).fill(-1);
-  const drawArgs = { size: 0, open: 0, stem: 0, time: 0, waveTime: 0, angle: 0, flat: 0 };
+  const drawArgs = { size: 0, open: 0, stem: 0, time: 0, angle: 0, flat: 0 };
   let titleDrawn = false;
   let lastCanvasX = NaN, lastCanvasY = NaN, lastTagline = -1;
   let lastWordOpacity = -1, lastBlend = -1, controlsInverted = false;
   function render(now) {
     const time = Math.max(0, now - start);
     // Stretch the 500 ms drawer reveal to 800 ms, then linger with all three
-    // icons up. Keep the waveform moving and the closing sequence at its old pace.
+    // icons up. Keep the closing sequence at its old pace.
     const reveal = Math.max(0, Math.min(1, (time - 90) / 800));
     const iconHold = Math.min(500, Math.max(0, time - 920));
     const elapsed = (time - reveal * 300 - iconHold) * playbackRate;
@@ -99,7 +99,6 @@ export function initLogo(startStory) {
       drawArgs.open = open;
       drawArgs.stem = stem;
       drawArgs.time = ms;
-      drawArgs.waveTime = time * playbackRate * (5620 / motionDuration);
       drawArgs.angle = 1 - ease(span(2530, 3470));
       drawArgs.flat = flat;
       draw(drawArgs);

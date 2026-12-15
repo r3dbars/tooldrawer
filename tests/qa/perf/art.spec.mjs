@@ -2,7 +2,7 @@ import { test, expect } from "../fixture.mjs";
 
 for (const tool of ["voice", "redact"]) {
   test(`@${tool} fresh /${tool} loads only its illustration and the selected preview assets while idle`, async ({ page, context }) => {
-    const art = `/art/${tool}.webp`;
+    const art = `/art/flat/${tool}.svg`;
     const assets = new Set();
     context.on("request", request => {
       const path = new URL(request.url()).pathname;

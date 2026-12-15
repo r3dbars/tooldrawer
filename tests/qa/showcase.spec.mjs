@@ -37,7 +37,8 @@ function paintedTiles(canvas) {
       const [r, g, b] = [data[p], data[p+1], data[p+2]];
       if (x < .35 && b > 200 && g > 100 && r < 140) counts[0]++;
       if (x > .35 && x < .6 && b > 180 && g < 120 && r < 160) counts[1]++;
-      if (x > .6 && g > 85 && r < 50 && b < g) counts[2]++;
+      // The orange mic capsule rises above the lip before its stand.
+      if (x > .6 && r > 250 && g > 85 && g < 93 && b < 35) counts[2]++;
     }
     return counts;
   });
@@ -355,7 +356,7 @@ test("@showcase @mobile three real sample exports and a return to the same home"
 test("@showcase returning visitors can search and connect with no demo playback or media", async ({ page }) => {
   await returningVisitor(page);
   const assets = [];
-  page.on("request", req => { if (req.url().includes("/examples/") && !/\/examples\/headphones(-cutout)?\.webp$/.test(req.url())) assets.push(req.url()); });
+  page.on("request", req => { if (req.url().includes("/examples/") && req.resourceType() !== "image") assets.push(req.url()); });
   for (const [width, height] of [[1280, 800], [320, 568]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/");

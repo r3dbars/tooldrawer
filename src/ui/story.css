@@ -4,7 +4,7 @@
   --light: color-mix(in srgb, var(--wash) 65%, white);
   --depth: color-mix(in srgb, var(--accent-ink) 74%, black);
   --gloss: color-mix(in srgb, var(--bright) 72%, white);
-  --ink: #201934;
+  --ink: #432f62;
   --quiet: #655c79;
   --wash: #f1ecff;
   --edge: clamp(18px, 4.8vw, 58px);
@@ -624,7 +624,7 @@ html[data-arrival=tour]:has(#story :target) {scroll-behavior:auto}
 }
 .voice-panel {
   background: #fffbf3;
-  color: #201934;
+  color: #432f62;
   box-shadow: inset 0 0 0 1px #4d2a810d, 0 2px #e8dfd3, 0 5px 12px #4223640c;
 }
 .voice-panel {
@@ -1153,7 +1153,7 @@ html[data-arrival=tour]:has(#story :target) {scroll-behavior:auto}
   font:
     500 clamp(8px, 2.48vw, 14px)/1.05 ui-monospace,
     monospace;
-  color: #222;
+  color: var(--ink);
   letter-spacing: -0.035em;
   background: linear-gradient(173deg, #fffdf4, #f5f2ed 30%, #fff 34%, #fff8ee);
   box-shadow: 0 0.4em 0.95em #65350052;

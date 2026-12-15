@@ -3,7 +3,7 @@ import { classifyIntent } from "../tools/intent-category.js";
 import { assetBase } from "../tools/examples.js";
 import { library, remember } from "./library.js";
 import { diagnostics } from "../tools/capabilities.js";
-import { websiteApps, exactApp } from "../website.js";
+import { websiteApps, websiteIcon, exactApp } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { takeAudio } from "./handoff.js";
@@ -68,8 +68,10 @@ const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.user
 const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 
 // Only the active tool and visible drawer rows should request artwork.
-const toolIcon = (id, small = false) =>
-  `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${assetBase}/art/${small ? "grid/" : ""}${id}.webp">`;
+const toolIcon = (id, small = false) => {
+  const src = site ? websiteIcon(id) : `${assetBase}/art/${small ? "grid/" : ""}${id}.webp`;
+  return `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${src}">`;
+};
 
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -510,7 +512,7 @@ function setDrawerKb(i, { focusItem = false, scroll = true, announce = false } =
 
 function syncDrawerBrowse() {
   const web = state.standalone && /^https?:$/.test(window.location.protocol);
-  drawerBrowse.href = directoryBuild ? FALLBACK_ORIGIN + "/claude/home" : web ? "/" : `${FALLBACK_ORIGIN}/`;
+  drawerBrowse.href = directoryBuild ? FALLBACK_ORIGIN + "/claude/home" : web ? "/tools" : `${FALLBACK_ORIGIN}/`;
   if (web) {
     drawerBrowse.removeAttribute("target");
     drawerBrowse.removeAttribute("rel");

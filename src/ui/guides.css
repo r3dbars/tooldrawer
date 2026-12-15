@@ -1,3 +1,21 @@
+/* Website colors. The embedded app follows its host theme. */
+:root{--text:#432f62;--soft:#493e5b}
+/* Give the audio icon, title, shortcut and All tools link space on one row. */
+@media screen and (min-width:600px){
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])){max-width:624px}
+}
+.sw-ico img[src^="/art/flat/"]{filter:none}
+.switcher,.dr-name b,.wave .tip,.tb-link,.tb-back,.sb-link,.app .hd #sound[aria-pressed],
+.app .voices summary #v-voiceMeta,
+.app .hw-btn:not(.primary),.app:not(.recording) .tx #tx-recBtn,
+.app [data-panel=voice] .transport button#v-speed{color:#5421e2}
+.app [data-panel=voice] .transport button.play{
+  --face:#ff5428;--wall:#d53e0e;color:white;font-size:20px
+}
+@media(prefers-contrast:more){
+  .app [data-panel=voice] .transport button.play{--face:#ce4109}
+}
+
 /* Tab capture only runs on the standalone site. */
 #yt-form.sharing-tab > :not(.tab-audio){display:none}
 .tab-guide summary{cursor:pointer;color:var(--purple-ink);padding:12px 0}
@@ -20,7 +38,7 @@
   border-left: 4px solid #ff5b1d;
   border-radius: 14px;
   background: linear-gradient(160deg, #fffdf9, #f7f3ff);
-  color: #201934;
+  color: var(--text);
   font: 500 16px/1.5 var(--sans);
 }
 .js-notice a {
@@ -40,7 +58,7 @@
   font: 400 16px/1.58 var(--sans);
   overflow-wrap: anywhere;
 }
-#tool-guide :is(h2,h3) { color: #201934; line-height: 1.22; text-wrap: pretty }
+#tool-guide :is(h2,h3) { color: var(--purple-ink); line-height: 1.22; text-wrap: pretty }
 #tool-guide h2 {
   margin: 0;
   font-size: clamp(21px, 3vw, 26px);
@@ -71,7 +89,7 @@
 }
 #tool-guide dl div { display: grid; grid-template-columns: 4.8em minmax(0, 1fr); gap: 0 10px; align-items: baseline; padding-block: 4px }
 #tool-guide dt { font-size: .84em; font-weight: 660; letter-spacing: -.01em; color: #4d21c7 }
-#tool-guide dd { margin: 0; color: #201934 }
+#tool-guide dd { margin: 0; color: var(--text) }
 #tool-guide details {
   margin-top: 16px;
   padding: 0 14px;
@@ -85,7 +103,7 @@
   min-height: 44px;
   font-weight: 620;
   cursor: pointer;
-  color: #201934;
+  color: var(--purple-ink);
 }
 #tool-guide summary::marker { color: #5421e2 }
 #tool-guide details p { margin-bottom: 10px; color: #3c3454 }

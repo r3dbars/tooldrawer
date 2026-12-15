@@ -177,3 +177,22 @@ test("@voice @mcp a host script survives auditioning another voice on a phone", 
   await expect(panel.locator("details.voices")).not.toHaveAttribute("open", "");
   expect(await panel.locator("body").evaluate(el => el.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test("@site-art the site pairs the violet wordmark and controls with a white Play label", async ({ page }) => {
+  await page.goto("/voice");
+  const play = page.locator("#v-playBtn .cap");
+  await expect(play).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(play).toHaveCSS("background-color", "rgb(255, 84, 40)");
+  await expect(play).toHaveCSS("font-size", "20px");
+  await expectContrast(play, 3);
+  for (const selector of ["#toolSwitch", "#v-speed", "#sound", "#v-voiceMeta"]) {
+    await expect(page.locator(selector)).toHaveCSS("color", "rgb(84, 33, 226)");
+  }
+  await page.evaluate(() => document.fonts.ready);
+  const lines = await page.locator("#toolSwitchName").evaluate(el => el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight));
+  expect(lines).toBeCloseTo(1, 1);
+  const logo = await page.locator(".tb-brand").evaluate(el => decodeURIComponent(getComputedStyle(el).backgroundImage));
+  expect(logo).toContain("#5421e2");
+  await page.emulateMedia({ contrast: "more" });
+  await expectContrast(play, 4.5);
+});

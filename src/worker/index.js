@@ -15,6 +15,7 @@ import {
   renderPrivacyPage,
   renderTermsPage,
 } from "./pages.js";
+import { renderToolsPage } from "./tools-page.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
 import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
@@ -1119,7 +1120,7 @@ function brandSlogan() {
     : "Your AI is the brain. ToolDrawer is the hands.";
 }
 
-const publicPaths = ["/", ...LIVE_TOOLS.map(tool => tool.path), "/docs", "/privacy", "/terms"];
+const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), "/docs", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set(publicPaths);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
 const HEALTH_BRAND = typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer";
@@ -1568,6 +1569,9 @@ export default {
 
         case "/voice-engine.html":
           return new Response(isHead ? null : VOICE_ENGINE_BYTES, VOICE_ENGINE_INIT);
+
+        case "/tools":
+          return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), HTML_CACHE_300_INIT);
 
         case "/docs":
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/docs", renderDocsPage), HTML_CACHE_300_INIT);

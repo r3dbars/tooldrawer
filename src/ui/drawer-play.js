@@ -174,7 +174,7 @@ export function initDrawerPlay(artwork, reduced, schedule) {
       const handle = effects[3];
       const nudge = Math.sin(handle.pulse * Math.PI) ** 2;
       const travel = open + .026 * handle.level + .075 * nudge * (1 - 2 * open);
-      paint({ ...restingDrawer, open: travel, time, waveTime: opening ? time : restingDrawer.waveTime,
+      paint({ ...restingDrawer, open: travel, time,
         effects, target: moved ? target : null });
     }
     if (moved) controls.forEach((button, i) => {

@@ -48,8 +48,8 @@ const tile = drawerPose(1);
 const smallT = `<g transform="translate(${tileSize/2} ${tileSize/2 + tile.top})">${letterT(tile)}</g>`;
 const svg = 'xmlns="http://www.w3.org/2000/svg" aria-hidden="true"';
 export const wordmarkSvg = `<svg ${svg} class="td-wordmark" viewBox="0 -2 ${wordWidth} 170" fill="currentColor"><g class="initial" transform="translate(${initialX} 0)">${letterT(drawerPose())}</g><g class="spelling">${letters.map(d => `<path d="${d}"/>`).join("")}</g></svg>`;
-// Small, dark wordmark for the shared standalone stylesheet.
-export const toolWordmark = wordmarkSvg.replace("currentColor", "#201934").replace('stroke-width="2"', 'stroke-width="8"');
+// Small, violet wordmark for the shared standalone stylesheet.
+export const toolWordmark = wordmarkSvg.replace("currentColor", purple).replace('stroke-width="2"', 'stroke-width="8"');
 export const markSvg = `<svg ${svg} class="drawer-t" viewBox="0 0 ${tileSize} ${tileSize}" fill="${cream}">${smallT}</svg>`;
 export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSize} ${tileSize}" fill="${cream}"><rect width="${tileSize}" height="${tileSize}" rx="51" fill="${purple}"/>${smallT}</svg>`;
 

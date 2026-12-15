@@ -15,8 +15,8 @@ async function openDrawer(page) {
 test("@desktop @keyboard arrows keep search focused and Enter opens the highlighted match", async ({ page }) => {
   const { drawer, search } = await openDrawer(page);
   const image = drawer.locator('button[data-tool="voice"] img');
-  await expect(image).toHaveAttribute("src", "/art/grid/voice.webp");
-  await expect.poll(() => image.evaluate(el => el.naturalWidth)).toBe(204);
+  await expect(image).toHaveAttribute("src", "/art/flat/voice.svg");
+  await expect.poll(() => image.evaluate(el => el.naturalWidth)).toBe(180);
   const selected = drawer.locator("button[data-tool].kb");
   await search.fill("speech");
   await expect(selected).toHaveAttribute("data-tool", "voice");

@@ -1,5 +1,22 @@
 import { drawerPose, handlePath, cream, orange, wordRadius, wordWidth } from "../brand.js";
 
+import photo from "../../public/art/flat/cutout.svg" with { type: "text" };
+import headphones from "../../public/art/flat/voice.svg" with { type: "text" };
+import mic from "../../public/art/flat/transcribe.svg" with { type: "text" };
+
+// These three 180-unit SVGs contain filled paths. Bundle the outlines so the
+// first frame and scroll layers can draw synchronously, before images decode.
+let inserts;
+function outlines(source) {
+  const svg = new DOMParser().parseFromString(source, "image/svg+xml");
+  return Array.from(svg.querySelectorAll("path"), node => ({
+    path: new Path2D(node.getAttribute("d")),
+    fill: node.getAttribute("fill"),
+    stroke: node.getAttribute("stroke"),
+    width: Number(node.getAttribute("stroke-width")),
+  }));
+}
+
 // Model coordinates are relative to the middle of the drawer front's top edge.
 // The 142-unit drawer opens in perspective and turns into the square initial.
 const mix = (a, b, t) => a + (b - a) * t;
@@ -45,96 +62,34 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
     ctx.roundRect(x, y, w, h, r);
     ctx.fill();
   }
-  function tile(i, t, pulse = 0) {
+  function tile(i, pulse = 0) {
     // Local origin is the bottom centre, which stays behind the drawer lip.
     ctx.translate(0, 2);
     const rect = (x, y, w, h, r, c) => box(x - 20, y - 40, w, h, r, c);
-    const poly = (pts, c) => {
-      ctx.fillStyle = c;
-      ctx.beginPath();
-      pts.forEach(([x, y]) => ctx.lineTo(x - 20, y - 40));
-      ctx.closePath();
-      ctx.fill();
-    };
     const grad = (...c) => gradient(-16, -39, 13, -1, ...c);
-    const sheet = i === 1,
-      voice = i === 0;
-    for (let j = 5; j > 0; --j) rect(1 + j * 0.38, j * 0.75, 40, 40, 8.5, "#1f08340a");
-    rect(1.35, 1.9, 40, 40, 8.6, voice ? "#341a83" : "#bc9b87");
-    rect(0.65, 0.7, 40, 40, 8.4, voice ? "#4728b1" : "#e2cebc");
-    rect(0, 0, 40, 40, 8.4, voice ? grad("#b6a1ff", "#7752f8", "#5833e2") : grad("#ffffff", "#fffdf7", "#ede2d7"));
-    rect(
-      0.85,
-      0.95,
-      38.3,
-      38,
-      7.65,
-      voice ? grad("#926dff", "#6433f4", "#4820cd") : grad("#fffefa", "#fff9ee", "#f8ecdf"),
-    );
-    if (voice) {
-      [8, 17, 26, 14, 21, 12, 6].forEach((h, j) => {
-        // Keep the waveform subtle while the three tiles rise and settle.
-        const ripple = Math.sin(pulse * Math.PI) * Math.sin(12 * pulse - j * 1.2);
-        const hh = h * (0.9 + 0.0483 * Math.sin((t - 800) * 0.009 + j * 1.63) + .13 * ripple);
-        rect(5.9 + 4.25 * j, 20 - hh / 2, 2.95, hh, 1.475, "#fffaf1");
-      });
-    } else if (sheet) {
-      rect(5.3, 5.2, 29.4, 29.6, 4.6, grad("#29af85", "#008566", "#046043"));
-      rect(5.3, 5.2, 29.4, 7.6, [4.6, 4.6, 0, 0], grad("#29af85", "#008566"));
-      rect(8.6, 7.4, 12, 1.4, .7, "#b3ffe4");
-      for (let row = 0; row < 3; row++) {
-        const glow = Math.sin(Math.PI * clamp((pulse - row * .19) / .6));
-        for (let col = 0; col < 3; col++) {
-          const selected = row === 1 && col === 2;
-          const x = 7.65 + col * 8.75, y = 15 + row * 6.56;
-          rect(x, y, 7.2, 4.7, 1.25, selected ? "#b3ffe4" : "#f2fff2");
-          if (glow > 0) {
-            ctx.save();
-            ctx.globalAlpha *= glow;
-            rect(x, y, 7.2, 4.7, 1.25, "#4be3a4");
-            ctx.restore();
-          }
-        }
+    for (let j = 5; j > 0; --j) rect(1 + j * .38, j * .75, 40, 40, 8.5, "#1f08340a");
+    rect(1.35, 1.9, 40, 40, 8.6, "#bc9b87");
+    rect(.65, .7, 40, 40, 8.4, "#e2cebc");
+    rect(0, 0, 40, 40, 8.4, grad("#ffffff", "#fffdf7", "#ede2d7"));
+    rect(.85, .95, 38.3, 38, 7.65, grad("#fffefa", "#fff9ee", "#f8ecdf"));
+
+    ctx.translate(0, -20);
+    const scale = (34 + 3 * Math.sin(pulse * Math.PI)) / 180;
+    ctx.scale(scale, scale);
+    ctx.translate(-90, -90);
+    ctx.lineJoin = "round";
+    inserts ??= [photo, headphones, mic].map(outlines);
+    for (const { path, fill, stroke, width } of inserts[i + 1]) {
+      ctx.fillStyle = fill;
+      ctx.fill(path, "evenodd");
+      if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = width;
+        ctx.stroke(path);
       }
-    } else {
-      rect(4.7, 4.9, 30.6, 30.2, 4, grad("#85d2ff", "#299bf2", "#3c68ed"));
-      ctx.save();
-      ctx.clip();
-      const sun = Math.sin(Math.PI * pulse);
-      rect(9 + 2 * sun, 9 - 2.5 * sun, 7.9 + sun, 7.9 + sun, 5, "#ffdf77");
-      poly(
-        [
-          [3, 28],
-          [12, 19],
-          [24, 30],
-          [38, 25],
-          [38, 38],
-          [2, 38],
-        ],
-        "#d9f5ff",
-      );
-      poly(
-        [
-          [5, 36],
-          [24, 14],
-          [37, 27],
-          [37, 38],
-        ],
-        "#fffaf0",
-      );
-      poly(
-        [
-          [24, 14],
-          [36, 26],
-          [37, 38],
-          [30, 34],
-        ],
-        "#c2dbff",
-      );
-      ctx.restore();
     }
   }
-  return function draw({ size, angle, open, stem, flat, time, waveTime, stagger, compact, effects, target, capture }) {
+  return function draw({ size, angle, open, stem, flat, time, stagger, compact, effects, target, capture }) {
     const depth = 76;
     ctx.save();
     ctx.clearRect(-420, -420, 840, 840);
@@ -330,7 +285,7 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
           if (capture) {
             // Store a face at its own origin, before rotation and clipping.
             ctx.save();
-            tile(i, waveTime);
+            tile(i);
             ctx.restore();
             capture(i);
             continue;
@@ -361,7 +316,7 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
           ctx.translate(u, v - bounce);
           ctx.rotate(tilt + (i || -0.4) * bounce * .009);
           ctx.scale(side / 40, side / 40);
-          tile(i, waveTime, effect?.pulse);
+          tile(i, effect?.pulse);
           ctx.restore();
         }
       }

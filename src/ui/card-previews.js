@@ -1,11 +1,13 @@
 // The link opens the tool. A preview plays only the bundled example, on demand.
 export function initPreviews(group, stopDemo, toast) {
-  let active;
+  let active, activeFrame;
   function stop() {
     if (!active) return;
     const { button, audio, label } = active;
     active = null;
     audio.pause();
+    button.parentElement.removeAttribute("data-next");
+    cancelAnimationFrame(activeFrame);
     button.removeAttribute("data-playing");
     button.style.removeProperty("--played");
     button.setAttribute("aria-label", label);
@@ -28,34 +30,79 @@ export function initPreviews(group, stopDemo, toast) {
     };
     audio.onended = () => { if (audio === active?.audio) stop(); };
     audio.onerror = fail;
-    audio.ontimeupdate = () => {
-      if (audio === active?.audio && audio.duration)
+    // Match the first sentence boundary in the bundled Heart sample (24 kHz).
+    const secondLine = button.closest("[data-app=voice]") ? 69000 / 24000 : 3;
+    const paint = () => {
+      if (audio !== active?.audio) return;
+      if (audio.duration) {
         button.style.setProperty("--played", 100 * audio.currentTime / audio.duration + "%");
+        button.parentElement.toggleAttribute("data-next", audio.currentTime >= secondLine);
+      }
+      activeFrame = requestAnimationFrame(paint);
+    };
+    audio.onplaying = () => {
+      if (active?.audio !== audio) return;
+      cancelAnimationFrame(activeFrame);
+      paint();
     };
     audio.play().catch(fail);
   }
 
-  group.addEventListener("input", ({ target }) => {
-    if (target.type !== "range") return;
+  function updateSplit(target) {
     target.parentElement.style.setProperty("--amount", target.value);
     target.setAttribute("aria-valuetext", target.value + "% original");
+  }
+  group.addEventListener("input", ({ target }) => {
+    if (target.type !== "range") return;
+    target.dataset.manual = "";
+    updateSplit(target);
   });
   document.addEventListener("click", ({ target }) => {
     const clip = target.closest("[data-clip]");
     if (clip && group.contains(clip)) return play(clip);
-    const toggle = target.closest(".preview-toggle");
-    if (toggle) toggle.setAttribute("aria-expanded", String(toggle.getAttribute("aria-expanded") !== "true"));
-    if (toggle || target.closest("a, [data-open-add], [data-how], #story")) stop();
+    if (target.closest("a, [data-open-add], [data-how], #story")) stop();
   });
   window.addEventListener("pagehide", stop);
   document.addEventListener("visibilitychange", () => { if (document.hidden) stop(); });
-  matchMedia("(max-width:700px)").addEventListener("change", stop);
+  const zoom = group.querySelector(".zoom");
+  zoom?.addEventListener("click", () => {
+    const panel = zoom.parentElement;
+    panel.querySelector("input").dataset.manual = "";
+    const enlarged = panel.toggleAttribute("data-zoom");
+    zoom.querySelector("b").textContent = enlarged ? "Full photo" : "Close-up";
+  });
+  // Demonstrate the split once on entry. Never interfere with a manual comparison.
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  if ("IntersectionObserver" in window) {
+    const enter = new IntersectionObserver(entries => {
+      for (const { target, intersectionRatio } of entries) {
+        if (intersectionRatio < .42) continue;
+        enter.unobserve(target);
+        if (reduced.matches) continue;
+        const start = performance.now();
+        function sweep(now) {
+          if (target.hasAttribute("data-manual")) return;
+          const t = reduced.matches || !target.getClientRects().length ? 1 : Math.min(1, (now - start) / 1700);
+          target.value = Math.round(50 - 31 * Math.sin(2 * Math.PI * t) * Math.sin(Math.PI * t));
+          updateSplit(target);
+          if (t < 1) requestAnimationFrame(sweep);
+        }
+        requestAnimationFrame(sweep);
+      }
+    }, { threshold: .42 });
+    for (const input of group.querySelectorAll(".comparison input")) {
+      const manual = () => { input.dataset.manual = ""; enter.unobserve(input); };
+      input.addEventListener("pointerdown", manual, { once: true });
+      input.addEventListener("focus", manual, { once: true });
+      enter.observe(input);
+    }
+  }
   // Keep the app link usable if a browser cannot load the sample photos.
   for (const image of group.querySelectorAll(".comparison img")) {
     const unavailable = () => {
       const card = image.closest(".app-card");
       card.querySelector(".card-preview").hidden = true;
-      card.querySelector(".preview-toggle").hidden = true;
+      card.classList.remove("feature");
     };
     if (image.complete && !image.naturalWidth) unavailable();
     else image.addEventListener("error", unavailable);

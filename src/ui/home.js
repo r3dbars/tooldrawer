@@ -23,6 +23,37 @@ import { classifyIntent } from "../tools/intent-category.js";
 
   const { finishTour, stopDemo } = initShowcase();
   initCatalog();
+  const menu = byId("tool-menu");
+  const tools = doc.querySelector('.catalog-links a[href="#drawer"]');
+  if (menu.showPopover) {
+    tools.setAttribute("aria-controls", menu.id);
+    tools.setAttribute("aria-expanded", "false");
+    // A pointer press can light-dismiss the popover before the click arrives.
+    let closing = false;
+    tools.addEventListener("pointerdown", () => { closing = menu.matches(":popover-open"); });
+    tools.addEventListener("click", event => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      if (event.detail && closing) {
+        menu.hidePopover();
+        return;
+      }
+      const x = tools.getBoundingClientRect().left;
+      menu.style.setProperty("--menu-left", Math.max(16, Math.min(innerWidth - 306, x - 16)) + "px");
+      menu.togglePopover();
+      if (menu.matches(":popover-open")) menu.querySelector("a").focus({ preventScroll: true });
+    });
+    menu.addEventListener("toggle", () => tools.setAttribute("aria-expanded", String(menu.matches(":popover-open"))));
+    menu.addEventListener("click", event => {
+      const link = event.target.closest("a");
+      if (!link) return;
+      menu.hidePopover();
+      if (link.dataset.direct) metric("action_taken", "tool_card", { tool: link.dataset.direct });
+    });
+    menu.addEventListener("keydown", event => {
+      if (event.key === "Escape") tools.focus({ preventScroll: true });
+    });
+  }
   const help = byId("how");
   for (const link of all("[data-how]")) {
     link.addEventListener("click", e => {
@@ -347,6 +378,7 @@ import { classifyIntent } from "../tools/intent-category.js";
     const raw = search.value;
     hide(clear, !raw);
     const query = raw.trim();
+    liveGroup.toggleAttribute("data-searching", !!query);
     const q = query.toLowerCase();
     const tokens = q ? q.split(/\s+/) : null;
     const tLen = tokens ? tokens.length : 0;

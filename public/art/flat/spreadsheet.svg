@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180" viewBox="0 0 180 180" role="img" aria-label="Spreadsheet">
+  <rect x="14" y="20" width="152" height="140" rx="21" fill="#5915BD"/>
+  <path fill="#FFFFFF" d="M29 66h122v73q0 6-6 6H35q-6 0-6-6Z"/>
+  <path stroke="#5915BD" stroke-width="9" d="M70 63v86m40-86v86M25 105h130"/>
+  <path stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" d="M36 43h49"/>
+  <rect x="115" y="110" width="36" height="35" rx="4" fill="#FF591F"/>
+</svg>

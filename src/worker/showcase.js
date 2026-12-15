@@ -42,9 +42,9 @@ export const welcome = `
     <div class="open-drawer">
       <div class="drawer-art" role="group" aria-label="Play with the drawer">
         <canvas aria-hidden="true"></canvas>
-        <button type="button" hidden aria-label="Animate photo"></button>
-        <button type="button" hidden aria-label="Animate waveform"></button>
-        <button type="button" hidden aria-label="Animate spreadsheet"></button>
+        <button type="button" hidden aria-label="Animate flower"></button>
+        <button type="button" hidden aria-label="Animate headphones"></button>
+        <button type="button" hidden aria-label="Animate microphone"></button>
         <button type="button" hidden aria-label="Nudge drawer"></button>
       </div>
     </div>
