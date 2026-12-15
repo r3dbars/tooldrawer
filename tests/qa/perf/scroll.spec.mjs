@@ -177,7 +177,7 @@ test("@mobile drawer tracks the CSS box, batches scroll and stays idle below the
 
 test("@mobile the website catalog uses the phone artwork and the drag target matches Transcribe", async ({ page }) => {
   await page.goto("/#drawer");
-  const images = page.locator(".grid-live img");
+  const images = page.locator(".grid-live a[data-tool-card] img");
   await expect(images).toHaveCount(5);
   const mismatches = await images.evaluateAll(async nodes => {
     await Promise.all(nodes.map(image => {
