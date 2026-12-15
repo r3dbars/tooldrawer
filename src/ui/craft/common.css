@@ -1,0 +1,39 @@
+button.td-sound {
+  background: none;
+  border: 0;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  color: var(--td-quiet);
+  padding: 0;
+  width: 32px;
+  height: 36px;
+  border-radius: 8px;
+}
+.td-sound svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.td-sound[aria-pressed="true"] path:last-child,
+.td-sound[aria-pressed="false"] path:nth-child(2) {
+  display: none;
+}
+@media (hover: hover) {
+  button.td-sound:hover {
+    color: var(--td-ink);
+    background: var(--td-soft);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .td-sound:active svg {
+    transform: scale(0.9);
+  }
+  .td-sound svg {
+    transition: transform var(--td-fast) var(--td-ease);
+  }
+}

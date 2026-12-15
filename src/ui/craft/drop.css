@@ -1,0 +1,68 @@
+/* Studio drop: dotted edge band, calm lift */
+:where(body.standalone) .dropzone {
+  isolation: isolate;
+  color: var(--td-ink);
+}
+:where(body.standalone) .dropzone::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 18px;
+  background: radial-gradient(circle, var(--td-gold) 1px, #0000 1.5px) 0 0/8px 8px;
+  opacity: 0.45;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+:where(body.standalone) .dropzone p {
+  color: var(--td-quiet);
+}
+:where(body.standalone) .dz-ring {
+  box-shadow: inset 0 0 0 1px var(--td-line);
+}
+:where(body.standalone) .dz-ring i {
+  background: var(--td-gold);
+  box-shadow: 0 0 0 4px var(--td-soft);
+  animation: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(body.standalone) .dz-ring {
+    transform: translateY(4px);
+    transition: transform 220ms var(--td-ease);
+  }
+  :where(body.standalone) .dropzone.show .dz-ring {
+    transform: translateY(-2px);
+  }
+  :where(body.standalone) .dropzone.show .dz-ring i {
+    animation: td-drop 1.6s var(--td-ease) infinite alternate;
+  }
+}
+@keyframes td-drop {
+  to {
+    transform: translateY(2px);
+  }
+}
+@media (max-width: 560px) {
+  :where(body.standalone) .dropzone {
+    inset: 6px;
+  }
+  :where(body.standalone) .dropzone::before {
+    padding: 12px;
+  }
+  :where(body.standalone) .dz-ring {
+    width: 60px;
+    height: 60px;
+  }
+}
+@media (forced-colors: active) {
+  :where(body.standalone) .dropzone::before {
+    display: none;
+  }
+}

@@ -6,12 +6,15 @@ export async function siteAssets(ui, minifyCss, appBuild) {
   const read = file => ui("atelier/" + file);
   const css = (...names) => minifyCss(names.map(name => read(name + ".css")).join("\n"));
   const script = async name => (await minify(read(name + ".client.js"))).code;
+  const craft = (...names) => minifyCss(names.map(name => ui("craft/" + name + ".css")).join("\n"));
+  const base = craft("tokens", "common", "skip");
   const build = await Bun.build({
-    entrypoints: [fileURLToPath(new URL("../src/ui/atelier/home.client.js", import.meta.url))],
+    entrypoints: ["atelier/home.client.js", "craft/pages.js"].map(path => fileURLToPath(new URL("../src/ui/" + path, import.meta.url))),
     target: "browser", minify: true, write: false,
     define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
   });
   if (!build.success) throw new AggregateError(build.logs, "Homepage bundle failed");
+  const bundle = async file => (await build.outputs.find(o => o.path.endsWith("/" + file)).text()).replace(/<\/script/gi, "<\\/script");
   const name = css("mark");
   const signature = read("signature.svg").replace(/<!--[\s\S]*?-->/g, "") +
     "<script>" + await script("signature") + "</script>";
@@ -23,10 +26,12 @@ export async function siteAssets(ui, minifyCss, appBuild) {
   return {
     body, signature, name,
     rank: (await minify(read("rank.client.js").replace("export function rank", "function rank"))).code,
-    client: (await build.outputs[0].text()).replace(/<\/script/gi, "<\\/script"),
-    home: shared + css("home", "pictures"),
-    pages: shared + css("pages", "docs", "privacy"),
-    directory: shared + css("directory"),
+    client: await bundle("home.client.js"),
+    pagesClient: await bundle("pages.js"),
+    toolStyles: base + craft("buttons", "options", "fields", "drop", "progress", "drawer", "guide", "voice", "transcript", "commands"),
+    home: shared + css("home", "pictures") + base + craft("chooser", "search"),
+    pages: shared + css("pages", "docs", "privacy") + base,
+    directory: shared + css("directory") + base,
     compare: read("compare.html"),
     host: await script("host"),
   };

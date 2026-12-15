@@ -105,3 +105,6 @@ function installAddDialog(options) {
 boot(null, { syncPage, mountTabAudio, installAddDialog,
   loadSiteSearch: () => import("./atelier/switch-search.js"),
 });
+
+// Optional enhancements load after the working panel, independently of model code.
+import("./craft/commands.js").then(({ install }) => install()).catch(() => {});

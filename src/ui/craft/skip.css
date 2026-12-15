@@ -1,0 +1,43 @@
+/* Focus-only skip link. Off-screen until focused, then pinned top-left. */
+.td-skip {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 2147483000;
+  padding: 8px 14px;
+  border: 1px solid var(--td-line);
+  border-radius: var(--td-radius);
+  background: var(--td-paper);
+  color: var(--td-ink);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-decoration: none;
+  box-shadow: 0 6px 24px #0002;
+  clip-path: inset(50%);
+  opacity: 0;
+  pointer-events: none;
+}
+.td-skip:focus {
+  clip-path: none;
+  opacity: 1;
+  pointer-events: auto;
+  outline: 2px solid var(--td-ring);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .td-skip:focus {
+    transition: opacity var(--td-fast) var(--td-ease);
+  }
+}
+@media (forced-colors: active) {
+  .td-skip:focus {
+    border-color: CanvasText;
+    outline-color: Highlight;
+  }
+}
+@media print {
+  .td-skip {
+    display: none;
+  }
+}

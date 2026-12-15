@@ -1,3 +1,7 @@
+import { installFeedback } from "../craft/feedback.js";
+import { installSkip } from "../craft/skip.js";
+import { installSeek } from "../craft/seek.js";
+import { suggestions } from "../craft/suggestions.js";
 import { browseTools } from "../browse-tools.js";
 import { copySetupText } from "../setup-copy.js";
 import { selectForCopy } from "../../connectors.js";
@@ -10,6 +14,9 @@ import waves from "./waves.json";
 import icons from "./icons.json";
 
 const tools = JSON.parse(document.getElementById("catalog").textContent);
+installSkip();
+installSeek();
+const cue = installFeedback(document.querySelector("header nav"));
 startMetrics("home");
 void takeAudio().catch(() => {});
 document.addEventListener("click", (event) => {
@@ -417,7 +424,7 @@ function displayResults() {
       img.src = "/art/flat/" + tool.id + ".svg";
       link.append(img, tool.name);
       const category = document.createElement("small");
-      category.textContent = tool.category;
+      category.textContent = (!input.value.trim() && suggestions.find(s => s.id === tool.id)?.label) || tool.category;
       link.append(category);
       return link;
     }),
@@ -465,9 +472,15 @@ function showFind() {
   input.focus();
 }
 $("[data-search]").onclick = showFind;
+if (!/Mac|iPhone|iPad/.test(navigator.platform)) $(".td-ask kbd").textContent = "Ctrl K";
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || $("dialog[open]") || e.target.matches("input,textarea,[contenteditable]")) return;
-  if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") || e.key === "/") {
+  const commandK = (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k";
+  // "/" is plain typing: skip it with modifiers, inside editors or selects, during IME and over open popovers.
+  const slash = e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat && !e.defaultPrevented && e.keyCode !== 229
+    && !e.target.isContentEditable && !e.target.closest?.("select,[role=textbox],[role=searchbox],[role=combobox]")
+    && !("popover" in HTMLElement.prototype && $("#device").matches(":popover-open"));
+  if (commandK || slash) {
     e.preventDefault();
     showFind();
   }
@@ -535,6 +548,7 @@ for (const b of $$("[data-copy],[data-copy-on-open],[data-copy-prompt],[data-sni
       await copySetupText(text, modal);
       if (target === "mcp") $("#copyHelp").hidden = true;
       if (b.dataset.snippet) b.closest("[data-panel]").querySelector("[data-manual]").hidden = true;
+      cue("success");
       metric("action_taken", "copied", {target});
       if (b.hasAttribute("data-copy-on-open")) return;
       const label = b.querySelector("[data-label]") || b;

@@ -207,6 +207,8 @@ export function mountDrawer(tool, options) {
           retry.onclick = () => hero.click();
         } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
+        else if (typeof __SITE_BUILD__ !== "undefined" && /dynamically imported module|Importing a module script failed/i.test(e?.message))
+          notice.textContent = "Could not load this tool. Check your connection, then choose Retry.";
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
     } finally {

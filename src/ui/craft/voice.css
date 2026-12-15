@@ -1,0 +1,57 @@
+/* Voice: playing sentence, picked voice, edit state. Paint only. */
+:where(body.standalone) .sent.active {
+  color: var(--td-ink);
+  background: color-mix(in srgb, var(--td-gold) 12%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--td-gold) 12%, transparent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+:where(body.standalone) .sent.active .w.on {
+  color: var(--td-accent);
+  text-decoration-color: var(--td-gold);
+}
+:where(body.standalone) #v-keys .key[aria-checked="true"] {
+  background: var(--td-soft);
+  box-shadow:
+    inset 0 0 0 1px var(--td-line),
+    inset 0 -1px 0 var(--td-gold);
+  border-radius: var(--td-radius);
+}
+:where(body.standalone) .key[aria-checked="true"] .kname {
+  color: var(--td-ink);
+}
+:where(body.standalone) .key[aria-checked="true"] .kled {
+  background: var(--td-gold);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--td-gold) 22%, transparent);
+}
+:where(body.standalone) .app.editing .editor:focus {
+  box-shadow: inset 0 0 0 1px var(--td-ring);
+}
+:where(body.standalone) .app.editing .ghost.edit {
+  color: var(--td-accent);
+}
+@media (hover: hover) {
+  :where(body.standalone) .sent:not(.active):hover {
+    background: var(--td-soft);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(body.standalone) :is(.sent, #v-keys .key, .kled) {
+    transition:
+      color var(--td-fast) var(--td-ease),
+      background-color var(--td-fast) var(--td-ease),
+      box-shadow var(--td-fast) var(--td-ease);
+  }
+}
+@media (forced-colors: active) {
+  :where(body.standalone) .sent.active {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: none;
+  }
+  :where(body.standalone) #v-keys .key[aria-checked="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

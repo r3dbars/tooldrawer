@@ -297,6 +297,8 @@ function ensureTool(id) {
         ? url => app.openLink({ url }, { timeout: 8000 }) : null,
       onResult() {
         if (app && state.activeTab === id) hostNotice(def.label + " result ready");
+        if (typeof __SITE_BUILD__ !== "undefined" && state.activeTab === id && !["voice", "transcribe", "youtube"].includes(id))
+          document.dispatchEvent(new Event("td-result"));
         nudge();
         offerFeedback(panel, id);
       },
@@ -434,6 +436,10 @@ function loadSearch() {
       renderDrawerList();
     }
   });
+}
+// Warm search when the user reaches for the switcher; loadSearch no-ops until boot and once loaded or pending.
+if (typeof __SITE_BUILD__ !== "undefined" && switchBtn) {
+  for (const type of ["pointerenter", "focus"]) switchBtn.addEventListener(type, () => loadSearch(), { passive: true });
 }
 
 function renderDrawerCats() {
@@ -1017,7 +1023,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
     }, true);
   }
   const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
-  setupSound({ defaultOn: route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
+  setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
   state.activeTab = route.id;
   setActiveTab(route.id, false, { updateUrl: false });
   window.addEventListener("pagehide", stopActiveTool);

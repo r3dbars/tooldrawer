@@ -1,0 +1,53 @@
+/* Transcribe: calm reading, clear edit focus, steady reveal. */
+:where(body.standalone) :is(#tx-output, #tx-draft, #tx-editor) {
+  text-wrap: pretty;
+}
+:where(body.standalone) #tx-draft {
+  color: var(--td-quiet);
+}
+:where(body.standalone) #tx-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 8lh;
+  padding: 8px 10px;
+  resize: vertical;
+  font: 400 17px/1.55 var(--sans);
+  color: var(--td-ink);
+  background: var(--td-paper);
+  border: 1px solid var(--td-line);
+  border-radius: var(--td-radius);
+}
+:where(body.standalone) #tx-editor[hidden] {
+  display: none;
+}
+:where(body.standalone) :is(#tx-editor, #tx-output, #tx-edit, .tx-deck-acts .act):focus-visible {
+  outline: 2px solid var(--td-ring);
+  outline-offset: 2px;
+}
+:where(body.standalone) #tx-editor:focus {
+  border-color: var(--td-gold);
+}
+:where(body.standalone) .tx-deck-acts .act.done {
+  color: var(--td-accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(body.standalone) #tx-result:not([hidden]) {
+    animation: td-tx-in 180ms var(--td-ease) both;
+  }
+  :where(body.standalone) .tx-deck-acts .act {
+    transition:
+      color var(--td-fast) var(--td-ease),
+      border-color var(--td-fast) var(--td-ease);
+  }
+}
+@keyframes td-tx-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (forced-colors: active) {
+  :where(body.standalone) :is(#tx-editor, #tx-output, #tx-edit, .tx-deck-acts .act):focus-visible {
+    outline-color: Highlight;
+  }
+}

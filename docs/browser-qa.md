@@ -2,6 +2,8 @@
 
 Use a synthetic reproduction of the complaint. Keep user recordings, documents, chat history and tokens out of test data. Start in the repo with Node 24, Bun, Wrangler and Google Chrome on PATH or installed in the usual system location. Run `npm ci` once.
 
+For shared controls, motion, sound, switching and tool outputs, use the [tool quality checklist](tool-quality.md).
+
 ## Pick the smallest matching test
 
 For a release sweep, follow the [sample and export checklist](sample-checks.md). It includes the three output and layout checks from the December 12 audit.

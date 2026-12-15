@@ -20,6 +20,7 @@ function synth(ctx, sec, fill, floor) {
 
 export function getAudioContext() {
   if (document.documentElement.dataset.sound !== "on") return null;
+  if (typeof __SITE_BUILD__ !== "undefined" && document.querySelector(".app.recording,.sharing-tab .tab-live:not([hidden])")) return null;
   try {
     if (!ac || ac.state === "closed") {
       const Ctx = window.AudioContext || window.webkitAudioContext;
@@ -139,6 +140,19 @@ export function setupSound({ defaultOn = false, storageKey = "td-sound", volume 
     try { localStorage.setItem(storageKey, enabled ? "on" : "off"); } catch {}
     if (enabled) powerChime(true);
   });
+  // Website only: follow the saved choice from other tabs and back/forward restores, silently.
+  if (typeof __SITE_BUILD__ !== "undefined") {
+    const sync = () => {
+      let next = defaultOn;
+      try {
+        const saved = localStorage.getItem(storageKey);
+        if (saved !== null) next = saved === "on";
+      } catch {}
+      if (next !== enabled) apply(enabled = next);
+    };
+    addEventListener("storage", e => { if (e.key === storageKey || e.key === null) sync(); });
+    addEventListener("pageshow", e => { if (e.persisted) sync(); });
+  }
 }
 
 // Voice transport. Keep the switch and key effects independent of speech.

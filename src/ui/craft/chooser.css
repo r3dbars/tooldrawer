@@ -1,0 +1,46 @@
+/* Homepage demo chooser and pager: gold active dot, quiet press feedback. */
+body#top #chooser button {
+  position: relative;
+}
+body#top #chooser button::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: var(--td-gold);
+  opacity: 0;
+  pointer-events: none;
+}
+body#top #chooser button[aria-pressed="true"]::after {
+  opacity: 1;
+}
+@media (hover: hover) {
+  body#top #chooser button:not([aria-pressed="true"]):hover::after {
+    opacity: 0.4;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  body#top #chooser button,
+  body#top .pager button {
+    transition:
+      background-color var(--td-fast) var(--td-ease),
+      color var(--td-fast) var(--td-ease),
+      transform var(--td-fast) var(--td-ease);
+  }
+  body#top #chooser button::after {
+    transition: opacity var(--td-fast) var(--td-ease);
+  }
+  body#top #chooser button:active,
+  body#top .pager button:active {
+    transform: scale(0.96);
+  }
+}
+@media (forced-colors: active) {
+  body#top #chooser button::after {
+    background: Highlight;
+  }
+}

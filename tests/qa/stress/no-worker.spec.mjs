@@ -7,8 +7,16 @@ test("@cutout @error blocked workers offer browser recovery and private retry", 
   const input = studio.locator('input[type="file"]');
   await expect(input).toBeAttached();
   const requests = [];
+  const origin = new URL(page.url()).origin;
   await page.route(/^https?:/, route => {
-    requests.push(route.request().url());
+    const request = route.request();
+    const url = new URL(request.url());
+    if (request.method() === "GET" && url.href === origin + "/favicon.png?v=4") return route.continue();
+    // Lazy app chunks are normal browser code, not uploads or model fetches.
+    if (request.method() === "GET" && request.resourceType() === "script"
+      && url.origin === origin && /\.m?js$/.test(url.pathname))
+      return route.continue();
+    requests.push(request.url());
     return route.abort();
   });
   await page.evaluate(() => {

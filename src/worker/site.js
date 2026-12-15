@@ -25,6 +25,7 @@ export function stylePage(page, path) {
   const tools = path === "/tools";
   return page
     .replace("</head>", () => `<style>${tools ? directory : pages}</style></head>`)
+    .replace("</body>", () => `<script type="module">${build.DESIGN.pagesClient}</script></body>`)
     .replace("</footer>", () => tools ? "</footer>" + signature : signature + "</footer>");
 }
 
