@@ -13,9 +13,10 @@ import {
   toolById,
   toolByPath,
   toolInCategory,
+  toolMatchesQuery,
 } from "../tools/registry.js";
 import { validVideoId, videoUrl } from "../youtube.js";
-import { browserLink, el } from "../tools/controls.js";
+import { browserLink } from "../tools/controls.js";
 import { setupTapeKeys } from "./tape-keys.js";
 import { tick, setupSound } from "./sfx.js";
 
@@ -46,28 +47,6 @@ const standaloneBar = document.getElementById("standaloneBar");
 const cacheInfoEl = document.getElementById("cacheInfo");
 const clearCacheBtn = document.getElementById("clearCacheBtn");
 const dropzoneEl = document.getElementById("dropzone");
-const hostStatusEl = document.getElementById("hostStatus");
-const soundEl = document.getElementById("sound");
-const hdEl = appEl?.querySelector(".hd");
-const toolInfoEl = appEl?.querySelector(".tool-info");
-const introH1El = introEl?.querySelector("h1");
-const introPEl = introEl?.querySelector("p");
-const dropzoneH3El = dropzoneEl?.querySelector("h3");
-const panelEls = new Map();
-let activePanelEl = null;
-const toolMap = new Map(TOOL_REGISTRY.map((t) => [t.id, t]));
-const toolOf = (id) => toolMap.get(id) || null;
-const dialogs = document.getElementsByTagName?.("dialog");
-function openDialog(hostOnly) {
-  if (!dialogs) return document.querySelector(hostOnly ? "dialog.host-save[open]" : "dialog[open]");
-  for (let i = 0; i < dialogs.length; i++) {
-    const d = dialogs[i];
-    if (d.open && (!hostOnly || d.classList.contains("host-save"))) return d;
-  }
-  return null;
-}
-const READY_SUFFIX = `${TOOL_REGISTRY.length} ${TOOL_REGISTRY.length === 1 ? "tool" : "tools"} ready.`;
-const NON_TEXT_INPUTS = new Set(["button", "checkbox", "radio", "range", "submit", "reset", "file", "color", "image"]);
 const state = {
   connected: false,
   standalone: false,
@@ -88,19 +67,11 @@ const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.user
 const SHORTCUT_LABEL = IS_MAC ? "\u2318K" : "Ctrl K";
 
 // Only the active tool and visible drawer rows should request artwork.
-let switchImg, switchImgId;
-function setSwitchIcon(id) {
-  switchImg ??= Object.assign(el("img"), { alt: "", width: 64, height: 64, loading: "lazy", decoding: "async" });
-  if (switchImgId !== id) {
-    switchImgId = id;
-    switchImg.hidden = false;
-    switchImg.src = `${assetBase}/art/${id}.webp`;
-  }
-  if (switchImg.parentElement !== switchIconEl) switchIconEl.replaceChildren(switchImg);
-}
+const toolIcon = (id, small = false) =>
+  `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${assetBase}/art/${small ? "grid/" : ""}${id}.webp">`;
 
-const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ESC_MAP[c]);
+const escapeHtml = (s) =>
+  String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 function setStatusHtml(html) {
   statusTextEl.innerHTML = html;
@@ -133,7 +104,7 @@ async function copyText(text) {
 }
 
 async function refreshCacheInfo() {
-  if (!cacheInfoEl || standaloneBar?.hidden) return;
+  if (!cacheInfoEl) return;
   try {
     const est = await navigator.storage.estimate();
     const mb = (est.usage || 0) / 1e6;
@@ -176,24 +147,19 @@ function canWriteUrl() {
 
 function syncTitle(tabId) {
   if (!state.standalone) return;
-  const def = toolOf(tabId);
-  if (state.syncPage) return state.syncPage(tabId, def.label);
+  if (state.syncPage) return state.syncPage(tabId, toolById(tabId).label);
+  const def = toolById(tabId);
   document.title = def?.title ? `${def.title} \u00b7 ToolDrawer` : SITE_TITLE;
 }
 
 function syncUrl(tabId) {
   if (!canWriteUrl()) return;
-  const def = toolOf(tabId);
+  const def = toolById(tabId);
   if (!def?.path) return;
   try {
-    let qs = "";
-    if (window.location.search) {
-      const params = new URLSearchParams(window.location.search);
-      params.delete("tab");
-      params.delete("text");
-      params.delete("voice");
-      qs = params.toString();
-    }
+    const params = new URLSearchParams(window.location.search);
+    ["tab", "text", "voice"].forEach((k) => params.delete(k));
+    const qs = params.toString();
     const hash = tabId !== "transcribe" && location.hash.startsWith("#youtube=") ? "" : location.hash;
     const next = (directoryBuild ? "/claude" : "") + def.path + (qs ? `?${qs}` : "") + hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
@@ -204,10 +170,8 @@ function syncUrl(tabId) {
 }
 
 function initialTab() {
-  if (window.location.search) {
-    const q = new URLSearchParams(window.location.search).get("tab");
-    if (q && toolOf(q)) return { id: q, explicit: true };
-  }
+  const q = new URLSearchParams(window.location.search).get("tab");
+  if (q && toolById(q)) return { id: q, explicit: true };
   if (directoryBuild && location.pathname === "/claude/home") return { id: "home", explicit: true };
   const byPath = toolByPath(directoryBuild ? location.pathname.replace(/^\/claude/, "") : location.pathname);
   if (byPath) return { id: byPath.id, explicit: true };
@@ -215,16 +179,9 @@ function initialTab() {
 }
 
 function hostNotice(message, error = false) {
-  const status = hostStatusEl || document.getElementById("hostStatus");
+  const status = document.getElementById("hostStatus");
   status.className = error ? "err" : "sr-only";
   status.textContent = message;
-}
-
-function showPanel(id) {
-  const next = panelEls.get(id);
-  if (activePanelEl && activePanelEl !== next) activePanelEl.hidden = true;
-  if (next) next.hidden = false;
-  activePanelEl = next || null;
 }
 
 function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
@@ -236,14 +193,17 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
     stopActiveTool();
   }
   if (app && prevId !== tabId)
-    hostNotice(toolOf(tabId).label + " opened");
+    hostNotice(toolById(tabId).label + " opened");
   state.activeTab = tabId;
   opened(tabId, playSound ? "switch" : updateUrl && app ? "host" : "route");
   if ((directoryBuild && state.standalone) || (app && (prevId !== tabId || state.connected))) remember(tabId);
   if (playSound) tick(true);
 
   syncSwitcher(tabId);
-  showPanel(tabId);
+
+  panelsEl.querySelectorAll("main[data-panel]").forEach((p) => {
+    p.hidden = p.dataset.panel !== tabId;
+  });
 
   tool.onActivate?.();
 
@@ -260,22 +220,25 @@ function offerFeedback(panel, id) {
     if (!reporting(id)) return;
     panel.querySelector(":scope > .td-feedback")?.remove();
     const report = outcome("feedback", id);
-    const box = el("div", "td-feedback");
+    const box = document.createElement("div");
+    box.className = "td-feedback";
     box.setAttribute("role", "group");
     box.setAttribute("aria-label", "Was this result helpful?");
-    const label = el("span", "", "Helpful?");
+    const label = document.createElement("span");
+    label.textContent = "Helpful?";
     label.setAttribute("aria-live", "polite");
     box.append(label);
     let voted = false;
     for (const [action, glyph, name] of [["helpful", "👍", "Helpful"], ["unhelpful", "👎", "Not helpful"]]) {
-      const b = el("button", "", glyph);
+      const b = document.createElement("button");
       b.type = "button";
+      b.textContent = glyph;
       b.setAttribute("aria-label", name);
       b.title = name;
       b.addEventListener("click", () => {
         if (voted) return;
         voted = true;
-        box.replaceChildren(label);
+        box.querySelectorAll("button").forEach((x) => x.remove());
         label.textContent = "Thanks";
         label.tabIndex = -1;
         label.focus({preventScroll:true});
@@ -299,13 +262,12 @@ function nudge() {
 function ensureTool(id) {
   const existing = state.mountedTools.get(id);
   if (existing) return existing;
-  const def = toolOf(id);
+  const def = toolById(id);
   if (!def) return;
   const panel = document.createElement("main");
   panel.dataset.panel = id;
   panel.hidden = id !== state.activeTab;
   panelsEl.appendChild(panel);
-  panelEls.set(id, panel);
   try {
     const instance = def.mount({
       container: panel,
@@ -339,7 +301,7 @@ function ensureTool(id) {
         }
         else target.applyInput(payload);
       },
-      onOpenInVoice: !toolOf("voice") ? null : (text) => {
+      onOpenInVoice: !toolById("voice") ? null : (text) => {
         setActiveTab("voice", false);
         state.mountedTools.get("voice")?.applyInput?.({ text });
         document.getElementById("v-playBtn")?.focus();
@@ -352,14 +314,13 @@ function ensureTool(id) {
     state.mountedTools.set(id, instance);
     return instance;
   } catch (error) {
-    panelEls.delete(id);
     panel.remove();
     throw error;
   }
 }
 
 function stopActiveTool() {
-  openDialog(true)?.close();
+  document.querySelector("dialog.host-save[open]")?.close();
   state.mountedTools.get(state.activeTab)?.onDeactivate?.();
 }
 
@@ -394,7 +355,7 @@ function applyQueryPrefill(route) {
 // ---------- Tool switcher + Tool Drawer sheet ----------
 // Keep both deep links and their drafts, including the original MCP actions.
 const voiceModes = document.getElementById("voiceModes");
-const hasVoiceModes = toolOf("voice") && toolOf("audiobook");
+const hasVoiceModes = toolById("voice") && toolById("audiobook");
 for (const button of voiceModes.children) {
   button.onclick = (event) => {
     if (button.dataset.voiceMode === state.activeTab) return;
@@ -406,25 +367,30 @@ for (const button of voiceModes.children) {
 }
 
 function syncSwitcher(tabId) {
-  const def = toolOf(tabId);
+  const def = toolById(tabId);
   if (!def || !switchBtn) return;
   const narration = hasVoiceModes && (tabId === "voice" || tabId === "audiobook");
   // Keep the alternate input available without making it a first-run decision.
-  if (tabId === "voice" && hasVoiceModes) {
-    if (voiceModes.parentElement !== toolInfoEl) toolInfoEl.prepend(voiceModes);
-  } else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
-  const target = tabId === "voice" ? hdEl : toolInfoEl;
-  if (soundEl.parentElement !== target) target.append(soundEl);
+  if (tabId === "voice" && hasVoiceModes) appEl.querySelector(".tool-info").prepend(voiceModes);
+  else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
+  const sound = document.getElementById("sound");
+  const target = appEl.querySelector(tabId === "voice" ? ".hd" : ".tool-info");
+  if (sound.parentElement !== target) target.append(sound);
   voiceModes.hidden = !narration;
   if (narration) {
     for (const button of voiceModes.children)
       button.setAttribute("aria-pressed", String(button.dataset.voiceMode === tabId));
   }
   switchNameEl.textContent = def.label;
-  introH1El.setAttribute("aria-label", def.label);
-  introPEl.textContent = narration ? "" : def.blurb + ".";
-  setSwitchIcon(def.id);
-  switchBtn.setAttribute("aria-label", `Switch tool. ${def.label} is open. ${READY_SUFFIX}`);
+  introEl.querySelector("h1").setAttribute("aria-label", def.label);
+  introEl.querySelector("p").textContent = narration ? "" : def.blurb + ".";
+  switchIconEl.innerHTML = toolIcon(def.id);
+  const ready = TOOL_REGISTRY.length;
+  switchBtn.setAttribute(
+    "aria-label",
+    `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
+  );
+  switchBtn.title = `Switch tool (${SHORTCUT_LABEL})`;
   if (state.drawerOpen) renderDrawerList();
 }
 
@@ -434,165 +400,93 @@ function isTextEntry(el) {
   const tag = el.tagName;
   if (tag === "TEXTAREA" || tag === "SELECT") return true;
   if (tag !== "INPUT") return false;
-  return !NON_TEXT_INPUTS.has((el.type || "").toLowerCase());
+  return !["button", "checkbox", "radio", "range", "submit", "reset", "file", "color", "image"].includes(
+    (el.type || "").toLowerCase()
+  );
 }
 
 function finePointer() {
   return Boolean(window.matchMedia?.("(hover: hover) and (pointer: fine)").matches);
 }
 
-const h = (tag, cls, ...kids) => { const n = el(tag, cls); n.append(...kids); return n; };
-let drawerIndex, drawerIndexById, drawerCatEls, drawerMatched = [];
-let drawerItems = [], drawerKbEl = null, drawerActiveBtn = null, drawerCatBit = 1;
-let drawerUl, drawerSugHd, drawerEmptyEl, drawerEmptyTitle, drawerMode = 0;
+const matchesDrawer = t => toolMatchesQuery(t, state.drawerQuery, state.drawerIntent);
+const drawerVisible = (list) =>
+  list.filter(t => toolInCategory(t, state.drawerCat) && matchesDrawer(t));
 
-function getDrawerIndex() {
-  if (!drawerIndex) {
-    drawerIndexById = new Map();
-    drawerIndex = TOOL_REGISTRY.map((t) => {
-      let mask = 0;
-      for (let c = 0; c < TOOL_CATEGORIES.length; c++) if (toolInCategory(t, TOOL_CATEGORIES[c].id)) mask |= 1 << c;
-      const e = {
-        tool: t,
-        low: t.label.toLowerCase(),
-        hay: [t.label, t.title, t.blurb, t.shortDesc, t.model, t.category, ...(t.tags || [])].filter(Boolean).join(" ").toLowerCase(),
-        mask,
-      };
-      drawerIndexById.set(t.id, e);
-      return e;
-    });
-  }
-  return drawerIndex;
+function renderDrawerCats() {
+  drawerCats.innerHTML = TOOL_CATEGORIES.map(
+    (c) =>
+      `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="false">${escapeHtml(
+        c.label
+      )}<span class="n"></span></button>`
+  ).join("");
 }
 
-function ensureDrawerCats() {
-  if (drawerCatEls) return;
-  const frag = document.createDocumentFragment();
-  drawerCatEls = TOOL_CATEGORIES.map((c, i) => {
-    const nEl = el("span", "n"), btn = h("button", "dr-cat", c.label, nEl);
-    btn.type = "button";
-    btn.dataset.cat = c.id;
-    btn.setAttribute("aria-pressed", "false");
-    frag.append(btn);
-    return { id: c.id, bit: 1 << i, btn, nEl, p: false, z: false, n: -1 };
-  });
-  drawerCats.replaceChildren(frag);
-}
-
-const catCounts = new Int32Array(TOOL_CATEGORIES.length);
 function syncDrawerCats() {
-  ensureDrawerCats();
-  const idx = getDrawerIndex(), q = String(state.drawerQuery || "").trim().toLowerCase(), intent = state.drawerIntent;
-  let all = !q ? idx : (() => {
-    const words = q.split(/\s+/);
-    return idx.filter((e) => {
-      const t = e.tool;
-      return q === t.id || q === t.mcpToolName || q === e.low || intent === t.id || words.every((w) => e.hay.includes(w));
-    });
-  })();
-  state.suggestions = all.length ? [] : (all = fallbackTools(state.drawerQuery).map((id) => drawerIndexById.get(id)).filter(Boolean));
-  drawerMatched = all;
-  catCounts.fill(0);
-  const catLen = drawerCatEls.length;
-  for (const e of all) for (let c = 0; c < catLen; c++) if (e.mask & (1 << c)) catCounts[c]++;
-  for (let c = 0; c < catLen; c++) {
-    const item = drawerCatEls[c], pressed = item.id === state.drawerCat, n = catCounts[c], zero = n === 0;
-    if (pressed) drawerCatBit = item.bit;
-    if (pressed !== item.p) item.btn.setAttribute("aria-pressed", String(item.p = pressed));
-    if (zero !== item.z) item.btn.classList.toggle("zero", item.z = zero);
-    if (n !== item.n) item.nEl.textContent = String(item.n = n);
-  }
+  const all = TOOL_REGISTRY.filter(matchesDrawer);
+  state.suggestions = all.length ? [] : fallbackTools(state.drawerQuery).map(toolById).filter(Boolean);
+  all.push(...state.suggestions);
+  drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
+    const cat = b.dataset.cat;
+    const n = all.filter((t) => toolInCategory(t, cat)).length;
+    b.setAttribute("aria-pressed", cat === state.drawerCat ? "true" : "false");
+    b.classList.toggle("zero", n === 0);
+    const nEl = b.querySelector(".n");
+    if (nEl) nEl.textContent = String(n);
+  });
 }
 
-function ensureDrawerRow(e) {
-  if (e.li) return e;
-  const t = e.tool, spec = [t.model, t.size].filter(Boolean).join(" \u00b7 ");
-  const img = Object.assign(el("img"), { alt: "", width: 64, height: 64, loading: "lazy", decoding: "async", src: `${assetBase}/art/grid/${t.id}.webp` });
-  const name = h("span", "dr-name", el("b", "", t.label));
-  if (spec) name.append(el("em", "", spec));
-  const btn = Object.assign(h("button", "dr-item", h("span", "dr-ico", img), h("span", "dr-tx", name, el("span", "dr-blurb", t.blurb || t.shortDesc || ""))),
-    { type: "button", id: "drawer-" + t.id, tabIndex: -1 });
-  btn.dataset.tool = t.id;
-  return (e.li = h("li", "", btn), e.btn = btn, e);
+function liveRow(t, i) {
+  const active = t.id === state.activeTab;
+  const spec = [t.model, t.size].filter(Boolean).join(" \u00b7 ");
+  return `<li><button type="button" class="dr-item" id="drawer-${escapeHtml(t.id)}" data-tool="${escapeHtml(
+    t.id
+  )}" data-i="${i}"${active ? ' aria-current="true"' : ""}>
+    <span class="dr-ico">${toolIcon(t.id, true)}</span>
+    <span class="dr-tx">
+      <span class="dr-name"><b>${escapeHtml(t.label)}</b>${spec ? `<em>${escapeHtml(spec)}</em>` : ""}</span>
+      <span class="dr-blurb">${escapeHtml(t.blurb || t.shortDesc || "")}</span>
+    </span>
+  </button></li>`;
 }
 
 function renderDrawerList() {
-  const items = [];
-  let nextActiveBtn = null, same = true;
-  for (const e of drawerMatched) {
-    if (!(e.mask & drawerCatBit)) continue;
-    ensureDrawerRow(e);
-    const i = items.length, idxStr = String(i);
-    if (e.lastI !== idxStr) e.btn.dataset.i = e.lastI = idxStr;
-    if (e.tool.id === state.activeTab) nextActiveBtn = e.btn;
-    if (same && drawerItems[i] !== e.btn) same = false;
-    items.push(e.btn);
-  }
-  if (items.length !== drawerItems.length) same = false;
-  if (drawerActiveBtn !== nextActiveBtn) {
-    drawerActiveBtn?.removeAttribute("aria-current");
-    nextActiveBtn?.setAttribute("aria-current", "true");
-    drawerActiveBtn = nextActiveBtn;
-  }
-  drawerItems = items;
-  drawerCount.textContent = items.length === 1 ? "1 tool" : items.length + " tools";
+  const live = state.suggestions.length
+    ? state.suggestions.filter(t => toolInCategory(t, state.drawerCat))
+    : drawerVisible(TOOL_REGISTRY);
 
-  if (items.length) {
-    const mode = state.suggestions.length ? 2 : 1;
-    if (!same || drawerMode !== mode) {
-      drawerUl ??= el("ul", "dr-list");
-      const frag = document.createDocumentFragment();
-      for (const b of items) frag.append(b.parentElement);
-      drawerUl.replaceChildren(frag);
-      if (drawerMode !== mode) {
-        drawerMode = mode;
-        if (mode === 2) drawerList.replaceChildren((drawerSugHd ??= el("h3", "dr-sec-hd", "Suggested tools")), drawerUl);
-        else drawerList.replaceChildren(drawerUl);
-      }
-    }
-  } else {
-    if (!drawerEmptyEl) {
-      drawerEmptyTitle = el("b");
-      const reset = Object.assign(el("button", "hw-btn", "Show all tools"), { type: "button" });
-      reset.setAttribute("data-drawer-reset", "");
-      drawerEmptyEl = h("div", "dr-empty", drawerEmptyTitle, el("span", "", "Try voice, transcribe, photo, or privacy."), reset);
-    }
-    const q = state.drawerQuery.trim();
-    drawerEmptyTitle.textContent = q ? `Nothing in the drawer for "${q}" yet` : "Nothing in this drawer yet";
-    if (drawerMode !== 3) {
-      drawerMode = 3;
-      drawerList.replaceChildren(drawerEmptyEl);
-    }
+  drawerCount.textContent = live.length === 1 ? "1 tool" : live.length + " tools";
+  let html = "";
+  if (live.length) {
+    html = (state.suggestions.length ? '<h3 class="dr-sec-hd">Suggested tools</h3>' : "") +
+      `<ul class="dr-list">${live.map(liveRow).join("")}</ul>`;
   }
-  if (drawerList.scrollTop !== 0) drawerList.scrollTop = 0;
+  if (!html) {
+    const q = state.drawerQuery.trim();
+    html = `<div class="dr-empty">
+      <b>${q ? `Nothing in the drawer for "${escapeHtml(q)}" yet` : "Nothing in this drawer yet"}</b>
+      <span>Try voice, transcribe, photo, or privacy.</span>
+      <button type="button" class="hw-btn" data-drawer-reset>Show all tools</button>
+    </div>`;
+  }
+  drawerList.innerHTML = html;
+  drawerList.scrollTop = 0;
   setDrawerKb(state.drawerKb, { scroll: false });
 }
 
 function setDrawerKb(i, { focusItem = false, scroll = true, announce = false } = {}) {
-  const len = drawerItems.length;
-  const next = Math.min(len - 1, Math.max(0, i));
+  const items = drawerList.querySelectorAll("button.dr-item[data-tool]");
+  const next = Math.min(items.length - 1, Math.max(0, i));
   state.drawerKb = next;
-  if (next < 0) {
-    if (drawerKbEl) {
-      drawerKbEl.classList.remove("kb");
-      drawerKbEl.tabIndex = -1;
-      drawerKbEl = null;
-    }
-    return;
-  }
+  if (next < 0) return;
   // Keep the list to one Tab stop. The rows remain native buttons, and
   // arrow keys can move the selection without taking focus from search.
-  const el = drawerItems[next];
-  if (drawerKbEl !== el) {
-    if (drawerKbEl) {
-      drawerKbEl.classList.remove("kb");
-      drawerKbEl.tabIndex = -1;
-    }
-    el.classList.add("kb");
-    el.tabIndex = 0;
-    drawerKbEl = el;
-  }
-  if (announce) drawerCount.textContent = toolOf(el.dataset.tool).label + ", " + (next + 1) + " of " + len;
+  items.forEach((el, idx) => {
+    el.classList.toggle("kb", idx === next);
+    el.tabIndex = idx === next ? 0 : -1;
+  });
+  const el = items[next];
+  if (announce) drawerCount.textContent = toolById(el.dataset.tool).label + ", " + (next + 1) + " of " + items.length;
   if (scroll) {
     // Keep keyboard navigation inside the sheet, even when a landscape
     // keyboard leaves so little height that the whole sheet must scroll.
@@ -671,7 +565,7 @@ function openDrawer(opener = document.activeElement) {
       drawerSearch.focus({ preventScroll: true });
     } else {
       // Touch: focus the active row so the on-screen keyboard stays down.
-      ((drawerActiveBtn && drawerItems.includes(drawerActiveBtn) ? drawerActiveBtn : null) || drawerSheet).focus({ preventScroll: true });
+      (drawerList.querySelector('[aria-current="true"]') || drawerSheet).focus({ preventScroll: true });
     }
   });
 }
@@ -751,7 +645,6 @@ function showLibrary() {
     const panel = document.createElement("main");
     panel.dataset.panel = "home";
     panelsEl.append(panel);
-    panelEls.set("home", panel);
     home = library(panel, id => {
       chooseTool(id);
       switchBtn.focus({ preventScroll: true });
@@ -762,11 +655,11 @@ function showLibrary() {
   voiceModes.hidden = true;
   state.activeTab = "home";
   opened("home","library");
-  showPanel("home");
+  panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
   switchNameEl.textContent = "All tools";
   switchIconEl.replaceChildren();
-  introH1El.setAttribute("aria-label", "All tools");
-  introPEl.textContent = "";
+  introEl.querySelector("h1").setAttribute("aria-label", "All tools");
+  introEl.querySelector("p").textContent = "";
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
   setStatusHtml("<b>On device</b> · Free");
   hostNotice("ToolDrawer opened");
@@ -774,11 +667,11 @@ function showLibrary() {
 }
 
 function chooseTool(id) {
-  if (!toolOf(id)) return;
+  if (!toolById(id)) return;
   state.chosePanel = true;
   state.panelRevision = (state.panelRevision || 0) + 1;
   if (drawerSearch.value.trim()) {
-    const rank = drawerItems.findIndex(b => b.dataset.tool === id) + 1;
+    const rank = [...drawerList.querySelectorAll("button.dr-item")].findIndex(b => b.dataset.tool === id) + 1;
     if (rank) metric("action_taken", "tool_card", {tool:id, rank, intent:classifyIntent(drawerSearch.value)});
   }
   if (id !== state.activeTab) setActiveTab(id, true);
@@ -799,8 +692,8 @@ function resetDrawerFilters() {
 function setupDrawer() {
   if (!drawerEl || !switchBtn) return;
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
-  switchBtn.title = `Switch tool (${SHORTCUT_LABEL})`;
   drawerSheet.tabIndex = -1;
+  renderDrawerCats();
 
   switchBtn.addEventListener("click", () => {
     if (state.drawerOpen) closeDrawer();
@@ -809,15 +702,14 @@ function setupDrawer() {
 
   drawerSearch.addEventListener("change", () => {
     if (!drawerSearch.value.trim()) return;
-    const matches = drawerItems.length;
+    const matches = drawerList.querySelectorAll("button.dr-item").length;
     metric("action_taken", matches ? "search_hit" : "search_empty", {
       matches, intent: classifyIntent(drawerSearch.value), fallback: !!state.suggestions.length,
     });
   });
   drawerSearch.addEventListener("input", () => {
     state.drawerQuery = drawerSearch.value;
-    const q = state.drawerQuery.trim();
-    state.drawerIntent = q ? (workflowIntent(q) || intentFor(q)) : null;
+    state.drawerIntent = workflowIntent(state.drawerQuery) || intentFor(state.drawerQuery);
     state.drawerKb = 0;
     syncDrawerCats();
     renderDrawerList();
@@ -870,53 +762,53 @@ function setupDrawer() {
   document.addEventListener(
     "keydown",
     (e) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (e.isComposing || e.keyCode === 229 || document.querySelector("dialog[open]")) return;
       const isK =
         (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && (e.key === "k" || e.key === "K");
 
-      if (!state.drawerOpen) {
-        if (!isK || state.modalOpen || e.repeat || isTextEntry(e.target) || openDialog()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        openDrawer();
+      if (state.drawerOpen) {
+        if (e.key === "Escape" || isK) {
+          e.preventDefault();
+          e.stopPropagation();
+          closeDrawer();
+          return;
+        }
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          e.stopPropagation();
+          setDrawerKb(state.drawerKb + (e.key === "ArrowDown" ? 1 : -1), {
+            focusItem: e.target !== drawerSearch, announce: e.target === drawerSearch,
+          });
+          return;
+        }
+        if (e.key === "Enter" && e.target === drawerSearch) {
+          e.preventDefault();
+          e.stopPropagation();
+          drawerList.querySelector("button.dr-item.kb")?.click();
+          return;
+        }
+        if (e.key === "Tab") {
+          const els = drawerFocusables();
+          if (!els.length) return;
+          const first = els[0];
+          const last = els[els.length - 1];
+          const inside = drawerEl.contains(document.activeElement) && document.activeElement !== drawerSheet;
+          if (e.shiftKey && (document.activeElement === first || !inside)) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
         return;
       }
 
-      if (openDialog()) return;
-      if (e.key === "Escape" || isK) {
-        e.preventDefault();
-        e.stopPropagation();
-        closeDrawer();
-        return;
-      }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-        e.preventDefault();
-        e.stopPropagation();
-        setDrawerKb(state.drawerKb + (e.key === "ArrowDown" ? 1 : -1), {
-          focusItem: e.target !== drawerSearch, announce: e.target === drawerSearch,
-        });
-        return;
-      }
-      if (e.key === "Enter" && e.target === drawerSearch) {
-        e.preventDefault();
-        e.stopPropagation();
-        drawerKbEl?.click();
-        return;
-      }
-      if (e.key === "Tab") {
-        const els = drawerFocusables();
-        if (!els.length) return;
-        const first = els[0];
-        const last = els[els.length - 1];
-        const inside = drawerEl.contains(document.activeElement) && document.activeElement !== drawerSheet;
-        if (e.shiftKey && (document.activeElement === first || !inside)) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && (document.activeElement === last || !inside)) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
+      if (!isK || state.modalOpen || e.repeat) return;
+      if (isTextEntry(e.target)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openDrawer();
     },
     true
   );
@@ -926,10 +818,7 @@ function setupDrawer() {
 function setupPageDrop() {
   if (!dropzoneEl) return;
   let depth = 0;
-  const hasFiles = (e) => {
-    const t = e.dataTransfer?.types;
-    return !!t && (t.includes ? t.includes("Files") : Array.from(t).includes("Files"));
-  };
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes("Files");
   const hide = () => {
     depth = 0;
     dropzoneEl.classList.remove("show");
@@ -939,12 +828,10 @@ function setupPageDrop() {
     if (!hasFiles(e) || state.modalOpen) return;
     e.preventDefault();
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
-    if (depth === 0) {
-      const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolOf(state.activeTab).label : "Transcribe";
-      dropzoneH3El.textContent = "Drop to open in " + label;
-      dropzoneEl.classList.add("show");
-    }
+    const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : "Transcribe";
+    dropzoneEl.querySelector("h3").textContent = "Drop to open in " + label;
     depth++;
+    dropzoneEl.classList.add("show");
   });
   window.addEventListener("dragover", (e) => {
     if (!hasFiles(e)) return;
@@ -1076,8 +963,9 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
   const embedded = app && window.self !== window.top;
   startMetrics(embedded ? "panel" : "app", !!embedded);
   // Upgrade the static, no-script heading into the same switcher in both hosts.
-  introH1El.replaceChildren(switchBtn);
-  hdEl.append(introEl);
+  const heading = introEl.querySelector("h1");
+  heading.replaceChildren(switchBtn);
+  appEl.querySelector(".hd").append(introEl);
   introEl.hidden = false;
   document.getElementById("allToolsLink").hidden = embedded || directoryBuild;
   for (const parent of [switchIconEl, drawerList]) {
@@ -1094,19 +982,16 @@ export async function boot(host, { syncPage, connectHost, mountTabAudio, grokVoi
     if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
   });
   window.addEventListener("paste", event => {
-    const clipFiles = event.clipboardData?.files;
-    if (!clipFiles?.length || state.modalOpen || state.drawerOpen) return;
+    const files = Array.from(event.clipboardData?.files || []).filter(f=>f.type.startsWith("image/"));
     if (event.target.closest?.('input,textarea,[contenteditable]')) return;
-    if (openDialog() || !toolOf(state.activeTab)?.accept?.includes("image/")) return;
-    const files = Array.from(clipFiles).filter(f=>f.type.startsWith("image/"));
-    if (!files.length) return;
+    if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
     event.preventDefault();
     state.mountedTools.get(state.activeTab)?.acceptFiles(files);
   });
   setupDrawer();
   setupResizeObservers();
   if (embedded || directoryBuild) {
-    const brand = hdEl.querySelector(".brand");
+    const brand = appEl.querySelector(".hd .brand");
     const home = document.createElement("button");
     home.className = "brand";
     home.type = "button";

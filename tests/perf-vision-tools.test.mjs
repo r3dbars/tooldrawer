@@ -172,7 +172,7 @@ test("all vision tool exports remain intact", () => {
     assert.equal(typeof localVision[name], "function");
 });
 
-test("visualWorker serializes cleanly with zero external references and uses transferables", async () => {
+test("visualWorker serializes cleanly with zero external references and normalizes pixels exactly", async () => {
   const source = visualModel.visualWorker.toString();
   const parsed = new Function("return " + source)();
   assert.equal(typeof parsed, "function");
@@ -204,12 +204,9 @@ test("visualWorker serializes cleanly with zero external references and uses tra
     }
     let curRgba = rgbaA;
     let capturedTensor = null;
-    let lastTransfer = null;
     const mockSelf = {
       fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) }),
-      postMessage(msg, transfer) {
-        lastTransfer = transfer;
-      },
+      postMessage() {},
     };
     const mockDigest = async () => {
       const hex = visualModel.sources[id][1];
@@ -300,13 +297,11 @@ test("visualWorker serializes cleanly with zero external references and uses tra
 
     await mockSelf.onmessage({ data: { id, source: visualModel.sources[id], image: { width: side, height: side, close() {} } } });
     checkParity(rgbaA, capturedTensor);
-    assert.equal(lastTransfer?.length, 1);
 
-    // Second invocation verifies reused tensor buffer overwrites cleanly across pages/frames
+    // A second page or frame gets its own pixels.
     curRgba = rgbaB;
     await mockSelf.onmessage({ data: { id, source: visualModel.sources[id], image: { width: side, height: side, close() {} } } });
     checkParity(rgbaB, capturedTensor);
-    assert.equal(lastTransfer?.length, 1);
   }
 });
 

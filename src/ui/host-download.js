@@ -3,39 +3,34 @@
 import { el, button, line, setHostSave, browserLink } from "../tools/controls.js";
 
 const elapsed = start => Math.min(86400000, Math.max(0, Math.round(performance.now() - start)));
-const CHUNK_SIZE = 3 * 1024 * 1024;
-let utf8;
+
+async function encodePart(blob, signal) {
+  signal.throwIfAborted();
+  const reader = new FileReader();
+  const abort = () => reader.abort();
+  signal.addEventListener("abort", abort, { once: true });
+  try {
+    return await new Promise((resolve, reject) => {
+      reader.onerror = () => reject(reader.error);
+      reader.onabort = () => reject(signal.reason);
+      reader.onload = () => resolve(reader.result.slice(reader.result.indexOf(",") + 1));
+      reader.readAsDataURL(blob);
+    });
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
 
 async function base64(blob, signal) {
   // The host needs one string. Bound each FileReader input and keep padding
   // at the very end by reading a multiple of three bytes at a time.
-  signal.throwIfAborted();
-  const reader = new FileReader();
-  let done, fail;
-  reader.onerror = () => fail(reader.error);
-  reader.onabort = () => fail(signal.reason);
-  reader.onload = () => {
-    const res = reader.result;
-    done(res.slice(res.indexOf(",") + 1));
-  };
-  const abort = () => reader.abort();
-  signal.addEventListener("abort", abort, { once: true });
-  const readPart = part => new Promise((resolve, reject) => {
-    done = resolve;
-    fail = reject;
-    reader.readAsDataURL(part);
-  });
-  try {
-    if (blob.size <= CHUNK_SIZE) return await readPart(blob);
-    const parts = [];
-    for (let start = 0; start < blob.size; start += CHUNK_SIZE) {
-      signal.throwIfAborted();
-      parts.push(await readPart(blob.slice(start, start + CHUNK_SIZE)));
-    }
-    return parts.join("");
-  } finally {
-    signal.removeEventListener("abort", abort);
+  const chunkSize = 3 * 1024 * 1024;
+  if (blob.size <= chunkSize) return encodePart(blob, signal);
+  let encoded = "";
+  for (let start = 0; start < blob.size; start += chunkSize) {
+    encoded += await encodePart(blob.slice(start, start + chunkSize), signal);
   }
+  return encoded;
 }
 
 export function installHostDownloads(app) {
@@ -108,7 +103,7 @@ export function installHostDownloads(app) {
       try {
         const resource = { uri: "file:///" + encodeURIComponent(name), mimeType: blob.type.split(";")[0] || "application/octet-stream" };
         // Preserve the CSV byte order mark for spreadsheets opened in Excel.
-        if (isText) resource.text = (utf8 ??= new TextDecoder("utf-8", { ignoreBOM: true })).decode(await blob.arrayBuffer());
+        if (isText) resource.text = new TextDecoder("utf-8", { ignoreBOM: true }).decode(await blob.arrayBuffer());
         else resource.blob = await base64(blob, signal);
         if (!dialog.open) return;
         encode_ms = elapsed(encodeStart);

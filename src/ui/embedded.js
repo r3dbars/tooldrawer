@@ -12,12 +12,10 @@ async function mountTabAudio({ importer, browserLink }) {
   if (/Android|iPhone|iPad/.test(navigator.userAgent)) return;
   const slot = document.createElement("div");
   importer.before(slot);
-  let lastId;
   return {
     update(id, disabled) {
       slot.hidden = !id || disabled;
-      if (slot.hidden || lastId === id) return;
-      lastId = id;
+      if (slot.hidden) return;
       const link = browserLink();
       link.href = "https://tooldrawer.app/transcribe#youtube=" + id;
       link.textContent = "Transcribe tab audio in desktop Chrome or Edge";

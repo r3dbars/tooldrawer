@@ -16,62 +16,29 @@ const SAMPLE_CLIP_URL = "https://huggingface.co/datasets/Xenova/transformers.js-
 const TARGET_SR = 16000;
 const CHUNK_SECONDS = 25;
 const MEDIA_EXT = /\.(mp3|m4a|mp4|m4v|mov|wav|wave|ogg|oga|opus|flac|aac|webm|caf|aif|aiff|weba|3gp|amr)$/i;
-const MEDIA_MIME_RE = /^(audio|video)\//;
-const EXT_RE = /\.[^.]+$/;
-const SAFE_BASE_BAD_RE = /[^\w.-]+/g;
-const SAFE_BASE_EDGE_RE = /^-+|-+$/g;
-const SENTENCE_SPLIT_RE = /([.!?])\s+/g;
-const STAMP_PASTE_RE = /^\s*\[?\d{1,3}:\d{2}/m;
-const STAMP_TAG_RE = /\[\d+:\d+\]/g;
-const WORD_RUN_RE = /\S+/g;
-const STRIP_TS_RE = /\[\d{2,}:\d{2}\]\s*/g;
 
 function looksLikeMedia(file) {
-  return MEDIA_MIME_RE.test(file?.type || "") || MEDIA_EXT.test(file?.name || "");
+  return /^(audio|video)\//.test(file?.type || "") || MEDIA_EXT.test(file?.name || "");
 }
 
 function safeBase(name) {
   const base = String(name || "transcript")
-    .replace(EXT_RE, "")
-    .replace(SAFE_BASE_BAD_RE, "-")
-    .replace(SAFE_BASE_EDGE_RE, "")
+    .replace(/\.[^.]+$/, "")
+    .replace(/[^\w.-]+/g, "-")
+    .replace(/^-+|-+$/g, "")
     .slice(0, 60);
   return base || "transcript";
 }
 
 function fmt(sec) {
   sec = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
-  const m = Math.floor(sec / 60);
-  const s = sec - m * 60;
-  return m + ":" + (s < 10 ? "0" + s : s);
+  return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
 }
 
 function fmtPad(sec) {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
-  return (m >= 0 && m < 10 ? "0" + m : "" + m) + ":" + (s >= 0 && s < 10 ? "0" + s : "" + s);
-}
-
-function countWords(text) {
-  const s = text.indexOf("[") !== -1 ? text.replace(STAMP_TAG_RE, "") : text;
-  let count = 0;
-  let inWord = false;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c >= 128) {
-      count = 0;
-      WORD_RUN_RE.lastIndex = 0;
-      while (WORD_RUN_RE.exec(s) !== null) count++;
-      return count;
-    }
-    if (c === 32 || (c >= 9 && c <= 13)) {
-      inWord = false;
-    } else if (!inWord) {
-      count++;
-      inWord = true;
-    }
-  }
-  return count;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
 function mulberry32(a) {
@@ -110,7 +77,6 @@ export function createTranscribeTool({
   let busy = false, tabAudio;
   let lastTranscript = "";
   let video;
-  let videoId = null;
   let lastFilename = "";
   let recorder = null;
   let recStream = null;
@@ -120,11 +86,6 @@ export function createTranscribeTool({
   let resultRevision = 0;
   let recTimer = 0;
   let recStart = 0;
-  let lastRecText = "0:00";
-  let lastProgWidth = "";
-  let lastProgPct = "";
-  let lastProgLabel = "";
-  let currentYtView = null;
 
   const icon = (path, cls = "i-idle") =>
     `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
@@ -197,7 +158,6 @@ export function createTranscribeTool({
   const audioTab = $("#tx-audio"), youtubeTab = $("#tx-youtube");
   const pasted = $("#yt-paste"), importer = $("#yt-import"), issue = $("#yt-issue");
   const form = $("#yt-form"), link = $("#yt-url"), submit = $("#yt-submit");
-  const ytUseBtn = $("#yt-use"), ytOpenSlot = $("#yt-open");
   let fileInput = $("#tx-file"), pickerTimer;
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
@@ -214,7 +174,6 @@ export function createTranscribeTool({
   const metaEl = $("#tx-meta");
   const outputEl = $("#tx-output");
   const review = quoteReview(() => lastTranscript);
-  const reviewInput = review.querySelector("textarea");
   outputEl.after(review);
   const readBtn = $("#tx-readBtn");
   if (!onOpenInVoice) readBtn.remove();
@@ -228,7 +187,7 @@ export function createTranscribeTool({
     next.textContent = label;
     next.onclick = () => {
       if (!lastTranscript) return;
-      const text = id === "cluster" ? lastTranscript.replace(SENTENCE_SPLIT_RE, "$1\n") : lastTranscript;
+      const text = id === "cluster" ? lastTranscript.replace(/([.!?])\s+/g, "$1\n") : lastTranscript;
       openLocal(id, { text });
     };
     nextTools.append(next);
@@ -238,7 +197,6 @@ export function createTranscribeTool({
   const sendBtn = $("#tx-sendBtn");
   const errEl = $("#tx-err");
 
-  const meterFrag = document.createDocumentFragment();
   for (let i = 0; i < 31; i++) {
     const s = document.createElement("span");
     const r = mulberry32(i * 97 + 5);
@@ -246,9 +204,8 @@ export function createTranscribeTool({
     s.style.setProperty("--h", Math.round(6 + 18 * center * (0.5 + 0.5 * r())) + "px");
     s.style.setProperty("--d", (0.28 + r() * 0.4).toFixed(2) + "s");
     s.style.setProperty("--dl", (-r()).toFixed(2) + "s");
-    meterFrag.appendChild(s);
+    meterEl.appendChild(s);
   }
-  meterEl.appendChild(meterFrag);
 
   function showError(msg) {
     if (!msg) {
@@ -278,32 +235,17 @@ export function createTranscribeTool({
   function setProgress(pct, label, announcement = label) {
     if (pct === null) {
       progDeck.hidden = true;
-      lastProgWidth = "";
-      lastProgPct = "";
-      lastProgLabel = "";
       return;
     }
     progDeck.hidden = false;
     progPct.hidden = false;
     cancelBtn.hidden = false;
     const c = Math.max(0, Math.min(100, pct));
-    const widthStr = `${c.toFixed(1)}%`;
-    if (widthStr !== lastProgWidth) {
-      lastProgWidth = widthStr;
-      progFill.style.width = widthStr;
-    }
-    const rounded = Math.round(c);
-    const pctStr = `${rounded}%`;
-    if (pctStr !== lastProgPct) {
-      lastProgPct = pctStr;
-      progPct.textContent = pctStr;
-      progPct.setAttribute("aria-valuenow", rounded);
-    }
+    progFill.style.width = `${c.toFixed(1)}%`;
+    progPct.textContent = `${Math.round(c)}%`;
+    progPct.setAttribute("aria-valuenow", Math.round(c));
     if (label) {
-      if (label !== lastProgLabel) {
-        lastProgLabel = label;
-        progLabel.textContent = label;
-      }
+      progLabel.textContent = label;
       announce(announcement);
     }
   }
@@ -314,7 +256,7 @@ export function createTranscribeTool({
     btn.classList.remove("done");
     void btn.offsetWidth;
     btn.classList.add("done");
-    const message = (btn._doneMsg ??= btn.querySelector(".l-done").textContent);
+    const message = btn.querySelector(".l-done").textContent;
     announce(message);
     btn._t = setTimeout(() => {
       btn.classList.remove("done");
@@ -341,7 +283,7 @@ export function createTranscribeTool({
     pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
-    ytUseBtn.disabled = pasted.disabled = audioTab.disabled = youtubeTab.disabled = link.disabled = submit.disabled = on || !!recorder;
+    $("#yt-use").disabled = pasted.disabled = audioTab.disabled = youtubeTab.disabled = link.disabled = submit.disabled = on || !!recorder;
     syncTab();
     onBusyChange?.(on);
   }
@@ -382,8 +324,8 @@ export function createTranscribeTool({
   }
 
   // Never present the previous video's actions under a new link.
-  function syncResult(currentId) {
-    resultWrap.hidden = !lastTranscript || (form.hidden ? !!video : !videoId || (currentId !== undefined ? currentId : youtubeId(link.value)) !== videoId);
+  function syncResult() {
+    resultWrap.hidden = !lastTranscript || (form.hidden ? !!video : !video || youtubeId(link.value) !== youtubeId(video));
   }
   let importId;
   function syncTab() {
@@ -418,17 +360,17 @@ export function createTranscribeTool({
       }
       importId = id;
       syncTab();
+      const slot = $("#yt-open");
+      slot.replaceChildren();
       if (id) {
         const open = browserLink();
         open.href = videoUrl(id);
         open.textContent = "Open video on YouTube";
-        ytOpenSlot.replaceChildren(open);
-      } else {
-        ytOpenSlot.replaceChildren();
+        slot.append(open);
       }
     }
     showError("");
-    syncResult(id);
+    syncResult();
   }
   link.oninput = syncLink;
 
@@ -448,32 +390,18 @@ export function createTranscribeTool({
     importer.open = false;
     issue.hidden = true;
     showError("");
-    const cues = data.cues;
-    const len = cues.length;
-    const lines = new Array(len);
-    for (let i = 0; i < len; i++) {
-      const cue = cues[i];
-      if (cue.ms != null) {
-        const time = fmtPad(cue.ms / 1000);
-        cue.time = time;
-        lines[i] = "[" + time + "] " + cue.text;
-      } else {
-        lines[i] = cue.time ? "[" + cue.time + "] " + cue.text : cue.text;
-      }
-    }
+    for (const cue of data.cues) if (cue.ms != null) cue.time = fmtPad(cue.ms / 1000);
     const view = captionView(id, data, browserLink);
     video = videoUrl(id);
-    videoId = id;
     lastFilename = id;
-    lastTranscript = lines.join("\n");
+    lastTranscript = data.cues.map(c => c.time ? `[${c.time}] ${c.text}` : c.text).join("\n");
     outputEl.textContent = lastTranscript;
     outputEl.hidden = true;
-    currentYtView?.remove();
-    currentYtView = view;
+    $(".yt-view")?.remove();
     outputEl.before(view);
     metaEl.textContent = "Full transcript";
     review.open = false;
-    reviewInput.value = "";
+    review.querySelector("textarea").value = "";
     review.hidden = false;
     review.refresh();
     resultWrap.hidden = false;
@@ -497,14 +425,14 @@ export function createTranscribeTool({
   // A complete timestamped paste is already ready to review.
   form.addEventListener("paste", event => {
     const text = event.clipboardData?.getData("text/plain");
-    if (!busy && !pasted.value && importId && text && STAMP_PASTE_RE.test(text)) {
+    if (!busy && !pasted.value && importId && text && /^\s*\[?\d{1,3}:\d{2}/m.test(text)) {
       event.preventDefault();
       importer.open = true;
       pasted.value = text;
-      ytUseBtn.click();
+      $("#yt-use").click();
     }
   });
-  ytUseBtn.onclick = () => {
+  $("#yt-use").onclick = () => {
     if (busy || recorder) return;
     const id = youtubeId(link.value);
     if (!id) {
@@ -524,7 +452,7 @@ export function createTranscribeTool({
     resetActions();
     displayCaptions(id, { title: "YouTube transcript", pasted: true, cues });
     finish("ready");
-    currentYtView?.querySelector("input")?.focus({ preventScroll: true });
+    $(".yt-view input").focus({ preventScroll: true });
     resultWrap.scrollIntoView({ block: "nearest" });
   };
 
@@ -594,9 +522,7 @@ export function createTranscribeTool({
     sourceMode(false);
     lastTranscript = "";
     video = null;
-    videoId = null;
-    currentYtView?.remove();
-    currentYtView = null;
+    $(".yt-view")?.remove();
     outputEl.hidden = false;
     keepTake(null);
     const finish = begin("transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,...extra});
@@ -609,7 +535,7 @@ export function createTranscribeTool({
     resetActions();
     resultWrap.hidden = true;
     review.open = false;
-    reviewInput.value = "";
+    review.querySelector("textarea").value = "";
     review.refresh();
     let failure = source ? "Could not read the file. Try choosing it again." :
       "Could not load the sample. Check your connection or choose a file.";
@@ -655,7 +581,6 @@ export function createTranscribeTool({
       const chunkLen = CHUNK_SECONDS * TARGET_SR;
       const totalChunks = Math.ceil(pcm.length / chunkLen);
       const segments = [];
-      let words = 0;
       let heardAudio = false;
       for (let i = 0; i < totalChunks; i++) {
         const processing = () => {
@@ -702,10 +627,7 @@ export function createTranscribeTool({
         stats.chunks++;
         const text = res.text.trim();
         if (!text) stats.empty++;
-        if (text) {
-          words += countWords(text);
-          segments.push(totalChunks > 1 ? `[${fmtPad(i * CHUNK_SECONDS)}] ${text}` : text);
-        }
+        if (text) segments.push(totalChunks > 1 ? `[${fmtPad(i * CHUNK_SECONDS)}] ${text}` : text);
       }
       if (kind === "tab" && !heardAudio) {
         setProgress(null);
@@ -715,6 +637,7 @@ export function createTranscribeTool({
       }
       lastFilename = filename;
       lastTranscript = segments.join("\n\n") || "(No speech detected)";
+      const words = segments.join(" ").replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
       metaEl.textContent = `${filename} · ${words} ${words === 1 ? "word" : "words"}`;
       outputEl.textContent = lastTranscript;
       review.hidden = !words;
@@ -860,14 +783,9 @@ export function createTranscribeTool({
       sampleBtn.hidden = true;
       sampleBtn.before(cancelBtn);
       recStart = performance.now();
-      lastRecText = "0:00";
       recTimeEl.textContent = "0:00";
       recTimer = setInterval(() => {
-        const next = fmt((performance.now() - recStart) / 1000);
-        if (next !== lastRecText) {
-          lastRecText = next;
-          recTimeEl.textContent = next;
-        }
+        recTimeEl.textContent = fmt((performance.now() - recStart) / 1000);
       }, 250);
     } catch (err) {
       if (request !== micRevision) return;
@@ -944,7 +862,7 @@ export function createTranscribeTool({
   readBtn.addEventListener("click", () => {
     if (!lastTranscript) return;
     tick(true);
-    const clean = lastTranscript.replace(STRIP_TS_RE, "");
+    const clean = lastTranscript.replace(/\[\d{2,}:\d{2}\]\s*/g, "");
     onOpenInVoice?.(clean);
   });
 

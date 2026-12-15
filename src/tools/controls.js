@@ -18,42 +18,31 @@ export function line(...children) {
   return node;
 }
 
-const HOLD_EVENTS = ["touchstart", "touchend", "touchcancel", "wheel", "keydown", "focusin", "pointerdown"];
-const PASSIVE = { passive: true };
-
 // Keep the current word in view during playback, but never fight a reader's
 // swipe, including the momentum after they lift their finger.
 export function followWords(scroller) {
-  let resume = 0, touching = false, following = null, lastInView = null;
+  let resume = 0, touching = false, following = null;
   function hold(event) {
     if (event.touches) touching = event.touches.length > 0;
-    following = lastInView = null;
+    following = null;
     resume = performance.now() + 2500;
   }
-  for (const event of HOLD_EVENTS) scroller.addEventListener(event, hold, PASSIVE);
+  for (const event of ["touchstart", "touchend", "touchcancel", "wheel", "keydown", "focusin", "pointerdown"])
+    scroller.addEventListener(event, hold, { passive: true });
   scroller.addEventListener("scroll", event => {
-    lastInView = null;
     // Assistive navigation and scrollbar drags can start with a bare scroll.
     // Ignore only the scroll that this player just requested.
     if (following !== null && Math.abs(scroller.scrollTop - following) < 1) following = null;
     else hold(event);
-  }, PASSIVE);
-  if (scroller?.nodeType === 1 && typeof ResizeObserver < "u")
-    new ResizeObserver(() => { lastInView = null; }).observe(scroller);
+  }, { passive: true });
   return word => {
-    if (!word || touching || word === lastInView) return;
-    if (resume) {
-      if (performance.now() < resume) return;
-      resume = 0;
-    }
-    const sh = scroller.scrollHeight, ch = scroller.clientHeight;
-    if (sh <= ch) return;
+    if (!word || touching || performance.now() < resume || scroller.scrollHeight <= scroller.clientHeight) return;
     const box = scroller.getBoundingClientRect(), rect = word.getBoundingClientRect();
     if (rect.top < box.top || rect.bottom > box.bottom) {
-      const cur = scroller.scrollTop;
-      const next = Math.max(0, Math.min(cur + rect.top - box.top - ch / 3, sh - ch));
-      following = next !== cur ? (scroller.scrollTop = next) : null;
-    } else lastInView = word;
+      const target = scroller.scrollTop + rect.top - box.top - scroller.clientHeight / 3;
+      following = Math.max(0, Math.min(target, scroller.scrollHeight - scroller.clientHeight));
+      scroller.scrollTop = following;
+    }
   };
 }
 

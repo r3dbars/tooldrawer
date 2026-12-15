@@ -66,10 +66,9 @@ test("splitSentences matches reference output bit-for-bit on corpus, abbreviatio
   }
 });
 
-test("localPreview caches local voice lookup until voiceschanged and restores preview label after stop", t => {
+test("localPreview picks a local voice, follows voiceschanged and restores the preview label after stop", t => {
   const prevWin = globalThis.window;
   const prevUtt = globalThis.SpeechSynthesisUtterance;
-  let getVoicesCalls = 0;
   let voices = [
     { name: "Cloud", lang: "en-US", localService: false, default: true },
     { name: "French", lang: "fr-FR", localService: true, default: false },
@@ -77,7 +76,7 @@ test("localPreview caches local voice lookup until voiceschanged and restores pr
   ];
   const listeners = new Map();
   const synth = {
-    getVoices() { getVoicesCalls++; return voices; },
+    getVoices() { return voices; },
     cancel() {},
     speak(say) { this.last = say; },
     addEventListener(type, fn) { listeners.set(type, fn); },
@@ -107,8 +106,7 @@ test("localPreview caches local voice lookup until voiceschanged and restores pr
   };
 
   const player = localPreview(panel, () => "Hello world");
-  for (let i = 0; i < 20; i++) player.refresh();
-  assert.equal(getVoicesCalls, 1);
+  player.refresh();
   assert.equal(preview.hidden, false);
   assert.equal(preview.textContent, "Listen with Samantha on this device");
 
@@ -119,17 +117,15 @@ test("localPreview caches local voice lookup until voiceschanged and restores pr
   player.stop();
   assert.equal(player.playing, false);
   assert.equal(preview.textContent, "Listen with Samantha on this device");
-  assert.equal(getVoicesCalls, 1);
 
-  // voiceschanged invalidates cache and picks up updated voice list.
+  // voiceschanged picks up the updated voice list.
   voices = [{ name: "Daniel", lang: "en-GB", localService: true, default: true }];
   listeners.get("voiceschanged")();
-  assert.equal(getVoicesCalls, 2);
   assert.equal(preview.textContent, "Listen with Daniel on this device");
   player.dispose();
 });
 
-test("recordedSpeech caches timing manifest, reuses OfflineAudioContext, and skips decode when aborted", async t => {
+test("recordedSpeech splits recordings into sentences and skips decode when aborted", async t => {
   const prevOac = globalThis.OfflineAudioContext;
   t.after(() => {
     if (prevOac) globalThis.OfflineAudioContext = prevOac;
@@ -137,15 +133,13 @@ test("recordedSpeech caches timing manifest, reuses OfflineAudioContext, and ski
   });
 
   const pcm = Float32Array.from({ length: 155400 }, (_, i) => Math.sin(i / 13) * 0.5);
-  let oacCreated = 0, decodeCalls = 0, timingFetches = 0;
+  let decodeCalls = 0;
   globalThis.OfflineAudioContext = class {
-    constructor() { oacCreated++; }
     async decodeAudioData() { decodeCalls++; return { getChannelData: () => pcm }; }
   };
 
   t.mock.method(globalThis, "fetch", async url => {
     if (String(url).includes("timing.json")) {
-      timingFetches++;
       return Response.json({ "af_heart-radio": [69000, 86400], "af_bella-radio": [69000, 86400] });
     }
     return new Response("mp3-stub");
@@ -155,8 +149,6 @@ test("recordedSpeech caches timing manifest, reuses OfflineAudioContext, and ski
   const c2 = await recordedSpeech("af_bella", "radio", 2, new AbortController());
   assert.equal(c1.length, 2);
   assert.equal(c2.length, 2);
-  assert.equal(oacCreated, 1);
-  assert.equal(timingFetches, 1);
   assert.equal(decodeCalls, 2);
 
   // Pre-aborted right after fetch resolves skips decodeAudioData entirely.

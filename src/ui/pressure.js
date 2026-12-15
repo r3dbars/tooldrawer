@@ -3,29 +3,28 @@
 // stored beyond the watcher itself, and no failure here may reach the caller.
 
 const round = (value, step) => Math.round(value / step) * step
-const supportsLong = new WeakMap()
-const longOpts = { type: 'longtask', buffered: false }
 
 export function watchPressure(env = globalThis) {
-  let longTasks = 0, blockedMs = 0, hidden = false, observer = null, doc = null, result = null, longSupported = false
+  let longTasks = 0
+  let blockedMs = 0
+  let hidden = false
+  let observer = null
+  let doc = null
+  let result = null
+  let longSupported = false
 
-  const offVis = () => { try { doc?.removeEventListener('visibilitychange', onVisibility) } catch {}; doc = null }
-  const onVisibility = () => { if (doc?.visibilityState === 'hidden') { hidden = true; offVis() } }
+  const onVisibility = () => { if (doc?.visibilityState === 'hidden') hidden = true }
 
   try {
     const Observer = env.PerformanceObserver
-    let ok = Observer && supportsLong.get(Observer)
-    if (Observer && ok === undefined) supportsLong.set(Observer, ok = !!Observer.supportedEntryTypes?.includes?.('longtask'))
-    if (ok) {
+    if (Observer?.supportedEntryTypes?.includes?.('longtask')) {
       observer = new Observer(list => {
-        const entries = list.getEntries()
-        longTasks += entries.length
-        for (let i = 0; i < entries.length; i++) {
-          const over = (entries[i].duration || 0) - 50
-          if (over > 0) blockedMs += over
+        for (const entry of list.getEntries()) {
+          longTasks++
+          blockedMs += Math.max(0, (entry.duration || 0) - 50)
         }
       })
-      observer.observe(longOpts)
+      observer.observe({ type: 'longtask', buffered: false })
       longSupported = true
     }
   } catch { observer = null; longSupported = false }
@@ -33,15 +32,16 @@ export function watchPressure(env = globalThis) {
   try {
     doc = env.document
     if (doc && typeof doc.visibilityState === 'string') {
-      if (doc.visibilityState === 'hidden') { hidden = true; doc = null }
-      else doc.addEventListener('visibilitychange', onVisibility)
+      onVisibility()
+      doc.addEventListener('visibilitychange', onVisibility)
     } else doc = null
   } catch { doc = null }
 
   const cleanup = () => {
     try { observer?.disconnect() } catch {}
+    try { doc?.removeEventListener('visibilitychange', onVisibility) } catch {}
     observer = null
-    offVis()
+    doc = null
   }
 
   const stop = () => {

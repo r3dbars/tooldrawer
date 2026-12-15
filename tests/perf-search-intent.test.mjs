@@ -119,7 +119,7 @@ test("workflowIntent guards, priorities, normalization, Unicode, and length trun
   assert.equal(workflowIntent("Spanish — subtitles"), "translate-subtitles");
 });
 
-test("classifyIntent ASCII fast path, Unicode fallback, word boundaries, and priority", () => {
+test("classifyIntent ASCII and Unicode input, word boundaries, and priority", () => {
   assert.equal(classifyIntent("translate captions to Spanish"), "translation");
   assert.equal(classifyIntent("TL;DR this pdf"), "summarize");
   assert.equal(classifyIntent("tldr of my video"), "summarize");

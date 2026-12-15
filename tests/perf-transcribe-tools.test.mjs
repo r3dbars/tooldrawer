@@ -272,23 +272,18 @@ test("serialized compactWorker preserves pixel math and Transferables for upscal
   assert.equal(er.result[1], 255 - 100); // erased R pixel 1
 });
 
-test("serialized compactWorker preserves embeddings, Transferable buffer, externalData and NER recovery", async () => {
+test("serialized compactWorker preserves embeddings, externalData and NER recovery", async () => {
   const longLine = Array.from({ length: 240 }, (_, i) => (i % 2 === 0 ? "hi" : "hey")).join(" ");
   const emb = await invokeSerializedWorker("fit-thread", ["hello world", longLine, ""]);
   assert.ok(Array.isArray(workerMock.externalDataSeen));
   assert.equal(workerMock.externalDataSeen[0].path, "model_quantized.onnx_data");
   assert.equal(emb.result.length, 3);
-  assert.equal(emb.transfer.length, 1);
-  assert.equal(emb.transfer[0].byteLength, 3 * 384 * 4);
-  // Verify views survive structuredClone transfer cleanly
-  const cloned = structuredClone({ result: emb.result }, { transfer: emb.transfer });
-  assert.equal(cloned.result.length, 3);
-  assert.ok(cloned.result[0] instanceof Float32Array);
-  assert.equal(cloned.result[0].length, 384);
-  const norm0 = Math.hypot(...cloned.result[0]);
+  assert.ok(emb.result[0] instanceof Float32Array);
+  assert.equal(emb.result[0].length, 384);
+  const norm0 = Math.hypot(...emb.result[0]);
   assert.ok(Math.abs(norm0 - 1) < 1e-5, `expected unit vector, got norm ${norm0}`);
   // Empty line yields zero vector
-  assert.equal(Math.hypot(...cloned.result[2]), 0);
+  assert.equal(Math.hypot(...emb.result[2]), 0);
 
   // NER: client-check keeps company names & recovers legal-suffix prefix ("Acme Corp")
   const cc = await invokeSerializedWorker("client-check", ["hello North wind Alice Acme Corp"]);
@@ -482,7 +477,7 @@ test("quoteReview preserves Unicode grapheme boundaries in long context previews
   }
 });
 
-test("captionView supports incremental search narrowing, reset and paginated Show more", () => {
+test("captionView narrows and resets search and pages with Show more", () => {
   const restore = installMinimalDom();
   try {
     const cues = Array.from({ length: 130 }, (_, i) => ({

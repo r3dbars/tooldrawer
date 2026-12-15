@@ -41,73 +41,41 @@ export function captionView(id, { title, cues, language, automatic, pasted }, br
   const more = el("button", "ghost", "Show more");
   more.type = "button";
   view.append(heading, search, count, list, more);
-  const baseHref = videoUrl(id) + "&t=";
-  let filtered, filteredIdx = null, index, lower = null, lastPhrase = "";
-  function buildBatch() {
+  let filtered, index;
+  function append() {
     const end = Math.min(index + 50, filtered.length);
-    const frag = document.createDocumentFragment();
     for (; index < end; index++) {
       const { ms, text, time } = filtered[index];
       const row = el("div");
       if (ms == null) {
         row.textContent = text;
-        frag.appendChild(row);
+        list.append(row);
         continue;
       }
       const link = browserLink();
-      link.href = baseHref + Math.floor(ms / 1000) + "s";
+      link.href = videoUrl(id) + "&t=" + Math.floor(ms / 1000) + "s";
       link.textContent = time;
       link.setAttribute("aria-label", "Open YouTube at " + time);
       row.append(link, el("span", "", text));
-      frag.appendChild(row);
+      list.append(row);
     }
     more.hidden = index === filtered.length;
-    return frag;
   }
   more.onclick = () => {
     const next = list.childElementCount;
-    list.append(buildBatch());
+    append();
     const row = list.children[next];
     row.tabIndex = -1;
     (row.querySelector("a") || row).focus();
   };
   search.oninput = () => {
     const phrase = search.value.trim().toLowerCase();
-    if (!phrase) {
-      filtered = cues;
-      filteredIdx = null;
-    } else {
-      if (!lower) {
-        const n = cues.length;
-        lower = new Array(n);
-        for (let i = 0; i < n; i++) lower[i] = cues[i].text.toLowerCase();
-      }
-      const nextFiltered = [];
-      const nextIdx = [];
-      if (lastPhrase && filteredIdx && phrase.startsWith(lastPhrase)) {
-        for (let i = 0; i < filteredIdx.length; i++) {
-          const ci = filteredIdx[i];
-          if (lower[ci].includes(phrase)) {
-            nextFiltered.push(cues[ci]);
-            nextIdx.push(ci);
-          }
-        }
-      } else {
-        for (let i = 0; i < lower.length; i++) {
-          if (lower[i].includes(phrase)) {
-            nextFiltered.push(cues[i]);
-            nextIdx.push(i);
-          }
-        }
-      }
-      filtered = nextFiltered;
-      filteredIdx = nextIdx;
-    }
-    lastPhrase = phrase;
+    filtered = phrase ? cues.filter(c => c.text.toLowerCase().includes(phrase)) : cues;
     count.textContent = filtered.length ? filtered.length + (filtered.length === 1 ? " caption" : " captions") : "No matches";
     index = 0;
+    list.replaceChildren();
     list.scrollTop = 0;
-    list.replaceChildren(buildBatch());
+    append();
   };
   search.oninput();
   return view;

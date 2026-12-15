@@ -10,36 +10,33 @@ export function joinWindow(words, windowWords, boundary) {
   for (let j = 0; j < windowWords.length; j++) {
     const b = windowWords[j];
     if (b.start > boundary + 1) break;
-    if (b.start < boundary - 1.18) continue;
-    let bLower;
     for (let i = words.length - 1; i >= 0; i--) {
       const a = words[i];
       if (a.start < boundary - 1) break;
       const delta = Math.abs(a.start - b.start);
-      if (delta > 0.18 || (a.text !== b.text && a.text.toLowerCase() !== (bLower ??= b.text.toLowerCase()))) continue;
+      if (delta > 0.18 || a.text.toLowerCase() !== b.text.toLowerCase()) continue;
       const score = delta + Math.abs(boundary - (a.start + b.start) / 2);
       if (score < best) { best = score; left = i; right = j; }
     }
   }
   if (left !== undefined) {
     words.length = left;
-    for (let k = right; k < windowWords.length; k++) words.push(windowWords[k]);
+    words.push(...windowWords.slice(right));
   } else {
-    while (words.length && words[words.length - 1].start >= boundary) words.pop();
-    for (const w of windowWords) if (w.start >= boundary) words.push(w);
+    while (words.length && words.at(-1).start >= boundary) words.pop();
+    words.push(...windowWords.filter(w => w.start >= boundary));
   }
 }
 
 function inference(model, join) {
-  const post = m => self.postMessage(m);
   self.onmessage = async ({ data: { type, input } }) => {
     try {
-      const { env, pipeline } = await import("https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1");
+      const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
+      const { env, pipeline } = await import(url);
       env.allowLocalModels = false;
       env.backends.onnx.wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
       const photo = type === "cutout";
       const sizes = new Map();
-      let total = 0, lastMb = 0;
       const pipe = await pipeline(
         photo ? "background-removal" : "automatic-speech-recognition",
         model,
@@ -48,61 +45,65 @@ function inference(model, join) {
           dtype: "q8",
           progress_callback(p) {
             if (p.status === "progress" && p.loaded) {
-              const d = p.loaded - (sizes.get(p.file) || 0);
-              if (d > 0) {
-                sizes.set(p.file, p.loaded);
-                const mb = Math.ceil((total += d) / 1e6);
-                if (mb !== lastMb) post({ status: "Loading model · " + (lastMb = mb) + " MB" });
-              }
+              sizes.set(p.file, p.loaded);
+              self.postMessage({
+                status:
+                  "Loading model · " +
+                  Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
+                  " MB",
+              });
             }
           },
         },
       );
       if (photo) {
-        post({ status: "Separating subject…" });
+        self.postMessage({ status: "Separating subject…" });
         const [image] = await pipe([input]);
-        post({ result: await image.toBlob("image/png") });
+        self.postMessage({ result: await image.toBlob("image/png") });
       } else {
-        const words = [], sr = 16000;
+        const words = [];
         // Overlap windows so a word spanning a boundary is heard on both sides.
-        for (let i = 0; i < input.length; i += sr * 24) {
-          post({ status: "Listening for words…", fraction: i / input.length });
-          const first = Math.max(0, i - 2 * sr),
-            last = Math.min(input.length, i + 26 * sr);
+        for (let i = 0; i < input.length; i += 16000 * 24) {
+          self.postMessage({ status: "Listening for words…", fraction: i / input.length });
+          const first = Math.max(0, i - 32000),
+            last = Math.min(input.length, i + 26 * 16000);
           const { chunks } = await pipe(input.subarray(first, last), { return_timestamps: "word" });
           const windowWords = [];
           for (const {
             text,
             timestamp: [s, e],
           } of chunks) {
-            const trimmed = s == null ? "" : text.trim();
-            if (!trimmed) continue;
-            const start = first / sr + s,
-              end = Math.min(input.length / sr, first / sr + Math.max(s + 0.04, e ?? s + 0.4));
-            if (end > start) windowWords.push({ start, end, text: trimmed });
+            if (s == null || !text.trim()) continue;
+            const start = first / 16000 + s,
+              end = Math.min(input.length / 16000, first / 16000 + Math.max(s + 0.04, e ?? s + 0.4));
+            if (end > start) windowWords.push({ start, end, text: text.trim() });
           }
-          join(words, windowWords, i / sr);
+          join(words, windowWords, i / 16000);
         }
-        post({ result: words });
+        self.postMessage({ result: words });
       }
     } catch (e) {
-      post({ errorName: e.name, error: e.message || "The local model stopped." });
+      self.postMessage({ errorName: e.name, error: e.message || "The local model stopped." });
     }
   };
 }
 // Reuse the immutable script, but give each job its own cancellable worker.
 const scripts = new Map();
-const cached = (k, f) => scripts.get(k) ?? scripts.set(k, new Blob(f(), { type: "text/javascript" })).get(k);
-
-function workerScript(type, key, models) {
-  if (["handwriting", "translate-subtitles", "speaker-turns"].includes(type))
-    return cached("wf", () => ["(", workflowModels.toString(), ")()"]);
-  if (!key) return cached("cp", () => ["(", compactWorker.toString(), ")()"]);
-  return cached(key, () => {
+function workerScript(type, models) {
+  if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
+    return new Blob(["(",workflowModels.toString(),")()"],{type:"text/javascript"});
+  if (type !== "speech" && type !== "cutout") {
+    return new Blob(["(", compactWorker.toString(), ")()"], { type: "text/javascript" });
+  }
+  const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
+  if (!scripts.has(key)) {
     const entry = models[key];
-    return [`(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self);
-      (${inference.toString()})(${JSON.stringify(entry.repo || "onnx-community/" + key)}, ${joinWindow.toString()});`];
-  });
+    const model = entry.repo || "onnx-community/" + key;
+    const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self);
+      (${inference.toString()})(${JSON.stringify(model)}, ${joinWindow.toString()});`;
+    scripts.set(key, new Blob([script], { type: "text/javascript" }));
+  }
+  return scripts.get(key);
 }
 
 export function executionBlocked(error) {
@@ -111,12 +112,11 @@ export function executionBlocked(error) {
 }
 
 export async function infer(ctx, type, input) {
-  const sig = ctx.signal;
-  sig.throwIfAborted();
-  const key = type === "cutout" ? "ormbg-ONNX" : type === "speech" ? "whisper-tiny.en" : "";
-  const models = key && !scripts.has(key) ? (await import("./model-manifest.js")).models : null;
-  sig.throwIfAborted();
-  const source = URL.createObjectURL(workerScript(type, key, models));
+  ctx.signal.throwIfAborted();
+  const models = type === "speech" || type === "cutout"
+    ? (await import("./model-manifest.js")).models : null;
+  ctx.signal.throwIfAborted();
+  const source = URL.createObjectURL(workerScript(type, models));
   let worker;
   try {
     worker = new Worker(source, { type: "module" });
@@ -125,7 +125,7 @@ export async function infer(ctx, type, input) {
   }
   let timer, abort;
   return new Promise((resolve, reject) => {
-    abort = () => reject(sig.reason);
+    abort = () => reject(ctx.signal.reason);
     const arm = () => {
       clearTimeout(timer);
       timer = setTimeout(
@@ -133,7 +133,7 @@ export async function infer(ctx, type, input) {
         120000,
       );
     };
-    sig.addEventListener("abort", abort, { once: true });
+    ctx.signal.addEventListener("abort", abort, { once: true });
     worker.onerror = event => {
       event.preventDefault();
       reject(new DOMException("Local model blocked.", "SecurityError"));
@@ -146,18 +146,14 @@ export async function infer(ctx, type, input) {
       } else resolve(data.result);
     };
     arm();
-    // Transfer owned buffers where callers do not retain them after infer().
-    // Note: erase retains input.rgb for final compositing, so only mask transfers.
-    if (type === "speech" && input.byteLength !== input.buffer.byteLength) input = input.slice();
-    const r = input?.rgb, m = input?.mask;
-    const buf = type === "speech" ? input
-      : type === "trace" || type === "upscale" ? r
-      : type === "erase" && m?.buffer !== r?.buffer ? m : 0;
-    const b = buf?.buffer;
-    worker.postMessage({ type, input }, b instanceof ArrayBuffer && buf.byteLength === b.byteLength ? [b] : []);
+    // Speech callers hand off an owned PCM array. A subview can share other audio.
+    if (type === "speech" && input.byteLength !== input.buffer.byteLength)
+      input = input.slice();
+    const transfer = type === "speech" && input.buffer instanceof ArrayBuffer;
+    worker.postMessage({ type, input }, transfer ? [input.buffer] : []);
   }).finally(() => {
     clearTimeout(timer);
-    sig.removeEventListener("abort", abort);
+    ctx.signal.removeEventListener("abort", abort);
     worker.terminate();
   });
 }
