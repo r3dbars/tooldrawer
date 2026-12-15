@@ -23,6 +23,12 @@ test("@voice tape keys respond to touch and keyboard without changing speech vol
   const sound = page.locator("#sound");
   const play = page.locator("#v-playBtn");
   const cap = play.locator(".cap");
+  const checkFace = async () => {
+    const orange = await page.locator("#topbar .add-btn").evaluate(el => getComputedStyle(el).backgroundColor);
+    await expect(cap).toHaveCSS("background-color", orange);
+    await expect(cap).toHaveCSS("background-image", "none");
+  };
+  await checkFace();
   const travel = () => cap.evaluate(el => new DOMMatrix(getComputedStyle(el).transform).m42);
   await page.locator("#v-examples").click();
   await page.locator('[data-sample="pitch"]').tap();
@@ -48,6 +54,7 @@ test("@voice tape keys respond to touch and keyboard without changing speech vol
   await expect.poll(travel).toBe(0);
   expect((await sounds()).map(s => s.length)).toEqual([100]);
   await expect(play).toHaveAccessibleName("Pause");
+  await checkFace();
   expect(await page.evaluate(() => player.volume)).toBe(1);
   await play.tap();
   await expect.poll(() => page.evaluate(() => effects.length)).toBe(2);

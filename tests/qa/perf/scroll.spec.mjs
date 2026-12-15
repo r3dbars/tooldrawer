@@ -129,6 +129,10 @@ test("@mobile drawer tracks the CSS box, batches scroll and stays idle below the
     })).toBe(true);
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  // Measure steady-state scrolling after the one-shot canvas reveal.
+  if (await page.locator(".drawer-layers").count()) {
+    await expect(page.locator(".drawer-art")).toHaveAttribute("data-layered", "");
+  }
   const result = await art.evaluate(async canvas => {
     const tick = () => new Promise(requestAnimationFrame);
     await tick();

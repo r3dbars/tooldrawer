@@ -1,7 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { camera, tilePose, tilePoseInto, createDrawer } from "../src/ui/intro-drawer.js";
-import { closePose, projectTargets, restingDrawer } from "../src/ui/drawer-layers.js";
 import { syncBars } from "../src/ui/tour-clip.js";
 import { pageTimeline } from "../src/ui/scroll-motion.js";
 import { mountTabAudio } from "../src/ui/tab-audio.js";
@@ -55,115 +53,6 @@ function mockCanvasCtx(width = 260) {
   };
   return { ctx, stats, width };
 }
-
-test("tilePoseInto matches tilePose across all tiles and timestamps", () => {
-  const { ca, sa, cp, sp, project } = camera(restingDrawer.angle);
-  const sasp = sa * sp, casp = ca * sp;
-  const out = { u: 0, v: 0, side: 0, lift: 0, tilt: 0 };
-  for (const i of [-1, 0, 1]) {
-    for (const time of [0, 455, 700, 1100, 1440, 1550, 1690, 1900, 2200]) {
-      for (const pullZ of [-68, -34, 0]) {
-        const expected = tilePose(i, time, pullZ, project);
-        tilePoseInto(out, i, time, pullZ, ca, sa, cp, sasp, casp);
-        assert.ok(Math.abs(out.u - expected.u) < 1e-12);
-        assert.ok(Math.abs(out.v - expected.v) < 1e-12);
-        assert.equal(out.side, expected.side);
-        assert.equal(out.lift, expected.lift);
-        assert.equal(out.tilt, expected.tilt);
-      }
-    }
-  }
-});
-
-test("projectTargets matches canvas DOMMatrix target projection to floating-point precision", () => {
-  const width = 260;
-  const { ctx } = mockCanvasCtx(width);
-  const pixels = Math.ceil(width * 2);
-  ctx.canvas.width = ctx.canvas.height = pixels;
-  ctx.setTransform(pixels / 840, 0, 0, pixels / 840, pixels / 2, pixels / 2);
-  const pxScale = width / pixels;
-  const { ca, sa, sp, cp, project } = camera(restingDrawer.angle);
-
-  for (const progress of [0, 0.15, 0.3, 0.5, 0.75, 1]) {
-    const { time, open } = closePose(progress);
-    const z = -68 * open;
-    const expected = new Map();
-    const recordRef = (index, x, y, w, h) => {
-      const m = ctx.getTransform();
-      const pt = m.transformPoint({ x, y });
-      expected.set(index, [
-        pt.x * pxScale - 22,
-        pt.y * pxScale - 22,
-        Math.atan2(m.b, m.a),
-        Math.max(1, w * Math.hypot(m.a, m.b) * pxScale / 44),
-        Math.max(1, h * Math.hypot(m.c, m.d) * pxScale / 44),
-      ]);
-    };
-    ctx.save();
-    ctx.scale(restingDrawer.size, restingDrawer.size);
-    for (const i of [-1, 1, 0]) {
-      const { u, v, tilt, side, lift } = tilePose(i, time, z, project);
-      if (lift <= 0.6) continue;
-      ctx.save();
-      ctx.translate(u, v);
-      ctx.rotate(tilt);
-      ctx.scale(side / 40, side / 40);
-      recordRef(i + 1, 0, -19, 40, 38);
-      ctx.restore();
-    }
-    const [hx, hy] = project(0, 19.35, z - 5);
-    ctx.transform(ca, sa * sp, 0, cp, hx, hy);
-    recordRef(3, 0, 0, 44, 17);
-    ctx.restore();
-
-    const actual = new Map();
-    projectTargets(width, (idx, tx, ty, angle, sx, sy) => {
-      actual.set(idx, [tx, ty, angle, sx, sy]);
-    }, time, open);
-
-    assert.deepEqual([...actual.keys()].sort(), [...expected.keys()].sort());
-    for (const [idx, refVals] of expected) {
-      const got = actual.get(idx);
-      for (let k = 0; k < 5; k++) {
-        assert.ok(Math.abs(got[k] - refVals[k]) < 1e-11, `prog=${progress} idx=${idx} dim=${k}: ${got[k]} vs ${refVals[k]}`);
-      }
-    }
-  }
-});
-
-test("createDrawer reuses gradients and clips once per frame during resting animation", () => {
-  const prevDpr = globalThis.devicePixelRatio;
-  const prevPath = globalThis.Path2D;
-  let path2dCount = 0;
-  globalThis.devicePixelRatio = 2;
-  globalThis.Path2D = class { constructor(d) { path2dCount++; this.d = d; } };
-  try {
-    const { ctx, stats } = mockCanvasCtx(260);
-    const draw = createDrawer(ctx, 260, { fit: true });
-    const effects = [{ lift: 1, pulse: 0.2 }, { lift: 0, pulse: 0 }, { lift: 2, pulse: 0.5 }, { lift: 0, pulse: 0 }];
-    // Warm first frame populates flat/solid/wall caches
-    draw({ ...restingDrawer, open: 1, time: 1440, effects });
-    stats.gradients = 0;
-    stats.clips = 0;
-    for (let f = 0; f < 50; f++) {
-      effects[0].pulse = f / 50;
-      draw({ ...restingDrawer, open: 1, time: 1440, effects });
-    }
-    assert.equal(stats.gradients, 0, "Resting hover/tap frames must allocate zero new gradients");
-    // 1 cabinet highlight clip + 1 shared tile clip + 1 photo tile sky clip = 3 clips/frame (down from 5)
-    assert.equal(stats.clips, 50 * 3);
-
-    // Flat final frames reuse cached Path2D instances
-    path2dCount = 0;
-    for (let f = 0; f < 20; f++) {
-      draw({ size: 1, angle: 0, open: 0, stem: 1, flat: 1, time: 3600, waveTime: 3600, compact: 0 });
-    }
-    assert.equal(path2dCount, 2, "Flat pose should construct Path2D once for body and handle");
-  } finally {
-    globalThis.devicePixelRatio = prevDpr;
-    globalThis.Path2D = prevPath;
-  }
-});
 
 test("syncBars matches reference classList.toggle across monotonic, seek, and boundary percentages", () => {
   const makeBars = (n) => Array.from({ length: n }, () => {

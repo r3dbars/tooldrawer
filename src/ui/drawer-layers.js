@@ -1,16 +1,15 @@
-import { camera, tilePoseInto } from "./intro-drawer.js";
+import { camera, tilePose } from "./intro-drawer.js";
 
-export const restingDrawer = { size: 4.33, stem: 0, compact: 0, waveTime: 1180, angle: 1, flat: 0 };
+// Use the opening half of the title animation in both directions. Leave
+// enough space between the three rises to read each icon in the banner.
+export const openingDuration = 1180; // 455 ms lead + 2 × 150 ms stagger + 425 ms rise
+export const restingDrawer = { size: 4.33, stem: 0, compact: 0, waveTime: openingDuration, stagger: 150, angle: 1, flat: 0 };
 const { ca, sa, sp, cp, project } = camera(restingDrawer.angle);
-const sasp = sa * sp, casp = ca * sp;
-const handleScaleX = Math.hypot(ca, sasp), handleAngle = Math.atan2(sasp, ca);
-const TILE_ORDER = [-1, 1, 0];
-const _tp = { u: 0, v: 0, side: 0, lift: 0, tilt: 0 };
 
 export function closePose(progress) {
-  const time = Math.max(1440, 1334 + progress * (2150 - 1334));
-  const slide = Math.min(1, Math.max(0, (time - 1690) / 460));
-  return { time, open: 1 - slide * slide * (3 - 2 * slide) };
+  const time = (1 - progress) * openingDuration;
+  const slide = Math.min(1, Math.max(0, (time - 60) / 540));
+  return { time, open: slide * slide * (3 - 2 * slide) };
 }
 
 // Bounds in drawer coordinates, including the highlights and outer edges.
@@ -27,18 +26,20 @@ const bounds = {
 
 // Contract a wall towards its rear edge along the projected depth axis.
 // The edge itself stays put, so both rails meet the front throughout the slide.
-const detFlat = -ca * casp - sasp * sa, detSide = -cp * sa;
 function depthScale(side, open) {
-  const a = side ? 0 : ca, b = side ? cp : sasp;
-  const m = ((.6 + 68 * open) / 68.6 - 1) / (side ? detSide : detFlat);
-  return `matrix(${1 - m * sa * b},${m * casp * b},${m * sa * a},${1 - m * casp * a},0,0)`;
+  const [a, b] = side ? [0, cp] : [ca, sa * sp];
+  const [c, d] = project(0, 0, 1);
+  const k = (.6 + 68 * open) / 68.6;
+  const m = (k - 1) / (a * d - b * c);
+  return `matrix(${1 - m * c * b},${-m * d * b},${m * c * a},${1 + m * d * a},0,0)`;
 }
 
 // The camera is fixed on the home page. Paint the parts just once and let the
 // browser animate their transforms, even during an asynchronous Safari swipe.
 export function drawerLayers(ctx, width, paint, range) {
-  const canvas = ctx.canvas, scale = width / canvas.width;
-  const unit = width * restingDrawer.size / 840, half = width / 2;
+  const canvas = ctx.canvas;
+  const scale = width / canvas.width;
+  const unit = width * restingDrawer.size / 840;
   const stack = document.createElement("div");
   const sliding = document.createElement("div");
   const inserts = document.createElement("div");
@@ -48,7 +49,7 @@ export function drawerLayers(ctx, width, paint, range) {
   function capture(name) {
     const tile = typeof name === "number";
     const [x, y, right, bottom] = bounds[tile ? "tile" : name];
-    const px = n => (half + n * unit) / scale;
+    const px = n => (width / 2 + n * unit) / scale;
     const left = Math.floor(px(x)), top = Math.floor(px(y));
     const part = document.createElement("canvas");
     part.dataset.part = name;
@@ -57,8 +58,11 @@ export function drawerLayers(ctx, width, paint, range) {
     part.getContext("2d").drawImage(canvas, -left, -top);
     ctx.clearRect(-100, -100, 200, 200);
     const [u, v] = tile ? [0, 0] : project(name === "left" ? -63.8 : 68.4, name === "floor" ? 34 : 3, 5.15);
-    part.style.cssText =
-      `left:${left * scale}px;top:${top * scale}px;width:${part.width * scale}px;height:${part.height * scale}px;transform-origin:${(px(u) - left) * scale}px ${(px(v) - top) * scale}px`;
+    Object.assign(part.style, {
+      left: left * scale + "px", top: top * scale + "px",
+      width: part.width * scale + "px", height: part.height * scale + "px",
+      transformOrigin: (px(u) - left) * scale + "px " + (px(v) - top) * scale + "px",
+    });
     (tile ? inserts : name === "front" ? sliding : stack).append(part);
     parts.set(name, part);
   }
@@ -67,53 +71,53 @@ export function drawerLayers(ctx, width, paint, range) {
   stack.setAttribute("aria-hidden", "true");
   // Clip inserts to the same diagonal lip as the live canvas.
   const [x, y] = project(-70, 1, -64);
-  const toPx = n => half + n * unit + "px";
+  const toPx = n => width / 2 + n * unit + "px";
   const left = toPx(x - 35), right = toPx(x + 175 * ca);
-  inserts.style.clipPath = `polygon(${left} 0,${left} ${toPx(y + 2 - 35 * sasp)},${right} ${toPx(y + 2 + 175 * sasp)},${right} 0)`;
+  inserts.style.clipPath = `polygon(${left} 0,${left} ${toPx(y + 2 - 35 * sa * sp)},${right} ${toPx(y + 2 + 175 * sa * sp)},${right} 0)`;
+  const frames = Array.from({ length: 41 }, (_, i) => closePose(i / 40));
   const options = {
     timeline: range.timeline, rangeStart: range.start + "px",
     rangeEnd: range.start + range.closeDistance + "px", fill: "both",
   };
-  const floorFrames = new Array(41), sideFrames = new Array(41), slideFrames = new Array(41), times = new Float64Array(41);
-  for (let i = 0; i < 41; i++) {
-    const { time, open } = closePose(i / 40);
-    times[i] = time;
-    floorFrames[i] = { transform: depthScale(false, open) };
-    sideFrames[i] = { transform: depthScale(true, open) };
-    const dz = 68 * (1 - open);
-    slideFrames[i] = { transform: `translate3d(${dz * sa * unit}px,${-dz * casp * unit}px,0)` };
+  for (const name of ["floor", "left", "right", "rails"]) {
+    parts.get(name).animate(frames.map(({ open }) => ({
+      transform: depthScale(name === "left" || name === "right", open),
+    })), options);
   }
-  parts.get("floor").animate(floorFrames, options);
-  parts.get("rails").animate(floorFrames, options);
-  parts.get("left").animate(sideFrames, options);
-  parts.get("right").animate(sideFrames, options);
-  sliding.animate(slideFrames, options);
-  for (const idx of TILE_ORDER) {
-    const tileFrames = new Array(41);
-    for (let f = 0; f < 41; f++) {
-      const tp = tilePoseInto(_tp, idx, times[f], -68, ca, sa, cp, sasp, casp);
-      tileFrames[f] = {
-        transform: `translate3d(${tp.u * unit}px,${tp.v * unit}px,0) rotate(${tp.tilt}rad) scale(${tp.side / 40})`,
-        opacity: Number(tp.lift > .001),
+  sliding.animate(frames.map(({ open }) => {
+    const [dx, dy] = project(0, 0, 68 * (1 - open));
+    return { transform: `translate3d(${dx * unit}px,${dy * unit}px,0)` };
+  }), options);
+  for (const i of [-1, 1, 0]) {
+    parts.get(i).animate(frames.map(({ time }) => {
+      const { u, v, side, tilt, lift } = tilePose(i, time, -68, project, restingDrawer.stagger);
+      return {
+        transform: `translate3d(${u * unit}px,${v * unit}px,0) rotate(${tilt}rad) scale(${side / 40})`,
+        opacity: Number(lift > .001),
       };
-    }
-    parts.get(idx).animate(tileFrames, options);
+    }), options);
   }
   canvas.after(stack);
   return stack;
 }
 
-// Match the button positions to the resting geometry without DOMMatrix overhead.
-export function projectTargets(width, place, time, open) {
-  const unit = width * restingDrawer.size / 840, half = width / 2, z = -68 * open;
-  for (const i of TILE_ORDER) {
-    const tp = tilePoseInto(_tp, i, time, z, ca, sa, cp, sasp, casp);
-    if (tp.lift <= .6) continue;
-    const k = tp.side / 40;
-    place(i + 1, half + (tp.u + 19 * k * Math.sin(tp.tilt)) * unit - 22, half + (tp.v - 19 * k * Math.cos(tp.tilt)) * unit - 22,
-      tp.tilt, Math.max(1, tp.side * unit / 44), Math.max(1, 38 * k * unit / 44));
+// Match the button positions to the resting geometry, without rasterizing it.
+export function placeTargets(ctx, target, time, open) {
+  const z = -68 * open;
+  ctx.save();
+  ctx.scale(restingDrawer.size, restingDrawer.size);
+  for (const i of [-1, 1, 0]) {
+    const { u, v, tilt, side, lift } = tilePose(i, time, z, project, restingDrawer.stagger);
+    if (lift <= .6) continue;
+    ctx.save();
+    ctx.translate(u, v);
+    ctx.rotate(tilt);
+    ctx.scale(side / 40, side / 40);
+    target(i + 1, 0, -19, 40, 38);
+    ctx.restore();
   }
-  const hz = z - 5;
-  place(3, half + hz * sa * unit - 22, half + (19.35 * cp - hz * casp) * unit - 22,
-    handleAngle, Math.max(1, handleScaleX * unit), Math.max(1, 17 * cp * unit / 44));
+  const [x, y] = project(0, 19.35, z - 5);
+  ctx.transform(ca, sa * sp, 0, cp, x, y);
+  target(3, 0, 0, 44, 17);
+  ctx.restore();
 }
