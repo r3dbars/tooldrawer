@@ -14,10 +14,10 @@ export function camera(angle) {
   return { ca, sa, cp, sp, project };
 }
 
-export function tilePose(i, time, pullZ, project) {
-  const delay = (i + 1) * 53;
+export function tilePose(i, time, pullZ, project, stagger = 53) {
+  const delay = (i + 1) * stagger;
   const rise = clamp((time - 455 - delay) / 425);
-  const fall = clamp((time - 1440 - (106 - delay)) / 330);
+  const fall = clamp((time - 1440 - (1 - i) * stagger) / 330);
   const lift = (smooth(rise) + .046 * Math.sin(Math.PI * clamp((rise - .54) / .46))) * (1 - smooth(fall));
   const [u, v] = project(i * (36 + 6 * lift), 47 - (i ? 40 : 46) * lift, pullZ + 11 + (i ? 6 : 0));
   const side = (i ? 35 : 40) * (.77 + .23 * lift);
@@ -134,7 +134,7 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
       ctx.restore();
     }
   }
-  return function draw({ size, angle, open, stem, flat, time, waveTime, compact, effects, target, capture }) {
+  return function draw({ size, angle, open, stem, flat, time, waveTime, stagger, compact, effects, target, capture }) {
     const depth = 76;
     ctx.save();
     ctx.clearRect(-420, -420, 840, 840);
@@ -335,7 +335,7 @@ export function createDrawer(ctx, width, { fit = false } = {}) {
             capture(i);
             continue;
           }
-          const { u, v, side, lift, tilt } = tilePose(i, time, pullZ, project);
+          const { u, v, side, lift, tilt } = tilePose(i, time, pullZ, project, stagger);
           if (lift < 0.001) continue;
           ctx.save();
           const [m, n] = project(-70, 1, pullZ + 4);
