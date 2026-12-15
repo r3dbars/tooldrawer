@@ -772,6 +772,31 @@ test("board.corners and board.rectify match reference pixel-for-pixel across sha
     }
   }
 
+  // A sample that lands exactly on a half-pixel tie (x = 87.5 for output pixel 892) must round
+  // like the reference. Reordering the projective sums or rounding with (v + 0.5) | 0 picks x = 88.
+  const tieCanvas = new MockElement("canvas");
+  tieCanvas.width = 200;
+  tieCanvas.height = 150;
+  const tieImg = tieCanvas.getContext("2d")._ensure();
+  for (let y = 0; y < 150; y++)
+    for (let x = 0; x < 200; x++) {
+      const p = (y * 200 + x) * 4;
+      tieImg.data[p] = x;
+      tieImg.data[p + 1] = y;
+      tieImg.data[p + 2] = 120 + ((x * 3 + y) % 136);
+      tieImg.data[p + 3] = 255;
+    }
+  const tiePts = [[0.3, 0.2], [0.7, 0.25], [0.8, 0.85], [0.2, 0.7]];
+  for (const clean of [false, true]) {
+    const dst = new MockElement("canvas");
+    board.rectify(tieCanvas, tiePts, dst, clean);
+    const expected = refRectify(tieCanvas, tiePts, clean);
+    assert.equal(dst.width, expected.w);
+    assert.equal(dst.height, expected.k);
+    if (!clean) assert.equal(dst._ctx._imageData.data[892 * 4], 87);
+    assert.deepEqual(dst._ctx._imageData.data, expected.data);
+  }
+
   // Degenerate / counter-clockwise quad still rejected
   assert.throws(
     () =>
