@@ -4,6 +4,19 @@ import { websiteApps } from "../../src/website.js";
 
 const apps = Object.keys(websiteApps).map(toolById);
 
+test("@site @mobile the five apps fit on the first phone screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  await page.locator(".welcome[data-drawer]").waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  const cards = page.locator("a[data-tool-card]");
+  await expect(cards).toHaveCount(5);
+  for (const card of await cards.all()) {
+    await expect(card).toBeInViewport({ ratio: 1 });
+  }
+  await fits(page);
+});
+
 test("@site @mobile landing, search, help, connect and docs", async ({ page }) => {
   await page.goto("/");
   await fits(page);
