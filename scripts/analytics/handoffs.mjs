@@ -1,4 +1,4 @@
-import { TOOL_IDS } from "./journeys.mjs";
+import { TOOL_IDS, eventTime, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 
 // Aggregate the MCP hand-off funnel from exported PostHog events:
@@ -19,49 +19,45 @@ export const MAX_EVENTS = 200_000;
 const ENDINGS = ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"];
 const EXPORTS = ["requested", "browser_started", "host_confirmed", "unconfirmed", "declined", "failed", "timeout", "unsupported"];
 const CONTEXT = ["context_sent", "context_failed"];
+const ENDING_SET = new Set(ENDINGS);
+const EXPORT_BIT = new Map(EXPORTS.map((k, i) => [k, 1 << i]));
+const HOST_CONFIRMED_BIT = EXPORT_BIT.get("host_confirmed");
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const toolId = /^[a-z0-9_-]{1,64}$/;
 const LINK_TOOLS = new Set(["voice"]);
 // host.linked is queued with its run_started; a split or retried batch can land apart.
 export const LINK_SKEW_MS = 10_000;
 
-const str = (v, re) => (typeof v === "string" && re.test(v) ? v : undefined);
-
-function normalize(e) {
-  if (!e || typeof e !== "object" || typeof e.event !== "string") return;
-  const p = e.properties && typeof e.properties === "object" ? e.properties : {};
-  const t = Date.parse(e.timestamp);
-  if (!Number.isFinite(t)) return;
-  return {
-    event: e.event.replace(/^td_/, ""),
-    t,
-    visit: str(e.distinct_id ?? p.distinct_id, uuid),
-    action: typeof p.action === "string" ? p.action : undefined,
-    outcome: typeof p.outcome === "string" ? p.outcome : undefined,
-    tool: str(p.tool, toolId),
-    client: mcpClient(p.$mcp_client_name),
-    call: str(p.call_id, uuid),
-    run: str(p.run, uuid),
-    workflow: str(p.workflow, uuid),
-    uuid: str(e.uuid, uuid),
-  };
-}
+const validUuid = (v) => (typeof v === "string" && v.length === 36 && uuid.test(v) ? v : undefined);
+const validTool = (v) => (typeof v === "string" && v.length >= 1 && v.length <= 64 && toolId.test(v) ? v : undefined);
 
 function bump(obj, key, n = 1) {
   if (n) obj[key] = (obj[key] || 0) + n;
 }
 
-// Group by key; keys seen more than once are returned in `dupes`.
-function unique(list, key) {
-  const one = new Map(), dupes = new Set();
-  for (const e of list) {
-    const k = key(e);
-    if (!k) continue;
-    if (one.has(k)) dupes.add(k);
-    else one.set(k, e);
+const CALL_DUP_OFFER = 1;
+const CALL_DUP_RESULT = 2;
+const CALL_DUP_LINK = 4;
+const CALL_DUP_START = 8;
+const RUN_DUP_START = 1;
+const RUN_DUP_END = 2;
+
+function getCallSlot(byCall, call) {
+  let slot = byCall.get(call);
+  if (!slot) {
+    slot = { offer: null, result: null, link: null, start: null, dups: 0 };
+    byCall.set(call, slot);
   }
-  for (const k of dupes) one.delete(k);
-  return { one, dupes };
+  return slot;
+}
+
+function getRunSlot(byRun, run) {
+  let slot = byRun.get(run);
+  if (!slot) {
+    slot = { start: null, end: null, exports: null, contexts: null, dups: 0 };
+    byRun.set(run, slot);
+  }
+  return slot;
 }
 
 export function handoffs(events) {
@@ -74,152 +70,372 @@ export function handoffs(events) {
     linked: 0,
     run_started: 0,
     ended: 0,
-    endings: Object.fromEntries(ENDINGS.map((k) => [k, 0])),
+    endings: { ready: 0, empty: 0, cancelled: 0, failed: 0, timeout: 0, blocked: 0, step_complete: 0 },
     exported: 0,
-    exports: Object.fromEntries(EXPORTS.map((k) => [k, 0])),
+    exports: { requested: 0, browser_started: 0, host_confirmed: 0, unconfirmed: 0, declined: 0, failed: 0, timeout: 0, unsupported: 0 },
     context: 0,
-    contexts: Object.fromEntries(CONTEXT.map((k) => [k, 0])),
+    contexts: { context_sent: 0, context_failed: 0 },
     dropped: {},
     by_client_tool: [],
   };
   if (!Array.isArray(events)) return out;
-  const list = [];
-  const seen = new Set();
-  for (const raw of events) {
+
+  const deduped = events[DEDUPED_UUIDS] === true;
+  const seen = deduped ? null : new Set();
+  const validVisits = new Set();
+  const validTools = new Set();
+  const checkVisit = (v) => {
+    if (typeof v !== "string" || v.length !== 36) return undefined;
+    if (validVisits.has(v)) return v;
+    if (uuid.test(v)) { validVisits.add(v); return v; }
+    return undefined;
+  };
+  const checkTool = (v) => {
+    if (typeof v !== "string") return undefined;
+    if (TOOL_IDS.has(v) || validTools.has(v)) return v;
+    if (v.length >= 1 && v.length <= 64 && toolId.test(v)) { validTools.add(v); return v; }
+    return undefined;
+  };
+
+  // Unified call-keyed and run-keyed tables collapse 14 separate Maps/Sets to 2.
+  const byCall = new Map();
+  const byRun = new Map();
+  let offerDups = 0, resultDups = 0, linkDups = 0, startDups = 0;
+  const offerSlots = [];
+  const firstRun = new Map();
+  const allStartList = [];
+  const boundStarts = [];
+  let hasUnboundStart = false;
+  const exportEvents = [];
+  const scopedContextEvents = [];
+  const unscopedContexts = new Map();
+  const maxUnscopedTime = new Map();
+
+  for (let idx = 0; idx < events.length; idx++) {
     if (out.events >= MAX_EVENTS) {
       out.truncated = true;
       return out;
     }
     out.events++;
-    const e = normalize(raw);
-    if (!e || (e.uuid && seen.has(e.uuid))) {
+    const raw = events[idx];
+    if (!raw || typeof raw !== "object" || typeof raw.event !== "string") {
       out.skipped++;
       continue;
     }
-    if (e.uuid) seen.add(e.uuid);
-    list.push(e);
+    const t = eventTime(raw);
+    if (!Number.isFinite(t)) {
+      out.skipped++;
+      continue;
+    }
+    if (seen) {
+      const eid = raw[UUID_V4_VALID] === true ? raw.uuid : validUuid(raw.uuid);
+      if (eid) {
+        if (seen.has(eid)) {
+          out.skipped++;
+          continue;
+        }
+        seen.add(eid);
+      }
+    }
+
+    const rawEvent = raw.event;
+    const ev = rawEvent.startsWith("td_") ? rawEvent.slice(3) : rawEvent;
+    const p = raw.properties && typeof raw.properties === "object" ? raw.properties : null;
+    if (!p) continue;
+
+    if (ev === "$mcp_tool_call") {
+      if (p.outcome !== "panel_offered") continue;
+      const tool = checkTool(p.tool);
+      if (!tool) continue;
+      const rawCall = p.call_id;
+      let cSlot = byCall.get(rawCall);
+      if (!cSlot) {
+        if (!validUuid(rawCall)) continue;
+        cSlot = { offer: null, result: null, link: null, start: null, dups: 0 };
+        byCall.set(rawCall, cSlot);
+      }
+      if (cSlot.dups & CALL_DUP_OFFER) continue;
+      if (cSlot.offer) {
+        cSlot.offer = null;
+        cSlot.dups |= CALL_DUP_OFFER;
+        offerDups++;
+      } else {
+        cSlot.offer = { t, tool, client: mcpClient(p.$mcp_client_name) };
+        offerSlots.push(cSlot);
+      }
+    } else if (ev === "host") {
+      const action = p.action;
+      if (action === "result") {
+        const visit = checkVisit(raw.distinct_id ?? p.distinct_id);
+        if (!visit) continue;
+        const tool = checkTool(p.tool);
+        if (!tool) continue;
+        const rawCall = p.call_id;
+        let cSlot = byCall.get(rawCall);
+        if (!cSlot) {
+          if (!validUuid(rawCall)) continue;
+          cSlot = { offer: null, result: null, link: null, start: null, dups: 0 };
+          byCall.set(rawCall, cSlot);
+        }
+        if (cSlot.dups & CALL_DUP_RESULT) continue;
+        if (cSlot.result) {
+          cSlot.result = null;
+          cSlot.dups |= CALL_DUP_RESULT;
+          resultDups++;
+        } else {
+          cSlot.result = { t, visit, tool };
+        }
+      } else if (action === "linked") {
+        const visit = checkVisit(raw.distinct_id ?? p.distinct_id);
+        if (!visit) continue;
+        const tool = checkTool(p.tool);
+        if (!tool) continue;
+        const rawRun = p.run;
+        const run = byRun.has(rawRun) ? rawRun : validUuid(rawRun);
+        if (!run) continue;
+        const rawCall = p.call_id;
+        let cSlot = byCall.get(rawCall);
+        if (!cSlot) {
+          if (!validUuid(rawCall)) continue;
+          cSlot = { offer: null, result: null, link: null, start: null, dups: 0 };
+          byCall.set(rawCall, cSlot);
+        }
+        if (cSlot.dups & CALL_DUP_LINK) continue;
+        if (cSlot.link) {
+          cSlot.link = null;
+          cSlot.dups |= CALL_DUP_LINK;
+          linkDups++;
+        } else {
+          cSlot.link = { t, visit, tool, run };
+        }
+      } else if (action === "context_sent" || action === "context_failed") {
+        const visit = checkVisit(raw.distinct_id ?? p.distinct_id);
+        if (!visit) continue;
+        const tool = checkTool(p.tool);
+        if (!tool) continue;
+        const rawRun = p.run;
+        const rSlot = byRun.get(rawRun);
+        const run = rSlot ? rawRun : validUuid(rawRun);
+        if (run) {
+          const rawWf = p.workflow;
+          const workflow = rawWf === run ? run : (rawWf !== undefined ? validUuid(rawWf) : undefined);
+          scopedContextEvents.push({ t, visit, tool, run, rSlot: rSlot ?? null, workflow, action });
+        } else {
+          const key = visit + "|" + tool;
+          let arr = unscopedContexts.get(key);
+          if (!arr) {
+            arr = [];
+            unscopedContexts.set(key, arr);
+            maxUnscopedTime.set(key, t);
+          } else if (t > maxUnscopedTime.get(key)) {
+            maxUnscopedTime.set(key, t);
+          }
+          arr.push({ t, action });
+        }
+      }
+    } else if (ev === "run_started") {
+      const visit = checkVisit(raw.distinct_id ?? p.distinct_id);
+      const tool = checkTool(p.tool);
+      const rawRun = p.run;
+      let rSlot = byRun.get(rawRun);
+      const run = rSlot ? rawRun : validUuid(rawRun);
+      const rawCall = p.call_id;
+      let cSlot = rawCall !== undefined ? byCall.get(rawCall) : undefined;
+      const call = cSlot ? rawCall : (rawCall !== undefined ? validUuid(rawCall) : undefined);
+      const rawWf = p.workflow;
+      const workflow = rawWf === run ? run : (rawWf !== undefined ? validUuid(rawWf) : undefined);
+      const entry = { t, visit, tool, call, run, rSlot: null, workflow, _owner: undefined, _hasOwner: false };
+      if (visit && tool) allStartList.push(entry);
+      if (run) {
+        if (!rSlot) rSlot = getRunSlot(byRun, run);
+        entry.rSlot = rSlot;
+        if (!(rSlot.dups & RUN_DUP_START)) {
+          if (rSlot.start) {
+            rSlot.start = null;
+            rSlot.dups |= RUN_DUP_START;
+          } else {
+            rSlot.start = entry;
+          }
+        }
+        if (visit) {
+          const f = firstRun.get(visit);
+          if (!f || t < f.t) firstRun.set(visit, { t, run });
+          else if (t === f.t && run !== f.run) f.run = undefined;
+        }
+        if (visit && tool) {
+          if (call) {
+            if (!cSlot) cSlot = getCallSlot(byCall, call);
+            if (!(cSlot.dups & CALL_DUP_START)) {
+              if (cSlot.start) {
+                cSlot.start = null;
+                cSlot.dups |= CALL_DUP_START;
+                startDups++;
+              } else {
+                cSlot.start = entry;
+              }
+            }
+            boundStarts.push(entry);
+          } else {
+            hasUnboundStart = true;
+          }
+        }
+      }
+    } else if (ev === "run_finished") {
+      const action = p.action;
+      if (typeof action !== "string" || !ENDING_SET.has(action)) continue;
+      const rawRun = p.run;
+      let rSlot = byRun.get(rawRun);
+      if (!rSlot) {
+        if (!validUuid(rawRun)) continue;
+        rSlot = getRunSlot(byRun, rawRun);
+      }
+      if (rSlot.dups & RUN_DUP_END) continue;
+      if (rSlot.end) {
+        rSlot.end = null;
+        rSlot.dups |= RUN_DUP_END;
+      } else {
+        rSlot.end = {
+          t,
+          visit: checkVisit(raw.distinct_id ?? p.distinct_id),
+          tool: checkTool(p.tool),
+          action,
+        };
+      }
+    } else if (ev === "export") {
+      const action = p.action;
+      const bit = typeof action === "string" ? EXPORT_BIT.get(action) : undefined;
+      if (!bit) continue;
+      const rawRun = p.run;
+      const rSlot = byRun.get(rawRun);
+      const run = rSlot ? rawRun : validUuid(rawRun);
+      if (!run) continue;
+      const rawWf = p.workflow;
+      const workflow = rawWf === run ? run : (rawWf !== undefined ? validUuid(rawWf) : undefined);
+      exportEvents.push({
+        t,
+        visit: checkVisit(raw.distinct_id ?? p.distinct_id),
+        tool: checkTool(p.tool),
+        run,
+        rSlot: rSlot ?? null,
+        workflow,
+        bit,
+      });
+    }
   }
 
-  const offers = unique(
-    list.filter((e) => e.event === "$mcp_tool_call" && e.outcome === "panel_offered" && e.tool),
-    (e) => e.call,
-  );
-  bump(out.dropped, "offer_duplicate_call", offers.dupes.size);
-
-  const results = unique(
-    list.filter((e) => e.event === "host" && e.action === "result" && e.visit && e.tool),
-    (e) => e.call,
-  );
-  bump(out.dropped, "result_duplicate_call", results.dupes.size);
-
-  const links = unique(
-    list.filter((e) => e.event === "host" && e.action === "linked" && e.visit && e.tool && e.run),
-    (e) => e.call,
-  );
-  bump(out.dropped, "linked_duplicate_call", links.dupes.size);
-
-  const starts = unique(
-    list.filter((e) => e.event === "run_started" && e.visit && e.tool && e.run),
-    (e) => e.call,
-  );
-  bump(out.dropped, "run_duplicate_call", starts.dupes.size);
-
-  const allStarts = unique(list.filter(e => e.event === "run_started" && e.run), e => e.run);
-  // The first run of each visit. Two different runs at that instant leave none first.
-  const firstRun = new Map();
-  for (const s of list)
-    if (s.event === "run_started" && s.visit && s.run) {
-      const f = firstRun.get(s.visit);
-      if (!f || s.t < f.t) firstRun.set(s.visit, { t: s.t, run: s.run });
-      else if (s.t === f.t && s.run !== f.run) f.run = undefined;
+  // Lazy indexes: only build `bound` if an unbound run_started exists, and only build
+  // `runsPerVisitTool` if unscoped context acknowledgments exist.
+  let bound = null;
+  if (hasUnboundStart && boundStarts.length) {
+    bound = new Map();
+    for (let i = 0; i < boundStarts.length; i++) {
+      const s = boundStarts[i];
+      const ck = s.visit + "|" + s.tool + "|" + (s.workflow || s.run);
+      let list = bound.get(ck);
+      if (!list) bound.set(ck, (list = []));
+      list.push(s);
     }
+  }
+
+  let runsPerVisitTool = null;
+  if (unscopedContexts.size) {
+    runsPerVisitTool = new Map();
+    for (let i = 0; i < allStartList.length; i++) {
+      const s = allStartList[i];
+      const k = s.visit + "|" + s.tool;
+      runsPerVisitTool.set(k, (runsPerVisitTool.get(k) || 0) + 1);
+    }
+  }
+
+  bump(out.dropped, "offer_duplicate_call", offerDups);
+  bump(out.dropped, "result_duplicate_call", resultDups);
+  bump(out.dropped, "linked_duplicate_call", linkDups);
+  bump(out.dropped, "run_duplicate_call", startDups);
+
   // Why a host.linked cannot stand in for this call's host.result, if it cannot.
-  function linkProblem(link, offer, call) {
+  function linkProblem(link, offer, cSlot) {
     if (!LINK_TOOLS.has(link.tool) || link.tool !== offer.tool) return "linked_tool_mismatch";
-    const start = starts.one.get(call);
-    if (starts.dupes.has(call) || !start || start.run !== link.run || start.visit !== link.visit ||
+    const start = cSlot.start;
+    if ((cSlot.dups & CALL_DUP_START) || !start || start.run !== link.run || start.visit !== link.visit ||
         start.tool !== link.tool) return "linked_unmatched_run";
     if (link.t < offer.t || start.t < offer.t) return "linked_before_offer";
     if (Math.abs(start.t - link.t) > LINK_SKEW_MS) return "linked_apart";
     if (firstRun.get(link.visit)?.run !== link.run) return "linked_not_first_run";
   }
-  const repeatedRuns = allStarts.dupes;
-  const ends = unique(
-    list.filter((e) => e.event === "run_finished" && e.run && ENDINGS.includes(e.action)),
-    (e) => e.run,
-  );
+
   // Retries and later steps keep the workflow of the first run, so one workflow
   // can span several calls when a later call binds a retry or step. A run belongs
   // to the latest call-bound start of its workflow at or before it; when the
   // order is unclear it belongs to none.
-  const bound = new Map();
-  const chain = s => `${s.visit}|${s.tool}|${s.workflow || s.run}`;
-  for (const s of list)
-    if (s.event === "run_started" && s.call && s.run && s.visit && s.tool) {
-      if (!bound.has(chain(s))) bound.set(chain(s), []);
-      bound.get(chain(s)).push(s);
-    }
-  function callOf(s) {
-    if (s.call) return s.run;
+  function ownerSlotOf(s) {
+    if (s._hasOwner) return s._owner;
+    s._hasOwner = true;
+    if (s.call) return (s._owner = s.rSlot);
+    if (!bound) return undefined;
+    const list = bound.get(s.visit + "|" + s.tool + "|" + (s.workflow || s.run));
+    if (!list) return undefined;
     let last, tie = false;
-    for (const b of bound.get(chain(s)) || []) {
-      if (b.t === s.t) return;
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
+      if (b.t === s.t) return undefined;
       if (b.t > s.t || (last && b.t < last.t)) continue;
-      tie = last?.t === b.t;
+      tie = last !== undefined && last.t === b.t;
       last = b;
     }
-    return tie ? undefined : last?.run;
+    return (s._owner = tie ? undefined : last?.rSlot);
   }
-  // The call-bound run an event is reported for.
+
+  // The call-bound run slot an event is reported for.
   function ownerOf(e) {
-    const start = allStarts.one.get(e.run);
-    if (!start || start.tool !== e.tool || start.visit !== e.visit || start.t > e.t) return;
-    if (e.workflow && start.workflow !== e.workflow) return;
-    return callOf(start);
+    const rSlot = e.rSlot || byRun.get(e.run);
+    const start = rSlot?.start;
+    if (!start || start.tool !== e.tool || start.visit !== e.visit || start.t > e.t) return undefined;
+    if (e.workflow && start.workflow !== e.workflow) return undefined;
+    return ownerSlotOf(start);
   }
-  const exportsByRun = new Map();
-  for (const e of list) {
-    if (e.event !== "export" || !EXPORTS.includes(e.action)) continue;
+
+  for (let i = 0; i < exportEvents.length; i++) {
+    const e = exportEvents[i];
     const owner = ownerOf(e);
     if (!owner) continue;
-    if (!exportsByRun.has(owner)) exportsByRun.set(owner, []);
-    exportsByRun.get(owner).push(e);
+    if (!owner.exports) owner.exports = [e];
+    else owner.exports.push(e);
   }
-  const contexts = new Map();
-  for (const e of list) {
-    if (e.event !== "host" || !CONTEXT.includes(e.action) || !e.visit || !e.tool) continue;
-    const key = e.visit + "|" + e.tool;
-    if (!contexts.has(key)) contexts.set(key, []);
-    contexts.get(key).push(e);
+
+  for (let i = 0; i < scopedContextEvents.length; i++) {
+    const e = scopedContextEvents[i];
+    const owner = ownerOf(e);
+    if (!owner) continue;
+    if (!owner.contexts) owner.contexts = [e];
+    else owner.contexts.push(e);
   }
-  // Older reports omitted run IDs. Only infer those in single-run visits.
-  const runsPerVisitTool = new Map();
-  for (const e of list)
-    if (e.event === "run_started" && e.visit && e.tool) {
-      const k = `${e.visit}|${e.tool}`;
-      runsPerVisitTool.set(k, (runsPerVisitTool.get(k) || 0) + 1);
-    }
 
   const groups = new Map();
-  for (const [call, offer] of offers.one) {
+  for (let oIdx = 0; oIdx < offerSlots.length; oIdx++) {
+    const cSlot = offerSlots[oIdx];
+    const offer = cSlot.offer;
+    if (!offer) continue; // duplicated offer
     const tool = TOOL_IDS.has(offer.tool) ? offer.tool : "unknown";
     const group = offer.client + "|" + tool;
-    if (!groups.has(group)) groups.set(group, {
-      client:offer.client, tool, offered:0, result:0, run_started:0, ended:0,
-      ready:0, step_complete:0, host_confirmed:0, context_sent:0,
-    });
-    const series = groups.get(group);
+    let series = groups.get(group);
+    if (!series) {
+      series = {
+        client: offer.client, tool, offered: 0, result: 0, run_started: 0, ended: 0,
+        ready: 0, step_complete: 0, host_confirmed: 0, context_sent: 0,
+      };
+      groups.set(group, series);
+    }
     series.offered++;
     out.offered++;
-    if (results.dupes.has(call) || links.dupes.has(call)) continue;
-    const link = links.one.get(call);
-    let result = results.one.get(call);
+    if (cSlot.dups & (CALL_DUP_RESULT | CALL_DUP_LINK)) continue;
+    const link = cSlot.link;
+    let result = cSlot.result;
     if (link && result) {
       bump(out.dropped, "linked_with_result");
       continue;
     }
     if (link) {
-      const problem = linkProblem(link, offer, call);
+      const problem = linkProblem(link, offer, cSlot);
       if (problem) {
         bump(out.dropped, problem);
         continue;
@@ -238,8 +454,8 @@ export function handoffs(events) {
     out.result++;
     series.result++;
     if (link) out.linked++;
-    if (starts.dupes.has(call)) continue;
-    const start = starts.one.get(call);
+    if (cSlot.dups & CALL_DUP_START) continue;
+    const start = cSlot.start;
     if (!start) continue;
     if (start.visit !== result.visit || start.tool !== result.tool) {
       bump(out.dropped, "run_visit_or_tool_mismatch");
@@ -249,46 +465,80 @@ export function handoffs(events) {
       bump(out.dropped, "run_before_result");
       continue;
     }
-    if (repeatedRuns.has(start.run)) {
+    const rSlot = start.rSlot;
+    if (rSlot.dups & RUN_DUP_START) {
       bump(out.dropped, "repeated_run");
       continue;
     }
-    const matches = e => e.visit === start.visit && e.tool === start.tool && e.t >= start.t;
+    const sVisit = start.visit, sTool = start.tool, sTime = start.t;
     out.run_started++;
     series.run_started++;
 
-    if (ends.dupes.has(start.run)) bump(out.dropped, "run_duplicate_ending");
+    if (rSlot.dups & RUN_DUP_END) bump(out.dropped, "run_duplicate_ending");
     else {
-      const end = ends.one.get(start.run);
-      if (end && !matches(end)) bump(out.dropped, "ending_mismatch");
-      if (end && matches(end)) {
-        out.ended++;
-        series.ended++;
-        if (end.action === "ready" || end.action === "step_complete") series[end.action]++;
-        out.endings[end.action]++;
+      const end = rSlot.end;
+      if (end) {
+        if (end.visit === sVisit && end.tool === sTool && end.t >= sTime) {
+          out.ended++;
+          series.ended++;
+          if (end.action === "ready" || end.action === "step_complete") series[end.action]++;
+          out.endings[end.action]++;
+        } else {
+          bump(out.dropped, "ending_mismatch");
+        }
       }
     }
 
-    const ex = (exportsByRun.get(start.run) || []).filter(matches);
-    if (ex.length) {
-      out.exported++;
-      if (ex.some(e => e.action === "host_confirmed")) series.host_confirmed++;
-      for (const a of new Set(ex.map((e) => e.action))) out.exports[a]++;
+    const exList = rSlot.exports;
+    if (exList) {
+      let mask = 0;
+      for (let i = 0; i < exList.length; i++) {
+        const e = exList[i];
+        if (e.visit === sVisit && e.tool === sTool && e.t >= sTime) mask |= e.bit;
+      }
+      if (mask) {
+        out.exported++;
+        if (mask & HOST_CONFIRMED_BIT) series.host_confirmed++;
+        for (let b = 0; b < EXPORTS.length; b++) {
+          if (mask & (1 << b)) out.exports[EXPORTS[b]]++;
+        }
+      }
     }
 
     // Prefer acknowledgments that name this run. Attribute unscoped ones only
     // when nothing names it and the visit has no other run of this tool.
-    const key = `${start.visit}|${start.tool}`;
-    const later = (contexts.get(key) || []).filter(matches);
-    let ctx = later.filter(e => e.run && ownerOf(e) === start.run);
-    if (!ctx.length && later.some(e => !e.run)) {
-      if (runsPerVisitTool.get(key) === 1) ctx = later.filter(e => !e.run);
-      else bump(out.dropped, "context_ambiguous_run");
+    let ctxMask = 0;
+    const scopedList = rSlot.contexts;
+    if (scopedList) {
+      for (let i = 0; i < scopedList.length; i++) {
+        const e = scopedList[i];
+        if (e.visit === sVisit && e.tool === sTool && e.t >= sTime) {
+          ctxMask |= e.action === "context_sent" ? 1 : 2;
+        }
+      }
     }
-    if (ctx.length) {
+    if (!ctxMask && runsPerVisitTool) {
+      const key = sVisit + "|" + sTool;
+      const maxT = maxUnscopedTime.get(key);
+      if (maxT !== undefined && maxT >= sTime) {
+        if (runsPerVisitTool.get(key) === 1) {
+          const uList = unscopedContexts.get(key);
+          for (let i = 0; i < uList.length; i++) {
+            const e = uList[i];
+            if (e.t >= sTime) ctxMask |= e.action === "context_sent" ? 1 : 2;
+          }
+        } else {
+          bump(out.dropped, "context_ambiguous_run");
+        }
+      }
+    }
+    if (ctxMask) {
       out.context++;
-      if (ctx.some(e => e.action === "context_sent")) series.context_sent++;
-      for (const a of new Set(ctx.map((e) => e.action))) out.contexts[a]++;
+      if (ctxMask & 1) {
+        series.context_sent++;
+        out.contexts.context_sent++;
+      }
+      if (ctxMask & 2) out.contexts.context_failed++;
     }
   }
   out.by_client_tool = [...groups.values()].sort((a,b) => b.offered - a.offered || a.client.localeCompare(b.client) || a.tool.localeCompare(b.tool));

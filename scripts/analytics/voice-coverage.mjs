@@ -7,12 +7,14 @@
 // or a malformed value counts as missing. Output holds counts and fixed labels only: no
 // visit, run or event ids, builds, timestamps or free text.
 import { eventSchema } from "../../src/worker/observability.js";
+import { eventTime, DEDUPED_UUIDS } from "./journeys.mjs";
 
 const RUN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const BUILD = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
 const KINDS = { td_run_started: "start", td_run_finished: "finish", td_playback: "play", td_export: "export" };
 const ACTIONS = Object.fromEntries(Object.keys(KINDS).map(e => [e, new Set(eventSchema.actions[e.slice(3)])]));
 
+const isRun = v => typeof v === "string" && v.length === 36 && RUN.test(v);
 const build = v => (typeof v === "string" && BUILD.test(v) && v.toLowerCase() !== "unknown" ? v : null);
 const share = (n, d) => (d ? Math.round((n / d) * 1000) / 1000 : null);
 
@@ -35,62 +37,156 @@ export function voiceCoverage(events) {
     missing_app_build: 0,
     conflicting_app_build: 0,
   };
-  const seen = new Set();
-  const runs = new Map();
+  const deduped = events[DEDUPED_UUIDS] === true;
+  const seen = deduped ? null : new Set();
+  let acceptedCount = 0;
+  const runsById = new Map();
+  const runList = [];
+  let lastValidBuild = null;
 
-  for (const e of events) {
-    const kind = KINDS[e?.event];
-    const p = e?.properties;
-    if (!kind || !p || typeof p !== "object" || p.tool !== "voice") continue;
-    const time = typeof e.timestamp === "string" ? Date.parse(e.timestamp) : NaN;
-    if (typeof e.uuid !== "string" || !e.uuid || typeof e.distinct_id !== "string" || !e.distinct_id ||
-        !Number.isFinite(time) || !ACTIONS[e.event].has(p.action)) {
+  for (let idx = 0; idx < events.length; idx++) {
+    const e = events[idx];
+    const ev = e?.event;
+    const kind = KINDS[ev];
+    if (!kind) continue;
+    const p = e.properties;
+    if (!p || typeof p !== "object" || p.tool !== "voice") continue;
+    const eid = e.uuid;
+    const did = e.distinct_id;
+    let time = NaN;
+    if (typeof eid !== "string" || !eid || typeof did !== "string" || !did ||
+        !ACTIONS[ev].has(p.action) || typeof e.timestamp !== "string" ||
+        !Number.isFinite((time = eventTime(e)))) {
       excluded.invalid++;
       continue;
     }
     // The same uuid delivered twice is one event.
-    if (seen.has(e.uuid)) {
-      excluded.duplicate_events++;
-      continue;
+    if (seen) {
+      if (seen.has(eid)) {
+        excluded.duplicate_events++;
+        continue;
+      }
+      seen.add(eid);
     }
-    seen.add(e.uuid);
-    if (typeof p.run !== "string" || !RUN.test(p.run)) {
-      data_quality.missing_run++;
-      continue;
+    acceptedCount++;
+    const runId = p.run;
+    const rel = p.release ?? null;
+    let run = runsById.get(runId);
+    if (!run) {
+      if (!isRun(runId)) {
+        data_quality.missing_run++;
+        continue;
+      }
+      run = { visit: did, release: rel, start: [], finish: [], play: [], export: [], next: null };
+      runsById.set(runId, run);
+      runList.push(run);
+    } else {
+      let cur = run;
+      while (cur.visit !== did || cur.release !== rel) {
+        if (!cur.next) {
+          cur.next = { visit: did, release: rel, start: [], finish: [], play: [], export: [], next: null };
+          runList.push(cur.next);
+          cur = cur.next;
+          break;
+        }
+        cur = cur.next;
+      }
+      run = cur;
     }
-    const key = JSON.stringify([e.distinct_id, p.release ?? null, p.run]);
-    let run = runs.get(key);
-    if (!run) runs.set(key, (run = { start: [], finish: [], play: [], export: [] }));
-    run[kind].push({ time, action: p.action, build: build(p.app_build) });
+    let b = p.app_build;
+    if (b === lastValidBuild && b !== null) {
+      // cache hit
+    } else {
+      b = build(b);
+      if (b !== null) lastValidBuild = b;
+    }
+    run[kind].push({ time, action: p.action, build: b });
   }
 
   const totals = { started: 0, finished: 0, played: 0, exported: 0, app_build: 0 };
-  for (const run of runs.values()) {
-    const first = run.start.reduce((t, r) => Math.min(t, r.time), Infinity);
-    const after = rows => rows.filter(r => r.time >= first);
-    const finishes = after(run.finish), plays = after(run.play), exports = after(run.export);
-    data_quality.orphan_finishes += run.finish.length - finishes.length;
-    data_quality.orphan_play += run.play.length - plays.length;
-    data_quality.unmatched_exports += run.export.length - exports.length;
-    if (!run.start.length) continue;
+  for (let i = 0; i < runList.length; i++) {
+    const run = runList[i];
+    const starts = run.start;
+    const startLen = starts.length;
+    if (!startLen) {
+      data_quality.orphan_finishes += run.finish.length;
+      data_quality.orphan_play += run.play.length;
+      data_quality.unmatched_exports += run.export.length;
+      continue;
+    }
+    let first = starts[0].time;
+    let seenBuild = starts[0].build;
+    let buildConflict = false;
+    for (let j = 1; j < startLen; j++) {
+      const r = starts[j];
+      if (r.time < first) first = r.time;
+      if (r.build !== null) {
+        if (seenBuild === null) seenBuild = r.build;
+        else if (seenBuild !== r.build) buildConflict = true;
+      }
+    }
+
+    let finishCount = 0, firstFinAct = null, finConflict = false;
+    const fin = run.finish;
+    for (let j = 0; j < fin.length; j++) {
+      const r = fin[j];
+      if (r.time >= first) {
+        finishCount++;
+        if (firstFinAct === null) firstFinAct = r.action;
+        else if (r.action !== firstFinAct) finConflict = true;
+        if (r.build !== null) {
+          if (seenBuild === null) seenBuild = r.build;
+          else if (seenBuild !== r.build) buildConflict = true;
+        }
+      }
+    }
+    data_quality.orphan_finishes += fin.length - finishCount;
+
+    let playCount = 0, hasStartedPlay = false;
+    const pl = run.play;
+    for (let j = 0; j < pl.length; j++) {
+      const r = pl[j];
+      if (r.time >= first) {
+        playCount++;
+        if (r.action === "started") hasStartedPlay = true;
+        if (r.build !== null) {
+          if (seenBuild === null) seenBuild = r.build;
+          else if (seenBuild !== r.build) buildConflict = true;
+        }
+      }
+    }
+    data_quality.orphan_play += pl.length - playCount;
+
+    let exportCount = 0;
+    const ex = run.export;
+    for (let j = 0; j < ex.length; j++) {
+      const r = ex[j];
+      if (r.time >= first) {
+        exportCount++;
+        if (r.build !== null) {
+          if (seenBuild === null) seenBuild = r.build;
+          else if (seenBuild !== r.build) buildConflict = true;
+        }
+      }
+    }
+    data_quality.unmatched_exports += ex.length - exportCount;
 
     totals.started++;
-    if (run.start.length > 1) data_quality.repeated_starts++;
+    if (startLen > 1) data_quality.repeated_starts++;
     // Two endings for one take overlap, whether redelivered or contradictory: neither counts.
-    if (finishes.length > 1) {
+    if (finishCount > 1) {
       data_quality.duplicate_finishes++;
-      if (new Set(finishes.map(r => r.action)).size > 1) data_quality.conflicting_finishes++;
-    } else if (finishes.length) totals.finished++;
-    if (plays.some(r => r.action === "started")) totals.played++;
-    if (exports.length) totals.exported++;
-    const builds = new Set([...run.start, ...finishes, ...plays, ...exports].map(r => r.build).filter(Boolean));
-    if (!builds.size) data_quality.missing_app_build++;
-    else if (builds.size > 1) data_quality.conflicting_app_build++;
+      if (finConflict) data_quality.conflicting_finishes++;
+    } else if (finishCount) totals.finished++;
+    if (hasStartedPlay) totals.played++;
+    if (exportCount) totals.exported++;
+    if (seenBuild === null) data_quality.missing_app_build++;
+    else if (buildConflict) data_quality.conflicting_app_build++;
     else totals.app_build++;
   }
 
   return {
-    events: { accepted: seen.size, ...excluded },
+    events: { accepted: acceptedCount, ...excluded },
     runs: totals,
     coverage: {
       finished: share(totals.finished, totals.started),

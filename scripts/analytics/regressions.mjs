@@ -1,28 +1,34 @@
-import { METHODS, TOOL_IDS } from "./journeys.mjs";
+import { METHODS, TOOL_IDS, DEDUPED_UUIDS } from "./journeys.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 // Offline comparison of two windows of exported PostHog events. Reads no
 // credentials and sends nothing. The report carries counts, rates and bounded
 // enum values only: never uuids, distinct ids, sessions or free text.
 
 export const KINDS = ["failed", "blocked", "timeout", "unfinished"];
+const KIND_SET = new Set(KINDS);
 const SURFACES = new Set(["web", "panel", "mcp"]);
+const PROBLEM_SET = new Set(eventSchema.options.problem);
+const BROWSER_SET = new Set(eventSchema.options.browser);
 const DEFAULTS = { minRuns: 30, minGroupIds: 5, minCount: 3, confidence: 0.95, maxShare: 0.5 };
+
+const Q_A = [-39.6968302866538, 220.946098424521, -275.928510446969, 138.357751867269, -30.6647980661472, 2.50662827745924];
+const Q_B = [-54.4760987982241, 161.585836858041, -155.698979859887, 66.8013118877197, -13.2806815528857];
+const Q_C = [-0.00778489400243029, -0.322396458041136, -2.40075827716184, -2.54973253934373, 4.37466414146497, 2.93816398269878];
+const Q_D = [0.00778469570904146, 0.32246712907004, 2.445134137143, 3.75440866190742];
 
 // Acklam's rational approximation of the standard normal quantile.
 function quantile(p) {
-  const a = [-39.6968302866538, 220.946098424521, -275.928510446969, 138.357751867269, -30.6647980661472, 2.50662827745924];
-  const b = [-54.4760987982241, 161.585836858041, -155.698979859887, 66.8013118877197, -13.2806815528857];
-  const c = [-0.00778489400243029, -0.322396458041136, -2.40075827716184, -2.54973253934373, 4.37466414146497, 2.93816398269878];
-  const d = [0.00778469570904146, 0.32246712907004, 2.445134137143, 3.75440866190742];
   const lo = 0.02425;
   if (p < lo) {
     const q = Math.sqrt(-2 * Math.log(p));
-    return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1);
+    return (((((Q_C[0] * q + Q_C[1]) * q + Q_C[2]) * q + Q_C[3]) * q + Q_C[4]) * q + Q_C[5]) /
+      ((((Q_D[0] * q + Q_D[1]) * q + Q_D[2]) * q + Q_D[3]) * q + 1);
   }
   if (p > 1 - lo) return -quantile(1 - p);
   const q = p - 0.5;
   const r = q * q;
-  return ((((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q) / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
+  return ((((((Q_A[0] * r + Q_A[1]) * r + Q_A[2]) * r + Q_A[3]) * r + Q_A[4]) * r + Q_A[5]) * q) /
+    (((((Q_B[0] * r + Q_B[1]) * r + Q_B[2]) * r + Q_B[3]) * r + Q_B[4]) * r + 1);
 }
 
 function wilson(k, n, z) {
@@ -42,70 +48,164 @@ function lowerBound(k1, n1, k0, n0, z) {
   return p1 - p0 - Math.sqrt((p1 - l1) ** 2 + (u0 - p0) ** 2);
 }
 
-// One terminal run: { tool, surface, kind | null, groupId, problem, browser }.
-function runOf(e) {
-  const p = e?.properties;
-  if (!p || typeof p !== "object" || p.release === "local") return;
-  if (e.event === "td_run_finished") {
-    if (!SURFACES.has(p.surface) || p.surface === "mcp" || !TOOL_IDS.has(p.tool)) return;
-    return {
-      tool: p.tool,
-      surface: p.surface,
-      kind: KINDS.includes(p.action) ? p.action : null,
-      groupId: e.distinct_id,
-      problem: eventSchema.options.problem.includes(p.problem) ? p.problem : undefined,
-      browser: eventSchema.options.browser.includes(p.browser) ? p.browser : undefined,
-    };
+// Single-map collision-free state for (distinct_id, tool, surface, run):
+// flags bit 1 = has td_run_finished, bit 2 = already scored.
+function markEnd(runMap, endFallback, d, t, s, run) {
+  const dn = d === undefined ? null : d;
+  const tn = t === undefined ? null : t;
+  const sn = s === undefined ? null : s;
+  if ((dn === null || typeof dn === "string") &&
+      (tn === null || typeof tn === "string") &&
+      (sn === null || typeof sn === "string") &&
+      typeof run === "string") {
+    const slot = runMap.get(run);
+    if (slot === undefined) {
+      runMap.set(run, { d: dn, t: tn, s: sn, flags: 1, extra: null });
+      return;
+    }
+    if (slot.extra === null) {
+      if (slot.d === dn && slot.t === tn && slot.s === sn) { slot.flags |= 1; return; }
+      const m = new Map();
+      m.set(JSON.stringify([slot.d, slot.t, slot.s, run]), slot.flags);
+      m.set(JSON.stringify([dn, tn, sn, run]), 1);
+      slot.extra = m;
+      return;
+    }
+    const k = JSON.stringify([dn, tn, sn, run]);
+    slot.extra.set(k, (slot.extra.get(k) || 0) | 1);
+    return;
   }
-  if (e.event === "$mcp_tool_call") {
-    const tool = p.$mcp_tool_name;
-    if (!METHODS.has(tool)) return;
-    // Invalid input is the caller's mistake, not a tool failure.
-    if (p.$mcp_error_type === "validation") return;
-    return { tool, surface: "mcp", kind: p.$mcp_is_error === true ? "failed" : null, groupId: e.distinct_id };
+  const k = JSON.stringify([d, t, s, run]);
+  endFallback.set(k, (endFallback.get(k) || 0) | 1);
+}
+
+// Returns true if this run event should be scored now (not skipped as already-finished start or duplicate scored run).
+function claimScore(runMap, fallback, d, t, s, run, isStart) {
+  const dn = d === undefined ? null : d;
+  const tn = t === undefined ? null : t;
+  const sn = s === undefined ? null : s;
+  if ((dn === null || typeof dn === "string") &&
+      (tn === null || typeof tn === "string") &&
+      (sn === null || typeof sn === "string") &&
+      typeof run === "string") {
+    const slot = runMap.get(run);
+    if (slot === undefined) {
+      runMap.set(run, { d: dn, t: tn, s: sn, flags: 2, extra: null });
+      return true;
+    }
+    if (slot.extra === null) {
+      if (slot.d === dn && slot.t === tn && slot.s === sn) {
+        if (isStart && (slot.flags & 1)) return false;
+        if (slot.flags & 2) return false;
+        slot.flags |= 2;
+        return true;
+      }
+      const m = new Map();
+      m.set(JSON.stringify([slot.d, slot.t, slot.s, run]), slot.flags);
+      m.set(JSON.stringify([dn, tn, sn, run]), 2);
+      slot.extra = m;
+      return true;
+    }
+    const k = JSON.stringify([dn, tn, sn, run]);
+    const fl = slot.extra.get(k) || 0;
+    if (isStart && (fl & 1)) return false;
+    if (fl & 2) return false;
+    slot.extra.set(k, fl | 2);
+    return true;
   }
+  const k = JSON.stringify([d, t, s, run]);
+  const fl = fallback.get(k) || 0;
+  if (isStart && (fl & 1)) return false;
+  if (fl & 2) return false;
+  fallback.set(k, fl | 2);
+  return true;
 }
 
 function tally(events) {
-  const seen = new Set();
-  const groups = new Map();
   const rows = Array.isArray(events) ? events : [];
-  const keyOf = e => JSON.stringify([e.distinct_id, e.properties.tool, e.properties.surface, e.properties.run]);
-  const ends = new Set(rows.filter(e => e?.event === "td_run_finished" && e.properties?.run).map(keyOf));
-  const scored = new Set();
-  for (let e of rows) {
-    if (e?.properties?.release === "local" || e?.properties?.audit_release) continue;
-    if (e?.properties?.run && ["td_run_started", "td_run_finished"].includes(e.event)) {
-      const key = keyOf(e);
-      if (e.event === "td_run_started") {
-        if (ends.has(key)) continue;
-        e = { ...e, event: "td_run_finished", properties: { ...e.properties, action:"unfinished" } };
-      }
-      if (scored.has(key)) continue;
-      scored.add(key);
+  const deduped = rows[DEDUPED_UUIDS] === true;
+  const seen = deduped ? null : new Set();
+  const byWeb = new Map();
+  const byPanel = new Map();
+  const byMcp = new Map();
+  const list = [];
+  const runMap = new Map();
+  const fallback = new Map();
+  const len = rows.length;
+  for (let i = 0; i < len; i++) {
+    const e = rows[i];
+    if (e?.event === "td_run_finished") {
+      const p = e.properties;
+      if (p?.run) markEnd(runMap, fallback, e.distinct_id, p.tool, p.surface, p.run);
     }
-    if (e?.uuid != null) {
-      if (seen.has(e.uuid)) continue;
-      seen.add(e.uuid);
-    }
-    const run = runOf(e);
-    if (!run) continue;
-    const key = run.tool + "\u0000" + run.surface;
-    let g = groups.get(key);
-    // Runs and outcomes per temporary group. Runs without a group id are pooled as `unknown`.
-    if (!g) groups.set(key, (g = { tool: run.tool, surface: run.surface, runs: 0, distinct_groups: new Map(), unknown: 0, kinds: {} }));
-    g.runs++;
-    if (run.groupId != null) g.distinct_groups.set(run.groupId, (g.distinct_groups.get(run.groupId) || 0) + 1);
-    else g.unknown++;
-    if (!run.kind) continue;
-    const k = (g.kinds[run.kind] ||= { count: 0, distinct_groups: new Map(), unknown: 0, problems: new Map(), browsers: new Map() });
-    k.count++;
-    if (run.groupId != null) k.distinct_groups.set(run.groupId, (k.distinct_groups.get(run.groupId) || 0) + 1);
-    else k.unknown++;
-    if (run.problem) k.problems.set(run.problem, (k.problems.get(run.problem) || 0) + 1);
-    if (run.browser) k.browsers.set(run.browser, (k.browsers.get(run.browser) || 0) + 1);
   }
-  return groups;
+  for (let i = 0; i < len; i++) {
+    const e = rows[i];
+    const p = e?.properties;
+    if (!p || typeof p !== "object" || p.release === "local" || p.audit_release) continue;
+    let evName = e.event;
+    let actionOverride = null;
+    if (p.run && (evName === "td_run_started" || evName === "td_run_finished")) {
+      const isStart = evName === "td_run_started";
+      if (!claimScore(runMap, fallback, e.distinct_id, p.tool, p.surface, p.run, isStart)) continue;
+      if (isStart) {
+        evName = "td_run_finished";
+        actionOverride = "unfinished";
+      }
+    }
+    if (seen) {
+      const uuid = e.uuid;
+      if (uuid != null) {
+        if (seen.has(uuid)) continue;
+        seen.add(uuid);
+      }
+    }
+
+    let tool, surface, surfaceMap, kind, problem, browser;
+    if (evName === "td_run_finished") {
+      surface = p.surface;
+      if (surface === "web") surfaceMap = byWeb;
+      else if (surface === "panel") surfaceMap = byPanel;
+      else continue;
+      tool = p.tool;
+      if (!TOOL_IDS.has(tool)) continue;
+      const act = actionOverride !== null ? actionOverride : p.action;
+      kind = KIND_SET.has(act) ? act : null;
+      if (kind !== null) {
+        problem = PROBLEM_SET.has(p.problem) ? p.problem : undefined;
+        browser = BROWSER_SET.has(p.browser) ? p.browser : undefined;
+      }
+    } else if (evName === "$mcp_tool_call") {
+      tool = p.$mcp_tool_name;
+      if (!METHODS.has(tool) || p.$mcp_error_type === "validation") continue;
+      surface = "mcp";
+      surfaceMap = byMcp;
+      kind = p.$mcp_is_error === true ? "failed" : null;
+    } else {
+      continue;
+    }
+
+    let g = surfaceMap.get(tool);
+    // Runs and outcomes per temporary group. Runs without a group id are pooled as `unknown`.
+    if (!g) {
+      g = { tool, surface, runs: 0, distinct_groups: new Map(), unknown: 0, kinds: {} };
+      surfaceMap.set(tool, g);
+      list.push(g);
+    }
+    g.runs++;
+    const groupId = e.distinct_id;
+    if (groupId != null) g.distinct_groups.set(groupId, (g.distinct_groups.get(groupId) || 0) + 1);
+    else g.unknown++;
+    if (!kind) continue;
+    let k = g.kinds[kind];
+    if (!k) k = g.kinds[kind] = { count: 0, distinct_groups: new Map(), unknown: 0, problems: new Map(), browsers: new Map() };
+    k.count++;
+    if (groupId != null) k.distinct_groups.set(groupId, (k.distinct_groups.get(groupId) || 0) + 1);
+    else k.unknown++;
+    if (problem) k.problems.set(problem, (k.problems.get(problem) || 0) + 1);
+    if (browser) k.browsers.set(browser, (k.browsers.get(browser) || 0) + 1);
+  }
+  return { byWeb, byPanel, byMcp, list };
 }
 
 const top = (m) =>
@@ -140,9 +240,11 @@ export function regressions(current, baseline, options = {}) {
   const before = tally(baseline);
   const comparable = [];
   let skipped = 0;
-  for (const [key, g] of now) {
-    const b = before.get(key);
-    const ok = (x) => x && x.runs >= o.minRuns && x.distinct_groups.size >= o.minGroupIds;
+  const ok = (x) => x && x.runs >= o.minRuns && x.distinct_groups.size >= o.minGroupIds;
+  for (let i = 0; i < now.list.length; i++) {
+    const g = now.list[i];
+    const bMap = g.surface === "web" ? before.byWeb : g.surface === "panel" ? before.byPanel : before.byMcp;
+    const b = bMap.get(g.tool);
     if (!ok(g) || !ok(b)) {
       skipped++;
       continue;

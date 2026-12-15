@@ -1,6 +1,7 @@
 // Release checks read only the events needed to verify a signed-in ChatGPT run.
 import { connectorRows, normalizeProperties } from "./export.mjs";
 import { handoffs, LINK_SKEW_MS } from "./handoffs.mjs";
+import { eventTime } from "./journeys.mjs";
 import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 
@@ -11,9 +12,15 @@ const legacyColumns = ["uuid","timestamp","distinct_id","event","release","surfa
 const columns = [...legacyColumns,"app_build"];
 const panelEvents = ["td_host","td_run_started","td_run_finished","td_playback","td_export","td_action_taken",
   "td_feedback","td_artifact","td_issue"];
+const panelEventSet = new Set(panelEvents);
 const mcpClients = ["openai","chatgpt"];
+const mcpClientSet = new Set(mcpClients);
 const controlActions = ["paused","resumed","replayed","seek","speed","ended"];
+const controlActionSet = new Set(controlActions);
+const outcomeSet = new Set(["ready","failed","timeout","blocked","empty","cancelled"]);
+const unboundEvents = new Set(["td_run_started","td_run_finished","td_playback","td_export"]);
 const id = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+const isId = v => typeof v === "string" && v.length === 36 && id.test(v);
 const limit = 500;
 const buildPattern = /^[0-9a-f]{12}$/;
 // Per-run evidence for the link check. Kept off the run, so never reported.
@@ -95,101 +102,377 @@ function exportRows(input) {
 }
 
 function groupRuns(events) {
-  const groups = new Map();
+  const groupsById = new Map();
+  const groupList = [];
+  const validVisits = new Set();
   let unbound = 0;
-  for (const {event, distinct_id, timestamp, properties:p} of events) {
+  for (let idx = 0; idx < events.length; idx++) {
+    const row = events[idx];
+    const p = row.properties;
     if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai") continue;
+    const event = row.event;
     // A post-consent link names its run but is evidence about the call, not a
     // step of the run. It can arrive just before the start it accompanies.
     if (event === "td_host" && p.action === "linked") continue;
-    if (!id.test(p.run) || !id.test(distinct_id)) {
-      if (["td_run_started","td_run_finished","td_playback","td_export"].includes(event)) unbound++;
+    const distinct_id = row.distinct_id;
+    let visitOk = validVisits.has(distinct_id);
+    if (!visitOk && isId(distinct_id)) {
+      validVisits.add(distinct_id);
+      visitOk = true;
+    }
+    const runId = p.run;
+    const rel = p.release;
+    let grp = visitOk ? groupsById.get(runId) : undefined;
+    if (!visitOk || (!grp && !isId(runId))) {
+      if (unboundEvents.has(event)) unbound++;
       continue;
     }
-    const key = [p.release, distinct_id, p.run].join("/");
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push({ ...p, event, distinct_id, time:Date.parse(timestamp) });
+    if (!grp) {
+      grp = { release: rel, visit: distinct_id, items: [], next: null };
+      groupsById.set(runId, grp);
+      groupList.push(grp);
+    } else {
+      let cur = grp;
+      while (cur.release !== rel || cur.visit !== distinct_id) {
+        if (!cur.next) {
+          cur.next = { release: rel, visit: distinct_id, items: [], next: null };
+          groupList.push(cur.next);
+          cur = cur.next;
+          break;
+        }
+        cur = cur.next;
+      }
+      grp = cur;
+    }
+    grp.items.push({ event, distinct_id, time: eventTime(row), p });
   }
+
   const runs = [];
   let standaloneRestores = 0;
-  for (const group of groups.values()) {
+  for (let gIdx = 0; gIdx < groupList.length; gIdx++) {
+    const group = groupList[gIdx].items;
+    const gLen = group.length;
     // A previously generated take can be restored inside this window. Keep
     // the receipt visible without inventing a new generation attempt.
-    if (group.every(r => r.event === "td_artifact" && r.action === "restored")) {
+    let allRestored = true;
+    for (let i = 0; i < gLen; i++) {
+      const r = group[i];
+      if (r.event !== "td_artifact" || r.p.action !== "restored") { allRestored = false; break; }
+    }
+    if (allRestored) {
       standaloneRestores++;
       continue;
     }
-    group.sort((a,b) => a.time - b.time);
-    const select = (name, action) => group.filter(r => r.event === "td_"+name && (!action || r.action === action));
-    const starts = select("run_started"), ends = select("run_finished");
-    const play = select("playback","started"), blocked = select("playback","blocked");
-    const timed = play.filter(p => Number.isInteger(p.ms) && p.ms >= 0);
-    const valid = starts.length === 1 && ends.length === 1 && group[0].time >= starts[0].time;
-    const end = ends[0] ?? {};
-    const ready = valid && end.action === "ready";
-    const count = (e,a) => select(e,a).length;
-    const flag = value => typeof value === "boolean" ? value : null;
-    const number = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
-    const outcome = valid && ["ready","failed","timeout","blocked","empty","cancelled"].includes(end.action)
-      ? end.action : "incomplete";
-    const exports = select("export"), resolved = exports.filter(r => r.action !== "requested");
+    if (gLen > 1) {
+      let sorted = true;
+      for (let i = 1; i < gLen; i++) {
+        if (group[i - 1].time > group[i].time) { sorted = false; break; }
+      }
+      if (!sorted) group.sort((a, b) => a.time - b.time);
+    }
+
+    let startCount = 0, start0 = null;
+    let endCount = 0, end0 = null;
+    let playCount = 0, firstPlayTime = Infinity, lastPlayTime = -Infinity;
+    let timedCount = 0, timed0 = null;
+    let blockCount = 0, lastBlockTime = -Infinity;
+    let requested = 0, confirmed = 0, declined = 0, otherExports = 0;
+    let copyFailed = 0, contextSent = 0, contextFailed = 0;
+    let exportsList = null;
+    let hasControl = false;
+
+    for (let i = 0; i < gLen; i++) {
+      const r = group[i];
+      const ev = r.event;
+      const rp = r.p;
+      const act = rp.action;
+      if (ev === "td_run_started") {
+        if (!start0) start0 = r;
+        startCount++;
+      } else if (ev === "td_run_finished") {
+        if (!end0) end0 = r;
+        endCount++;
+      } else if (ev === "td_playback") {
+        if (act === "started") {
+          playCount++;
+          if (r.time < firstPlayTime) firstPlayTime = r.time;
+          if (r.time > lastPlayTime) lastPlayTime = r.time;
+          if (Number.isInteger(rp.ms) && rp.ms >= 0) {
+            if (!timed0) timed0 = rp;
+            timedCount++;
+          }
+        } else if (act === "blocked") {
+          blockCount++;
+          if (r.time > lastBlockTime) lastBlockTime = r.time;
+        } else if (controlActionSet.has(act)) {
+          hasControl = true;
+        }
+      } else if (ev === "td_export") {
+        if (!exportsList) exportsList = [];
+        exportsList.push(r);
+        if (act === "requested") requested++;
+        else if (act === "host_confirmed") confirmed++;
+        else if (act === "declined") declined++;
+        else otherExports++;
+      } else if (ev === "td_action_taken") {
+        if (act === "copy_failed") copyFailed++;
+      } else if (ev === "td_host") {
+        if (act === "context_sent") contextSent++;
+        else if (act === "context_failed") contextFailed++;
+      }
+    }
+
+    const valid = startCount === 1 && endCount === 1 && group[0].time >= start0.time;
+    const ep = end0 ? end0.p : {};
+    const ready = valid && ep.action === "ready";
+    const outcome = valid && outcomeSet.has(ep.action) ? ep.action : "incomplete";
+
+    let exportsPaired = true;
+    if (exportsList) {
+      const totalExp = exportsList.length;
+      const resolvedCount = totalExp - requested;
+      if (totalExp !== 2 * resolvedCount) {
+        exportsPaired = false;
+      } else {
+        // The panel holds one save dialog at a time: each request resolves once and
+        // never before it was made. PostHog stamps arrival, so ties are allowed.
+        let reqSoFar = 0;
+        let q = 0;
+        let resIdx = 0;
+        for (let i = 0; i < totalExp; i++) {
+          const r = exportsList[i];
+          if (r.p.action === "requested") continue;
+          while (q < totalExp && exportsList[q].time <= r.time) {
+            if (exportsList[q].p.action === "requested") reqSoFar++;
+            q++;
+          }
+          if (reqSoFar <= resIdx) {
+            exportsPaired = false;
+            break;
+          }
+          resIdx++;
+        }
+      }
+    }
+
+    const controls = {};
+    let earlyControls = 0;
+    if (hasControl) {
+      for (let i = 0; i < gLen; i++) {
+        const r = group[i];
+        if (r.event !== "td_playback") continue;
+        const act = r.p.action;
+        if (!controlActionSet.has(act)) continue;
+        controls[act] = (controls[act] || 0) + 1;
+        if (!(playCount > 0 && r.time >= firstPlayTime)) earlyControls++;
+      }
+    }
+
+    const g0 = group[0];
     const run = {
-      visit:group[0].visit, time:group[0].time, outcome,
-      script:starts[0]?.action === "script", chunks:number(end.chunks), reused:number(end.reused),
-      edited:flag(end.edited), warm:flag(end.warm), silent:flag(end.silent), audio_s:number(end.audio_s),
-      backend:["webgpu","wasm"].includes(end.backend) ? end.backend : null,
-      generation_ms:number(end.ms), starts:play.length, blocks:blocked.length,
-      playback_ms:timed.length === 1 ? timed[0].ms : null,
-      player:["web_audio","stream"].includes(timed[0]?.player) ? timed[0].player : null,
-      recovered:ready && blocked.length > 0 && play.some(p => p.time > blocked.at(-1).time),
-      requested:count("export","requested"), confirmed:count("export","host_confirmed"),
-      declined:count("export","declined"),
-      other_exports:exports.filter(r => !["requested","host_confirmed","declined"].includes(r.action)).length,
-      // The panel holds one save dialog at a time: each request resolves once and
-      // never before it was made. PostHog stamps arrival, so ties are allowed.
-      exports_paired:exports.length === 2*resolved.length &&
-        resolved.every((r,i) => exports.filter(q => q.action === "requested" && q.time <= r.time).length > i),
-      copy_failed:count("action_taken","copy_failed"),
-      context_sent:count("host","context_sent"), context_failed:count("host","context_failed"),
-      controls:Object.fromEntries(controlActions
-        .map(action => [action,count("playback",action)]).filter(([,n]) => n)),
-      early_controls:group.filter(r => r.event === "td_playback" && controlActions.includes(r.action) &&
-        !(r.time >= play[0]?.time)).length,
+      visit: g0.p.visit, time: g0.time, outcome,
+      script: start0?.p.action === "script",
+      chunks: Number.isSafeInteger(ep.chunks) && ep.chunks >= 0 ? ep.chunks : null,
+      reused: Number.isSafeInteger(ep.reused) && ep.reused >= 0 ? ep.reused : null,
+      edited: typeof ep.edited === "boolean" ? ep.edited : null,
+      warm: typeof ep.warm === "boolean" ? ep.warm : null,
+      silent: typeof ep.silent === "boolean" ? ep.silent : null,
+      audio_s: Number.isSafeInteger(ep.audio_s) && ep.audio_s >= 0 ? ep.audio_s : null,
+      backend: ep.backend === "webgpu" || ep.backend === "wasm" ? ep.backend : null,
+      generation_ms: Number.isSafeInteger(ep.ms) && ep.ms >= 0 ? ep.ms : null,
+      starts: playCount, blocks: blockCount,
+      playback_ms: timedCount === 1 ? timed0.ms : null,
+      player: timed0 && (timed0.player === "web_audio" || timed0.player === "stream") ? timed0.player : null,
+      recovered: ready && blockCount > 0 && playCount > 0 && lastPlayTime > lastBlockTime,
+      requested, confirmed, declined,
+      other_exports: otherExports,
+      exports_paired: exportsPaired,
+      copy_failed: copyFailed,
+      context_sent: contextSent, context_failed: contextFailed,
+      controls,
+      early_controls: earlyControls,
     };
-    runEvidence.set(run, {visit:group[0].distinct_id, run:group[0].run, start:starts[0]});
+    runEvidence.set(run, { visit: g0.distinct_id, run: g0.p.run, start: start0 });
     runs.push(run);
   }
-  return {runs:runs.sort((a,b) => a.time - b.time), unbound, standaloneRestores};
+  return { runs: runs.sort((a, b) => a.time - b.time), unbound, standaloneRestores };
+}
+
+function emptySummary() {
+  return {
+    runs: 0, unbound: 0, incomplete: 0, ready: 0,
+    started: 0, blocked_without_start: 0, recovered: 0, no_playback_observed: 0,
+  };
+}
+
+function accumulateRunGroup(rows, summary, validVisits) {
+  let startCount = 0, startTime = 0;
+  let endCount = 0, endAction = null;
+  let playCount = 0, maxPlayTime = -Infinity;
+  let blockCount = 0, maxBlockTime = -Infinity;
+  let minTime = Infinity;
+  let nonLinked = 0;
+  let allRestored = true;
+  let checkedId = false;
+  let boundOk = false;
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const ev = row.event;
+    const p = row.properties;
+    if (ev === "td_host" && p.action === "linked") continue;
+    if (!checkedId) {
+      checkedId = true;
+      const did = row.distinct_id;
+      let visitOk = validVisits.has(did);
+      if (!visitOk && isId(did)) { validVisits.add(did); visitOk = true; }
+      boundOk = visitOk && isId(p.run);
+    }
+    if (!boundOk) {
+      if (unboundEvents.has(ev)) summary.unbound++;
+      continue;
+    }
+    nonLinked++;
+    const act = p.action;
+    if (ev !== "td_artifact" || act !== "restored") allRestored = false;
+    const t = eventTime(row);
+    if (t < minTime) minTime = t;
+    if (ev === "td_run_started") {
+      if (startCount === 0) startTime = t;
+      startCount++;
+    } else if (ev === "td_run_finished") {
+      if (endCount === 0) endAction = act;
+      endCount++;
+    } else if (ev === "td_playback") {
+      if (act === "started") {
+        playCount++;
+        if (t > maxPlayTime) maxPlayTime = t;
+      } else if (act === "blocked") {
+        blockCount++;
+        if (t > maxBlockTime) maxBlockTime = t;
+      }
+    }
+  }
+  if (!nonLinked || allRestored) return;
+  summary.runs++;
+  const valid = startCount === 1 && endCount === 1 && minTime >= startTime;
+  if (!valid || !outcomeSet.has(endAction)) {
+    summary.incomplete++;
+    return;
+  }
+  if (endAction === "ready") {
+    summary.ready++;
+    if (playCount) {
+      summary.started++;
+      if (blockCount && maxPlayTime > maxBlockTime) summary.recovered++;
+    } else if (blockCount) {
+      summary.blocked_without_start++;
+    } else {
+      summary.no_playback_observed++;
+    }
+  }
 }
 
 // Classify the whole run together. Never move just a block or an ending
 // into another cohort when its panel version is missing or inconsistent.
 export function panelVersions(events, build) {
   if (!checkBuild(build)) throw Error("Missing panel version");
-  const groups = new Map();
-  for (const row of events) {
+  const groupsById = new Map();
+  const fallback = new Map();
+  const groupList = [];
+  for (let i = 0; i < events.length; i++) {
+    const row = events[i];
     const p = row.properties;
     if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai") continue;
-    const key = JSON.stringify([p.release, row.distinct_id, p.run]);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(row);
+    const runId = p.run;
+    const rel = p.release === undefined ? null : p.release;
+    const did = row.distinct_id;
+    let grp;
+    if (typeof runId === "string") {
+      grp = groupsById.get(runId);
+      if (!grp) {
+        grp = { release: rel, visit: did, rows: [], allMatch: true, next: null };
+        groupsById.set(runId, grp);
+        groupList.push(grp);
+      } else {
+        let cur = grp;
+        while (cur.release !== rel || cur.visit !== did) {
+          if (!cur.next) {
+            cur.next = { release: rel, visit: did, rows: [], allMatch: true, next: null };
+            groupList.push(cur.next);
+            cur = cur.next;
+            break;
+          }
+          cur = cur.next;
+        }
+        grp = cur;
+      }
+    } else {
+      const key = JSON.stringify([rel, did, runId]);
+      grp = fallback.get(key);
+      if (!grp) {
+        grp = { release: rel, visit: did, rows: [], allMatch: true, next: null };
+        fallback.set(key, grp);
+        groupList.push(grp);
+      }
+    }
+    grp.rows.push(row);
+    if (p.app_build !== build) grp.allMatch = false;
   }
-  const matching = [], other = [];
-  for (const group of groups.values()) {
-    const bucket = group.every(r => r.properties.app_build === build) ? matching : other;
-    for (const row of group) bucket.push(row);
+  const matching = emptySummary();
+  const stale_or_unknown = emptySummary();
+  const validVisits = new Set();
+  for (let i = 0; i < groupList.length; i++) {
+    const grp = groupList[i];
+    accumulateRunGroup(grp.rows, grp.allMatch ? matching : stale_or_unknown, validVisits);
   }
-  return { matching:voiceSummary(matching), stale_or_unknown:voiceSummary(other) };
+  return { matching, stale_or_unknown };
 }
 
 export function voiceSummary(events) {
-  const {runs,unbound} = groupRuns(events);
-  const ready = runs.filter(r => r.outcome === "ready");
-  return {runs:runs.length, unbound, incomplete:runs.filter(r=>r.outcome==="incomplete").length,
-    ready:ready.length, started:ready.filter(r=>r.starts).length,
-    blocked_without_start:ready.filter(r=>r.blocks && !r.starts).length,
-    recovered:ready.filter(r=>r.recovered).length,
-    no_playback_observed:ready.filter(r=>!r.blocks && !r.starts).length};
+  const summary = emptySummary();
+  const groupsById = new Map();
+  const groupList = [];
+  const validVisits = new Set();
+  for (let i = 0; i < events.length; i++) {
+    const row = events[i];
+    const p = row.properties;
+    if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai") continue;
+    const ev = row.event;
+    if (ev === "td_host" && p.action === "linked") continue;
+    const did = row.distinct_id;
+    let visitOk = validVisits.has(did);
+    if (!visitOk && isId(did)) { validVisits.add(did); visitOk = true; }
+    const runId = p.run;
+    const rel = p.release;
+    let grp = visitOk ? groupsById.get(runId) : undefined;
+    if (!visitOk || (!grp && !isId(runId))) {
+      if (unboundEvents.has(ev)) summary.unbound++;
+      continue;
+    }
+    if (!grp) {
+      grp = { release: rel, visit: did, rows: [], next: null };
+      groupsById.set(runId, grp);
+      groupList.push(grp);
+    } else {
+      let cur = grp;
+      while (cur.release !== rel || cur.visit !== did) {
+        if (!cur.next) {
+          cur.next = { release: rel, visit: did, rows: [], next: null };
+          groupList.push(cur.next);
+          cur = cur.next;
+          break;
+        }
+        cur = cur.next;
+      }
+      grp = cur;
+    }
+    grp.rows.push(row);
+  }
+  for (let i = 0; i < groupList.length; i++) {
+    accumulateRunGroup(groupList[i].rows, summary, validVisits);
+  }
+  return summary;
 }
 
 // The link check for a signed-in initial trial. The window's one read_aloud
