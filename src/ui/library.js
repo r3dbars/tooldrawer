@@ -1,7 +1,7 @@
 import { metric, offerPanelMetrics } from "../ui/metrics.js";
 import { canCompile } from "../tools/capabilities.js";
 import { downloadHint } from "../tools/studio.js";
-import { TOOL_REGISTRY, toolById, toolMatchesQuery } from "../tools/registry.js";
+import { TOOL_REGISTRY, toolById } from "../tools/registry.js";
 import { intentFor } from "../tools/intent.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { classifyIntent } from "../tools/intent-category.js";
@@ -39,7 +39,9 @@ function write(key, ids) {
 export function remember(id) {
   // Standalone routes use the site catalog and never mount this panel.
   if (typeof __SITE_BUILD__ !== "undefined") return;
-  if (toolById(id)) write("recent", [id, ...list("recent").filter(x => x !== id)].slice(0, 5));
+  const cur = list("recent");
+  if (cur[0] === id || !toolById(id)) return;
+  write("recent", [id, ...cur.filter(x => x !== id)].slice(0, 5));
 }
 
 export function library(panel, choose, copy, capabilities, clearDownloads, modelReady) {
@@ -55,7 +57,8 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   if (!canCompile()) privacy.textContent = "This view blocks some local models. Try Clean Contacts without a model download, or open the tool in a browser.";
   const status = el("span", "sr-only");
   status.setAttribute("role", "status");
-  let filter = "All";
+  let filter = "All", pickRank = false, matchCount = 0, firstOpen = null;
+  const filterBtns = [];
   for (const label of ["All", "Favorites", "Recent"]) {
     const tab = button(label, () => {
       if (filter !== label) search.value = "";
@@ -64,82 +67,144 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
       draw();
     });
     filters.append(tab);
+    filterBtns.push({ label, tab, pressed: null });
   }
-  function draw() {
-    for (const tab of filters.children) tab.setAttribute("aria-pressed", String(tab.textContent === filter));
-    const q = search.value.trim();
-    const intent = workflowIntent(q) || intentFor(q);
-    const tools = filter === "All" ? TOOL_REGISTRY : list(filter.toLowerCase()).map(toolById);
-    const words = q.toLowerCase().split(/\s+/);
-    const matches = tools.filter(t => {
-      if (!q || toolMatchesQuery(t, q, intent)) return true;
-      const task = featured[t.id]?.join(" ").toLowerCase();
-      return task && words.every(word => task.includes(word));
-    });
-    results.replaceChildren();
-    const picks = !canCompile() ? ["clean-contacts", "redact", "compare-estimates"]
-      : directoryBuild ? ["transcribe", "spreadsheet", "redact"] : ["voice", "cutout", "clean-audio"];
-    function section(name, rows) {
+  const indexById = new Map();
+  const allEntries = TOOL_REGISTRY.map(tool => {
+    const entry = {
+      tool,
+      low: tool.label.toLowerCase(),
+      hay: [tool.label, tool.title, tool.blurb, tool.shortDesc, tool.model, tool.category, ...(tool.tags || [])]
+        .filter(Boolean).join(" ").toLowerCase(),
+      task: featured[tool.id]?.join(" ").toLowerCase() || "",
+    };
+    indexById.set(tool.id, entry);
+    return entry;
+  });
+  const pickIds = !canCompile() ? ["clean-contacts", "redact", "compare-estimates"]
+    : directoryBuild ? ["transcribe", "spreadsheet", "redact"] : ["voice", "cutout", "clean-audio"];
+  const pickEntries = pickIds.map(id => indexById.get(id)).filter(Boolean);
+  const startHd = el("h3", "", "Start here");
+  const moreHd = el("h3", "", "More tools");
+  const filterHd = el("h3", "", "");
+  const emptyEl = el("p", "", "");
+  const visibleStars = new Map();
+  let lastNodes = [];
+
+  function ensureRow(entry) {
+    if (entry.row) return entry;
+    const tool = entry.tool;
+    const row = el("div", "lib-row");
+    const open = el("button", "lib-open");
+    open.type = "button";
+    open.onclick = () => {
+      // Rank of the first pick after a search: 1-based among listed rows.
+      if (pickRank && search.value.trim()) {
+        const rank = entry.rank;
+        if (Number.isInteger(rank) && rank > 0 && rank <= 1000) metric("action_taken", "tool_card", {tool:tool.id, rank});
+        pickRank = false;
+      }
+      choose(tool.id);
+    };
+    const image = Object.assign(el("img"), { alt: "", loading: "lazy", decoding: "async", src: assetBase + "/art/grid/" + tool.id + ".webp" });
+    image.onerror = () => image.hidden = true;
+    const label = el("span");
+    const [task, output] = featured[tool.id] || [tool.blurb];
+    label.append(el("strong", "", task), el("small", "", [tool.label, output].filter(Boolean).join(" · ")));
+    open.append(image, label);
+    const star = el("button", "lib-star", "★");
+    star.type = "button";
+    star.onclick = () => {
+      const ids = list("favorites");
+      metric("action_taken", ids.includes(tool.id) ? "unfavorite" : "favorite", {tool:tool.id});
+      write("favorites", ids.includes(tool.id) ? ids.filter(id => id !== tool.id) : [...ids, tool.id]);
+      const y = results.scrollTop;
+      draw(true);
+      if (results.scrollTop !== y) results.scrollTop = y;
+      (visibleStars.get(tool.id) || search).focus({ preventScroll: true });
+    };
+    star.dataset.pin = tool.id;
+    star.setAttribute("aria-label", "Favorite " + tool.label);
+    row.append(open, star);
+    return Object.assign(entry, { row, open, label, star });
+  }
+
+  function matchesEntry(e, q, words, intent) {
+    const t = e.tool;
+    return q === t.id || q === t.mcpToolName || q === e.low || intent === t.id ||
+      words.every(w => e.hay.includes(w)) || (!!e.task && words.every(w => e.task.includes(w)));
+  }
+
+  function draw(preserveScroll = false) {
+    for (const fb of filterBtns) {
+      const on = fb.label === filter;
+      if (fb.pressed !== on) fb.tab.setAttribute("aria-pressed", String(fb.pressed = on));
+    }
+    const q = search.value.trim(), qLow = q.toLowerCase();
+    const intent = q ? (workflowIntent(q) || intentFor(q)) : null;
+    const words = q ? qLow.split(/\s+/) : null;
+    const source = filter === "All" ? allEntries : list(filter.toLowerCase()).map(id => indexById.get(id)).filter(Boolean);
+    const matches = !q ? source : source.filter(e => matchesEntry(e, qLow, words, intent));
+    const favSet = new Set(list("favorites"));
+    const nextNodes = [];
+    visibleStars.clear();
+    firstOpen = null;
+    let rank = 0;
+
+    function section(hd, rows) {
       if (!rows.length) return;
-      results.append(el("h3", "", name));
-      for (const tool of rows) {
-        const row = el("div", "lib-row");
-        const open = button("", () => {
-          // Rank of the first pick after a search: 1-based among listed rows.
-          if (pickRank && search.value.trim()) {
-            const rank = [...results.querySelectorAll(".lib-open")].indexOf(open) + 1;
-            if (Number.isInteger(rank) && rank > 0 && rank <= 1000) metric("action_taken", "tool_card", {tool:tool.id, rank});
-            pickRank = false;
-          }
-          choose(tool.id);
-        });
-        open.className = "lib-open";
-        const image = el("img");
-        image.alt = "";
-        image.loading = "lazy";
-        image.decoding = "async";
-        image.src = assetBase + "/art/grid/" + tool.id + ".webp";
-        image.onerror = () => image.hidden = true;
-        const label = el("span");
-        const [task, output] = featured[tool.id] || [tool.blurb];
-        label.append(el("strong", "", task), el("small", "", [tool.label, output].filter(Boolean).join(" · ")));
+      nextNodes.push(hd);
+      for (const r of rows) {
+        const entry = ensureRow(r), tool = entry.tool;
+        entry.rank = ++rank;
+        firstOpen ??= entry.open;
+        visibleStars.set(tool.id, entry.star);
         const hint = modelReady(tool.id) ? "Model ready on this device" : downloadHint(tool);
-        if (hint) label.append(el("small", "lib-size", hint));
-        open.append(image, label);
-        const star = button("★", () => {
-          const ids = list("favorites");
-          metric("action_taken", ids.includes(tool.id) ? "unfavorite" : "favorite", {tool:tool.id});
-          write("favorites", ids.includes(tool.id) ? ids.filter(id => id !== tool.id) : [...ids, tool.id]);
-          const y = results.scrollTop;
-          draw();
-          results.scrollTop = y;
-          (results.querySelector('[data-pin="' + tool.id + '"]') || search).focus({ preventScroll: true });
-        });
-        star.className = "lib-star";
-        star.dataset.pin = tool.id;
-        star.setAttribute("aria-label", "Favorite " + tool.label);
-        star.setAttribute("aria-pressed", String(list("favorites").includes(tool.id)));
-        row.append(open, star);
-        results.append(row);
+        if (hint !== entry.hintText) {
+          entry.hintText = hint;
+          if (hint) {
+            if (!entry.hintEl) entry.label.append(entry.hintEl = el("small", "lib-size", hint));
+            else entry.hintEl.textContent = hint;
+          } else if (entry.hintEl) {
+            entry.hintEl.remove();
+            entry.hintEl = null;
+          }
+        }
+        const pinned = favSet.has(tool.id);
+        if (entry.pressed !== pinned) entry.star.setAttribute("aria-pressed", String(entry.pressed = pinned));
+        nextNodes.push(entry.row);
       }
     }
     if (filter === "All" && !q) {
-      section("Start here", picks.map(toolById).filter(Boolean));
-      section("More tools", matches.filter(t => !picks.includes(t.id)));
-    } else section(filter, matches);
-    if (!matches.length) results.append(el("p", "", q ? "No matches. Try another word." :
-      filter === "Favorites" ? "Select the star next to a tool to keep it here." : "Tools you open will appear here."));
-    status.textContent = matches.length + " tools";
-    results.scrollTop = 0;
+      section(startHd, pickEntries);
+      section(moreHd, matches.filter(e => !pickIds.includes(e.tool.id)));
+    } else {
+      filterHd.textContent = filter;
+      section(filterHd, matches);
+    }
+    if (!matches.length) {
+      emptyEl.textContent = q ? "No matches. Try another word." :
+        filter === "Favorites" ? "Select the star next to a tool to keep it here." : "Tools you open will appear here.";
+      nextNodes.push(emptyEl);
+    }
+    let same = nextNodes.length === lastNodes.length;
+    for (let i = 0; same && i < nextNodes.length; i++) if (nextNodes[i] !== lastNodes[i]) same = false;
+    if (!same) {
+      lastNodes = nextNodes;
+      const frag = document.createDocumentFragment();
+      frag.append(...nextNodes);
+      results.replaceChildren(frag);
+    }
+    matchCount = matches.length;
+    status.textContent = matchCount + " tools";
+    if (!preserveScroll && results.scrollTop !== 0) results.scrollTop = 0;
   }
-  let pickRank = false;
   search.oninput = () => { pickRank = true; draw(); };
   search.onchange = () => {
-    const matches = parseInt(status.textContent, 10);
-    if (search.value.trim()) metric("action_taken", matches ? "search_hit" : "search_empty", {matches, intent: classifyIntent(search.value)});
+    if (search.value.trim()) metric("action_taken", matchCount ? "search_hit" : "search_empty", {matches: matchCount, intent: classifyIntent(search.value)});
   };
   search.onkeydown = e => {
-    if (e.key === "Enter" && !e.isComposing) results.querySelector(".lib-open")?.click();
+    if (e.key === "Enter" && !e.isComposing) firstOpen?.click();
   };
   const settings = el("details");
   const details = el("pre");

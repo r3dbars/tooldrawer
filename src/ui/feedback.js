@@ -8,18 +8,25 @@ const tones={
   example:[370,560,.085,.045],
   grab:[720,430,.029,.038], release:[435,595,.027,.025]
 };
+const cueCache=new WeakMap();
 export function cue(name){
   const ctx=getAudioContext();
   if(!ctx)return;
-  const [from,to,duration,volume]=tones[name];
-  const buffer=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*duration),ctx.sampleRate);
-  const out=buffer.getChannelData(0);
-  let phase=0;
-  for(let i=0;i<out.length;i++){
-    const x=i/out.length;
-    phase+=2*Math.PI*(from+(to-from)*x)/ctx.sampleRate;
-    const envelope=Math.min(1,i/(ctx.sampleRate*.003))*(1-x)**2;
-    out[i]=buttonVolume*volume*envelope*(Math.sin(phase)+.16*Math.sin(phase*2.01));
+  let map=cueCache.get(ctx);
+  if(!map)cueCache.set(ctx,map=new Map());
+  let buffer=map.get(name);
+  if(!buffer){
+    const [from,to,duration,volume]=tones[name];
+    const sr=ctx.sampleRate,n=Math.ceil(sr*duration),invN=1/n,invAtk=1/(sr*.003),scale=buttonVolume*volume,step=2*Math.PI/sr,df=to-from;
+    buffer=ctx.createBuffer(1,n,sr);
+    const out=buffer.getChannelData(0);
+    let phase=0;
+    for(let i=0;i<n;i++){
+      const x=i*invN,a=i*invAtk,u=1-x;
+      phase+=step*(from+df*x);
+      out[i]=scale*(a<1?a:1)*u*u*(Math.sin(phase)+.16*Math.sin(phase*2.01));
+    }
+    map.set(name,buffer);
   }
   const source=ctx.createBufferSource();
   source.buffer=buffer;source.connect(ctx.destination);source.start();
@@ -51,11 +58,14 @@ export class Scrubber {
     const length=Math.ceil(.054*rate*24000);
     const buffer=ctx.createBuffer(1,length,24000);
     const data=buffer.getChannelData(0);
-    const center=Math.round(time*24000);
+    let index=Math.round(time*24000)-direction*(length>>1);
+    const w=2*Math.PI/length,c=2*Math.cos(w),half=this.level*.5;
+    let c0=1,c1=Math.cos(w);
     for(let i=0;i<length;i++){
-      const index=center+direction*(i-Math.floor(length/2));
-      const envelope=Math.sin(Math.PI*i/length)**2;
-      data[i]=read(index)*envelope*this.level;
+      data[i]=read(index)*half*(1-c0);
+      index+=direction;
+      const next=c*c1-c0;
+      c0=c1;c1=next;
     }
     const source=ctx.createBufferSource();
     source.buffer=buffer;source.playbackRate.value=rate;

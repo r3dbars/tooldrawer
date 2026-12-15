@@ -1,10 +1,11 @@
 import { boot } from "./app.js";
-let active;
+let active, storageEl, storageDetails, guideEl;
 
 // Keep the full guide available without JS. In Voice the script comes first.
 function foldVoiceGuide(guide) {
+  if (guide.dataset.tool !== "voice") return;
   const heading = guide.querySelector(":scope > h2");
-  if (guide.dataset.tool !== "voice" || !heading) return;
+  if (!heading) return;
   const details = document.createElement("details");
   const summary = document.createElement("summary");
   summary.append(heading);
@@ -15,17 +16,23 @@ function foldVoiceGuide(guide) {
 // The first guide is server-rendered. Fetch other guides only on a switch.
 async function syncPage(id, name) {
   active = id;
-  const storage = document.querySelector("#standaloneBar .sb-left");
-  if (id === "voice" && !storage.closest("details")) {
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Storage";
-    storage.replaceWith(details);
-    details.append(summary, storage);
-  } else if (id !== "voice") {
-    storage.closest("details")?.replaceWith(storage);
+  storageEl ??= document.querySelector("#standaloneBar .sb-left");
+  if (storageEl) {
+    const parent = storageEl.parentElement;
+    if (id === "voice" && parent?.tagName !== "DETAILS") {
+      if (!storageDetails) {
+        storageDetails = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Storage";
+        storageDetails.append(summary);
+      }
+      storageEl.replaceWith(storageDetails);
+      storageDetails.append(storageEl);
+    } else if (id !== "voice" && parent?.tagName === "DETAILS") {
+      parent.replaceWith(storageEl);
+    }
   }
-  const guide = document.getElementById("tool-guide");
+  const guide = (guideEl ??= document.getElementById("tool-guide"));
   if (!guide) return;
   guide.hidden = guide.dataset.tool !== id;
   if (!guide.hidden) return foldVoiceGuide(guide);

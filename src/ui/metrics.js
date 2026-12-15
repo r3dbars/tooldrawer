@@ -6,6 +6,19 @@ import { watchPressure } from "./pressure.js";
 import { returnBand } from "./return-band.js";
 
 const key = "td-metrics-v1";
+const noop = () => {};
+const PROBLEMS = {
+  __proto__: null,
+  AbortError: "abort",
+  QuotaExceededError: "quota",
+  SecurityError: "security",
+  TimeoutError: "timeout",
+  VoiceFrameTimeout: "timeout",
+  CompileError: "compile",
+  NetworkError: "network",
+  EncodingError: "encoding",
+  NotAllowedError: "permission",
+};
 let panel = false,
   tool = "home",
   client = "other",
@@ -57,9 +70,17 @@ function flush() {
   try {
     if (!consentCurrent()) return;
     // Only fixed ASCII labels, UUIDs and numbers reach this queue.
-    while (events.length) {
-      const batch = events.splice(0, 8);
-      while (batch.length > 1 && JSON.stringify(batch).length > 8192) events.unshift(batch.pop());
+    for (let i = 0; i < events.length; ) {
+      let end = Math.min(events.length, i + 8);
+      let batch = i === 0 && end === events.length ? events : events.slice(i, end);
+      let body = JSON.stringify(batch);
+      while (batch.length > 1 && body.length > 8192) {
+        if (batch === events) batch = events.slice(0, --end);
+        else { batch.pop(); end--; }
+        body = JSON.stringify(batch);
+      }
+      const count = batch.length;
+      i = end;
       const active = visit;
       const send = () => fetch(panel ? "https://tooldrawer.app/api/events" : "/api/events", {
         method: "POST",
@@ -67,14 +88,14 @@ function flush() {
         referrerPolicy: "no-referrer",
         keepalive: true,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(batch),
+        body,
         redirect: "error",
       });
       // Retry explicit pre-ingest refusals once. An ambiguous network failure
       // might already have reached the Worker, so never replay that batch.
-      const failed = () => { if (active === visit) lost += batch.length; };
+      const failed = () => { if (active === visit) lost += count; };
       send().then(async response => {
-        if ([429,503].includes(response.status)) {
+        if (response.status === 429 || response.status === 503) {
           await new Promise(resolve => setTimeout(resolve, 1500));
           if (active !== visit || !consentCurrent()) return;
           response = await send();
@@ -82,7 +103,7 @@ function flush() {
         if (!response.ok) failed();
         else if (active === visit) {
           const n = response.headers?.get("X-Accepted-Events");
-          if (n != null && +n < batch.length) lost += batch.length - n;
+          if (n != null && +n < count) lost += count - n;
         }
       }).catch(failed);
     }
@@ -114,13 +135,14 @@ function enable(on) {
     if (!panel) {
       let prior;
       try { prior = JSON.parse(sessionStorage.getItem(key)); } catch {}
+      const now = Date.now();
       if (
         typeof prior?.id === "string" && (prior.epoch ?? null) === epoch && uuid.test(prior.id) &&
-        Date.now() >= prior.time &&
-        Date.now() - prior.time < 1800000
+        now >= prior.time &&
+        now - prior.time < 1800000
       )
         visit = prior.id;
-      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch, time: Date.now() })); } catch {}
+      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch, time: now })); } catch {}
     }
     const ua = navigator.userAgent;
     const match = /Edg(?:A|iOS)?\/(\d+)/.exec(ua) || /(?:Firefox|FxiOS|Chrome|CriOS|Version)\/(\d+)/.exec(ua);
@@ -162,7 +184,7 @@ function enable(on) {
   }
 }
 
-export function metric(event, action, data = {}) {
+export function metric(event, action, data) {
   if (!visit) return;
   try {
     queue.push({
@@ -180,7 +202,7 @@ export function metric(event, action, data = {}) {
     });
     lost = 0;
     if (queue.length >= 8 || event === "run_started" ||
-        (event === "export" && ["timeout", "failed", "unsupported"].includes(action))) flush();
+        (event === "export" && (action === "timeout" || action === "failed" || action === "unsupported"))) flush();
     else timer ??= setTimeout(flush, 450);
   } catch {
     /* Reporting is best effort. */
@@ -243,8 +265,9 @@ export function opened(id, action) {
     else if (id !== "voice") held = undefined;
   }
   tool = id;
+  if (!visit) return;
   const route = {};
-  if (visit && !panel && id === "voice" && action === "route") {
+  if (!panel && id === "voice" && action === "route") {
     try {
       const nav = performance.getEntriesByType("navigation")[0];
       if (nav?.responseStart > 0) route.ttfb_ms = Math.round(nav.responseStart);
@@ -256,10 +279,10 @@ export function opened(id, action) {
 
 export function connected(name, caps) {
   if (typeof __SITE_BUILD__ !== "undefined") return;
-  if (typeof name !== "string") name = "";
+  const low = typeof name === "string" ? name.toLowerCase() : "";
   client =
-    ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
-    (/chatgpt/i.test(name) ? "openai" : "other");
+    ["claude", "openai", "grok", "cursor", "codex"].find((c) => low.includes(c)) ||
+    (low.includes("chatgpt") ? "openai" : "other");
   capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
   metric("host", "connected", capabilities);
 }
@@ -269,13 +292,13 @@ export function begin(id, action, data = {}) {
   const age = held && Date.now() - held.time;
   const late = held && !binding && id === "voice" && tool === id && age >= 0 && age < callLifetime && held.call;
   held = undefined;
-  if (!visit) return () => {};
+  if (!visit) return noop;
   const active = visit;
   let run;
   try {
     run = crypto.randomUUID();
   } catch {
-    return () => {};
+    return noop;
   }
   const stop = watchPressure();
   observers.add(stop);
@@ -295,22 +318,8 @@ export function begin(id, action, data = {}) {
     if (done || active !== visit) return;
     done = true;
     observers.delete(stop);
-    if (runs.get(id) === run && ["failed", "timeout", "blocked"].includes(result)) failed.set(id, run);
-    const problem =
-      !err ? undefined :
-      ({
-        __proto__: null,
-        AbortError: "abort",
-        QuotaExceededError: "quota",
-        SecurityError: "security",
-        TimeoutError: "timeout",
-        VoiceFrameTimeout: "timeout",
-        CompileError: "compile",
-        NetworkError: "network",
-        EncodingError: "encoding",
-        NotAllowedError: "permission",
-      }[err.name] ||
-        "unknown");
+    if (runs.get(id) === run && (result === "failed" || result === "timeout" || result === "blocked")) failed.set(id, run);
+    const problem = !err ? undefined : (PROBLEMS[err.name] || "unknown");
     metric("run_finished", result, {
       ...data,
       ...info,
@@ -324,6 +333,7 @@ export function begin(id, action, data = {}) {
 }
 
 export function outcome(event, id = tool) {
+  if (!visit) return noop;
   const run = runs.get(id),
     workflow = workflows.get(id),
     active = visit;
