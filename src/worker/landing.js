@@ -667,16 +667,20 @@ let yearStartMs = Date.UTC(cachedYear, 0, 1);
 let yearEndMs = Date.UTC(cachedYear + 1, 0, 1);
 let cachedBodyTail = BODY_PRE_YEAR + cachedYear + BODY_POST_YEAR;
 
-function getBodyTail() {
+// The footer shows the current year, so a new year invalidates every cached page.
+// A warm isolate can outlive New Year's Eve.
+function syncYear() {
   const now = Date.now();
-  if (now < yearStartMs || now >= yearEndMs) {
-    const year = new Date(now).getUTCFullYear();
-    cachedYear = year;
-    yearStartMs = Date.UTC(year, 0, 1);
-    yearEndMs = Date.UTC(year + 1, 0, 1);
-    cachedBodyTail = BODY_PRE_YEAR + year + BODY_POST_YEAR;
-  }
-  return cachedBodyTail;
+  if (now >= yearStartMs && now < yearEndMs) return;
+  const year = new Date(now).getUTCFullYear();
+  cachedYear = year;
+  yearStartMs = Date.UTC(year, 0, 1);
+  yearEndMs = Date.UTC(year + 1, 0, 1);
+  cachedBodyTail = BODY_PRE_YEAR + year + BODY_POST_YEAR;
+  pageCurr = new Map();
+  pagePrev = new Map();
+  lastSite = undefined;
+  lastHtml = "";
 }
 
 function cacheSet(site, html) {
@@ -692,6 +696,7 @@ const JSON_LD_LEN = JSON_LD_PARTS.length;
 
 // Only the origin varies. Cache rendered HTML per cleaned origin (bounded max 16 origins).
 export function renderLandingPage(origin) {
+  syncYear();
   if (typeof origin === "string") {
     if (origin === lastSite) return lastHtml;
     let direct = pageCurr.get(origin);
@@ -750,6 +755,6 @@ function landingHtml(site, simple) {
     escSite +
     HEAD_P3 +
     ld +
-    getBodyTail()
+    cachedBodyTail
   );
 }

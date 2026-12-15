@@ -1308,10 +1308,12 @@ function getToolsJsonBytes(site) {
   return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
 }
 
+// renderLandingPage returns its cached string until the footer year changes.
 function getLandingHtmlBytes(site) {
+  const html = renderLandingPage(site);
   const cached = landingHtmlCache.get(site);
-  if (cached !== undefined) return cached;
-  return boundedSet(landingHtmlCache, site, UTF8_ENCODER.encode(renderLandingPage(site)));
+  if (cached !== undefined && cached.html === html) return cached.bytes;
+  return boundedSet(landingHtmlCache, site, { html, bytes: UTF8_ENCODER.encode(html) }).bytes;
 }
 
 function getStaticPageHtmlBytes(site, pathname, renderFn) {

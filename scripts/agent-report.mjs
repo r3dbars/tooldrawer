@@ -20,6 +20,8 @@ import { eventSchema } from "../src/worker/observability.js";
 
 const allowed = new Set(["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(k => "td_" + k)]);
 const RELEASE_RE = /^[a-f0-9]{7,40}$/;
+// No export value equals this, so a missing release is always checked.
+const NO_RELEASE = Symbol("no release");
 const MAX_MISSING = eventSchema.numeric.missing_events;
 
 function rows(input) {
@@ -55,7 +57,7 @@ function rows(input) {
     colPlan = { colLen, uuidIdx, eventIdx, tsIdx, didIdx, propsIdx, relIdx, auditIdx, sessionIdx, propIdx, propNames, propKinds };
   }
 
-  let lastValidRelease = null;
+  let lastValidRelease = NO_RELEASE;
   for (let idx = 0; idx < data.length; idx++) {
     let row = data[idx];
     if (Array.isArray(row)) {
@@ -71,7 +73,7 @@ function rows(input) {
             typeof distinct_id !== "string" || !distinct_id || typeof timestamp !== "string" ||
             seen.has(uuid)) continue;
         if (rel !== lastValidRelease) {
-          if (typeof rel !== "string" || !RELEASE_RE.test(rel)) continue;
+          if (!RELEASE_RE.test(rel)) continue;
           lastValidRelease = rel;
         }
         const t = parseIsoTimestamp(timestamp);
@@ -109,7 +111,7 @@ function rows(input) {
         typeof distinct_id !== "string" || !distinct_id || seen.has(uuid)) continue;
     const rel = p.release;
     if (rel !== lastValidRelease) {
-      if (typeof rel !== "string" || !RELEASE_RE.test(rel)) continue;
+      if (!RELEASE_RE.test(rel)) continue;
       lastValidRelease = rel;
     }
     const t = parseIsoTimestamp(timestamp);

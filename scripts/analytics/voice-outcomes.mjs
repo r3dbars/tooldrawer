@@ -15,6 +15,8 @@ import { eventTime, parseIsoTimestamp, DEDUPED_UUIDS, UUID_V4_VALID } from "./jo
 const TOOL = "voice";
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const RELEASE = /^[a-f0-9]{7,40}$/;
+// No event value equals this, so a missing release is always checked.
+const NO_RELEASE = Symbol("no release");
 const { actions, options } = eventSchema;
 const ACTION_SETS = new Map(Object.entries(actions).map(([k, list]) => [k, new Set(list)]));
 const SURFACES = new Set(options.surface);
@@ -121,7 +123,7 @@ export function voiceOutcomes(events, { graceMs = VOICE_GRACE_MS, now } = {}) {
   const deduped = listIn[DEDUPED_UUIDS] === true;
   const seen = deduped ? null : new Set();
   const validVisits = new Set();
-  let lastValidRelease = null;
+  let lastValidRelease = NO_RELEASE;
   let accepted = 0, latest = -Infinity, restored = 0;
   const segment = (surface, client) => {
     const k = surface + "|" + client;

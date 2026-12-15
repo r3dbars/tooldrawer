@@ -441,3 +441,20 @@ test("MCP JSON-RPC pre-serialized paths preserve headers, non-ASCII ids, callId 
   const emptyBatch = await (await post([])).json();
   assert.deepEqual(emptyBatch, []);
 });
+
+test("a warm landing page shows the new year after New Year's Eve", async () => {
+  const realNow = Date.now;
+  const year = async () => {
+    const res = await worker.fetch(new Request("https://year.example/"), {});
+    return /© (\d{4}) ToolDrawer/.exec(await res.text())?.[1];
+  };
+  try {
+    Date.now = () => Date.UTC(2026, 11, 31, 23, 59);
+    assert.equal(await year(), "2026");
+    assert.equal(await year(), "2026");
+    Date.now = () => Date.UTC(2027, 0, 1, 0, 1);
+    assert.equal(await year(), "2027");
+  } finally {
+    Date.now = realNow;
+  }
+});
