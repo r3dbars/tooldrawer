@@ -197,6 +197,71 @@ test("kittenRuntime stays self-contained for worker serialization and keeps pinn
   ]);
 });
 
+// The pinned voices.npz files are ZIP64: each local header stores 0xFFFFFFFF as
+// its sizes. Every quick voice must resolve, not only the archive's first entry.
+function zip64Npz(entries) {
+  const enc = new TextEncoder(), parts = [];
+  for (const [voice, value] of entries) {
+    const name = enc.encode("expr-voice-" + voice + ".npy");
+    const header = new DataView(new ArrayBuffer(30));
+    header.setUint32(0, 0x04034b50, true);
+    header.setUint16(4, 45, true);
+    header.setUint32(18, 0xffffffff, true);
+    header.setUint32(22, 0xffffffff, true);
+    header.setUint16(26, name.length, true);
+    header.setUint16(28, 20, true);
+    const extra = new DataView(new ArrayBuffer(20));
+    extra.setUint16(0, 1, true);
+    extra.setUint16(2, 16, true);
+    extra.setBigUint64(4, 128n + 1024n, true);
+    extra.setBigUint64(12, 128n + 1024n, true);
+    const data = new Float32Array(256).fill(value);
+    parts.push(new Uint8Array(header.buffer), name, new Uint8Array(extra.buffer), new Uint8Array(128), new Uint8Array(data.buffer));
+  }
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out.buffer;
+}
+
+test("serialized kittenRuntime finds every voice in a ZIP64 voice archive", async () => {
+  const runs = [];
+  const ort = {
+    env: { wasm: {} },
+    Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
+    InferenceSession: {
+      create: async () => ({
+        outputNames: ["waveform"],
+        run: async feeds => { runs.push(feeds); return { waveform: { data: new Float32Array(20000).fill(0.1) } }; },
+      }),
+    },
+  };
+  const modules = { "ort.wasm": ort, "phonemizer": { phonemize: async () => ["hɛloʊ"] } };
+  const stubImport = async url => modules[Object.keys(modules).find(key => url.includes(key))];
+  const { kittenAssets } = kittenRuntime(false);
+  const [[modelUrl, modelDigest], [voicesUrl, voicesDigest]] = kittenAssets(false);
+  const files = new Map([
+    [modelUrl, [new ArrayBuffer(8), modelDigest]],
+    [voicesUrl, [zip64Npz([["2-m", 1], ["2-f", 2], ["3-f", 3], ["4-f", 4], ["3-m", 5]]), voicesDigest]],
+  ]);
+  const digests = new Map([...files.values()]);
+  const stubFetch = async url => ({ ok: true, arrayBuffer: async () => files.get(url)[0] });
+  const stubCrypto = {
+    subtle: { digest: async (_, bytes) => Uint8Array.from(digests.get(bytes).match(/../g), h => parseInt(h, 16)).buffer },
+  };
+  const source = kittenRuntime.toString().replace(/\bimport\(/g, "__import(");
+  const runtime = new Function("__import", "fetch", "crypto", `return (${source})`)(stubImport, stubFetch, stubCrypto);
+  const speak = await runtime(false).kitten(false);
+  for (const [voice, value] of [["3-f", 3], ["4-f", 4], ["3-m", 5], ["2-m", 1], ["2-f", 2]]) {
+    const pcm = await speak("Hello there.", voice);
+    assert.ok(pcm.length > 0, voice);
+    const style = runs.at(-1).style;
+    assert.deepEqual(style.dims, [1, 256]);
+    assert.ok(Array.from(style.data).every(x => x === value), voice + " reads its own style row");
+  }
+  await assert.rejects(speak("Hello there.", "9-x"), /Unexpected voice archive/);
+});
+
 test("voice-engine skips CacheStorage probe when preferSmallVoice cooldown is active", async t => {
   const restore = [];
   const stub = (name, desc) => {

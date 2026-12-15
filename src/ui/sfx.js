@@ -40,12 +40,13 @@ export function tick(soft = false) {
   try {
     const t = a.currentTime + 0.002;
     const src = a.createBufferSource();
-    src.buffer = memo("t", () => synth(a, 0.016, (d, _, len) => {
+    // Fresh noise on every play, so repeated ticks never sound identical.
+    src.buffer = synth(a, 0.016, (d, _, len) => {
       for (let i = 0; i < len; i++) {
         const x = 1 - i / len, x2 = x * x;
         d[i] = (Math.random() * 2 - 1) * x2 * x2 * x;
       }
-    }, 1));
+    }, 1);
     const bp = a.createBiquadFilter();
     bp.type = "bandpass";
     bp.frequency.value = soft ? 2600 : 3400;
@@ -89,7 +90,8 @@ export function cue(kind) {
   if (!audio) return;
   try {
     const now = audio.currentTime;
-    const parts = memo("c" + kind, () => sounds[kind].map(([delay, hz, level]) => [
+    // The attack is random noise. Synthesize it per play rather than caching it.
+    const parts = sounds[kind].map(([delay, hz, level]) => [
       delay,
       synth(audio, 0.065, (data, rate, len) => {
         const w = 2 * Math.PI * hz / rate, ad = Math.exp(-850 / rate), bd = Math.exp(-125 / rate);
@@ -101,7 +103,7 @@ export function cue(kind) {
           env *= bd;
         }
       }),
-    ]));
+    ]);
     for (const [delay, buffer] of parts) {
       const source = audio.createBufferSource();
       source.buffer = buffer;
@@ -177,7 +179,8 @@ function powerChime(on) {
 export function keySound(pitch = 1, release = false, quick = false) {
   const ctx = getAudioContext();
   if (!ctx) return;
-  playEffect(ctx, memo(`k${pitch}|${release ? (quick ? 2 : 1) : 0}`, () => synth(ctx, release ? .10 : .20, (data, rate, len) => {
+  // The click is random noise, so each press gets its own buffer.
+  playEffect(ctx, synth(ctx, release ? .10 : .20, (data, rate, len) => {
     const f = 158 * pitch * (release ? 1.76 : 1), w = 2 * Math.PI * f;
     const gain = release ? (quick ? .055 : .085) : .19;
     let noise = 0;
@@ -189,5 +192,5 @@ export function keySound(pitch = 1, release = false, quick = false) {
       const spring = release ? .32 * Math.sin(p * 3.1) * Math.exp(-t * 130) : 0;
       data[i] = impact + gain * (Math.sin(p) * Math.exp(-t * (release ? 90 : 47)) + .54 * Math.sin(p * 2.27) * Math.exp(-t * 96) + noise * 1.35 * Math.exp(-t * 340) + spring) * Math.min(1, t * 3500);
     }
-  })));
+  }));
 }

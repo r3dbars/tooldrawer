@@ -67,3 +67,16 @@ test("@voice leaving Voice pauses playback and returning keeps the draft silent"
   await expect(page.locator("#v-reader")).toHaveText(draft);
   await expect(play).toHaveAccessibleName("Play");
 });
+
+test("@site Storage starts collapsed each time Text to Speech is reopened", async ({ page }) => {
+  await page.goto("/voice");
+  const storage = page.locator("#standaloneBar details");
+  const clear = page.getByRole("button", { name: "Clear cache" });
+  await page.locator("#standaloneBar summary").click();
+  await expect(clear).toBeVisible();
+  await switchTool(page, "transcribe");
+  await expect(storage).toHaveCount(0);
+  await switchTool(page, "voice");
+  await expect(storage).not.toHaveAttribute("open");
+  await expect(clear).toBeHidden();
+});
