@@ -101,24 +101,25 @@ const instructions = {
     "Sound labels are predictions. Check by ear before using a clip.",
   ],
 };
-export const workflowGuides = Object.fromEntries(
-  workflows.map((t) => {
-    const [step, output, limit] = instructions[t.id];
-    return [
-      t.id,
-      {
-        input: t.formats,
-        output,
-        limit,
-        linkText: t.name,
-        title: t.name + " | " + output,
-        description: t.tagline + " " + step,
-        heading: "How to use " + t.name,
-        steps: ["Choose your files or try the sample.", step, "Review the result and save a copy on your device."],
-        question: "What should I check?",
-        answer: limit,
-        related: [t.relatedTool, t.relatedTool === "extract" ? "redact" : "extract"],
-      },
-    ];
-  }),
-);
+const FIRST_STEP = "Choose your files or try the sample.";
+const LAST_STEP = "Review the result and save a copy on your device.";
+const CHECK_QUESTION = "What should I check?";
+
+export const workflowGuides = {};
+for (let i = 0; i < workflows.length; i++) {
+  const t = workflows[i];
+  const [step, output, limit] = instructions[t.id];
+  workflowGuides[t.id] = {
+    input: t.formats,
+    output,
+    limit,
+    linkText: t.name,
+    title: t.name + " | " + output,
+    description: t.tagline + " " + step,
+    heading: "How to use " + t.name,
+    steps: [FIRST_STEP, step, LAST_STEP],
+    question: CHECK_QUESTION,
+    answer: limit,
+    related: [t.relatedTool, t.relatedTool === "extract" ? "redact" : "extract"],
+  };
+}

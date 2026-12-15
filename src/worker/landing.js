@@ -12,22 +12,41 @@ import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_
 
 const CATEGORIES = ["Audio", "Images", "Text", "Privacy"];
 
+const ESC_TEST = /[&<>"']/;
+const ESC_ALL = /[&<>"']/g;
+const ESC_MAP = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
 function esc(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+  const s = String(value ?? "");
+  return ESC_TEST.test(s) ? s.replace(ESC_ALL, (c) => ESC_MAP[c]) : s;
 }
 
+const SAFE_JSON_TEST = /[<>&]/;
+const SAFE_JSON_ALL = /[<>&]/g;
+const SAFE_JSON_MAP = { "<": "\\u003c", ">": "\\u003e", "&": "\\u0026" };
+
 function safeJson(value) {
-  return JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
+  const json = JSON.stringify(value);
+  return SAFE_JSON_TEST.test(json) ? json.replace(SAFE_JSON_ALL, (c) => SAFE_JSON_MAP[c]) : json;
+}
+
+const JSON_STR_TEST = /[\\"<>&\u0000-\u001f\ud800-\udfff]/;
+
+function safeJsonFragment(value) {
+  return JSON_STR_TEST.test(value) ? safeJson(value).slice(1, -1) : value;
+}
+
+const SIMPLE_ORIGIN_RE = /^https?:\/\/(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
+
+function isSimpleOrigin(origin) {
+  return typeof origin === "string" && SIMPLE_ORIGIN_RE.test(origin) && origin.indexOf("xn--") === -1;
 }
 
 function cleanOrigin(origin) {
+  if (!origin) return FALLBACK_ORIGIN;
+  if (isSimpleOrigin(origin)) return origin;
   try {
-    const url = new URL(String(origin || ""));
+    const url = new URL(String(origin));
     if (url.protocol === "https:" || url.protocol === "http:") return url.origin;
   } catch {
     // fall through
@@ -304,56 +323,36 @@ html.is-dragging .drop-veil{display:grid}
 }
 `;
 
-// ---------- Page ----------
+// ---------- Static fragments (computed once at module load) ----------
 
-// Only the origin varies. Keep one page per warm Worker, bounded across hosts.
-let cachedPage;
-export function renderLandingPage(origin) {
-  const site = cleanOrigin(origin);
-  if (cachedPage?.site !== site) cachedPage = { site, html: landingHtml(site) };
-  return cachedPage.html;
-}
+const LIVE_TOOLS = TOOLS_CATALOG.filter((t) => t.status === "live");
+const SOON_TOOLS = TOOLS_CATALOG.filter((t) => t.status !== "live");
+const DEEP_LINKS = deepLinks(HOSTED_MCP_URL);
 
-function landingHtml(site) {
-  const mcpUrl = HOSTED_MCP_URL;
-  const links = deepLinks(mcpUrl);
-  const live = TOOLS_CATALOG.filter((t) => t.status === "live");
-  const soon = TOOLS_CATALOG.filter((t) => t.status !== "live");
+const TITLE = "ToolDrawer | Free tools for Claude, ChatGPT and coding agents";
+const DESCRIPTION =
+  `Use ${LIVE_TOOLS.length} free tools in your browser or connect them to your AI. Edit audio, images and documents on your device. No ToolDrawer account needed.`;
 
-  const title = "ToolDrawer | Free tools for Claude, ChatGPT and coding agents";
-  const description =
-    `Use ${live.length} free tools in your browser or connect them to your AI. Edit audio, images and documents on your device. No ToolDrawer account needed.`;
+const PILLS_HTML = [
+  `<button type="button" class="pill-btn" data-filter="all" aria-pressed="true">All tools</button>`,
+  ...CATEGORIES.map(
+    (c) =>
+      `<button type="button" class="pill-btn" data-filter="${esc(c.toLowerCase())}" aria-pressed="false">${esc(c)}</button>`
+  ),
+].join("");
 
-  const pills = [
-    `<button type="button" class="pill-btn" data-filter="all" aria-pressed="true">All tools</button>`,
-    ...CATEGORIES.map(
-      (c) =>
-        `<button type="button" class="pill-btn" data-filter="${esc(c.toLowerCase())}" aria-pressed="false">${esc(c)}</button>`
-    ),
-  ].join("");
+const LIVE_CARDS_HTML = LIVE_TOOLS.map(liveCard).join("");
+const SOON_CARDS_HTML = SOON_TOOLS.map(soonCard).join("");
 
-  const jsonLd = {
-    "@context": "https://schema.org",
-    "@graph": [
-      { "@type": "WebSite", "@id": `${site}/#website`, name: BRAND.name, url: `${site}/`, description },
-      {
-        "@type": "ItemList",
-        name: "Available ToolDrawer tools",
-        itemListElement: live.map((tool, index) => ({
-          "@type": "ListItem", position: index + 1, url: site + tool.path, name: tool.name,
-        })),
-      },
-    ],
-  };
-
-  const cliRows = CLI_COMMANDS.map(
-    (c) => `<div class="cli-row">
+const CLI_ROWS_HTML = CLI_COMMANDS.map(
+  (c) => `<div class="cli-row">
         <div class="cli-tx"><span class="cli-name">${esc(c.name)}</span><code data-cli-text="${esc(c.id)}">${esc(c.cmd)}</code></div>
         <button type="button" class="copy" data-copy="${esc(c.id)}" aria-label="Copy the ${esc(c.name)} command"><span data-label>Copy</span></button>
       </div>`
-  ).join("\n      ");
+).join("\n      ");
 
-  const hostPanel = (key, name, settingsUrl, limits, where) => `<div data-panel="${key}" id="panel-${key}" role="tabpanel" aria-label="${esc(name)} setup"${key === "claude" ? "" : " hidden"}>
+function hostPanel(key, name, settingsUrl, limits, where) {
+  return `<div data-panel="${key}" id="panel-${key}" role="tabpanel" aria-label="${esc(name)} setup"${key === "claude" ? "" : " hidden"}>
       <ol class="steps">
         <li class="step">
           <span class="step-n">1</span>
@@ -385,32 +384,77 @@ function landingHtml(site) {
         <p>If your chat can’t show the drawer, <a href="/#drawer" data-web-drawer>browse the tools here</a>.</p>
       </details>
     </div>`;
+}
 
-  return `<!doctype html>
+const CLAUDE_PANEL_HTML = hostPanel(
+  "claude",
+  "Claude",
+  CLAUDE_CONNECTORS_URL,
+  "Claude Free allows one custom connector. Team and Enterprise need an owner to add it.",
+  SETUP.claude.steps
+);
+const CHATGPT_PANEL_HTML = hostPanel(
+  "chatgpt",
+  "ChatGPT",
+  CHATGPT_PLUGINS_URL,
+  "This copies the server address and opens Plugins in your browser.",
+  SETUP.chatgpt.steps
+);
+
+const SITE_TOKEN = "__TOOLDRAWER_SITE_ORIGIN__";
+const JSON_LD_PARTS = safeJson({
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebSite", "@id": `${SITE_TOKEN}/#website`, name: BRAND.name, url: `${SITE_TOKEN}/`, description: DESCRIPTION },
+    {
+      "@type": "ItemList",
+      name: "Available ToolDrawer tools",
+      itemListElement: LIVE_TOOLS.map((tool, index) => ({
+        "@type": "ListItem", position: index + 1, url: SITE_TOKEN + tool.path, name: tool.name,
+      })),
+    },
+  ],
+}).split(SITE_TOKEN);
+
+const ESC_TITLE = esc(TITLE);
+const ESC_DESCRIPTION = esc(DESCRIPTION);
+const ESC_OG_TITLE = esc(`${BRAND.name}: ${BRAND.slogan}`);
+const ESC_BRAND_NAME = esc(BRAND.name);
+const ESC_SHARE_ALT = esc(shareImageAlt);
+
+const HEAD_P0 = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
-<title>${esc(title)}</title>
-<meta name="description" content="${esc(description)}">
-<link rel="canonical" href="${esc(site)}/">
+<title>${ESC_TITLE}</title>
+<meta name="description" content="${ESC_DESCRIPTION}">
+<link rel="canonical" href="`;
+
+const HEAD_P1 = `/">
 ${iconLinks}
 <meta name="theme-color" content="#5421e2">
 <meta name="color-scheme" content="light">
-<meta property="og:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">
-<meta property="og:description" content="${esc(description)}">
-<meta property="og:url" content="${esc(site)}/">
+<meta property="og:title" content="${ESC_OG_TITLE}">
+<meta property="og:description" content="${ESC_DESCRIPTION}">
+<meta property="og:url" content="`;
+
+const HEAD_P2 = `/">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="${esc(BRAND.name)}">
-<meta property="og:image" content="${esc(site)}${shareImage}">
-<meta property="og:image:alt" content="${esc(shareImageAlt)}">
+<meta property="og:site_name" content="${ESC_BRAND_NAME}">
+<meta property="og:image" content="`;
+
+const HEAD_P3 = `${shareImage}">
+<meta property="og:image:alt" content="${ESC_SHARE_ALT}">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
-<meta name="twitter:title" content="${esc(`${BRAND.name}: ${BRAND.slogan}`)}">
-<meta name="twitter:description" content="${esc(description)}">
-<script type="application/ld+json">${safeJson(jsonLd)}</script>
+<meta name="twitter:title" content="${ESC_OG_TITLE}">
+<meta name="twitter:description" content="${ESC_DESCRIPTION}">
+<script type="application/ld+json">`;
+
+const BODY_PRE_YEAR = `</script>
 <style>${CSS}</style>
 <noscript><style>.mast .tour,.browse .search,.pills,.foot [data-how],.foot button{display:none}.action-track{position:static}</style></noscript>
 <script>
@@ -444,7 +488,7 @@ ${navigation}
   <div class="wrap action-track"><a class="btn" href="/docs" data-open-add aria-haspopup="dialog">Add to your AI</a></div>
   <div class="wrap">
   <section id="drawer" aria-label="Tool drawer">
-    <h2>${live.length} free tools</h2>
+    <h2>${LIVE_TOOLS.length} free tools</h2>
     <div class="browse">
       <div class="search" role="search">
         <label class="search-hit" for="toolSearch"><span class="sr">Search tools</span></label>${MAG}
@@ -452,14 +496,14 @@ ${navigation}
         <kbd data-kbd aria-hidden="true">&#8984;K</kbd>
         <button type="button" id="clearSearch" class="clear" aria-label="Clear search" hidden>${CLOSE}</button>
       </div>
-      <div class="pills" role="group" aria-label="Filter by category">${pills}</div>
+      <div class="pills" role="group" aria-label="Filter by category">${PILLS_HTML}</div>
     </div>
     <p class="sr" id="drawerStatus" role="status"></p>
     <p id="suggestionLabel" hidden>Suggested tools</p>
-    <div class="grid-live" id="liveGroup">${live.map(liveCard).join("")}</div>
-    <details id="soonGroup"${soon.length ? "" : " hidden"}>
-      <summary>In the works <span id="soonCount">${soon.length}</span></summary>
-      <div class="grid-soon">${soon.map(soonCard).join("")}</div>
+    <div class="grid-live" id="liveGroup">${LIVE_CARDS_HTML}</div>
+    <details id="soonGroup"${SOON_TOOLS.length ? "" : " hidden"}>
+      <summary>In the works <span id="soonCount">${SOON_TOOLS.length}</span></summary>
+      <div class="grid-soon">${SOON_CARDS_HTML}</div>
     </details>
     <div class="empty" id="drawerEmpty" hidden>
       <b>No tools found for <span id="emptyQuery">that</span>.</b>
@@ -502,7 +546,9 @@ ${navigation}
       <div><b>Help</b><a href="#faq">Q&amp;A</a><a href="#how" data-how>How it works</a><a href="/docs">Docs</a><a href="/support">Support</a></div>
       <div><b>ToolDrawer</b><a href="mailto:hello@tooldrawer.app">Contact</a><a href="mailto:hello@tooldrawer.app?subject=Tool%20idea">Suggest a tool</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a></div>
     </nav>
-    <div class="foot-end"><span>© ${new Date().getUTCFullYear()} ToolDrawer</span><a href="#top">Back to top ↑</a></div>
+    <div class="foot-end"><span>© `;
+
+const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
   </div>
 </footer>
 
@@ -548,12 +594,8 @@ ${navigation}
     </div>
     <p class="copy-help" id="copyHelp" role="alert" hidden>Copy failed. Select the URL above and copy it manually.</p>
 
-    ${hostPanel("claude", "Claude", CLAUDE_CONNECTORS_URL,
-      "Claude Free allows one custom connector. Team and Enterprise need an owner to add it.",
-      SETUP.claude.steps)}
-    ${hostPanel("chatgpt", "ChatGPT", CHATGPT_PLUGINS_URL,
-      "This copies the server address and opens Plugins in your browser.",
-      SETUP.chatgpt.steps)}
+    ${CLAUDE_PANEL_HTML}
+    ${CHATGPT_PANEL_HTML}
 
     <div data-panel="agents" id="panel-agents" role="tabpanel" aria-label="Personal agents" hidden>
       <p class="step-tx"><span>These setup steps are experimental. We haven’t tested them in these apps yet.</span></p>
@@ -578,15 +620,15 @@ ${navigation}
     <div data-panel="code" id="panel-code" role="tabpanel" aria-label="Coding tools" hidden>
       <p class="sub">Desktop apps</p>
       <div class="apps">
-        <a class="app" data-deeplink="cursor" href="${esc(links.cursor)}"><span class="app-ic">Cu</span>Cursor<small>Install</small></a>
-        <a class="app" data-deeplink="vscode" href="${esc(links.vscode)}"><span class="app-ic">VS</span>VS Code<small>Install</small></a>
-        <a class="app" data-deeplink="lmstudio" href="${esc(links.lmstudio)}"><span class="app-ic">LM</span>LM Studio<small>Install</small></a>
+        <a class="app" data-deeplink="cursor" href="${esc(DEEP_LINKS.cursor)}"><span class="app-ic">Cu</span>Cursor<small>Install</small></a>
+        <a class="app" data-deeplink="vscode" href="${esc(DEEP_LINKS.vscode)}"><span class="app-ic">VS</span>VS Code<small>Install</small></a>
+        <a class="app" data-deeplink="lmstudio" href="${esc(DEEP_LINKS.lmstudio)}"><span class="app-ic">LM</span>LM Studio<small>Install</small></a>
       </div>
 
       <p class="sub">Command line &middot; copy and paste</p>
       <p class="codex-tip">Run this command in Terminal, then open a new Codex session.</p>
       <div class="cli">
-        ${cliRows}
+        ${CLI_ROWS_HTML}
       </div>
       <p class="step-tx"><span>If your agent can’t display a tool, follow its link to your browser.</span></p>
     </div>
@@ -610,4 +652,104 @@ ${navigation}
 <script src="/home.js?v=${HOME_VERSION}"></script>
 </body>
 </html>`;
+
+// ---------- Page ----------
+
+// Two-generation bounded cache (max 16 origins): pure reads on warm hits, amortized O(1) eviction.
+const CACHE_HALF = 8;
+let pageCurr = new Map();
+let pagePrev = new Map();
+let lastSite;
+let lastHtml = "";
+
+let cachedYear = new Date().getUTCFullYear();
+let yearStartMs = Date.UTC(cachedYear, 0, 1);
+let yearEndMs = Date.UTC(cachedYear + 1, 0, 1);
+let cachedBodyTail = BODY_PRE_YEAR + cachedYear + BODY_POST_YEAR;
+
+function getBodyTail() {
+  const now = Date.now();
+  if (now < yearStartMs || now >= yearEndMs) {
+    const year = new Date(now).getUTCFullYear();
+    cachedYear = year;
+    yearStartMs = Date.UTC(year, 0, 1);
+    yearEndMs = Date.UTC(year + 1, 0, 1);
+    cachedBodyTail = BODY_PRE_YEAR + year + BODY_POST_YEAR;
+  }
+  return cachedBodyTail;
+}
+
+function cacheSet(site, html) {
+  if (pageCurr.size >= CACHE_HALF) {
+    pagePrev = pageCurr;
+    pageCurr = new Map();
+  }
+  pageCurr.set(site, html);
+}
+
+const JSON_LD_0 = JSON_LD_PARTS[0];
+const JSON_LD_LEN = JSON_LD_PARTS.length;
+
+// Only the origin varies. Cache rendered HTML per cleaned origin (bounded max 16 origins).
+export function renderLandingPage(origin) {
+  if (typeof origin === "string") {
+    if (origin === lastSite) return lastHtml;
+    let direct = pageCurr.get(origin);
+    if (direct !== undefined) {
+      lastSite = origin;
+      lastHtml = direct;
+      return direct;
+    }
+    if (pagePrev.size > 0) {
+      direct = pagePrev.get(origin);
+      if (direct !== undefined) {
+        cacheSet(origin, direct);
+        lastSite = origin;
+        lastHtml = direct;
+        return direct;
+      }
+    }
+    if (isSimpleOrigin(origin)) {
+      const html = landingHtml(origin, true);
+      cacheSet(origin, html);
+      lastSite = origin;
+      lastHtml = html;
+      return html;
+    }
+  }
+  const site = cleanOrigin(origin);
+  if (site === lastSite) return lastHtml;
+  let html = pageCurr.get(site);
+  if (html === undefined) {
+    html = pagePrev.size > 0 ? pagePrev.get(site) : undefined;
+    if (html !== undefined) {
+      cacheSet(site, html);
+    } else {
+      html = landingHtml(site, false);
+      cacheSet(site, html);
+    }
+  }
+  lastSite = site;
+  lastHtml = html;
+  return html;
+}
+
+function landingHtml(site, simple) {
+  const escSite = simple ? site : esc(site);
+  const jsonSite = simple ? site : safeJsonFragment(site);
+  let ld = JSON_LD_0;
+  for (let i = 1; i < JSON_LD_LEN; i++) {
+    ld += jsonSite + JSON_LD_PARTS[i];
+  }
+  return (
+    HEAD_P0 +
+    escSite +
+    HEAD_P1 +
+    escSite +
+    HEAD_P2 +
+    escSite +
+    HEAD_P3 +
+    ld +
+    getBodyTail()
+  );
 }
