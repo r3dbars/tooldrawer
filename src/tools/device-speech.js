@@ -1,6 +1,8 @@
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { button } from "./controls.js";
 
+const EN_LANG_RE = /^en([-_]|$)/i;
+
 // SpeechSynthesis may list network services. Only offer voices the device
 // explicitly identifies as local. Never substitute a voice on a WAV request.
 export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatDraft, voiceLinkOpener }) {
@@ -48,22 +50,39 @@ export function deviceSpeech(panel, { draft, retry, browserLink, narrator, chatD
 export function localPreview(panel, draft, handoff, finished) {
   const preview = panel.querySelector(".preview");
   const note = panel.querySelector(".instructions");
-  let synth, current, timer;
+  let synth, current, timer, cachedVoice, lastLabel;
   try { synth = window.speechSynthesis; } catch {}
   function localVoice() {
+    if (cachedVoice) return cachedVoice;
     try {
-      const voices = synth.getVoices().filter(v => v.localService === true && /^en([-_]|$)/i.test(v.lang));
-      return voices.find(v => v.default) || voices[0];
+      const voices = synth.getVoices();
+      let first = null;
+      for (let i = 0; i < voices.length; i++) {
+        const v = voices[i];
+        if (v.localService === true && EN_LANG_RE.test(v.lang)) {
+          if (v.default) return (cachedVoice = v);
+          if (!first) first = v;
+        }
+      }
+      return (cachedVoice = first);
     } catch { return null; }
   }
   function refresh() {
     if (panel.hidden || current) return;
     const voice = localVoice();
-    preview.hidden = !voice || !window.SpeechSynthesisUtterance;
+    const hide = !voice || !window.SpeechSynthesisUtterance;
+    preview.hidden = hide;
     preview.disabled = !draft().trim();
-    if (!preview.hidden) preview.textContent = finished
-      ? "Preview with " + voice.name
-      : "Listen with " + voice.name + " on this device";
+    if (!hide) {
+      const label = finished
+        ? "Preview with " + voice.name
+        : "Listen with " + voice.name + " on this device";
+      if (lastLabel !== label) preview.textContent = lastLabel = label;
+    }
+  }
+  function onVoicesChanged() {
+    cachedVoice = null;
+    refresh();
   }
   function stop() {
     clearTimeout(timer);
@@ -90,7 +109,7 @@ export function localPreview(panel, draft, handoff, finished) {
     }
     say.voice = voice;
     say.lang = voice.lang;
-    preview.textContent = "Stop preview";
+    preview.textContent = lastLabel = "Stop preview";
     function failed() {
       if (current !== say) return;
       stop();
@@ -109,11 +128,11 @@ export function localPreview(panel, draft, handoff, finished) {
     try { synth.speak(say); } catch { failed(); }
   };
 
-  synth?.addEventListener("voiceschanged", refresh);
+  synth?.addEventListener("voiceschanged", onVoicesChanged);
   window.addEventListener("pagehide", stop);
   return { reset, stop, refresh, get playing() { return !!current; }, dispose() {
     stop();
-    synth?.removeEventListener("voiceschanged", refresh);
+    synth?.removeEventListener("voiceschanged", onVoicesChanged);
     window.removeEventListener("pagehide", stop);
   } };
 }
