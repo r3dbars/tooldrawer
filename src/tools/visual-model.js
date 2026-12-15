@@ -69,21 +69,61 @@ export function visualWorker() {
     const side = board ? 512 : layout ? 480 : 256;
     const channels = board ? 4 : 3;
     const shape = [1, channels, side, side];
+    const n = side * side,
+      n2 = n + n;
+    const le = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+    const lut0 = new Float32Array(256),
+      lut1 = board ? lut0 : new Float32Array(256),
+      lut2 = board ? lut0 : new Float32Array(256);
+    for (let v = 0; v < 256; v++) {
+      if (board) {
+        lut0[v] = v / 127.5 - 1;
+      } else {
+        lut0[v] = (v / 255 - 0.485) / 0.229;
+        lut1[v] = (v / 255 - 0.456) / 0.224;
+        lut2[v] = (v / 255 - 0.406) / 0.225;
+      }
+    }
+    const t = new Float32Array(n * channels);
+    if (board) t.fill(1 / 127.5 - 1, n2 + n);
+    const t0 = t.subarray(0, n),
+      t1 = t.subarray(n, n2),
+      t2 = t.subarray(n2, n2 + n);
     const canvas = new OffscreenCanvas(side, side),
       ctx = canvas.getContext("2d", { willReadFrequently: true });
     function prepare(image) {
       ctx.drawImage(image, 0, 0, side, side);
       const { data } = ctx.getImageData(0, 0, side, side);
-      const n = side * side,
-        t = new Float32Array(n * channels);
-      for (let i = 0; i < n; i++)
-        for (let c = 0; c < 3; c++) {
-          const v = data[i * 4 + c];
-          t[c * n + i] = board
-            ? v / 127.5 - 1
-            : (v / 255 - [0.485, 0.456, 0.406][c]) / [0.229, 0.224, 0.225][c];
+      if (le && (data.byteOffset & 3) === 0) {
+        const d32 = new Uint32Array(data.buffer, data.byteOffset, n);
+        if (board) {
+          for (let i = 0; i < n; i++) {
+            const pix = d32[i];
+            t0[i] = lut0[pix & 255];
+            t1[i] = lut0[(pix >>> 8) & 255];
+            t2[i] = lut0[(pix >>> 16) & 255];
+          }
+        } else {
+          for (let i = 0; i < n; i++) {
+            const pix = d32[i];
+            t0[i] = lut0[pix & 255];
+            t1[i] = lut1[(pix >>> 8) & 255];
+            t2[i] = lut2[(pix >>> 16) & 255];
+          }
         }
-      if (board) t.fill(1 / 127.5 - 1, 3 * n);
+      } else if (board) {
+        for (let i = 0, p = 0; i < n; i++, p += 4) {
+          t0[i] = lut0[data[p]];
+          t1[i] = lut0[data[p + 1]];
+          t2[i] = lut0[data[p + 2]];
+        }
+      } else {
+        for (let i = 0, p = 0; i < n; i++, p += 4) {
+          t0[i] = lut0[data[p]];
+          t1[i] = lut1[data[p + 1]];
+          t2[i] = lut2[data[p + 2]];
+        }
+      }
       return t;
     }
     if (layout) {
@@ -126,7 +166,17 @@ export function visualWorker() {
   self.onmessage = async ({ data }) => {
     try {
       run ||= await init(data.id, data.source);
-      self.postMessage({ result: await run(data) });
+      const result = await run(data);
+      const view = ArrayBuffer.isView(result)
+        ? result
+        : result && ArrayBuffer.isView(result.alpha)
+          ? result.alpha
+          : null;
+      const transfer =
+        view && view.buffer instanceof ArrayBuffer && view.byteLength === view.buffer.byteLength
+          ? [view.buffer]
+          : [];
+      self.postMessage({ result }, transfer);
     } catch (e) {
       self.postMessage({ error: e.message || "Cannot run this model here." });
     } finally {

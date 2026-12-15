@@ -6,6 +6,8 @@ import { corners, rectify } from "./board.js";
 
 const note = (text) => el("span", "note", text);
 const clamp = (v) => Math.max(0, Math.min(1, v));
+const LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+const CHART_KINDS = { 1: "Figure", 8: "Table", 18: "Chart" };
 function surface(w, h) {
   const c = el("canvas", "visual-photo");
   c.width = w;
@@ -71,16 +73,89 @@ function saveImage(ctx, c, name = "Save PNG") {
   );
 }
 function attention(ctx, photo, values) {
-  const max = values.reduce((a, b) => Math.max(a, b), -Infinity);
-  const peak = values.indexOf(max);
-  ctx.measure?.("attention_flat_map", 1, Number.isFinite(max) && values.some((v) => v < max) ? 0 : 1);
+  const n = values.length;
+  let max = -Infinity,
+    min = Infinity,
+    peak = -1;
+  if (n) {
+    max = min = values[0];
+    if (max === max) {
+      peak = 0;
+      for (let i = 1; i < n; i++) {
+        const v = values[i];
+        if (v !== v) {
+          max = NaN;
+          peak = -1;
+          break;
+        }
+        if (v > max) {
+          max = v;
+          peak = i;
+        } else if (v < min) {
+          min = v;
+        }
+      }
+    }
+  }
+  ctx.measure?.("attention_flat_map", 1, Number.isFinite(max) && min < max ? 0 : 1);
   const heat = surface(256, 256),
-    h = heat.getContext("2d"),
+    h = heat.getContext("2d", { willReadFrequently: true }),
     map = h.createImageData(256, 256);
-  values.forEach((v, i) => {
-    const x = Math.exp((v - max) * 0.55);
-    map.data.set([255 * clamp(x * 3), 32 + 210 * clamp(2 * x - 1), 120 * (1 - clamp(x * 2)), 255], 4 * i);
-  });
+  const d = map.data;
+  const u32 = LE && (d.byteOffset & 3) === 0 ? new Uint32Array(d.buffer, d.byteOffset, n) : null;
+  if (Number.isFinite(max)) {
+    if (u32) {
+      u32.fill(0xff782000);
+      for (let i = 0; i < n; i++) {
+        const diff = values[i] - max;
+        if (diff < -13.5) continue;
+        const x = Math.exp(diff * 0.55);
+        const p = i << 2;
+        if (x >= 0.5) {
+          d[p] = 255;
+          d[p + 1] = 32 + 210 * (2 * x - 1);
+          d[p + 2] = 0;
+        } else {
+          const x3 = x * 3;
+          d[p] = x3 >= 1 ? 255 : 255 * x3;
+          d[p + 2] = 120 * (1 - x * 2);
+        }
+      }
+    } else {
+      for (let i = 0, p = 0; i < n; i++, p += 4) {
+        const diff = values[i] - max;
+        if (diff < -13.5) {
+          d[p] = 0;
+          d[p + 1] = 32;
+          d[p + 2] = 120;
+          d[p + 3] = 255;
+          continue;
+        }
+        const x = Math.exp(diff * 0.55);
+        if (x >= 0.5) {
+          d[p] = 255;
+          d[p + 1] = 32 + 210 * (2 * x - 1);
+          d[p + 2] = 0;
+        } else {
+          const x3 = x * 3;
+          d[p] = x3 >= 1 ? 255 : 255 * x3;
+          d[p + 1] = 32;
+          d[p + 2] = 120 * (1 - x * 2);
+        }
+        d[p + 3] = 255;
+      }
+    }
+  } else if (u32 && max !== max) {
+    u32.fill(0xff000000);
+  } else {
+    for (let i = 0, p = 0; i < n; i++, p += 4) {
+      const x = Math.exp((values[i] - max) * 0.55);
+      d[p] = 255 * clamp(x * 3);
+      d[p + 1] = 32 + 210 * clamp(2 * x - 1);
+      d[p + 2] = 120 * (1 - clamp(x * 2));
+      d[p + 3] = 255;
+    }
+  }
   h.putImageData(map, 0, 0);
   const result = surface(photo.width, photo.height),
     g = result.getContext("2d");
@@ -164,11 +239,17 @@ function grab(ctx, photo) {
         matte = surface(mask.width, mask.height),
         m = matte.getContext("2d"),
         data = m.createImageData(mask.width, mask.height);
+      const alpha = mask.alpha,
+        d = data.data,
+        n = alpha.length;
       let count = 0;
-      mask.alpha.forEach((v, i) => {
-        if (v > 0.5) count++;
-        data.data[i * 4 + 3] = 255 * clamp((v - 0.25) * 2);
-      });
+      for (let i = 0, p = 3; i < n; i++, p += 4) {
+        const v = alpha[i];
+        if (v > 0.25) {
+          if (v > 0.5) count++;
+          d[p] = v >= 0.75 ? 255 : 255 * ((v - 0.25) * 2);
+        }
+      }
       job.measure?.("grab_empty_mask", 1, count ? 0 : 1);
       if (!count) throw Error("No object found. Tap closer to its center.");
       m.putImageData(data, 0, 0);
@@ -281,11 +362,16 @@ async function charts(ctx, file) {
       try {
         const rows = await infer(c);
         const found = [];
+        const pad = Math.ceil(c.width * 0.016);
         for (let i = 0; i < rows.length; i += 6) {
-          const [label, score, x, y, r, b] = rows.slice(i, i + 6),
-            kind = { 1: "Figure", 8: "Table", 18: "Chart" }[label];
+          const label = rows[i],
+            score = rows[i + 1],
+            kind = CHART_KINDS[label];
           if (!kind || score < 0.4) continue;
-          const pad = Math.ceil(c.width * 0.016);
+          const x = rows[i + 2],
+            y = rows[i + 3],
+            r = rows[i + 4],
+            b = rows[i + 5];
           const left = Math.max(0, Math.floor(x) - pad),
             top = Math.max(0, Math.floor(y) - pad),
             w = Math.min(c.width, Math.ceil(r) + pad) - left,
@@ -335,12 +421,11 @@ async function charts(ctx, file) {
   const all = button("Save all as ZIP", () =>
     ctx.run(async (job) => {
       const { zipSync } = await import("https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js");
-      const contents = {};
-      for (const [key, blob] of Object.entries(files)) {
-        job.signal.throwIfAborted();
-        contents[key] = new Uint8Array(await blob.arrayBuffer());
-      }
+      const entries = Object.entries(files);
+      const buffers = await Promise.all(entries.map(([, blob]) => blob.arrayBuffer()));
       job.signal.throwIfAborted();
+      const contents = {};
+      for (let i = 0; i < entries.length; i++) contents[entries[i][0]] = new Uint8Array(buffers[i]);
       save(new Blob([zipSync(contents, { level: 0 })], { type: "application/zip" }), "figures.zip");
     }),
   );
@@ -500,7 +585,7 @@ export async function runVisual(ctx, file) {
   ctx.signal.throwIfAborted();
   if (id === "charts") return charts(ctx, file);
   if (id === "takes") return takes(ctx, file);
-  const photo = await raster(file, id !== "grab");
+  const photo = await raster(file, id !== "grab", undefined, id === "whiteboard");
   ctx.cleanup(() => {
     photo.width = 0;
   });

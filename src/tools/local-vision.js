@@ -58,7 +58,7 @@ function release(canvas) {
   canvas.width = canvas.height = 0;
 }
 
-export async function raster(source, opaque = false, validateSize) {
+export async function raster(source, opaque = false, validateSize, readBack = false) {
   const canvas = el("canvas");
   const pdf = !!source.getViewport;
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
@@ -70,9 +70,13 @@ export async function raster(source, opaque = false, validateSize) {
     const scale = Math.min(pdf ? 2 : 1, 3200 / Math.max(width, height));
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
-    const c = canvas.getContext("2d");
+    const c = readBack ? canvas.getContext("2d", { willReadFrequently: true }) : canvas.getContext("2d");
     if (!c) throw new Error("Could not allocate image memory. Try a smaller image or PDF.");
-    if (pdf) await source.render({ canvasContext: c, viewport: source.getViewport({ scale }) }).promise;
+    if (pdf)
+      await source.render({
+        canvasContext: c,
+        viewport: scale === 1 ? image : source.getViewport({ scale }),
+      }).promise;
     else {
       // Match the white page used in Redact, but preserve alpha for Cutout.
       if (opaque) {
@@ -100,61 +104,39 @@ export async function png(canvas, releaseAfter = false) {
   }
 }
 export async function scanFiles(ctx, files, visit) {
-  let worker, currentName;
-  const redact = ["redact", "searchable-pdf"].includes(ctx.tool.id);
+  let worker, workerPromise, currentName, closed = false;
+  const redact = ctx.tool.id === "redact" || ctx.tool.id === "searchable-pdf";
   const retained = [];
   let scanned = 0, blank = 0;
-  async function scan(source, name) {
-    ctx.signal.throwIfAborted();
-    currentName = name;
-    if (source.getTextContent && !redact) {
-      // A damaged text layer can still have a readable rendered page.
-      const { items } = await source.getTextContent().catch(() => ({ items: [] }));
-      ctx.signal.throwIfAborted();
-      const text = items
-        .map((i) => (i.str || "") + (i.hasEOL ? "\n" : " "))
-        .join("")
-        .trim();
-      if (text) return visit({ name, text });
+  const timed = async (work) => {
+    let timer, stop;
+    try {
+      return await Promise.race([
+        work,
+        new Promise((_, reject) => {
+          stop = () => reject(ctx.signal.reason);
+          if (ctx.signal.aborted) return stop();
+          ctx.signal.addEventListener("abort", stop, { once: true });
+          timer = setTimeout(
+            () =>
+              reject(new Error("Could not read the scan. Try a smaller image or check your connection.")),
+            60000,
+          );
+        }),
+      ]);
+    } finally {
+      ctx.signal.removeEventListener("abort", stop);
+      clearTimeout(timer);
     }
-    const canvas = await raster(source, true);
-    if (redact) retained.push(canvas);
-    const input = await png(canvas, !redact);
-    ctx.signal.throwIfAborted();
-    const data = await recognize(input);
-    ctx.signal.throwIfAborted();
-    const lines = (data.blocks || []).flatMap((b) => b.paragraphs.flatMap((p) => p.lines));
-    scanned++;
-    if (!data.text.trim()) blank++;
-    await visit({ name, canvas: redact ? canvas : undefined, text: data.text.trim(), lines });
-  }
-  async function recognize(input) {
-    const timed = async (work) => {
-      let timer, stop;
-      try {
-        return await Promise.race([
-          work,
-          new Promise((_, reject) => {
-            stop = () => reject(ctx.signal.reason);
-            if (ctx.signal.aborted) return stop();
-            ctx.signal.addEventListener("abort", stop, { once: true });
-            timer = setTimeout(
-              () =>
-                reject(new Error("Could not read the scan. Try a smaller image or check your connection.")),
-              60000,
-            );
-          }),
-        ]);
-      } finally {
-        ctx.signal.removeEventListener("abort", stop);
-        clearTimeout(timer);
-      }
-    };
-    if (!worker) {
+  };
+  function ensureWorker() {
+    if (worker) return Promise.resolve(worker);
+    if (workerPromise) return workerPromise;
+    workerPromise = (async () => {
       ctx.status("Loading English text recognition…");
-      const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
-      ctx.signal.throwIfAborted();
-      const { models } = await import("./model-manifest.js");
+      const [{ default: ocr }, { models }] = await timed(
+        Promise.all([import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"), import("./model-manifest.js")]),
+      );
       ctx.signal.throwIfAborted();
       const file = models.tesseract.files["eng.traineddata.gz"];
       // Tesseract 6 expects a language name and fetches its own gzip file.
@@ -173,27 +155,80 @@ export async function scanFiles(ctx, files, visit) {
             },
           }).then((loaded) => {
             // A timed-out or cancelled initialization can finish after scanFiles exits.
-            if (loading !== langPath || ctx.signal.aborted) loaded.terminate();
+            if (loading !== langPath || ctx.signal.aborted || closed) loaded.terminate();
             else resolve(loaded);
           }, reject);
         });
       }
       const primary = "https://models.tooldrawer.app/v1/" + file.sha256;
+      let ready;
       try {
-        worker = await timed(loadLanguage(primary).catch(error => {
-          if (executionBlocked(error)) throw error;
-          ctx.signal.throwIfAborted();
-          if (loading) return loadLanguage(models.tesseract.base);
-        }));
+        ready = await timed(
+          loadLanguage(primary).catch((error) => {
+            if (executionBlocked(error)) throw error;
+            ctx.signal.throwIfAborted();
+            if (loading) return loadLanguage(models.tesseract.base);
+          }),
+        );
       } finally {
         loading = undefined;
       }
-      ctx.signal.throwIfAborted();
+      if (closed || ctx.signal.aborted) {
+        ready?.terminate();
+        ctx.signal.throwIfAborted();
+      }
+      worker = ready;
       await timed(worker.setParameters({ preserve_interword_spaces: "1" }));
+      return worker;
+    })();
+    workerPromise.catch(() => {
+      workerPromise = undefined;
+    });
+    return workerPromise;
+  }
+  async function scan(source, name) {
+    ctx.signal.throwIfAborted();
+    currentName = name;
+    if (source.getTextContent && !redact) {
+      // A damaged text layer can still have a readable rendered page.
+      const { items } = await source.getTextContent().catch(() => ({ items: [] }));
+      ctx.signal.throwIfAborted();
+      let raw = "";
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        raw += (it.str || "") + (it.hasEOL ? "\n" : " ");
+      }
+      const text = raw.trim();
+      if (text) return visit({ name, text });
     }
+    const canvas = await raster(source, true);
+    if (redact) retained.push(canvas);
+    // Overlap Tesseract worker startup with PNG encoding on the first scanned page.
+    const ready = ensureWorker();
+    ready.catch(() => {});
+    const input = await png(canvas, !redact);
+    ctx.signal.throwIfAborted();
+    const data = await recognize(input, ready);
+    ctx.signal.throwIfAborted();
+    const lines = [];
+    const blocks = data.blocks || [];
+    for (let i = 0; i < blocks.length; i++) {
+      const paragraphs = blocks[i].paragraphs;
+      for (let j = 0; j < paragraphs.length; j++) {
+        const pLines = paragraphs[j].lines;
+        for (let k = 0; k < pLines.length; k++) lines.push(pLines[k]);
+      }
+    }
+    scanned++;
+    const trimmed = data.text.trim();
+    if (!trimmed) blank++;
+    await visit({ name, canvas: redact ? canvas : undefined, text: trimmed, lines });
+  }
+  async function recognize(input, ready) {
+    const active = await ready;
     ctx.signal.throwIfAborted();
     const blocks = redact || (ctx.tool.id === "spreadsheet" && ctx.mode !== "receipts");
-    const { data } = await timed(worker.recognize(input, {}, { text: true, blocks }));
+    const { data } = await timed(active.recognize(input, {}, { text: true, blocks }));
     return data;
   }
   try {
@@ -211,6 +246,7 @@ export async function scanFiles(ctx, files, visit) {
     retained.forEach(release);
     throw error;
   } finally {
+    closed = true;
     worker?.terminate();
   }
 }
@@ -281,7 +317,8 @@ export async function cutout(ctx, file) {
   });
   const inactive = () => disposed || ctx.signal.aborted;
   function setSaving(busy) {
-    for (const control of [...swatches, exportButton]) control.disabled = busy;
+    for (let i = 0; i < swatches.length; i++) swatches[i].disabled = busy;
+    exportButton.disabled = busy;
   }
   const exportButton = button("Save with background", async () => {
     if (!color || exportButton.disabled || inactive()) return;
