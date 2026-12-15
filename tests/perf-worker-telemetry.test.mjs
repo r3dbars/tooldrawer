@@ -370,7 +370,10 @@ test("mcpAnalytics session cache enforces secret rotation, edition scoping, TTL 
     a7.record(callMsg, callReply, 5, U3);
     a7.flush();
 
-    const badHdr3 = hdr.slice(0, -1) + (hdr.endsWith("A") ? "B" : "A");
+    // Tamper a middle MAC character: the last base64 character carries padding
+    // bits, so changing it can decode to the same bytes.
+    const mid = hdr.length - 10;
+    const badHdr3 = hdr.slice(0, mid) + (hdr[mid] === "A" ? "B" : "A") + hdr.slice(mid + 1);
     const a8 = await mcpAnalytics(env1, ctx, new Request(SITE + "/mcp", { method: "POST", headers: { "mcp-session-id": badHdr3 } }), callMsg, tools, server);
     a8.record(callMsg, callReply, 5, U4);
     a8.flush();
