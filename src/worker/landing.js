@@ -535,7 +535,6 @@ ${navigation}
       </details>
     </div>
   </section>
-  <section class="pro-preview" aria-label="ToolDrawer Pro">${wordmarkSvg}<b>Pro</b><span>Coming soon</span></section>
   </div>
 </main>
 <footer class="foot">

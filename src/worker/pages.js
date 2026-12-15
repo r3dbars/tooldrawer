@@ -768,14 +768,12 @@ export const renderDocsPage = makeOriginPageRenderer({
 
 export const renderProPage = makeOriginPageRenderer({
   title: "Pro is coming soon | ToolDrawer",
-  description: "More model choices and tools for bigger jobs are in the works.",
+  description: "ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.",
   pathname: "/pro",
   activeNav: "pro",
   bodyParts: [
     `<h1>ToolDrawer Pro is coming soon.</h1>
-    <p>We’re exploring larger AI models, more voices and ways to work on a whole batch of files at once.</p>
-    <h2>You can keep working on your device</h2>
-    <p>The tools you use today are free. You don’t need a ToolDrawer account. If a future option needs cloud processing, you’ll choose whether to send your files.</p>
+    <p>ToolDrawer Pro will let you tackle tasks that need AI models too large to run on your device.</p>
     <p><a href="/#drawer">Explore the free tools</a></p>`,
   ],
 });
