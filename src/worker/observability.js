@@ -4,6 +4,10 @@ import { TOOLS_CATALOG } from "./catalog.js";
 
 const live = TOOLS_CATALOG.filter((t) => t.status === "live");
 const ids = new Set(["home", ...live.map((t) => t.id)]);
+const toolIdByMcpName = new Map();
+for (const t of live) {
+  if (!toolIdByMcpName.has(t.mcpToolName)) toolIdByMcpName.set(t.mcpToolName, t.id);
+}
 const methods = new Set([
   "initialize",
   "tools/list",
@@ -19,81 +23,234 @@ const clients = ["claude", "openai", "grok", "cursor", "codex", "other"];
 export function clientFamily(name) {
   if (typeof name !== "string") return "other";
   const n = name.toLowerCase();
-  return clients.find((c) => n.includes(c)) || (n.includes("chatgpt") ? "openai" : "other");
+  if (n.indexOf("claude") !== -1) return "claude";
+  if (n.indexOf("openai") !== -1) return "openai";
+  if (n.indexOf("grok") !== -1) return "grok";
+  if (n.indexOf("cursor") !== -1) return "cursor";
+  if (n.indexOf("codex") !== -1) return "codex";
+  if (n.indexOf("other") !== -1) return "other";
+  return n.indexOf("chatgpt") !== -1 ? "openai" : "other";
+}
+
+function hasNonWhitespace(s) {
+  if (s.length === 0) return false;
+  const c0 = s.charCodeAt(0);
+  if (c0 > 32 && c0 < 127) return true;
+  return s.trim().length > 0;
+}
+
+const editionCache = new Map();
+export function editionFromUrl(url) {
+  if (typeof url === "string") {
+    const hit = editionCache.get(url);
+    if (hit !== undefined) return hit;
+    const scheme = url.startsWith("https://") ? 8 : url.startsWith("http://") ? 7 : 0;
+    if (scheme) {
+      const p = url.indexOf("/", scheme);
+      if (p === -1) {
+        if (url.indexOf("\\", scheme) === -1) {
+          if (url.length <= 128 && url.indexOf("?") === -1 && url.indexOf("#") === -1) {
+            if (editionCache.size >= 16) editionCache.clear();
+            editionCache.set(url, "full");
+          }
+          return "full";
+        }
+      } else {
+        let ok = true;
+        for (let i = scheme; i < p; i++) {
+          const c = url.charCodeAt(i);
+          if (c <= 32 || c === 92 || c === 63 || c === 35) {
+            ok = false;
+            break;
+          }
+        }
+        if (
+          ok &&
+          url.charCodeAt(p + 1) === 109 &&
+          url.charCodeAt(p + 2) === 99 &&
+          url.charCodeAt(p + 3) === 112
+        ) {
+          const next = p + 4;
+          if (next === url.length) {
+            if (url.length <= 128) {
+              if (editionCache.size >= 16) editionCache.clear();
+              editionCache.set(url, "full");
+            }
+            return "full";
+          }
+          const nc = url.charCodeAt(next);
+          if (nc === 63 || nc === 35) return "full";
+          if (
+            nc === 47 &&
+            url.charCodeAt(next + 1) === 99 &&
+            url.charCodeAt(next + 2) === 108 &&
+            url.charCodeAt(next + 3) === 97 &&
+            url.charCodeAt(next + 4) === 117 &&
+            url.charCodeAt(next + 5) === 100 &&
+            url.charCodeAt(next + 6) === 101
+          ) {
+            const end = next + 7;
+            if (end === url.length) {
+              if (url.length <= 128) {
+                if (editionCache.size >= 16) editionCache.clear();
+                editionCache.set(url, "focused");
+              }
+              return "focused";
+            }
+            const ec = url.charCodeAt(end);
+            if (ec === 63 || ec === 35) return "focused";
+          }
+        }
+      }
+    }
+  }
+  return new URL(url).pathname === "/mcp/claude" ? "focused" : "full";
 }
 
 const results = new WeakMap();
+export function replyOutcome(response) {
+  const tag = results.get(response);
+  return tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
+}
 export function tagReply(response, result, code, reason) {
   const data = result?.structuredContent;
-  const outcome = code
-    ? String(code)
-    : result?.isError
-      ? "error"
-      : ["soon", "not_found"].includes(data?.status)
-        ? data.status
-        : data?.readyNow
-          ? data.readyNow.length
-            ? "matches"
-            : "no_matches"
-          : result?._meta?.ui
-            ? "panel_offered"
-            : "ok";
-  results.set(response, [outcome, data?.readyNow?.length || 0, data?.readyNow?.[0]?.id, reason]);
+  const readyNow = data?.readyNow;
+  let outcome;
+  if (code) {
+    outcome = String(code);
+  } else if (result?.isError) {
+    outcome = "error";
+  } else if (data && (data.status === "soon" || data.status === "not_found")) {
+    outcome = data.status;
+  } else if (readyNow) {
+    outcome = readyNow.length ? "matches" : "no_matches";
+  } else if (result?._meta?.ui) {
+    outcome = "panel_offered";
+  } else {
+    outcome = "ok";
+  }
+  results.set(response, {
+    outcome,
+    count: readyNow?.length || 0,
+    first: readyNow?.[0]?.id,
+    reason,
+  });
   return response;
 }
 
 export function rpcSummary(msg, response) {
-  const method = methods.has(msg?.method) ? msg.method : "other";
-  const call = method === "tools/call" && msg.params;
-  const name = call?.name;
-  const args = call?.arguments;
-  const mode = !call
-    ? "none"
-    : name === "find_tool"
-      ? typeof args?.query === "string" && args.query.trim()
-        ? "search"
-        : "browse"
-      : name === "open_tool"
-        ? "open"
-        : "direct";
-  const id =
-    mode === "open" && typeof args?.tool_id === "string"
-      ? args.tool_id.trim().toLowerCase()
-      : mode === "direct"
-        ? live.find((t) => t.mcpToolName === name)?.id
-        : undefined;
-  const [outcome, count, first, reason] = results.get(response) || [
-    response?.status === 202 ? "notification" : "exception",
-    0,
-  ];
-  const shape =
-    !call || mode === "search" || mode === "browse"
-      ? "none"
-      : typeof args?.youtube_url === "string"
+  const rawMethod = msg?.method;
+  const method = methods.has(rawMethod) ? rawMethod : "other";
+  const tag = results.get(response);
+  const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
+  const count = tag ? tag.count : 0;
+  const rawFirst = tag ? tag.first : undefined;
+  const rawReason = tag ? tag.reason : undefined;
+  const reason =
+    rawReason === "unsupported_key" || rawReason === "unavailable" || rawReason === "unknown_tool"
+      ? rawReason
+      : undefined;
+  const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
+  const rejected = outcome === "-32602";
+
+  if (method !== "tools/call" || !msg.params) {
+    return {
+      method,
+      reason,
+      mode: rejected ? "rejected" : "none",
+      tool: "none",
+      outcome,
+      count,
+      first,
+      shape: "none",
+    };
+  }
+
+  const call = msg.params;
+  const name = call.name;
+  const args = call.arguments;
+  let mode;
+  let id;
+  if (name === "find_tool") {
+    mode = typeof args?.query === "string" && hasNonWhitespace(args.query) ? "search" : "browse";
+  } else if (name === "open_tool") {
+    mode = "open";
+    if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
+  } else {
+    mode = "direct";
+    id = toolIdByMcpName.get(name);
+  }
+
+  let shape = "none";
+  if (!rejected && mode !== "search" && mode !== "browse") {
+    shape =
+      typeof args?.youtube_url === "string"
         ? "video"
         : typeof args?.text === "string"
           ? "prefill"
           : "launch";
+  }
+
   return {
     method,
-    reason: ["unsupported_key", "unavailable", "unknown_tool"].includes(reason) ? reason : undefined,
-    mode: outcome === "-32602" ? "rejected" : mode,
-    tool: ids.has(id) ? id : "none",
+    reason,
+    mode: rejected ? "rejected" : mode,
+    tool: id !== undefined && ids.has(id) ? id : "none",
     outcome,
     count,
-    first: ids.has(first) ? first : "none",
-    shape: outcome === "-32602" ? "none" : shape,
+    first,
+    shape,
   };
 }
 
 export function observeRpc(env, request, msg, response, elapsed, hostHint, batch = false) {
   if (env?.MCP_METRICS !== "on" || env.PROBE === "smoke") return;
+  const usage = env.MCP_USAGE;
+  if (!usage) return;
   try {
-    const { method, mode, tool, outcome, count, first, shape } = rpcSummary(msg, response);
+    const rawMethod = msg?.method;
+    const method = methods.has(rawMethod) ? rawMethod : "other";
+    const tag = results.get(response);
+    const outcome = tag ? tag.outcome : response?.status === 202 ? "notification" : "exception";
+    const count = tag ? tag.count : 0;
+    const rawFirst = tag ? tag.first : undefined;
+    const first = rawFirst !== undefined && ids.has(rawFirst) ? rawFirst : "none";
+    const rejected = outcome === "-32602";
+
+    let mode = "none";
+    let tool = "none";
+    let shape = "none";
+    if (method === "tools/call" && msg.params) {
+      const call = msg.params;
+      const name = call.name;
+      const args = call.arguments;
+      let id;
+      if (name === "find_tool") {
+        mode = typeof args?.query === "string" && hasNonWhitespace(args.query) ? "search" : "browse";
+      } else if (name === "open_tool") {
+        mode = "open";
+        if (typeof args?.tool_id === "string") id = args.tool_id.trim().toLowerCase();
+      } else {
+        mode = "direct";
+        id = toolIdByMcpName.get(name);
+      }
+      if (id !== undefined && ids.has(id)) tool = id;
+      if (!rejected && mode !== "search" && mode !== "browse") {
+        shape =
+          typeof args?.youtube_url === "string"
+            ? "video"
+            : typeof args?.text === "string"
+              ? "prefill"
+              : "launch";
+      }
+    }
+    if (rejected) mode = "rejected";
+
     const reported = method === "initialize" ? clientFamily(msg.params?.clientInfo?.name) : "other";
     const host = reported === "other" ? hostHint || "other" : reported;
-    const edition = new URL(request.url).pathname === "/mcp/claude" ? "focused" : "full";
-    env.MCP_USAGE?.writeDataPoint({
+    const edition = editionFromUrl(request.url);
+    const rel = env.RELEASE_SHA || "local";
+    usage.writeDataPoint({
       indexes: [edition],
       blobs: [
         method,
@@ -104,7 +261,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
         reported !== "other" ? "reported" : hostHint ? "hint" : "unknown",
         shape,
         first,
-        env.PROBE === "audit" ? "audit-" + (env.RELEASE_SHA || "local") : env.RELEASE_SHA || "local",
+        env.PROBE === "audit" ? "audit-" + rel : rel,
         batch ? "batch" : "single",
       ],
       doubles: [elapsed, count, response?.status || 500],
@@ -128,21 +285,24 @@ const discoveryRoutes = new Map([
 ]);
 export function observeDiscovery(env, path, method, host, tool) {
   if (env?.MCP_METRICS !== "on" || env.PROBE === "smoke") return;
+  const usage = env.MCP_USAGE;
+  if (!usage) return;
   const kind = tool ? "markdown" : discoveryRoutes.get(path);
   if (!kind) return;
   try {
-    env.MCP_USAGE?.writeDataPoint({
+    const rel = env.RELEASE_SHA || "local";
+    usage.writeDataPoint({
       indexes: ["public"],
       blobs: [
         "discovery",
         kind,
-        ids.has(tool) ? tool : "none",
+        tool && ids.has(tool) ? tool : "none",
         "requested",
         host || "other",
         host ? "hint" : "unknown",
         "none",
         "none",
-        env.PROBE === "audit" ? "audit-" + (env.RELEASE_SHA || "local") : env.RELEASE_SHA || "local",
+        env.PROBE === "audit" ? "audit-" + rel : rel,
         method,
       ],
       doubles: [0, 0, 0],
@@ -286,59 +446,311 @@ const numeric = {
   mount_ms: 86400000, ttfb_ms: 86400000,
   missing_events: 10000, stalls: 10000, stall_ms: 86400000,
 };
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+const sentryUserRe = /^[a-f0-9]{16,64}$/;
+const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;
+const sentryPathRe = /^\/\d+$/;
+const safeSchemaStrRe = /^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/;
+
+const HEX = new Uint8Array(128);
+for (let c = 48; c <= 57; c++) HEX[c] = 1;
+for (let c = 97; c <= 102; c++) HEX[c] = 1;
+
+function isUuidV4(s) {
+  if (typeof s !== "string" || s.length !== 36) return false;
+  if (
+    s.charCodeAt(8) !== 45 ||
+    s.charCodeAt(13) !== 45 ||
+    s.charCodeAt(18) !== 45 ||
+    s.charCodeAt(23) !== 45 ||
+    s.charCodeAt(14) !== 52
+  )
+    return false;
+  const v = s.charCodeAt(19);
+  if (v !== 56 && v !== 57 && v !== 97 && v !== 98) return false;
+  return (
+    (HEX[s.charCodeAt(0)] &
+      HEX[s.charCodeAt(1)] &
+      HEX[s.charCodeAt(2)] &
+      HEX[s.charCodeAt(3)] &
+      HEX[s.charCodeAt(4)] &
+      HEX[s.charCodeAt(5)] &
+      HEX[s.charCodeAt(6)] &
+      HEX[s.charCodeAt(7)] &
+      HEX[s.charCodeAt(9)] &
+      HEX[s.charCodeAt(10)] &
+      HEX[s.charCodeAt(11)] &
+      HEX[s.charCodeAt(12)] &
+      HEX[s.charCodeAt(15)] &
+      HEX[s.charCodeAt(16)] &
+      HEX[s.charCodeAt(17)] &
+      HEX[s.charCodeAt(20)] &
+      HEX[s.charCodeAt(21)] &
+      HEX[s.charCodeAt(22)] &
+      HEX[s.charCodeAt(24)] &
+      HEX[s.charCodeAt(25)] &
+      HEX[s.charCodeAt(26)] &
+      HEX[s.charCodeAt(27)] &
+      HEX[s.charCodeAt(28)] &
+      HEX[s.charCodeAt(29)] &
+      HEX[s.charCodeAt(30)] &
+      HEX[s.charCodeAt(31)] &
+      HEX[s.charCodeAt(32)] &
+      HEX[s.charCodeAt(33)] &
+      HEX[s.charCodeAt(34)] &
+      HEX[s.charCodeAt(35)]) === 1
+  );
+}
+
+function isAppBuild(s) {
+  if (typeof s !== "string" || s.length !== 12) return false;
+  return (
+    (HEX[s.charCodeAt(0)] &
+      HEX[s.charCodeAt(1)] &
+      HEX[s.charCodeAt(2)] &
+      HEX[s.charCodeAt(3)] &
+      HEX[s.charCodeAt(4)] &
+      HEX[s.charCodeAt(5)] &
+      HEX[s.charCodeAt(6)] &
+      HEX[s.charCodeAt(7)] &
+      HEX[s.charCodeAt(8)] &
+      HEX[s.charCodeAt(9)] &
+      HEX[s.charCodeAt(10)] &
+      HEX[s.charCodeAt(11)]) === 1
+  );
+}
+
+const RESOLVED = Promise.resolve();
+const POSTHOG_US_URL = "https://us.i.posthog.com/batch/";
+const POSTHOG_EU_URL = "https://eu.i.posthog.com/batch/";
+const NO_STORE_HEADERS = new Headers({ "Cache-Control": "no-store", Vary: "Origin" });
+const utf8Decoder = new TextDecoder();
+
+const actionSets = new Map();
+const runRequiredEvents = new Set(["feedback", "quality", "artifact"]);
+let schemaStringsSafe = true;
+for (const id of ids) {
+  if (typeof id !== "string" || !safeSchemaStrRe.test(id)) schemaStringsSafe = false;
+}
+for (const [ev, list] of Object.entries(actions)) {
+  if (!safeSchemaStrRe.test(ev)) schemaStringsSafe = false;
+  for (const a of list) {
+    if (typeof a !== "string" || !safeSchemaStrRe.test(a)) schemaStringsSafe = false;
+  }
+  actionSets.set(ev, new Set(list));
+  if (ev.startsWith("run_")) runRequiredEvents.add(ev);
+}
+
+const RULE_SKIP = 0;
+const RULE_UUID = -1;
+const RULE_CALL_ID = -2;
+const RULE_APP_BUILD = -3;
+const RULE_BINARY = -4;
+
+const fieldRules = new Map();
+const keyJsonPrefix = new Map();
+for (const [key, list] of Object.entries(options)) {
+  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
+  for (const v of list) {
+    if (typeof v !== "string" || !safeSchemaStrRe.test(v)) schemaStringsSafe = false;
+  }
+  fieldRules.set(key, new Set(list));
+  keyJsonPrefix.set(key, '"' + key + '":');
+}
+for (const [key, max] of Object.entries(numeric)) {
+  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
+  fieldRules.set(key, max);
+  keyJsonPrefix.set(key, '"' + key + '":');
+}
+for (const key of binary) {
+  if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
+  fieldRules.set(key, RULE_BINARY);
+  keyJsonPrefix.set(key, '"' + key + '":');
+}
+fieldRules.set("app_build", RULE_APP_BUILD);
+fieldRules.set("run", RULE_UUID);
+fieldRules.set("workflow", RULE_UUID);
+fieldRules.set("retry_of", RULE_UUID);
+fieldRules.set("call_id", RULE_CALL_ID);
+// Validated upfront before the own-key loop:
+fieldRules.set("event", RULE_SKIP);
+fieldRules.set("action", RULE_SKIP);
+fieldRules.set("tool", RULE_SKIP);
+fieldRules.set("surface", RULE_SKIP);
+fieldRules.set("edition", RULE_SKIP);
+fieldRules.set("visit", RULE_SKIP);
+fieldRules.set("id", RULE_SKIP);
+
+for (const key of ["app_build", "run", "workflow", "retry_of", "call_id", "action", "tool", "surface", "edition"]) {
+  keyJsonPrefix.set(key, '"' + key + '":');
+}
+
+const posthogSuffixKeys = new Set([
+  "release",
+  "audit_release",
+  "schema",
+  "distinct_id",
+  "$process_person_profile",
+  "$geoip_disable",
+]);
 
 export const eventSchema = {actions, options, binary, numeric};
 
 export function validEvent(e) {
+  if (!e || typeof e !== "object") return false;
+  const ev = e.event;
+  if (typeof ev !== "string") return false;
+  const allowedActions = actionSets.get(ev);
   if (
-    !e ||
-    typeof e !== "object" ||
-    typeof e.event !== "string" ||
-    !Object.hasOwn(actions, e.event) ||
-    !actions[e.event].includes(e.action) ||
+    allowedActions === undefined ||
+    !allowedActions.has(e.action) ||
     !ids.has(e.tool) ||
-    !e.surface ||
-    !e.edition ||
-    !e.visit ||
-    !e.id ||
-    (e.event === "quality" && (!e.check || e.items == null || e.issues == null)) ||
-    ((e.event.startsWith("run_") || ["feedback","quality","artifact"].includes(e.event)) && !e.run) ||
+    (e.surface !== "web" && e.surface !== "panel") ||
+    (e.edition !== "full" && e.edition !== "focused") ||
+    (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
+    (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.
-    (e.event === "host" && e.action === "linked" &&
-      (e.surface !== "panel" || e.tool !== "voice" || !e.call_id || !e.run))
+    (ev === "host" &&
+      e.action === "linked" &&
+      (e.surface !== "panel" || e.tool !== "voice" || !e.call_id || !e.run)) ||
+    !isUuidV4(e.visit) ||
+    !isUuidV4(e.id)
   )
     return false;
-  return Object.entries(e).every(([key, value]) => {
-    if (["event", "action", "tool"].includes(key)) return true;
-    if (key === "call_id" && (e.surface !== "panel" || !["host", "run_started", "run_finished"].includes(e.event))) return false;
-    if (["id", "visit", "run", "workflow", "call_id", "retry_of"].includes(key)) return typeof value === "string" && uuid.test(value);
-    if (key === "app_build") return typeof value === "string" && /^[a-f0-9]{12}$/.test(value);
-    if (binary.has(key)) return typeof value === "boolean";
-    if (Object.hasOwn(numeric, key)) return Number.isInteger(value) && value >= 0 && value <= numeric[key];
-    return Object.hasOwn(options, key) && options[key].includes(value);
-  });
+
+  const keys = Object.keys(e);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const rule = fieldRules.get(key);
+    if (rule === undefined) return false;
+    if (typeof rule === "number") {
+      if (rule === RULE_SKIP) continue;
+      const value = e[key];
+      if (rule > 0) {
+        if (!Number.isInteger(value) || value < 0 || value > rule) return false;
+      } else if (rule === RULE_UUID) {
+        if (!isUuidV4(value)) return false;
+      } else if (rule === RULE_BINARY) {
+        if (typeof value !== "boolean") return false;
+      } else if (rule === RULE_CALL_ID) {
+        if (
+          e.surface !== "panel" ||
+          (ev !== "host" && ev !== "run_started" && ev !== "run_finished") ||
+          !isUuidV4(value)
+        )
+          return false;
+      } else {
+        // RULE_APP_BUILD
+        if (!isAppBuild(value)) return false;
+      }
+    } else if (!rule.has(e[key])) {
+      return false;
+    }
+  }
+  return true;
 }
 
-function sentry(env, e, release) {
-  const dsn = new URL(env.SENTRY_DSN);
+const sentryDsnCache = new Map();
+function parseSentryDsn(raw) {
+  let cached = sentryDsnCache.get(raw);
+  if (cached !== undefined) return cached;
+  const dsn = new URL(raw);
   if (
-    !/^[a-f0-9]{16,64}$/.test(dsn.username) ||
-    !/^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/.test(dsn.hostname) ||
-    !/^\/\d+$/.test(dsn.pathname) ||
+    !sentryUserRe.test(dsn.username) ||
+    !sentryHostRe.test(dsn.hostname) ||
+    !sentryPathRe.test(dsn.pathname) ||
     dsn.protocol !== "https:" ||
     dsn.password ||
     dsn.port
   )
     return;
-  const event_id = e.id.replaceAll("-", "");
+  cached = {
+    endpoint: dsn.origin + "/api" + dsn.pathname + "/envelope/",
+    hrefJson: JSON.stringify(dsn.href),
+  };
+  if (sentryDsnCache.size >= 8) sentryDsnCache.clear();
+  sentryDsnCache.set(raw, cached);
+  return cached;
+}
+
+function stripHyphens(id) {
+  if (
+    id.length === 36 &&
+    id.indexOf("-") === 8 &&
+    id.indexOf("-", 9) === 13 &&
+    id.indexOf("-", 14) === 18 &&
+    id.indexOf("-", 19) === 23 &&
+    id.indexOf("-", 24) === -1
+  ) {
+    return id.slice(0, 8) + id.slice(9, 13) + id.slice(14, 18) + id.slice(19, 23) + id.slice(24);
+  }
+  return id.replaceAll("-", "");
+}
+
+function buildSentryBodyTrusted(dsn, e, environment, releaseJson) {
+  const event_id = stripHyphens(e.id);
+  const ts = Date.now() / 1000;
+  const stage = e.stage || "none";
+  const problem = e.problem || "none";
+  let tags = "";
+  if (e.app_build !== undefined) tags += '"app_build":"' + e.app_build + '"';
+  if (e.tool !== undefined) tags += (tags ? "," : "") + '"tool":"' + e.tool + '"';
+  if (e.surface !== undefined) tags += (tags ? "," : "") + '"surface":"' + e.surface + '"';
+  if (e.stage !== undefined) tags += (tags ? "," : "") + '"stage":"' + e.stage + '"';
+  if (e.browser !== undefined) tags += (tags ? "," : "") + '"browser":"' + e.browser + '"';
+  if (e.model !== undefined) tags += (tags ? "," : "") + '"model":"' + e.model + '"';
+  if (e.client !== undefined) tags += (tags ? "," : "") + '"client":"' + e.client + '"';
+  return (
+    '{"event_id":"' +
+    event_id +
+    '","dsn":' +
+    dsn.hrefJson +
+    '}\n{"type":"event"}\n{"event_id":"' +
+    event_id +
+    '","platform":"javascript","timestamp":' +
+    ts +
+    ',"level":"error","environment":"' +
+    environment +
+    '","release":' +
+    releaseJson +
+    ',"message":"' +
+    e.surface +
+    " / " +
+    e.tool +
+    " / " +
+    e.event +
+    " / " +
+    e.action +
+    " / " +
+    stage +
+    " / " +
+    problem +
+    '","fingerprint":["' +
+    e.surface +
+    '","' +
+    e.tool +
+    '","' +
+    e.event +
+    '","' +
+    e.action +
+    '","' +
+    stage +
+    '","' +
+    problem +
+    '"],"tags":{' +
+    tags +
+    "}}\n"
+  );
+}
+
+function buildSentryBodyUntrusted(dsn, e, environment, release) {
+  const event_id = stripHyphens(e.id);
   const fingerprint = [e.surface, e.tool, e.event, e.action, e.stage || "none", e.problem || "none"];
   const item = {
     event_id,
     platform: "javascript",
     timestamp: Date.now() / 1000,
     level: "error",
-    environment: env.PROBE === "audit" ? "audit" : env.RELEASE_SHA ? "production" : "development",
+    environment,
     release,
     message: fingerprint.join(" / "),
     fingerprint,
@@ -352,17 +764,19 @@ function sentry(env, e, release) {
       client: e.client,
     },
   };
-  return [
-    dsn.origin + "/api" + dsn.pathname + "/envelope/",
-    [JSON.stringify({ event_id, dsn: dsn.href }), '{"type":"event"}', JSON.stringify(item)].join("\n") + "\n",
-  ];
+  return (
+    '{"event_id":' +
+    JSON.stringify(event_id) +
+    ',"dsn":' +
+    dsn.hrefJson +
+    '}\n{"type":"event"}\n' +
+    JSON.stringify(item) +
+    "\n"
+  );
 }
 
-async function deliver(service, build, send) {
+async function sendTelemetry(service, url, body, send) {
   try {
-    const target = build();
-    if (!target) throw Error();
-    const [url, body] = target;
     const r = await send(url, {
       method: "POST",
       body,
@@ -377,102 +791,389 @@ async function deliver(service, build, send) {
   }
 }
 
-export async function sendPostHog(env, events, send = fetch) {
-  if (env.PROBE === "smoke") return;
-  if (!env.POSTHOG_PROJECT_TOKEN || !["us", "eu"].includes(env.POSTHOG_REGION)) return;
-  return deliver(
-    "posthog",
-    () => [
-      "https://" + env.POSTHOG_REGION + ".i.posthog.com/batch/",
-      JSON.stringify({
-        api_key: env.POSTHOG_PROJECT_TOKEN,
-        batch: events.map(({ event, id, visit, data }) => ({
-          event,
-          uuid: id,
-          properties: {
-            ...data,
-            release: env.PROBE === "audit" ? "local" : env.RELEASE_SHA || "local",
-            ...(env.PROBE === "audit" ? { audit_release: env.RELEASE_SHA } : {}),
-            schema: 1,
-            distinct_id: visit,
-            $process_person_profile: false,
-            $geoip_disable: true,
-          },
-        })),
-      }),
-    ],
-    send,
-  );
+export function deliverPostHogRaw(env, body, send = fetch) {
+  if (env.PROBE === "smoke") return RESOLVED;
+  const region = env.POSTHOG_REGION;
+  if (!env.POSTHOG_PROJECT_TOKEN || (region !== "us" && region !== "eu")) return RESOLVED;
+  return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
 }
 
-export async function forward(env, events, send = fetch) {
-  const release = env.RELEASE_SHA || "local";
-  const jobs = [];
-  jobs.push(
-    sendPostHog(
-      env,
-      events.map(({ event, id, visit, ...data }) => ({ event: "td_" + event, id, visit, data })),
-      send,
-    ),
-  );
-  if (env.PROBE !== "smoke" && env.SENTRY_DSN)
-    for (const e of events) {
-      if (e.event === "issue" || ["failed", "timeout", "blocked"].includes(e.action))
-        jobs.push(deliver("sentry", () => sentry(env, e, release), send));
+export function sendPostHog(env, events, send = fetch) {
+  if (env.PROBE === "smoke") return RESOLVED;
+  const token = env.POSTHOG_PROJECT_TOKEN;
+  const region = env.POSTHOG_REGION;
+  if (!token || (region !== "us" && region !== "eu")) return RESOLVED;
+  let body;
+  try {
+    const isAudit = env.PROBE === "audit";
+    const auditRelease = env.RELEASE_SHA;
+    const release = isAudit ? "local" : auditRelease || "local";
+    const n = events.length;
+    const batch = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const item = events[i];
+      batch[i] = {
+        event: item.event,
+        uuid: item.id,
+        properties: isAudit
+          ? {
+              ...item.data,
+              release,
+              audit_release: auditRelease,
+              schema: 1,
+              distinct_id: item.visit,
+              $process_person_profile: false,
+              $geoip_disable: true,
+            }
+          : {
+              ...item.data,
+              release,
+              schema: 1,
+              distinct_id: item.visit,
+              $process_person_profile: false,
+              $geoip_disable: true,
+            },
+      };
     }
-  await Promise.all(jobs);
+    body = JSON.stringify({ api_key: token, batch });
+  } catch {
+    console.warn("Telemetry delivery failed", "posthog", "transport");
+    return RESOLVED;
+  }
+  return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
+}
+
+function serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease) {
+  const n = events.length;
+  const batch = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const e = events[i];
+    const props = {};
+    const keys = Object.keys(e);
+    for (let j = 0; j < keys.length; j++) {
+      const k = keys[j];
+      if (k !== "event" && k !== "id" && k !== "visit") props[k] = e[k];
+    }
+    props.release = phRelease;
+    if (isAudit) props.audit_release = auditRelease;
+    props.schema = 1;
+    props.distinct_id = e.visit;
+    props.$process_person_profile = false;
+    props.$geoip_disable = true;
+    batch[i] = { event: "td_" + e.event, uuid: e.id, properties: props };
+  }
+  return JSON.stringify({ api_key: token, batch });
+}
+
+function serializeTrustedBatch(token, events, phRelease, isAudit, auditRelease) {
+  const suffixHead =
+    '"release":' +
+    JSON.stringify(phRelease) +
+    (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
+    ',"schema":1,"distinct_id":';
+  const suffixTail = ',"$process_person_profile":false,"$geoip_disable":true}}';
+  let out = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    out += (i ? ',{"event":"td_' : '{"event":"td_') + e.event + '","uuid":"' + e.id + '","properties":{';
+    const keys = Object.keys(e);
+    let sep = false;
+    for (let j = 0; j < keys.length; j++) {
+      const k = keys[j];
+      if (k === "event" || k === "id" || k === "visit") continue;
+      const v = e[k];
+      if (v === undefined) continue;
+      if (sep) out += ",";
+      sep = true;
+      out += keyJsonPrefix.get(k) + (typeof v === "string" ? '"' + v + '"' : v);
+    }
+    out += (sep ? "," : "") + suffixHead + '"' + e.visit + '"' + suffixTail;
+  }
+  return out + "]}";
+}
+
+function serializeUntrustedBatch(token, events, phRelease, isAudit, auditRelease) {
+  const suffixHead =
+    '"release":' +
+    JSON.stringify(phRelease) +
+    (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
+    ',"schema":1,"distinct_id":';
+  const suffixTail = ',"$process_person_profile":false,"$geoip_disable":true}}';
+  let out = '{"api_key":' + JSON.stringify(token) + ',"batch":[';
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    if (!e || typeof e !== "object") {
+      return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
+    }
+    const ev = "td_" + e.event;
+    out += (i ? ',{"event":' : '{"event":') + JSON.stringify(ev);
+    if (e.id !== undefined) out += ',"uuid":' + JSON.stringify(e.id);
+    out += ',"properties":{';
+    const keys = Object.keys(e);
+    let sep = false;
+    for (let j = 0; j < keys.length; j++) {
+      const k = keys[j];
+      if (k === "event" || k === "id" || k === "visit") continue;
+      if (posthogSuffixKeys.has(k)) {
+        return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
+      }
+      const v = e[k];
+      if (v === undefined) continue;
+      const t = typeof v;
+      if (t === "function" || t === "symbol" || t === "bigint") {
+        return serializeCollectorBatchFallback(token, events, phRelease, isAudit, auditRelease);
+      }
+      if (sep) out += ",";
+      sep = true;
+      const kp = keyJsonPrefix.get(k);
+      const keyPart = kp !== undefined ? kp : JSON.stringify(k) + ":";
+      if (t === "string") {
+        out += keyPart + JSON.stringify(v);
+      } else if (t === "number") {
+        out += keyPart + (Number.isFinite(v) ? v : "null");
+      } else if (t === "boolean") {
+        out += keyPart + (v ? "true" : "false");
+      } else {
+        out += keyPart + JSON.stringify(v);
+      }
+    }
+    const visitJson = e.visit === undefined ? undefined : JSON.stringify(e.visit);
+    if (visitJson === undefined) {
+      out +=
+        (sep ? "," : "") +
+        '"release":' +
+        JSON.stringify(phRelease) +
+        (isAudit && auditRelease !== undefined ? ',"audit_release":' + JSON.stringify(auditRelease) : "") +
+        ',"schema":1,"$process_person_profile":false,"$geoip_disable":true}}';
+    } else {
+      out += (sep ? "," : "") + suffixHead + visitJson + suffixTail;
+    }
+  }
+  return out + "]}";
+}
+
+function forwardTrusted(env, events) {
+  if (env.PROBE === "smoke") return RESOLVED;
+  const token = env.POSTHOG_PROJECT_TOKEN;
+  const region = env.POSTHOG_REGION;
+  const canPostHog = Boolean(token && (region === "us" || region === "eu"));
+  const canSentry = Boolean(env.SENTRY_DSN);
+  if (!canPostHog && !canSentry) return RESOLVED;
+
+  const isAudit = env.PROBE === "audit";
+  const auditRelease = env.RELEASE_SHA;
+  const release = auditRelease || "local";
+  let phJob = null;
+  if (canPostHog) {
+    try {
+      const body = serializeTrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
+      phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, fetch);
+    } catch {
+      console.warn("Telemetry delivery failed", "posthog", "transport");
+    }
+  }
+
+  let jobs = null;
+  if (canSentry) {
+    let dsn;
+    let dsnResolved = false;
+    const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
+    let releaseJson;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      const act = e.action;
+      if (e.event === "issue" || act === "failed" || act === "timeout" || act === "blocked") {
+        try {
+          if (!dsnResolved) {
+            dsn = parseSentryDsn(env.SENTRY_DSN);
+            dsnResolved = true;
+            if (dsn) releaseJson = JSON.stringify(release);
+          }
+          if (!dsn) throw Error();
+          const body = buildSentryBodyTrusted(dsn, e, sentryEnv, releaseJson);
+          if (!jobs) jobs = phJob ? [phJob] : [];
+          jobs.push(sendTelemetry("sentry", dsn.endpoint, body, fetch));
+        } catch {
+          console.warn("Telemetry delivery failed", "sentry", "transport");
+        }
+      }
+    }
+  }
+
+  if (jobs) return Promise.all(jobs).then(() => undefined);
+  return phJob || RESOLVED;
+}
+
+export function forward(env, events, send = fetch) {
+  if (env.PROBE === "smoke") return RESOLVED;
+  const token = env.POSTHOG_PROJECT_TOKEN;
+  const region = env.POSTHOG_REGION;
+  const canPostHog = Boolean(token && (region === "us" || region === "eu"));
+  const canSentry = Boolean(env.SENTRY_DSN);
+  if (!canPostHog && !canSentry) return RESOLVED;
+
+  const isAudit = env.PROBE === "audit";
+  const auditRelease = env.RELEASE_SHA;
+  const release = auditRelease || "local";
+  let phJob = null;
+  if (canPostHog) {
+    try {
+      const body = serializeUntrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
+      phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
+    } catch {
+      console.warn("Telemetry delivery failed", "posthog", "transport");
+    }
+  }
+
+  let jobs = null;
+  if (canSentry) {
+    let dsn;
+    let dsnResolved = false;
+    const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      const act = e.action;
+      if (e.event === "issue" || act === "failed" || act === "timeout" || act === "blocked") {
+        try {
+          if (!dsnResolved) {
+            dsn = parseSentryDsn(env.SENTRY_DSN);
+            dsnResolved = true;
+          }
+          if (!dsn) throw Error();
+          const body = buildSentryBodyUntrusted(dsn, e, sentryEnv, release);
+          if (!jobs) jobs = phJob ? [phJob] : [];
+          jobs.push(sendTelemetry("sentry", dsn.endpoint, body, send));
+        } catch {
+          console.warn("Telemetry delivery failed", "sentry", "transport");
+        }
+      }
+    }
+  }
+
+  if (jobs) return Promise.all(jobs).then(() => undefined);
+  return phJob || RESOLVED;
+}
+
+function sameOrigin(url, origin) {
+  let start = 0;
+  if (url.startsWith("https://")) start = 8;
+  else if (url.startsWith("http://")) start = 7;
+  else return origin === new URL(url).origin;
+  let end = url.indexOf("/", start);
+  if (end === -1) end = url.length;
+  if (end <= start) return origin === new URL(url).origin;
+  const last = url.charCodeAt(end - 1);
+  if (last < 97 || last > 122) return origin === new URL(url).origin;
+  let prevDot = false;
+  for (let i = start; i < end; i++) {
+    const c = url.charCodeAt(i);
+    if (c === 46) {
+      if (prevDot || i === start) return origin === new URL(url).origin;
+      prevDot = true;
+    } else if ((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45) {
+      prevDot = false;
+    } else {
+      return origin === new URL(url).origin;
+    }
+  }
+  return origin.length === end && url.startsWith(origin);
+}
+
+let cachedPanelOriginsRaw;
+let cachedPanelOriginsSet;
+function isAllowedPanelOrigin(raw, origin) {
+  if (typeof raw !== "string" || !raw) return false;
+  if (raw !== cachedPanelOriginsRaw) {
+    cachedPanelOriginsRaw = raw;
+    cachedPanelOriginsSet = new Set(raw.split(","));
+  }
+  return cachedPanelOriginsSet.has(origin);
 }
 
 export async function collect(request, env, ctx) {
+  if (env?.APP_METRICS !== "on") return new Response(null, { status: 404, headers: NO_STORE_HEADERS });
   const origin = request.headers.get("origin");
-  const panel = origin !== new URL(request.url).origin;
-  const allowed =
-    origin &&
-    origin !== "null" &&
-    (!panel || (origin.startsWith("https://") && env?.PANEL_ORIGINS?.split(",").includes(origin)));
-  const headers = { "Cache-Control": "no-store", Vary: "Origin" };
-  const reply = (status) => new Response(null, { status, headers });
-  if (env?.APP_METRICS !== "on") return reply(404);
-  if (!allowed) return reply(403);
-  headers["Access-Control-Allow-Origin"] = origin;
-  if (request.method === "OPTIONS") {
-    headers["Access-Control-Max-Age"] = "600";
-    headers["Access-Control-Allow-Methods"] = "POST";
-    headers["Access-Control-Allow-Headers"] = "content-type";
-    return reply(204);
+  if (!origin || origin === "null") return new Response(null, { status: 403, headers: NO_STORE_HEADERS });
+  const panel = !sameOrigin(request.url, origin);
+  if (panel && (!origin.startsWith("https://") || !isAllowedPanelOrigin(env.PANEL_ORIGINS, origin))) {
+    return new Response(null, { status: 403, headers: NO_STORE_HEADERS });
   }
-  if (request.method !== "POST") return reply(405);
-  if (request.headers.get("content-type") !== "application/json") return reply(415);
-  if (!env.EVENT_LIMIT && env.RELEASE_SHA) return reply(503);
+  const method = request.method;
+  if (method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Cache-Control": "no-store",
+        Vary: "Origin",
+        "Access-Control-Allow-Origin": origin,
+        "Access-Control-Max-Age": "600",
+        "Access-Control-Allow-Methods": "POST",
+        "Access-Control-Allow-Headers": "content-type",
+      },
+    });
+  }
+  const headers = { "Cache-Control": "no-store", Vary: "Origin", "Access-Control-Allow-Origin": origin };
+  if (method !== "POST") return new Response(null, { status: 405, headers });
+  if (request.headers.get("content-type") !== "application/json") return new Response(null, { status: 415, headers });
+  if (!env.EVENT_LIMIT && env.RELEASE_SHA) return new Response(null, { status: 503, headers });
   if (
     env.EVENT_LIMIT &&
     !(await env.EVENT_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") || "local" })).success
   )
-    return reply(429);
-  if (!request.body) return reply(400);
+    return new Response(null, { status: 429, headers });
+  if (!request.body) return new Response(null, { status: 400, headers });
   const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let text = "",
-    bytes = 0;
   try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if ((bytes += value.length) > 8192) {
-        void reader.cancel();
-        return reply(413);
-      }
-      text += decoder.decode(value, { stream: true });
+    const first = await reader.read();
+    if (first.done) return new Response(null, { status: 400, headers });
+    const firstVal = first.value;
+    let bytes = firstVal.length;
+    if (bytes > 8192) {
+      void reader.cancel();
+      return new Response(null, { status: 413, headers });
     }
-    const events = JSON.parse(text + decoder.decode());
-    if (!Array.isArray(events) || !events.length || events.length > 8) return reply(400);
-    const accepted = events.filter(e => validEvent(e) && (e.surface === "panel") === panel);
-    if (!accepted.length) return reply(400);
+    let text;
+    const second = await reader.read();
+    if (second.done) {
+      text = utf8Decoder.decode(firstVal);
+    } else {
+      const secondVal = second.value;
+      if (bytes + secondVal.length > 8192) {
+        void reader.cancel();
+        return new Response(null, { status: 413, headers });
+      }
+      const buf = new Uint8Array(8192);
+      buf.set(firstVal, 0);
+      buf.set(secondVal, bytes);
+      bytes += secondVal.length;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const len = value.length;
+        if (bytes + len > 8192) {
+          void reader.cancel();
+          return new Response(null, { status: 413, headers });
+        }
+        buf.set(value, bytes);
+        bytes += len;
+      }
+      text = utf8Decoder.decode(buf.subarray(0, bytes));
+    }
+    const events = JSON.parse(text);
+    if (!Array.isArray(events) || !events.length || events.length > 8) return new Response(null, { status: 400, headers });
+    const accepted = [];
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && validEvent(e)) {
+        accepted.push(e);
+      }
+    }
+    if (!accepted.length) return new Response(null, { status: 400, headers });
     headers["Access-Control-Expose-Headers"] = "X-Accepted-Events";
     headers["X-Accepted-Events"] = String(accepted.length);
-    ctx.waitUntil(forward(env, accepted));
-    return reply(202);
+    ctx.waitUntil(schemaStringsSafe ? forwardTrusted(env, accepted) : forward(env, accepted));
+    return new Response(null, { status: 202, headers });
   } catch {
-    return reply(400);
+    return new Response(null, { status: 400, headers });
   }
 }
