@@ -6,7 +6,7 @@ test("@site @examples play local examples on demand, one at a time", async ({ pa
   page.on("request", request => {
     if (request.resourceType() === "media") audio.push(request.url());
   });
-  await page.goto("/#drawer");
+  await page.goto("/?classic=1#drawer");
   const group = page.locator("#liveGroup");
   await expect(group.locator(".card-preview:visible")).toHaveCount(5);
   await expect(group.locator("[data-app=transcribe] .clip-transcript")).toContainText("Now we have a studio.");
@@ -16,7 +16,7 @@ test("@site @examples play local examples on demand, one at a time", async ({ pa
     await page.waitForFunction(() => !player.paused && player.currentTime > 0);
     await expect(group.locator("[data-playing]")).toHaveCount(1);
     await expect(group.locator("[data-playing]")).toHaveAccessibleName("Stop " + name);
-    await expect(page).toHaveURL(/\/#drawer$/);
+    await expect(page).toHaveURL(/\/\?classic=1#drawer$/);
   }
   await page.locator("#toolSearch").fill("remove background");
   expect(await page.evaluate(() => player.paused)).toBe(true);
@@ -32,7 +32,7 @@ test("@site @examples play local examples on demand, one at a time", async ({ pa
 
 test("@site @examples @mobile scroll through five demos and compare by touch and keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
-  await page.goto("/#drawer");
+  await page.goto("/?classic=1#drawer");
   const cards = page.locator(".feature");
   await expect(cards).toHaveCount(5);
   for (const card of await cards.all()) {
@@ -63,7 +63,7 @@ test("@site @examples @mobile scroll through five demos and compare by touch and
 });
 
 test("@site @examples voice sample follows the spoken line and resets on stop", async ({ page }) => {
-  await page.goto("/#show-voice");
+  await page.goto("/?classic=1#show-voice");
   const preview = page.locator("#preview-voice");
   const lines = preview.locator(".script-line span");
   await expect(lines.first()).toBeVisible();
@@ -76,7 +76,7 @@ test("@site @examples voice sample follows the spoken line and resets on stop", 
 
 test("@site @examples comparison motion yields to touch and respects reduced motion", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/#show-cutout");
+  await page.goto("/?classic=1#show-cutout");
   const cutout = page.locator("#preview-cutout input");
   await expect.poll(() => cutout.inputValue()).not.toBe("50");
   await cutout.press("End");
@@ -93,7 +93,7 @@ test("@site @examples missing assets leave working links and let visitors retry 
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.route("**/examples/headphones.webp", route => route.abort());
   await page.route("**/examples/speech/v1/af_heart-radio.mp3", route => route.abort(), { times: 1 });
-  await page.goto("/#drawer");
+  await page.goto("/?classic=1#drawer");
   await page.locator("#show-cutout").scrollIntoViewIfNeeded();
   await expect(page.locator("#preview-cutout")).toHaveAttribute("hidden", "");
   const play = page.getByRole("button", { name: "Play voiceover sample" });

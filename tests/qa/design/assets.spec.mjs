@@ -46,7 +46,7 @@ async function checkFileControls(page, panel, chooseName) {
 }
 
 test("@design @mobile home search opens Transcribe without fonts or WebP at 390px", async ({ page }) => {
-  const models = await openWithoutAssets(page, "/#drawer");
+  const models = await openWithoutAssets(page, "/?classic=1#drawer");
   const search = page.locator("#toolSearch");
   await onScreen(page, search);
   await search.fill("moonshine");

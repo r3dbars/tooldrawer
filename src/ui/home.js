@@ -1,3 +1,4 @@
+import { copySetupText } from "./setup-copy.js";
 import { initPreviews } from "./card-previews.js";
 import { startMetrics, metric } from "./metrics.js";
 import { websiteApps, exactApp } from "../website.js";
@@ -85,24 +86,7 @@ import { classifyIntent } from "../tools/intent-category.js";
   }
 
   /* Copy buttons */
-  async function copyText(text) {
-    try {
-      if (navigator.clipboard && isSecureContext) return await navigator.clipboard.writeText(text);
-    } catch { /* Try the selection fallback before asking for a manual copy. */ }
-    const active = doc.activeElement;
-    const ta = doc.createElement("textarea");
-    ta.value = text;
-    ta.setAttribute("readonly", "");
-    ta.style.cssText = "position:fixed;top:-1000px;opacity:0";
-    doc.body.appendChild(ta);
-    try {
-      ta.select();
-      if (!doc.execCommand("copy")) throw new Error("copy failed");
-    } finally {
-      doc.body.removeChild(ta);
-      active?.focus?.({ preventScroll: true });
-    }
-  }
+  const copyText = text => copySetupText(text, doc.body);
   function flash(btn) {
     const label = btn.querySelector("[data-label]") || btn;
     if (!btn.hasAttribute("data-orig")) btn.setAttribute("data-orig", label.textContent);

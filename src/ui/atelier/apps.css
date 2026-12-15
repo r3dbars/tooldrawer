@@ -84,7 +84,7 @@
     color: var(--text);
   }
   .standalone .switcher .sw-ico img {
-    filter: none;
+    filter: var(--glyph);
     transform: none;
   }
   .standalone .sw-chev {
@@ -219,6 +219,24 @@
     box-shadow: inset 0 0 0 1px var(--line-strong);
   }
 
+  .standalone .studio :is(input:not([type="range"]), textarea, select) {
+    border-color: var(--line-strong);
+  }
+  .standalone .studio :is(input, textarea, select):focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 1px;
+  }
+  .standalone :is(.studio-btn.retry, #tx-retry) {
+    color: var(--text);
+    box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  .standalone .host-save {
+    box-shadow: none;
+  }
+  .standalone .host-save::backdrop {
+    background: #11111466;
+  }
+
   /* Tool switcher, connection sheet and supporting copy. */
   .standalone :is(.drawer, .modal) {
     background: #11111466;
@@ -233,6 +251,26 @@
   }
   .standalone .dr-item[aria-current="true"] {
     box-shadow: inset 0 0 0 1px var(--line-strong);
+  }
+  /* Invert the active category so it stays distinct where narrow layouts drop the ring. */
+  .standalone .dr-cat[aria-pressed="true"] {
+    background: var(--text);
+    color: var(--card);
+  }
+  .standalone .dr-cat[aria-pressed="true"] .n {
+    color: inherit;
+  }
+  .standalone .dz-ring i {
+    background: var(--text);
+    box-shadow: 0 0 0 4px var(--well);
+  }
+  /* Errors keep a warm edge and their alert role; the box itself stays neutral. */
+  .standalone .err {
+    background: var(--card-2);
+    box-shadow:
+      inset 0 0 0 1px var(--line-strong),
+      inset 3px 0 0 var(--signal-ink);
+    color: var(--text);
   }
   .standalone :is(.js-notice, #tool-guide) {
     color: var(--soft);
@@ -285,5 +323,29 @@
       :is([data-panel="voice"], [data-panel="transcribe"], [data-panel="youtube"]):not([hidden])
     ) {
     --page-width: 624px;
+  }
+}
+@media screen {
+  body.standalone {
+    --glyph: grayscale(1) contrast(1.15);
+  }
+  .standalone .dr-ico img {
+    filter: var(--glyph);
+  }
+  html[data-theme="dark"] body.standalone {
+    --glyph: grayscale(1) invert(1);
+  }
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) body.standalone {
+      --glyph: grayscale(1) invert(1);
+    }
+  }
+}
+
+/* A chat host resizes the frame to the reported height. Keep the padding
+   stable when the frame crosses the compact player height threshold. */
+@media screen {
+  body.td-theme .app [data-panel="voice"] .script-sheet :is(#v-editor, #v-reader) {
+    padding: 10px 12px 4px;
   }
 }

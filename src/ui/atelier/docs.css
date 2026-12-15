@@ -1,0 +1,298 @@
+/* Docs code examples, tables and copy buttons. Loaded after the inline page styles. */
+.content {
+  --doc-bg: #fff;
+  --doc-fg: #272729;
+  --doc-mid: #545457;
+  --doc-dim: #6b6b70;
+  --doc-line: #e7e7e8;
+  --doc-panel: #f6f6f7;
+  --doc-hover: #ededee;
+  --doc-gold: #b78c0f;
+  --doc-glow: #f2cf3b65;
+  --doc-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  .content {
+    --doc-bg: #101011;
+    --doc-fg: #eeeef0;
+    --doc-mid: #c0c0c5;
+    --doc-dim: #a3a3a8;
+    --doc-line: #303035;
+    --doc-panel: #1c1c1e;
+    --doc-hover: #2b2b2f;
+    --doc-gold: #efc95e;
+    --doc-glow: #ffcf3940;
+  }
+}
+
+/* Inline code */
+.content :not(pre, .codebox) > code {
+  font: 450 0.86em/1.5 var(--doc-mono);
+  letter-spacing: 0;
+  color: var(--doc-fg);
+  background: var(--doc-panel);
+  border: 1px solid var(--doc-line);
+  border-radius: 5px;
+  padding: 1px 5px;
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Copyable code rows */
+.content .codebox {
+  position: relative;
+  gap: 8px 12px;
+  margin-top: 14px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--doc-line);
+  border-radius: 10px;
+  background: var(--doc-panel);
+  box-shadow: none;
+  transition: border-color 0.2s;
+}
+/* Fine gold rule on the leading edge */
+.content .codebox::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 10px;
+  bottom: 10px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--doc-gold);
+  opacity: 0.55;
+  transition: opacity 0.2s;
+}
+.content .codebox:hover::before,
+.content .codebox:focus-within::before {
+  opacity: 1;
+}
+.content .codebox:focus-within {
+  border-color: color-mix(in srgb, var(--doc-gold) 45%, var(--doc-line));
+}
+.content .codebox code {
+  min-width: 0;
+  padding: 6px 0;
+  font: 450 13px/1.55 var(--doc-mono);
+  letter-spacing: 0;
+  color: var(--doc-fg);
+  background: none;
+  border: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.content .codebox code::selection {
+  color: var(--doc-fg);
+  background: var(--doc-glow);
+}
+
+/* Copy button: quiet outline, gold flash that fades after the press */
+.content .copy {
+  flex: none;
+  min-width: 0;
+  min-height: 36px;
+  height: auto;
+  padding: 0 13px;
+  gap: 7px;
+  border: 1px solid var(--doc-line);
+  border-radius: 8px;
+  background: var(--doc-bg);
+  color: var(--doc-fg);
+  box-shadow: 0 0 0 0 transparent;
+  filter: none;
+  font: 510 14px/1.2 Inter, system-ui, sans-serif;
+  letter-spacing: -0.012em;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background 0.15s,
+    border-color 0.15s,
+    color 0.15s,
+    scale 0.15s,
+    box-shadow 0.7s ease-out;
+}
+.content .copy.command {
+  min-width: 0;
+}
+.content .copy::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+  box-shadow: 2.5px -2.5px 0 -1px var(--doc-bg), 2.5px -2.5px 0 0.5px currentColor;
+  opacity: 0.7;
+}
+@media (hover: hover) {
+  .content .copy:hover {
+    background: var(--doc-hover);
+    border-color: var(--doc-line);
+    color: var(--doc-fg);
+  }
+  .content .copy:hover::before {
+    box-shadow: 2.5px -2.5px 0 -1px var(--doc-hover), 2.5px -2.5px 0 0.5px currentColor;
+  }
+}
+.content .copy:active {
+  scale: 0.96;
+  transform: none;
+  border-color: var(--doc-gold);
+  box-shadow: 0 0 0 3px var(--doc-glow);
+  transition-duration: 0.15s, 0.05s, 0.15s, 0.1s, 0s;
+}
+.content .copy:focus-visible {
+  outline: 2px solid var(--doc-mid);
+  outline-offset: 2px;
+}
+
+/* Fallback message when the clipboard is unavailable */
+.content .copy-status {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--doc-dim);
+}
+.content .copy-status:not(:empty)::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  margin: 0 8px 2px 2px;
+  border-radius: 50%;
+  background: var(--doc-gold);
+}
+.content .copy-status:empty {
+  margin: 0;
+}
+
+/* Multi-line code examples */
+.content pre {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border: 1px solid var(--doc-line);
+  border-radius: 10px;
+  background: var(--doc-panel);
+  font: 450 13px/1.6 var(--doc-mono);
+  letter-spacing: 0;
+  color: var(--doc-fg);
+  overflow-x: auto;
+  tab-size: 2;
+  scrollbar-width: thin;
+  scrollbar-color: var(--doc-line) transparent;
+}
+.content pre:focus-visible {
+  outline: 2px solid var(--doc-mid);
+  outline-offset: 2px;
+}
+.content pre code {
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  white-space: pre;
+}
+
+/* Tables */
+.content table {
+  width: 100%;
+  margin: 18px 0;
+  border-collapse: collapse;
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.content caption {
+  caption-side: top;
+  text-align: left;
+  padding-bottom: 8px;
+  font-size: 13px;
+  color: var(--doc-dim);
+}
+.content th,
+.content td {
+  padding: 9px 12px 9px 0;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--doc-line);
+  overflow-wrap: anywhere;
+}
+.content th:last-child,
+.content td:last-child {
+  padding-right: 0;
+}
+.content thead th {
+  font-size: 12px;
+  font-weight: 540;
+  letter-spacing: 0.02em;
+  color: var(--doc-dim);
+  border-bottom: 1px solid var(--doc-gold);
+}
+.content tbody th {
+  font-weight: 540;
+  color: var(--doc-fg);
+}
+.content tbody tr {
+  transition: background 0.15s;
+}
+@media (hover: hover) {
+  .content tbody tr:hover {
+    background: var(--doc-panel);
+  }
+}
+.content td code,
+.content th code {
+  font-size: 12px;
+}
+
+/* Touch and narrow screens */
+@media (pointer: coarse) {
+  .content .copy {
+    min-height: 44px;
+  }
+}
+@media (max-width: 420px) {
+  .content .codebox {
+    padding: 10px;
+    gap: 8px;
+  }
+  .content .codebox::before {
+    top: 14px;
+    bottom: auto;
+    height: 18px;
+  }
+  .content .codebox code {
+    font-size: 12px;
+  }
+  .content .copy {
+    width: 100%;
+  }
+  .content table {
+    font-size: 13px;
+  }
+  .content th,
+  .content td {
+    padding-right: 8px;
+  }
+}
+
+@media (forced-colors: active) {
+  .content .codebox::before,
+  .content .copy-status:not(:empty)::before {
+    background: CanvasText;
+  }
+  .content .copy {
+    border-color: ButtonText;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .content .codebox,
+  .content .codebox::before,
+  .content .copy,
+  .content tbody tr {
+    transition: none;
+  }
+  .content .copy:active {
+    scale: none;
+  }
+}

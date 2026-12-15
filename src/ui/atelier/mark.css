@@ -20,3 +20,14 @@
   pointer-events: none;
 }
 .atelier-name > span { display: block; }
+
+nav a[aria-label="ToolDrawer home"] {
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+  background: none;
+}
+nav a[aria-label="ToolDrawer home"] .atelier-name > svg { width: .73em; height: .73em }
+@media (max-width:380px) { nav .atelier-name { font-size:18px } }

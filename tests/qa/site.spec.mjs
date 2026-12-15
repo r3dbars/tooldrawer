@@ -6,7 +6,7 @@ const apps = Object.keys(websiteApps).map(toolById);
 
 test("@site @mobile five full-screen demos and a shortcut to every app", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/?classic=1");
   await page.locator(".welcome[data-drawer]").waitFor();
   await page.evaluate(() => document.fonts.ready);
   const cards = page.locator(".feature");
@@ -32,7 +32,7 @@ test("@site @mobile five full-screen demos and a shortcut to every app", async (
 });
 
 test("@site @mobile landing, search, help, connect and docs", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?classic=1");
   await fits(page);
   await expect(page.locator("#story")).toBeHidden();
   await expect(page.locator(".welcome h1")).toHaveText("Give your AI a tool drawer.");

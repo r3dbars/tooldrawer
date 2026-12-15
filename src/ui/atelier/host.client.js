@@ -19,14 +19,19 @@ function send(data) {
   panel.contentWindow.postMessage({ jsonrpc: "2.0", ...data }, location.origin);
 }
 function receiveFile(resource) {
-  const file = resource.blob ? Uint8Array.from(atob(resource.blob), (c) => c.charCodeAt(0)) : resource.text;
+  const name = decodeURIComponent(String(resource?.uri || "").split("/").pop() || "");
+  const file =
+    typeof resource?.blob === "string"
+      ? Uint8Array.from(atob(resource.blob), (c) => c.charCodeAt(0))
+      : resource?.text;
+  if (!name || (typeof file !== "string" && !(file instanceof Uint8Array))) throw Error("No file contents");
   const link = document.createElement("a");
   if (fileURL) URL.revokeObjectURL(fileURL);
-  fileURL = URL.createObjectURL(new Blob([file], { type: resource.mimeType }));
+  fileURL = URL.createObjectURL(new Blob([file], { type: resource.mimeType || "application/octet-stream" }));
   link.href = fileURL;
-  link.download = decodeURIComponent(resource.uri.split("/").pop());
-  link.textContent = "Download " + link.download;
-  receipt.replaceChildren("File received by the simulated chat. ", link);
+  link.download = name;
+  link.textContent = "Download " + name + " again";
+  receipt.replaceChildren("The simulated chat received " + name + " and started a browser download. ", link);
   link.click();
 }
 addEventListener("message", (event) => {
@@ -36,13 +41,14 @@ addEventListener("message", (event) => {
     event.data?.jsonrpc !== "2.0"
   )
     return;
-  const { method, params, id } = event.data;
+  const { method, id } = event.data;
+  const params = event.data.params || {};
   if (method === "ui/notifications/initialized") {
     send({ method: "ui/notifications/tool-result", params: offer });
     return;
   }
-  if (method === "ui/notifications/size-changed" && Number.isFinite(params.height)) {
-    if (params.height > 0)
+  if (method === "ui/notifications/size-changed") {
+    if (Number.isFinite(params.height) && params.height > 0)
       panel.style.height = Math.min(1200, Math.max(240, Math.ceil(params.height))) + "px";
     return;
   }
@@ -57,12 +63,20 @@ addEventListener("message", (event) => {
     };
   } else if (method === "ui/download-file") {
     try {
-      receiveFile(params.contents[0].resource);
+      receiveFile(params.contents?.[0]?.resource);
     } catch {
+      receipt.textContent = "The simulated chat could not read that file. Nothing was downloaded.";
       result = { isError: true };
     }
   } else if (method === "ui/update-model-context") {
-    receipt.textContent = "Shared with this simulated chat only. " + (params.content?.[0]?.text || "");
+    const text = params.content?.find?.((part) => part?.type === "text")?.text;
+    if (typeof text === "string" && text) {
+      receipt.textContent = "Shared with this simulated chat only. No assistant received it. " + text;
+    } else if (params.structuredContent != null) {
+      receipt.textContent = "Shared structured results with this simulated chat only. No assistant received them.";
+    } else {
+      result = { isError: true };
+    }
   } else if (method !== "ping") {
     send({ id, error: { code: -32601, message: "Unavailable in this preview" } });
     return;

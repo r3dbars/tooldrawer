@@ -32,12 +32,12 @@
     </div>
     <div id="chooser" role="group" aria-label="Choose a demo"></div>
     <div id="demo"></div>
-    <noscript><a href="/voice">Text to Speech</a> · <a href="/transcribe">Speech to Text</a> · <a href="/cutout">Background Remover</a> · <a href="/clean-audio">Audio Enhancer</a> · <a href="/upscale">Image Upscaler</a></noscript>
+    <noscript><style>#stage, [data-search], .actions .secondary{display:none}</style></noscript>
   </section>
   <section id="drawer">
     <div class="bar"><h2>Featured tools</h2><a class="subtle" href="/tools">See all {{count}} <span aria-hidden="true">→</span></a></div>
-    <div id="collection"></div>
-    <a href="/youtube" class="item"><svg class="yt" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9v6l5-3z"/></svg><span>YouTube Transcript<small>Find a quote in a video and jump to it.</small></span><span class="format">TXT</span><span class="launch">↗</span></a>
+    <div id="collection"><!--cards--></div>
+    <a href="/youtube" data-tool-card data-tool="youtube" class="item"><svg class="yt" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="4"/><path d="M10 9v6l5-3z"/></svg><span>YouTube Transcript<small>Find a quote in a video and jump to it.</small></span><span class="format">TXT</span><span class="launch">↗</span></a>
   </section>
   <section id="faq">
     <div class="bar"><h2>Questions</h2><a class="subtle" href="/docs">Docs ↗</a></div>
@@ -45,8 +45,8 @@
     <details><summary>Why does the first run take longer?</summary><p>Your browser downloads the model a tool needs. It can reuse that model on later visits, as long as it’s still in your browser’s cache.</p></details>
     <details><summary>Can I use these tools in chat?</summary><p>Yes. <a href="#add-chatgpt">Add ToolDrawer to ChatGPT</a> or <a href="#add-claude">connect it to Claude</a> and ask for a tool by name. Your chat app may require a paid plan.</p></details>
   </section>
-  <footer><div><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/pro">Pro</a><a href="mailto:hello@tooldrawer.app">Contact</a><a href="#top">Back to top ↑</a></div>
-    <!--signature-->
+  <footer><div><a href="/docs">Docs</a><a href="/privacy">Privacy</a><a href="/support">Support</a><a href="/terms">Terms</a><a href="/pro">Pro</a><a href="mailto:hello@tooldrawer.app">Contact</a><a href="#top">Back to top ↑</a></div>
+    <small>© {{year}} ToolDrawer</small><!--signature-->
   </footer>
 </main>
 <dialog id="find" aria-label="Find a tool">

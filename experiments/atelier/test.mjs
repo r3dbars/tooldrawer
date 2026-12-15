@@ -7,7 +7,22 @@ import { widths } from "./widths.mjs";
 import { checkSearch } from "./search-check.mjs";
 import { checkDirectory } from "./directory-check.mjs";
 
-const base = "http://127.0.0.1:9366";
+// ATELIER_URL points the checks at another local Worker, such as
+// http://127.0.0.1:8787. Only an IPv4 loopback origin with an explicit port
+// is accepted, so a typo can never send synthetic traffic to a public site.
+function loopbackBase(value = "http://127.0.0.1:9366") {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`ATELIER_URL is not a URL: ${value}`);
+  }
+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port ||
+      url.username || url.password || url.pathname !== "/" || url.search || url.hash)
+    throw new Error(`ATELIER_URL must look like http://127.0.0.1:<port>, got ${value}`);
+  return url.origin;
+}
+const base = loopbackBase(process.env.ATELIER_URL || undefined);
 const browser = await chromium.launch({ channel: "chrome" });
 async function check(name, fn, options = {}) {
   const page = await browser.newPage({ serviceWorkers: "block", ...options });

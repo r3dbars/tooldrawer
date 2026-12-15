@@ -1,3 +1,5 @@
+import { homepage, stylePage, compareApps, withDemoSettings } from "./site.js";
+import * as build from "./html.generated.js";
 import { mcpAnalytics } from "./mcp-analytics.js";
 import { collect, observeDiscovery, observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
@@ -1322,19 +1324,20 @@ function getToolsJsonBytes(site) {
   return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
 }
 
-// renderLandingPage returns its cached string until the footer year changes.
-function getLandingHtmlBytes(site) {
-  const html = renderLandingPage(site);
-  const cached = landingHtmlCache.get(site);
-  if (cached !== undefined && cached.html === html) return cached.bytes;
-  return boundedSet(landingHtmlCache, site, { html, bytes: UTF8_ENCODER.encode(html) }).bytes;
+function getLandingHtmlBytes(site, tour) {
+  const key = (tour ? "tour:" : "site:") + site;
+  const year = new Date(Date.now()).getUTCFullYear();
+  const cached = landingHtmlCache.get(key);
+  if (cached?.year === year) return cached.bytes;
+  const html = tour || !build.DESIGN ? renderLandingPage(site) : homepage(site, year);
+  return boundedSet(landingHtmlCache, key, { year, bytes: UTF8_ENCODER.encode(html) }).bytes;
 }
 
 function getStaticPageHtmlBytes(site, pathname, renderFn) {
   const key = site + "\0" + pathname;
   const cached = staticPageCache.get(key);
   if (cached !== undefined) return cached;
-  return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(renderFn(site)), MAX_ORIGINS * 5);
+  return boundedSet(staticPageCache, key, UTF8_ENCODER.encode(stylePage(renderFn(site), pathname)), MAX_ORIGINS * 5);
 }
 
 function getToolHtmlBytes(site, pathname) {
@@ -1412,7 +1415,7 @@ async function getHealthJsonBytes(origin, release) {
   return boundedSet(healthCache, key, bytes);
 }
 
-export default {
+const worker = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === "www.tooldrawer.app") {
@@ -1532,7 +1535,10 @@ export default {
             if (env?.MCP_METRICS === "on") observeDiscovery(env, "/", method, resourceHost(request), "home");
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
-          return new Response(isHead ? null : getLandingHtmlBytes(site), HOME_HTML_INIT);
+          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1"), HOME_HTML_INIT);
+
+        case "/compare-apps":
+          return isHead ? new Response(null, HTML_NO_STORE_INIT) : compareApps(url, worker);
 
         case "/health": {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
@@ -1607,7 +1613,9 @@ export default {
           return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
         }
         return new Response(
-          isHead ? null : getToolHtmlBytes(site, pathname),
+          isHead ? null : url.searchParams.get("comparison") === "1"
+            ? withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site))
+            : getToolHtmlBytes(site, pathname),
           TOOL_HTML_INITS.get(pathname)
         );
       }
@@ -1642,3 +1650,5 @@ export default {
     return new Response("Not Found", CORS_404_INIT);
   },
 };
+
+export default worker;

@@ -33,7 +33,7 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
   await expect(choice).not.toBeChecked();
   await choice.check();
 
-  await page.goto("/#drawer");
+  await page.goto("/");
   await expect.poll(() => events.find((e) => e.event === "page_viewed")).toBeTruthy();
   const firstVisit = events.find((e) => e.event === "page_viewed").visit;
   await expect.poll(() => page.evaluate(() => localStorage.getItem("td-report-day"))).toMatch(/^\d+$/);
@@ -43,8 +43,12 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("td-metrics-v1"))).toBeNull();
 
   const count = events.length;
-  const search = page.locator("#toolSearch");
+  const find = page.locator("dialog#find");
+  const search = find.getByRole("searchbox", { name: "Search tools" });
+  await page.getByRole("button", { name: "Search tools" }).click();
+  await expect(find).toBeVisible();
   await search.fill("redact");
+  await expect(find.locator("#results a").first()).toBeVisible();
   await search.blur();
   await page.waitForTimeout(700);
   expect(events).toHaveLength(count);
@@ -53,10 +57,15 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
   await choice.check();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("td-metrics-v1"))).not.toBeNull();
   await search.fill("transcribe");
+  const hits = await find.locator("#results a").count();
+  expect(hits).toBeGreaterThan(0);
   await search.blur();
   await expect
     .poll(() => events.slice(count).find((e) => e.event === "action_taken" && e.action === "search_hit"))
     .toBeTruthy();
+  expect(events.slice(count).filter((e) => e.action === "search_hit")).toEqual([
+    expect.objectContaining({ matches: hits }),
+  ]);
 
   const resumed = events.slice(count);
   expect(resumed.every((e) => e.visit && e.visit !== firstVisit)).toBe(true);

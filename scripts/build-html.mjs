@@ -1,5 +1,6 @@
 import { compactChat } from "./compact-chat.mjs";
-import { toolWordmark, iconSvg, markSvg, tagline } from "../src/brand.js";
+import { siteAssets } from "./site-assets.mjs";
+import { siteName, iconSvg, markSvg, tagline } from "../src/brand.js";
 import { directoryIds } from "../src/edition.js";
 import { receipt } from "../src/tools/formats.js";
 import fs from "node:fs";
@@ -334,8 +335,8 @@ async function runBuild() {
   const sources = ["src/tools", "src/ui"].flatMap(dir =>
     fs.readdirSync(path.join(root, dir), { recursive: true }).map(name => dir + "/" + name));
   for (const file of [...sources, "src/edition.js", "src/brand.js", "src/tagline.js", "src/worker/catalog.js",
-    "scripts/build-html.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
-    if (/\.(?:m?js|html|css|json)$/.test(file))
+    "scripts/build-html.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
+    if (/\.(?:m?js|html|css|json|svg)$/.test(file))
       digest.update(file).update("\0").update(fs.readFileSync(path.join(root, file))).update("\0");
   }
   const appBuild = digest.digest("hex").slice(0, 12);
@@ -548,20 +549,24 @@ async function runBuild() {
       .replace("{{rows}}", () => JSON.stringify(rows))
       .replaceAll("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
       .replace(/{{icon:(.*?)}}/g, (_,name)=>fs.readFileSync(path.join(root,"public/art/apps",name+".svg"),"utf8").replace("<svg ", '<svg aria-hidden="true" '));
-    const homeCSS = minifyCss([ui("story.css"), ui("minimal.css")].join("\n"));
-    // Cache the outlined logo once with tool styles. Embedded cards use the compact T.
-    const siteCss = css + minifyCss(ui("guides.css")) +
-      `.tb-brand{background:url("data:image/svg+xml,${encodeURIComponent(toolWordmark)}") no-repeat left center/contain}`;
+    const design = await siteAssets(ui, minifyCss, appBuild);
+    const homeCSS = minifyCss(["story.css","minimal.css","atelier/tour.css","atelier/showcase.css"].map(ui).join("\n"));
+    const theme = minifyCss(["apps", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
+      .replace(/\.standalone(?![\w-])/g, ".td-theme");
+    const siteCss = css + minifyCss(ui("guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css"));
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     const styleTag = /<style>[\s\S]*?<\/style>/;
     const shell = compactHtml(tpl.replace(styleTag, "<style></style>"))
+
+      .replace('aria-label="ToolDrawer home"></a>', () => 'aria-label="ToolDrawer home">' + siteName + '</a>')
+      .replace('content="#fffaf0"', 'content="#ffffff"')
       .replaceAll("<!--BRAND_MARK-->", () => iconSvg);
     // Keep chat resources self-contained without making the host transfer the
     // full stylesheet as JSON. Older webviews can request the same versioned CSS.
-    const packed = gzipSync(css, { level: 9 }).toString("base64");
+    const packed = gzipSync(css + theme, { level: 9 }).toString("base64");
     // Let the inline stylesheet finish before starting the host's size observer.
     // Otherwise it publishes the height of the unstyled page to the chat first.
-    const embeddedShell = shell
+    const embeddedShell = shell.replace("<body>", '<body class="td-theme">')
       .replace("<!--TOOL_GUIDE-->", "")
       .replace(styleTag, () => `<style id="app-style">body{visibility:hidden}</style><script>const toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{s.textContent=await new Response(new Blob([Uint8Array.from(atob("${packed}"),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${version}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
 
@@ -687,7 +692,7 @@ async function runBuild() {
 
     fs.writeFileSync(
       path.join(root, "src/worker/html.generated.js"),
-      `export const APP_BUILD = ${JSON.stringify(appBuild)};\nexport const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+      `export const DESIGN = ${JSON.stringify(design)};\nexport const APP_BUILD = ${JSON.stringify(appBuild)};\nexport const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
     );
     console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
     console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

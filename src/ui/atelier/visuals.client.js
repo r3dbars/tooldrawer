@@ -1,3 +1,4 @@
+import waves from "./waves.json";
 // Small generative illustrations. Coordinates are in CSS pixels.
 const tau = 2 * Math.PI;
 const noise = (x, y) => {
@@ -324,3 +325,5 @@ function compareArt(box, d) {
     mode.removeEventListener("change", paint);
   };
 }
+
+export { audioArt, compareArt };

@@ -1,0 +1,116 @@
+import * as build from "./html.generated.js";
+import { siteName } from "../brand.js";
+import { websiteApps } from "../website.js";
+import { TOOLS_CATALOG } from "./catalog.js";
+import { landingHead, setupTabs } from "./landing.js";
+
+const tools = TOOLS_CATALOG.filter(t => t.status === "live").map(
+  ({id, name, path, category, tagline, tags, model, mcpToolName}) => ({
+    id, name:websiteApps[id] || name, path, category, tagline, tags: [...tags, model, mcpToolName],
+  }),
+);
+const json = data => JSON.stringify(data).replaceAll("<", "\\u003c");
+const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
+  `<a href="/${id}" data-tool-card data-tool="${id}" class="item">${websiteApps[id]}</a>`
+).join("");
+
+export function homepage(site, year) {
+  const { home, body, client } = build.DESIGN;
+  const content = body.replace("<!--cards-->", () => cards)
+    .replace("<!--setup-->", () => setupTabs)
+    .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year));
+  return landingHead(site) + `</script><style>${home}</style></head>${content}
+    <script type="application/json" id="catalog">${json(tools)}</script>
+    <script type="module">${client}</script></body></html>`;
+}
+
+export function stylePage(page, path) {
+  if (!build.DESIGN) return page;
+  const { signature, directory, pages } = build.DESIGN;
+  const tools = path === "/tools";
+  return page
+    .replace("</head>", () => `<style>${tools ? directory : pages}</style></head>`)
+    .replace("</footer>", () => tools ? "</footer>" + signature : signature + "</footer>");
+}
+
+export function withDemoSettings(html) {
+  return html.replace("<head>", () => "<head>" + comparisonBoot);
+}
+
+// Keep this two-frame demo from warming two copies of the model on open.
+// Opt into the app's existing save-data behavior in the isolated preview frames.
+const comparisonBoot = `<script>
+if(window.parent!==window){
+  try{Object.defineProperty(navigator,"connection",{value:{saveData:true},configurable:true})}catch{}
+  // The standalone bundle treats every iframe as a chat for sample URLs.
+  const fetchLocal=window.fetch.bind(window);
+  window.fetch=(input,init)=>fetchLocal(typeof input==="string" && input.startsWith("https://tooldrawer.app/examples/") ? new URL(input).pathname+new URL(input).search : input,init);
+}
+</script>`;
+
+// The demo calls our own handler with fixed arguments and no production bindings.
+const examples = [
+  [
+    "voice",
+    "read_aloud",
+    "Read my draft aloud in Heart’s voice.",
+    {
+      text: "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.",
+      voice: "af_heart",
+    },
+  ],
+  ["transcribe", "transcribe_audio", "Help me transcribe a recording."],
+  ["cutout", "cutout", "Remove the background from a photo."],
+  ["clean-audio", "clean_audio", "Clean up the background noise in my recording."],
+  ["upscale", "upscale", "Enlarge a small image for me."],
+];
+export async function compareApps(url, worker) {
+  const [id, name, prompt, args = {}] =
+    examples.find(([key]) => key === url.searchParams.get("tool")) || examples[0];
+  async function rpc(method, params) {
+    const response = await worker.fetch(
+      new Request(new URL("/mcp", url), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "ChatGPT-local-QA",
+          "X-ToolDrawer-Probe": "smoke",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      }),
+      {},
+    );
+    const { result, error } = await response.json();
+    if (error || !result) throw Error("Preview could not load " + method);
+    return result;
+  }
+  const offer = await rpc("tools/call", { name, arguments: args });
+  const panel = withDemoSettings(build.UI_HTML);
+  const {compare: comparisonPage, host, name:markCss} = build.DESIGN;
+  const wordmark = siteName;
+  const options = examples
+    .map(
+      ([key]) =>
+        `<option value="${key}" ${key === id ? "selected" : ""}>${tools.find((t) => t.id === key).name}</option>`,
+    )
+    .join("");
+  const page = comparisonPage
+    .replace("<!--style-->", () => `<style>${markCss}</style>`)
+    .replace("<!--wordmark-->", () => wordmark)
+    .replace("<!--options-->", () => options)
+    .replace("<!--request-->", () => prompt)
+    .replaceAll("{{path}}", tools.find((t) => t.id === id).path)
+    .replace(
+      "<!--bridge-->",
+      () => `<script type="module">const panelHtml=${json(panel)},offer=${json(offer)};${host}</script>`,
+    );
+  return new Response(page, {
+    headers: {
+      "content-type": "text/html; charset=utf-8",
+      "cache-control": "no-store",
+      "x-robots-tag": "noindex",
+      "cross-origin-embedder-policy": "require-corp",
+      "cross-origin-opener-policy": "same-origin",
+    },
+  });
+}

@@ -1,6 +1,6 @@
 import { pageData, renderGuide } from "../guides.js";
 import { HOSTED_MCP_URL, CLI_COMMANDS } from "../connectors.js";
-import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
+import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteApps } from "../website.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
@@ -542,7 +542,7 @@ code{font:.86em/1.5 var(--mono);color:var(--ink);background:var(--well);border:1
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="/" aria-label="${ESC_BRAND_NAME} home">
-      ${wordmarkSvg}
+      ${siteName}
     </a>
     <nav class="nav" aria-label="Primary">`;
 
@@ -578,7 +578,8 @@ function makeOriginPageRenderer({ title, description, pathname, activeNav, bodyP
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#5421e2">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101011" media="(prefers-color-scheme: dark)">
 <title>${escTitle}</title>
 <meta name="description" content="${escDescription}">
 <link rel="canonical" href="`;

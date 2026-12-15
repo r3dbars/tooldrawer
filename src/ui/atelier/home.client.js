@@ -1,3 +1,23 @@
+import { copySetupText } from "../setup-copy.js";
+import { selectForCopy } from "../../connectors.js";
+import { takeAudio } from "../handoff.js";
+import { startMetrics, metric } from "../metrics.js";
+import { classifyIntent } from "../../tools/intent-category.js";
+import { rank } from "./rank.client.js";
+import { audioArt, compareArt } from "./visuals.client.js";
+import waves from "./waves.json";
+import icons from "./icons.json";
+
+const tools = JSON.parse(document.getElementById("catalog").textContent);
+startMetrics("home");
+void takeAudio().catch(() => {});
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a");
+  if (!link) return;
+  if (link.dataset.deeplink) metric("action_taken", "install_open", {target:link.dataset.deeplink});
+  const tool = tools.find(t => link.getAttribute("href") === t.path);
+  if (tool) metric("action_taken", "tool_card", {tool:tool.id});
+});
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const demos = [
@@ -61,7 +81,7 @@ function notify(message) {
 $("#collection").innerHTML = demos
   .map(
     (d) => `
-  <a class="item" href="${d.path}">${icons[d.id]}<span>${d.name}<small>${d.line}</small></span>
+  <a class="item" data-tool="${d.id}" data-tool-card href="${d.path}">${icons[d.id]}<span>${d.name}<small>${d.line}</small></span>
   <span class="format">${d.format}</span><span class="launch">↗</span></a>`,
   )
   .join("");
@@ -160,6 +180,39 @@ function comparison(d) {
     box.style.setProperty("--cut", range.value + "%");
     range.setAttribute("aria-valuetext", range.value + "% original");
   };
+  // A native range jumps on touch-down, even at the start of a vertical scroll.
+  let pointer;
+  const follow = (x) => {
+    const r = box.getBoundingClientRect();
+    range.value = Math.round((x - r.left) * 100 / r.width);
+    range.oninput();
+  };
+  box.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0) return;
+    const dragging = e.pointerType === "mouse";
+    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, dragging };
+    box.setPointerCapture(e.pointerId);
+    if (dragging) {
+      range.focus({preventScroll: true});
+      follow(e.clientX);
+    }
+  };
+  box.onpointermove = (e) => {
+    if (e.pointerId !== pointer?.id) return;
+    if (!pointer.dragging) {
+      const dx = Math.abs(e.clientX - pointer.x);
+      const dy = Math.abs(e.clientY - pointer.y);
+      if (Math.max(dx, dy) < 5) return;
+      if (dy >= dx) { pointer = null; return; }
+      pointer.dragging = true;
+    }
+    follow(e.clientX);
+  };
+  box.onpointerup = (e) => {
+    if (e.pointerId === pointer?.id) follow(e.clientX);
+    pointer = null;
+  };
+  box.onlostpointercapture = box.onpointercancel = () => (pointer = null);
   zoom.onclick = () => {
     const on = box.classList.toggle("enlarged");
     zoom.setAttribute("aria-pressed", on);
@@ -318,7 +371,28 @@ const find = $("#find"),
   input = $("#find input"),
   results = $("#results"),
   modal = $("#addModal");
-let current = 0;
+let current = 0,
+  spoken;
+const status = document.createElement("p");
+status.setAttribute("role", "status");
+status.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
+find.append(status);
+input.setAttribute("aria-controls", "results");
+function say(text) {
+  clearTimeout(spoken);
+  status.textContent = "";
+  spoken = setTimeout(() => (status.textContent = text), 250);
+}
+let searchPending = false;
+input.addEventListener("input", () => { searchPending = true; });
+function reportSearch() {
+  if (!searchPending || !input.value.trim()) return;
+  searchPending = false;
+  const matches = results.querySelectorAll("a").length;
+  metric("action_taken", matches ? "search_hit" : "search_empty", {matches, intent: classifyIntent(input.value)});
+}
+input.addEventListener("blur", reportSearch);
+input.addEventListener("keydown", e => { if (e.key === "Enter") reportSearch(); });
 function displayResults() {
   current = 0;
   const list = rank(tools, input.value);
@@ -339,22 +413,36 @@ function displayResults() {
   if (!list.length) results.textContent = "No matching tools. Try “audio” or “image”.";
   results.scrollTop = 0;
   highlight(0);
+  say(
+    !list.length
+      ? "No matching tools."
+      : `${list.length} ${list.length === 1 ? "tool" : "tools"}. ${list[0].name} selected. Use up and down arrows to choose, Enter to open.`,
+  );
 }
-function highlight(n) {
-  const rows = results.children;
+function highlight(n, announce) {
+  const rows = results.querySelectorAll("a");
   if (!rows.length) return;
   rows[current]?.classList.remove("active");
+  rows[current]?.removeAttribute("aria-current");
   current = (n + rows.length) % rows.length;
-  rows[current].classList.add("active");
-  rows[current].scrollIntoView({ block: "nearest" });
+  const row = rows[current];
+  row.classList.add("active");
+  row.setAttribute("aria-current", "true");
+  row.scrollIntoView({ block: "nearest" });
+  if (announce) say(`${row.firstChild.nextSibling.textContent}, ${row.querySelector("small").textContent}, ${current + 1} of ${rows.length}`);
 }
 input.oninput = displayResults;
 input.onkeydown = (e) => {
   if (e.isComposing) return;
-  if (e.key === "Enter") results.children[current]?.click();
+  if (e.key === "Escape") {
+    e.preventDefault();
+    find.close();
+    return;
+  }
+  if (e.key === "Enter") results.querySelectorAll("a")[current]?.click();
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
-    highlight(current + (e.key === "ArrowDown" ? 1 : -1));
+    highlight(current + (e.key === "ArrowDown" ? 1 : -1), true);
   }
 };
 function showFind() {
@@ -383,22 +471,29 @@ for (const dialog of $$("dialog")) {
 
 const tabs = $$("[data-host]");
 function choose(host) {
+  metric("action_taken", "setup_host", {target:host});
   tabs.forEach((btn) => {
     const on = btn.dataset.host === host;
     btn.setAttribute("aria-selected", on);
     btn.tabIndex = on ? 0 : -1;
   });
+  const focused = document.activeElement;
   $$("#addModal [data-panel]").forEach((panel) => (panel.hidden = panel.dataset.panel !== host));
-  $(".first-prompt").hidden = host !== "chatgpt";
+  $(".first-prompt").hidden = true;
+  // A button in the old panel, such as "Show ChatGPT setup", is hidden now: keep focus in the dialog.
+  if (focused !== document.body && modal.contains(focused) && !focused.checkVisibility())
+    tabs.find((btn) => btn.dataset.host === host)?.focus({ preventScroll: true });
   modal.scrollTop = 0;
   history.replaceState(null, "", "#add-" + host);
 }
 tabs.forEach((tab, i) => {
   tab.onclick = () => choose(tab.dataset.host);
   tab.onkeydown = (e) => {
-    if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
-    const next = tabs[(i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+    const index =
+      e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : i + (e.key === "ArrowRight" ? 1 : -1);
+    const next = tabs[(index + tabs.length) % tabs.length];
     next.click();
     next.focus();
   };
@@ -409,6 +504,11 @@ modal.onclose = () => {
 $("[data-switch-chatgpt]").onclick = () => choose("chatgpt");
 $("[data-all-code]").onclick = () => choose("code");
 const urlText = $("[data-mcp-text]").textContent;
+$$("[data-web-drawer]").forEach(link => link.onclick = event => {
+  event.preventDefault();
+  modal.close();
+  showFind();
+});
 for (const b of $$("[data-copy],[data-copy-on-open],[data-copy-prompt],[data-snippet]")) {
   b.onclick = async () => {
     const text =
@@ -416,8 +516,13 @@ for (const b of $$("[data-copy],[data-copy-on-open],[data-copy-prompt],[data-sni
       (b.hasAttribute("data-copy-prompt")
         ? $(".first-prompt blockquote").textContent
         : b.closest(".cli-row")?.querySelector("code").textContent || urlText);
+    const target = b.dataset.copy || (b.dataset.snippet ? "snippet" : b.hasAttribute("data-copy-prompt") ? "prompt" : "mcp");
     try {
-      await navigator.clipboard.writeText(text);
+      if (b.hasAttribute("data-copy-on-open") && !$("#copyHelp").hidden) return;
+      await copySetupText(text, modal);
+      if (target === "mcp") $("#copyHelp").hidden = true;
+      if (b.dataset.snippet) b.closest("[data-panel]").querySelector("[data-manual]").hidden = true;
+      metric("action_taken", "copied", {target});
       if (b.hasAttribute("data-copy-on-open")) return;
       const label = b.querySelector("[data-label]") || b;
       if (label.dataset.busy) return;
@@ -429,14 +534,55 @@ for (const b of $$("[data-copy],[data-copy-on-open],[data-copy-prompt],[data-sni
         delete label.dataset.busy;
       }, 1400);
     } catch {
-      window.prompt("Select and copy", text);
+      metric("action_taken", "copy_failed", {target});
+      if (!modal.open) return;
+      let field;
+      if (target === "mcp") {
+        $("#copyHelp").hidden = false;
+        field = $("[data-mcp-text]");
+      } else if (b.dataset.snippet) {
+        const manual = b.closest("[data-panel]").querySelector("[data-manual]");
+        manual.hidden = false;
+        field = manual.querySelector(".manual-value");
+        field.textContent = text;
+      } else {
+        field = b.closest(".cli-row")?.querySelector("code") || $(".first-prompt blockquote");
+        field.tabIndex = -1;
+      }
+      selectForCopy(field);
     }
   };
 }
+// Ids from the original tour that old links may still point at. "connect" opens setup instead,
+// and any id this page also uses (such as "drawer") stays here.
+const tourIds = new Set([
+  "again",
+  "audio-sample",
+  "edit-demo",
+  "examples",
+  "hide-address",
+  "redact-sample",
+  "narrate",
+  "voice",
+  "lemon",
+  "receipts",
+  "more-tools",
+]);
+function toTour(hash) {
+  const params = new URLSearchParams(location.search);
+  if (params.get("tour") === "1") return;
+  params.set("tour", "1");
+  location.replace("/?" + params + "#" + hash);
+}
 function navigate() {
-  const hash = location.hash.slice(1);
+  let hash = location.hash.slice(1);
+  if (hash === "connect") {
+    // Open setup unless another dialog, such as search, is already in use.
+    if ($("dialog[open]:not(#addModal)")) return;
+    hash = "add";
+  }
   if (/^add(?:-(claude|agents|code|chatgpt))?$/.test(hash)) {
-    if (!modal.open) modal.showModal();
+    if (!modal.open) { modal.showModal(); metric("action_taken", "setup"); }
     choose(hash.slice(4) || "claude");
     return;
   }
@@ -449,7 +595,11 @@ function navigate() {
     }
   }
   if (["how", "explainer"].includes(hash)) $("#faq").scrollIntoView();
-  if (hash === "story" || hash.startsWith("story-")) location.replace("/?tour=1#" + hash);
+  if (
+    (hash === "story" || hash.startsWith("story-") || tourIds.has(hash)) &&
+    !document.getElementById(hash)
+  )
+    toTour(hash);
 }
 select(0, true);
 navigate();

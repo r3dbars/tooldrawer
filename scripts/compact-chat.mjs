@@ -44,7 +44,7 @@ export function compactChat(source, options = {}) {
       names.add(node.id.name);
       return;
     } else if (type === "MemberExpression" && !node.optional && !node.computed &&
-        /^(?:addEventListener|removeEventListener|querySelector|querySelectorAll|createElement|textContent|classList|setAttribute|getAttribute|preventDefault|appendChild|removeAttribute|stopPropagation|getBoundingClientRect|dispatchEvent)$/.test(node.property.name) &&
+        /^(?:length|hidden|append|filter|disabled|includes|throwIfAborted|values|replace|toLowerCase|closest|addEventListener|removeEventListener|querySelector|querySelectorAll|createElement|textContent|classList|setAttribute|getAttribute|preventDefault|appendChild|removeAttribute|stopPropagation|getBoundingClientRect|dispatchEvent)$/.test(node.property.name) &&
         source[node.property.start - 1] === ".") {
       const value = node.property.name;
       let spans = candidates.get(value);

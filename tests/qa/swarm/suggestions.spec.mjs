@@ -7,7 +7,7 @@ const cases = JSON.parse(readFileSync(new URL("../../fixtures/search-phrases.jso
 for (const surface of ["home", "drawer"]) {
   test(`@site ${surface} suggests local tools for longer searches and restores the original list`, async ({ page }, info) => {
     const home = surface === "home";
-    await page.goto(home ? "/#drawer" : "/voice");
+    await page.goto(home ? "/?classic=1#drawer" : "/voice");
     if (!home) await page.locator("#toolSwitch").click();
     const search = page.getByRole("searchbox", { name: "Search tools" });
     const items = page.locator(home ? "#liveGroup a[data-tool]:visible" : "#drawerList button[data-tool]:visible");

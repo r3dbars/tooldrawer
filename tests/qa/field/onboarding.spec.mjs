@@ -115,7 +115,7 @@ test("@connect a shared URL opens the intended setup without sharing the senderâ
   await page.locator("#panel-claude summary").click();
   await page.getByRole("link", { name: "browse the tools here" }).click();
   await expect(page.locator("#addModal")).toBeHidden();
-  await expect(page.locator("#toolSearch")).toBeFocused();
+  await expect(page.locator("#find input")).toBeFocused();
 });
 
 test("@connect clipboard denial keeps the shareable link selectable", async ({ page }) => {

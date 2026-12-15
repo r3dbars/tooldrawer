@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 
 export async function widths(browser, base) {
-  const { origin } = new URL(base);
+  const { origin, hostname, port } = new URL(base);
+  assert.ok(hostname === "127.0.0.1" && port, `Expected a 127.0.0.1 origin with a port, got ${base}`);
   for (const colorScheme of ["light", "dark"]) {
     for (const width of [320, 390, 1440]) {
       for (const path of ["/", "/tools", "/voice"]) {

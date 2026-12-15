@@ -4,7 +4,7 @@
   </g>
   <g transform="translate(30 -8) rotate(38 35 7)">
   <rect x="29" y="1" width="13" height="39" rx="3" fill="#FF591F"/>
-  <rect x="29" y="8" width="13" height="4" rx="#FFFFFF" fill="undefined"/>
+  <rect x="29" y="8" width="13" height="4" fill="#000000"/>
   <path d="M29 42h13l-6.5 11Z" fill="#5915BD"/>
   </g>
 </svg>

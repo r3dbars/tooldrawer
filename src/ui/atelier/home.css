@@ -77,6 +77,8 @@ button,
 summary,
 input[type="range"] {
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
 }
 a {
   color: inherit;
@@ -93,11 +95,15 @@ button:active,
 .actions a:active,
 nav a:active {
   scale: 0.97;
+  transition-duration: 0.06s;
 }
 :focus-visible {
   outline: 2px solid var(--mid);
   outline-offset: 3px;
   border-radius: 4px;
+}
+summary:focus-visible {
+  outline-offset: 1px;
 }
 svg {
   flex: none;
@@ -367,8 +373,13 @@ time {
   background: white;
   border-radius: 50%;
 }
-.compare input[type="range"] {
+.compare {
   cursor: ew-resize;
+  touch-action: pan-y pinch-zoom;
+}
+.compare input[type="range"] {
+  /* Keep native keyboard semantics. The image handles pointer gestures. */
+  pointer-events: none;
 }
 .legend {
   font-size: 13px;
@@ -433,6 +444,10 @@ summary {
   justify-content: space-between;
   gap: 18px;
   font-size: 15px;
+  transition: color 0.15s;
+}
+summary:active {
+  color: var(--fg);
 }
 summary::-webkit-details-marker {
   display: none;
@@ -441,15 +456,20 @@ summary:after {
   content: "+";
   font: 400 18px/1 Inter;
   color: var(--dim);
+  transition:
+    color 0.15s,
+    rotate 0.2s ease-out;
 }
 details[open] > summary:after {
   content: "−";
+  color: var(--fg);
+  rotate: 180deg;
 }
 details p {
   font-size: 14px;
   margin-bottom: 16px;
   color: var(--mid);
-  animation: reveal 0.2s;
+  animation: reveal 0.2s ease-out;
 }
 footer {
   margin-top: 54px;
@@ -684,6 +704,9 @@ code,
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+  summary:hover:after {
+    color: var(--fg);
+  }
 }
 @media (max-width: 639px) {
   main {
@@ -789,4 +812,22 @@ code,
     transition: none !important;
     animation: none !important;
   }
+  button:active,
+  .actions a:active,
+  nav a:active {
+    scale: none;
+  }
+  a:hover .launch {
+    transform: none;
+  }
+  details[open] > summary:after {
+    rotate: none;
+  }
 }
+
+#results img { filter: grayscale(1) }
+@media (prefers-color-scheme: dark) {
+  #results img { filter: grayscale(1) invert(1) }
+}
+#addModal .manual-value { overflow-wrap: anywhere; user-select: all }
+#addModal .copy-help { font-size: 14px; color: var(--fg) }

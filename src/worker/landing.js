@@ -401,8 +401,9 @@ const HEAD_P0 = `<!doctype html>
 
 const HEAD_P1 = `/">
 ${iconLinks}
-<meta name="theme-color" content="#5421e2">
-<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101011" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <meta property="og:title" content="${ESC_OG_TITLE}">
 <meta property="og:description" content="${ESC_DESCRIPTION}">
 <meta property="og:url" content="`;
@@ -517,40 +518,7 @@ ${navigation}
     </nav>
     <div class="foot-end"><span>© `;
 
-const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
-  </div>
-</footer>
-
-<dialog id="how" aria-labelledby="howTitle">
-  <form method="dialog"><button class="x" aria-label="Close">${CLOSE}</button></form>
-  ${iconSvg}
-  <h2 id="howTitle">How it works</h2>
-  <h3>Open the editor</h3>
-  <p>Once you connect ToolDrawer, ask your AI to “Open Edit by Words.” If your chat can’t show the editor, <a href="/edit-audio">open it in your browser</a>.</p>
-  <h3>Cut words from your recording</h3>
-  <p>Choose an English recording in the editor. You’ll see the words you said. Tap the ones you want to cut, listen, then save a copy.</p>
-  <details><summary>How does it find the words?</summary><p>The tour uses a sample with the words already marked. For your own recording, your browser downloads a small speech model called Whisper Tiny. It writes down what you said and finds when you said each word. Check the cut before you save. The timing can be off.</p></details>
-  <details><summary>Who can see my file?</summary><p>Files you choose in the editor stay on your device. Your chat provider can see files and messages you send directly to chat. ToolDrawer’s server receives the instructions your AI sends to the tool. <a href="/privacy">Read our privacy policy</a>.</p></details>
-  <details><summary>Does this use my AI credits?</summary><p>Your chat and the request to open the tool can count toward your plan’s limits. Cuts, previews and saves happen on your device. You don’t need to ask your AI for each change.</p></details>
-  <details><summary>What are MCP and MCP apps?</summary><p>MCP stands for Model Context Protocol. It lets your AI use tools. An MCP app lets you use the controls yourself, like pressing play or undoing a cut, right in chat.</p></details>
-  <details><summary>Where does the AI run?</summary><p>Your chat assistant may run in the cloud. ToolDrawer runs its models on your device. Some models have open weights. That means anyone can download the settings the model learned during training.</p><p>ToolDrawer handles the download for you. Your browser can reuse the model and, on some devices, use your graphics chip through WebGPU to speed things up.</p></details>
-  <button class="btn btn-ink" data-open-add>Add to your AI</button>
-</dialog>
-
-<div class="modal" id="addModal" hidden>
-  <div class="scrim" data-close></div>
-  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="addTitle">
-    <div class="sheet-head">
-      <div>
-        <h2 id="addTitle">Add ToolDrawer via MCP</h2>
-        <p>Choose your app. No ToolDrawer account needed.</p>
-      </div>
-      <button type="button" class="x" data-close aria-label="Close">${CLOSE}</button>
-    </div>
-
-    ${shortcuts}
-    <button class="choose-again" type="button">← All apps</button>
-    <div class="tabs" role="tablist" aria-label="Choose an app">
+export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choose an app">
       <button type="button" class="tab" role="tab" data-host="claude" aria-controls="panel-claude" aria-selected="true">Claude</button>
       <button type="button" class="tab" role="tab" data-host="chatgpt" aria-controls="panel-chatgpt" aria-selected="false" tabindex="-1">ChatGPT</button>
       <button type="button" class="tab" role="tab" data-host="agents" aria-controls="panel-agents" aria-selected="false" tabindex="-1">Agents</button>
@@ -609,7 +577,42 @@ const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></di
       <p class="copy-help" role="status" hidden>Select the prompt above and copy it.</p>
     </div>
     <p class="step-tx"><span>${esc(PRIVACY_TIP)}</span></p>
-    <p class="sheet-fine"><a href="/docs">Read the docs</a>.</p>
+    <p class="sheet-fine"><a href="/docs">Read the docs</a>.</p>`;
+
+const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
+  </div>
+</footer>
+
+<dialog id="how" aria-labelledby="howTitle">
+  <form method="dialog"><button class="x" aria-label="Close">${CLOSE}</button></form>
+  ${iconSvg}
+  <h2 id="howTitle">How it works</h2>
+  <h3>Open the editor</h3>
+  <p>Once you connect ToolDrawer, ask your AI to “Open Edit by Words.” If your chat can’t show the editor, <a href="/edit-audio">open it in your browser</a>.</p>
+  <h3>Cut words from your recording</h3>
+  <p>Choose an English recording in the editor. You’ll see the words you said. Tap the ones you want to cut, listen, then save a copy.</p>
+  <details><summary>How does it find the words?</summary><p>The tour uses a sample with the words already marked. For your own recording, your browser downloads a small speech model called Whisper Tiny. It writes down what you said and finds when you said each word. Check the cut before you save. The timing can be off.</p></details>
+  <details><summary>Who can see my file?</summary><p>Files you choose in the editor stay on your device. Your chat provider can see files and messages you send directly to chat. ToolDrawer’s server receives the instructions your AI sends to the tool. <a href="/privacy">Read our privacy policy</a>.</p></details>
+  <details><summary>Does this use my AI credits?</summary><p>Your chat and the request to open the tool can count toward your plan’s limits. Cuts, previews and saves happen on your device. You don’t need to ask your AI for each change.</p></details>
+  <details><summary>What are MCP and MCP apps?</summary><p>MCP stands for Model Context Protocol. It lets your AI use tools. An MCP app lets you use the controls yourself, like pressing play or undoing a cut, right in chat.</p></details>
+  <details><summary>Where does the AI run?</summary><p>Your chat assistant may run in the cloud. ToolDrawer runs its models on your device. Some models have open weights. That means anyone can download the settings the model learned during training.</p><p>ToolDrawer handles the download for you. Your browser can reuse the model and, on some devices, use your graphics chip through WebGPU to speed things up.</p></details>
+  <button class="btn btn-ink" data-open-add>Add to your AI</button>
+</dialog>
+
+<div class="modal" id="addModal" hidden>
+  <div class="scrim" data-close></div>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="addTitle">
+    <div class="sheet-head">
+      <div>
+        <h2 id="addTitle">Add ToolDrawer via MCP</h2>
+        <p>Choose your app. No ToolDrawer account needed.</p>
+      </div>
+      <button type="button" class="x" data-close aria-label="Close">${CLOSE}</button>
+    </div>
+
+    ${shortcuts}
+    <button class="choose-again" type="button">← All apps</button>
+${setupTabs}
   </div>
 </div>
 
@@ -709,6 +712,10 @@ export function renderLandingPage(origin) {
 }
 
 function landingHtml(site, simple) {
+  return landingHead(site, simple) + cachedBodyTail;
+}
+
+export function landingHead(site, simple = false) {
   const escSite = simple ? site : esc(site);
   const jsonSite = simple ? site : safeJsonFragment(site);
   let ld = JSON_LD_0;
@@ -723,7 +730,6 @@ function landingHtml(site, simple) {
     HEAD_P2 +
     escSite +
     HEAD_P3 +
-    ld +
-    cachedBodyTail
+    ld
   );
 }

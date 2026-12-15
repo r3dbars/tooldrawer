@@ -1,9 +1,9 @@
 const aliases = {
   youtube: "transcribe youtube link url subtitles captions transcript video",
   voice:
-    "tts text to speech text to audio read it aloud read aloud read out loud speak narration narrate voiceover voice over generate voice",
+    "tts text to speech text to audio read it aloud read aloud read out loud speak narration narrate voiceover voice over generate voice read directions half speed",
   transcribe:
-    "stt speech to text audio to text video to text recording to text voice to text transcript transcription captions subtitles meeting recording notes",
+    "stt speech to text audio to text video to text recording to text voice to text transcript transcription captions subtitles meeting recording notes extract spoken words mp4",
   cutout:
     "remove background remove bg erase background transparent png cut out isolate subject photo image picture",
   "clean-audio":

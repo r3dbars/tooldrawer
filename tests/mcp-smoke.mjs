@@ -1,4 +1,4 @@
-import { wordmarkSvg, toolWordmark, iconSvg } from "../src/brand.js";
+import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { CLI_COMMANDS } from "../src/connectors.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
@@ -218,16 +218,20 @@ for (const scheme of ["cursor:", "vscode:", "lmstudio:"]) {
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
-assert(landing.text.includes('id="toolSearch"'), "Missing catalog controls");
-assert(/<h1 class="word"[^>]*>[^]*?<canvas\b/.test(landing.text), "Missing opening drawer canvas");
-assert(landing.text.includes(wordmarkSvg) && landing.text.includes(iconSvg), "Missing shared ToolDrawer artwork");
+for (const token of ['id="find"', 'id="chooser"', 'data-signature', 'data-drawer', '/compare-apps']) {
+  assert(landing.text.includes(token), "Missing homepage feature " + token);
+}
+const tour = await getRoute("/?tour=1");
+assert(tour.text.includes('id="toolSearch"'), "Missing tour catalog controls");
+assert(/<h1 class="word"[^>]*>[^]*?<canvas\b/.test(tour.text), "Missing opening drawer canvas");
+assert(tour.text.includes(wordmarkSvg) && tour.text.includes(iconSvg), "Missing tour artwork");
 assert(!landing.text.includes("/art/minimal/drawer.webp"), "The opening should not download the old sprite sheet");
 for (const asset of [
-  "/examples/grove.webp", "/examples/cutout.webp",
-  "/examples/heart.mp3", "/examples/george.mp3",
-  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube", "redact", "spreadsheet"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2",
+  "/examples/speech/v1/af_heart-radio.mp3", "/examples/podcast.mp3", "/examples/original.mp3", "/examples/clean.mp3",
+  "/examples/grove.webp", "/examples/cutout.webp", "/examples/heart.mp3", "/examples/george.mp3",
+  ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube", "redact", "spreadsheet"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
-  assert(landing.text.includes(asset), `Missing homepage reference to ${asset}`);
+  assert(landing.text.includes(asset) || tour.text.includes(asset), `Missing site reference to ${asset}`);
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
@@ -318,7 +322,7 @@ for (const tab of TABS) {
     if (dynamic !== "(") bytes += Buffer.byteLength(toolAssets.get(name));
   }
   assert(!js.includes("ui/notifications/tool-input") && bytes < 245_000, `${route} HTML and JS should omit the chat SDK and stay under 245000 bytes, got ${bytes}`);
-  assert(style.includes(encodeURIComponent(toolWordmark)) && page.text.includes(iconSvg), route + " missing shared brand artwork");
+  assert(style.includes(".td-theme") && page.text.includes(siteName) && page.text.includes(iconSvg), route + " missing shared brand artwork");
   appRoutePages[route] = page.text;
   console.log(`App route ${route} OK (${page.text.length} bytes)`);
 }
@@ -334,8 +338,8 @@ for (const [route, marker] of [
   assert(page.text.includes(marker), `${route} missing expected content: ${marker}`);
   assert(page.text.includes('href="/"'), `${route} missing link back to /`);
   assert(!page.text.includes("\u2014"), `${route} must not contain em dashes`);
-  assert(page.text.includes("#fffaf0"), `${route} should use the ToolDrawer paper canvas`);
-  assert(page.text.includes(wordmarkSvg) && page.text.includes(iconSvg), `${route} should render the ToolDrawer brand icon`);
+  assert(page.text.includes("data-signature"), `${route} should render the interactive footer`);
+  assert(page.text.includes(siteName) && page.text.includes(iconSvg), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of CLI_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");

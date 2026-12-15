@@ -118,7 +118,7 @@ test("@mobile native scrolling keeps the plug moving and reuses the drawer acros
 
 test("@mobile drawer tracks the CSS box, batches scroll and stays idle below the fold", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("td-intro-seen", "1"));
-  await page.goto("/");
+  await page.goto("/?classic=1");
   await page.evaluate(() => document.fonts.ready);
   const art = page.locator(".drawer-art > canvas");
   await expect(art).toHaveAttribute("data-painted", "");
@@ -177,7 +177,7 @@ test("@mobile drawer tracks the CSS box, batches scroll and stays idle below the
 });
 
 test("@mobile the website catalog uses the phone artwork and the drag target matches Transcribe", async ({ page }) => {
-  await page.goto("/#drawer");
+  await page.goto("/?classic=1#drawer");
   const images = page.locator(".grid-live a[data-tool-card] img");
   await expect(images).toHaveCount(Object.keys(websiteApps).length);
   const mismatches = await images.evaluateAll(async nodes => {
@@ -193,7 +193,7 @@ test("@mobile the website catalog uses the phone artwork and the drag target mat
 });
 
 test("@mobile the logo follows native scrolling even when the page misses animation frames", async ({ page }) => {
-  await page.goto("/#top");
+  await page.goto("/?classic=1#top");
   await page.evaluate(() => document.fonts.ready);
   const mark = page.locator(".home-mark");
   test.skip(!await page.evaluate(() => !!window.ScrollTimeline && "rangeStart" in Animation.prototype),
@@ -240,7 +240,7 @@ test("@mobile the logo follows native scrolling even when the page misses animat
 });
 
 test("@mobile the moving drawer keeps each tile tappable and respects motion changes", async ({ page }) => {
-  await page.goto("/#top");
+  await page.goto("/?classic=1#top");
   test.skip(!await page.evaluate(() => !!window.ScrollTimeline && "rangeStart" in Animation.prototype),
     "The canvas fallback has its own interaction test");
   const art = page.locator(".drawer-art");
@@ -287,7 +287,7 @@ test("@mobile the moving drawer keeps each tile tappable and respects motion cha
 });
 
 test("@mobile the setup button leaves the toolbar in sync with the tool count", async ({ page }) => {
-  await page.goto("/#top");
+  await page.goto("/?classic=1#top");
   await page.evaluate(() => document.fonts.ready);
   await page.locator("#liveGroup").evaluate(el => el.scrollIntoView({ behavior: "instant" }));
   const track = page.locator(".action-track");
@@ -311,7 +311,7 @@ test("@mobile the setup button leaves the toolbar in sync with the tool count", 
 
 test("@mobile the toolbar still works without scroll timelines", async ({ page }) => {
   await page.addInitScript(() => Object.defineProperty(window, "ScrollTimeline", { value: undefined }));
-  await page.goto("/#top");
+  await page.goto("/?classic=1#top");
   const mark = page.locator(".home-mark");
   await expect(page.locator(".drawer-art canvas")).toHaveAttribute("data-painted", "");
   const initial = await mark.boundingBox();
@@ -332,7 +332,7 @@ test("@mobile the toolbar still works without scroll timelines", async ({ page }
 test("@mobile a vertical swipe over a photo comparison scrolls the page without changing the split", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "This test sends touch input via CDP");
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/#show-cutout");
+  await page.goto("/?classic=1#show-cutout");
   const slider = page.locator("#preview-cutout input");
   await slider.evaluate(el => el.scrollIntoView({ block: "center", behavior: "instant" }));
   const box = await slider.boundingBox();

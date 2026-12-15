@@ -1,17 +1,22 @@
 import { test, expect, download } from "./fixture.mjs";
 
+// "/" serves the new home. The original home and tour stay at ?classic=1 and
+// ?tour=1. The tour drops tour=1 from the URL, so tests that reload use both.
+const classic = "/?classic=1";
+const classicTour = "/?classic=1&tour=1";
+
 async function returningVisitor(page) {
   await page.addInitScript(() => localStorage.setItem("td-intro-seen", "1"));
 }
 
-async function pauseHome(page, path = "/") {
+async function pauseHome(page, path = classic) {
   await page.clock.install({ time: new Date("2026-01-01T12:00:00Z") });
   await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
   await page.goto(path);
 }
 
 async function pauseIntro(page) {
-  await pauseHome(page, "/?tour=1");
+  await pauseHome(page, classicTour);
   await expect(page.locator(".word.running")).toBeVisible();
 }
 
@@ -152,7 +157,7 @@ test("@showcase only sound and Skip tour appear in the header until the homepage
 
 test("@showcase the title and square drawer icons share rounded outer corners", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/#story");
+  await page.goto(classic + "#story");
   const marks = page.locator(".stage .drawer-t, .stage .app-t");
   await expect(page.locator(".kit .drawer-t")).toHaveCount(1);
   await expect(page.locator(".stage .drawer-t rect")).toHaveCount(0);
@@ -304,13 +309,13 @@ test("@showcase @mobile hide the sample address, verify the saved pixels and und
   await page.keyboard.press("Escape");
   await page.getByRole("link", { name: "Hide text in my screenshot" }).click();
   await expect(page).toHaveURL("/redact");
-  await page.goto("/");
+  await page.goto(classic);
   await expect(page.locator("#story")).toBeHidden();
 });
 
 test("@showcase @mobile three real sample exports and a return to the same home", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/?tour=1");
+  await page.goto(classicTour);
   await expect(page.locator(".hero")).toBeHidden();
   await expect(page.locator(".opening")).toBeVisible();
   await page.locator('.previews [aria-controls="narrate"]').click();
@@ -353,13 +358,80 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   await expect(page.locator("#toolSearch")).toBeVisible();
 });
 
-test("@showcase returning visitors can search and connect with no demo playback or media", async ({ page }) => {
-  await returningVisitor(page);
+test("@showcase the default home shows samples, search and setup, and its Tour link replays the original tour", async ({ page }) => {
   const assets = [];
   page.on("request", req => { if (req.url().includes("/examples/") && req.resourceType() !== "image") assets.push(req.url()); });
   for (const [width, height] of [[1280, 800], [320, 568]]) {
     await page.setViewportSize({ width, height });
     await page.goto("/");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("ToolDrawer");
+    await expect(page.locator(".intro")).toContainText(/All \d+ tools are free/);
+    // The new layout replaces the original tour, drawer canvas and inline search.
+    await expect(page.locator("#story, .drawer-art, #toolSearch")).toHaveCount(0);
+    const tour = page.getByRole("link", { name: "Play the tour" });
+    const find = page.getByRole("button", { name: "Search tools" });
+    const add = page.getByRole("link", { name: "Add to your AI" });
+    await expect(tour).toHaveAttribute("href", "/?tour=1");
+    for (const control of [tour, find]) await expect(control).toBeInViewport({ ratio: 1 });
+    await expect(add).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+
+    await expect(page.locator("#position")).toHaveText("1 / 5");
+    await expect(page.locator("#chooser [aria-pressed=true]")).toHaveAccessibleName("Preview Text to Speech");
+    await expect(page.locator("#collection .item")).toHaveCount(5);
+    await expect(page.locator("#collection .item").first()).toHaveAttribute("href", "/voice");
+
+    await add.press("Enter");
+    await expect(page.locator("#addModal")).toBeVisible();
+    await expect(page).toHaveURL("/#add-claude");
+    await expect(page.locator('#addModal [data-host="claude"]')).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#addModal")).toBeHidden();
+    await expect(page).toHaveURL("/");
+    await expect(add).toBeFocused();
+
+    await find.click();
+    const dialog = page.locator("#find");
+    const input = dialog.getByRole("searchbox", { name: "Search tools" });
+    await expect(input).toBeFocused();
+    const total = Number((await page.locator(".intro").innerText()).match(/All (\d+) tools/)[1]);
+    await expect(dialog.locator("#results a")).toHaveCount(total);
+    await input.fill("background remover");
+    await expect(dialog.locator("#results a")).toHaveCount(1);
+    await expect(dialog.locator("#results a").first()).toHaveAttribute("href", "/cutout");
+    await input.fill("zzzz");
+    await expect(dialog.locator("#results")).toHaveText("No matching tools. Try “audio” or “image”.");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+  }
+  expect(assets).toEqual([]);
+
+  // Old tour links still open the original tour, and the new Tour link replays it.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/#receipts");
+  await expect(page.locator("#sum")).toHaveText("$24.75");
+  await expect(page.locator("#stage")).toHaveCount(0);
+  // A fresh link to the default home, independent of the tour document.
+  await page.goto("about:blank");
+  await page.goto("/#connect");
+  await expect(page.locator("#addModal")).toBeVisible();
+  await expect(page.locator("#story")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Play the tour" }).click();
+  await expect(page.locator(".opening")).toBeVisible();
+  await expect(page.locator(".hero")).toBeHidden();
+  await expect(page.locator("#stage")).toHaveCount(0);
+  await page.locator(".skip").click();
+  await expect(page.locator("#toolSearch")).toBeVisible();
+});
+
+test("@showcase the original home lets returning visitors search and connect with no demo playback or media", async ({ page }) => {
+  await returningVisitor(page);
+  const assets = [];
+  page.on("request", req => { if (req.url().includes("/examples/") && req.resourceType() !== "image") assets.push(req.url()); });
+  for (const [width, height] of [[1280, 800], [320, 568]]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(classic);
     const add = page.getByRole("link", { name: "Add to your AI" });
     const search = page.getByRole("searchbox", { name: "Search tools" });
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Give your AI a tool drawer.");
@@ -397,7 +469,7 @@ test.describe("@showcase @mobile phone opening", () => {
 });
 
 test("@showcase the question types, the reply arrives and scrolling connects the demo", async ({ page }) => {
-  await page.goto("/?tour=1");
+  await page.goto(classicTour);
   await expect(page.locator(".word.running")).toBeVisible();
   await page.mouse.wheel(0, 30);
   await expect(page.locator(".opening .type")).toHaveClass(/typing/);
@@ -433,7 +505,7 @@ test("@showcase the question types, the reply arrives and scrolling connects the
 test("@showcase @mobile the chat and setup fit through the whole scroll", async ({ page }) => {
   for (const [width, height] of [[320, 568], [390, 844], [1280, 800]]) {
     await page.setViewportSize({ width, height });
-    await page.goto("/#story");
+    await page.goto(classic + "#story");
     for (const selector of [".opening", "#audio-sample", "#edit-demo", ".examples", ".pitch"]) {
       await page.locator(selector).evaluate(el => el.scrollIntoView({ behavior: "instant" }));
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
@@ -461,7 +533,7 @@ test("@showcase @mobile the chat and setup fit through the whole scroll", async 
 });
 
 test("@showcase direct links, browser history, and footer-only Pro link", async ({ page }) => {
-  await page.goto("/#drawer");
+  await page.goto(classic + "#drawer");
   await expect(page.locator("main")).not.toContainText(/\bPro\b/);
   await expect(page.locator("header a[href='/pro'],main a[href='/pro']")).toHaveCount(0);
   await page.locator(".tour").click();
@@ -470,14 +542,17 @@ test("@showcase direct links, browser history, and footer-only Pro link", async 
   await expect(page.locator("#toolSearch")).toBeVisible();
   await page.goForward();
   await expect(page.locator(".opening")).toBeVisible();
-  await page.goto("/#receipts");
+  await page.goto(classic + "#receipts");
   await expect(page.locator("#sum")).toHaveText("$24.75");
   await page.locator(".skip").click();
   await page.locator("footer a[href='/pro']").click();
   await expect(page.locator("h1")).toHaveText("ToolDrawer Pro is coming soon.");
   await expect(page.locator("main")).toContainText("AI models too large to run on your device");
+  // The Pro page links to the new home's featured tools, not to the tour.
   await page.getByText("Explore the free tools").click();
-  await expect(page.locator("#toolSearch")).toBeVisible();
+  await expect(page).toHaveURL("/#drawer");
+  await expect(page.getByRole("heading", { name: "Featured tools" })).toBeInViewport();
+  await expect(page.locator("#story, #toolSearch")).toHaveCount(0);
   await page.goto("/cutout");
   await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "cutout");
 });
@@ -494,7 +569,7 @@ test("@showcase sound settings are opt-in and resilient to storage failures", as
   await page.addInitScript(() => {
     Storage.prototype.getItem = Storage.prototype.setItem = () => { throw Error("blocked"); };
   });
-  await page.goto("/");
+  await page.goto(classic);
   await expect(page.locator("#toolSearch")).toBeVisible();
   await page.locator(".tour").click();
   await expect(page.locator("#sound")).toHaveAttribute("aria-pressed", "false");
@@ -506,7 +581,7 @@ test("@showcase sound settings are opt-in and resilient to storage failures", as
 
 test("@showcase a failed voice sample can be retried", async ({ page }) => {
   await page.route("**/examples/heart.mp3", route => route.abort(), { times: 1 });
-  await page.goto("/#voice");
+  await page.goto(classic + "#voice");
   await page.locator("#play").click();
   await expect(page.locator("#error")).not.toBeEmpty();
   await page.locator("#play").click();
@@ -518,7 +593,7 @@ test("@showcase a failed voice sample can be retried", async ({ page }) => {
 test("@showcase setup offers a first prompt and keeps the visitor’s place", async ({ page }) => {
   for (const width of [1280, 320]) {
     await page.setViewportSize({ width, height: width > 600 ? 800 : 568 });
-    await page.goto("/#connect");
+    await page.goto(classic + "#connect");
     const setup = page.locator("#connect .primary");
     await setup.click();
     const before = await page.evaluate(() => scrollY);
@@ -541,14 +616,14 @@ test("@showcase setup offers a first prompt and keeps the visitor’s place", as
     await expect(page.locator("#addModal")).toBeHidden();
     await expect(setup).toBeFocused();
     expect(await page.evaluate(() => scrollY)).toBe(before);
-    await expect(page).toHaveURL("/#connect");
+    await expect(page).toHaveURL(classic + "#connect");
   }
 });
 
 test("@showcase example links, setup and a forced replay on a return visit", async ({ page }) => {
   await returningVisitor(page);
   await page.emulateMedia({ reducedMotion:"reduce" });
-  await page.goto("/?tour=1");
+  await page.goto(classicTour);
   await expect(page.locator(".opening")).toBeVisible();
   await page.locator(".examples").scrollIntoViewIfNeeded();
   await expect(page.locator(".previews")).toBeInViewport();
@@ -567,7 +642,7 @@ test("@showcase example links, setup and a forced replay on a return visit", asy
   await page.getByRole("button", {name:"Show ChatGPT setup"}).click();
   await expect(page.locator("#panel-chatgpt")).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.goto("/#add-code");
+  await page.goto(classic + "#add-code");
   await expect(page.locator("#panel-code")).toBeVisible();
   await page.getByRole("tab", {name: "Code"}).press("ArrowRight");
   await expect(page.locator("#panel-claude")).toBeVisible();
@@ -576,9 +651,9 @@ test("@showcase example links, setup and a forced replay on a return visit", asy
 test("@showcase personal agent instructions and handoff to ChatGPT setup", async ({ page }) => {
   await returningVisitor(page);
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.goto("/");
-  await page.goto("/#add-agents");
-  await expect(page).toHaveURL("/#add-agents");
+  await page.goto(classic);
+  await page.goto(classic + "#add-agents");
+  await expect(page).toHaveURL(classic + "#add-agents");
   await page.reload();
   const panel = page.getByRole("tabpanel", { name: "Personal agents" });
   await expect(panel).toContainText("Remote HTTPS", { useInnerText: true });
@@ -586,7 +661,7 @@ test("@showcase personal agent instructions and handoff to ChatGPT setup", async
   await expect(panel.getByText(/If Muse asks/)).toBeVisible();
   await panel.getByText("ChatGPT Dots", { exact: true }).click();
   await panel.getByRole("button", { name: "Show ChatGPT setup" }).click();
-  await expect(page).toHaveURL("/#add-chatgpt");
+  await expect(page).toHaveURL(classic + "#add-chatgpt");
   await expect(page.getByRole("tab", { name: "ChatGPT" })).toBeFocused();
   await expect(page.locator("#panel-chatgpt")).toBeVisible();
   expect(await page.locator(".sheet").evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -596,13 +671,13 @@ test("@showcase the wordmark shrinks and setup takes Tour’s place until scroll
   await returningVisitor(page);
   for (const [width, height] of [[320, 568], [728, 800], [1280, 800]]) {
     await page.setViewportSize({ width, height });
-    await page.goto("/");
+    await page.goto(classic);
     const mark = page.locator(".home-mark .td-wordmark");
     const tour = page.locator(".tour");
     const add = page.locator(".action-track .btn");
     await expect(tour).toBeVisible();
     await expect(add).toHaveText("Add to your AI");
-    await expect(add).toHaveCSS("background-color", "rgb(255, 99, 43)");
+    await expect(add).toHaveCSS("background-color", "rgb(39, 39, 41)");
     await expect(add).toHaveCSS("color", "rgb(255, 255, 255)");
     await expect(add.locator("svg")).toHaveCount(0);
     const initial = await mark.boundingBox();
@@ -642,7 +717,7 @@ test("@showcase the fallback drawer responds to each tap, closes on scroll and r
   await returningVisitor(page);
   await page.addInitScript(() => Object.defineProperty(window, "ScrollTimeline", { value: undefined }));
   await page.clock.install();
-  await page.goto("/");
+  await page.goto(classic);
   const art = page.locator(".drawer-art");
   const controls = art.getByRole("button");
   await expect(controls).toHaveCount(4);

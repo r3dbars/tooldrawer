@@ -7,6 +7,8 @@
   --line: #e5e5e8;
   --wash: #f6f6f7;
   --selected: #ededf0;
+  --field: var(--muted);
+  --dots: color-mix(in srgb, var(--ink) 16%, transparent);
   --gutter: 32px;
 }
 
@@ -18,6 +20,8 @@
     --line: #323235;
     --wash: #1c1c1e;
     --selected: #2a2a2e;
+    --field: #82828a;
+    --dots: color-mix(in srgb, var(--ink) 12%, transparent);
   }
 }
 
@@ -96,7 +100,7 @@ label {
   gap: 8px;
   padding: 0 12px;
   background: var(--paper);
-  border: 1px solid var(--muted);
+  border: 1px solid var(--field);
   border-radius: 10px;
   color: var(--muted);
 }
@@ -130,13 +134,23 @@ button {
   border-radius: 8px;
   background: transparent;
   color: var(--muted);
+  -webkit-tap-highlight-color: transparent;
 }
 
+/* Same weight as idle filters, so choosing one never reflows the row. */
 button[aria-pressed="true"],
 #empty button {
-  background: var(--selected);
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1px currentColor;
+  background-color: var(--selected);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 55%, transparent);
+  color: var(--ink);
+}
+button[aria-pressed="true"] {
+  background-image: radial-gradient(var(--dots) 0.7px, transparent 0.9px);
+  background-size: 4px 4px;
+  background-position: 1px 1px;
+}
+button:active {
+  background-color: var(--selected);
   color: var(--ink);
 }
 
@@ -150,6 +164,12 @@ nav a:focus-visible,
 label:focus-within {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
+}
+.filters button:focus-visible {
+  outline-offset: 0;
+}
+label:focus-within {
+  border-color: var(--ink);
 }
 
 .grid {
@@ -166,10 +186,19 @@ label:focus-within {
   background: transparent;
   box-shadow: none;
   transition: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.tool:focus-visible {
+  outline-offset: 0;
+  background: var(--wash);
+}
+.tool:active {
+  background: var(--selected);
 }
 
 .tool img {
   width: 36px;
+  filter: grayscale(1);
   height: 36px;
   padding: 4px;
   border: 1px solid var(--line);
@@ -196,6 +225,13 @@ label:focus-within {
   margin-left: auto;
   color: var(--muted);
   stroke-width: 1.8;
+}
+.tool:focus-visible svg {
+  color: var(--ink);
+  transform: translate(2px, -2px);
+}
+.tool:focus-visible img {
+  border-color: var(--field);
 }
 
 footer {
@@ -224,6 +260,45 @@ footer a {
   .tool:hover svg,
   footer a:hover {
     color: var(--ink);
+  }
+  .tool:hover svg {
+    transform: translate(2px, -2px);
+  }
+  .tool:hover img {
+    border-color: var(--field);
+  }
+  .tool:hover:active {
+    background: var(--selected);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tool,
+  button,
+  label {
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease;
+  }
+  .tool img {
+    transition: border-color 0.15s ease;
+  }
+  .tool svg {
+    transition:
+      transform 0.18s ease,
+      color 0.15s ease;
+  }
+}
+
+@media (forced-colors: active) {
+  button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .tool:hover,
+  .tool:focus-visible {
+    outline: 2px solid Highlight;
   }
 }
 
@@ -275,5 +350,24 @@ footer a {
   button {
     font-size: 13px;
     padding-inline: 5px;
+  }
+}
+
+svg[data-signature] {
+  display: block;
+  width: min(calc(100% - 2 * var(--gutter)), 636px);
+  height: auto;
+  margin: 30px auto 0;
+  opacity: .25;
+}
+@media (pointer:coarse) {
+  nav a, input[type=search], .filters button { min-height: 44px }
+}
+
+@media (prefers-color-scheme: dark) {
+  .tool img {
+    background: #e3e3e1;
+    border-color: #cdcdca;
+    filter: grayscale(1) invert(1);
   }
 }

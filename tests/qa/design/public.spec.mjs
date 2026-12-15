@@ -60,7 +60,7 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
         await expect(nav.locator('[aria-current="page"]')).toHaveAttribute("href", path);
         await checkReadingLayout(page);
         await follow(page, page.getByRole("link", { name: "ToolDrawer home" }), "/");
-        await expect(page.locator("#toolSearch")).toBeVisible();
+        await expect(page.getByRole("button", {name:"Search tools"})).toBeVisible();
       });
     }
 

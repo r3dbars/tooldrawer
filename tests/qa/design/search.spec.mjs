@@ -4,7 +4,7 @@ test.describe("@design @site @mobile home catalog search", () => {
   test.use({ viewport: { width: 320, height: 568 }, hasTouch: true });
 
   test.beforeEach(async ({ page }) => {
-    await page.goto("/#drawer");
+    await page.goto("/?classic=1#drawer");
   });
 
   test("Show all tools recovers from an empty search", async ({ page }) => {
@@ -61,8 +61,9 @@ test.describe("@design @site @mobile home catalog search", () => {
 for (const [query, id] of [["Enlarge my photo", "upscale"], ["remove background", "cutout"]]) {
   test("@site live search opens " + id + " from home and the drawer", async ({ page }) => {
     await page.goto("/#drawer");
-    await page.locator("#toolSearch").fill(query);
-    await page.locator('#liveGroup a[data-tool="' + id + '"]').click();
+    await page.locator("[data-search]").click();
+    await page.locator("#find input").fill(query);
+    await page.locator('#results a[href="/' + id + '"]').click();
     await expect(page).toHaveURL("/" + id);
     await page.goto("/voice");
     await page.locator("#toolSwitch").click();

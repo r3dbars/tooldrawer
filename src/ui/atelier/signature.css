@@ -1,0 +1,30 @@
+/* Pegboard signature control. Layout stays with the page's own svg rules. */
+svg[data-signature][role="button"] {
+  cursor: pointer;
+  touch-action: manipulation; /* faster taps; panning and scrolling still work */
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity 0.3s ease;
+}
+svg[data-signature][role="button"]:focus {
+  outline: none;
+}
+/* The board is drawn at low opacity, so focus brightens it as well as drawing a
+   ring. The footer may clip the ring's bottom edge; the script also swells the
+   middle dots while focused. */
+svg[data-signature][role="button"]:focus-visible {
+  opacity: 0.6;
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+@media (hover: hover) {
+  svg[data-signature][role="button"]:hover {
+    opacity: 0.32;
+  }
+  svg[data-signature][role="button"]:focus-visible:hover {
+    opacity: 0.6;
+  }
+}
+svg[data-signature] circle {
+  pointer-events: none;
+}

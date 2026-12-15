@@ -113,7 +113,7 @@ test("@mobile @iphone drawer stays inside the visual viewport above the keyboard
 
 test("@mobile @iphone Duo catalog and connection sheet reflow without losing a search", async ({ page }) => {
   await page.setViewportSize(cover);
-  await page.goto("/#drawer");
+  await page.goto("/?classic=1#drawer");
   await page.locator("#toolSearch").fill("voice");
   const card = page.locator('[data-tool-card][data-tool="voice"]');
   await expect(card).toBeVisible();

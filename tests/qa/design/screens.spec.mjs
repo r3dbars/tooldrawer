@@ -62,8 +62,8 @@ if (process.env.QA_DESIGN === "1") {
 
       test("connect", async ({ page }, info) => {
         await page.goto("/#drawer");
-        await page.locator("[data-open-add]:visible").first().click();
-        const dialog = page.getByRole("dialog", { name: "Where do you chat?", exact: true });
+        await page.locator(".actions [href='#add']").click();
+        const dialog = page.getByRole("dialog", { name: "Add ToolDrawer to your AI", exact: true });
         await expect(dialog.locator("#addTitle")).toBeVisible();
         await capture(page, info, "connect", dialog);
       });

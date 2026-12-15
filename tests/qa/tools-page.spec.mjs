@@ -4,9 +4,9 @@ import { websiteApps } from "../../src/website.js";
 
 const live = TOOLS_CATALOG.filter(t => t.status === "live");
 
-test("@site @mobile all tools is reachable after the demos, from the menu and from a tool", async ({ page }) => {
+test("@site @mobile all tools is reachable after the demos, from the homepage and from a tool", async ({ page }) => {
   await page.goto("/#show-upscale");
-  const link = page.getByRole("link", { name: "See all tools", exact: false });
+  const link = page.getByRole("link", { name: "See all " + live.length, exact: false });
   await link.tap();
   await expect(page).toHaveURL("/tools");
   await page.locator('a[href="/transcribe"]').tap();
@@ -18,8 +18,7 @@ test("@site @mobile all tools is reachable after the demos, from the menu and fr
   await page.locator("#allToolsLink").click();
   await expect(page).toHaveURL("/tools");
   await page.getByRole("link", {name:"ToolDrawer home"}).click();
-  await page.locator('[aria-controls="tool-menu"]').click();
-  await page.locator('#tool-menu [href="/tools"]').click();
+  await page.getByRole("link", {name:"All tools", exact:true}).click();
   await expect(page).toHaveURL("/tools");
 });
 
@@ -63,7 +62,7 @@ test("@site all tools lists every live tool, with flat artwork, working search a
 });
 
 test("@site @examples the podcast has its own audio, and Close-up keeps the comparison aligned", async ({ page }) => {
-  await page.goto("/#show-transcribe");
+  await page.goto("/?classic=1#show-transcribe");
   const play = page.getByRole("button", { name: "Play transcript recording" });
   await expect(play).toHaveAttribute("data-clip", "/examples/podcast.mp3");
   await play.click();

@@ -1,4 +1,4 @@
-import { iconLinks, wordmarkSvg } from "../brand.js";
+import { iconLinks, siteName } from "../brand.js";
 import { websiteApps, websiteIcon } from "../website.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 
@@ -90,7 +90,7 @@ footer{padding:36px 0 48px;font-weight:660}
 </style>
 </head>
 <body id="top">
-<header><nav aria-label="Primary"><a href="/" aria-label="ToolDrawer home">${wordmarkSvg}</a><a href="/#add">Add to your AI</a></nav></header>
+<header><nav aria-label="Primary"><a href="/" aria-label="ToolDrawer home">${siteName}</a><a href="/#add">Add to your AI</a></nav></header>
 <main>
 <div class="title"><h1>All tools</h1>
 <label hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
