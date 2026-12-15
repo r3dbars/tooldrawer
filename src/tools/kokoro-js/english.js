@@ -41,7 +41,28 @@ const phones = {
   Z: "z",
   ZH: "ʒ",
 };
-const pronunciations = {
+
+const letters = "A bi si di i ɛf ʤi Aʧ I ʤA kA ɛl ɛm ɛn O pi kju ɑɹ ɛs ti ju vi dʌbəlju ɛks wI zi".split(
+  " ",
+);
+const digits =
+  "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(
+    " ",
+  );
+const tens = "zero ten twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+
+function spellLetters(key) {
+  let out = "";
+  for (let i = 0; i < key.length; i++) {
+    const idx = key.charCodeAt(i) - 97;
+    if (idx >= 0 && idx < 26) {
+      out = out ? out + " " + letters[idx] : letters[idx];
+    }
+  }
+  return out;
+}
+
+const pronunciations = Object.assign(Object.create(null), {
   kokoro: "kˈOkəɹO",
   tooldrawer: "tˈuːl dɹˌɔɹ",
   grok: "ɡɹˈɑk",
@@ -56,82 +77,272 @@ const pronunciations = {
   in: "ɪn",
   is: "ɪz",
   it: "ɪt",
-};
-const letters = "A bi si di i ɛf ʤi Aʧ I ʤA kA ɛl ɛm ɛn O pi kju ɑɹ ɛs ti ju vi dʌbəlju ɛks wI zi".split(
-  " ",
-);
-const digits =
-  "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(
-    " ",
-  );
-const tens = "zero ten twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+});
+for (const acronym of ["ai", "mcp", "gpt", "tts", "cpu", "gpu", "url", "api", "usb", "ui"]) {
+  pronunciations[acronym] = spellLetters(acronym);
+}
+
+const phonesUS = Object.create(null);
+const phonesUK = Object.create(null);
+for (const [code, sound] of Object.entries(phones)) {
+  const ukSound = code === "OW" ? "əʊ" : code === "ER" ? "ɜː" : sound;
+  phonesUS[code] = sound;
+  phonesUS[code + "0"] = code === "AH" ? "ə" : code === "ER" ? "ɚ" : sound;
+  phonesUS[code + "1"] = "ˈ" + sound;
+  phonesUS[code + "2"] = "ˌ" + sound;
+  phonesUK[code] = ukSound;
+  phonesUK[code + "0"] = code === "AH" || code === "ER" ? "ə" : ukSound;
+  phonesUK[code + "1"] = "ˈ" + ukSound;
+  phonesUK[code + "2"] = "ˌ" + ukSound;
+}
+
+const NEEDS_PREPROCESS_RE = /[^\x00-\x7f]|[%&\d]/;
+const NON_ASCII_RE = /[^\x00-\x7f]/;
+const NON_ASCII_RUN_RE = /[^\x00-\x7f]+/g;
+const MARK_RE = /\p{Mark}/gu;
+const CURLY_APOS_RE = /’/g;
+const SPECIAL_ASCII_RE = /[&%]|\d+(?:\.\d+)*/g;
+const SPECIAL_ASCII_TEST_RE = /[%&\d]/;
+const TRAILING_DIGIT_RE = /\d$/;
+const HAS_ENGLISH_RE = /[a-zA-Z\u0250-\u02af]/;
+
+const MAX_WORD_CACHE = 16384;
+const MAX_NON_ASCII_CACHE = 512;
+const usCaches = new WeakMap();
+const ukCaches = new WeakMap();
+const nonAsciiCache = new Map();
+
+const LUT_SIZE = 1024;
+const LUT_MISSING = -2147483648;
+const LUT_FALLBACK = -2147483647;
+const vocabLuts = new WeakMap();
+
+function normalizeNonAscii(run) {
+  let cached = nonAsciiCache.get(run);
+  if (cached !== undefined) return cached;
+  cached = run.normalize("NFKD").replace(MARK_RE, "").replace(CURLY_APOS_RE, "'");
+  if (nonAsciiCache.size < MAX_NON_ASCII_CACHE) nonAsciiCache.set(run, cached);
+  return cached;
+}
+
 function number(n) {
   if (n < 20) return digits[n];
-  for (const [size, name] of [
-    [1000000, "million"],
-    [1000, "thousand"],
-    [100, "hundred"],
-    [10, ""],
-  ]) {
-    if (n < size) continue;
-    const start = name ? number(Math.floor(n / size)) + " " + name : tens[Math.floor(n / 10)];
-    return start + (n % size ? " " + number(n % size) : "");
+  if (n >= 1000000) {
+    const r = n % 1000000;
+    return number(Math.floor(n / 1000000)) + " million" + (r ? " " + number(r) : "");
   }
-}
-function word(token, dict, british) {
-  const key = token.toLowerCase();
-  if (Object.hasOwn(pronunciations, key)) return pronunciations[key];
-  if (!Object.hasOwn(dict, key) || /^(AI|MCP|GPT|TTS|CPU|GPU|URL|API|USB|UI)$/i.test(token)) {
-    return [...key]
-      .map((c) => letters[c.charCodeAt(0) - 97])
-      .filter(Boolean)
-      .join(" ");
+  if (n >= 1000) {
+    const r = n % 1000;
+    return number(Math.floor(n / 1000)) + " thousand" + (r ? " " + number(r) : "");
   }
-  return dict[key]
-    .split(" ")
-    .map((phone) => {
-      const code = phone.replace(/\d$/, "");
-      if (phone === "AH0") return "ə";
-      if (phone === "ER0") return british ? "ə" : "ɚ";
-      const sound = british && code === "OW" ? "əʊ" : british && code === "ER" ? "ɜː" : phones[code];
-      return (phone.endsWith("1") ? "ˈ" : phone.endsWith("2") ? "ˌ" : "") + sound;
-    })
-    .join("");
+  if (n >= 100) {
+    const r = n % 100;
+    return number(Math.floor(n / 100)) + " hundred" + (r ? " " + number(r) : "");
+  }
+  const r = n % 10;
+  return tens[Math.floor(n / 10)] + (r ? " " + digits[r] : "");
 }
+
+function expandDigits(s) {
+  if (s.length > 9 || s.charCodeAt(0) === 48) {
+    let out = digits[s.charCodeAt(0) - 48];
+    for (let i = 1; i < s.length; i++) out += " " + digits[s.charCodeAt(i) - 48];
+    return out;
+  }
+  return number(+s);
+}
+
+function replaceSpecialAscii(match) {
+  const first = match.charCodeAt(0);
+  if (first === 38) return " and ";
+  if (first === 37) return " percent ";
+  let dot = match.indexOf(".");
+  if (dot === -1) return expandDigits(match);
+  let out = expandDigits(match.slice(0, dot));
+  let start = dot + 1;
+  while ((dot = match.indexOf(".", start)) !== -1) {
+    out += " point " + expandDigits(match.slice(start, dot));
+    start = dot + 1;
+  }
+  return out + " point " + expandDigits(match.slice(start));
+}
+
+function fallbackPhone(phone, british) {
+  const code = phone.replace(TRAILING_DIGIT_RE, "");
+  if (phone === "AH0") return "ə";
+  if (phone === "ER0") return british ? "ə" : "ɚ";
+  const sound = british && code === "OW" ? "əʊ" : british && code === "ER" ? "ɜː" : phones[code];
+  const last = phone.charCodeAt(phone.length - 1);
+  return (last === 49 ? "ˈ" : last === 50 ? "ˌ" : "") + sound;
+}
+
+function resolveWord(key, dict, british, phoneTable, cache) {
+  let ipa = pronunciations[key];
+  if (ipa === undefined) {
+    if (!Object.hasOwn(dict, key)) {
+      ipa = spellLetters(key);
+    } else {
+      const entry = dict[key];
+      const len = entry.length;
+      ipa = "";
+      let start = 0;
+      while (true) {
+        const sp = entry.indexOf(" ", start);
+        const end = sp === -1 ? len : sp;
+        const phone = entry.slice(start, end);
+        const mapped = phoneTable[phone];
+        ipa += mapped !== undefined ? mapped : fallbackPhone(phone, british);
+        if (sp === -1) break;
+        start = sp + 1;
+      }
+    }
+  }
+  if (cache && cache.size < MAX_WORD_CACHE) cache.set(key, ipa);
+  return ipa;
+}
+
 export function phonemes(text, dict, british = false) {
-  const tokens =
-    text
-      .normalize("NFKD")
-      .replace(/\p{Mark}/gu, "")
-      .replace(/’/g, "'")
-      .replace(/&/g, " and ")
-      .replace(/%/g, " percent ")
-      .replace(/(\d)\.(?=\d)/g, "$1 point ")
-      .replace(/\d+/g, (s) =>
-        s.length > 9 || s.startsWith("0") ? [...s].map((d) => digits[d]).join(" ") : number(+s),
-      )
-      .match(/[a-z]+(?:'[a-z]+)*|[.,?!:;]/gi) || [];
-  return tokens
-    .map((t) => (/^[a-z]/i.test(t) ? word(t, dict, british) : t))
-    .join(" ")
-    .replace(/ +([.,?!:;])/g, "$1")
-    .trim();
+  let s = text;
+  if (NEEDS_PREPROCESS_RE.test(s)) {
+    if (NON_ASCII_RE.test(s)) s = s.replace(NON_ASCII_RUN_RE, normalizeNonAscii);
+    if (SPECIAL_ASCII_TEST_RE.test(s)) s = s.replace(SPECIAL_ASCII_RE, replaceSpecialAscii);
+  }
+
+  let cache = null;
+  if (dict && typeof dict === "object") {
+    const cacheMap = british ? ukCaches : usCaches;
+    cache = cacheMap.get(dict);
+    if (!cache) {
+      cache = new Map();
+      cacheMap.set(dict, cache);
+    }
+  }
+  const phoneTable = british ? phonesUK : phonesUS;
+
+  const len = s.length;
+  let out = "";
+  let i = 0;
+  while (i < len) {
+    const c = s.charCodeAt(i);
+    const lc = c | 32;
+    if (lc >= 97 && lc <= 122) {
+      const start = i;
+      let hasUpper = c <= 90;
+      i++;
+      while (i < len) {
+        const ch = s.charCodeAt(i);
+        const lch = ch | 32;
+        if (lch >= 97 && lch <= 122) {
+          if (ch <= 90) hasUpper = true;
+          i++;
+        } else if (ch === 39 && i + 1 < len) {
+          const next = s.charCodeAt(i + 1);
+          const lnext = next | 32;
+          if (lnext >= 97 && lnext <= 122) {
+            if (next <= 90) hasUpper = true;
+            i += 2;
+          } else {
+            break;
+          }
+        } else {
+          break;
+        }
+      }
+      let key = s.slice(start, i);
+      if (hasUpper) key = key.toLowerCase();
+      let ipa = cache ? cache.get(key) : undefined;
+      if (ipa === undefined) ipa = resolveWord(key, dict, british, phoneTable, cache);
+      out = out ? out + " " + ipa : ipa;
+    } else if (c > 32 && c <= 63 && (c === 46 || c === 44 || c === 63 || c === 33 || c === 58 || c === 59)) {
+      out += s[i++];
+    } else {
+      i++;
+    }
+  }
+  return out;
+}
+
+function getVocabLut(vocab) {
+  let lut = vocabLuts.get(vocab);
+  if (lut) return lut;
+  lut = new Int32Array(LUT_SIZE).fill(LUT_MISSING);
+  for (const key in vocab) {
+    if (key.length === 1) {
+      const code = key.charCodeAt(0);
+      if (code < LUT_SIZE) {
+        const v = vocab[key];
+        if (Number.isInteger(v)) {
+          lut[code] = v > LUT_FALLBACK && v <= 2147483647 ? v : LUT_FALLBACK;
+        }
+      }
+    }
+  }
+  vocabLuts.set(vocab, lut);
+  return lut;
 }
 
 export function groups(ipa, vocab) {
-  if (!/[a-zA-Z\u0250-\u02af]/.test(ipa)) throw Error("Missing English words");
+  if (!HAS_ENGLISH_RE.test(ipa)) throw Error("Missing English words");
+  const lut = getVocabLut(vocab);
   const result = [];
-  let group = [];
-  for (const word of ipa.split(" ")) {
-    const ids = [...word].map((c) => vocab[c]).filter(Number.isInteger);
-    if (ids.length > 200) throw Error("Word too long");
-    if (group.length && group.length + 1 + ids.length > 200) {
-      result.push([0, ...group, 0]);
-      group = [];
+  const spaceId = vocab[" "];
+  let group = [0];
+  let wordStart = 1;
+  let tokensStart = 1;
+  const len = ipa.length;
+
+  for (let i = 0; i <= len; ) {
+    const code = i < len ? ipa.charCodeAt(i) : 32;
+    if (code === 32) {
+      if (wordStart > 1 && group.length > 201) {
+        const nextGroup = [0];
+        for (let k = tokensStart; k < group.length; k++) nextGroup.push(group[k]);
+        group.length = wordStart;
+        group.push(0);
+        result.push(group);
+        group = nextGroup;
+      }
+      if (i === len) break;
+      wordStart = group.length;
+      if (wordStart > 1) {
+        group.push(spaceId);
+        tokensStart = wordStart + 1;
+      } else {
+        tokensStart = 1;
+      }
+      i++;
+      continue;
     }
-    if (group.length) group.push(vocab[" "]);
-    group.push(...ids);
+    if (code < LUT_SIZE) {
+      const mapped = lut[code];
+      if (mapped !== LUT_MISSING) {
+        if (group.length - tokensStart === 200) throw Error("Word too long");
+        group.push(mapped !== LUT_FALLBACK ? mapped : vocab[ipa[i]]);
+      }
+      i++;
+    } else {
+      let ch;
+      if (code >= 0xd800 && code <= 0xdbff && i + 1 < len) {
+        const lo = ipa.charCodeAt(i + 1);
+        if (lo >= 0xdc00 && lo <= 0xdfff) {
+          ch = ipa.slice(i, i + 2);
+          i += 2;
+        } else {
+          ch = ipa[i++];
+        }
+      } else {
+        ch = ipa[i++];
+      }
+      const id = vocab[ch];
+      if (Number.isInteger(id)) {
+        if (group.length - tokensStart === 200) throw Error("Word too long");
+        group.push(id);
+      }
+    }
   }
-  if (group.length) result.push([0, ...group, 0]);
+  if (group.length > 1) {
+    group.push(0);
+    result.push(group);
+  }
   return result;
 }
