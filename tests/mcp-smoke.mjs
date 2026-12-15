@@ -226,8 +226,11 @@ assert(tour.text.includes('id="toolSearch"'), "Missing tour catalog controls");
 assert(/<h1 class="word"[^>]*>[^]*?<canvas\b/.test(tour.text), "Missing opening drawer canvas");
 assert(tour.text.includes(wordmarkSvg) && tour.text.includes(iconSvg), "Missing tour artwork");
 assert(!landing.text.includes("/art/minimal/drawer.webp"), "The opening should not download the old sprite sheet");
-for (const asset of [
+const seekable = [
   "/examples/speech/v1/af_heart-radio.mp3", "/examples/podcast.mp3", "/examples/original.mp3", "/examples/clean.mp3",
+];
+for (const asset of [
+  ...seekable,
   "/examples/grove.webp", "/examples/cutout.webp", "/examples/heart.mp3", "/examples/george.mp3",
   ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube", "redact", "spreadsheet"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
@@ -235,7 +238,13 @@ for (const asset of [
   const response = await fetch(BASE + asset);
   const mime = asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
-  assert((await response.arrayBuffer()).byteLength > 0, `Empty asset ${asset}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  assert(bytes.length > 0, `Empty asset ${asset}`);
+  if (seekable.includes(asset)) {
+    const part = await fetch(BASE + asset, { headers: { Range: "bytes=110-125" } });
+    assert(part.status === 206 && part.headers.get("content-range") === "bytes 110-125/" + bytes.length, "Cannot seek " + asset);
+    deepStrictEqual(new Uint8Array(await part.arrayBuffer()), bytes.slice(110, 126));
+  }
 }
 console.log("Homepage artwork and font OK");
 

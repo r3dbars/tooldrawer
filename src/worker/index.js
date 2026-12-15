@@ -1,3 +1,4 @@
+import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
 import { mcpAnalytics } from "./mcp-analytics.js";
@@ -1430,6 +1431,11 @@ const worker = {
     if (probe === "smoke" || probe === "audit") {
       env = Object.assign(Object.create(env || null), { PROBE: probe });
     }
+
+    // Only these four short homepage samples are routed through the Worker.
+    if ((method === "GET" || method === "HEAD") &&
+        /^\/examples\/(?:speech\/v1\/af_heart-radio|podcast|original|clean)\.mp3$/.test(pathname))
+      return sample(request, env);
 
     if (pathname === "/api/events") return collect(request, env, ctx);
     if (method === "OPTIONS") {
