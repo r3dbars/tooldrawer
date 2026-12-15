@@ -229,7 +229,7 @@ test("pageTimeline caches one ScrollTimeline per scrollingElement and handles re
   }
 });
 
-test("sfx caches synthesized buffers per AudioContext and recreates on new context", async () => {
+test("sfx keeps fresh noise per play and caches only the deterministic chime", async () => {
   const prevWin = globalThis.window;
   const prevDoc = globalThis.document;
   const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
@@ -275,9 +275,18 @@ test("sfx caches synthesized buffers per AudioContext and recreates on new conte
       sfx.keySound(0.85, false);
       sfx.keySound(0.85, true, true);
     }
-    // 1 tick + 2 click + 1 tick() noise + 2 keySounds = 6 unique buffers across 100 plays
-    assert.equal(buffersCreated, 6);
+    // Each play of a noisy sound synthesizes its own buffer: 1 tick + 2 click
+    // parts + 1 tick() + 2 keySounds = 6 per round, as on every play before caching.
+    assert.equal(buffersCreated, 120);
     assert.equal(started.length, 120);
+    assert.equal(new Set(started).size, 120);
+    // Consecutive plays of the same sound must not repeat the same noise.
+    const ticks = started.filter((_, i) => i % 6 === 3).map(b => b.getChannelData(0));
+    const keys = started.filter((_, i) => i % 6 === 4).map(b => b.getChannelData(0));
+    for (const plays of [ticks, keys]) {
+      assert.equal(plays[0].length, plays[1].length);
+      assert.notDeepEqual(Array.from(plays[0]), Array.from(plays[1]));
+    }
 
     // Toggle off and on repeatedly -> powerChime caches both directions (2 buffers)
     const beforeChimes = buffersCreated;

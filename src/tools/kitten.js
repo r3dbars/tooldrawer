@@ -49,14 +49,21 @@ export function kittenRuntime(persist = false) {
     const { Tensor } = ort;
     const session = await ort.InferenceSession.create(weights, { executionProviders: ["wasm"] });
     // This pinned NPZ stores uncompressed little-endian [1,256] f32 entries with 128-byte NPY headers.
-    const zip = new DataView(voices), u16 = i => zip.getUint16(i, true), u32 = i => zip.getUint32(i, true);
-    const offsets = new Map(), dec = new TextDecoder();
-    for (let p = 0, n, d, s; p + 30 <= voices.byteLength && u32(p) === 0x04034b50 && !u16(p + 8); p = d + s) {
-      n = u16(p + 26);
-      d = p + 30 + n + u16(p + 28);
-      s = u32(p + 18);
-      offsets.set(dec.decode(new Uint8Array(voices, p + 30, n)), d + 128);
-      if (!s) break;
+    // Its local headers are ZIP64, so their 32-bit sizes cannot be used to walk
+    // from one entry to the next. Find each entry by name instead.
+    const zip = new DataView(voices);
+    const names = new TextDecoder("latin1").decode(voices);
+    const offsets = new Map();
+    function voiceOffset(voice) {
+      let offset = offsets.get(voice);
+      if (offset !== undefined) return offset;
+      const name = names.indexOf("expr-voice-" + voice + ".npy");
+      if (name < 30 || zip.getUint32(name - 30, true) !== 0x04034b50 || zip.getUint16(name - 22, true)) {
+        throw Error("Unexpected voice archive");
+      }
+      offset = name + zip.getUint16(name - 4, true) + zip.getUint16(name - 2, true) + 128;
+      offsets.set(voice, offset);
+      return offset;
     }
     // KittenTTS 0.8.1 uses one of 400 style rows by text length, an extra
     // end token, Bella's speed prior and a shorter trailing trim.
@@ -69,8 +76,7 @@ export function kittenRuntime(persist = false) {
     const tokenRe = /[\p{L}\p{N}_]+|[^\s]/gu, lineRe = /.{1,145}(?:\s+|$)|.{1,145}/gu;
     const outName = session.outputNames[0];
     const infer = async (text, voice) => {
-      const start = offsets.get("expr-voice-" + voice + ".npy");
-      if (start == null) throw Error("Unexpected voice archive");
+      const start = voiceOffset(voice);
       const tokens = ((await phonemize(text, "en-us")).join(" ").match(tokenRe) || []).join(" ");
       const raw = new BigInt64Array(tokens.length + 3);
       let n = 1;

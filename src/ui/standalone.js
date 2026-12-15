@@ -26,6 +26,8 @@ async function syncPage(id, name) {
         summary.textContent = "Storage";
         storageDetails.append(summary);
       }
+      // Reopen Voice with Storage collapsed, like a freshly built expander.
+      storageDetails.open = false;
       storageEl.replaceWith(storageDetails);
       storageDetails.append(storageEl);
     } else if (id !== "voice" && parent?.tagName === "DETAILS") {
