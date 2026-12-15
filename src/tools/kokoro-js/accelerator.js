@@ -515,7 +515,7 @@ function setup() {
 }
 
 let run;
-export function accelerated(rows, cols, rowZero, colZero, y, m, k, n, cacheable = CACHE_ROWS | CACHE_COLS) {
+export function accelerated(rows, cols, rowZero, colZero, y, m, k, n, cacheable = 0) {
   if (m * k * n < MIN_OPS) return false;
   try {
     if (run === undefined) run = typeof OffscreenCanvas === "undefined" ? null : setup();

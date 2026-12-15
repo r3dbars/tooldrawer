@@ -465,7 +465,9 @@ test("Kokoro accelerator works cleanly without PBO support (direct texSubImage2D
 
 test("Kokoro accelerator eliminates per-call uniform lookups, FBO checks, reallocations, and caches static weights", async () => {
   const mock = createMockWebGL2({ skipCompute: true });
-  const { accelerated, restore } = await loadFreshAccelerator(mock);
+  const { accelerated: run, restore } = await loadFreshAccelerator(mock);
+  // Callers opt in per operand; this test treats both operands as fixed weights.
+  const accelerated = (...args) => run(...args, 3);
   try {
     const shapes = [
       { m: 512, k: 1536, n: 400 },
