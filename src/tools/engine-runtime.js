@@ -37,6 +37,25 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     } catch { /* Cache Storage can be unavailable in embedded tools. */ }
     validated.add(id);
   }
+  // After a first download, the library waits for its cache write before it
+  // starts the session. The write ignores errors, so let the session start
+  // alongside it in a worker. Ready still follows the write.
+  function storeAlongside(gpu) {
+    if (typeof WorkerGlobalScope === "undefined" || !(self instanceof WorkerGlobalScope)) return null;
+    const modelUrl = kokoroUrl + "onnx/" + (gpu ? "model.onnx" : "model_quantized.onnx");
+    const proto = Cache.prototype, put = proto.put;
+    let written;
+    proto.put = function (request, response) {
+      const pending = put.call(this, request, response);
+      if ((request.url ?? request) !== modelUrl) return pending;
+      written = pending.catch(() => {});
+      return Promise.resolve();
+    };
+    return () => {
+      proto.put = put;
+      return written;
+    };
+  }
   async function load(kind, gpu, progress, began) {
     const voice = kind === "voice";
     const cdn = "https://cdn.jsdelivr.net/";
@@ -54,6 +73,8 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       });
     }
     const importStart = now();
+    // A failed load terminates this worker, so only the success path settles.
+    const settle = voice ? storeAlongside(gpu) : null;
     let lib;
     try {
       lib = await import(url);
@@ -106,6 +127,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     model = voice
       ? await lib.KokoroTTS.from_pretrained(org + kokoroId, options)
       : await lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options);
+    await settle?.();
     stats.init_ms = now() - initStart;
     flush();
     progress({ phase: "ready", gpu, ...timing(began, gpu ? 0 : wasm?.numThreads) });
