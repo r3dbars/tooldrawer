@@ -128,3 +128,11 @@ Run `QA_MODEL_CACHE=1 npm run qa -- workflows.spec.mjs --fully-parallel --worker
 The fixtures test output formats, control flow and specific content. They do not establish accuracy on arbitrary voices, faces, receipts or handwriting. Verify important output against the original. Real Claude and ChatGPT sessions and physical mobile devices require separate checks.
 
 For the per-host acceptance matrix, see [ToolDrawer inside Claude and ChatGPT](host-acceptance.md).
+
+## Lab checks on a development worker
+
+Run `npm run qa:lab` with the same prerequisites as the full browser suite. The 14 checks cover seven simulated chat layouts, first results, audio editing and export, CPU speech transcription, and YouTube navigation. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
+
+For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Linux uses X11 and Vulkan. Allow about 326 MB for the accelerated voice model on the first run. Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
+
+The hardware test records adapter information, rejects software fallback, checks the engine after export, validates non-silent PCM, and transcribes the saved WAV. Inspect the Playwright attachments alongside the commit ID. A GPU pass covers speech generation only.

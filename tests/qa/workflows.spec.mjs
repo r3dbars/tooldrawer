@@ -32,7 +32,7 @@ test("@feedback group only the selected CSV column and retain original row numbe
 });
 
 for (const tool of workflows)
-  test("workflow " + tool.id, async ({ page }) => {
+  test("workflow " + tool.id, { tag: tool.id === "edit-audio" ? ["@lab"] : [] }, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 690 });
     await page.goto(tool.path);
     const panel = page.locator('[data-panel="' + tool.id + '"]');
@@ -172,7 +172,9 @@ for (const tool of workflows)
         const words = panel.locator(".wf-words button");
         const marked = panel.locator('.wf-words button[aria-pressed="true"]');
         await expect(marked).toHaveCount(5);
-        await expect(marked.first()).toHaveCSS("color", "rgb(255, 255, 255)");
+        await expect(marked.first()).toHaveCSS("color", "rgb(26, 12, 5)");
+        await expect(marked.first()).toHaveCSS("background-color", "rgb(255, 138, 74)");
+        await expect(marked.first()).toHaveCSS("text-decoration-line", "line-through");
         // Simulate a reader looking ahead. The highlight should still track
         // playback while the scroller stays at their chosen position.
         const transcript = panel.locator(".wf-words");

@@ -170,7 +170,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
     test.use(options);
     const routed = profile.includes("Duo cover");
     const host = routed || profile.includes("1280") || profile.includes("390") ? "ChatGPT" : "Claude";
-    test(`@mcp @embedded ${host} ${routed ? "routed" : "direct"} results open accessible panels without sending context`, async ({ page, request }) => {
+    test(`@mcp @embedded ${host} ${routed ? "routed" : "direct"} results open accessible panels without sending context`, { tag: "@lab" }, async ({ page, request }) => {
       const uri = await connect(page, request, false, host);
       const app = page.frameLocator("iframe");
       const panel = app.getByRole("main");
@@ -194,7 +194,13 @@ for (const [profile, { defaultBrowserType, ...options }] of [
           await expect(app.locator("#intro h1")).toHaveAccessibleName(label);
           const icon = app.locator("#toolSwitchIcon img");
           await expect(icon).toHaveAttribute("src", "https://tooldrawer.app/art/flat/" + id + ".svg");
-          await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
+          if (id === "voice") {
+            // The compact player hides the icon. Chrome can defer loading it indefinitely.
+            await expect(app.locator("#toolSwitchIcon")).toBeHidden();
+            await app.locator("#toolSwitch").click({ trial: true });
+          } else {
+            await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
+          }
           await expect(panel).toHaveCount(1);
           await expect(panel).toHaveAttribute("data-panel", id);
           const control = id === "voice" ? panel.locator("#v-playBtn") : panel.getByRole("button", { name: action });
@@ -225,7 +231,7 @@ for (const [profile, { defaultBrowserType, ...options }] of [
 
 // Real inference inside the MCP resource, separately from the quick routing matrix.
 for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflows.map(t=>[t.mcpToolName,t.id])]) {
-  test("@mcp @host-output @" + id + " export and explicit handoff", async ({ page, request }) => {
+  test("@mcp @host-output @" + id + " export and explicit handoff", { tag: id === "edit-audio" ? ["@lab"] : [] }, async ({ page, request }) => {
     await connect(page, request, true);
     const events = await capture(page);
     const frame = page.frameLocator("iframe");
@@ -430,7 +436,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
 }
 
 for (const host of ["Claude", "ChatGPT"]) {
-  test(`@mcp @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, async ({ page, request }) => {
+  test(`@mcp @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: "@lab" }, async ({ page, request }) => {
     const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
     // ChatGPT may send the only panel selection before MCP initialization completes.
     const uri = await connect(page, request, true, host, host === "ChatGPT" ? result.structuredContent : null);

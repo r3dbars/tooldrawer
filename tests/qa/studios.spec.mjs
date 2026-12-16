@@ -29,7 +29,7 @@ async function png(page, data, x = 0, y = 0) {
 }
 
 for (const { id, path } of DRAWERS) {
-  test("@" + id + " @mobile sample, edit, export and reset", async ({ page }) => {
+  test("@" + id + " @mobile sample, edit, export and reset", { tag: id === "edit-audio" ? ["@lab"] : [] }, async ({ page }) => {
     await page.goto(path);
     const p = panel(page);
     const click = name => button(p, name).click();

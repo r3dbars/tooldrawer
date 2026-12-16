@@ -187,11 +187,15 @@ test("@youtube one paste requests only the public ID and exports the whole video
   expect(media).toEqual([]);
 });
 
-test("@youtube the sixth card opens a separate tool and switching keeps the draft", async ({ page }) => {
+test("@youtube homepage search opens a separate tool and switching keeps the draft", { tag: "@lab" }, async ({ page }) => {
   await page.goto("/");
-  const card = page.locator("[data-tool-card]").nth(5);
+  await page.getByRole("button", { name: "Search tools" }).click();
+  const search = page.locator("dialog#find");
+  await search.getByRole("searchbox", { name: "Search tools" }).fill("YouTube Transcript");
+  const card = search.locator("#results a").first();
   await expect(card).toHaveAttribute("href", "/youtube");
   await card.click();
+  await expect(page).toHaveURL(/\/youtube$/);
   await expect(page.locator("#tx-recBtn")).toHaveCount(0);
   await page.locator("#yt-url").fill("https://youtu.be/" + id);
   for (const tool of ["transcribe", "youtube"]) {
