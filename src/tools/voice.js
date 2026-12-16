@@ -2292,9 +2292,13 @@ export function createVoiceTool({
         device.reset();
         return;
       }
-      choice ??= prepareChoice();
+      const selection = choice ??= prepareChoice();
       showVoiceStatus();
       if (isStandalone() || isConnected?.()) prepareOnOpen();
+      // A chat names its tool after the handshake. Until then, start only a
+      // model this browser has already stored. Another tool cancels it.
+      else if (chat && !restricted && !deferVoiceDownload()) selection.then(() => !curVoice.quick && choice === selection && engine.warm())
+        .then(() => { if (engine.ready && !isSynth && !preparation) showVoiceStatus(); });
       requestAnimationFrame(() => {
         resize();
       });
