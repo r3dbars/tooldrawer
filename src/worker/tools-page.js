@@ -6,23 +6,32 @@ import * as build from "./html.generated.js";
 const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
 const featured = Object.keys(websiteApps);
 const order = tool => featured.includes(tool.id) ? featured.indexOf(tool.id) : featured.length;
-const tools = siteTools.slice()
-  .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
-
-const cards = tools.map(t => {
-  const name = t.name;
-  return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}">
+// Built on the first /tools render. The name sort uses ICU collation, whose
+// first use costs several milliseconds of Worker startup on every isolate.
+let parts;
+function pageParts() {
+  if (parts) return parts;
+  const tools = siteTools.slice()
+    .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+  const cards = tools.map(t => {
+    const name = t.name;
+    return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}">
     <img width="62" height="62" src="${websiteIcon(t.id)}" alt="">
     <div><h2>${escape(name)}</h2><p>${escape(t.tagline)}</p></div>
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M5 19 18 6M6 6h12v12"/></svg>
   </a>`;
-}).join("\n");
-const categories = ["All", ...new Set(tools.map(t => t.category))];
-const rankCode = String(build.DESIGN?.rank || "").replaceAll("</script", "<\\/script");
-const toolData = JSON.stringify(siteTools).replaceAll("<", "\\u003c");
-const filters = categories.map(category => `<button type="button" aria-pressed="${category === "All"}">${escape(category)}</button>`).join("");
+  }).join("\n");
+  const categories = ["All", ...new Set(tools.map(t => t.category))];
+  return parts = {
+    cards,
+    rankCode: String(build.DESIGN?.rank || "").replaceAll("</script", "<\\/script"),
+    toolData: JSON.stringify(siteTools).replaceAll("<", "\\u003c"),
+    filters: categories.map(category => `<button type="button" aria-pressed="${category === "All"}">${escape(category)}</button>`).join(""),
+  };
+}
 
 export function renderToolsPage(origin) {
+  const { cards, rankCode, toolData, filters } = pageParts();
   return `<!doctype html>
 <html lang="en">
 <head>
