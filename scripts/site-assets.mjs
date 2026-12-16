@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { minify } from "terser";
-import { siteName } from "../src/brand.js";
+import { siteName, wordmarkSvg } from "../src/brand.js";
 
 // Keep presentation assets in the same versioned build as the tool bundles.
 export async function siteAssets(ui, minifyCss, appBuild) {
@@ -24,9 +24,15 @@ export async function siteAssets(ui, minifyCss, appBuild) {
   const shared = name + css("signature");
   const legacy = read("home.html");
   const dialog = legacy.slice(legacy.indexOf('<dialog id="find"'), legacy.indexOf('<dialog id="addModal"'));
+  // One monochrome symbol per tool, shared by Tumble, featured links and search.
+  const symbols = Object.entries(JSON.parse(read("icons.json"))).map(([id, svg]) =>
+    svg.replace('<svg ', '<symbol id="tool-' + id + '" ').replace('width="18" height="18"', '')
+      .replace("</svg>", "</symbol>")).join("");
+  const tumble = '<template id="tumble">' + read("tumble.svg") + '</template><script>' + await script("tumble") + '</script>';
   const chat = read("in-chat.html")
-    .replace("<!--motion-->", () => '<script>' + opening + '</script>')
-    .replace("<!--wordmark-->", () => siteName)
+    .replace("<!--symbols-->", () => symbols)
+    .replace("<!--motion-->", () => tumble)
+    .replace("<!--wordmark-->", () => wordmarkSvg)
     .replace("<!--search-->", () => dialog + '<!--catalog-->');
   const body = legacy
     .replace("<!--motion-->", () => '<script>' + opening + '</script>')

@@ -291,5 +291,5 @@ h2 .soft{display:block;color:#85858d}
 }
 
 .tool-shortcuts{display:flex;flex-wrap:wrap;gap:4px 24px;margin-top:64px;border-block:1px solid var(--line2);padding:16px 0}
-.tool-shortcuts a{display:inline-flex;align-items:center;min-height:44px;color:var(--mid);font-size:15px}
+.tool-shortcuts a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--mid);font-size:15px}
 .tool-shortcuts a:hover{color:var(--text);text-decoration:underline}

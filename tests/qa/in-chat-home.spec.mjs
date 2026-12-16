@@ -68,39 +68,50 @@ test("@site @connect setup deep link, keyboard tabs and clipboard use the hosted
   await expect(guide.getByRole("tabpanel")).toContainText("codex mcp add tooldrawer --url " + HOSTED_MCP_URL);
 });
 
-test("@site @motion blue tile plays once, lands on the header and can be replayed or skipped", async ({ page }) => {
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/", { waitUntil: "domcontentloaded" });
-  const canvas = page.locator("canvas.td-opening");
-  const brand = page.getByRole("button", { name: "Replay the ToolDrawer opening" });
-  await expect(canvas).toBeVisible();
-  // Check real painted pixels, not just the presence of the player's canvas.
-  await expect.poll(() => canvas.evaluate(el => {
-    const data = el.getContext("2d").getImageData(0, 0, el.width, el.height).data;
-    let blue = 0, orange = 0;
-    for (let i = 0; i < data.length; i += 32) {
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      if (b > 170 && r < 140 && g < 95) blue++;
-      if (r > 190 && g > 40 && g < 145 && b < 90) orange++;
-    }
-    return blue > 100 && orange > 10;
-  })).toBe(true);
-  await expect(canvas).toHaveCount(0);
-  await expect(brand.locator("svg")).toBeVisible();
-  await expect(brand.locator(".atelier-name > span")).toHaveCSS("clip-path", "none");
-  await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-opening", "done");
-  await expect(canvas).toHaveCount(0);
-  await brand.click();
-  await expect(canvas).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(canvas).toHaveCount(0, { timeout: 1000 });
-  await page.reload();
-  await brand.click();
-  await expect(canvas).toBeVisible();
-  await page.mouse.click(75, 280);
-  await expect(canvas).toHaveCount(0, { timeout: 1000 });
-});
+for (const variant of ["default", "drift", "cascade"]) {
+  test(`@site @motion Tumble ${variant} lands on the header and supports replay and skip`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.goto(variant === "default" ? "/" : "/?opening=" + variant, { waitUntil: "domcontentloaded" });
+    const opening = page.locator("body > svg.td-opening");
+    const brand = page.locator("button.brand");
+    await expect(opening).toBeVisible();
+
+    const wordmark = brand.locator(":scope > svg.td-wordmark");
+    await expect(wordmark).toHaveCSS("visibility", "hidden");
+    const icons = opening.locator("[data-tool]");
+    await expect(icons).toHaveCount(9);
+    expect(await icons.evaluateAll(nodes => nodes.map(node => node.dataset.tool).sort())).toEqual([
+      "clean-audio", "clip", "cutout", "redact", "spreadsheet", "transcribe", "upscale", "voice", "youtube",
+    ]);
+
+    // The animation and live page refer to the same monochrome symbols.
+    expect(await icons.evaluateAll(nodes => nodes.every(node => {
+      const id = "tool-" + node.dataset.tool;
+      const symbol = document.getElementById(id);
+      return node.getAttribute("href") === "#" + id && symbol?.getAttribute("stroke") === "currentColor" &&
+        symbol.children.length && !symbol.querySelector('[fill^="#"],[stroke^="#"]') && node.getBBox().width > 0;
+    }))).toBe(true);
+    await expect(opening.locator("#td-pull")).toHaveAttribute("fill", "#f3c443");
+    await expect(opening.locator('path[fill="#ffda65"]').first()).toBeVisible();
+    await expect(opening).toHaveCount(0, { timeout: 7000 });
+    await expect(wordmark).toBeVisible();
+    await expect(wordmark).toBeInViewport();
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-opening", "done");
+    await expect(opening).toHaveCount(0);
+    await brand.click();
+    await expect(opening).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(opening).toHaveCount(0, { timeout: 1000 });
+    await expect(wordmark).toBeVisible();
+    await page.reload();
+    await brand.click();
+    await expect(opening).toBeVisible();
+    await page.mouse.click(75, 280);
+    await expect(opening).toHaveCount(0, { timeout: 1000 });
+    await expect(wordmark).toBeVisible();
+  });
+}
 
 test("@site @mobile scrolling through all five chat panels leaves inference idle until a sample tap", async ({ page }) => {
   const transfers = [];
@@ -109,7 +120,7 @@ test("@site @mobile scrolling through all five chat panels leaves inference idle
       transfers.push(req.url());
   });
   await page.goto("/");
-  await expect(page.locator("canvas.td-opening")).toHaveCount(0);
+  await expect(page.locator("svg.td-opening")).toHaveCount(0);
   await expect(page.locator(".chat.moment")).toHaveCount(5);
   for (const tool of ["voice", "transcribe", "clean-audio", "cutout", "upscale"]) {
     const chat = page.locator('.chat[data-tool="' + tool + '"]');
@@ -138,4 +149,28 @@ test("@site @mobile scrolling through all five chat panels leaves inference idle
     const hash = await crypto.subtle.digest("SHA-256", await window.sampleFile.arrayBuffer());
     return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
   })).toBe(expected);
+});
+
+test("@site @motion Tumble and tool search share monochrome artwork and reversible frames", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/?review=tumble");
+  const scrub = page.getByRole("slider", { name: "Opening frame" });
+  await scrub.fill("70");
+  const icons = page.locator("svg.td-opening use[data-tool]");
+  await expect(icons).toHaveCount(9);
+  const pose = () => icons.evaluateAll(nodes => nodes.map(n => [n.dataset.tool, n.getBoundingClientRect().toJSON()]));
+  const before = await pose();
+  await scrub.fill("160");
+  await scrub.fill("70");
+  expect(await pose()).toEqual(before);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Search tools" }).click();
+  const results = page.locator("#results a");
+  await expect(results).toHaveCount(44);
+  expect(await results.evaluateAll(links => links.every(link => {
+    const id = "tool-" + link.pathname.slice(1);
+    const symbol = document.getElementById(id);
+    return link.querySelector("use")?.getAttribute("href") === "#" + id &&
+      symbol?.getAttribute("stroke") === "currentColor" && !symbol.querySelector('[stroke^="#"],[fill^="#"]');
+  }))).toBe(true);
 });

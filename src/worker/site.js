@@ -17,7 +17,7 @@ export function homepage(site, year, atelier = false) {
   if (!atelier) {
     const { chat, search } = build.DESIGN;
     const links = Object.entries(websiteApps).map(([id, label]) =>
-      `<a href="/${id}" data-tool-card data-tool="${id}">${label}</a>`).join("");
+      `<a href="/${id}" data-tool-card data-tool="${id}"><svg width="18" height="18" aria-hidden="true"><use href="#tool-${id}"/></svg>${label}</a>`).join("");
     const page = chat.replace("<!--cards-->", () => links)
       .replace("<!--setup-->", () => setupTabs)
       .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year))

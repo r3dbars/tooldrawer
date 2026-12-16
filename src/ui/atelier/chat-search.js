@@ -46,9 +46,13 @@ function render() {
   results.replaceChildren(...list.map(tool => {
     const link = document.createElement("a");
     link.href = tool.path;
-    const icon = new Image(24, 24);
-    icon.alt = "";
-    icon.src = "/art/flat/" + tool.id + ".svg";
+    const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    icon.setAttribute("aria-hidden", "true");
+    icon.setAttribute("width", "20");
+    icon.setAttribute("height", "20");
+    const use = document.createElementNS(icon.namespaceURI, "use");
+    use.setAttribute("href", "#tool-" + tool.id);
+    icon.append(use);
     const category = document.createElement("small");
     category.textContent = tool.category;
     link.append(icon, tool.name, category);
