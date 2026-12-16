@@ -1860,3 +1860,18 @@ test("@mcp @voice cached Kokoro converts once and the next card reuses verified 
     }
   } finally { await context.close(); }
 });
+
+test("@mcp home result opens the library in a simulated Codex host", async ({ page, request }) => {
+  const uri = await connect(page, request, false, "Codex", undefined, "", true);
+  const result = await rpc(request, "tools/call", {
+    name: "open_tool", arguments: { tool_id: "home" },
+  }, { "User-Agent": "Codex-local-QA" });
+  expect(result._meta.ui.resourceUri).toBe(uri);
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const app = page.frameLocator("iframe");
+  await expect(app.locator('main[data-panel="home"]')).toBeVisible();
+  await app.getByText("Make a voiceover from a script", { exact: true }).click();
+  await expect(app.locator("#v-playBtn")).toBeVisible();
+});

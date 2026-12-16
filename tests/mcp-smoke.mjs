@@ -450,7 +450,7 @@ deepStrictEqual(openaiMeta["openai/widgetCSP"], {
   frame_domains: uiMeta.csp.frameDomains,
   connect_domains: uiMeta.csp.connectDomains, resource_domains: uiMeta.csp.resourceDomains,
 });
-for (const ua of ["ChatGPT", "Claude", "", "unknown", "Claude OpenAI"]) {
+for (const ua of ["ChatGPT", "Claude", "codex-cli/0.178.0", "", "unknown", "Claude OpenAI"]) {
   const headers = { "user-agent": ua };
   const list = await rpc("resources/list", {}, 45, headers);
   const read = await rpc("resources/read", { uri: uiUri }, 46, headers);
@@ -633,7 +633,17 @@ console.log("tools/call open_tool(unknown) OK: suggested", openMissingPayload.su
 const support = await getRoute("/support");
 assert(support.status === 200 && support.text.includes("mailto:hello@tooldrawer.app"), "support contact");
 const homeCall = { name: "open_tool", arguments: { tool_id: "home" } };
-assert((await rpc("tools/call", homeCall)).structuredContent.tab === "home", "full library");
+const home = await rpc("tools/call", homeCall, 74, { "user-agent": "codex-cli/0.178.0" });
+assertUiMeta(home, "open_tool(home)", uiUri);
+assert(home.structuredContent.tab === "home", "full library");
+deepStrictEqual(JSON.parse(home.content[0].text), home.structuredContent);
+assert(home.structuredContent.note.includes("webUrl"), "Explain the fallback when the panel is unavailable");
+assert(home.structuredContent.webUrl === ORIGIN + "/tools", "Open the complete library");
+const library = await getRoute(new URL(home.structuredContent.webUrl).pathname);
+assert(library.status === 200, "Library fallback must load");
+for (const tab of TABS) {
+  assert(library.text.includes(`href="/${tab}"`), `Library fallback missing /${tab}`);
+}
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
