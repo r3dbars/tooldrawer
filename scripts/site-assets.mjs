@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { minify } from "terser";
+import { siteName } from "../src/brand.js";
 
 // Keep presentation assets in the same versioned build as the tool bundles.
 export async function siteAssets(ui, minifyCss, appBuild) {
@@ -16,12 +17,14 @@ export async function siteAssets(ui, minifyCss, appBuild) {
   if (!build.success) throw new AggregateError(build.logs, "Homepage bundle failed");
   const bundle = async file => (await build.outputs.find(o => o.path.endsWith("/" + file)).text()).replace(/<\/script/gi, "<\\/script");
   const name = css("mark");
+  // The opening is one block: the chosen scene, then the player that runs it.
+  const opening = (await minify("{" + read("opening-scene.js") + "\n" + read("opening.client.js") + "}")).code;
   const signature = read("signature.svg").replace(/<!--[\s\S]*?-->/g, "") +
     "<script>" + await script("signature") + "</script>";
   const shared = name + css("signature");
   const body = read("home.html")
-    .replace("<!--motion-->", '<script>' + await script("mark") + '</script>')
-    .replace("<!--wordmark-->", '<span class="atelier-name" aria-hidden="true">' + read("drawer.svg") + '<span>oolDrawer</span></span>')
+    .replace("<!--motion-->", () => '<script>' + opening + '</script>')
+    .replace("<!--wordmark-->", () => siteName)
     .replace("<!--signature-->", () => signature);
   return {
     body, signature, name,

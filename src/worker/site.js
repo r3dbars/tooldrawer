@@ -9,12 +9,16 @@ const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
   `<a href="/${id}" data-tool-card data-tool="${id}" class="item">${websiteApps[id]}</a>`
 ).join("");
 
+// Hide the page before its first paint when the opening will play, so the
+// scene never covers content that has already flashed into view.
+const OPENING_FLAG = 'try{var n=performance.getEntriesByType("navigation")[0];if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&!location.hash&&sessionStorage.getItem("td:opening")!=="1"&&!(n&&n.type==="back_forward"))document.documentElement.dataset.opening="play"}catch(e){}';
+
 export function homepage(site, year) {
   const { home, body, client } = build.DESIGN;
   const content = body.replace("<!--cards-->", () => cards)
     .replace("<!--setup-->", () => setupTabs)
     .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year));
-  return landingHead(site) + `</script><style>${home}</style></head>${content}
+  return landingHead(site) + `</script><script>${OPENING_FLAG}</script><style>${home}</style></head>${content}
     <script type="application/json" id="catalog">${json(tools)}</script>
     <script type="module">${client}</script></body></html>`;
 }

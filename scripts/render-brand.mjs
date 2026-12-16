@@ -3,15 +3,15 @@
 import { execFileSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { iconSvg, purple, cream, wordmarkSvg, tagline } from "../src/brand.js";
+import { appIconSvg, purple, cream, wordmarkSvg, tagline } from "../src/brand.js";
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
   for (const [path, size, art] of [
-    ["public/favicon.png", 96, iconSvg],
-    ["public/apple-touch-icon.png", 180, iconSvg],
-    ["plugin/assets/tooldrawer.png", 512, iconSvg],
+    ["public/favicon.png", 96, appIconSvg],
+    ["public/apple-touch-icon.png", 180, appIconSvg],
+    ["plugin/assets/tooldrawer.png", 512, appIconSvg],
   ]) {
     const data = await page.evaluate(async ({ path, size, art, purple }) => {
       const image = new Image();

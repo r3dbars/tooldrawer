@@ -218,7 +218,7 @@ for (const scheme of ["cursor:", "vscode:", "lmstudio:"]) {
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
-for (const token of ['id="find"', 'id="chooser"', 'data-signature', 'data-drawer', '/compare-apps']) {
+for (const token of ['id="find"', 'id="chooser"', 'data-signature', 'td:opening', '/compare-apps']) {
   assert(landing.text.includes(token), "Missing homepage feature " + token);
 }
 const tour = await getRoute("/?tour=1");
