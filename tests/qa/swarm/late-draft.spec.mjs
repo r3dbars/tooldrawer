@@ -34,7 +34,7 @@ test("@voice @mcp @embedded delayed first host text leaves the sample and Undo d
   await editor.fill(draft);
   await editor.press("Escape");
   await expect(reader).toHaveText(draft);
-  await app.locator("#v-more").click();
+  await app.locator("#v-reader").click();
   await app.locator("#v-examples").click();
   await app.locator('[data-sample="story"]').click();
   await expect(reader).toContainText("lighthouse");

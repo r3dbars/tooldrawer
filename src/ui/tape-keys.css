@@ -237,7 +237,7 @@
 
 /* Chat player. Keep the header controls within reach and the playback row in view. */
 @media screen {
-  #v-more,.dr-library{display:none}
+  .dr-library{display:none}
   body:not(.standalone):has([data-panel=voice]:not([hidden])) .dr-library{
     display:block;min-height:44px;padding:0 8px;border:0;border-radius:10px;font:550 14px var(--sans);
     background:var(--card-2);color:var(--text);cursor:pointer
@@ -254,8 +254,6 @@
     .hd .intro{flex:1;min-width:0;padding:0;min-height:0}
     #toolSwitch{gap:3px;font-size:clamp(16px,4.8vw,20px)}
     #toolSwitchIcon,.tool-info{display:none}
-    #v-more{display:block;order:1;flex:0 0 44px;height:44px;border:0;background:none;cursor:pointer;border-radius:10px}
-    #v-more[aria-expanded=true]{background:var(--well)}
     .stage{padding-block:0}
     #v-reader,#v-editor{min-height:66px;padding:10px 12px;font-size:16px;cursor:text}
     #v-reader .sent{cursor:text}
@@ -293,7 +291,7 @@
 
 /* Small voice cards in the chat player. Keep preview and selection separate. */
 @media screen {
-  body:not(.standalone) #app:has(#v-more) .voices{
+  body:not(.standalone) #app:has(#v-actions) .voices{
     .v-avatar,.key svg{width:28px;height:28px;fill:currentColor;stroke:none;background:none;border-radius:0}
     .v-avatar{color:var(--gold)}
     #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px}
@@ -314,8 +312,8 @@
     @media(prefers-reduced-motion:no-preference){.hear:active svg{transform:scale(.92)}}
     @media(forced-colors:active){.key[aria-checked=true]{outline:2px solid Highlight}}
   }
-  html:not([data-theme=dark]) body:not(.standalone) #app:has(#v-more) #v-wave{filter:invert(1)}
+  html:not([data-theme=dark]) body:not(.standalone) #app:has(#v-actions) #v-wave{filter:invert(1)}
   @media(prefers-color-scheme:dark){
-    html:not([data-theme]) body:not(.standalone) #app:has(#v-more) #v-wave{filter:none}
+    html:not([data-theme]) body:not(.standalone) #app:has(#v-actions) #v-wave{filter:none}
   }
 }

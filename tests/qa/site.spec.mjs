@@ -197,7 +197,7 @@ test("@mcp @voice real embedded resource, host input, context and tool result", 
   await notify("ui/notifications/tool-input", { arguments: { text, voice: "af_nova" } });
   await expect(app.locator("#v-reader")).toHaveText(text);
   await expect(app.locator("#v-voiceMeta")).toContainText("Nova");
-  await app.locator("#v-more").click();
+  await app.locator("#v-reader").click();
   await app.getByRole("button", { name: "Send text to chat" }).click();
   await expect.poll(() => page.evaluate(() =>
     window.messages.find(m => m.method === "ui/update-model-context")?.params.structuredContent))

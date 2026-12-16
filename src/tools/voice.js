@@ -453,18 +453,22 @@ export function createVoiceTool({
     actions.id = "v-actions";
     actions.hidden = true;
     editBtn.remove();
-    const more = ce("button");
-    more.id = "v-more";
-    more.textContent = "•••";
-    setAttr(more, "aria-label", "More script options");
-    setAttr(more, "aria-controls", actions.id);
-    setAttr(more, "aria-expanded", "false");
-    appEl.querySelector(".hd").append(more);
-    more.onclick = () => {
+    // Keep actions in place through blur so the tap that leaves the editor
+    // still reaches its target, including on touch screens.
+    const stage = actions.closest(".stage");
+    const closeActions = () => {
       if (!chips.hidden) examples.click();
-      actions.hidden = !actions.hidden;
-      setAttr(more, "aria-expanded", !actions.hidden);
+      actions.hidden = true;
     };
+    bind(editor, "focus", () => { actions.hidden = false; });
+    bind(document, "click", event => {
+      // Let listeners switch examples while audio loads or plays.
+      if (!chips.hidden && playBtn.contains(event.target)) return;
+      if (!actions.hidden && !stage.contains(event.target)) closeActions();
+    });
+    bind(stage, "keydown", event => {
+      if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) closeActions();
+    });
     sendBtn.firstElementChild.textContent = "Send text to chat";
     reader.tabIndex = 0;
     setAttr(reader, "role", "button");

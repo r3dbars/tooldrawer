@@ -43,9 +43,9 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await page.waitForFunction(() => performance.now() - window.started > 2700, null, { timeout: 10000 });
   await expect(app.locator("#v-reader")).toBeVisible();
   await expect(app.locator("#standaloneBar")).toBeHidden();
-  await app.locator("#v-more").click();
+  await app.locator("#v-reader").click();
   const copy = app.getByRole("button", { name: "Copy text" });
-  const initialText = await app.locator("#v-reader").innerText();
+  const initialText = await app.locator("#v-editor").inputValue();
   await copy.focus();
   await page.keyboard.down("Space");
   await page.evaluate(() => window.connectHost());
@@ -85,6 +85,7 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await expect(app.locator("#v-voiceMeta")).toContainText("George");
   expect(await page.evaluate(() => window.sent)).toEqual([]);
   await page.evaluate(() => { window.refuseSend = true; });
+  await app.locator("#v-reader").click();
   await send.click();
   await expect(app.locator("#v-err")).toContainText("Couldn’t send to chat");
   await expect(app.locator("#v-reader")).toHaveText(edited);
@@ -128,6 +129,7 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   const script = { tool_id: "voice", text: "Listen for the quiet part." };
   await page.evaluate(args => window.notify("tool-input", { arguments: args }), script);
   await expect(app.locator("#v-voiceMeta")).toContainText("Heart");
+  await app.locator("#v-reader").click();
   await app.locator("#v-examples").click();
   await app.locator('[data-sample="story"]').click();
   const replay = await rpc(request, "tools/call", { name: "open_tool", arguments: script });
