@@ -106,3 +106,94 @@ test("paste handles YouTube's split and inline timestamps, subtitles and plain t
   assert.deepEqual(pastedCaptions("0:00\n0:05"), []);
   assert.deepEqual(pastedCaptions("x".repeat(500001)), []);
 });
+
+function chunked(text, size) {
+  const bytes = new TextEncoder().encode(text);
+  let offset = 0, cancelled = false;
+  const body = new ReadableStream({
+    pull(controller) {
+      if (offset >= bytes.length) return controller.close();
+      controller.enqueue(bytes.slice(offset, offset += size));
+    },
+    cancel() { cancelled = true; },
+  });
+  return { response: new Response(body), stats: () => ({ cancelled, read: Math.min(offset, bytes.length) }) };
+}
+
+// The watch page serves `page()`. The player accepts any key in `valid`.
+function pageLookup(page, size, valid = () => true) {
+  const calls = [];
+  let stream;
+  const request = async url => {
+    calls.push(url);
+    if (url.startsWith("https://www.youtube.com/watch")) return (stream = chunked(page(), size)).response;
+    if (url.includes("/player?")) {
+      const key = new URL(url).searchParams.get("key");
+      if (!valid(key)) return new Response("API key not valid", { status: 400 });
+      return Response.json({ playabilityStatus: { status: "OK" }, videoDetails: { videoId: id, title: key },
+        captions: { playerCaptionsTracklistRenderer: { captionTracks: [en] } } });
+    }
+    return Response.json({ events: [{ tStartMs: 0, segs: [{ utf8: "Hi" }] }] });
+  };
+  return { calls, request, stream: () => stream.stats() };
+}
+
+test("the page key settles mid-stream and matches a full-page read for any chunking", async () => {
+  const pages = [
+    ['<head>"INNERTUBE_API_KEY":"early_Key-1"' + "x".repeat(300000), "early_Key-1"],
+    ['"INNERTUBE_API_KEY" decoy ' + "y".repeat(5000) + '"INNERTUBE_API_KEY":  "second"' + "z".repeat(5000), "second"],
+    // A colon without a quoted key within 128 characters falls back to the whole page.
+    ['"INNERTUBE_API_KEY":' + " ".repeat(200) + '"far" ' + "z".repeat(4000) + '"INNERTUBE_API_KEY":"later"', "far"],
+    ['"INNERTUBE_API_KEY":"' + "k".repeat(150) + '"', "k".repeat(150)],
+    ['"INNERTUBE_API_KEY":"' + "k".repeat(110) + '" "INNERTUBE_API_KEY":"x"', "k".repeat(110)],
+  ];
+  for (const [page, key] of pages) {
+    for (const size of [1, 7, 19, 128, 4096, page.length]) {
+      const lookup = pageLookup(() => page, size);
+      const response = await youtubeResponse(id, lookup.request);
+      assert.equal(response.status, 200, key.slice(0, 20) + " @" + size);
+      assert.equal((await response.json()).title, key, "chunk size " + size);
+    }
+  }
+  const lookup = pageLookup(() => '"INNERTUBE_API_KEY":"early"' + "x".repeat(3000000), 16384);
+  assert.equal((await youtubeResponse(id, lookup.request)).status, 200);
+  const { cancelled, read } = lookup.stream();
+  assert.ok(cancelled && read < 100000, "stops reading the page once the key is known");
+  // Without a key the page is still read up to the size limit.
+  const missing = pageLookup(() => "x".repeat(4000001), 65536);
+  assert.equal((await youtubeResponse(id, missing.request)).status, 503);
+  assert.equal(missing.calls.length, 1);
+});
+
+test("the page key is reused within an isolate and refetched once YouTube rejects it", async () => {
+  let current = "good";
+  const lookup = pageLookup(() => `"INNERTUBE_API_KEY":"${current}"`, 64, key => key === current);
+  for (let i = 0; i < 3; i++) assert.equal((await youtubeResponse(id, lookup.request)).status, 200);
+  assert.equal(lookup.calls.filter(url => url.includes("/watch")).length, 1);
+  assert.equal(lookup.calls.length, 7);
+
+  current = "rotated";
+  const recovered = await youtubeResponse(id, lookup.request);
+  assert.equal(recovered.status, 200);
+  assert.equal((await recovered.json()).title, "rotated");
+  assert.deepEqual(lookup.calls.slice(7).map(url => new URL(url).pathname),
+    ["/youtubei/v1/player", "/watch", "/youtubei/v1/player", "/api/timedtext"]);
+
+  // A blocked lookup is never retried with a fresh page.
+  const blocked = [];
+  let accept = true;
+  const challenge = async url => {
+    blocked.push(new URL(url).pathname);
+    if (url.includes("/watch")) return chunked('"INNERTUBE_API_KEY":"good"', 64).response;
+    if (url.includes("/player?") && accept) return Response.json({ playabilityStatus: { status: "OK" },
+      videoDetails: { videoId: id, title: "t" }, captions: { playerCaptionsTracklistRenderer: { captionTracks: [en] } } });
+    if (url.includes("/player?")) return new Response("challenge", { status: 429 });
+    return Response.json({ events: [{ tStartMs: 0, segs: [{ utf8: "Hi" }] }] });
+  };
+  assert.equal((await youtubeResponse(id, challenge)).status, 200);
+  accept = false;
+  const response = await youtubeResponse(id, challenge);
+  assert.equal(response.status, 503);
+  assert.deepEqual(await response.json(), { error: "lookup_blocked" });
+  assert.deepEqual(blocked, ["/watch", "/youtubei/v1/player", "/api/timedtext", "/youtubei/v1/player"]);
+});
