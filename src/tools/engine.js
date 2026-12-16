@@ -16,6 +16,12 @@ const clear = id => clearTimeout(id);
 const later = (fn, ms) => setTimeout(fn, ms);
 const noop = () => {};
 
+// Extra workers for the rest of a long clip. Desktop-class
+// devices only, matching the cached warm-up rules, with a core left free.
+export const helperCount = (left, n = navigator) =>
+  MOBILE.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8 ? 0
+    : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
+
 // Q8 Moonshine measured faster on WASM. Only attempt the larger Kokoro
 // weights on desktop hardware. Skip the initial download on slow networks.
 function supportsFastVoice() {
@@ -227,12 +233,15 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
     get ready() { return ready; },
     get execution() { return direct ? "main" : worker ? (frame ? "bridge" : "worker") : "unknown"; },
     get backend() { return useGPU ? "WebGPU" : "WASM"; },
-    async warm() {
-      const n = navigator, busy = () => ready || pending || warming || document.hidden;
-      // Speech needs no threads, and chat frames are rarely cross-origin isolated.
-      if (busy() || (!voice && !self.crossOriginIsolated) ||
+    // Only load fully cached weights. Neither voice nor speech needs threads,
+    // and chat frames are rarely cross-origin isolated. A helper engine skips
+    // the page checks because the caller already chose to split a job across
+    // workers.
+    async warm(helper = false) {
+      const n = navigator, busy = () => ready || pending || warming || (!helper && document.hidden);
+      if (busy() || (!helper && (
           n.connection?.saveData || (n.deviceMemory || 8) < 8 ||
-          MOBILE.test(n.userAgent) || n.maxTouchPoints > 1) return;
+          MOBILE.test(n.userAgent) || n.maxTouchPoints > 1))) return;
       const revision = generation;
       try {
         const [gpu, cache, { models }] = await Promise.all([

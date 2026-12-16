@@ -1,6 +1,7 @@
 import {workflowModels} from "./workflow-models.js";
 import {compactWorker} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
+import { helperCount } from "./engine.js";
 
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
 export function joinWindow(words, windowWords, boundary) {
@@ -28,59 +29,62 @@ export function joinWindow(words, windowWords, boundary) {
   }
 }
 
-function inference(model, join) {
-  self.onmessage = async ({ data: { type, input } }) => {
+function inference(model) {
+  let loading;
+  self.onmessage = async ({ data: { type, input, first, length, cached } }) => {
     try {
-      const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
-      const { env, pipeline } = await import(url);
-      env.allowLocalModels = false;
-      env.backends.onnx.wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
+      // A helper worker only reads weights that another worker already saved.
+      if (cached) self.onlyCachedModels = true;
       const photo = type === "cutout";
-      const sizes = new Map();
-      const pipe = await pipeline(
-        photo ? "background-removal" : "automatic-speech-recognition",
-        model,
-        {
-          device: "wasm",
-          dtype: "q8",
-          progress_callback(p) {
-            if (p.status === "progress" && p.loaded) {
-              sizes.set(p.file, p.loaded);
-              self.postMessage({
-                status:
-                  "Loading model · " +
-                  Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
-                  " MB",
-              });
-            }
+      const pipe = await (loading ??= (async () => {
+        const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
+        const { env, pipeline } = await import(url);
+        env.allowLocalModels = false;
+        const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
+        wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
+        // CPU only: use the smaller, faster-starting build without WebGPU support.
+        for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
+        const sizes = new Map();
+        return pipeline(
+          photo ? "background-removal" : "automatic-speech-recognition",
+          model,
+          {
+            device: "wasm",
+            dtype: "q8",
+            progress_callback(p) {
+              if (p.status === "progress" && p.loaded) {
+                sizes.set(p.file, p.loaded);
+                self.postMessage({
+                  status:
+                    "Loading model · " +
+                    Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
+                    " MB",
+                });
+              }
+            },
           },
-        },
-      );
+        );
+      })());
       if (photo) {
         self.postMessage({ status: "Separating subject…" });
         const [image] = await pipe([input]);
         self.postMessage({ result: await image.toBlob("image/png") });
       } else {
-        const words = [];
-        // Overlap windows so a word spanning a boundary is heard on both sides.
-        for (let i = 0; i < input.length; i += 16000 * 24) {
-          self.postMessage({ status: "Listening for words…", fraction: i / input.length });
-          const first = Math.max(0, i - 32000),
-            last = Math.min(input.length, i + 26 * 16000);
-          const { chunks } = await pipe(input.subarray(first, last), { return_timestamps: "word" });
-          const windowWords = [];
-          for (const {
-            text,
-            timestamp: [s, e],
-          } of chunks) {
-            if (s == null || !text.trim()) continue;
-            const start = first / 16000 + s,
-              end = Math.min(input.length / 16000, first / 16000 + Math.max(s + 0.04, e ?? s + 0.4));
-            if (end > start) windowWords.push({ start, end, text: text.trim() });
-          }
-          join(words, windowWords, i / 16000);
+        // One overlapping window of a longer recording, starting at sample
+        // `first`. The page joins the windows in order.
+        self.postMessage({ status: "Listening for words…", window: true });
+        const { chunks } = await pipe(input, { return_timestamps: "word" });
+        const windowWords = [];
+        for (const {
+          text,
+          timestamp: [s, e],
+        } of chunks) {
+          if (s == null || !text.trim()) continue;
+          const start = first / 16000 + s,
+            end = Math.min(length / 16000, first / 16000 + Math.max(s + 0.04, e ?? s + 0.4));
+          if (end > start) windowWords.push({ start, end, text: text.trim() });
         }
-        self.postMessage({ result: words });
+        self.postMessage({ result: windowWords });
       }
     } catch (e) {
       self.postMessage({ errorName: e.name, error: e.message || "The local model stopped." });
@@ -100,7 +104,7 @@ function workerScript(type, models) {
     const entry = models[key];
     const model = entry.repo || "onnx-community/" + key;
     const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self);
-      (${inference.toString()})(${JSON.stringify(model)}, ${joinWindow.toString()});`;
+      (${inference.toString()})(${JSON.stringify(model)});`;
     scripts.set(key, new Blob([script], { type: "text/javascript" }));
   }
   return scripts.get(key);
@@ -116,13 +120,16 @@ export async function infer(ctx, type, input) {
   const models = type === "speech" || type === "cutout"
     ? (await import("./model-manifest.js")).models : null;
   ctx.signal.throwIfAborted();
-  const source = URL.createObjectURL(workerScript(type, models));
-  let worker;
-  try {
-    worker = new Worker(source, { type: "module" });
-  } finally {
-    URL.revokeObjectURL(source);
-  }
+  const script = workerScript(type, models), workers = [];
+  const spawn = () => {
+    const source = URL.createObjectURL(script);
+    try {
+      return workers[workers.length] = new Worker(source, { type: "module" });
+    } finally {
+      URL.revokeObjectURL(source);
+    }
+  };
+  const main = spawn();
   let timer, abort;
   return new Promise((resolve, reject) => {
     abort = () => reject(ctx.signal.reason);
@@ -134,26 +141,71 @@ export async function infer(ctx, type, input) {
       );
     };
     ctx.signal.addEventListener("abort", abort, { once: true });
-    worker.onerror = event => {
+    const blocked = event => {
       event.preventDefault();
       reject(new DOMException("Local model blocked.", "SecurityError"));
     };
-    worker.onmessage = ({ data }) => {
-      if (data.error) reject(Object.assign(new Error(data.error), { name: data.errorName || "Error" }));
-      else if (data.status) {
-        ctx.status(data.status, data.fraction);
-        arm();
-      } else resolve(data.result);
-    };
+    const failed = data => reject(Object.assign(new Error(data.error), { name: data.errorName || "Error" }));
     arm();
-    // Speech callers hand off an owned PCM array. A subview can share other audio.
-    if (type === "speech" && input.byteLength !== input.buffer.byteLength)
-      input = input.slice();
-    const transfer = type === "speech" && input.buffer instanceof ArrayBuffer;
-    worker.postMessage({ type, input }, transfer ? [input.buffer] : []);
+    if (type !== "speech") {
+      main.onerror = blocked;
+      main.onmessage = ({ data }) => {
+        if (data.error) failed(data);
+        else if (data.status) {
+          ctx.status(data.status, data.fraction);
+          arm();
+        } else resolve(data.result);
+      };
+      return main.postMessage({ type, input });
+    }
+    // Overlap 28-second windows every 24 seconds so a word spanning a boundary
+    // is heard on both sides. Windows are independent, so helper workers can
+    // take later ones. Joining them in order gives the same words as one worker.
+    const rate = 16000, length = input.length, starts = [], results = [];
+    for (let i = 0; i < length; i += rate * 24) starts.push(i);
+    const queue = starts.map((_, k) => k);
+    let done = 0, helped;
+    const send = w => {
+      const i = starts[w.k = queue.shift()];
+      if (i == null) return;
+      // Each window is a copy, so the caller's audio stays intact.
+      const first = Math.max(0, i - 32000), pcm = input.slice(first, i + 26 * rate);
+      w.postMessage({ type, input: pcm, first, length, cached: w != main }, [pcm.buffer]);
+    };
+    const attach = w => {
+      // A failed helper hands its window back.
+      const drop = () => {
+        w.terminate();
+        if (w.k != null) queue.unshift(w.k);
+        w.k = null;
+        if (main.k == null) send(main);
+      };
+      w.onerror = w == main ? blocked : e => { e.preventDefault(); drop(); };
+      w.onmessage = ({ data }) => {
+        if (data.error) return w == main ? failed(data) : drop();
+        arm();
+        if (data.window) {
+          ctx.status(data.status, starts[done] / length);
+          if (!helped && w == main) {
+            helped = 1;
+            for (let n = helperCount(queue.length); n--;) attach(spawn());
+          }
+        } else if (data.status) {
+          if (w == main) ctx.status(data.status, data.fraction);
+        } else {
+          results[w.k] = data.result;
+          if (++done < starts.length) return send(w);
+          const words = [];
+          starts.forEach((i, k) => joinWindow(words, results[k], i / rate));
+          resolve(words);
+        }
+      };
+      send(w);
+    };
+    attach(main);
   }).finally(() => {
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", abort);
-    worker.terminate();
+    for (const w of workers) w.terminate();
   });
 }

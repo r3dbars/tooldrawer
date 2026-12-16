@@ -98,6 +98,11 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     if (wasm) {
       wasm.numThreads = self.crossOriginIsolated
         ? Math.min(4, Math.ceil((navigator.hardwareConcurrency || 2) / 2)) : 1;
+      // Speech runs on the CPU only. The plain ONNX build that Transformers
+      // already uses on older Safari is half the size of its WebGPU-capable
+      // build and initializes faster, with identical results.
+      const paths = wasm.wasmPaths;
+      if (!voice) for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
     }
 
     const sizes = new Map();

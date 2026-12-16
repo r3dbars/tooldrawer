@@ -11,7 +11,7 @@ import { resetPicker, save } from "./controls.js";
 import { quoteReview } from "./quote-review.js";
 import { tick } from "../ui/sfx.js";
 
-import { createEngine, modelError } from "./engine.js";
+import { createEngine, modelError, helperCount } from "./engine.js";
 
 // JFK inaugural address, 11 s. Same public sample as Xenova/transformers.js-docs
 // (resolve/main/jfk.wav), downmixed to the model's 16 kHz mono input rate.
@@ -78,6 +78,7 @@ export function createTranscribeTool({
   let recorder = null;
   let recStream = null;
   const engine = createEngine("transcribe");
+  let helpers = [];
   let job, micTimer, failedTake;
   let micRevision = 0;
   let resultRevision = 0, sending = false;
@@ -414,6 +415,7 @@ export function createTranscribeTool({
     job.abort();
     job = null;
     engine.cancel();
+    for (const helper of helpers) helper.clear();
     setBusy(false);
     setProgress(null);
     sourceStatus();
@@ -633,7 +635,7 @@ export function createTranscribeTool({
     const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
     const take = kind ? { blob: source, name: filename, kind } : null;
-    const current = job = new AbortController();
+    const current = job = new AbortController(), mine = helpers = [];
     setBusy(true);
     showError("");
     resetActions();
@@ -690,57 +692,105 @@ export function createTranscribeTool({
       const totalChunks = cuts.length - 1;
       const segments = [];
       let heardAudio = false;
-      for (let i = 0; i < totalChunks; i++) {
-        const processing = () => {
-          setProgress(45 + 55 * i / totalChunks, totalChunks > 1
-            ? `Transcribing ${i + 1}/${totalChunks} (${fmtPad(cuts[i] / TARGET_SR)})…`
-            : `Transcribing ${durationSec.toFixed(1)}s locally…`);
-          onStatusHtml?.(`<b>Moonshine</b> · ${i + 1}/${totalChunks}`);
-        };
-        if (engine.ready) processing();
-        // A single chunk can transfer its buffer directly. Longer clips still
-        // need independent slices so the worker doesn't detach later samples.
-        let slice = totalChunks === 1 ? pcm : pcm.slice(cuts[i], cuts[i + 1]);
-        if (kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
-        if (!slice) continue;
-        heardAudio = true;
-        const seconds = slice.length / TARGET_SR;
-        let began = performance.now();
-        stats.stage = engine.ready ? "infer" : "load";
-        const res = await engine.run(slice, event => {
-          if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
-          if(event.phase === "ready") {
-            stats.stage = "infer";
-            for (const k of ["load_ms","import_ms","init_ms","download_ms","verify_ms","transfer_kb","mirror_fallback","threads"])
-              if (event[k] != null) stats[k] = typeof event[k] === "number" ? Math.round(event[k]) : event[k];
-            began = performance.now();
+      // Chunks are independent. Helper workers can take later ones while the
+      // draft still fills in order, so the transcript matches a single worker.
+      const queue = Array.from({ length: totalChunks }, (_, i) => i), texts = [];
+      let shown = 0, wake;
+      // Show the earliest chunk still in progress.
+      const processing = () => {
+        setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
+          ? `Transcribing ${shown + 1}/${totalChunks} (${fmtPad(cuts[shown] / TARGET_SR)})…`
+          : `Transcribing ${durationSec.toFixed(1)}s locally…`);
+        onStatusHtml?.(`<b>Moonshine</b> · ${shown + 1}/${totalChunks}`);
+      };
+      const flush = () => {
+        for (; texts[shown] !== undefined; shown++) {
+          const text = texts[shown];
+          if (text) segments.push(totalChunks > 1 ? `[${fmtPad(cuts[shown] / TARGET_SR)}] ${text}` : text);
+        }
+        if (shown < totalChunks) {
+          if (segments.length) {
+            draft.hidden = false;
+            draft.textContent = segments.join("\n\n");
+          }
+          if (engine.ready) processing();
+        }
+      };
+      // Helpers start once the weights are cached and only load from cache.
+      // A single short chunk finishes before a helper could load.
+      let assist = () => {
+        assist = () => {};
+        for (let n = helperCount(queue.length - 1); n--;) {
+          const helper = createEngine("transcribe");
+          mine.push(helper);
+          helper.warm(true).then(() => helper.ready && job === current && work(helper)).catch(() => {});
+        }
+      };
+      const work = async eng => {
+        const main = eng === engine;
+        while (queue.length && job === current) {
+          const i = queue.shift();
+          if (main && engine.ready) assist();
+          // A single chunk can transfer its buffer directly. Longer clips still
+          // need independent slices so the worker doesn't detach later samples.
+          let slice = totalChunks === 1 ? pcm : pcm.slice(cuts[i], cuts[i + 1]);
+          if (kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
+          if (!slice) {
+            texts[i] = null;
+            flush();
+            continue;
+          }
+          heardAudio = true;
+          const seconds = slice.length / TARGET_SR;
+          let began = performance.now(), res;
+          stats.stage = engine.ready ? "infer" : "load";
+          try {
+            res = await eng.run(slice, main ? event => {
+              if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
+              if(event.phase === "ready") {
+                stats.stage = "infer";
+                for (const k of ["load_ms","import_ms","init_ms","download_ms","verify_ms","transfer_kb","mirror_fallback","threads"])
+                  if (event[k] != null) stats[k] = typeof event[k] === "number" ? Math.round(event[k]) : event[k];
+                began = performance.now();
+              }
+              if (job !== current) return;
+              if (event.phase === "ready") {
+                onCacheChanged?.();
+                processing();
+                assist();
+              } else {
+                const mb = Math.round(event.mb || 0);
+                setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : "Preparing transcription…", "Loading Moonshine");
+                onStatusHtml?.("<b>Moonshine</b> · Loading");
+              }
+            } : undefined);
+          } catch (error) {
+            if (main) throw error;
+            // A failed helper returns its chunk to the main engine.
+            return queue.unshift(i);
+          } finally {
+            if (!main) wake?.();
           }
           if (job !== current) return;
-          if (event.phase === "ready") {
-            onCacheChanged?.();
-            processing();
-          } else {
-            const mb = Math.round(event.mb || 0);
-            setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : "Preparing transcription…", "Loading Moonshine");
-            onStatusHtml?.("<b>Moonshine</b> · Loading");
-          }
-        });
-        if (job !== current) return;
-        stats.execution = engine.execution;
-        compute += performance.now()-began;
-        processed += seconds;
-        stats.compute_ms = Math.round(compute);
-        stats.processed_s = Math.round(processed);
-        stats.processed_ms = Math.round(processed * 1000);
-        stats.chunks++;
-        const text = res.text.trim();
-        if (!text) stats.empty++;
-        if (text) segments.push(totalChunks > 1 ? `[${fmtPad(cuts[i] / TARGET_SR)}] ${text}` : text);
-        if (text && i + 1 < totalChunks) {
-          draft.hidden = false;
-          draft.textContent = segments.join("\n\n");
+          stats.execution = engine.execution;
+          compute += performance.now()-began;
+          processed += seconds;
+          stats.compute_ms = Math.round(compute);
+          stats.processed_s = Math.round(processed);
+          stats.processed_ms = Math.round(processed * 1000);
+          stats.chunks++;
+          if (!(texts[i] = res.text.trim())) stats.empty++;
+          flush();
         }
+      };
+      if (engine.ready) processing();
+      for (;;) {
+        await work(engine);
+        if (job !== current || shown >= totalChunks) break;
+        // A helper still holds a chunk. Wait for its text or its hand-back.
+        if (!queue.length) await new Promise(resolve => { wake = resolve; });
       }
+      if (job !== current) return;
       if (kind === "tab" && !heardAudio) {
         setProgress(null);
         finish("empty",stats);
@@ -783,6 +833,7 @@ export function createTranscribeTool({
     } finally {
       finish("cancelled",stats);
       clearTimeout(timeout);
+      for (const helper of mine) helper.clear();
       if (job === current) {
         job = null;
         setBusy(false);
