@@ -1156,6 +1156,9 @@ export function createVoiceTool({
   // Keep one script-free model load across quick sample changes. Actual
   // synthesis and explicit cancellation never wait for the next interaction.
   let preparation, releaseTimer, clipRequest, warmTimer;
+  // Speech for the start of a chat's script, rendered before Play. Kept in
+  // memory only, for the same text, voice and model, and used at most once.
+  let ahead = null;
   // Keep only the currently selected example decoded. A tap during the
   // fetch joins it. Never request an asset derived from a user's draft.
   let preload;
@@ -1211,6 +1214,7 @@ export function createVoiceTool({
       if (load.background) {
         finishPreparation();
         if (engine.ready) onCacheChanged?.();
+        lookAhead();
       }
     });
     return load.done;
@@ -1218,6 +1222,44 @@ export function createVoiceTool({
   function fallbackToCPU() {
     modelSelect.value = "small";
     recordVoiceSpeed("fallback");
+  }
+  // Chat text arrives before Play. Once the model is ready and idle, render
+  // its first sentence exactly as Play would, with no visible change. A
+  // two-sentence script plays only when complete, so render both. Play waits
+  // for the request in progress, then uses each sentence that still matches.
+  function lookAhead() {
+    if (ahead || restricted || curVoice.quick || !engine.ready || preparation || isSynth || activeTake ||
+        container.hidden || document.hidden || chatDraft === undefined || curText !== chatDraft || scriptId()) return;
+    const sentences = splitSentences(curText);
+    const texts = sentences.slice(0, sentences.length === 2 ? 2 : 1);
+    const voice = curVoice.id, model = modelSelect.value;
+    if (!texts.length) return;
+    for (const take of takeCache.values()) {
+      if (take.model === model && take.voice === voice && take.segs.some(seg => seg.text === texts[0])) return;
+    }
+    const entry = ahead = { texts, voice, model, outs: [] };
+    entry.done = (async () => {
+      for (const text of texts) {
+        const started = performance.now();
+        const out = await engine.run({ text, voice }, event => {
+          if (event.phase === "fallback") fallbackToCPU();
+        });
+        const compute = performance.now() - started;
+        // A GPU failure moved to the CPU model. Play renders with that one.
+        if (modelSelect.value !== model) return;
+        entry.outs.push({ out, compute });
+        recordVoiceSpeed(model, compute, out.audio.byteLength / (2 * out.sampling_rate));
+        if (ahead !== entry) return;
+      }
+    })().catch(() => {}).finally(() => {
+      if (ahead !== entry) return;
+      // Drop a failure. A newer chat request may have arrived meanwhile.
+      if (!entry.outs.length) ahead = null;
+      else if (curText !== chatDraft || texts[0] !== splitSentences(curText)[0] || voice !== curVoice.id) {
+        ahead = null;
+        lookAhead();
+      }
+    });
   }
   function finishPreparation() {
     cancelBtn.hidden = true;
@@ -1350,7 +1392,7 @@ export function createVoiceTool({
     const sentences = splitSentences(raw);
     let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 3
       ? new Forecast(sentences.map(s => s.length)) : null;
-    if (plan) queue.unlock();
+    const unlocking = plan && queue.unlock();
 
     try {
       const request = script && (clipRequest = selected?.controller ?? new AbortController());
@@ -1361,6 +1403,13 @@ export function createVoiceTool({
       clipRequest = null;
       if (!clips) await selection;
       if (job !== revision) return null;
+      // The engine runs one request at a time. Let a look-ahead finish first.
+      const head = !clips && ahead;
+      if (head) {
+        ahead = null;
+        await head.done;
+        if (job !== revision) return null;
+      }
       const voice = curVoice;
       clearTimeout(progressTimer);
       if (!sentences.length) throw new Error("Add some words first.");
@@ -1407,8 +1456,10 @@ export function createVoiceTool({
           }
         };
         const match = reuse.get(sentences[i]);
+        const early = !clips && !match && head && head.texts[i] === sentences[i] && head.outs[i] &&
+          head.voice === voice.id && head.model === model && !voice.quick ? head.outs[i] : null;
         let before = compute;
-        if (!clips && !match && (preparation || !engine.ready)) {
+        if (!clips && !match && !early && (preparation || !engine.ready)) {
           const t = performance.now();
           await prepare(report);
           stats.load_ms ??= Math.round(performance.now() - t);
@@ -1418,6 +1469,12 @@ export function createVoiceTool({
         stats.stage = "infer";
         let out;
         if (clips) out = clips[i];
+        else if (early) {
+          out = early.out;
+          compute += early.compute;
+          // A stream can start with this sentence once the audio clock runs.
+          await unlocking;
+        }
         else if (match?.out) { stats.reused++; out = match.out; }
         else if (match) {
           stats.reused++;
@@ -2268,11 +2325,13 @@ export function createVoiceTool({
       device?.dispose();
       clearSampleDraft();
       clearTakes();
+      ahead = null;
       engine.clear();
     },
     hasAudioWork: () => isSynth || takeCache.size > 0,
     clearCache(deletion) {
       clearTimeout(warmTimer);
+      ahead = null;
       clearing = deletion;
       preferenceRevision++;
       choice = null;
@@ -2330,6 +2389,7 @@ export function createVoiceTool({
         } else if (!host) clearSampleDraft();
         if (isEditing) exitEdit();
         invalidateTake(true);
+        lookAhead();
       }
     },
   };
