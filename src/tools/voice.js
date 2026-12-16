@@ -186,6 +186,7 @@ export function createVoiceTool({
   canDownload,
   voiceLinkOpener,
 }) {
+  const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
   const restricted = self !== top && !canCompile();
   const voices = restricted ? KOKORO_VOICES : [...KOKORO_VOICES, ...QUICK_VOICES];
   // The tool can mount before the MCP handshake completes.
@@ -434,9 +435,40 @@ export function createVoiceTool({
   const ctx = canvas.getContext("2d");
   const waveBox = $("#v-waveBox");
   const tip = $("#v-tip");
+  const head = chat && ce("i");
   const errEl = $("#v-err");
   const examples = $("#v-examples");
   const chips = $("#v-chips");
+  if (chat) {
+    // Keep the script itself editable, with secondary actions out of its way.
+    const actions = editBtn.parentElement;
+    head.id = "v-head";
+    head.hidden = true;
+    waveBox.append(head);
+    editor.rows = 1;
+    actions.id = "v-actions";
+    actions.hidden = true;
+    editBtn.remove();
+    const more = ce("button");
+    more.id = "v-more";
+    more.textContent = "•••";
+    setAttr(more, "aria-label", "More script options");
+    setAttr(more, "aria-controls", actions.id);
+    setAttr(more, "aria-expanded", "false");
+    appEl.querySelector(".hd").append(more);
+    more.onclick = () => {
+      if (!chips.hidden) examples.click();
+      actions.hidden = !actions.hidden;
+      setAttr(more, "aria-expanded", !actions.hidden);
+    };
+    sendBtn.firstElementChild.textContent = "Send text to chat";
+    reader.tabIndex = 0;
+    setAttr(reader, "role", "button");
+    reader.title = "Edit script";
+    setAttr(reader, "aria-description", "Activate to edit the entire script.");
+    setAttr(sendBtn, "aria-label", sendBtn.firstElementChild.textContent);
+    bind(editor, "blur", exitEdit);
+  }
   examples.onclick = () => {
     chips.hidden = !chips.hidden;
     setAttr(examples, "aria-expanded", String(!chips.hidden));
@@ -618,9 +650,11 @@ export function createVoiceTool({
       const s = ce("span");
       s.className = "sent";
       s.dataset.i = String(i);
-      s.tabIndex = 0;
-      setAttr(s, "role", "button");
-      setAttr(s, "aria-label", labelPrefix + (i + 1));
+      if (!chat) {
+        s.tabIndex = 0;
+        setAttr(s, "role", "button");
+        setAttr(s, "aria-label", labelPrefix + (i + 1));
+      }
       const words = seg.words;
       const wEls = new Array(words.length);
       for (let j = 0; j < words.length; j++) {
@@ -1018,8 +1052,13 @@ export function createVoiceTool({
       ctx.fillRect(Math.round(hx) - 0.5, 3, 1, H - 6);
     }
 
-    // Playhead
-    if (curTotal && (hasTake || playT > 0)) {
+    // Keep the chat playhead outside the canvas grayscale filter.
+    if (chat) {
+      const show = !!curTotal && (hasTake || playT > 0);
+      if (show && head.hidden) head.hidden = false;
+      if (!show && !head.hidden) head.hidden = true;
+      if (show) head.style.transform = "translateX(" + clamp(px - 1.5, 0, W - 3) + "px)";
+    } else if (curTotal && (hasTake || playT > 0)) {
       const x = clamp(px, 1, W - 1);
       const width = isDragging ? 5 : 3;
       ctx.fillStyle = "#ff632b";
@@ -1751,7 +1790,7 @@ export function createVoiceTool({
     hasTypedText = true;
     clearSampleDraft();
     invalidateTake();
-    editBtn.focus({ preventScroll: true });
+    (chat ? reader : editBtn).focus({ preventScroll: true });
   });
 
   // Choosing a script is separate from Play. A new choice supersedes any pending run.
@@ -1876,7 +1915,7 @@ export function createVoiceTool({
       if (ok) {
         showError("");
         flashDone(sendBtn);
-      } else showError("Couldn’t send to chat. Try again or copy the script from Edit.");
+      } else showError("Couldn’t send to chat. Try again or copy the script.");
     }
   });
 
@@ -1911,7 +1950,7 @@ export function createVoiceTool({
   }
 
   function editPreview() {
-    if (activeTake || isSynth) return false;
+    if (!chat && (activeTake || isSynth)) return false;
     enterEdit();
     return true;
   }
@@ -1923,7 +1962,7 @@ export function createVoiceTool({
   });
   bind(reader, "keydown", (e) => {
     const s = e.target.closest && e.target.closest(".sent");
-    if (!s || (e.key !== "Enter" && e.key !== " ")) return;
+    if ((!chat && !s) || (e.key !== "Enter" && e.key !== " ")) return;
     e.preventDefault();
     e.stopPropagation();
     if (!editPreview()) jumpSentence(Number(s.dataset.i));
@@ -1938,8 +1977,7 @@ export function createVoiceTool({
   function enterEdit() {
     device?.stop();
     cancelSynthesis(!!preparation?.background);
-    playRevision++;
-    audio.pause();
+    pausePlayback();
     const h = reader.offsetHeight;
     isEditing = true;
     editor.value = curText;
@@ -1948,7 +1986,7 @@ export function createVoiceTool({
     editor.hidden = false;
     autosize();
     editor.focus();
-    if (editor.value === DEFAULT_TEXT) editor.select();
+    if (chat || editor.value === DEFAULT_TEXT) editor.select();
     else editor.setSelectionRange(editor.value.length, editor.value.length);
     editBtn.textContent = "Done";
     appEl.classList.add("editing");
@@ -1992,7 +2030,8 @@ export function createVoiceTool({
       lastTipSec = sec;
       tip.textContent = fmtSec(sec);
     }
-    const leftPx = clamp(x, 16, Math.max(16, cw - 16)) + "px";
+    const inset = tip.textContent.length * 3.5 + 5;
+    const leftPx = clamp(x, inset, Math.max(inset, cw - inset)) + "px";
     if (leftPx !== lastTipLeft) {
       lastTipLeft = leftPx;
       tip.style.left = leftPx;
@@ -2113,6 +2152,7 @@ export function createVoiceTool({
       } else if (e.key === "Escape") {
         e.preventDefault();
         exitEdit();
+        if (chat) reader.focus({preventScroll:true});
       }
       return;
     }
@@ -2121,7 +2161,7 @@ export function createVoiceTool({
     if (e.key === " " || e.code === "Space") {
       // Keyboard users keep native Space on a focused control; mouse-focused controls hand Space to play.
       if ((tag === "BUTTON" || tag === "A" || tag === "SUMMARY") && keyboardFocused(tg)) return;
-      if (tg.closest?.(".sent")) return;
+      if (tg === reader || tg.closest?.(".sent")) return;
       e.preventDefault();
       if (e.repeat) return;
       togglePlay();

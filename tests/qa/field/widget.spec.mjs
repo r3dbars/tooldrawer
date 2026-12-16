@@ -57,6 +57,7 @@ test("@mcp @widget OpenAI prefill and late globals work without an MCP handshake
   await expect(panel).toHaveAttribute("data-panel", "voice");
   await expect(panel.locator("#v-reader")).toHaveText(voice.text);
   await expect(panel.locator("#v-voiceMeta")).toContainText("Nova");
+  await app.locator("#v-more").click();
   await panel.getByRole("button", { name: "Copy text" }).click();
   await expect.poll(() => panel.evaluate(() => window.copied)).toBe(voice.text);
 

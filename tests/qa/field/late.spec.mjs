@@ -43,13 +43,14 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await page.waitForFunction(() => performance.now() - window.started > 2700, null, { timeout: 10000 });
   await expect(app.locator("#v-reader")).toBeVisible();
   await expect(app.locator("#standaloneBar")).toBeHidden();
+  await app.locator("#v-more").click();
   const copy = app.getByRole("button", { name: "Copy text" });
   const initialText = await app.locator("#v-reader").innerText();
   await copy.focus();
   await page.keyboard.down("Space");
   await page.evaluate(() => window.connectHost());
   await page.waitForFunction(() => window.initialized, null, { timeout: 8000 });
-  const send = app.getByRole("button", { name: "Send to chat" });
+  const send = app.getByRole("button", { name: "Send text to chat" });
   await expect(send).toBeVisible();
   await expect(copy).toBeFocused();
   await page.keyboard.up("Space");
@@ -64,7 +65,7 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
   await expect(app.locator("#v-voiceMeta")).toContainText("Nova");
 
   const edited = "My revised script for the recording.";
-  await app.locator("#v-editBtn").click();
+  await app.locator("#v-reader").click();
   await app.locator("#v-editor").fill(edited);
   await app.locator("#v-editor").press("Escape");
   await app.locator(".voices summary").click();

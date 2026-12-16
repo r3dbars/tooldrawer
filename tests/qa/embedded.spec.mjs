@@ -116,7 +116,7 @@ test("@mobile @mcp auto-sized chat panels settle in one resize per edit", async 
     return sizes[0];
   };
   const initial = await settle();
-  await app.locator("#v-editBtn").click();
+  await app.locator("#v-reader").click();
   const editor = app.locator("#v-editor");
   await editor.fill("We can hear each word as the story plays. ".repeat(30));
   expect(await settle()).toBeGreaterThan(initial);
@@ -540,6 +540,7 @@ test("@voice @mcp ChatGPT reports blocked playback and recovers on the same reco
   await frame.getByText("Device & privacy").click();
   await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
   await frame.getByRole("button", { name: /Make a voiceover from a script/ }).click();
+  await frame.locator("#v-more").click();
   await frame.locator("#v-examples").click();
   await frame.locator('[data-sample="story"]').click();
   const play = frame.locator("#v-playBtn");
@@ -603,12 +604,13 @@ test("@voice @mcp ChatGPT plays Nova without blob or data media URLs", async ({ 
     Number(await frame.locator("#v-wave").getAttribute("aria-valuemax")) / 1.25, 0);
   for (let i = 0; i < 3; i++) await frame.locator("#v-speed").click();
   await expect(frame.locator("#v-speed")).toHaveAccessibleName("Playback speed: 1×");
-  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-reader").click();
   await frame.locator("#v-editor").fill("The red kite sailed over the dunes. It landed beside a blue bicycle.");
   await play.click();
   await expect(play).toHaveAccessibleName("Pause", { timeout: 30_000 });
   await expect.poll(position).toBeGreaterThan(.1);
-  await frame.getByRole("button", { name: "Jump to sentence 2" }).click();
+  const wave = frame.locator("#v-wave");
+  await wave.click({ position: { x: (await wave.boundingBox()).width * .6, y: 15 } });
   await expect.poll(position).toBeGreaterThan(1);
   await expect.poll(() => events.some(e => e.action === "seek")).toBe(true);
   await frame.locator("#v-wavBtn").click();
@@ -645,10 +647,11 @@ test("@voice @mcp ChatGPT plays Nova without blob or data media URLs", async ({ 
   expect(events.some(e => e.action === "blocked")).toBe(false);
   expect(events.every(validEvent)).toBe(true);
   // A denied clipboard action on a new draft must not refer to the previous result.
-  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-reader").click();
   const editor = frame.locator("#v-editor");
   await editor.fill("A different bicycle.");
   await editor.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("denied"); }; });
+  await frame.locator("#v-more").click();
   await frame.locator("#v-copyBtn").click();
   await expect(frame.locator("#v-err")).toContainText("selected text");
   expect(await editor.evaluate(el => el.value.slice(el.selectionStart,el.selectionEnd))).toBe("A different bicycle.");
@@ -772,9 +775,9 @@ test("@voice @mcp Links-only host recovers when the speech frame never answers",
   const expected = new URL(result.structuredContent.webUrl);
   const target = "https://tooldrawer.app" + expected.pathname + expected.search + expected.hash;
   await expect.poll(() => page.evaluate(() => window.opened)).toEqual([target]);
-  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-reader").click();
   await frame.locator("#v-editor").fill("Private edit");
-  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-editor").press("Escape");
   await expect(alt.getByRole("button", { name: "Open with draft in browser" })).toBeHidden();
   await alt.locator("a").click();
   await expect.poll(() => page.evaluate(() => window.opened)).toEqual([
@@ -822,10 +825,10 @@ test("@voice @mcp restricted Voice refuses cloud speech and offers an explicit d
   });
   expect(await alternate.evaluate(() => window.spoken)).toEqual([]);
   await alternate.getByText("Listen with Local", { exact: false }).click();
-  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-reader").click();
   expect(await alternate.evaluate(() => window.spoken)).toEqual([["Local", "The red kite sailed over the dunes."], "cancel"]);
   await frame.locator("#v-editor").fill("Private edit");
-  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-editor").press("Escape");
   await alternate.locator(".retry").click();
   await expect(alternate).toBeVisible();
   await expect(frame.locator("#v-reader")).toHaveText("Private edit");
@@ -933,7 +936,7 @@ test("@voice @mcp edited narration replaces the original speech in the host WAV"
   await expect(frame.locator("#v-waveBox")).toBeVisible({ timeout: 120_000 });
 
   const revision = "The yellow school bus stopped at the park.";
-  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-reader").click();
   const editor = frame.locator("#v-editor");
   await editor.fill(revision);
   await editor.press("Escape");
@@ -958,6 +961,7 @@ test("@voice @mcp edited narration replaces the original speech in the host WAV"
 
 test("@voice @mcp a built-in story plays and exports without loading the speech frame", async ({ page, request }) => {
   const frame = await restrictedVoice(page, request, false, true);
+  await frame.locator("#v-more").click();
   await frame.locator("#v-examples").click();
   await frame.locator('[data-sample="story"]').click();
   await frame.locator("#v-playBtn").click();
@@ -1047,6 +1051,7 @@ test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and c
   await expect.poll(()=>events.some(e=>e.action==="started")).toBe(true);
   await frame.locator("#v-wavBtn").click();
   await frame.getByRole("button",{name:"Save via chat app"}).click();
+  await frame.locator("#v-more").click();
   await frame.locator("#v-sendBtn").click();
   await expect.poll(()=>events.some(e=>e.action==="context_sent")).toBe(true);
   expect(wav(Buffer.from(await page.evaluate(()=>window.saves[0].blob),"base64"))).toBeGreaterThan(1);
@@ -1131,6 +1136,7 @@ test("@voice @mcp @telemetry ChatGPT late consent links the Worker offer to one 
   const file = await page.evaluate(()=>window.saves[0]);
   expect(file.uri).toContain("af_nova.wav");
   expect(wav(Buffer.from(file.blob,"base64"))).toBeGreaterThan(1);
+  await frame.locator("#v-more").click();
   await frame.locator("#v-sendBtn").click();
   await expect.poll(()=>events.some(e=>e.action==="context_sent")).toBe(true);
   await expect.poll(()=>events.some(e=>e.event==="export"&&e.action==="host_confirmed")).toBe(true);
@@ -1177,9 +1183,9 @@ for (const after of [true, false]) test("@voice @mcp @telemetry ChatGPT late con
   const events = await capture(page);
   const meta = frame.locator("#v-voiceMeta"), reader = frame.locator("#v-reader");
   const edit = async () => {
-    await frame.locator("#v-editBtn").click();
+    await frame.locator("#v-reader").click();
     await frame.locator("#v-editor").fill(draft);
-    await frame.getByRole("button",{name:"Done",exact:true}).click();
+    await frame.locator("#v-editor").press("Escape");
     await expect(reader).toHaveText(draft);
   };
   if (!after) await edit();
@@ -1228,3 +1234,66 @@ for (const after of [true, false]) test("@voice @mcp @telemetry ChatGPT late con
   expect(rows.filter(r=>r.properties.call_id===call).map(r=>r.event)).toEqual(["$mcp_tool_call"]);
   expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio|Friday|Tuesday/i);
 });
+
+for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light", 320]]) {
+  test(`@voice @mcp @compact-player ${host} edits directly and keeps a visible playhead at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 700 });
+    await connect(page, request, false, host);
+    const frame = page.frameLocator("iframe");
+    const reader = frame.locator("#v-reader"), editor = frame.locator("#v-editor");
+    const play = frame.locator("#v-playBtn"), wave = frame.locator("#v-waveBox");
+    const text = "A draft from the conversation.";
+    const offer = await rpc(request, "tools/call", {name:"read_aloud", arguments:{text}});
+    await page.evaluate(({theme,offer}) => {
+      const notify = (name, params) => document.querySelector("iframe").contentWindow.postMessage({
+        jsonrpc:"2.0",method:"ui/notifications/"+name,params
+      },"*");
+      notify("host-context-changed",{theme});
+      notify("tool-result",offer);
+    },{theme,offer});
+    await expect(reader).toHaveText(text);
+    await expect(frame.locator("#v-actions")).toBeHidden();
+    await expect(frame.locator("#voiceModes")).toBeHidden();
+    await expect(frame.locator("#sound")).toBeVisible();
+    await expect(frame.locator("#app")).toHaveCSS("background-color", theme === "dark" ? "rgb(16, 16, 17)" : "rgb(255, 255, 255)");
+    await reader.tap();
+    await expect(editor).toBeFocused();
+    const selection = () => editor.evaluate(el=>el.value.slice(el.selectionStart,el.selectionEnd));
+    expect(await selection()).toBe(text);
+    const script = "A tiny radio sat on the windowsill. Every morning at seven, it played the sound of the sea.";
+    await page.keyboard.insertText(script);
+    await expect(editor).toHaveValue(script);
+    await play.tap();
+    await expect(play).toHaveAccessibleName("Pause");
+    const head = frame.locator("#v-head");
+    await expect(head).toHaveCSS("background-color", "rgb(255, 207, 67)");
+    const first = await head.boundingBox();
+    await expect.poll(async () => (await head.boundingBox()).x).toBeGreaterThan(first.x + 4);
+    const bounds = await frame.locator("#app").boundingBox();
+    expect(bounds.height).toBeLessThan(425);
+    expect(bounds.width).toBeLessThanOrEqual(width);
+    await reader.tap();
+    await expect(play).toHaveAccessibleName("Play");
+    expect(await selection()).toBe(script);
+    await editor.press("Escape");
+    const rect = await wave.boundingBox();
+    for(const x of [2, rect.width - 2]){
+      await page.mouse.move(rect.x+x,rect.y+20);
+      const tip = frame.locator("#v-tip.show");
+      await expect(tip).toBeVisible();
+      const box = await tip.boundingBox();
+      expect(box.y).toBeGreaterThanOrEqual(rect.y);
+      expect(box.x).toBeGreaterThanOrEqual(rect.x - 1);
+      expect(box.x+box.width).toBeLessThanOrEqual(rect.x+rect.width+1);
+    }
+    await frame.locator("#v-more").tap();
+    await expect(frame.getByRole("button",{name:"Send text to chat"})).toBeVisible();
+    await expect(frame.getByRole("button",{name:"Document", exact:true})).toBeVisible();
+    await frame.locator("#v-more").tap();
+    await expect(frame.locator("#v-actions")).toBeHidden();
+    expect(await page.evaluate(()=>window.sent)).toEqual([]);
+    await frame.getByRole("button", {name:"Open ToolDrawer home"}).tap();
+    await expect(frame.locator('main[data-panel="home"]')).toBeVisible();
+    await expect(frame.locator("#v-more")).toBeHidden();
+  });
+}

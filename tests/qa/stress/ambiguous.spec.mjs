@@ -39,7 +39,7 @@ for (const [name, text] of [
     const editor = app.locator("#v-editor");
     const draft = "Keep my own Voice draft.";
     await expect(app.locator("html")).toHaveAttribute("data-theme", "light");
-    await app.locator("#v-editBtn").click();
+    await app.locator("#v-reader").click();
     await editor.fill(draft);
     await editor.press("Escape");
     await expect(reader).toHaveText(draft);

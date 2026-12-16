@@ -30,10 +30,11 @@ test("@voice @mcp @embedded delayed first host text leaves the sample and Undo d
   const undo = app.getByRole("button", { name: "Undo sample", exact: true });
   const draft = "The train leaves at noon.\nBring the tickets.";
   await expect(app.locator("html")).toHaveAttribute("data-theme", "light");
-  await app.locator("#v-editBtn").click();
+  await app.locator("#v-reader").click();
   await editor.fill(draft);
-  await app.getByRole("button", { name: "Done", exact: true }).click();
+  await editor.press("Escape");
   await expect(reader).toHaveText(draft);
+  await app.locator("#v-more").click();
   await app.locator("#v-examples").click();
   await app.locator('[data-sample="story"]').click();
   await expect(reader).toContainText("lighthouse");

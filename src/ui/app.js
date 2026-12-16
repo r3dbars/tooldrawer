@@ -385,8 +385,9 @@ function syncSwitcher(tabId) {
   if (!def || !switchBtn) return;
   const narration = hasVoiceModes && (tabId === "voice" || tabId === "audiobook");
   // Keep the alternate input available without making it a first-run decision.
-  if (tabId === "voice" && hasVoiceModes) appEl.querySelector(".tool-info").prepend(voiceModes);
-  else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
+  if (tabId === "voice" && hasVoiceModes) {
+    (document.getElementById("v-actions") || appEl.querySelector(".tool-info")).prepend(voiceModes);
+  } else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
   const sound = document.getElementById("sound");
   const target = appEl.querySelector(tabId === "voice" || tabId === "transcribe" || tabId === "youtube" ? ".hd" : ".tool-info");
   if (sound.parentElement !== target) target.append(sound);

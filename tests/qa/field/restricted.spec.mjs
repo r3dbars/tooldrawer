@@ -243,7 +243,7 @@ test("@mcp @embedded host cancellation discards a late file and blocked navigati
 test("@mcp @embedded Duo protects a focused draft and selection from delayed Voice prefill", async ({ page, request }) => {
   await page.setViewportSize({ width: 466, height: 678 });
   const app = await openRedact(page, request, false, true);
-  await app.locator("#v-editBtn").tap();
+  await app.locator("#v-reader").tap();
   const editor = app.locator("#v-editor");
   await editor.fill("The blue kite landed.");
   await editor.evaluate(el => el.setSelectionRange(4, 8));
@@ -279,7 +279,7 @@ test("@mcp @embedded failed launch and stale result leave the latest draft alone
     await notify(page, "tool-input", { arguments: voice(text) });
   const editor = frame.locator("#v-editor");
   await expect(frame.locator("#v-reader")).toHaveText("Script B");
-  await frame.locator("#v-editBtn").click();
+  await frame.locator("#v-reader").click();
   await editor.fill("My revision");
   const launch = args => rpc(request, "tools/call", { name: "open_tool", arguments: args });
   await notify(page, "tool-result", await launch(voice("Script A")));

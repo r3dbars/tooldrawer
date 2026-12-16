@@ -94,14 +94,14 @@ test("@design @mcp @embedded Voice preserves edits, selection and control hierar
   const draft = "Keep this revised opening.";
   await app.locator(".voices summary").click();
   await app.getByRole("radio", { name: /^George,/ }).click();
-  await app.getByRole("button", { name: "Edit text" }).click();
+  await reader.click();
   await editor.fill(draft);
   const start = draft.indexOf("revised");
   const end = start + "revised".length;
   await editor.evaluate((el, [start, end]) => el.setSelectionRange(start, end), [start, end]);
 
   for (const editing of [true, false]) {
-    if (!editing) await app.getByRole("button", { name: "Done", exact: true }).click();
+    if (!editing) await editor.press("Escape");
     for (const theme of ["dark", "light"]) {
       await page.evaluate(theme => {
         document.body.style.background = theme === "dark" ? "#121212" : "#fff";
@@ -127,7 +127,7 @@ test("@design @mcp @embedded Voice preserves edits, selection and control hierar
       await expect(selected).toHaveText("Classic");
       await expectContrast(selected, 4.5);
       await expect(play).toBeEnabled();
-      await expect(play.locator(".cap")).toHaveCSS("background-color", "rgb(255, 99, 43)");
+      await expect(play.locator(".cap")).toHaveCSS("background-color", theme === "dark" ? "rgb(250, 250, 250)" : "rgb(23, 23, 23)");
       await expectContrast(play.locator(".cap"), 4.5);
       await expectContrast(play.locator(".i-play"), 3);
       await expect(speed).toBeVisible();
