@@ -1,0 +1,166 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { prepare, claim, keep, release } from "../src/tools/warm.js";
+import { compactWorker } from "../src/tools/compact-worker.js";
+import { visualWorker, sources } from "../src/tools/visual-model.js";
+import { workflowModels } from "../src/tools/workflow-models.js";
+
+class MockWorker {
+  constructor() { this.sent = []; this.terminated = false; }
+  postMessage(message) { this.sent.push(message); }
+  terminate() { this.terminated = true; }
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+test("warm pool keeps one prepared worker per open tool and discards it on release", async () => {
+  prepare("a", () => new MockWorker(), { prepare: true });
+  prepare("a", () => assert.fail("prepared twice"), {});
+  await tick();
+  const first = claim("a");
+  assert.deepEqual(first.sent, [{ prepare: true }]);
+  assert.equal(claim("a"), undefined, "a claimed worker is not shared");
+  // A second concurrent job gets a fresh worker. Only one goes back to the pool.
+  const second = new MockWorker();
+  assert.equal(keep("a", first), true);
+  assert.equal(keep("a", second), false);
+  assert.equal(claim("a"), first);
+  release("a");
+  assert.equal(keep("a", first), false, "a closed tool keeps nothing");
+  // Tools that were never prepared keep nothing, so their workers stay single-use.
+  assert.equal(keep("b", new MockWorker()), false);
+  // Releasing before the worker exists terminates it on arrival.
+  const late = new MockWorker();
+  prepare("c", () => late, {});
+  release("c");
+  await tick();
+  assert.equal(late.terminated, true);
+  assert.equal(claim("c"), undefined);
+  // An idle worker that fails is dropped without affecting the tool.
+  const broken = new MockWorker();
+  prepare("d", () => broken, {});
+  await tick();
+  broken.onerror({ preventDefault() {} });
+  assert.equal(broken.terminated, true);
+  assert.equal(claim("d"), undefined);
+  release("d");
+});
+
+// Run a serialized worker with mocked imports, cache and network.
+function harness(fn, imports, { cached = new Map(), digest } = {}) {
+  const posted = [], fetched = [], self = {};
+  const fetch = async (url) => {
+    fetched.push(String(url));
+    return new Response(new Uint8Array([1, 2, 3]));
+  };
+  self.fetch = fetch;
+  self.postMessage = (message) => posted.push(message);
+  const caches = {
+    open: async () => ({
+      match: async (url) => (cached.has(url) ? new Response(cached.get(url)) : undefined),
+      put: async (url, response) => cached.set(url, new Uint8Array(await response.arrayBuffer())),
+      delete: async () => {},
+    }),
+  };
+  const source = fn.toString().replace(/await import\([^)]+\)/g, "await __imports()");
+  new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "OffscreenCanvas",
+    "return (" + source + ")()")(async () => imports, self, caches, fetch,
+    { subtle: { digest: digest || (async (b) => crypto.subtle.digest("SHA-256", b)) } }, Response,
+    class { getContext() { return { drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(512 * 512 * 4) }) }; } });
+  return { self, posted, fetched, cached };
+}
+
+test("compactWorker prepares only from cached weights and reuses one session", async () => {
+  let sessions = 0;
+  const ort = {
+    env: { wasm: {} },
+    Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
+    InferenceSession: {
+      create: async () => {
+        sessions++;
+        return { run: async (feeds) => ({ edges: { data: Float32Array.from(feeds.image.data.slice(0, 4)) } }) };
+      },
+    },
+  };
+  const input = { width: 2, height: 2, rgb: new Uint8ClampedArray(16).fill(9) };
+  // Nothing cached: preparing downloads nothing and reports nothing.
+  const cold = harness(compactWorker, ort);
+  await cold.self.onmessage({ data: { type: "trace", prepare: true } });
+  assert.deepEqual(cold.fetched, []);
+  assert.deepEqual(cold.posted, []);
+  assert.equal(sessions, 0);
+  // The job then loads normally.
+  await cold.self.onmessage({ data: { type: "trace", input } });
+  assert.equal(cold.fetched.length, 1);
+  const expected = cold.posted.at(-1).result;
+  assert.equal(sessions, 1);
+
+  // Cached: the prepared session serves both jobs with identical results.
+  sessions = 0;
+  const warm = harness(compactWorker, ort, { cached: cold.cached });
+  const preparing = warm.self.onmessage({ data: { type: "trace", prepare: true } });
+  const job = warm.self.onmessage({ data: { type: "trace", input } });
+  await Promise.all([preparing, job]);
+  await warm.self.onmessage({ data: { type: "trace", input } });
+  assert.deepEqual(warm.fetched, []);
+  assert.equal(sessions, 1);
+  const results = warm.posted.filter((m) => m.result).map((m) => m.result);
+  assert.deepEqual(results, [expected, expected]);
+});
+
+test("visualWorker prepares only from cached weights and keeps the compiled model", async () => {
+  let compiled = 0;
+  const rt = {
+    loadLiteRt: async () => {},
+    loadAndCompile: async () => {
+      compiled++;
+      return { run: async () => [{ data: async () => new Float32Array([compiled]), delete() {} }] };
+    },
+    Tensor: class { delete() {} },
+  };
+  const [url, sha] = sources.attention;
+  const digest = async () => Uint8Array.from(sha.match(/../g), (h) => parseInt(h, 16)).buffer;
+  const image = () => ({ width: 4, height: 4, close() {} });
+  const cold = harness(visualWorker, rt, { digest });
+  await cold.self.onmessage({ data: { id: "attention", source: sources.attention, prepare: true } });
+  assert.deepEqual(cold.fetched, []);
+  assert.deepEqual(cold.posted, []);
+  await cold.self.onmessage({ data: { id: "attention", source: sources.attention, image: image() } });
+  assert.deepEqual(cold.fetched, [url]);
+
+  compiled = 0;
+  const warm = harness(visualWorker, rt, { digest, cached: cold.cached });
+  await warm.self.onmessage({ data: { id: "attention", source: sources.attention, prepare: true } });
+  for (let i = 0; i < 2; i++)
+    await warm.self.onmessage({ data: { id: "attention", source: sources.attention, image: image() } });
+  assert.deepEqual(warm.fetched, []);
+  assert.equal(compiled, 1);
+  assert.deepEqual(warm.posted.map((m) => [...m.result]), [[1], [1]]);
+});
+
+test("workflowModels blocks model downloads while preparing and reuses the pipeline", async () => {
+  let built = 0;
+  const lib = {
+    env: { backends: { onnx: { wasm: {} } } },
+    RawImage: { read: async () => ({ data: new Uint8Array(12).fill(255), width: 2, height: 2, channels: 3 }) },
+    pipeline: async () => {
+      // A cache miss in the library becomes a network request.
+      await self.fetch("https://huggingface.co/Xenova/opus-mt-es-en/resolve/x/config.json");
+      built++;
+      return async (text) => [{ translation_text: text.toUpperCase() }];
+    },
+  };
+  const { self, posted, fetched } = harness(workflowModels, lib);
+  globalThis.self = self;
+  try {
+    await self.onmessage({ data: { type: "translate-subtitles", prepare: true } });
+    assert.deepEqual(fetched, [], "preparing must not download");
+    assert.equal(built, 0);
+    await self.onmessage({ data: { type: "translate-subtitles", input: ["hola"] } });
+    await self.onmessage({ data: { type: "translate-subtitles", input: ["adiós"] } });
+    assert.equal(built, 1);
+    assert.equal(fetched.length, 1);
+    assert.deepEqual(posted.filter((m) => "result" in m).map((m) => m.result), [["HOLA"], ["ADIÓS"]]);
+  } finally {
+    delete globalThis.self;
+  }
+});

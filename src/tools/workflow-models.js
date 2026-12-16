@@ -25,7 +25,13 @@ export function workflowModels() {
     ]);
   }
 
-  self.onmessage = async ({ data: { type, input } }) => {
+  // Keep a loaded pipeline for later jobs. A prepare message reads cached
+  // files only: any model download it would start fails instead.
+  let loaded, cachedOnly;
+  const send = self.fetch.bind(self);
+  self.fetch = (url, options) => cachedOnly && /^https:\/\/huggingface\.co\//.test(url?.url ?? url)
+    ? Promise.reject(Error("Not cached")) : send(url, options);
+  self.onmessage = async ({ data: { type, input, prepare } }) => {
     try {
       const cdn = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
       const { env, pipeline, RawImage, AutoProcessor, AutoModelForAudioFrameClassification } = await import(cdn);
@@ -40,22 +46,28 @@ export function workflowModels() {
         },
       };
       let result = [];
-      if (type === "handwriting") {
-        const read = await pipeline("image-to-text", "Xenova/trocr-small-handwritten", {
-          ...opts,
-          revision: "02bea33ca09a70e2e2d91140a7e6e1a729606a5b",
-        });
-        tell("Reading line…");
-        const line = await trimLine(await RawImage.read(input));
-        result = (await read(line, { max_new_tokens: 96 }))[0].generated_text;
-      } else if (type === "translate-subtitles") {
-        const translate = await pipeline("translation", "Xenova/opus-mt-es-en", {
-          ...opts,
-          revision: "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480",
-        });
-        for (const text of input) {
-          tell("Translating cue " + (result.length + 1) + " of " + input.length, result.length / input.length);
-          result.push((await translate(text, { max_new_tokens: 160 }))[0].translation_text);
+      if (type === "handwriting" || type === "translate-subtitles") {
+        let run = loaded && (await loaded.catch(() => null));
+        if (!run) {
+          cachedOnly = prepare;
+          const [task, model, revision] = type === "handwriting"
+            ? ["image-to-text", "Xenova/trocr-small-handwritten", "02bea33ca09a70e2e2d91140a7e6e1a729606a5b"]
+            : ["translation", "Xenova/opus-mt-es-en", "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480"];
+          run = await (loaded = pipeline(task, model, { ...opts, revision })).catch((e) => {
+            loaded = null;
+            throw e;
+          }).finally(() => (cachedOnly = false));
+        }
+        if (prepare) return;
+        if (type === "handwriting") {
+          tell("Reading line…");
+          const line = await trimLine(await RawImage.read(input));
+          result = (await run(line, { max_new_tokens: 96 }))[0].generated_text;
+        } else {
+          for (const text of input) {
+            tell("Translating cue " + (result.length + 1) + " of " + input.length, result.length / input.length);
+            result.push((await run(text, { max_new_tokens: 160 }))[0].translation_text);
+          }
         }
       } else {
         const id = "onnx-community/pyannote-segmentation-3.0";
@@ -89,7 +101,7 @@ export function workflowModels() {
       }
       self.postMessage({ result });
     } catch (e) {
-      self.postMessage({ error: e.message || "Could not load this model." });
+      if (!prepare) self.postMessage({ error: e.message || "Could not load this model." });
     }
   };
 }

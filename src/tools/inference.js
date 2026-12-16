@@ -2,6 +2,7 @@ import {workflowModels} from "./workflow-models.js";
 import {compactWorker} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
 import { helperCount } from "./engine.js";
+import { claim, keep, prepare } from "./warm.js";
 
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
 export function joinWindow(words, windowWords, boundary) {
@@ -115,22 +116,31 @@ export function executionBlocked(error) {
     /content security policy|wasm-unsafe-eval|webassembly.*(?:disallowed|blocked|disabled)/i.test(error?.message ?? error);
 }
 
+function spawn(type, models) {
+  const source = URL.createObjectURL(workerScript(type, models));
+  try {
+    return new Worker(source, { type: "module" });
+  } finally {
+    URL.revokeObjectURL(source);
+  }
+}
+
+// Compact and workflow models only: their workers keep a loaded session.
+export function prepareModel(type) {
+  prepare(type, () => spawn(type), { type, prepare: true });
+}
+
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
-  const models = type === "speech" || type === "cutout"
-    ? (await import("./model-manifest.js")).models : null;
-  ctx.signal.throwIfAborted();
-  const script = workerScript(type, models), workers = [];
-  const spawn = () => {
-    const source = URL.createObjectURL(script);
-    try {
-      return workers[workers.length] = new Worker(source, { type: "module" });
-    } finally {
-      URL.revokeObjectURL(source);
-    }
-  };
-  const main = spawn();
-  let timer, abort;
+  let main = claim(type), models = null;
+  if (!main) {
+    models = type === "speech" || type === "cutout"
+      ? (await import("./model-manifest.js")).models : null;
+    ctx.signal.throwIfAborted();
+    main = spawn(type, models);
+  }
+  const workers = [main];
+  let timer, abort, kept;
   return new Promise((resolve, reject) => {
     abort = () => reject(ctx.signal.reason);
     const arm = () => {
@@ -188,7 +198,7 @@ export async function infer(ctx, type, input) {
           ctx.status(data.status, starts[done] / length);
           if (!helped && w == main) {
             helped = 1;
-            for (let n = helperCount(queue.length); n--;) attach(spawn());
+            for (let n = helperCount(queue.length); n--;) attach(workers[workers.length] = spawn(type, models));
           }
         } else if (data.status) {
           if (w == main) ctx.status(data.status, data.fraction);
@@ -203,9 +213,12 @@ export async function infer(ctx, type, input) {
       send(w);
     };
     attach(main);
+  }).then((result) => {
+    kept = !ctx.signal.aborted && keep(type, main);
+    return result;
   }).finally(() => {
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", abort);
-    for (const w of workers) w.terminate();
+    if (!kept) for (const w of workers) w.terminate();
   });
 }

@@ -1,6 +1,9 @@
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
+// A worker serves one model. It keeps the session for later jobs of its tool,
+// and a prepare message loads only weights already in Cache Storage.
 export function compactWorker() {
-  self.onmessage = async ({ data: { type, input } }) => {
+  let loaded;
+  self.onmessage = async ({ data: { type, input, prepare } }) => {
     const tell = (status, fraction) => self.postMessage({ status, fraction });
     try {
       const cdn = "https://cdn.jsdelivr.net/npm/";
@@ -45,6 +48,7 @@ export function compactWorker() {
           const hit = await cache.match(url);
           if (hit) return hit;
         } catch {}
+        if (prepare) throw Error("Not cached");
         const response = await fetch(url, { credentials: "omit" });
         if (!response.ok) throw Error("Download unavailable. Check your connection and try again.");
         const bytes = await response.arrayBuffer();
@@ -54,16 +58,37 @@ export function compactWorker() {
           } catch {}
         return new Response(bytes);
       }
-      tell("Loading the local model…");
-      const base = cdn + "onnxruntime-web@1.23.2/dist/";
-      const ort = await import(base + "ort.wasm.min.mjs");
-      ort.env.wasm.wasmPaths = base;
-      ort.env.wasm.numThreads = 1;
-      const bytes = async (f) => new Uint8Array(await (await asset(f)).arrayBuffer());
-      const opts = { executionProviders: ["wasm"] };
-      if (type === "fit-thread")
-        opts.externalData = [{ path: "model_quantized.onnx_data", data: await bytes(path + "_data") }];
-      const session = await ort.InferenceSession.create(await bytes(path), opts);
+      async function load() {
+        const base = cdn + "onnxruntime-web@1.23.2/dist/";
+        const ort = await import(base + "ort.wasm.min.mjs");
+        ort.env.wasm.wasmPaths = base;
+        ort.env.wasm.numThreads = 1;
+        const bytes = async (f) => new Uint8Array(await (await asset(f)).arrayBuffer());
+        const opts = { executionProviders: ["wasm"] };
+        if (type === "fit-thread")
+          opts.externalData = [{ path: "model_quantized.onnx_data", data: await bytes(path + "_data") }];
+        const session = await ort.InferenceSession.create(await bytes(path), opts);
+        if (["upscale", "trace", "erase"].includes(type)) return { ort, session };
+        const { Tokenizer } = await import(cdn + "@huggingface/tokenizers@0.2.0/dist/tokenizers.mjs");
+        const ner = type === "private-copy" || type === "client-check";
+        const tokenizer = new Tokenizer(
+          await (await asset("tokenizer.json")).json(),
+          ner ? {} : await (await asset("tokenizer_config.json")).json(),
+        );
+        const labels = ner ? (await (await asset("config.json")).json()).id2label : null;
+        return { ort, session, tokenizer, labels };
+      }
+      // Wait for a preparation in progress. If it found no cached weights, load normally.
+      let model = loaded && (await loaded.catch(() => null));
+      if (!model) {
+        if (!prepare) tell("Loading the local model…");
+        model = await (loaded = load()).catch((e) => {
+          loaded = null;
+          throw e;
+        });
+      }
+      if (prepare) return;
+      const { ort, session, tokenizer, labels } = model;
       if (type === "upscale") {
         // The graph fixes the input at 224 square. Replicate the outer edge
         // and discard a halo wider than the CNN receptive radius on every tile.
@@ -110,14 +135,8 @@ export function compactWorker() {
         self.postMessage({ result }, [result.buffer]);
         return;
       }
-      const { Tokenizer } = await import(cdn + "@huggingface/tokenizers@0.2.0/dist/tokenizers.mjs");
       const privateCopy = type === "private-copy";
       const ner = privateCopy || type === "client-check";
-      const tokenizer = new Tokenizer(
-        await (await asset("tokenizer.json")).json(),
-        ner ? {} : await (await asset("tokenizer_config.json")).json(),
-      );
-      const labels = ner ? (await (await asset("config.json")).json()).id2label : null;
       // Ettin labels subwords. Recover the rest of each word from the
       // original token stream, including across overlapping inference windows.
       function companyName(ids, start, end) {
@@ -189,7 +208,7 @@ export function compactWorker() {
       }
       self.postMessage({ result });
     } catch (e) {
-      self.postMessage({ error: e.message || "The model could not start on this device." });
+      if (!prepare) self.postMessage({ error: e.message || "The model could not start on this device." });
     }
   };
 }

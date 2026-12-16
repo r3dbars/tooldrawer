@@ -23,16 +23,18 @@ export const sources = {
 };
 // Runs in a disposable worker. A session can handle multiple PDF pages,
 // segmentation prompts or video frames without rebuilding the model.
+// A prepare message builds the model only from weights already cached.
 export function visualWorker() {
-  let run;
+  let run, loading;
   const cdn = "https://cdn.jsdelivr.net/npm/";
-  async function init(id, [url, sha]) {
+  async function init(id, [url, sha], cachedOnly) {
     let cache;
     try {
       cache = await caches.open("tooldrawer-compact-v1");
     } catch {}
     let response = await cache?.match(url).catch(() => null);
     const hit = !!response;
+    if (!hit && cachedOnly) throw Error("Not cached");
     if (!hit) response = await fetch(url, { credentials: "omit" });
     if (!response.ok) throw Error("Model unavailable. Check your connection and retry.");
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -125,10 +127,15 @@ export function visualWorker() {
   }
   self.onmessage = async ({ data }) => {
     try {
-      run ||= await init(data.id, data.source);
+      // Wait for a preparation in progress. If it found no cached weights, load normally.
+      run ||= (loading && (await loading.catch(() => null))) || await (loading = init(data.id, data.source, data.prepare)).catch((e) => {
+        loading = null;
+        throw e;
+      });
+      if (data.prepare) return;
       self.postMessage({ result: await run(data) });
     } catch (e) {
-      self.postMessage({ error: e.message || "Cannot run this model here." });
+      if (!data.prepare) self.postMessage({ error: e.message || "Cannot run this model here." });
     } finally {
       data.image?.close();
     }

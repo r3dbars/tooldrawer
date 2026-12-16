@@ -3,6 +3,7 @@ import { raster, png, readPDF } from "./local-vision.js";
 import { recordCaptions } from "./video.js";
 import { visualWorker, sources } from "./visual-model.js";
 import { corners, rectify } from "./board.js";
+import { claim, keep, prepare } from "./warm.js";
 
 const note = (text) => el("span", "note", text);
 const clamp = (v) => Math.max(0, Math.min(1, v));
@@ -12,24 +13,34 @@ function surface(w, h) {
   c.height = h;
   return c;
 }
+function spawn(id) {
+  const url = URL.createObjectURL(
+    new Blob(["(" + visualWorker.toString() + ")()"], { type: "text/javascript" }),
+  );
+  try {
+    return new Worker(url, { type: id === "attention" || id === "whiteboard" ? "classic" : "module" });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+export function prepareVisual(id) {
+  prepare("visual:" + id, () => spawn(id), { id, source: sources[id], prepare: true });
+}
 async function session(ctx, work) {
   const {
     signal,
     tool: { id },
   } = ctx;
   signal.throwIfAborted();
-  const url = URL.createObjectURL(
-    new Blob(["(" + visualWorker.toString() + ")()"], { type: "text/javascript" }),
-  );
-  let w;
+  let w = claim("visual:" + id), kept = false;
   try {
     ctx.status("Preparing " + ctx.tool.model + " on this device…");
     try {
-      w = new Worker(url, { type: id === "attention" || id === "whiteboard" ? "classic" : "module" });
+      w ||= spawn(id);
     } catch {
       throw Error("Local processing is blocked here. Open this tool in your browser.");
     }
-    return await work(async (canvas, strokes) => {
+    const result = await work(async (canvas, strokes) => {
       signal.throwIfAborted();
       const image = await createImageBitmap(canvas);
       if (signal.aborted) {
@@ -53,9 +64,10 @@ async function session(ctx, work) {
         signal.removeEventListener("abort", abort);
       }
     });
+    kept = !signal.aborted && keep("visual:" + id, w);
+    return result;
   } finally {
-    w?.terminate();
-    URL.revokeObjectURL(url);
+    if (!kept) w?.terminate();
   }
 }
 function saveImage(ctx, c, name = "Save PNG") {

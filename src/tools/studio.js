@@ -6,7 +6,9 @@ import { sticker } from "./sticker.js";
 import { examples } from "./examples.js";
 import { documentTool, bookInput } from "./documents.js";
 import { soundTool, narrate } from "./sound.js";
-import { executionBlocked } from "./inference.js";
+import { executionBlocked, prepareModel } from "./inference.js";
+import { release } from "./warm.js";
+import { deferVoiceDownload } from "./engine.js";
 import { cutout } from "./local-vision.js";
 
 import { el, button, line, editor, select, resetPicker } from "./controls.js";
@@ -21,9 +23,17 @@ export function downloadHint(tool) {
   })[tool.model];
 }
 
+// The warm worker each tool's jobs use. While the tool is open, it loads the
+// runtime and, from weights this device already cached, the model itself.
+const warm = {};
+for (const id of "upscale trace erase compare client-check fit-thread private-copy cluster handwriting translate-subtitles".split(" "))
+  warm[id] = id;
+for (const id of "feedback find-source find-screenshot compare-estimates".split(" ")) warm[id] = "cluster";
+for (const id of "attention whiteboard charts grab takes".split(" ")) warm[id] = "visual:" + id;
+
 export function mountDrawer(tool, options) {
   const { container, onStatusHtml } = options;
-  let pick = el("input"), pickerTimer;
+  let pick = el("input"), pickerTimer, warmTimer;
   const studio = el("div", "studio"),
     hero = button("", () => {
       if (!canOpen()) return;
@@ -377,6 +387,15 @@ export function mountDrawer(tool, options) {
     onActivate() {
       syncSample();
       view();
+      clearTimeout(warmTimer);
+      // Let the panel paint first. Skip on data saver and slow connections.
+      const opened = activation, key = warm[tool.id];
+      if (key) warmTimer = setTimeout(() => {
+        if (opened !== activation || document.hidden || deferVoiceDownload() || !canCompile()) return;
+        if (key.startsWith("visual:"))
+          import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), () => {});
+        else prepareModel(key);
+      }, 250);
     },
     onHostConnected() {
       if (options.isConnected()) {
@@ -387,6 +406,8 @@ export function mountDrawer(tool, options) {
     onDeactivate() {
       activation++;
       clearTimeout(pickerTimer);
+      clearTimeout(warmTimer);
+      release(warm[tool.id]);
       pick = resetPicker(pick);
       if (notice.querySelector("a")) warn();
       if (job) stop();
