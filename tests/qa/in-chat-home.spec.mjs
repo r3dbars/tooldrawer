@@ -15,7 +15,9 @@ test("@site @desktop In Chat places an editable speech example beside the introd
   await page.goto("/");
   const chat = page.locator('.chat[data-tool="voice"]');
   await expect(chat).toBeInViewport();
-  const heading = await page.getByRole("heading", { level: 1 }).boundingBox();
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveAccessibleName("Free AI tools, right in your chat.");
+  const heading = await title.boundingBox();
   expect((await chat.boundingBox()).x).toBeGreaterThanOrEqual(heading.x + heading.width);
   const panel = chat.frameLocator("iframe");
   await expect(panel.locator("#v-playBtn")).toBeEnabled();
@@ -33,7 +35,9 @@ test("@site @mobile reduced motion keeps chat examples and setup usable on a nar
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/");
   const voice = page.locator('.chat[data-tool="voice"]');
-  const heading = await page.getByRole("heading", { level: 1 }).boundingBox();
+  const title = page.getByRole("heading", { level: 1 });
+  await expect(title).toHaveAccessibleName("Free AI tools, right in your chat.");
+  const heading = await title.boundingBox();
   expect((await voice.boundingBox()).y).toBeGreaterThanOrEqual(heading.y + heading.height);
   for (const tool of ["voice", "transcribe"]) {
     const chat = page.locator('.chat[data-tool="' + tool + '"]');
