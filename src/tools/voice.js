@@ -188,7 +188,11 @@ export function createVoiceTool({
 }) {
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
   const restricted = self !== top && !canCompile();
-  const voices = restricted ? KOKORO_VOICES : [...KOKORO_VOICES, ...QUICK_VOICES];
+  // Put the three demo voices first without changing the model's bank or web shortcuts.
+  const featured = ["af_heart", "af_nova", "bm_george"];
+  const priority = v => featured.includes(v.id) ? featured.indexOf(v.id) : featured.length;
+  const bank = chat ? KOKORO_VOICES.slice().sort((a, b) => priority(a) - priority(b)) : KOKORO_VOICES;
+  const voices = restricted ? bank : [...bank, ...QUICK_VOICES];
   // The tool can mount before the MCP handshake completes.
   const grok = () => restricted && grokVoice?.matches();
   const engine = createEngine("voice", { frame: restricted ? signal => (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal) : voiceFrame() : null });
@@ -864,7 +868,7 @@ export function createVoiceTool({
   }
 
   // ---------- Waveform canvas ----------
-  const STEP = 3.5;
+  const STEP = chat ? 4 : 3.5;
   const BW = 2;
   const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   const MORPH = 360;
@@ -1011,10 +1015,17 @@ export function createVoiceTool({
       if (hasTake && cx <= px) p = (playedPath ??= new Path2D());
       else if (hx != null && cx <= hx) p = (preview ??= new Path2D());
       else p = (unplayed ??= new Path2D());
-      rr(p, x, mid - h / 2, BW, h, halfBW);
+      if (chat) {
+        const rows = Math.round(h / 6);
+        for (let j = -rows; j <= rows; j++) {
+          const y = mid + 3 * j;
+          p.moveTo(cx + 1.2, y);
+          p.arc(cx, y, 1.2, 0, Math.PI * 2);
+        }
+      } else rr(p, x, mid - h / 2, BW, h, halfBW);
     }
     if (unplayed) {
-      ctx.fillStyle = hasTake ? "#ad89b4" : "#dbb1f5";
+      ctx.fillStyle = chat ? "#999" : hasTake ? "#ad89b4" : "#dbb1f5";
       ctx.fill(unplayed);
     }
     if (preview) {
@@ -1022,7 +1033,7 @@ export function createVoiceTool({
       ctx.fill(preview);
     }
     if (playedPath) {
-      ctx.fillStyle = "#e9bdff";
+      ctx.fillStyle = chat ? "#fff" : "#e9bdff";
       ctx.fill(playedPath);
     }
 
@@ -1696,6 +1707,29 @@ export function createVoiceTool({
   const hearEls = [];
   const kregEls = [];
   const keysFrag = document.createDocumentFragment();
+  // Nine rows of dots per voice. The preview button and the closed picker share the mark.
+  function emblem(v) {
+    const rows = {
+      Heart:[0,102,255,255,255,126,60,24,0], Nova:[16,16,56,124,511,124,56,16,16],
+      George:[0,56,198,257,313,257,198,56,0], Bella:[0,108,108,16,198,16,108,108,0],
+      Sky:[0,0,24,36,194,257,254,0,0], Michael:[0,16,56,124,254,124,56,16,0],
+      Adam:[16,40,68,130,257,130,68,40,16], Emma:[16,84,56,84,387,84,56,84,16],
+      Luna:[0,120,28,14,14,30,190,124,0], Jasper:[0,0,68,170,273,68,170,17,0],
+      Rosie:[0,56,56,198,214,198,56,56,0], Bruno:[0,0,14,28,56,112,224,0,0],
+    }[v.name];
+    let dots = "";
+    rows?.forEach((bits,y) => {
+      for (let x=0; x<9; x++) if (bits & (1<<x))
+        dots += '<circle cx="'+(x*3+(v.name==="Heart"?3.5:2))+'" cy="'+(y*3+2)+'" r="1.22"/>';
+    });
+    return dots;
+  }
+  if (chat) {
+    const hint = ce("div");
+    hint.className = "note";
+    hint.textContent = "Tap a symbol to listen. Tap a name to choose.";
+    keysEl.before(hint);
+  }
   const keyEls = voices.map((v) => {
     const b = ce("button");
     b.type = "button";
@@ -1722,6 +1756,7 @@ export function createVoiceTool({
     row.className = "voice-row";
     row.innerHTML = `<button type="button" class="hear" aria-pressed="false" aria-label="Hear ${v.name}">▶</button>`;
     const listen = row.firstChild;
+    if (chat) listen.innerHTML = '<svg viewBox="0 0 28 28" aria-hidden="true">'+emblem(v)+'</svg>';
     hearEls.push(listen);
     listen.onclick = () => auditions ? auditions.hear(v, listen) : showError("Voice previews are unavailable. Reload the page.");
     row.prepend(b);
@@ -1758,6 +1793,11 @@ export function createVoiceTool({
       if (nextIdx >= 0) applyVoiceKey(nextIdx, true);
     }
     activeVoiceIdx = nextIdx;
+    if (chat && activeVoiceIdx >= 0) {
+      const mark = hearEls[activeVoiceIdx].firstElementChild.cloneNode(true);
+      setAttr(mark, "class", "v-avatar");
+      pickerSummary.firstElementChild.replaceWith(mark);
+    }
     voiceMeta.textContent = v.name;
     voiceTone.textContent = v.tone;
   }

@@ -74,7 +74,7 @@ export function createAuditions(assetBase, pause, showError) {
     sampleAudio = null;
     clip?.pause();
     if (listening) {
-      listening.textContent = "▶";
+      if (!listening.querySelector("svg")) listening.textContent = "▶";
       listening.setAttribute("aria-pressed", "false");
       listening = null;
     }
@@ -91,7 +91,7 @@ export function createAuditions(assetBase, pause, showError) {
     clip.onplaying = () => {
       if (sampleAudio !== clip) return;
       button.setAttribute("aria-pressed", "true");
-      button.innerHTML = '<i></i><i></i><i></i><i></i><i></i>';
+      if (!button.querySelector("svg")) button.innerHTML = '<i></i><i></i><i></i><i></i><i></i>';
     };
     clip.onended = clip.onpause = () => { if (sampleAudio === clip) stopAudition(); };
     try { await clip.play(); }

@@ -282,3 +282,34 @@
     #v-cur{color:var(--gold);font-weight:650}
   }
 }
+
+/* Small voice cards in the chat player. Keep preview and selection separate. */
+@media screen {
+  body:not(.standalone) #app:has(#v-more) .voices{
+    --gold:light-dark(#896400,#f5cc58);
+    .v-avatar,.hear svg{width:28px;height:28px;fill:currentColor;stroke:none;background:none;border-radius:0}
+    .v-avatar{color:var(--gold)}
+    .note{text-align:center;color:var(--mute);font-size:12px;margin-top:10px}
+    #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px}
+    .voice-row{flex-direction:column-reverse;padding:0;border:0;background:var(--card-2);color:var(--text);border-radius:13px}
+    .voice-row:has([aria-checked=true]){background:var(--text);color:var(--card)}
+    .hear,#v-keys .key{width:100%;color:inherit;background:none;border-radius:12px}
+    .hear{height:46px}
+    #v-keys .key{align-items:center;gap:0;padding:0 2px 8px;min-height:44px}
+    .krow{display:none}
+    .kname,.ktone{color:inherit;font-size:14px}
+    .ktone{font-size:12px;line-height:1.4;opacity:.8}
+    .voice-row:has([aria-checked=true]) svg{color:light-dark(#f5cc58,#906600)}
+    .hear[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--gold)}
+    @media(hover:hover){.hear:hover,.key:hover{background:#8882}}
+    @media(prefers-reduced-motion:no-preference){
+      .hear[aria-pressed=true] svg{animation:voice-beat .45s ease-in-out infinite alternate}
+      @keyframes voice-beat{to{transform:scale(.83)}}
+    }
+    @media(forced-colors:active){.key[aria-checked=true]{outline:2px solid Highlight}}
+  }
+  html:not([data-theme=dark]) body:not(.standalone) #app:has(#v-more) #v-wave{filter:invert(1)}
+  @media(prefers-color-scheme:dark){
+    html:not([data-theme]) body:not(.standalone) #app:has(#v-more) #v-wave{filter:none}
+  }
+}
