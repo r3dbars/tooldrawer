@@ -1273,7 +1273,11 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     await play.tap();
     await expect(play).toHaveAccessibleName("Pause");
     const head = frame.locator("#v-head");
-    await expect(head).toHaveCSS("background-color", "rgb(255, 207, 67)");
+    const accent = theme === "dark" ? "rgb(255, 207, 67)" : "rgb(137, 100, 0)";
+    await expect(head).toHaveCSS("background-color", accent);
+    await expect(reader.locator(".sent.active .w.on").first()).toHaveCSS("text-decoration-color", accent);
+    await expect(frame.locator("#v-cur")).toHaveCSS("color", accent);
+    await expect(frame.locator(".voices summary .v-avatar")).toHaveCSS("color", accent);
     const first = await head.boundingBox();
     await expect.poll(async () => (await head.boundingBox()).x).toBeGreaterThan(first.x + 4);
     const bounds = await frame.locator("#app").boundingBox();
@@ -1288,6 +1292,7 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
       await page.mouse.move(rect.x+x,rect.y+20);
       const tip = frame.locator("#v-tip.show");
       await expect(tip).toBeVisible();
+      await expect(tip).toHaveCSS("background-color", accent);
       const box = await tip.boundingBox();
       expect(box.y).toBeGreaterThanOrEqual(rect.y);
       expect(box.x).toBeGreaterThanOrEqual(rect.x - 1);
