@@ -77,7 +77,7 @@ test("@craft effects stay quiet while recording and return after cancel", async 
 test("@craft home demo playback takes priority over feedback", async ({ page }) => {
   await page.addInitScript(countStarts);
   await page.goto("/");
-  await page.locator("#demo .listen").click();
+  await page.locator("#show-voice .listen").click();
   await expect.poll(() => page.evaluate(() => window.player?.currentTime || 0)).toBeGreaterThan(0);
   await page.evaluate(() => {
     window.__starts = 0;
@@ -86,7 +86,7 @@ test("@craft home demo playback takes priority over feedback", async ({ page }) 
   await expect(page.locator("#find")).toBeVisible();
   expect(await page.evaluate(() => window.__starts)).toBe(0);
   await page.keyboard.press("Escape");
-  await page.locator("#demo .listen").click();
+  await page.locator("#show-voice .listen").click();
   await page.locator("[data-search]").click();
   await expect.poll(() => page.evaluate(() => window.__starts)).toBeGreaterThan(0);
 });

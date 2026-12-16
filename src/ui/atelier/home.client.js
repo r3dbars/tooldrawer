@@ -1,3 +1,4 @@
+import { mountWalk } from "./walk.js";
 import { installFeedback } from "../craft/feedback.js";
 import { installSkip } from "../craft/skip.js";
 import { installSeek } from "../craft/seek.js";
@@ -43,7 +44,7 @@ const demos = [
     id: "transcribe",
     caption: "Transcript",
     format: "TXT",
-    line: "Turn a recording into editable text.",
+    line: "Turn a recording into text you can edit.",
     clip: "podcast",
     seconds: 4.575,
     text: ["We started this podcast in a closet.", "Now we have a studio."],
@@ -55,13 +56,13 @@ const demos = [
     labels: ["Scene", "Cutout"],
     subject: "daisy",
     format: "PNG",
-    line: "Keep the subject and remove the background.",
+    line: "Remove a photo’s background.",
   },
   {
     id: "clean-audio",
     caption: "Clean audio",
     format: "WAV",
-    line: "Reduce background noise in a recording.",
+    line: "Cut background noise from a recording.",
     clip: "original",
     seconds: 4.735,
   },
@@ -71,10 +72,11 @@ const demos = [
     labels: ["1×", "3×"],
     subject: "butterfly",
     format: "PNG",
-    line: "Enlarge a small image to three times its size.",
+    line: "Triple the width and height of an image.",
   },
 ].map((d) => ({ ...tools.find((t) => t.id === d.id), ...d }));
 const demo = $("#demo");
+const walk = new URLSearchParams(location.search).get("walk") !== "0";
 const play = '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M7 4.8v14.4l12-7.2Z"/></svg>';
 const pause = '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></svg>';
 let index = -1,
@@ -93,49 +95,52 @@ $("#collection").innerHTML = demos
   <span class="format">${d.format}</span><span class="launch">↗</span></a>`,
   )
   .join("");
-$("#chooser").innerHTML = demos
-  .map(
-    (d, i) => `
-  <button type="button" data-index="${i}" aria-label="Preview ${d.name}">
-    ${icons[d.id]}<span>${d.caption}</span>
-  </button>`,
-  )
-  .join("");
-$("#chooser").addEventListener("click", (e) => {
-  const button = e.target.closest("button");
-  if (button) select(+button.dataset.index);
-});
-$("#chooser").addEventListener("keydown", (e) => {
-  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
-  e.preventDefault();
-  const next =
-    e.key === "Home" ? 0 : e.key === "End" ? demos.length - 1 : index + (e.key === "ArrowRight" ? 1 : -1);
-  select(next);
-  $("#chooser [aria-pressed=true]").focus({ preventScroll: true });
-});
-for (const button of $$("[data-step]")) button.onclick = () => select(index + Number(button.dataset.step));
+function mountChooser() {
+  $("#chooser").innerHTML = demos
+    .map(
+      (d, i) => `
+    <button type="button" data-index="${i}" aria-label="Preview ${d.name}">
+      ${icons[d.id]}<span>${d.caption}</span>
+    </button>`,
+    )
+    .join("");
+  $("#chooser").addEventListener("click", (e) => {
+    const button = e.target.closest("button");
+    if (button) select(+button.dataset.index);
+  });
+  $("#chooser").addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const next =
+      e.key === "Home" ? 0 : e.key === "End" ? demos.length - 1 : index + (e.key === "ArrowRight" ? 1 : -1);
+    select(next);
+    $("#chooser [aria-pressed=true]").focus({ preventScroll: true });
+  });
+  for (const button of $$("[data-step]")) button.onclick = () => select(index + Number(button.dataset.step));
 
-// Leave horizontal drags on the comparison and waveform to their range inputs.
-let swipe;
-demo.addEventListener(
-  "touchstart",
-  (e) => {
-    swipe = e.touches.length === 1 && e.target.matches(".art canvas") ? e.touches[0] : null;
-  },
-  { passive: true },
-);
-demo.addEventListener(
-  "touchend",
-  (e) => {
-    if (!swipe) return;
-    const finger = e.changedTouches[0],
-      dx = finger.clientX - swipe.clientX,
-      dy = finger.clientY - swipe.clientY;
-    swipe = null;
-    if (Math.abs(dx) > 40 && Math.abs(dx) > 2 * Math.abs(dy)) select(index + Math.sign(-dx));
-  },
-  { passive: true },
-);
+  // Leave horizontal drags on the comparison and waveform to their range inputs.
+  let swipe;
+  demo.addEventListener(
+    "touchstart",
+    (e) => {
+      swipe = e.touches.length === 1 && e.target.matches(".art canvas") ? e.touches[0] : null;
+    },
+    { passive: true },
+  );
+  demo.addEventListener(
+    "touchend",
+    (e) => {
+      if (!swipe) return;
+      const finger = e.changedTouches[0],
+        dx = finger.clientX - swipe.clientX,
+        dy = finger.clientY - swipe.clientY;
+      swipe = null;
+      if (Math.abs(dx) > 40 && Math.abs(dx) > 2 * Math.abs(dy)) select(index + Math.sign(-dx));
+    },
+    { passive: true },
+  );
+  select(0, true);
+}
 
 function select(n, fromHash = false) {
   n = (n + demos.length) % demos.length;
@@ -146,6 +151,11 @@ function select(n, fromHash = false) {
   const d = demos[n];
   $("#position").textContent = n + 1 + " / " + demos.length;
   for (const button of $$("[data-index]")) button.setAttribute("aria-pressed", +button.dataset.index === n);
+  demo.replaceChildren(makeDemo(d));
+  stop = bindDemo(d, demo);
+}
+
+function makeDemo(d) {
   const art = d.labels
     ? `<div class="compare ${d.id}" style="--cut:50%">
      <canvas aria-hidden="true"></canvas><div class="original"><canvas aria-hidden="true"></canvas></div>
@@ -153,14 +163,15 @@ function select(n, fromHash = false) {
      <input type="range" min="0" max="100" value="50" aria-label="Compare ${d.subject} illustration before and after" aria-valuetext="50% original">
    </div>`
     : `<button class="art" aria-label="Play ${d.name} illustration" tabindex="-1"><canvas aria-hidden="true"></canvas></button>`;
-  demo.innerHTML = `<article>
+  const article = document.createElement("article");
+  article.innerHTML = `
     ${art}
     <div class="description">
       <h3 aria-live="polite"><a href="${d.path}">${d.name} <span class="launch">↗</span></a></h3>
       ${
         d.labels
           ? `<p>Drag to compare the ${d.subject} illustration.</p><div class="legend">${d.labels[0]}<span>⟷</span>${d.labels[1]}</div>
-        <button class="secondary" id="zoom" aria-pressed="false">Close-up</button>`
+        <button class="secondary zoom" ${walk ? "" : 'id="zoom"'} aria-pressed="false">Close-up</button>`
           : `
         ${
           d.text
@@ -176,15 +187,18 @@ function select(n, fromHash = false) {
         </div>`
       }
       <a class="try-example" href="${d.path}#example">Try this example <span aria-hidden="true">→</span></a>
-    </div>
-  </article>`;
-  stop = d.labels ? comparison(d) : audioDemo(d);
+    </div>`;
+  return article;
 }
 
-function comparison(d) {
-  const box = $(".compare"),
-    range = $(".compare input"),
-    zoom = $("#zoom");
+function bindDemo(d, root) {
+  return d.labels ? comparison(d, root) : audioDemo(d, root);
+}
+
+function comparison(d, root) {
+  const box = root.querySelector(".compare"),
+    range = box.querySelector("input"),
+    zoom = root.querySelector(".zoom");
   range.oninput = () => {
     box.style.setProperty("--cut", range.value + "%");
     range.setAttribute("aria-valuetext", range.value + "% original");
@@ -228,27 +242,29 @@ function comparison(d) {
     zoom.textContent = on ? "Zoom out" : "Close-up";
   };
   if (!box.querySelector("canvas").getContext("2d")) {
-    box.hidden = zoom.hidden = $(".legend").hidden = true;
-    $(".description p").textContent = "Open the tool to try the " + d.subject + " example.";
+    box.hidden = zoom.hidden = root.querySelector(".legend").hidden = true;
+    root.querySelector(".description p").textContent = "Open the tool to try the " + d.subject + " example.";
     return () => {};
   }
   return compareArt(box, d);
 }
 
-function audioDemo(d) {
-  const button = $(".listen"),
-    seek = $(".track input"),
-    clock = $(".player time");
-  const canvas = $(".track canvas"),
+let pauseCurrent;
+function audioDemo(d, root) {
+  const button = root.querySelector(".listen"),
+    seek = root.querySelector(".track input"),
+    clock = root.querySelector(".player time");
+  const canvas = root.querySelector(".track canvas"),
     ctx = canvas.getContext("2d");
-  const scene = ctx && audioArt($(".art canvas"), d);
+  const scene = ctx && audioArt(root.querySelector(".art canvas"), d);
   if (!ctx) {
-    $(".art").hidden = true;
+    root.querySelector(".art").hidden = true;
     seek.style.opacity = "1";
   }
-  $(".art").onclick = () => button.click();
-  const lines = $$(".lines span"),
-    choices = $$(".options button");
+  root.querySelector(".art").onclick = () => button.click();
+  const lines = root.querySelectorAll(".lines span"),
+    choices = root.querySelectorAll(".options button"),
+    result = root.querySelector(".sample-result");
   let audio,
     frame,
     lastColumn,
@@ -261,12 +277,20 @@ function audioDemo(d) {
   const mode = matchMedia("(prefers-color-scheme: dark)");
   function draw() {
     if (!ctx) return;
-    const data = waves[url()];
     const color = getComputedStyle(canvas);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (walk) {
+      ctx.fillStyle = color.color;
+      ctx.globalAlpha = 0.18;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.globalAlpha = 1;
+      ctx.fillRect(0, 0, canvas.width * elapsed / duration, canvas.height);
+      return;
+    }
+    const data = waves[url()];
     const w = canvas.width / 64,
       h = canvas.height / 7;
     const gap = Math.max(1, w * 0.24);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
     const position = (64 * elapsed) / duration;
     for (let x = 0; x < 64; x++) {
       const cursor = elapsed > 0 && x === Math.floor(position);
@@ -293,7 +317,7 @@ function audioDemo(d) {
     const label = playing ? "Pause" : "Play";
     if (button.dataset.action !== label) {
       button.dataset.action = label;
-      $(".art").setAttribute("aria-label", label + " " + d.name + " illustration");
+      root.querySelector(".art").setAttribute("aria-label", label + " " + d.name + " illustration");
       button.innerHTML = playing ? pause : play;
       button.setAttribute("aria-label", label + " " + d.name + " sample");
     }
@@ -325,6 +349,9 @@ function audioDemo(d) {
     old.load();
   }
   function start() {
+    if (result) result.hidden = true;
+    if (pauseCurrent !== suspend) pauseCurrent?.();
+    pauseCurrent = suspend;
     if (!audio) {
       audio = new Audio(url());
       audio.currentTime = elapsed + offset();
@@ -332,6 +359,7 @@ function audioDemo(d) {
         clear();
         elapsed = 0;
         paint();
+        if (result) result.hidden = choices.length > 0 && !cleaned;
       };
     }
     const active = audio;
@@ -351,6 +379,7 @@ function audioDemo(d) {
     }
   };
   seek.oninput = () => {
+    if (result) result.hidden = true;
     elapsed = (duration * seek.value) / 1000;
     if (elapsed >= duration && !audio) elapsed = duration - 0.01;
     if (audio) audio.currentTime = elapsed + offset();
@@ -360,6 +389,7 @@ function audioDemo(d) {
     (choice, i) =>
       (choice.onclick = () => {
         if (cleaned === !!i) return;
+        if (result) result.hidden = true;
         const resume = audio && !audio.paused;
         clear();
         cleaned = !!i;
@@ -378,6 +408,7 @@ function audioDemo(d) {
   };
   window.addEventListener("pagehide", suspend);
   return () => {
+    if (pauseCurrent === suspend) pauseCurrent = null;
     scene?.destroy();
     disposed = true;
     clear();
@@ -435,7 +466,7 @@ function displayResults() {
   say(
     !list.length
       ? "No matching tools."
-      : `${list.length} ${list.length === 1 ? "tool" : "tools"}. ${list[0].name} selected. Use up and down arrows to choose, Enter to open.`,
+      : `${list.length} ${list.length === 1 ? "tool" : "tools"}. ${list[0].name} selected. Use the up and down arrows to choose. Press Enter to open.`,
   );
 }
 function highlight(n, announce) {
@@ -609,7 +640,11 @@ function navigate() {
     showFind();
     return;
   }
-  if (hash === "drawer") $("#drawer").focus({preventScroll:true});
+  if (hash === "drawer") {
+    $("#drawer").focus({preventScroll:true});
+    if (walk) $("#drawer").scrollIntoView();
+  }
+  if (walk && hash === "why") $("#why").scrollIntoView();
   if (hash === "connect") {
     // Open setup unless another dialog, such as search, is already in use.
     if ($("dialog[open]:not(#addModal)")) return;
@@ -624,8 +659,11 @@ function navigate() {
   if (hash.startsWith("show-")) {
     const selected = demos.findIndex((d) => hash === "show-" + d.id);
     if (selected >= 0) {
-      select(selected, true);
-      $("#stage").scrollIntoView({ block: "nearest" });
+      if (walk) document.getElementById(hash).scrollIntoView();
+      else {
+        select(selected, true);
+        $("#stage").scrollIntoView({ block: "nearest" });
+      }
     }
   }
   if (["how", "explainer"].includes(hash)) $("#faq").scrollIntoView();
@@ -635,7 +673,8 @@ function navigate() {
   )
     toTour(hash);
 }
-select(0, true);
+if (walk) mountWalk(demo, demos, makeDemo, bindDemo);
+else mountChooser();
 navigate();
 addEventListener("hashchange", navigate);
 const device = $("#device");

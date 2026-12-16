@@ -7,8 +7,8 @@ test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
 async function waveform(page, paused) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
-  const listen = page.locator("#demo .listen");
-  const seek = page.locator("#demo .track input");
+  const listen = page.locator("#show-voice .listen");
+  const seek = page.locator("#show-voice .track input");
   await expect(seek).toHaveAttribute("aria-label", "Seek in Text to Speech sample");
   await seek.evaluate((el) => el.scrollIntoView({ block: "center" }));
   if (paused) {
@@ -54,7 +54,7 @@ for (const paused of [false, true]) {
       true,
     ]);
     if (paused)
-      await expect(page.locator("#demo .listen")).toHaveAttribute("aria-label", "Play Text to Speech sample");
+      await expect(page.locator("#show-voice .listen")).toHaveAttribute("aria-label", "Play Text to Speech sample");
   });
 
   test(`@craft @site @mobile @touch a vertical swipe over the first homepage waveform scrolls without seeking while ${state}`, async ({

@@ -365,21 +365,21 @@ test("@showcase the default home shows samples, search and setup, and its Tour l
     await page.setViewportSize({ width, height });
     await page.goto("/");
     await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("ToolDrawer");
-    await expect(page.locator(".intro")).toContainText(/All \d+ tools are free/);
+    await expect(page.locator(".intro")).toContainText("free AI tools powered by open-weight models");
     // The new layout replaces the original tour, drawer canvas and inline search.
     await expect(page.locator("#story, .drawer-art, #toolSearch")).toHaveCount(0);
     const tour = page.getByRole("link", { name: "Play the tour" });
     const find = page.getByRole("button", { name: "Search tools" });
-    const add = page.getByRole("link", { name: "Add to your AI" });
+    const add = page.locator(".intro").getByRole("link", { name: "Add to your AI" });
     await expect(tour).toHaveAttribute("href", "/?tour=1");
-    for (const control of [tour, find]) await expect(control).toBeInViewport({ ratio: 1 });
+    await expect(tour).toBeVisible();
+    await expect(find).toBeInViewport({ ratio: 1 });
     await expect(add).toBeInViewport();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
 
-    await expect(page.locator("#position")).toHaveText("1 / 5");
-    await expect(page.locator("#chooser [aria-pressed=true]")).toHaveAccessibleName("Preview Text to Speech");
-    await expect(page.locator("#collection .item")).toHaveCount(5);
-    await expect(page.locator("#collection .item").first()).toHaveAttribute("href", "/voice");
+    await expect(page.locator("#samples")).toHaveText("What you can do");
+    await expect(page.locator("#demo article")).toHaveCount(5);
+    await expect(page.locator("#demo .try-example").first()).toHaveAttribute("href", "/voice#example");
 
     await add.press("Enter");
     await expect(page.locator("#addModal")).toBeVisible();
@@ -394,7 +394,7 @@ test("@showcase the default home shows samples, search and setup, and its Tour l
     const dialog = page.locator("#find");
     const input = dialog.getByRole("searchbox", { name: "Search tools" });
     await expect(input).toBeFocused();
-    const total = Number((await page.locator(".intro").innerText()).match(/All (\d+) tools/)[1]);
+    const total = Number((await dialog.locator(".browse").innerText()).match(/all (\d+) tools/i)[1]);
     await expect(dialog.locator("#results a")).toHaveCount(total);
     await input.fill("background remover");
     await expect(dialog.locator("#results a")).toHaveCount(1);
@@ -422,7 +422,7 @@ test("@showcase the default home shows samples, search and setup, and its Tour l
   await expect(page.locator(".hero")).toBeHidden();
   await expect(page.locator("#stage")).toHaveCount(0);
   await page.locator(".skip").click();
-  await expect(page.locator("#chooser")).toBeVisible();
+  await expect(page.locator("#drawer .primary")).toBeInViewport();
   await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
 });
 
@@ -549,10 +549,10 @@ test("@showcase direct links, browser history, and footer-only Pro link", async 
   await page.locator("footer a[href='/pro']").click();
   await expect(page.locator("h1")).toHaveText("ToolDrawer Pro is coming soon.");
   await expect(page.locator("main")).toContainText("AI models too large to run on your device");
-  // The Pro page links to the new home's featured tools, not to the tour.
+  // The Pro page links to the new home's tool directory link, not to the tour.
   await page.getByText("Explore the free tools").click();
   await expect(page).toHaveURL("/#drawer");
-  await expect(page.getByRole("heading", { name: "Featured tools" })).toBeInViewport();
+  await expect(page.getByRole("link", { name: "All tools", exact: true })).toBeInViewport();
   await expect(page.locator("#story, #toolSearch")).toHaveCount(0);
   await page.goto("/cutout");
   await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "cutout");
@@ -563,7 +563,7 @@ test("@showcase on a failed canvas the tour still works", async ({ page }) => {
   await page.goto("/?tour=1");
   await expect(page.locator(".opening")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.locator("#chooser")).toBeVisible();
+  await expect(page.locator("#drawer .primary")).toBeInViewport();
   await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
 });
 

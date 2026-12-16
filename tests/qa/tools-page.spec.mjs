@@ -6,7 +6,7 @@ const live = TOOLS_CATALOG.filter(t => t.status === "live");
 
 test("@site @mobile all tools is reachable after the demos, from the homepage and from a tool", async ({ page }) => {
   await page.goto("/#show-upscale");
-  const link = page.getByRole("link", { name: "See all " + live.length, exact: false });
+  const link = page.getByRole("link", { name: "All tools", exact: true });
   await link.tap();
   await expect(page).toHaveURL("/tools");
   await page.locator('a[href="/transcribe"]').tap();

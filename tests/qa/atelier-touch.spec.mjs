@@ -37,7 +37,7 @@ test("@site @mobile @touch dragging across the upscale demo moves its comparison
 test("@site @mobile @touch a vertical swipe over a comparison scrolls without moving the divider", async ({page}) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#show-cutout");
-  const slider = page.locator(".compare input");
+  const slider = page.locator(".compare.cutout input");
   await slider.evaluate(el => el.scrollIntoView({block:"center"}));
   const rect = await slider.boundingBox();
   const top = await page.evaluate(() => scrollY);

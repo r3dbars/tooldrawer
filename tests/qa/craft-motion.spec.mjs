@@ -62,6 +62,7 @@ test.describe("reduced motion", () => {
     await page.keyboard.press("Escape");
     await expect(find).toHaveJSProperty("open", false);
 
+    await page.goto("/?walk=0");
     const choice = page.locator("#chooser button").nth(1);
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");

@@ -29,7 +29,7 @@ export async function siteAssets(ui, minifyCss, appBuild) {
     client: await bundle("home.client.js"),
     pagesClient: await bundle("pages.js"),
     toolStyles: base + craft("buttons", "options", "fields", "drop", "progress", "drawer", "guide", "voice", "transcript", "commands"),
-    home: shared + css("home", "pictures") + base + craft("chooser", "search"),
+    home: shared + css("home", "pictures", "walk") + base + craft("chooser", "search"),
     pages: shared + css("pages", "docs", "privacy") + base,
     directory: shared + css("directory") + base,
     compare: read("compare.html"),

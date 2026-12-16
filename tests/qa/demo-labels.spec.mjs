@@ -8,7 +8,7 @@ for (const width of [320, 360, 390]) {
     test.use({ viewport: { width, height: 780 }, hasTouch: true });
 
     test("@compact demo chooser labels are legible, unclipped and apart", async ({ page }) => {
-      await page.goto("/");
+      await page.goto("/?walk=0");
       const buttons = page.locator("#chooser button");
       await expect(buttons.first()).toBeVisible();
       const labels = await buttons.evaluateAll((els) =>

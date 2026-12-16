@@ -12,12 +12,16 @@ async function inspect(page, bytes) {
     g.drawImage(bitmap, 0, 0);
     bitmap.close();
     const data = g.getImageData(0, 0, width, height).data;
-    let clear = 0, solid = 0;
+    let clear = 0, solid = 0, outside = 0;
     for (let i = 3; i < data.length; i += 4) {
       if (data[i] === 0) clear++;
       else if (data[i] >= 250) solid++;
+      // The single flower fits inside the central square. A cutout that
+      // retains the scenery can still contain plenty of transparent pixels.
+      const x = (i >> 2) % width;
+      if (Math.abs(x - width / 2) > height / 2 && data[i] > 32) outside++;
     }
-    return { width, height, clear, solid, total: width * height };
+    return { width, height, clear, solid, outside, total: width * height };
   }, bytes.toString("base64"));
 }
 
@@ -55,8 +59,9 @@ test("@cutout @example the daisy sample saves a real transparent cutout", async 
   const header = png(bytes);
   const result = await inspect(page, bytes);
   expect(result).toMatchObject(header);
-  expect(result.clear, "transparent background pixels").toBeGreaterThan(result.total * 0.02);
-  expect(result.solid, "opaque daisy pixels").toBeGreaterThan(result.total * 0.02);
+  expect(result.clear, "transparent background pixels").toBeGreaterThan(result.total * 0.55);
+  expect(result.solid, "opaque daisy pixels").toBeGreaterThan(result.total * 0.15);
+  expect(result.outside, "background outside the flower").toBeLessThan(result.total * 0.001);
 });
 
 test("@upscale @example the butterfly sample saves a 3x PNG", async ({ page }) => {

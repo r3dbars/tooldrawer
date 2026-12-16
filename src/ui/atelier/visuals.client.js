@@ -124,10 +124,12 @@ function audioArt(el, d) {
     levels = waves["/examples/" + d.clip + ".mp3"],
     clean = false;
   let raf,
-    visible = true;
-  const started = performance.now();
+    visible = false,
+    started;
   function render(now) {
     if (!art || !visible || !art.w || !art.h) return;
+    // Give each illustration its brief entrance when it first comes into view.
+    started ??= now;
     const idle = !playing && time === 0 && !reduced.matches && now - started < 3200;
     const t = reduced.matches ? 0 : playing || time ? time : Math.min(1, (now - started) / 3200) * 0.72;
     if (idle && now - last < 33) {
@@ -190,25 +192,13 @@ function audioArt(el, d) {
   };
 }
 
-// A screen-printed landscape and a single daisy. The same foreground is
-// painted over the landscape or a transparency grid, at identical coordinates.
+// A soft gold backdrop leaves a single unambiguous foreground subject.
 function flower({ c, w, h, ink, paper, gold }, original) {
   c.fillStyle = ink;
   if (original) {
-    const spacing = 3;
-    for (let i = 0; i < w / spacing; i++) {
-      const x = i * spacing;
-      const ridge =
-        h * (0.38 + 0.09 * Math.sin(x / 49) + 0.064 * Math.cos(x / 23) + 0.018 * Math.sin(x * 0.3));
-      const near = h * (0.68 + 0.14 * Math.cos(x / 55));
-      for (let y = 0; y < h; y += spacing) {
-        const dark = y > near;
-        const shade = dark ? 0.7 + 0.25 * noise(i, y) : y > ridge ? 0.25 + 0.27 * noise(i, y) : 0.06;
-        dot(c, x, y, dark ? 1.34 : y > ridge ? 1.14 : 0.78, shade * 0.52);
-      }
-    }
     c.fillStyle = gold;
-    dot(c, w * 0.185, h * 0.24, h * 0.099, 0.16);
+    c.globalAlpha = 0.42;
+    c.fillRect(0, 0, w, h);
   } else {
     for (let i = 0; i < w; i += 9)
       for (let j = 0; j < h; j += 9) {
@@ -219,34 +209,10 @@ function flower({ c, w, h, ink, paper, gold }, original) {
       }
   }
   c.save();
-  c.translate(w * 0.5, h * 0.445);
-  c.scale(h / 200, h / 200);
+  c.translate(w * 0.5, h * 0.5);
+  const scale = Math.min(w, h) / 183;
+  c.scale(scale, scale);
   c.globalAlpha = 1;
-  c.strokeStyle = ink;
-  c.lineWidth = 4;
-  c.beginPath();
-  c.moveTo(0, 0);
-  c.bezierCurveTo(-8, 40, 4, 77, 12, 127);
-  c.stroke();
-  for (const dir of [-1, 1]) {
-    c.save();
-    c.translate(3, dir === 1 ? 92 : 106);
-    c.scale(dir, 1);
-    c.beginPath();
-    c.moveTo(0, 0);
-    c.quadraticCurveTo(30, -53, 86, -51);
-    c.quadraticCurveTo(62, -1, 0, 0);
-    c.fillStyle = ink;
-    c.fill();
-    c.strokeStyle = paper;
-    c.lineWidth = 1.5;
-    c.stroke();
-    c.beginPath();
-    c.moveTo(1, 0);
-    c.quadraticCurveTo(39, -29, 85, -51);
-    c.stroke();
-    c.restore();
-  }
   for (let i = 0; i < 14; i++) {
     c.save();
     c.rotate((i * tau) / 14 + 0.12);

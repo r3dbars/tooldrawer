@@ -12,9 +12,9 @@
     </nav>
   </header>
   <section class="intro" aria-label="About ToolDrawer">
-    <p>Make a <a href="#show-voice">voiceover</a>, <a href="#show-transcribe">transcribe a recording</a>, or <a href="#show-cutout">remove a photo’s background</a>.</p>
-    <p>All {{count}} tools are free. Your files stay on <button type="button" popovertarget="device">your device</button> and you don’t need an account.</p>
-    <p id="device" popover>Models download the first time you use them. Your browser does the work. If you request YouTube captions, ToolDrawer sends the video ID to YouTube. <a href="/privacy">Privacy details</a></p>
+    <p>A collection of free AI tools powered by open-weight models and <span><button type="button" popovertarget="device">your own compute</button>.</span></p>
+    <p>Try them here without signing up, or add them to <a href="#add-chatgpt">ChatGPT</a>, <a href="#add-claude">Claude</a>, or your favorite <a href="#add-code">AI coding tool</a>.</p>
+    <p id="device" popover>Your browser downloads the AI model and runs it on your phone or computer. For YouTube captions, ToolDrawer sends the video ID to YouTube. <a href="/privacy">Privacy details</a></p>
     <button class="td-ask" type="button" data-search aria-label="Search tools" aria-haspopup="dialog">
       <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
       Search tools by task<kbd>⌘ K</kbd>
@@ -22,7 +22,7 @@
     <div class="actions">
       <a class="primary" href="/tools"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>All tools</a>
       <a href="#add" class="secondary"><svg viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></svg>Add to your AI</a>
-      <a class="in-chat" href="/compare-apps">See it in chat ↗</a>
+      <a class="in-chat" href="/compare-apps">See a chat demo ↗</a>
     </div>
   </section>
   <section aria-labelledby="samples" id="stage">
@@ -44,9 +44,9 @@
   </section>
   <section id="faq">
     <div class="bar"><h2>Questions</h2><a class="subtle" href="/docs">Docs ↗</a></div>
-    <details><summary>What happens to my files?</summary><p>Files you choose in a tool stay in your browser. For YouTube transcripts, the video ID goes to ToolDrawer and YouTube. Anything you share in chat is visible to your chat provider. <a href="/privacy">Read about privacy</a>.</p></details>
-    <details><summary>Why does the first run take longer?</summary><p>Your browser downloads the model a tool needs. It can reuse that model on later visits, as long as it’s still in your browser’s cache.</p></details>
-    <details><summary>Can I use these tools in chat?</summary><p>Yes. <a href="#add-chatgpt">Add ToolDrawer to ChatGPT</a> or <a href="#add-claude">connect it to Claude</a> and ask for a tool by name. Your chat app may require a paid plan.</p></details>
+    <details><summary>Where do my files go?</summary><p>Files you open in a tool stay on your device. Your chat provider can see what you share in chat. For YouTube captions, ToolDrawer and YouTube get the video ID. <a href="/privacy">Read about privacy</a>.</p></details>
+    <details><summary>Why is it slower the first time?</summary><p>Your browser downloads the AI model the first time you use a tool. If it keeps a copy, you can skip the download next time.</p></details>
+    <details><summary>Can I use ToolDrawer in chat?</summary><p>Yes. Connect ToolDrawer to <a href="#add-chatgpt">ChatGPT</a> or <a href="#add-claude">Claude</a>. Then ask for a tool by name. Your chat app may require a paid plan.</p></details>
   </section>
   <footer><div><a href="/docs">Docs</a><a href="/privacy">Privacy</a><a href="/support">Support</a><a href="/terms">Terms</a><a href="/pro">Pro</a><a href="mailto:hello@tooldrawer.app">Contact</a><a href="#top">Back to top ↑</a></div>
     <small>© {{year}} ToolDrawer</small><!--signature-->
@@ -61,4 +61,4 @@
   <div class="bar"><h2 id="addTitle">Add ToolDrawer to your AI</h2><button data-close aria-label="Close">✕</button></div>
   <!--setup-->
 </dialog>
-<div id="notice" role="status"></div><div id="drop">Drop audio or video to transcribe</div>
+<div id="notice" role="status"></div><div id="drop">Drop an audio or video file here to transcribe it.</div>

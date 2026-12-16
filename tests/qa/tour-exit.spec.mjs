@@ -1,6 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 
-// Leaving the original tour on a phone opens the compact homepage at its tool
+// Leaving the original tour on a phone opens the scrolling homepage at its tool
 // drawer. The address keeps the visitor's other query parameters, drops
 // tour=1, and focus lands inside the drawer instead of on the page body.
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
@@ -18,7 +18,7 @@ const exits = [
 ];
 
 for (const [name, leave] of exits) {
-  test("@showcase @mobile " + name + " leaves the tour for the compact drawer", async ({ page }) => {
+  test("@showcase @mobile " + name + " leaves the tour for the scrolling drawer", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto(start);
     await expect(page.locator("html")).toHaveAttribute("data-arrival", "tour");
@@ -33,8 +33,8 @@ for (const [name, leave] of exits) {
     expect(url.searchParams.get("utm_source")).toBe("qa-phone");
     expect(url.searchParams.get("ref")).toBe("tour-exit");
 
-    // The compact homepage replaced the tour document.
-    await expect(page.locator("#chooser")).toBeAttached();
+    // The scrolling homepage replaced the tour document.
+    await expect(page.locator("#demo article")).toHaveCount(5);
     await expect(page.locator("#story")).toHaveCount(0);
     await expect(page.locator("html")).not.toHaveAttribute("data-arrival", /./);
 
@@ -47,7 +47,7 @@ for (const [name, leave] of exits) {
   });
 }
 
-test("@showcase the tour search shortcut opens the compact search dialog", async ({ page }) => {
+test("@showcase the tour search shortcut opens the scrolling search dialog", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto(start);
   await expect(page.locator(".opening")).toBeVisible();

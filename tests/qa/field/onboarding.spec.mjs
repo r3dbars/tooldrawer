@@ -81,7 +81,7 @@ test("@connect @keyboard setup tabs point to the first usable sample", async ({ 
   const modal = page.locator("#addModal");
   const claude = modal.getByRole("tab", { name: "Claude" });
   const gpt = modal.getByRole("tab", { name: "ChatGPT" });
-  await expect(modal.getByRole("tabpanel")).toContainText("Enable ToolDrawer in chat");
+  await expect(modal.getByRole("tabpanel")).toContainText("Turn on ToolDrawer in chat");
   await claude.press("ArrowRight");
   await expect(gpt).toBeFocused();
   await expect(modal.getByRole("tabpanel")).toContainText("type @ and select ToolDrawer");

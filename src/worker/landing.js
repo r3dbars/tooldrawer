@@ -335,20 +335,20 @@ function hostPanel(key, name, settingsUrl, limits, where) {
         <li class="step library-step">
           <span class="step-n">3</span>
           <div class="step-tx">
-            <b>Open the drawer</b>
+            <b>Find a tool</b>
             <span>${key === "chatgpt" ? "In a new chat, type @ and select ToolDrawer. " : ""}Ask “Open ToolDrawer and show me the tool library.” Look for a search box and tool cards.</span>
             <div class="setup-actions">
               <button type="button" data-snippet="${esc(LIBRARY_PROMPT)}" aria-live="polite">Copy prompt</button>
               <button type="button" data-snippet="${esc(INVITES[key])}" aria-live="polite">${key === "claude" ? "Copy Claude invite" : "Copy setup link"}</button>
             </div>
-            <div class="copy-help" data-manual hidden>Copy this text by hand.<div class="manual-value" tabindex="0"></div></div>
+            <div class="copy-help" data-manual hidden>Select and copy this text.<div class="manual-value" tabindex="0"></div></div>
           </div>
         </li>
       </ol>
       <details class="setup-help">
         <summary>Only got a text reply?</summary>
-        <p>${key === "chatgpt" ? "Open the plugin’s settings on the web. Check that the server is connected, refresh the tool list and look for open_tool. If you can’t add a server, check with your workspace admin." : "In Claude, check that ToolDrawer is enabled for this chat. Start a new chat and try the prompt again."}</p>
-        <p>If your chat can’t show the drawer, <a href="/#drawer" data-web-drawer>browse the tools here</a>.</p>
+        <p>${key === "chatgpt" ? "Open the plugin settings on the web. Check that the server is connected. Refresh the tool list and look for open_tool. If you can’t add a server, ask your workspace admin." : "In Claude, check that ToolDrawer is on for this chat. Try the prompt in a new chat."}</p>
+        <p>You can also <a href="/#drawer" data-web-drawer>browse the tools here</a>.</p>
       </details>
     </div>`;
 }
@@ -357,14 +357,14 @@ const CLAUDE_PANEL_HTML = hostPanel(
   "claude",
   "Claude",
   CLAUDE_CONNECTORS_URL,
-  "Claude Free allows one custom connector. Team and Enterprise need an owner to add it.",
+  "Claude Free allows one custom connector. On Team and Enterprise plans, ask an owner to add it.",
   SETUP.claude.steps
 );
 const CHATGPT_PANEL_HTML = hostPanel(
   "chatgpt",
   "ChatGPT",
   CHATGPT_PLUGINS_URL,
-  "This copies the server address and opens Plugins in your browser.",
+  "This copies the URL and opens Plugins in your browser.",
   SETUP.chatgpt.steps
 );
 
@@ -529,22 +529,22 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
       <code tabindex="0" data-mcp-text>${esc(HOSTED_MCP_URL)}</code>
       <button type="button" class="copy" data-copy="mcp" aria-live="polite"><span data-label>Copy URL</span></button>
     </div>
-    <p class="copy-help" id="copyHelp" role="alert" hidden>Copy failed. Select the URL above and copy it manually.</p>
+    <p class="copy-help" id="copyHelp" role="alert" hidden>Copy failed. Select the URL above and copy it.</p>
 
     ${CLAUDE_PANEL_HTML}
     ${CHATGPT_PANEL_HTML}
 
     <div data-panel="agents" id="panel-agents" role="tabpanel" aria-label="Personal agents" hidden>
-      <p class="step-tx"><span>These setup steps are experimental. We haven’t tested them in these apps yet.</span></p>
+      <p class="step-tx"><span>We haven’t tested these steps yet.</span></p>
       <details data-app="Grok Bot" name="agent" open>
         <summary>Grok Bot</summary>
-        <p>In the desktop app, open Connect apps → Add a custom connector. Name it ToolDrawer, pick Remote HTTPS and paste the URL above. Choose Add plugin.</p>
+        <p>In the desktop app, choose Connect apps → Add a custom connector. Name it ToolDrawer. Choose Remote HTTPS, paste the URL above, then choose Add plugin.</p>
         <p>Or ask your bot to add the MCP server using that URL. <a href="https://docs.grok.com/grok-bot/computer-and-apps" target="_blank" rel="noopener noreferrer">Grok Bot guide</a></p>
       </details>
       <details data-app="Meta Muse" name="agent">
         <summary>Meta Muse</summary>
-        <p>Ask Muse to create a custom connector for ToolDrawer. Give it the MCP URL above. If Muse asks for credentials, stop. ToolDrawer has no sign-in.</p>
-        <p>We haven’t confirmed that Muse accepts this kind of connection. <a href="https://www.meta.com/en-gb/help/superintelligence/1687253048996149/" target="_blank" rel="noopener noreferrer">Muse guide</a></p>
+        <p>Give Muse the URL above and ask it to add ToolDrawer as a custom connector. If Muse asks for login details, stop. ToolDrawer doesn’t need them.</p>
+        <p>We don’t know yet if Muse supports this. <a href="https://www.meta.com/en-gb/help/superintelligence/1687253048996149/" target="_blank" rel="noopener noreferrer">Muse guide</a></p>
       </details>
       <details data-app="ChatGPT Dots" name="agent">
         <summary>ChatGPT Dots</summary>
@@ -562,15 +562,15 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
         <a class="app" data-deeplink="lmstudio" href="${esc(DEEP_LINKS.lmstudio)}"><span class="app-ic">LM</span>LM Studio<small>Install</small></a>
       </div>
 
-      <p class="sub">Command line &middot; copy and paste</p>
-      <p class="codex-tip">Run this command in Terminal, then open a new Codex session.</p>
+      <p class="sub">Command line</p>
+      <p class="codex-tip">Run the command in Terminal. Then open a new Codex session.</p>
       <div class="cli">
         ${CLI_ROWS_HTML}
       </div>
-      <p class="step-tx"><span>If your agent can’t display a tool, follow its link to your browser.</span></p>
+      <p class="step-tx"><span>If the tool doesn’t appear, open its link in your browser.</span></p>
     </div>
     <div class="first-prompt">
-      <h3>Try it in your chat</h3>
+      <h3>Try it in chat</h3>
       <p>Open a new chat and select @ToolDrawer.</p>
       <blockquote tabindex="-1">Open ToolDrawer Text to Speech and read “Fresh lemonade, ice cold, just a little fizzy.”</blockquote>
       <button type="button" class="btn btn-ink" data-copy-prompt aria-live="polite">Copy prompt</button>

@@ -18,10 +18,10 @@ export const CLI_COMMANDS = [
 
 export const SETUP = {
   claude: {
-    steps: "Choose Continue → No sign-in → Add. Enable ToolDrawer in chat. If the form doesn’t open, go to Customize → Connectors → Add custom connector and enter ToolDrawer and the URL above.",
+    steps: "Choose Continue → No sign-in → Add. Turn on ToolDrawer in chat. If the form doesn’t open, go to Customize → Connectors → Add custom connector. Enter ToolDrawer and the URL above.",
   },
   chatgpt: {
-    steps: "On the web, choose + → Add custom MCP server. Name it ToolDrawer, paste the URL and choose No authentication. Review the warning, choose Create as a plugin, then Install.",
+    steps: "On the web, choose + → Add custom MCP server. Name it ToolDrawer. Paste the URL and choose No authentication. Read the warning. Choose Create as a plugin, then Install.",
   },
 };
 
@@ -43,7 +43,7 @@ export function firstRun(host, tool) {
   return prefix + "Ask “Open ToolDrawer " + tool.label + ".” " + action;
 }
 
-export const PRIVACY_TIP = "ToolDrawer’s server receives text your assistant sends to a tool. For private drafts, open the tool first and paste there.";
+export const PRIVACY_TIP = "ToolDrawer’s server gets the text your assistant sends to a tool. To keep a draft private, paste it directly into the tool.";
 
 // Keep manual copy available without requiring a pointer or clipboard permission.
 export function selectForCopy(element) {
