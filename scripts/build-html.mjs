@@ -293,23 +293,6 @@ export const compactHtml = html => html
 // whitespace separating inline elements and hash exactly what we serve.
 export const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
 
-// The focused directory resource hides the page with display:none instead of
-// visibility:hidden while its packed stylesheet decodes, so the browser skips
-// laying out and shaping the unstyled markup. It also decodes base64 without a
-// per-byte callback. Both rules are gone before the first visible frame.
-export function fastStyleLoader(html) {
-  const swaps = [
-    ['<style id="app-style">body{visibility:hidden}</style>', '<style id="app-style">body{display:none}</style>'],
-    ['new Blob([Uint8Array.from(atob("', 'new Blob([(b=>{const u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u})(atob("'],
-    ['"),c=>c.charCodeAt(0))])', '"))])'],
-  ];
-  for (const [from, to] of swaps) {
-    if (!html.includes(from)) throw new Error("Directory style loader no longer matches: " + from);
-    html = html.replace(from, () => to);
-  }
-  return html;
-}
-
 // Single-block models repeat the same digest in hex and base64. Ship it
 // once and verify the expanded manifest against every field at build time.
 function expandManifest(manifest) {
@@ -420,7 +403,8 @@ async function runBuild() {
     // pure inside the pinned client SDK. Keep all active validation and server-side
     // tool descriptions unchanged.
     const describeRe = /\.describe\((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60$\\]|\\.)*\x60)\)/g;
-    const pureExtAppsZodRe = /(?<![\w$])(Q\.(?:object|looseObject|strictObject|union|discriminatedUnion|intersection|literal|string|number|boolean|record|array|any|unknown|enum|tuple|bigint|null|undefined|void|never|custom|lazy|preprocess|coerce))\(/g;    const dirSet = new Set(directoryIds);
+    const pureExtAppsZodRe = /(?<![\w$])(Q\.(?:object|looseObject|strictObject|union|discriminatedUnion|intersection|literal|string|number|boolean|record|array|any|unknown|enum|tuple|bigint|null|undefined|void|never|custom|lazy|preprocess|coerce))\(/g;
+    const dirSet = new Set(directoryIds);
     const anyInDir = ids => ids.some(id => dirSet.has(id));
     const dirModels = {};
     if (anyInDir(["voice", "audiobook", "listening-queue"])) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
@@ -708,7 +692,7 @@ async function runBuild() {
     const makeHtml = source => embeddedShell
       .replace("/*__INLINE_APP_JS__*/", () => `(function(){${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", localHash)}})();`);
     const html = makeHtml(uiChatCode);
-    const directoryHtml = fastStyleLoader(makeHtml(outMap.get("dirChat")));
+    const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
     const standalone = shell
       .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
