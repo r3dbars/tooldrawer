@@ -1,3 +1,5 @@
+// Keep first: it must run before any module builds a zod schema.
+import "./zod-jitless.js";
 import { localWorker, dataAudio } from "./grok-voice.js";
 import { connectHost } from "./host-input.js";
 import { App } from "@modelcontextprotocol/ext-apps";
