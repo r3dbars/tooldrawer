@@ -22,6 +22,12 @@ npm run qa -- --grep "switch samples" --headed --debug
 
 Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command covers unit tests, the production build, a dry run and HTTP/MCP contracts. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
+## Homepage tour and setup
+
+Run `npm run qa -- tests/qa/in-chat-home.spec.mjs tests/qa/in-chat-audio.spec.mjs tests/qa/field/onboarding.spec.mjs tests/qa/telemetry.spec.mjs` after changing the tour or setup.
+
+The homepage tests exercise all five panels, check the space before setup and the footer, and switch the dot logos with both hover and keyboard focus. They also check the rendered editor colors with motion enabled. Setup tests verify the ChatGPT clipboard and popup with a mock destination, the Claude link, the decoded Cursor and VS Code settings, and the terminal commands. A passing run leaves actual client installation and physical phone interaction unverified.
+
 ## Mobile scrolling and chat panel size
 
 Run `npm run qa -- --grep 'first swipe|stable spacing|native scrolling|tracks the CSS box|full catalog uses|moving drawer|setup button leaves|without scroll timelines|drawer responds|auto-sized chat|vertical swipes'`.

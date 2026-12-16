@@ -21,7 +21,7 @@ for (const path of ["/", "/voice"]) {
       // Docs opens the current inline setup. Exercise the previous dialog's
       // clipboard-denial path separately, retaining the original host.
       if (path === "/") {
-        await expect(page.locator("td-add-to-ai").getByRole("tab", { name: host, selected: true })).toBeVisible();
+        await expect(page.locator("td-add-to-ai").getByRole("link", { name: "Add to " + host })).toBeInViewport();
         await page.goto("/?atelier=1#add-" + host.toLowerCase());
       }
       const modal = page.locator("#addModal");

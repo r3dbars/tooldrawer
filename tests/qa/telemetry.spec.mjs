@@ -185,12 +185,12 @@ test("@telemetry catalog queries, setup and small Android devices produce bounde
   await page.goto("/#add-claude");
   const modal = page.locator("td-add-to-ai");
   await expect(modal).toBeVisible();
-  await expect(modal.locator('#tab-claude')).toHaveAttribute("aria-selected", "true");
-  await expect(modal.locator('#panel-claude')).toBeVisible();
+  await expect(modal.getByRole("link", { name: "Add to Claude" })).toBeInViewport();
   await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "claude")).toBe(true);
-  await modal.locator('#tab-chatgpt').click();
-  await expect(modal.locator('#tab-chatgpt')).toHaveAttribute("aria-selected", "true");
-  await expect(modal.locator('#panel-claude')).toBeHidden();
+  // Keep the setup click local. The connector test separately checks the popup.
+  const chat = modal.getByRole("link", {name:"Add to ChatGPT"});
+  await chat.evaluate(el => el.addEventListener("click", e => e.preventDefault(), {once:true}));
+  await chat.click();
   await expect(page).toHaveURL(/#add-chatgpt$/);
   await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "chatgpt")).toBe(true);
   verify(events,"web");

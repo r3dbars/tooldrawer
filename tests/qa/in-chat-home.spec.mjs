@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { test, expect } from "./fixture.mjs";
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL } from "../../src/connectors.js";
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, CLI_COMMANDS } from "../../src/connectors.js";
 
 test.use({ reducedMotion: "reduce" });
 
@@ -52,24 +52,118 @@ test("@site @mobile reduced motion keeps chat examples and setup usable on a nar
   }
   await page.locator("header.top").getByRole("link", { name: "Add to your AI" }).click();
   await expect(page.locator("#add")).toBeInViewport();
-  await expect(page.getByRole("tab", { name: "ChatGPT" })).toBeInViewport();
+  await expect(page.getByRole("link", { name: "Add to ChatGPT", exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(361);
 });
 
-test("@site @connect setup deep link, keyboard tabs and clipboard use the hosted connector", async ({ page }) => {
+test("@site @connect setup shows both dot logos and responds to pointer and keyboard", async ({ page }) => {
+  await page.goto("/#add");
+  const guide = page.locator("td-add-to-ai");
+  const scene = () => guide.evaluate(el => el.hero.labels.map(label => label.text));
+  await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
+  const names = ["ChatGPT", "Claude", "Cursor", "VS Code"];
+  for (const name of names) {
+    await guide.getByRole("link", { name: "Add to " + name }).hover();
+    await expect.poll(scene).toEqual([name]);
+  }
+  await guide.getByRole("heading").hover();
+  await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
+  await guide.getByRole("link", { name: "Add to ChatGPT" }).focus();
+  for (const name of names) {
+    await expect.poll(scene).toEqual([name]);
+    await page.keyboard.press("Tab");
+  }
+  await guide.getByRole("button", { name: "Copy URL" }).focus();
+  await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
+});
+
+test("@site @motion desktop hover paints the editor logos on the setup canvas", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/#add");
+  const guide = page.locator("td-add-to-ai");
+  const canvas = guide.locator("canvas");
+  // Sample the logo area, excluding the gold connector and ToolDrawer mark.
+  // Count solid pixels so the glow and antialiasing don't determine the result.
+  const colors = () => canvas.evaluate(el => {
+    const { data } = el.getContext("2d").getImageData(0, 0, Math.floor(el.width / 2), el.height);
+    let blue = 0, white = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 180) continue;
+      if (data[i + 2] - data[i] > 90) blue++;
+      if (data[i] > 150 && Math.abs(data[i + 2] - data[i]) < 15) white++;
+    }
+    return { blue, white };
+  });
+  await guide.getByRole("link", { name: "Add to VS Code" }).hover();
+  await expect.poll(async () => (await colors()).blue).toBeGreaterThan(500);
+  await guide.getByRole("link", { name: "Add to Cursor" }).hover();
+  await expect.poll(async () => (await colors()).blue).toBeLessThan(50);
+  await expect.poll(async () => (await colors()).white).toBeGreaterThan(500);
+});
+
+for (const width of [390, 1440]) {
+  test(`@site setup and FAQ lead directly to the footer at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/#add");
+    const faq = page.locator("#faq");
+    await faq.locator("summary").last().click();
+    await expect(faq.locator("details").last().locator("p")).toBeVisible();
+    await page.locator("footer.foot").scrollIntoViewIfNeeded();
+    await expect(page.locator("main blockquote, .founder")).toHaveCount(0);
+    const gap = await page.evaluate(() => document.querySelector("footer.foot").getBoundingClientRect().top -
+      document.querySelector("#faq .qa").getBoundingClientRect().bottom);
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThanOrEqual(width < 640 ? 120 : 160);
+  });
+}
+
+test("@site @connect direct setup links and terminal commands use the hosted connector", async ({ page, context }) => {
+  await context.route(CHATGPT_PLUGINS_URL, route => route.fulfill({ body: "Mock ChatGPT" }));
   await page.goto("/#add-claude");
   const guide = page.locator("td-add-to-ai");
-  const claude = guide.getByRole("tab", { name: "Claude" });
-  await expect(claude).toHaveAttribute("aria-selected", "true");
-  await expect(guide.getByRole("link", { name: "Add to Claude" })).toHaveAttribute("href", CLAUDE_CONNECTORS_URL);
-  await claude.press("Home");
-  await expect(guide.getByRole("tab", { name: "ChatGPT" })).toBeFocused();
-  await expect(guide.getByRole("link", { name: "Open ChatGPT" })).toHaveAttribute("href", CHATGPT_PLUGINS_URL);
+  const link = name => guide.getByRole("link", { name: "Add to " + name, exact: true });
+  await expect(link("Claude")).toBeInViewport();
+  await expect(link("Claude")).toHaveAttribute("href", CLAUDE_CONNECTORS_URL);
+  await expect(link("ChatGPT")).toHaveAttribute("href", CHATGPT_PLUGINS_URL);
+  const cursor = new URL(await link("Cursor").getAttribute("href"));
+  expect(cursor.protocol).toBe("cursor:");
+  expect(JSON.parse(Buffer.from(cursor.searchParams.get("config"), "base64"))).toEqual({type:"http",url:HOSTED_MCP_URL});
+  const vs = await link("VS Code").getAttribute("href");
+  expect(vs).toMatch(/^vscode:mcp\/install\?/);
+  expect(JSON.parse(decodeURIComponent(vs.split("?")[1]))).toEqual({name:"tooldrawer",type:"http",url:HOSTED_MCP_URL});
+  const popup = page.waitForEvent("popup");
+  await link("ChatGPT").click();
+  const host = await popup;
+  await expect(host).toHaveURL(CHATGPT_PLUGINS_URL);
+  await host.close();
+  await expect.poll(() => page.evaluate(() => window.copied)).toBe(HOSTED_MCP_URL);
+  await page.evaluate(() => window.copied = "");
   await guide.getByRole("button", { name: "Copy URL", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(HOSTED_MCP_URL);
-  await guide.getByRole("tab", { name: "ChatGPT" }).press("End");
-  await expect(guide.getByRole("tabpanel")).toHaveCount(1);
-  await expect(guide.getByRole("tabpanel")).toContainText("codex mcp add tooldrawer --url " + HOSTED_MCP_URL);
+  await expect(guide.locator("details")).not.toHaveAttribute("open", "");
+  await guide.locator("summary").press("Enter");
+  for (const {name,cmd} of CLI_COMMANDS) {
+    await guide.getByRole("button", {name:"Copy " + name + " command"}).click();
+    await expect.poll(() => page.evaluate(() => window.copied)).toBe(cmd);
+  }
+});
+
+test("@site @connect the last panel leads directly into setup and denied clipboard selects the URL", async ({ page }) => {
+  await page.goto("/#add-code");
+  const guide = page.locator("td-add-to-ai");
+  await expect(guide.locator("#codex")).toBeVisible();
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async () => { throw new Error("Denied"); };
+    document.queryCommandSupported = () => false;
+  });
+  await guide.getByRole("button", { name: "Copy URL" }).click();
+  await expect(guide.getByRole("status")).toContainText("selected");
+  await expect.poll(() => page.evaluate(() => window.getSelection().toString())).toBe(HOSTED_MCP_URL);
+  await expect(page.locator(".compose-note, .end-pad, .chat-end")).toHaveCount(0);
+  const gap = await page.evaluate(() => document.querySelector("td-add-to-ai").getBoundingClientRect().top -
+    document.querySelector(".last .frame").getBoundingClientRect().bottom);
+  expect(gap).toBeLessThan(230);
 });
 
 for (const variant of ["default", "drift", "cascade"]) {

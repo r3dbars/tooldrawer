@@ -57,8 +57,10 @@ const byTool = Object.fromEntries(moments.map((m) => [m.tool, m]));
 const exRO = new ResizeObserver((entries) => {
   for (const e of entries) {
     const ex = e.target.closest('.ex');
+    const rail = ex.closest('.moment').previousElementSibling;
+    if (rail?.matches('.rail')) rail.style.setProperty('--half', Math.ceil(ex.offsetHeight / 2) + 'px');
     ex.style.setProperty('--h', Math.ceil(ex.offsetHeight) + 'px');
-    ex.style.setProperty('--a', $('.ai-line', ex).offsetTop + 'px');
+    ex.style.setProperty('--a', $('.ai', ex).offsetTop + 'px');
   }
 });
 moments.forEach((m) => { exRO.observe(m.ex); exRO.observe(m.you); });
@@ -379,8 +381,8 @@ function poof(m, run) {
       resolve();
     };
     if (RM || run.ff) { finishQuick(); return; }
-    const ex = m.ex, frame = m.frame, ok = $('.ok', m.call);
-    const er = ex.getBoundingClientRect(), fr = frame.getBoundingClientRect(), orr = ok.getBoundingClientRect();
+    const ex = m.ex, frame = m.frame, mark = $('.mark', m.call);
+    const er = ex.getBoundingClientRect(), fr = frame.getBoundingClientRect(), orr = mark.getBoundingClientRect();
     if (!fr.width) { finishQuick(); return; }
     // The canvas spills above and below the moment but never sideways: on phones a wider box would widen the page.
     const MX = 0, M = 56, W = er.width + MX * 2, H = er.height + M * 2;
@@ -500,17 +502,17 @@ async function play(m, opts = {}) {
     if (!opts.composed) {
       claim(run);
       attach(opts.file ? chipFor(opts.file) : cloneChip(m));
-      await wait(run, H ? 150 : 260);
-      await typeText(run, m.prompt, H ? 10 : 15);
+      await wait(run, H ? 150 : 180);
+      await typeText(run, m.prompt, H ? 10 : 12);
       await wait(run, H ? 60 : 120);
       await send(run);
     }
     m.ex.classList.add('s1');
-    await wait(run, H ? 140 : 240);
+    await wait(run, H ? 140 : 180);
     m.ex.classList.add('s2');
-    await wait(run, H ? 220 : 460);
+    await wait(run, H ? 220 : 280);
     m.ex.classList.add('s3');
-    await wait(run, H ? 40 : 90);
+    await wait(run, H ? 40 : 60);
     await poof(m, run);
     if (opts.file && !m.failed) await giveTo(m, opts.file);
   })();
@@ -528,8 +530,9 @@ function offerSample(m) {
   button.className = 'file';
   button.dataset.file = m.chip.dataset.file;
   button.append(...m.chip.childNodes);
-  $('small', button).textContent = 'Try sample';
-  $('small', button).style.color = 'var(--gold)';
+  // Keep the file details in the conversation. The app has its own sample action.
+  button.title = 'Try sample: ' + button.dataset.file;
+  button.setAttribute('aria-label', button.dataset.file + ' · Try sample with ' + m.name);
   button.addEventListener('click', async () => {
     button.disabled = true;
     try {
@@ -562,7 +565,8 @@ function holdTarget(m) {
 let jumping = null;
 function bringIntoView(m) {
   const r = m.frame.getBoundingClientRect();
-  if (r.top >= 60 && r.bottom <= innerHeight - 70) return;
+  const dockTop = composer.getBoundingClientRect().top;
+  if (r.top >= $('.top').getBoundingClientRect().bottom && r.bottom <= Math.min(innerHeight, dockTop) - 28) return;
   const target = holdTarget(m);
   if (jumping) removeEventListener('scrollend', jumping);
   const end = () => {
@@ -713,7 +717,7 @@ const mountIO = new IntersectionObserver((entries) => {
 const playIO = new IntersectionObserver((entries) => {
   if (jumping) return;
   for (const e of entries) if (e.isIntersecting) { const m = moments.find((x) => x.ex === e.target); play(m); playIO.unobserve(e.target); }
-}, { rootMargin: '-18% 0px -24% 0px' });
+}, { rootMargin: '-10% 0px -32% 0px' });
 moments.slice(1).forEach((m) => { mountIO.observe(m.el); playIO.observe(m.ex); });
 
 /* ------------------------------------------------------------------ */
@@ -735,7 +739,7 @@ document.addEventListener('keydown', (e) => {
   }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) waveKick(false); });
-// #add-chatgpt, #add-claude and #add-code pick a tab inside <td-add-to-ai>; the page brings the section into view.
+// #add-chatgpt, #add-claude and #add-code target actions inside <td-add-to-ai>; the page brings the section into view.
 function addFromHash() {
   if (!/^#add-(chatgpt|claude|code)$/.test(location.hash)) return;
   customElements.whenDefined('td-add-to-ai').then(() => requestAnimationFrame(() => $('#add').scrollIntoView({ block: 'start' })));
