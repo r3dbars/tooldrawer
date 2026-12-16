@@ -1,5 +1,8 @@
-// Intern repeated string constants in the final inline
-// script. No eval, external scripts or changes to the MCP wire vocabulary.
+// Intern repeated string constants and dot-access member names in the final
+// inline script: `a.name` becomes `a[$k]` with `$k = "name"`, which reads and
+// calls the same property with the same receiver. Optional chains, private
+// fields and serialized worker functions keep their source text. No eval,
+// external scripts or changes to the MCP wire vocabulary.
 import { parse } from "acorn";
 import { Script } from "node:vm";
 
@@ -44,7 +47,7 @@ export function compactChat(source, options = {}) {
       names.add(node.id.name);
       return;
     } else if (type === "MemberExpression" && !node.optional && !node.computed &&
-        /^(?:length|hidden|append|filter|disabled|includes|throwIfAborted|values|replace|toLowerCase|closest|addEventListener|removeEventListener|querySelector|querySelectorAll|createElement|textContent|classList|setAttribute|getAttribute|preventDefault|appendChild|removeAttribute|stopPropagation|getBoundingClientRect|dispatchEvent|getElementById|defineProperty|revokeObjectURL|createObjectURL|arrayBuffer|className|stringify|charCodeAt|sampleRate|byteLength|replaceChildren|value|signal|height|currentTime|getContext|width|error|abort|resolve|getOwnPropertyDescriptor)$/.test(node.property.name) &&
+        node.property.type === "Identifier" &&
         source[node.property.start - 1] === ".") {
       const value = node.property.name;
       let spans = candidates.get(value);
@@ -100,7 +103,10 @@ export function compactChat(source, options = {}) {
   if (!ranked.length) return source;
   ranked.sort((a, b) => b.estNet - a.estNet);
 
+  // The three ID ranges overlap ("$v" is both k = 31 and k = 679), so track
+  // what was handed out.
   let idIndex = 0;
+  const used = new Set();
   function nextId() {
     while (true) {
       const k = idIndex++;
@@ -108,7 +114,10 @@ export function compactChat(source, options = {}) {
       if (k < 128) id = (k < 64 ? "$" : "_") + ID_CHARS[k & 63];
       else if (k < 648) id = ID_ALPHA[(k - 128) / 10 | 0] + ((k - 128) % 10);
       else id = "$" + (k - 648).toString(36);
-      if (!names.has(id)) return id;
+      if (!names.has(id) && !used.has(id)) {
+        used.add(id);
+        return id;
+      }
     }
   }
 
