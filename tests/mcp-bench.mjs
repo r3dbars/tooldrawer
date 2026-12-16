@@ -3,8 +3,12 @@
 //   node tests/mcp-bench.mjs                 warm per-method timings, metrics off
 //   node tests/mcp-bench.mjs --analytics     warm timings with metrics and analytics on (stubbed sinks)
 //   node tests/mcp-bench.mjs --cold          fresh-process import and first-request timings
+//   node tests/mcp-bench.mjs --cold --bundle dist/bench/index.js
+//       compile and evaluate a Wrangler bundle, as an isolate does at startup. Make one with
+//       `wrangler deploy --dry-run --outdir dist/bench`.
 //   node tests/mcp-bench.mjs --json          machine-readable output
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -15,6 +19,7 @@ const { values: opts } = parseArgs({
     child: { type: "boolean", default: false },
     json: { type: "boolean", default: false },
     runs: { type: "string", default: "" },
+    bundle: { type: "string", default: "" },
     iterations: { type: "string", default: "" },
   },
 });
@@ -132,12 +137,35 @@ async function warm() {
 
 async function coldChild() {
   stubFetch();
-  const t0 = performance.now();
-  const { default: worker } = await import(workerUrl);
-  const t1 = performance.now();
+  // Load Node's lazily initialized web platform classes first. Workers have them built in.
+  new TextDecoder();
+  new Headers({ a: "b" });
+  await new Request("https://warm.example/", { method: "POST", body: "{}" }).json();
+  await new Response(new Uint8Array(1)).arrayBuffer();
+  await crypto.subtle.digest("SHA-256", new Uint8Array(1));
+  crypto.randomUUID();
+  const out = { first: {} };
+  let worker;
+  if (opts.bundle) {
+    const vm = await import("node:vm");
+    const source = readFileSync(opts.bundle, "utf8");
+    const t0 = performance.now();
+    const mod = new vm.SourceTextModule(source, { identifier: "worker.js" });
+    const t1 = performance.now();
+    await mod.link(() => {
+      throw new Error("Bundle has unresolved imports");
+    });
+    await mod.evaluate();
+    out.compileMs = t1 - t0;
+    out.evaluateMs = performance.now() - t1;
+    worker = mod.namespace.default;
+  } else {
+    const t0 = performance.now();
+    worker = (await import(workerUrl)).default;
+    out.importMs = performance.now() - t0;
+  }
   const { env } = opts.analytics ? analyticsEnv() : { env: {} };
   const ctx = { waitUntil() {}, passThroughOnException() {} };
-  const out = { importMs: t1 - t0, first: {} };
   const path = process.env.BENCH_PATH || "/mcp";
   // Production order: initialize, tools/list, resources/list, resources/read.
   let canonicalUri;
@@ -161,12 +189,16 @@ function cold() {
     for (let i = 0; i < runs; i++) {
       const args = [self, "--child"];
       if (opts.analytics) args.push("--analytics");
+      if (opts.bundle) args.unshift("--experimental-vm-modules", "--no-warnings");
+      if (opts.bundle) args.push("--bundle", opts.bundle);
       const r = spawnSync(process.execPath, args, { encoding: "utf8", env: { ...process.env, BENCH_PATH: path } });
       if (r.status !== 0) throw new Error(r.stderr);
       samples.push(JSON.parse(r.stdout));
     }
     const med = (xs) => xs.sort((a, b) => a - b)[Math.floor(xs.length / 2)];
-    rows.push({ path, label: "module import", ms: med(samples.map((s) => s.importMs)) });
+    for (const key of ["importMs", "compileMs", "evaluateMs"]) {
+      if (samples[0][key] !== undefined) rows.push({ path, label: "module " + key.slice(0, -2), ms: med(samples.map((s) => s[key])) });
+    }
     for (const label of Object.keys(samples[0].first)) {
       rows.push({ path, label: "first " + label, ms: med(samples.map((s) => s.first[label])) });
     }
