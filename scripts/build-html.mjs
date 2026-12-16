@@ -436,6 +436,10 @@ async function runBuild() {
     const directoryPrune = {
       name: "directory-edition-prune",
       setup(build) {
+        // The directory frame uses a small App with the SDK App's protocol
+        // behavior instead of the SDK protocol layer and its schema library.
+        // tests/directory-app.test.mjs compares the two.
+        build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
         build.onLoad({ filter: /\/src\/tools\/registry\.js$/ }, async ({ path: p }) => {
           let src = await fs.promises.readFile(p, "utf8");
           if (!dirSet.has("voice")) {
