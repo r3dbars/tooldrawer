@@ -1,3 +1,4 @@
+import { appIconSvg } from "../src/brand.js";
 // Exercise the actual served documents, including static assets and headers.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -39,6 +40,7 @@ const skill = skillIndex.skills.find(s => s.name === "tooldrawer");
 assert.equal(skill.url, "/.well-known/agent-skills/tooldrawer/SKILL.md");
 const skillText = await (await get(skill.url, "text/markdown")).text();
 assert.equal(skill.digest, "sha256:" + createHash("sha256").update(skillText).digest("hex"));
+assert.equal((await (await get("/favicon.svg", "image/svg+xml")).text()).trim(), appIconSvg);
 const icon = Buffer.from(await (await get("/favicon.png", "image/png")).arrayBuffer());
 assert.equal(icon.readUInt32BE(16), 96);
 assert.equal(icon.readUInt32BE(20), 96);

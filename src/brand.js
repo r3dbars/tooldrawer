@@ -51,14 +51,14 @@ export const wordmarkSvg = `<svg ${svg} class="td-wordmark" viewBox="0 -2 ${word
 // Small, violet wordmark for the shared standalone stylesheet.
 export const toolWordmark = wordmarkSvg.replace("currentColor", purple).replace('stroke-width="2"', 'stroke-width="8"');
 export const markSvg = `<svg ${svg} class="drawer-t" viewBox="0 0 ${tileSize} ${tileSize}" fill="${cream}">${smallT}</svg>`;
-export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSize} ${tileSize}" fill="#ececee"><rect width="${tileSize}" height="${tileSize}" rx="51" fill="#17171a"/>${smallT.replaceAll(orange, "#f3c443")}</svg>`;
-// The app icon outside the page: favicon, home screen and plugin. A cream T
-// with the orange handle on the blue tile, so every browser shows the same mark.
-export const appIconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSize} ${tileSize}" fill="${cream}"><rect width="${tileSize}" height="${tileSize}" rx="51" fill="${purple}"/>${smallT}</svg>`;
+export const iconBackground = "#17171a";
+export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSize} ${tileSize}" fill="#ececee"><rect width="${tileSize}" height="${tileSize}" rx="51" fill="${iconBackground}"/>${smallT.replaceAll(orange, "#f3c443")}</svg>`;
+// The tab, home screen and plugin use the same dark mark as the app.
+export const appIconSvg = iconSvg.replace(' aria-hidden="true"', '').replace(' width="32" height="32"', '');
 
 // Keep all page shells on the same revision when the exported artwork changes.
 export const siteName = '<span class="atelier-name" aria-hidden="true"><svg viewBox="0 0 32 32" fill="currentColor"><rect x="12" y="5" width="8" height="27" rx="1.4"/><rect width="32" height="8" rx="1.45"/><rect x="10.6" y="2.7" width="10.8" height="2.6" rx="1.3" fill="var(--pull,#f3c443)"/></svg><span>oolDrawer</span></span>';
-export const iconLinks = '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=4"><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=5"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=4">';
+export const iconLinks = '<link rel="icon" type="image/png" sizes="96x96" href="/favicon.png?v=6"><link rel="icon" type="image/svg+xml" href="/favicon.svg?v=6"><link rel="apple-touch-icon" href="/apple-touch-icon.png?v=6">';
 import { tagline } from "./tagline.js";
 export { tagline };
 export const shareImage = "/art/minimal/share.png?v=5";

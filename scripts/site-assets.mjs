@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { minify } from "terser";
-import { siteName, wordmarkSvg } from "../src/brand.js";
+import { iconLinks, siteName, wordmarkSvg } from "../src/brand.js";
 
 // Keep presentation assets in the same versioned build as the tool bundles.
 export async function siteAssets(ui, minifyCss, appBuild) {
@@ -47,7 +47,7 @@ export async function siteAssets(ui, minifyCss, appBuild) {
     home: shared + css("home", "pictures", "walk") + base + craft("chooser", "search"),
     pages: shared + css("pages", "docs", "privacy") + base,
     directory: shared + css("directory") + base,
-    compare: read("compare.html"),
+    compare: read("compare.html").replace("<!--icons-->", () => iconLinks),
     host: await script("host"),
   };
 }

@@ -3,8 +3,9 @@
 import { execFileSync } from "node:child_process";
 import { chromium } from "@playwright/test";
 import { readFileSync, writeFileSync } from "node:fs";
-import { appIconSvg, purple, cream, wordmarkSvg, tagline } from "../src/brand.js";
+import { appIconSvg, iconBackground, purple, cream, wordmarkSvg, tagline } from "../src/brand.js";
 
+writeFileSync("public/favicon.svg", appIconSvg + "\n");
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const page = await browser.newPage({ viewport: { width: 1200, height: 630 } });
@@ -13,7 +14,7 @@ try {
     ["public/apple-touch-icon.png", 180, appIconSvg],
     ["plugin/assets/tooldrawer.png", 512, appIconSvg],
   ]) {
-    const data = await page.evaluate(async ({ path, size, art, purple }) => {
+    const data = await page.evaluate(async ({ path, size, art, iconBackground }) => {
       const image = new Image();
       image.src = "data:image/svg+xml," + encodeURIComponent(art);
       await image.decode();
@@ -21,12 +22,12 @@ try {
       canvas.width = canvas.height = size;
       const ctx = canvas.getContext("2d");
       if (path.includes("apple-touch")) {
-        ctx.fillStyle = purple;
+        ctx.fillStyle = iconBackground;
         ctx.fillRect(0, 0, size, size);
       }
       ctx.drawImage(image, 0, 0, size, size);
       return canvas.toDataURL().split(",")[1];
-    }, { path, size, art, purple });
+    }, { path, size, art, iconBackground });
     writeFileSync(path, Buffer.from(data, "base64"));
   }
 

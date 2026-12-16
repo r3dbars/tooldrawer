@@ -13,7 +13,7 @@ test("@craft @cutout @error failed tool load keeps the file and offers a plain r
   await page.route(/^https?:/, (route) => {
     const request = route.request();
     const url = new URL(request.url());
-    if (request.method() === "GET" && url.href === origin + "/favicon.png?v=4") return route.continue();
+    if (request.method() === "GET" && url.href === origin + "/favicon.png?v=6") return route.continue();
     if (
       request.method() === "GET" &&
       request.resourceType() === "script" &&
