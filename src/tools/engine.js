@@ -16,6 +16,12 @@ const clear = id => clearTimeout(id);
 const later = (fn, ms) => setTimeout(fn, ms);
 const noop = () => {};
 
+// Extra workers for the rest of a long clip. Desktop-class
+// devices only, matching the cached warm-up rules, with a core left free.
+export const helperCount = (left, n = navigator) =>
+  MOBILE.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8 ? 0
+    : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
+
 // Q8 Moonshine measured faster on WASM. Only attempt the larger Kokoro
 // weights on desktop hardware. Skip the initial download on slow networks.
 function supportsFastVoice() {

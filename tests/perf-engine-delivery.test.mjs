@@ -151,7 +151,8 @@ test("infer keeps buffers the caller still needs and emits valid worker scripts"
   globalThis.Worker = class {
     postMessage(data, transfer) {
       structuredClone(data, transfer ? { transfer } : undefined);
-      queueMicrotask(() => this.onmessage?.({ data: { result: "ok" } }));
+      // Speech workers answer one window at a time with its words.
+      queueMicrotask(() => this.onmessage?.({ data: { result: data.type === "speech" ? [] : "ok" } }));
     }
     terminate() {}
   };
