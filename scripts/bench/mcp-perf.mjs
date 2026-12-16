@@ -152,7 +152,9 @@ function compare(a, b, minPct, all) {
     const x = A[k], y = B[k];
     if (x == null || y == null) { rows.push({ k, x, y, pct: null }); continue; }
     const pct = x === 0 ? (y === 0 ? 0 : Infinity) : (y - x) / Math.abs(x) * 100;
-    const tiny = /Ms$/.test(k) && Math.abs(y - x) < (/ > (?:app|directory)\|/.test(k) ? 3 : 0.01); // below timer noise
+    // Differences below the measurement noise floor are hidden unless --all.
+    const floor = / > (?:app|directory)\|/.test(k) ? 8 : /coldMs$/.test(k) ? 1.5 : 0.02;
+    const tiny = /Ms$/.test(k) && Math.abs(y - x) < floor;
     if (all || (Math.abs(pct) >= minPct && !tiny)) rows.push({ k, x, y, pct });
   }
   let last = "";
