@@ -324,13 +324,23 @@ export function searchCatalog(query, scope) {
   return { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon") };
 }
 
+// The frozen catalog is indexed once. The first entry matching a key wins, as
+// in a linear search. Worker startup looks up every drawer tool by name.
+let toolsByKey;
+function toolKeyIndex() {
+  if (toolsByKey) return toolsByKey;
+  toolsByKey = new Map();
+  for (const t of TOOLS_CATALOG) {
+    for (const key of [normalize(t.id), normalize(t.name), t.mcpToolName ? normalize(t.mcpToolName) : ""]) {
+      if (key && !toolsByKey.has(key)) toolsByKey.set(key, t);
+    }
+  }
+  return toolsByKey;
+}
+
 /** Find a tool by catalog id ("voice") or MCP tool name ("read_aloud"). */
 export function getToolById(id) {
   const key = normalize(id);
   if (!key) return null;
-  return (
-    TOOLS_CATALOG.find(
-      (t) => normalize(t.id) === key || normalize(t.name) === key || (t.mcpToolName && normalize(t.mcpToolName) === key)
-    ) || null
-  );
+  return toolKeyIndex().get(key) ?? null;
 }
