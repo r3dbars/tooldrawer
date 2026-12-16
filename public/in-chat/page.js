@@ -122,8 +122,8 @@ function mount(m) {
     }
     // Drops that land inside the panel itself go through the same router as the page.
     catchDrops(m.app, (file) => dropOnPanel(m, file));
-    watchDrags(iframe);
-    iframe.addEventListener('load', () => watchDrags(iframe));
+    watchPanel(iframe);
+    iframe.addEventListener('load', () => watchPanel(iframe));
     return m.app;
   })();
   return m.mounting;
@@ -640,11 +640,42 @@ addEventListener('dragend', () => dragging(false));
 composer.addEventListener('dragenter', (e) => { if (hasFiles(e)) composer.classList.add('over'); });
 composer.addEventListener('dragleave', (e) => { if (!composer.contains(e.relatedTarget)) composer.classList.remove('over'); });
 const watchedDocs = new WeakSet();
-function watchDrags(iframe) {
+// Only the newest player keeps the audio channel. Leave other panels mounted
+// so visitors can resume at their previous position.
+function pauseOtherPanels(active) {
+  for (const { iframe } of moments) {
+    if (!iframe || iframe === active) continue;
+    const doc = iframe.contentDocument;
+    doc?.querySelectorAll('audio, video').forEach(media => {
+      if (!media.paused) media.pause();
+    });
+    // Voice also uses detached audio and Web Audio. Its own control handles both.
+    doc?.querySelector('#v-playBtn[aria-label="Pause"]')?.click();
+  }
+}
+
+function watchPanel(iframe) {
   const win = iframe.contentWindow;
   const doc = iframe.contentDocument;
   if (!win || !doc || watchedDocs.has(doc)) return;
   watchedDocs.add(doc);
+  doc.addEventListener('play', e => {
+    if (e.target.paused === false) pauseOtherPanels(iframe);
+  }, true);
+  new MutationObserver(records => {
+    if (records.some(({ target }) => target.matches('#v-playBtn[aria-label="Pause"]'))) pauseOtherPanels(iframe);
+  }).observe(doc, { subtree: true, attributes: true, attributeFilter: ['aria-label'] });
+
+  // Stop perpetual idle repaints across the stacked panels. Keep busy pulses.
+  const quietLamp = lamp => {
+    for (const animation of lamp.getAnimations()) {
+      if (animation.animationName === 'breathe') animation.pause();
+    }
+  };
+  doc.querySelectorAll('.led').forEach(quietLamp);
+  doc.addEventListener('animationstart', event => {
+    if (event.animationName === 'breathe' && event.target.matches('.led')) quietLamp(event.target);
+  });
   // Only to light up the drop targets; catchDrops (or the overlay) does the routing.
   win.addEventListener('dragover', (e) => { if (hasFiles(e)) dragging(true); }, true);
 }

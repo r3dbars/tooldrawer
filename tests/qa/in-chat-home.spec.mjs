@@ -132,6 +132,9 @@ test("@site @mobile scrolling through all five chat panels leaves inference idle
     await expect(chat.locator("iframe")).toHaveCSS("opacity", "1");
     await expect(chat.frameLocator("iframe").locator("main[data-panel=" + tool + "]")).toBeVisible();
   }
+  for (const name of ["Speech to Text", "Clean Audio", "Cutout", "Photo Upscaler"]) {
+    await expect(page.locator('aside[aria-label="' + name + '"]')).toHaveCount(1);
+  }
   expect(transfers).toEqual([]);
 
   // Capture the real handoff before the panel starts its expensive inference job.
@@ -198,4 +201,18 @@ test("@site @mobile one tap on Play starts speech directly from the chat editor"
   await voice.locator("#v-playBtn").tap();
   await expect(editor).toBeHidden();
   await expect.poll(() => started, { timeout: 5000 }).toBe(true);
+});
+
+
+test("@site @motion idle panel lights stop repainting after the opening", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("data-opening", "done");
+  const chat = page.locator('.chat[data-tool="clean-audio"]');
+  await chat.locator(".bubble").scrollIntoViewIfNeeded();
+  const panel = chat.frameLocator("iframe").locator('main[data-panel="clean-audio"]');
+  await expect(panel).toBeVisible();
+  await expect.poll(() => panel.evaluate(el => el.ownerDocument.getAnimations()
+    .filter(a => a.animationName === "breathe" && a.effect.target.matches(".led") && a.playState === "running")
+    .length)).toBe(0);
 });
