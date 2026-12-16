@@ -1224,14 +1224,13 @@ export function createVoiceTool({
     recordVoiceSpeed("fallback");
   }
   // Chat text arrives before Play. Once the model is ready and idle, render
-  // its first sentence exactly as Play would, with no visible change. A
-  // two-sentence script plays only when complete, so render both. Play waits
-  // for the request in progress, then uses each sentence that still matches.
+  // its first sentence exactly as Play would, with no visible change. Play
+  // waits for a render in progress, then uses it if the sentence still matches.
   function lookAhead() {
     if (ahead || restricted || curVoice.quick || !engine.ready || preparation || isSynth || activeTake ||
         container.hidden || document.hidden || chatDraft === undefined || curText !== chatDraft || scriptId()) return;
     const sentences = splitSentences(curText);
-    const texts = sentences.slice(0, sentences.length === 2 ? 2 : 1);
+    const texts = sentences.slice(0, 1);
     const voice = curVoice.id, model = modelSelect.value;
     if (!texts.length) return;
     for (const take of takeCache.values()) {
@@ -1390,7 +1389,9 @@ export function createVoiceTool({
     clearTimeout(releaseTimer);
     const job = ++revision;
     const sentences = splitSentences(raw);
-    let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 3
+    // Start playback after the first sentence once the forecast shows the rest
+    // will keep up. A script of two sentences gains as much as a longer one.
+    let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 2
       ? new Forecast(sentences.map(s => s.length)) : null;
     const unlocking = plan && queue.unlock();
 
