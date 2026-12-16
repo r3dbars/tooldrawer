@@ -227,11 +227,14 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
     get ready() { return ready; },
     get execution() { return direct ? "main" : worker ? (frame ? "bridge" : "worker") : "unknown"; },
     get backend() { return useGPU ? "WebGPU" : "WASM"; },
-    async warm() {
-      const n = navigator, busy = () => ready || pending || warming || document.hidden;
-      if (busy() || !self.crossOriginIsolated ||
+    // Only load fully cached weights. Speech warms in chat panels too: its
+    // single-threaded worker is small. A helper engine skips the page checks
+    // because the caller already chose to split a job across workers.
+    async warm(helper = false) {
+      const n = navigator, busy = () => ready || pending || warming || (!helper && document.hidden);
+      if (busy() || (!helper && ((voice && !self.crossOriginIsolated) ||
           n.connection?.saveData || (n.deviceMemory || 8) < 8 ||
-          MOBILE.test(n.userAgent) || n.maxTouchPoints > 1) return;
+          MOBILE.test(n.userAgent) || n.maxTouchPoints > 1))) return;
       const revision = generation;
       try {
         const [gpu, cache, { models }] = await Promise.all([
