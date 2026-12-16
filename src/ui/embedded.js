@@ -1,3 +1,5 @@
+// Keep first: it must run before any module builds a zod schema.
+import "./zod-jitless.js";
 import { localWorker, dataAudio } from "./grok-voice.js";
 import { connectHost } from "./host-input.js";
 import { App } from "@modelcontextprotocol/ext-apps";
@@ -29,4 +31,6 @@ const grokVoice = {
   dataAudio,
   matches: () => location.protocol === "sand-mcp-app:" || /^grok([ -]?bot)?$/i.test(app.getHostVersion()?.name),
 };
-boot(app, { connectHost, mountTabAudio, grokVoice });
+// The resource shell inflates its stylesheet while these modules initialize.
+// Build the panel once the styles apply, as before.
+toolDrawerStyles.then(() => { boot(app, { connectHost, mountTabAudio, grokVoice }); });

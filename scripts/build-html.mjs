@@ -403,8 +403,7 @@ async function runBuild() {
     // pure inside the pinned client SDK. Keep all active validation and server-side
     // tool descriptions unchanged.
     const describeRe = /\.describe\((?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\x60(?:[^\x60$\\]|\\.)*\x60)\)/g;
-    const pureExtAppsZodRe = /(?<![\w$])(Q\.(?:object|looseObject|strictObject|union|discriminatedUnion|intersection|literal|string|number|boolean|record|array|any|unknown|enum|tuple|bigint|null|undefined|void|never|custom|lazy|preprocess|coerce))\(/g;
-    const dirSet = new Set(directoryIds);
+    const pureExtAppsZodRe = /(?<![\w$])(Q\.(?:object|looseObject|strictObject|union|discriminatedUnion|intersection|literal|string|number|boolean|record|array|any|unknown|enum|tuple|bigint|null|undefined|void|never|custom|lazy|preprocess|coerce))\(/g;    const dirSet = new Set(directoryIds);
     const anyInDir = ids => ids.some(id => dirSet.has(id));
     const dirModels = {};
     if (anyInDir(["voice", "audiobook", "listening-queue"])) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
@@ -566,9 +565,11 @@ async function runBuild() {
     const packed = gzipSync(css + theme, { level: 9 }).toString("base64");
     // Let the inline stylesheet finish before starting the host's size observer.
     // Otherwise it publishes the height of the unstyled page to the chat first.
+    // Keep the unstyled page out of layout entirely, and decode the payload
+    // with a plain loop instead of a per-byte callback.
     const embeddedShell = shell.replace("<body>", '<body class="td-theme">')
       .replace("<!--TOOL_GUIDE-->", "")
-      .replace(styleTag, () => `<style id="app-style">body{visibility:hidden}</style><script>const toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{s.textContent=await new Response(new Blob([Uint8Array.from(atob("${packed}"),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${version}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
+      .replace(styleTag, () => `<style id="app-style">body{display:none}</style><script>const toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${version}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
 
     const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
     const homeRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/home.js"), "utf8"));
@@ -679,8 +680,12 @@ async function runBuild() {
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
     const home = outMap.get("home").replace(/<\/script/gi, "<\\/script");
 
+    // Initialize the modules immediately. src/ui/embedded.js waits for the
+    // stylesheet before it builds the panel. Wrap the bundle in a
+    // parenthesized function so V8 compiles it once, without a separate
+    // pre-parse, and keeps its names off the window.
     const makeHtml = source => embeddedShell
-      .replace("/*__INLINE_APP_JS__*/", () => `toolDrawerStyles.then(()=>{${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", localHash)}});`);
+      .replace("/*__INLINE_APP_JS__*/", () => `(function(){${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", localHash)}})();`);
     const html = makeHtml(uiChatCode);
     const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
