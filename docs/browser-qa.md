@@ -26,7 +26,7 @@ Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `
 
 Run `npm run qa -- tests/qa/in-chat-home.spec.mjs tests/qa/in-chat-audio.spec.mjs tests/qa/field/onboarding.spec.mjs tests/qa/telemetry.spec.mjs` after changing the tour or setup.
 
-The homepage tests exercise all five panels, check the space before setup and the footer, and switch the dot logos with both hover and keyboard focus. They also check the rendered editor colors with motion enabled. Setup tests verify the ChatGPT clipboard and popup with a mock destination, the Claude link, the decoded Cursor and VS Code settings, and the terminal commands. A passing run leaves actual client installation and physical phone interaction unverified.
+The homepage tests exercise all five panels, check the space before setup and the footer, and switch the dot logos with both hover and keyboard focus. They also check the rendered editor colors with motion enabled. Setup tests verify the ChatGPT clipboard and popup with a mock destination, the Claude link, the decoded Grok Build and VS Code settings, and the terminal commands. A passing run leaves actual client installation and physical phone interaction unverified.
 
 ## Mobile scrolling and chat panel size
 

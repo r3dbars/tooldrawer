@@ -220,7 +220,7 @@ console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 // Guard against deploying the shell without its first-party assets.
 const atelier = await getRoute("/?atelier=1");
 assert(atelier.status === 200 && atelier.text.includes('id="chooser"') && atelier.text.includes("data-signature"), "Missing previous homepage demos");
-for (const token of ['id="find"', 'id="chat-story"', 'id="composer"', '<td-add-to-ai>', 'td:opening', '/compare-apps']) {
+for (const token of ['id="find"', 'id="chat-story"', 'id="pegCanvas"', '<td-add-to-ai>', 'td:opening', '/compare-apps']) {
   assert(landing.text.includes(token), "Missing homepage feature " + token);
 }
 const tour = await getRoute("/?tour=1");

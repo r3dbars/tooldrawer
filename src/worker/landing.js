@@ -557,7 +557,7 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
     <div data-panel="code" id="panel-code" role="tabpanel" aria-label="Coding tools" hidden>
       <p class="sub">Desktop apps</p>
       <div class="apps">
-        <a class="app" data-deeplink="cursor" href="${esc(DEEP_LINKS.cursor)}"><span class="app-ic">Cu</span>Cursor<small>Install</small></a>
+        <a class="app" data-deeplink="cursor" href="${esc(DEEP_LINKS.cursor)}"><span class="app-ic">GB</span>Grok Build<small>Install</small></a>
         <a class="app" data-deeplink="vscode" href="${esc(DEEP_LINKS.vscode)}"><span class="app-ic">VS</span>VS Code<small>Install</small></a>
         <a class="app" data-deeplink="lmstudio" href="${esc(DEEP_LINKS.lmstudio)}"><span class="app-ic">LM</span>LM Studio<small>Install</small></a>
       </div>

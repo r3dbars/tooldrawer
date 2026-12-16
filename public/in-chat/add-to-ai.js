@@ -16,7 +16,7 @@ export const LINKS = {
   claude: CLAUDE_CONNECTORS_URL,
   chatgpt: CHATGPT_PLUGINS_URL,
   lmstudio: `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url: MCP_URL }))}`,
-  cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_NAME}&config=${b64json({ type: "http", url: MCP_URL })}`,
+  grok: `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_NAME}&config=${b64json({ type: "http", url: MCP_URL })}`,
   vscode: `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: MCP_NAME, type: "http", url: MCP_URL }))}`,
 };
 
@@ -26,13 +26,13 @@ const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 const LOGO_BASE = new URL("./logos/", import.meta.url);
 const MARKS = {
-  cursor: { file: "cursor.svg", tone: "mono" },
+  grok: { file: "grok.svg", tone: "mono" },
   vscode: { file: "vscode.svg", tone: "own" },
   openai: { file: "openai.svg", tone: "mono" },
   claude: { file: "claude-color.svg", tone: "own" },
 };
 const SCENES = {
-  cursor: [{ mark: "cursor", label: "Cursor" }],
+  grok: [{ mark: "grok", label: "Grok Build" }],
   vscode: [{ mark: "vscode", label: "VS Code" }],
   both: [{ mark: "openai", label: "ChatGPT" }, { mark: "claude", label: "Claude" }],
   chatgpt: [{ mark: "openai", label: "ChatGPT" }],
@@ -94,8 +94,9 @@ function sampleMark(mark, N) {
 
 // ---------------------------------------------------------------- dot hero
 
-// The ToolDrawer T from the round 1 page; the two dots in row 1 are the gold drawer handle.
-const TDOT = ["#######", "#######", "#######", "..###..", "..###..", "..###..", "..###..", "..###..", "..###.."];
+// Match the header mark's square silhouette and centered drawer pull.
+const TDOT = ["###########", "####ooo####", "###########", ...Array(8).fill("....###....")];
+const T_WIDTH = TDOT[0].length;
 
 class DotHero {
   constructor(canvas, host) {
@@ -157,7 +158,7 @@ class DotHero {
     const mp = pairScene ? p * 0.8 : p;
     const box = N * mp;
     const span = scene.length * box + (scene.length - 1) * 3 * mp;
-    const tp = p * 1.3, tw = 7 * tp, gap = 2 * p;
+    const tp = p * 1.12, tw = T_WIDTH * tp, gap = 2 * p;
     const m = Math.max(24, W * 0.07);
     const link = clamp(W - 2 * m - span - tw - 2 * gap, 4 * p, 120);
     const x0 = (W - (span + gap + link + gap + tw)) / 2;
@@ -198,7 +199,7 @@ class DotHero {
       bounds: { x: minX, y: minY, span: Math.max(1, maxX - minX + maxY - minY) },
       glow: [...glowRgb, own ? 0.14 : 0.05], glowAt: { x: x0 + span / 2, y: cy, r: Math.min(cy, x0 + span / 2, single) },
       link: { x0: x0 + span + 1.6 * p, x1: tx - 1.2 * p, y: cy, s: p * 1.3 },
-      T: { x: tx, y: cy - 4 * tp, p: tp },
+      T: { x: tx, y: cy - (TDOT.length - 1) * tp / 2, p: tp },
     };
   }
 
@@ -530,9 +531,9 @@ class DotHero {
       const tIn = this.introAt && !rm ? clamp((now - this.introAt - 820) / 420) : 1;
       const arrive = rm ? clamp(1 - (now - this.flashAt) / 900) : (pu > 0.9 ? clamp(1 - (pu - 1) * pk.dur / 650) : 0) * (pk.hot ? 1 : 0.55);
       for (let cy = 0; cy < TDOT.length; cy++) {
-        for (let cx = 0; cx < 7; cx++) {
-          const on = TDOT[cy][cx] === "#";
-          const slot = cy === 1 && (cx === 1 || cx === 2);
+        for (let cx = 0; cx < T_WIDTH; cx++) {
+          const on = TDOT[cy][cx] !== ".";
+          const slot = TDOT[cy][cx] === "o";
           const m = lens((this.cur?.tx ?? T.x) + (cx + 0.5) * T.p, T.y + cy * T.p);
           const x = m.x, y = m.y;
           const pop = smooth(0, 1, clamp(tIn * 1.6 - (cy / TDOT.length) * 0.6));
@@ -542,7 +543,7 @@ class DotHero {
             ctx.beginPath(); ctx.arc(x, y, T.p * 0.15 * m.s, 0, 6.2832); ctx.fill();
             continue;
           }
-          const ripple = arrive > 0 ? arrive * Math.max(0, 1 - Math.abs(cy - (1 - arrive) * 9) / 3) : 0;
+          const ripple = arrive > 0 ? arrive * Math.max(0, 1 - Math.abs(cy - (1 - arrive) * TDOT.length) / 3) : 0;
           let r = T.p * 0.4 * (0.4 + 0.6 * pop) * m.s * (1 + 0.25 * ripple);
           if (slot) r *= 1 + 0.4 * arrive;
           ctx.globalAlpha = pop * (slot ? 1 : 0.94);
@@ -593,7 +594,7 @@ class DotHero {
     };
     drawLabels(this.labelsOld, this.labOldA);
     drawLabels(this.labels, this.labA);
-    if (T) drawLabels([{ text: "ToolDrawer", x: (this.cur?.tx ?? T.x) + 3.5 * T.p, y: this.cur?.ly ?? this.L.labelY, fixed: true }], 1);
+    if (T) drawLabels([{ text: "ToolDrawer", x: (this.cur?.tx ?? T.x) + T_WIDTH / 2 * T.p, y: this.cur?.ly ?? this.L.labelY, fixed: true }], 1);
     ctx.globalAlpha = 1;
   }
 }
@@ -718,7 +719,7 @@ class TdAddToAi extends HTMLElement {
           <div class="apps">
             ${link("chatgpt","ChatGPT",'<img class="mono" src="/in-chat/logos/openai.svg" alt="">')}
             ${link("claude","Claude",'<img src="/in-chat/logos/claude-color.svg" alt="">')}
-            ${link("cursor","Cursor",'<img class="mono" src="/in-chat/logos/cursor.svg" alt="">')}
+            ${link("grok","Grok Build",'<img class="mono" src="/in-chat/logos/grok.svg" alt="">')}
             ${link("vscode","VS Code",'<img src="/in-chat/logos/vscode.svg" alt="">')}
           </div>
           <div class="url address">${row("url",MCP_URL,"URL")}<div role="status"></div><span class="feedback" aria-live="polite"></span></div>

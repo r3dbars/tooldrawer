@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="/in-chat/search.css">
 <script>document.documentElement.classList.add("js")</script>
 </head>
-<body>
+<body id="top">
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <!--symbols-->
@@ -13,7 +13,6 @@
     <symbol id="i-doc" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="M6 3h8l4 4v14H6z"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M9 12h6M9 16h6"/></symbol>
     <symbol id="i-wave" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></symbol>
     <symbol id="i-img" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.8" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></symbol>
-    <symbol id="i-plus" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 8h16M4 16h16"/></symbol>
   </defs>
 </svg>
@@ -21,7 +20,7 @@
 <a class="sr" href="#main">Skip to content</a>
 <span id="topSentinel" aria-hidden="true"></span>
 
-<header class="top" id="top">
+<header class="top">
   <div class="wrap top-in">
     <button class="brand" type="button" aria-label="Replay the ToolDrawer opening"><!--wordmark--></button>
     <!--motion-->
@@ -191,19 +190,8 @@
       </div>
     </section>
 
-    <!-- ===== the composer: rides along the foot of the chat column ===== -->
-    <div class="dock" id="dock">
-      <div class="composer" id="composer" role="group" aria-label="Try a tool with your own file">
-        <button id="cPick" type="button">
-          <svg aria-hidden="true"><use href="#i-plus"/></svg>
-          <span>Add a file</span>
-        </button>
-        <span id="cNote" role="status"></span>
-        <input type="file" id="cFile" accept="audio/*,video/*,image/*,.txt,.md" hidden>
-      </div>
-    </div>
-
   </div>
+  <span id="dropNote" role="status"></span>
 
   <!-- ===== add to your AI: <td-add-to-ai> from add-to-ai.js renders its own labelled section ===== -->
   <div class="section" id="add">
@@ -242,7 +230,7 @@
 </div>
 </main>
 
-<footer class="foot">
+<footer class="foot" id="footer">
   <div class="wrap">
     <div class="foot-row">
       <nav class="foot-links" aria-label="Footer">
@@ -250,10 +238,12 @@
       </nav>
       <a class="totop" href="#top">Back to top <span aria-hidden="true">↑</span></a>
     </div>
-    <p class="copyr">© {{year}} ToolDrawer</p>
     <div class="peg" id="peg" role="button" tabindex="0" aria-label="ToolDrawer. Send a wave across the dots">
-      <span class="peg-hint" aria-hidden="true">Click to send a wave</span>
       <canvas id="pegCanvas" aria-hidden="true"></canvas>
+    </div>
+    <div class="foot-base">
+      <p class="copyr">© {{year}} ToolDrawer</p>
+      <button type="button" class="peg-hint" aria-controls="pegCanvas"><i aria-hidden="true"></i>Send a wave</button>
     </div>
   </div>
 </footer>

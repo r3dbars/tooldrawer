@@ -22,21 +22,19 @@ test("@site @desktop In Chat places an editable speech example beside the introd
   const panel = chat.frameLocator("iframe");
   await expect(panel.locator("#v-playBtn")).toBeEnabled();
   await expect(panel.locator("#v-reader")).toHaveText(/\S+/);
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Add a file", exact: true }).click();
+  await expect(page.locator("#composer, #dock, #cPick")).toHaveCount(0);
   const script = "My synthetic script for the green train.";
-  await (await chooser).setFiles({ name: "local.txt", mimeType: "text/plain", buffer: Buffer.from(script) });
-  await expect(panel.locator("#v-reader")).toHaveText(script);
   await panel.locator("#v-reader").click();
+  await panel.locator("#v-editor").fill(script);
   await expect(panel.locator("#v-editor")).toHaveValue(script);
 });
 
-test("@site @desktop dropping a file on Add a file opens its contents in the chat", async ({ page }) => {
+test("@site @desktop dropping a file on the chat opens its contents in the chat", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  const button = page.getByRole("button", { name: "Add a file", exact: true });
+  const target = page.locator(".chat-top .bubble");
   const script = "The first train leaves at sunrise.";
-  await button.evaluate((el, text) => {
+  await target.evaluate((el, text) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([text], "train.txt", { type: "text/plain" }));
     for (const type of ["dragover", "drop"]) {
@@ -46,7 +44,7 @@ test("@site @desktop dropping a file on Add a file opens its contents in the cha
   const chat = page.locator('.chat[data-tool="voice"]');
   await expect(chat.locator(".you .file")).toContainText("train.txt");
   await expect(chat.frameLocator("iframe").locator("#v-reader")).toHaveText(script);
-  await expect(button).toBeVisible();
+  await expect(page.locator("#dropNote")).toBeEmpty();
 });
 
 test("@site @mobile reduced motion keeps chat examples and setup usable on a narrow phone", async ({ page }) => {
@@ -78,7 +76,7 @@ test("@site @motion the prompt arrives in the chat without a typing step", async
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/#add");
   const chat = page.locator('.chat[data-tool="transcribe"]');
-  await expect(page.locator("#composer button")).toHaveText("Add a file");
+  await expect(page.locator("#composer, #dock")).toHaveCount(0);
   await expect(page.locator("#cTxt, #cWave, #cSend")).toHaveCount(0);
   await chat.locator(".bubble").scrollIntoViewIfNeeded();
   await expect(chat.locator(".ex.s1 .bubble")).toHaveText("What did they say?");
@@ -91,7 +89,7 @@ test("@site @connect setup shows both dot logos and responds to pointer and keyb
   const guide = page.locator("td-add-to-ai");
   const scene = () => guide.evaluate(el => el.hero.labels.map(label => label.text));
   await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
-  const names = ["ChatGPT", "Claude", "Cursor", "VS Code"];
+  const names = ["ChatGPT", "Claude", "Grok Build", "VS Code"];
   for (const name of names) {
     await guide.getByRole("link", { name: "Add to " + name }).hover();
     await expect.poll(scene).toEqual([name]);
@@ -127,7 +125,7 @@ test("@site @motion desktop hover paints the editor logos on the setup canvas", 
   });
   await guide.getByRole("link", { name: "Add to VS Code" }).hover();
   await expect.poll(async () => (await colors()).blue).toBeGreaterThan(500);
-  await guide.getByRole("link", { name: "Add to Cursor" }).hover();
+  await guide.getByRole("link", { name: "Add to Grok Build" }).hover();
   await expect.poll(async () => (await colors()).blue).toBeLessThan(50);
   await expect.poll(async () => (await colors()).white).toBeGreaterThan(500);
 });
@@ -148,6 +146,29 @@ for (const width of [390, 1440]) {
   });
 }
 
+test("@site @motion footer draws the wordmark and responds to a tap and keyboard", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/#footer");
+  const footer = page.locator("#peg");
+  await expect(footer).toBeInViewport();
+  const gold = () => footer.locator("canvas").evaluate(canvas => {
+    const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] > 160 && data[i] - data[i + 2] > 80) count++;
+    }
+    return count;
+  });
+  await expect.poll(gold).toBeGreaterThan(5);
+  await footer.tap();
+  await expect.poll(gold, { intervals: [50] }).toBeGreaterThan(250);
+  await expect.poll(gold).toBeLessThan(150);
+  await footer.press("Enter");
+  await expect.poll(gold, { intervals: [50] }).toBeGreaterThan(250);
+  await page.getByRole("link", { name: "Back to top" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toBeInViewport();
+});
+
 test("@site @connect direct setup links and terminal commands use the hosted connector", async ({ page, context }) => {
   await context.route(CHATGPT_PLUGINS_URL, route => route.fulfill({ body: "Mock ChatGPT" }));
   await page.goto("/#add-claude");
@@ -156,7 +177,7 @@ test("@site @connect direct setup links and terminal commands use the hosted con
   await expect(link("Claude")).toBeInViewport();
   await expect(link("Claude")).toHaveAttribute("href", CLAUDE_CONNECTORS_URL);
   await expect(link("ChatGPT")).toHaveAttribute("href", CHATGPT_PLUGINS_URL);
-  const cursor = new URL(await link("Cursor").getAttribute("href"));
+  const cursor = new URL(await link("Grok Build").getAttribute("href"));
   expect(cursor.protocol).toBe("cursor:");
   expect(JSON.parse(Buffer.from(cursor.searchParams.get("config"), "base64"))).toEqual({type:"http",url:HOSTED_MCP_URL});
   const vs = await link("VS Code").getAttribute("href");

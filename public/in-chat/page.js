@@ -158,11 +158,11 @@ async function narrate(m) {
 }
 
 /* ------------------------------------------------------------------ */
-/* the composer                                                        */
+/* file drop feedback                                                  */
 /* ------------------------------------------------------------------ */
-const composer = $('#composer'), cNote = $('#cNote'), cFile = $('#cFile');
+const cNote = $('#dropNote');
 let noteTimer;
-function composerNote(text) {
+function dropNote(text) {
   clearTimeout(noteTimer);
   cNote.textContent = text;
   noteTimer = setTimeout(() => { cNote.textContent = ''; }, 4200);
@@ -428,7 +428,7 @@ async function play(m, opts = {}) {
 }
 
 /* ------------------------------------------------------------------ */
-/* a visitor's own file: from the composer, the page, or a panel       */
+/* a visitor's own file: from the page or a panel       */
 /* ------------------------------------------------------------------ */
 // Mounting a panel is lightweight. Submitting a sample starts inference, so
 // scrolling past an example must never submit the file on the visitor's behalf.
@@ -473,8 +473,7 @@ function holdTarget(m) {
 let jumping = null;
 function bringIntoView(m) {
   const r = m.frame.getBoundingClientRect();
-  const dockTop = composer.getBoundingClientRect().top;
-  if (r.top >= $('.top').getBoundingClientRect().bottom && r.bottom <= Math.min(innerHeight, dockTop) - 28) return;
+  if (r.top >= $('.top').getBoundingClientRect().bottom && r.bottom <= innerHeight - 20) return;
   const target = holdTarget(m);
   if (jumping) removeEventListener('scrollend', jumping);
   const end = () => {
@@ -494,7 +493,7 @@ function bringIntoView(m) {
 }
 async function useFile(file, preferTool) {
   const tool = preferTool || toolFor(file);
-  if (!tool) { composerNote('Choose a text, audio, video or image file.'); return; }
+  if (!tool) { dropNote('Choose a text, audio, video or image file.'); return; }
   const m = byTool[tool];
   if (!m.played) { bringIntoView(m); return play(m, { file }); }
   m.fileRun = file;
@@ -523,7 +522,7 @@ function dropOnPanel(m, file) {
   else useFile(file);
 }
 
-/* Dragging a file anywhere: the composer and every open panel can take it. */
+/* Dragging a file anywhere: every open panel can take it. */
 let dragT = 0;
 function dragging(on) {
   clearTimeout(dragT);
@@ -592,9 +591,6 @@ moments.forEach((m) => {
   m.frame.append(c);
 });
 
-$('#cPick').addEventListener('click', () => cFile.click());
-cFile.addEventListener('change', () => { const f = cFile.files[0]; cFile.value = ''; if (f) useFile(f); });
-
 /* ------------------------------------------------------------------ */
 /* when each moment mounts and plays                                   */
 /* ------------------------------------------------------------------ */
@@ -646,95 +642,164 @@ addEventListener('hashchange', addFromHash);
 addFromHash();
 
 /* ------------------------------------------------------------------ */
-/* footer pegboard: still until you point at it or it first arrives    */
+/* The footer uses the header's paths, sampled once per layout.          */
 /* ------------------------------------------------------------------ */
 (() => {
-  const MARK = [
-    '............................................................',
-    '.#####.............##...####................................',
-    '...#................#...#...#...............................',
-    '...#....###...###...#...#...#.#.##...###..#...#..###..#.##..',
-    '...#...#...#.#...#..#...#...#.##..#.....#.#...#.#...#.##..#.',
-    '...#...#...#.#...#..#...#...#.#......####.#.#.#.#####.#.....',
-    '...#...#...#.#...#..#...#...#.#.....#...#.#.#.#.#.....#.....',
-    '...#....###...###...##..####..#......####..#.#...###..#.....',
-    '............................................................',
-  ];
-  const MARK2 = [...MARK.map((r) => r.slice(0, 23).padEnd(38, '.')), ...MARK.slice(1).map((r) => r.slice(23, 60).padEnd(38, '.'))];
-  const el = $('#peg'), cv = $('#pegCanvas'), ctx = cv.getContext('2d');
-  if (!ctx) { el.hidden = true; return; }
-  const pg = { w: 0, h: 0, dpr: 1, ripples: [], lx: 0, ly: 0, ltx: 0, lty: 0, lp: 0, lt: 0, raf: 0, vis: false, intro: -1e9 };
-  const resize = () => {
-    const w = cv.clientWidth, h = cv.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
-    if (!w || !h) return;
-    pg.w = w; pg.h = h; pg.dpr = dpr;
-    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
-    kick();
-  };
-  new ResizeObserver(resize).observe(cv);
-  new IntersectionObserver(([e]) => {
-    pg.vis = e.isIntersecting;
-    if (pg.vis && pg.intro < 0 && !RM) pg.intro = performance.now();
-    if (pg.vis) kick();
-  }, { rootMargin: '60px 0px' }).observe(cv);
-  function kick() { if (!pg.raf && pg.vis) pg.raf = requestAnimationFrame(draw); }
+  const el = $('#peg'), canvas = $('#pegCanvas'), ctx = canvas.getContext('2d');
+  const hint = $('.peg-hint'), mark = $('.brand .td-wordmark');
+  if (!ctx || !mark) { el.hidden = hint.hidden = true; return; }
+  const mask = document.createElement('canvas');
+  const ink = mask.getContext('2d', { willReadFrequently: true });
+  const paths = $$('path', mark).map(path => ({
+    shape: new Path2D(path.getAttribute('d')),
+    handle: path.classList.contains('td-handle'),
+    initial: !!path.closest('.initial'),
+  }));
+  let width, height, pitch, dots = [], visible = false, frame = 0, timer = 0;
+  let arrival = null, gleam = 0, hover = null, waves = [];
+  function layout() {
+    width = canvas.clientWidth;
+    height = canvas.clientHeight;
+    if (!width || !height) return;
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const stacked = height > width * 0.4;
+    const cols = stacked ? 96 : 168;
+    pitch = width / cols;
+    const rows = Math.floor(height / pitch);
+    mask.width = cols * 4;
+    mask.height = rows * 4;
+    // On phones the two words share a left edge and the same letter size.
+    const split = $('.spelling path:nth-child(4)', mark).getBBox().x;
+    const scale = (cols - 2) * 4 / (stacked ? 1336 - split : 1336);
+    const line = 170 * scale, gap = 12;
+    const top = (mask.height - (stacked ? line * 2 + gap : line)) / 2;
+    paths.forEach(({ shape, handle, initial }, index) => {
+      const lower = stacked && index >= 5;
+      ink.setTransform(scale, 0, 0, scale, 4 + (initial ? 84 : lower ? -split : 0) * scale,
+        top + (lower ? line + gap : 0));
+      ink.fillStyle = handle ? '#f00' : '#fff';
+      ink.fill(shape);
+    });
+    const pixels = ink.getImageData(0, 0, mask.width, mask.height).data;
+    dots = [];
+    for (let row = 0; row < rows; row++) for (let col = 0; col < cols; col++) {
+      let alpha = 0, gold = 0;
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+        const i = ((row * 4 + y) * mask.width + col * 4 + x) * 4;
+        alpha += pixels[i + 3];
+        gold += pixels[i] - pixels[i + 1];
+      }
+      if (alpha < 600) continue;
+      const u = (col + 0.5) / cols;
+      dots.push({ x: u * width, y: (row + 0.5) * pitch, u, gold: gold > 850,
+        size: Math.sqrt(alpha / 4080), phase: (col * 71 + row * 53) % 97 / 97 });
+    }
+    wake();
+  }
+
+  function wake() {
+    clearTimeout(timer);
+    if (visible && !document.hidden && !frame) frame = requestAnimationFrame(draw);
+  }
   function draw(now) {
-    pg.raf = 0;
-    if (!pg.w) return;
-    const { w, h } = pg, G = h / w > 0.3 ? MARK2 : MARK, cols = G[0].length, pitch = w / cols;
-    const k = RM ? 1 : 0.14;
-    pg.lp += (pg.lt - pg.lp) * k;
-    pg.lx += (pg.ltx - pg.lx) * Math.min(1, k * 1.6);
-    pg.ly += (pg.lty - pg.ly) * Math.min(1, k * 1.6);
-    const SPEED = 36 * pitch, BAND = 1.9 * pitch, LENS = 2.4 * pitch;
-    pg.ripples = pg.ripples.filter((r) => (now - r.at) / 1000 < (RM ? 0.9 : (w * 1.2) / SPEED + 0.4));
-    const live = pg.ripples.map((r) => { const age = (now - r.at) / 1000; return { x: r.x, y: r.y, rad: age * SPEED, fade: Math.exp(-age * 1.1), age }; });
-    const glow = RM ? live.reduce((mx, r) => Math.max(mx, Math.sin(Math.PI * Math.min(1, r.age / 0.9))), 0) : 0;
-    const introT = (now - pg.intro) / 1000, intro = introT < 2.6 ? Math.sin(Math.PI * clamp(introT / 2.6)) : 0;
-    ctx.setTransform(pg.dpr, 0, 0, pg.dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-    for (let j = 0; j < G.length; j++) for (let i = 0; i < cols; i++) {
-      const peg = G[j][i] === '#';
-      const x0 = (i + 0.5) * pitch, y0 = (j + 0.5) * pitch;
-      let swell = 0, px = 0, py = 0, bright = glow, crest = 0;
-      if (pg.lp > 0.01 && !RM) {
-        const dx = x0 - pg.lx, dy = y0 - pg.ly, d2 = dx * dx + dy * dy;
-        if (d2 < 9 * LENS * LENS) {
-          const hh = pg.lp * Math.exp(-d2 / (2 * LENS * LENS)), d = Math.sqrt(d2) || 1;
-          swell += 0.7 * hh; bright = Math.max(bright, hh);
-          px += (dx / d) * 0.11 * pitch * hh; py += (dy / d) * 0.11 * pitch * hh;
-        }
+    frame = 0;
+    if (!visible || document.hidden || !width) return;
+    if (arrival === null) { arrival = now; gleam = now + 5600; }
+    const age = RM ? 2 : (now - arrival) / 1000;
+    const sweep = (now - gleam) / 1800;
+    const shining = !RM && sweep >= 0 && sweep < 1;
+    waves = waves.filter(w => now - w.at < (RM ? 440 : 1550));
+    ctx.clearRect(0, 0, width, height);
+
+    // A fine, folded sound wave behind the lettering. Its resting frame is static.
+    const motion = RM ? 0 : Math.min(age, 1.6) + (shining ? Math.sin(sweep * Math.PI) * 0.4 : 0);
+    const active = waves.at(-1);
+    const pulse = !RM && active ? Math.sin((now - active.at) / 1550 * Math.PI) : 0;
+    for (let j = 0; j < 14; j++) {
+      const v = j / 13;
+      ctx.fillStyle = j < 7 ? '#b4a3ff' : GOLD;
+      ctx.globalAlpha = (0.13 + 0.26 * Math.abs(2 * v - 1)) * (1 + pulse);
+      ctx.beginPath();
+      for (let i = 0; i < width / pitch; i++) {
+        const x = (i + 0.5) * pitch, u = x / width;
+        const y = height * (0.5 + (0.24 + pulse * 0.05) * Math.sin(7.8 * u + v * 1.9 + motion)
+          + 0.12 * Math.cos(11 * u - v * 2 + motion + pulse * 2));
+        const r = pitch * (0.095 + 0.052 * Math.abs(2 * v - 1));
+        ctx.moveTo(x + r, y);
+        ctx.arc(x, y, r, 0, TAU);
       }
-      if (!RM) for (const r of live) {
-        const dx = x0 - r.x, dy = y0 - r.y, d = Math.hypot(dx, dy) || 1, u = (d - r.rad) / BAND;
-        if (u < -3 || u > 3) continue;
-        const g = Math.exp(-u * u) * r.fade;
-        swell += g; bright = Math.max(bright, g); crest = Math.max(crest, g);
-        const push = -u * 1.65 * g * 0.28 * pitch;
-        px += (dx / d) * push; py += (dy / d) * push;
+      ctx.fill();
+    }
+    for (const p of dots) {
+      const t = clamp((age - p.u * 0.55 - p.phase * 0.17) / 0.8);
+      const scatter = (1 - t) ** 3;
+      let x = p.x + Math.sin(p.phase * TAU) * scatter * 6 * pitch;
+      let y = p.y + scatter * (height * (0.5 + 0.34 * Math.sin(p.u * 9 + p.phase * 2)) - p.y);
+      let light = shining ? clamp(1 - Math.abs(p.u + p.y / height * 0.1 - (sweep * 1.5 - 0.2)) * 7) : 0;
+      let heat = 0;
+      if (hover && !RM) {
+        const dx = x - hover.x, dy = y - hover.y;
+        const strength = clamp(1 - (dx * dx + dy * dy) / (pitch * pitch * 110)) ** 2;
+        x += dx * 0.32 * strength;
+        y += dy * 0.32 * strength;
+        light += strength;
+        heat = strength;
       }
-      const idle = intro * Math.pow(0.5 + 0.5 * Math.sin(i * 0.21 - introT * 2.4 + j * 0.35), 6) * 0.5;
-      swell = Math.min(swell, 1.4);
-      const x = x0 + px, y = y0 + py;
-      let r, a, gold = false;
-      if (peg) { r = pitch * 0.33 * (1 + 0.2 * swell); a = Math.min(1, 0.44 + 0.56 * bright + idle * 0.5); gold = crest > 0.6; }
-      else { r = pitch * 0.12 * (1 + 0.75 * swell); a = Math.min(1, 0.15 + 0.34 * bright + idle * 0.12); gold = crest > 0.6; }
-      ctx.globalAlpha = a; ctx.fillStyle = gold ? GOLD : INK;
-      ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      for (const wave of waves) {
+        const dt = (now - wave.at) / 1550;
+        if (RM) { light = 1; continue; }
+        const dx = x - wave.x, dy = y - wave.y, dist = Math.hypot(dx, dy) || 1;
+        const offset = (dist - dt * width * 1.25) / (pitch * 9);
+        if (Math.abs(offset) >= 2) continue;
+        const force = Math.exp(-offset * offset) * (1 - dt);
+        const push = pitch * 4.5 * force * Math.sin(offset * 2.7);
+        x += dx / dist * push;
+        y += dy / dist * push;
+        heat = Math.max(heat, force * 1.55);
+        light += force * 2;
+      }
+      const radius = pitch * p.size * (0.397 + 0.076 * clamp(light));
+      ctx.globalAlpha = clamp((0.98 - 0.46 * p.y / height + 0.38 * light) * (1 - scatter));
+      ctx.fillStyle = p.gold || heat > 0.45 ? GOLD : heat > 0.18 ? '#c4b5fc' : INK;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, TAU);
+      ctx.fill();
     }
     ctx.globalAlpha = 1;
-    const busy = pg.ripples.length > 0 || Math.abs(pg.lt - pg.lp) > 0.01 || pg.lt > 0 || intro > 0;
-    if (busy && pg.vis) kick();
+    if (sweep >= 1) gleam = now + 7600;
+    if (RM && waves.length) timer = setTimeout(wake, 450);
+    else if (age < 1.6 || waves.length || shining) wake();
+    else if (!RM) timer = setTimeout(wake, Math.max(16, gleam - now));
   }
-  const point = (e) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
-  const ripple = (x, y) => { if (pg.ripples.length >= 4) pg.ripples.shift(); pg.ripples.push({ x, y, at: performance.now() }); kick(); };
-  el.addEventListener('pointermove', (e) => {
-    if (e.pointerType === 'touch' || RM) return;
-    const p = point(e);
-    if (pg.lt === 0 && pg.lp < 0.02) { pg.lx = p.x; pg.ly = p.y; }
-    pg.ltx = p.x; pg.lty = p.y; pg.lt = 1; kick();
+
+  function point(e) {
+    const box = canvas.getBoundingClientRect();
+    return { x: e.clientX - box.left, y: e.clientY - box.top };
+  }
+  function ripple(origin = { x: width / 2, y: height / 2 }) {
+    waves = [...waves.slice(-2), { ...origin, at: performance.now() }];
+    wake();
+  }
+  el.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'touch' && !RM) { hover = point(e); wake(); }
   });
-  el.addEventListener('pointerleave', () => { pg.lt = 0; kick(); });
-  el.addEventListener('click', (e) => { if (e.detail === 0) { ripple(pg.w / 2, pg.h * 0.45); return; } const p = point(e); ripple(p.x, p.y); });
-  el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (!e.repeat) ripple(pg.w / 2, pg.h * 0.45); } });
+  el.addEventListener('pointerleave', () => { hover = null; wake(); });
+  el.addEventListener('click', e => ripple(e.detail ? point(e) : undefined));
+  el.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    e.preventDefault();
+    if (!e.repeat) ripple();
+  });
+  hint.addEventListener('click', () => ripple({ x: width * 0.94, y: height * 0.65 }));
+  new ResizeObserver(layout).observe(canvas);
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    if (visible) wake();
+    else clearTimeout(timer);
+  }).observe(canvas);
+  motionQuery.addEventListener('change', wake);
+  document.addEventListener('visibilitychange', wake);
 })();
