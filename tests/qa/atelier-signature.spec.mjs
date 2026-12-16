@@ -3,7 +3,7 @@ test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false });
 
 async function mount(page, reducedMotion = "no-preference") {
   await page.emulateMedia({ reducedMotion });
-  await page.goto("/");
+  await page.goto("/?atelier=1");
   await page.locator("svg[data-signature]").scrollIntoViewIfNeeded();
   // Watch the dots from the moment the script swaps its paths for circles, and keep
   // the peak movement per region so assertions don't depend on a lucky frame.

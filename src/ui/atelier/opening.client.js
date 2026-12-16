@@ -4,9 +4,7 @@
 // the landing cannot miss. A scene defined before this block supplies
 //   scene.duration (ms) and scene.frame(ctx, t, view) -> {
 //     t: null (the scene draws the T itself) | "home" | {x, y, h} (CSS px box),
-//     alpha: 0..1 for the header T (optional),
-//     letters: 0..1 (how much of "oolDrawer" is written), page: 0..1 }
-// view = { w, h, home: {x, y, w, h}, drawT(ctx, box, alpha) }.
+//     letters: 0..1, page: 0..1 }
 {
   const root = document.documentElement;
   const button = document.querySelector("button.brand");
@@ -15,27 +13,7 @@
   const rest = name.lastElementChild;
   const motion = matchMedia("(prefers-reduced-motion: reduce)");
   const SEEN = "td:opening";
-  let canvas, ctx, frame = 0, start = 0, home, raf = 0;
-
-  // The header T's shape, read from its own SVG, for scenes that draw it.
-  const parts = [...initial.querySelectorAll("rect")].map(r => {
-    const n = a => Number(r.getAttribute(a) || 0);
-    return { x: n("x"), y: n("y"), w: n("width"), h: n("height"), r: n("rx"), slot: r.hasAttribute("fill") };
-  });
-  const box = initial.viewBox.baseVal;
-  function drawT(c, at, alpha = 1) {
-    const k = at.h / box.height;
-    const style = getComputedStyle(name);
-    c.save();
-    c.globalAlpha *= alpha;
-    for (const p of parts) {
-      c.fillStyle = p.slot ? style.getPropertyValue("--pull").trim() || "#f3c443" : style.color;
-      c.beginPath();
-      c.roundRect(at.x + p.x * k, at.y + p.y * k, p.w * k, p.h * k, p.r * k);
-      c.fill();
-    }
-    c.restore();
-  }
+  let canvas, ctx, ratio, start, home, raf, skippedAt = -Infinity;
 
   function measure() {
     initial.style.transform = "";
@@ -44,7 +22,7 @@
   }
 
   function size() {
-    const ratio = Math.min(2, devicePixelRatio || 1);
+    ratio = Math.min(2, devicePixelRatio || 1);
     canvas.width = Math.round(innerWidth * ratio);
     canvas.height = Math.round(innerHeight * ratio);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -55,7 +33,6 @@
   function header(state) {
     const t = state.t;
     initial.style.visibility = t === null ? "hidden" : "visible";
-    initial.style.opacity = state.alpha == null ? "" : String(state.alpha);
     if (t && t !== "home") {
       const s = t.h / home.h;
       initial.style.transformOrigin = "0 0";
@@ -68,15 +45,17 @@
   }
 
   function render(t) {
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, innerWidth, innerHeight);
-    header(scene.frame(ctx, Math.min(t, scene.duration), { w: innerWidth, h: innerHeight, home, drawT }));
+    header(scene.frame(ctx, Math.min(t, scene.duration), { w: innerWidth, h: innerHeight, home, ratio }));
   }
 
   function finish() {
     cancelAnimationFrame(raf);
     raf = 0;
     if (canvas) canvas.remove();
-    canvas = null;
+    canvas = ctx = null;
+    scene.release();
     initial.style.cssText = "";
     rest.style.clipPath = rest.style.transform = "";
     root.dataset.opening = "done";
@@ -88,6 +67,7 @@
   const SKIPS = ["pointerdown", "keydown", "wheel", "touchmove"];
   function skip(event) {
     if (event.type === "keydown" && ["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+    skippedAt = performance.now();
     finish();
   }
 
@@ -97,6 +77,7 @@
     canvas.setAttribute("aria-hidden", "true");
     canvas.className = "td-opening";
     ctx = canvas.getContext("2d");
+    if (!ctx) return;
     document.body.append(canvas);
     root.dataset.opening = "play";
     size();
@@ -106,7 +87,11 @@
     const tick = now => {
       start ||= now;
       const t = now - start;
-      render(t);
+      try { render(t); }
+      catch (error) {
+        finish();
+        throw error;
+      }
       if (t < scene.duration) raf = requestAnimationFrame(tick);
       else finish();
     };
@@ -118,20 +103,24 @@
   let seen = false;
   try { seen = sessionStorage.getItem(SEEN) === "1"; sessionStorage.setItem(SEEN, "1"); } catch {}
   const fresh = !seen && !location.hash && scrollY === 0 && navigation?.type !== "back_forward";
-  if (fresh && !motion.matches && !document.hidden && canvasSupported()) play();
-  else finish();
 
   function canvasSupported() {
-    return !!document.createElement("canvas").getContext?.("2d")?.roundRect;
+    return typeof Path2D === "function" && !!Path2D.prototype.roundRect && !!document.createElement("canvas").getContext?.("2d")?.roundRect;
   }
 
-  button.disabled = motion.matches;
-  button.setAttribute("aria-label", motion.matches ? "ToolDrawer" : "Replay the ToolDrawer opening");
-  button.addEventListener("click", event => {
-    if (motion.matches) return;
-    // The click that started this listener would end the opening at once.
-    event.stopPropagation();
-    queueMicrotask(play);
+  function syncMotion() {
+    button.disabled = motion.matches || !canvasSupported();
+    button.setAttribute("aria-label", button.disabled ? "ToolDrawer" : "Replay the ToolDrawer opening");
+    if (button.disabled) finish();
+  }
+  syncMotion();
+  if (fresh && !button.disabled && !document.hidden) play();
+  else finish();
+  button.addEventListener("click", () => {
+    if (button.disabled || performance.now() - skippedAt < 500) return;
+    play();
   });
-  motion.addEventListener("change", () => motion.matches && finish());
+  motion.addEventListener("change", syncMotion);
+  addEventListener("hashchange", finish);
+  addEventListener("pagehide", finish);
 }

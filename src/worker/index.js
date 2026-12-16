@@ -1,5 +1,5 @@
 import { sample } from "./sample.js";
-import { homepage, stylePage, compareApps, withDemoSettings } from "./site.js";
+import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
 import { mcpAnalytics } from "./mcp-analytics.js";
 import { collect, observeDiscovery, observeRpc, tagReply } from "./observability.js";
@@ -1325,12 +1325,12 @@ function getToolsJsonBytes(site) {
   return boundedSet(toolsJsonCache, site, UTF8_ENCODER.encode(JSON.stringify(toolDirectory(site))));
 }
 
-function getLandingHtmlBytes(site, tour) {
-  const key = (tour ? "tour:" : "site:") + site;
+function getLandingHtmlBytes(site, tour, atelier) {
+  const key = (tour ? "tour:" : atelier ? "atelier:" : "site:") + site;
   const year = new Date(Date.now()).getUTCFullYear();
   const cached = landingHtmlCache.get(key);
   if (cached?.year === year) return cached.bytes;
-  const html = tour || !build.DESIGN ? renderLandingPage(site) : homepage(site, year);
+  const html = tour || !build.DESIGN ? renderLandingPage(site) : homepage(site, year, atelier);
   return boundedSet(landingHtmlCache, key, { year, bytes: UTF8_ENCODER.encode(html) }).bytes;
 }
 
@@ -1437,6 +1437,7 @@ const worker = {
         /^\/examples\/(?:speech\/v1\/af_heart-radio|podcast|original|clean)\.mp3$/.test(pathname))
       return sample(request, env);
 
+    if (pathname === "/live-api/panel") return livePanel(request, url, worker);
     if (pathname === "/api/events") return collect(request, env, ctx);
     if (method === "OPTIONS") {
       return new Response(null, CORS_204_INIT);
@@ -1541,7 +1542,7 @@ const worker = {
             if (env?.MCP_METRICS === "on") observeDiscovery(env, "/", method, resourceHost(request), "home");
             return new Response(isHead ? null : agentIndexBytes(site), getMdInit(site, "/", false));
           }
-          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1"), HOME_HTML_INIT);
+          return new Response(isHead ? null : getLandingHtmlBytes(site, url.searchParams.get("tour") === "1" || url.searchParams.get("classic") === "1", url.searchParams.get("atelier") === "1"), HOME_HTML_INIT);
 
         case "/compare-apps":
           return isHead ? new Response(null, HTML_NO_STORE_INIT) : compareApps(url, worker);

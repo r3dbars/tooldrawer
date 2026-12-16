@@ -61,7 +61,7 @@ if (process.env.QA_DESIGN === "1") {
       });
 
       test("connect", async ({ page }, info) => {
-        await page.goto("/#drawer");
+        await page.goto("/?atelier=1#drawer");
         await page.locator(".actions [href='#add']").click();
         const dialog = page.getByRole("dialog", { name: "Add ToolDrawer to your AI", exact: true });
         await expect(dialog.locator("#addTitle")).toBeVisible();

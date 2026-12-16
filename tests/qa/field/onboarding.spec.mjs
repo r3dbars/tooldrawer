@@ -18,6 +18,12 @@ for (const path of ["/", "/voice"]) {
         await page.goto(shortcut);
       }
       await expect(page).toHaveURL(shortcut);
+      // Docs opens the current inline setup. Exercise the previous dialog's
+      // clipboard-denial path separately, retaining the original host.
+      if (path === "/") {
+        await expect(page.locator("td-add-to-ai").getByRole("tab", { name: host, selected: true })).toBeVisible();
+        await page.goto("/?atelier=1#add-" + host.toLowerCase());
+      }
       const modal = page.locator("#addModal");
       await expect(modal.getByRole("tab", { name: host, selected: true })).toBeVisible();
       const chatGPT = host === "ChatGPT";
@@ -71,7 +77,7 @@ for (const path of ["/", "/voice"]) {
       else await expect(help).toHaveText("");
       await modal.getByRole("button", { name: "Close", exact: true }).click();
       await expect(modal).toBeHidden();
-      await expect(page).toHaveURL(path);
+      await expect(page).toHaveURL(path === "/" ? "/?atelier=1" : path);
     });
   }
 }
@@ -93,7 +99,7 @@ test("@connect @keyboard setup tabs point to the first usable sample", async ({ 
 
 test("@connect a shared URL opens the intended setup without sharing the senderâ€™s plugin or draft", async ({ page, context }) => {
   await context.route("https://chatgpt.com/**", route => route.fulfill({ body: "Mock plugins" }));
-  await page.goto("/?draft=private#add-chatgpt");
+  await page.goto("/?atelier=1&draft=private#add-chatgpt");
   const panel = page.locator("#panel-chatgpt");
   await panel.getByRole("button", { name: "Copy setup link" }).click();
   expect(await page.evaluate(() => window.copied)).toBe("https://tooldrawer.app/#add-chatgpt");
@@ -119,7 +125,7 @@ test("@connect a shared URL opens the intended setup without sharing the senderâ
 });
 
 test("@connect clipboard denial keeps the shareable link selectable", async ({ page }) => {
-  await page.goto("/#add-chatgpt");
+  await page.goto("/?atelier=1#add-chatgpt");
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => { throw new DOMException("Denied", "NotAllowedError"); };
     document.execCommand = () => false;

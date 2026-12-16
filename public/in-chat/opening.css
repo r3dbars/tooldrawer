@@ -1,0 +1,36 @@
+.top .atelier-name {
+  --pull: #ff5428;
+  display: inline-flex;
+  align-items: baseline;
+  color: #fffaf0;
+  white-space: nowrap;
+}
+.top .atelier-name > svg {
+  color: inherit;
+  width: .73em;
+  height: .73em;
+  margin-right: -.155em;
+  flex: none;
+  z-index: 1;
+  pointer-events: none;
+}
+.top .atelier-name > span { display: block; }
+.top .brand:disabled { cursor: default; }
+.td-opening {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 70;
+  pointer-events: none;
+}
+[data-opening=play] .brand .atelier-name > svg { visibility: hidden; }
+[data-opening=play] .brand .atelier-name > span { clip-path: inset(0 100% 0 0); }
+[data-opening=play] .top-in > :not(.brand),
+[data-opening=play] main,
+[data-opening=play] .foot { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-opening=done] .top-in > :not(.brand),
+  [data-opening=done] main,
+  [data-opening=done] .foot { transition: opacity .42s ease-out; }
+}

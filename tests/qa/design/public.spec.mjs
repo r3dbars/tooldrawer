@@ -67,7 +67,7 @@ for (const [device, width, height] of [["mobile", 320, 568], ["desktop", 1280, 9
     test("Docs links to sharing details, terms and working tools", async ({ page }) => {
       await page.goto("/docs");
       await follow(page, page.locator('main a[href="/privacy"]'), "/privacy");
-      await follow(page, page.locator('header nav a[href="/terms"]'), "/terms");
+      await follow(page, page.locator(device === 'mobile' ? 'footer a[href="/terms"]' : 'header nav a[href="/terms"]'), "/terms");
       await follow(page, page.locator('footer a[href="/docs"]'), "/docs");
       for (const [path, label] of [["/voice", "Text to Speech"], ["/transcribe", "Speech to Text"]]) {
         await follow(page, page.locator(`main a[href="${path}"]`), path);

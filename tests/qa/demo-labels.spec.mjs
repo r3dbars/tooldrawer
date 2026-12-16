@@ -8,7 +8,7 @@ for (const width of [320, 360, 390]) {
     test.use({ viewport: { width, height: 780 }, hasTouch: true });
 
     test("@compact demo chooser labels are legible, unclipped and apart", async ({ page }) => {
-      await page.goto("/?walk=0");
+      await page.goto("/?atelier=1&walk=0");
       const buttons = page.locator("#chooser button");
       await expect(buttons.first()).toBeVisible();
       const labels = await buttons.evaluateAll((els) =>
@@ -36,7 +36,7 @@ for (const width of [320, 360, 390]) {
     });
 
     test("@compact add dialog tabs and close are 44px touch targets", async ({ page }) => {
-      await page.goto("/#add-claude");
+      await page.goto("/?atelier=1#add-claude");
       const modal = page.locator("#addModal");
       await expect(modal).toBeVisible();
       await modal.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));

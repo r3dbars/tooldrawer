@@ -30,13 +30,13 @@ const idle = (page, id) => {
 };
 
 test("@example the homepage shows five demo links", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?atelier=1");
   await expect(page.locator("#demo .try-example")).toHaveCount(5);
 });
 
 for (const id of ["voice", "transcribe", "cutout", "clean-audio", "upscale"]) {
   test(`@example demo ${id} opens /${id}#example with its sample ready`, async ({ page }) => {
-    await page.goto("/");
+    await page.goto("/?atelier=1");
     const link = page.locator(`#show-${id} .try-example`);
     await expect(link).toHaveAttribute("href", `/${id}#example`);
     const requests = [];

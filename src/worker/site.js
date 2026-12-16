@@ -13,7 +13,18 @@ const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
 // scene never covers content that has already flashed into view.
 const OPENING_FLAG = 'try{var n=performance.getEntriesByType("navigation")[0];if(!matchMedia("(prefers-reduced-motion: reduce)").matches&&!location.hash&&sessionStorage.getItem("td:opening")!=="1"&&!(n&&n.type==="back_forward"))document.documentElement.dataset.opening="play"}catch(e){}';
 
-export function homepage(site, year) {
+export function homepage(site, year, atelier = false) {
+  if (!atelier) {
+    const { chat, search } = build.DESIGN;
+    const links = Object.entries(websiteApps).map(([id, label]) =>
+      `<a href="/${id}" data-tool-card data-tool="${id}">${label}</a>`).join("");
+    const page = chat.replace("<!--cards-->", () => links)
+      .replace("<!--setup-->", () => setupTabs)
+      .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year))
+      .replace("<!--catalog-->", () => `<script type="application/json" id="catalog">${json(tools)}</script>
+        <script type="module">${search}</script>`);
+    return landingHead(site) + `</script><script>${OPENING_FLAG}</script>` + page;
+  }
   const { home, body, client } = build.DESIGN;
   const content = body.replace("<!--cards-->", () => cards)
     .replace("<!--setup-->", () => setupTabs)
@@ -64,9 +75,7 @@ const examples = [
   ["clean-audio", "clean_audio", "Clean up the background noise in my recording."],
   ["upscale", "upscale", "Enlarge a small image for me."],
 ];
-export async function compareApps(url, worker) {
-  const [id, name, prompt, args = {}] =
-    examples.find(([key]) => key === url.searchParams.get("tool")) || examples[0];
+async function demoPanel(url, worker, [, name, , args = {}]) {
   async function rpc(method, params) {
     const response = await worker.fetch(
       new Request(new URL("/mcp", url), {
@@ -85,7 +94,35 @@ export async function compareApps(url, worker) {
     return result;
   }
   const offer = await rpc("tools/call", { name, arguments: args });
-  const panel = withDemoSettings(build.UI_HTML);
+  return { panelHtml: withDemoSettings(build.UI_HTML), offer };
+}
+
+// A same-origin demo, never a proxy for arbitrary MCP arguments or files.
+export async function livePanel(request, url, worker) {
+  const headers = {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "cross-origin-resource-policy": "same-origin",
+    "x-robots-tag": "noindex",
+  };
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
+  const origin = request.headers.get("origin");
+  const source = request.headers.get("sec-fetch-site");
+  if ((origin && origin !== url.origin) || (source && source !== "same-origin" && source !== "none"))
+    return new Response(null, { status: 403, headers });
+  const query = [...url.searchParams];
+  const example = query.length === 1 && query[0][0] === "tool" &&
+    examples.find(([key]) => key === query[0][1]);
+  if (!example) return new Response(null, { status: 400, headers });
+  return new Response(request.method === "HEAD" ? null : JSON.stringify(await demoPanel(url, worker, example)), { headers });
+}
+
+export async function compareApps(url, worker) {
+  const example = examples.find(([key]) => key === url.searchParams.get("tool")) || examples[0];
+  const [id, , prompt] = example;
+  const { panelHtml: panel, offer } = await demoPanel(url, worker, example);
   const {compare: comparisonPage, host, name:markCss} = build.DESIGN;
   const wordmark = siteName;
   const options = examples

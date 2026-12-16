@@ -34,7 +34,7 @@ for (const [name, leave] of exits) {
     expect(url.searchParams.get("ref")).toBe("tour-exit");
 
     // The scrolling homepage replaced the tour document.
-    await expect(page.locator("#demo article")).toHaveCount(5);
+    await expect(page.locator(".chat[data-tool]")).toHaveCount(5);
     await expect(page.locator("#story")).toHaveCount(0);
     await expect(page.locator("html")).not.toHaveAttribute("data-arrival", /./);
 

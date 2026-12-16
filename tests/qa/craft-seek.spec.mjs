@@ -6,7 +6,7 @@ test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
 
 async function waveform(page, paused) {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await page.goto("/?atelier=1");
   const listen = page.locator("#show-voice .listen");
   const seek = page.locator("#show-voice .track input");
   await expect(seek).toHaveAttribute("aria-label", "Seek in Text to Speech sample");

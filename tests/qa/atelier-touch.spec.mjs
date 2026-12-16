@@ -7,7 +7,7 @@ test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 }
 test("@site @mobile @touch dragging across the upscale demo moves its comparison slider", async ({ page, browserName }) => {
   test.skip(browserName !== "chromium", "Touch drag uses the Chrome DevTools Protocol");
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/#show-upscale");
+  await page.goto("/?atelier=1#show-upscale");
 
   const slider = page.locator(".compare.upscale input[type=range]");
   await slider.scrollIntoViewIfNeeded();
@@ -36,7 +36,7 @@ test("@site @mobile @touch dragging across the upscale demo moves its comparison
 
 test("@site @mobile @touch a vertical swipe over a comparison scrolls without moving the divider", async ({page}) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/#show-cutout");
+  await page.goto("/?atelier=1#show-cutout");
   const slider = page.locator(".compare.cutout input");
   await slider.evaluate(el => el.scrollIntoView({block:"center"}));
   const rect = await slider.boundingBox();

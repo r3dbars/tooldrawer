@@ -76,7 +76,7 @@ test("@craft effects stay quiet while recording and return after cancel", async 
 
 test("@craft home demo playback takes priority over feedback", async ({ page }) => {
   await page.addInitScript(countStarts);
-  await page.goto("/");
+  await page.goto("/?atelier=1");
   await page.locator("#show-voice .listen").click();
   await expect.poll(() => page.evaluate(() => window.player?.currentTime || 0)).toBeGreaterThan(0);
   await page.evaluate(() => {

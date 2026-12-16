@@ -67,7 +67,7 @@ test("@site @mobile landing, search, help, connect and docs", async ({ page }) =
     await modal.locator(".choose-again").click();
   }
   await page.keyboard.press("Escape");
-  await page.goto("/#add-claude");
+  await page.goto("/?atelier=1#add-claude");
   await page.reload();
   await expect(modal.getByRole("tab", { name: "Claude", selected: true })).toBeVisible();
   await expect(modal.locator(".cli")).toBeHidden();
@@ -262,7 +262,7 @@ test("@site @connect hosted setup links, URL copy and dismissal on home and in a
   const url = "https://tooldrawer.app/mcp";
   // Never visit a real account or change connector settings.
   await context.route("https://chatgpt.com/**", r => r.fulfill({ body: "Mock settings" }));
-  for (const path of ["/", "/voice"]) {
+  for (const path of ["/?atelier=1", "/voice"]) {
     await page.goto(path + "#add-claude");
     const modal = page.locator("#addModal");
     await expect(modal).toBeVisible();

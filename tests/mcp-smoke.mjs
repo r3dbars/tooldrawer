@@ -218,7 +218,9 @@ for (const scheme of ["cursor:", "vscode:", "lmstudio:"]) {
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);
 
 // Guard against deploying the shell without its first-party assets.
-for (const token of ['id="find"', 'id="chooser"', 'data-signature', 'td:opening', '/compare-apps']) {
+const atelier = await getRoute("/?atelier=1");
+assert(atelier.status === 200 && atelier.text.includes('id="chooser"') && atelier.text.includes("data-signature"), "Missing previous homepage demos");
+for (const token of ['id="find"', 'id="chat-story"', 'id="composer"', '<td-add-to-ai>', 'td:opening', '/compare-apps']) {
   assert(landing.text.includes(token), "Missing homepage feature " + token);
 }
 const tour = await getRoute("/?tour=1");
@@ -231,12 +233,13 @@ const seekable = [
 ];
 for (const asset of [
   ...seekable,
+  "/in-chat/page.js", "/in-chat/add-to-ai.js", "/in-chat/page.css",
   "/examples/grove.webp", "/examples/cutout.webp", "/examples/heart.mp3", "/examples/george.mp3",
   ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube", "redact", "spreadsheet"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {
-  assert(landing.text.includes(asset) || tour.text.includes(asset), `Missing site reference to ${asset}`);
+  assert(landing.text.includes(asset) || atelier.text.includes(asset) || tour.text.includes(asset), `Missing site reference to ${asset}`);
   const response = await fetch(BASE + asset);
-  const mime = asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
+  const mime = asset.endsWith(".js") ? "javascript" : asset.endsWith(".css") ? "text/css" : asset.endsWith(".svg") ? "image/svg+xml" : asset.endsWith(".woff2") ? "font/woff2" : asset.endsWith(".mp3") ? "audio/mpeg" : "image/webp";
   assert(response.ok && response.headers.get("content-type")?.includes(mime), `Invalid asset response for ${asset}`);
   const bytes = new Uint8Array(await response.arrayBuffer());
   assert(bytes.length > 0, `Empty asset ${asset}`);

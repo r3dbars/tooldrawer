@@ -358,12 +358,12 @@ test("@showcase @mobile three real sample exports and a return to the same home"
   await expect(page.locator("#toolSearch")).toBeVisible();
 });
 
-test("@showcase the default home shows samples, search and setup, and its Tour link replays the original tour", async ({ page }) => {
+test("@showcase the atelier home shows samples, search and setup, and its Tour link replays the original tour", async ({ page }) => {
   const assets = [];
   page.on("request", req => { if (req.url().includes("/examples/") && req.resourceType() !== "image") assets.push(req.url()); });
   for (const [width, height] of [[1280, 800], [320, 568]]) {
     await page.setViewportSize({ width, height });
-    await page.goto("/");
+    await page.goto("/?atelier=1");
     await expect(page.getByRole("heading", { level: 1 })).toHaveAccessibleName("ToolDrawer");
     await expect(page.locator(".intro")).toContainText("free AI tools powered by open-weight models");
     // The new layout replaces the original tour, drawer canvas and inline search.
@@ -383,11 +383,11 @@ test("@showcase the default home shows samples, search and setup, and its Tour l
 
     await add.press("Enter");
     await expect(page.locator("#addModal")).toBeVisible();
-    await expect(page).toHaveURL("/#add-claude");
+    await expect(page).toHaveURL("/?atelier=1#add-claude");
     await expect(page.locator('#addModal [data-host="claude"]')).toHaveAttribute("aria-selected", "true");
     await page.keyboard.press("Escape");
     await expect(page.locator("#addModal")).toBeHidden();
-    await expect(page).toHaveURL("/");
+    await expect(page).toHaveURL("/?atelier=1");
     await expect(add).toBeFocused();
 
     await find.click();
@@ -406,14 +406,14 @@ test("@showcase the default home shows samples, search and setup, and its Tour l
   }
   expect(assets).toEqual([]);
 
-  // Old tour links still open the original tour, and the new Tour link replays it.
+  // Old tour links still open the original tour, and the atelier Tour link replays it.
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/#receipts");
   await expect(page.locator("#sum")).toHaveText("$24.75");
   await expect(page.locator("#stage")).toHaveCount(0);
-  // A fresh link to the default home, independent of the tour document.
+  // A fresh link to the atelier home, independent of the tour document.
   await page.goto("about:blank");
-  await page.goto("/#connect");
+  await page.goto("/?atelier=1#connect");
   await expect(page.locator("#addModal")).toBeVisible();
   await expect(page.locator("#story")).toHaveCount(0);
   await page.keyboard.press("Escape");
@@ -422,7 +422,7 @@ test("@showcase the default home shows samples, search and setup, and its Tour l
   await expect(page.locator(".hero")).toBeHidden();
   await expect(page.locator("#stage")).toHaveCount(0);
   await page.locator(".skip").click();
-  await expect(page.locator("#drawer .primary")).toBeInViewport();
+  await expect(page.locator("#drawer .btn-primary")).toBeInViewport();
   await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
 });
 
@@ -563,7 +563,7 @@ test("@showcase on a failed canvas the tour still works", async ({ page }) => {
   await page.goto("/?tour=1");
   await expect(page.locator(".opening")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.locator("#drawer .primary")).toBeInViewport();
+  await expect(page.locator("#drawer .btn-primary")).toBeInViewport();
   await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
 });
 
