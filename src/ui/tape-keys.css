@@ -244,6 +244,11 @@
   }
   body:not(.standalone) #app:has([data-panel=voice]:not([hidden])){
     --pad:clamp(8px,3vw,16px);
+    /* One playback accent, reversed on the selected voice card. */
+    --voice-yellow:#ffcf43;
+    --voice-ochre:#896400;
+    --gold:light-dark(var(--voice-ochre),var(--voice-yellow));
+    .deck,.transport{--gold:inherit}
     .hd{align-items:center;gap:0;padding:4px var(--pad)}
     .brand{display:none}
     .hd .intro{flex:1;min-width:0;padding:0;min-height:0}
@@ -255,7 +260,7 @@
     #v-reader,#v-editor{min-height:66px;padding:10px 12px;font-size:16px;cursor:text}
     #v-reader .sent{cursor:text}
     .script-sheet:has(:focus-visible){box-shadow:inset 0 0 0 2px var(--text)}
-    .sent.active .w.on{color:var(--text);text-decoration-color:var(--gold,#dbac27)}
+    .sent.active .w.on{color:var(--text);text-decoration-color:var(--gold)}
     #v-actions{
       display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
       border-top:1px solid var(--line);padding:3px;gap:2px;
@@ -278,10 +283,10 @@
     #v-waveBox{height:48px}
     #v-head{
       position:absolute;inset-block:0;left:0;
-      width:3px;border-radius:2px;background:#ffcf43;box-shadow:0 0 0 1px #362905;
+      width:3px;border-radius:2px;background:var(--gold);box-shadow:0 0 0 1px var(--card);
       pointer-events:none;
     }
-    #v-tip{top:0;transform:translateX(-50%);z-index:1}
+    #v-tip{top:0;transform:translateX(-50%);z-index:1;background:var(--gold);color:var(--card)}
     #v-cur{color:var(--gold);font-weight:650}
   }
 }
@@ -289,7 +294,6 @@
 /* Small voice cards in the chat player. Keep preview and selection separate. */
 @media screen {
   body:not(.standalone) #app:has(#v-more) .voices{
-    --gold:light-dark(#896400,#f5cc58);
     .v-avatar,.key svg{width:28px;height:28px;fill:currentColor;stroke:none;background:none;border-radius:0}
     .v-avatar{color:var(--gold)}
     #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px}
@@ -305,7 +309,7 @@
     .krow{display:none}
     .kname,.ktone{color:inherit;font-size:14px}
     .ktone{font-size:12px;line-height:1.4;opacity:.8}
-    .voice-row:has([aria-checked=true]) .key svg{color:light-dark(#f5cc58,#906600)}
+    .voice-row:has([aria-checked=true]) .key svg{color:light-dark(var(--voice-yellow),var(--voice-ochre))}
     @media(hover:hover){.hear:hover svg{box-shadow:0 0 0 2px currentColor}.key:hover{background:#8882}}
     @media(prefers-reduced-motion:no-preference){.hear:active svg{transform:scale(.92)}}
     @media(forced-colors:active){.key[aria-checked=true]{outline:2px solid Highlight}}
