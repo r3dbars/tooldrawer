@@ -38,7 +38,9 @@ class CaptionError extends Error {
 
 // Bound decoded bytes even for chunked or compressed responses. Never follow
 // a redirect, carry user headers or return upstream URLs/errors to the client.
-async function read(request, url, options, limit, internal = false) {
+// A scan callback can settle the read early with an object result. Otherwise
+// the complete text is returned.
+async function read(request, url, options, limit, internal = false, scan) {
   const res = await request(url, { ...options, redirect: "manual" });
   if (internal && !res.ok) {
     // Only the caption server can identify a missing track. An upstream
@@ -61,6 +63,8 @@ async function read(request, url, options, limit, internal = false) {
       limit -= value.byteLength;
       if (limit < 0) throw Error("Too large");
       body += decoder.decode(value, { stream: true });
+      const found = scan?.(body);
+      if (found) return found;
     }
   } finally { await reader.cancel().catch(() => {}); }
 }
@@ -200,16 +204,67 @@ function extractInnertubeKey(page) {
   }
 }
 
+// The key sits in the page head, about 60 KB into a 1.4 MB page. Settle as
+// soon as extractInnertubeKey's answer can no longer change. An ambiguous
+// occurrence falls back to reading the whole page.
+function keyScanner() {
+  let pos = 0, whole = false;
+  return body => {
+    while (!whole) {
+      const idx = body.indexOf(INNERTUBE_KEY_PREFIX, pos);
+      if (idx === -1) {
+        pos = Math.max(pos, body.length - INNERTUBE_KEY_PREFIX.length + 1);
+        return;
+      }
+      const after = idx + INNERTUBE_KEY_PREFIX.length;
+      const tail = body.slice(after, after + 128);
+      const match = INNERTUBE_KEY_TAIL_RE.exec(tail);
+      if (match) return { key: match[1] };
+      if (!tail) {
+        pos = idx;
+        return;
+      }
+      if (tail.charCodeAt(0) === 58 /* ':' */) {
+        if (tail.length < 128) {
+          pos = idx;
+          return;
+        }
+        whole = true;
+      } else pos = after;
+    }
+  };
+}
+
+// The public page key is the same for every video. Reuse it within an
+// isolate for an hour and refetch it if YouTube stops accepting it.
+const pageKeys = new WeakMap();
+const KEY_TTL_MS = 3600000;
+
 // Public player metadata can change independently of the YouTube Data API.
 // No account, video download or retry against restricted videos.
 async function lookup(id, request, signal) {
-  const page = await read(request, videoUrl(id), { signal }, 4000000);
-  const key = extractInnertubeKey(page);
-  if (!key) throw Error("Unavailable");
-  const player = JSON.parse(await read(request, origin + "/youtubei/v1/player?key=" + key, {
+  const playerJson = key => read(request, origin + "/youtubei/v1/player?key=" + key, {
     signal, method: "POST", headers: PLAYER_HEADERS,
     body: JSON.stringify({ context: { client: { clientName: "ANDROID", clientVersion: "20.10.38" } }, videoId: id }),
-  }, 3000000));
+  }, 3000000);
+  const saved = pageKeys.get(request);
+  let text;
+  if (saved && saved.until > Date.now()) {
+    try {
+      text = await playerJson(saved.key);
+    } catch (error) {
+      if (error instanceof CaptionError || signal.aborted) throw error;
+      pageKeys.delete(request);
+    }
+  }
+  if (text === undefined) {
+    const page = await read(request, videoUrl(id), { signal }, 4000000, false, keyScanner());
+    const key = typeof page === "string" ? extractInnertubeKey(page) : page.key;
+    if (!key) throw Error("Unavailable");
+    text = await playerJson(key);
+    pageKeys.set(request, { key, until: Date.now() + KEY_TTL_MS });
+  }
+  const player = JSON.parse(text);
   // A 200 can contain a sign-in challenge instead of video metadata.
   // Only a playable video without tracks is evidence of missing captions.
   const status = player.playabilityStatus?.status;
