@@ -71,7 +71,9 @@ async function transcript() {
     const headerLines = [...res.headers].map(([k, v]) => k + ": " + v).sort();
     const record = normalize(
       [
-        res.status + " " + bytes.byteLength,
+        // Length after normalizing, so rebuilding the app HTML alone does not
+        // change the record. The exact HTML is asserted above.
+        res.status + " " + Buffer.byteLength(normalize(text)),
         ...headerLines,
         text,
         ...posthog,
