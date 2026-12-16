@@ -177,39 +177,14 @@ canvas.poof{position:absolute;pointer-events:none;z-index:4;max-width:100%}
 /* ---------- the composer, at the foot of the chat ---------- */
 .dock{grid-column:2;grid-row:1 / 6;align-self:end;position:sticky;bottom:14px;z-index:30;margin:0 var(--cpad) 20px;pointer-events:none}
 .dock::before{content:"";position:absolute;left:calc(var(--cpad) * -1);right:calc(var(--cpad) * -1);bottom:-14px;height:calc(100% + 40px);background:linear-gradient(to bottom,rgba(12,13,15,0),var(--col) 36px);pointer-events:none;z-index:-1}
-.composer{position:relative;pointer-events:auto;display:flex;flex-direction:column;border-radius:20px;background:var(--panel);border:1px solid var(--line2);box-shadow:inset 0 1px 0 rgba(255,255,255,.04),0 14px 34px -18px rgba(0,0,0,.9);transition:border-color .25s,background-color .25s}
-.composer.over{border-color:var(--gold-b);background:#16161a}
-.c-att{display:grid;grid-template-rows:0fr;transition:grid-template-rows .32s var(--ease)}
-.c-att > div{min-height:0;overflow:hidden}
-.composer.has-att .c-att{grid-template-rows:1fr}
-.c-att .file{margin:8px 8px 0;opacity:0;transform:translateY(-14px) scale(.97);transition:opacity .28s ease,transform .5s var(--ease)}
-.composer.has-att .c-att .file{opacity:1;transform:none}
-.composer.sending .c-att .file{opacity:0;transform:translateY(-10px);transition:opacity .2s ease,transform .3s ease}
-.c-row{display:flex;align-items:center;gap:8px;min-height:58px;padding:7px 8px 7px 8px}
-.c-plus{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;color:var(--mid);flex:none;transition:background-color .2s,color .2s}
-.c-plus span{width:30px;height:30px;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center}
-.c-plus svg{width:14px;height:14px}
-.c-plus:hover{color:var(--text)}
-.c-plus:hover span{background:var(--raise)}
-.c-field{position:relative;flex:1;min-width:0;min-height:44px;display:flex;align-items:center;font-size:15.5px;cursor:pointer}
-.c-ph{color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:opacity .2s}
-.c-txt{position:absolute;inset:0;display:flex;align-items:center;color:var(--text);white-space:nowrap;overflow:hidden}
-.c-txt:empty{display:none}
-.composer.typing-on .c-ph,.composer.note-on .c-ph{opacity:0}
-.c-note{position:absolute;inset:0;display:flex;align-items:center;color:var(--mid);font-size:14.5px;line-height:1.35;opacity:0;pointer-events:none;transition:opacity .25s}
-.composer.note-on .c-note{opacity:1}
-.caret{display:inline-block;width:0;height:1.1em;vertical-align:-.18em;box-shadow:1.5px 0 0 0 var(--gold);animation:blink 1s steps(2,start) infinite;margin-left:1px}
-@keyframes blink{to{visibility:hidden}}
-.c-wave{width:30px;height:22px;flex:none;opacity:.9}
-.c-send{width:38px;height:38px;border-radius:50%;background:var(--raise);color:var(--faint);display:grid;place-items:center;flex:none;margin:3px;transition:background-color .2s,color .2s,transform .15s}
-.c-send svg{width:16px;height:16px}
-.composer.ready .c-send{background:var(--text);color:#0a0a0b}
-.composer.press .c-send{transform:scale(.86)}
-.c-send:disabled{cursor:default}
-.c-drop{position:absolute;inset:0;display:grid;place-items:center;border-radius:19px;background:rgba(22,22,26,.92);color:var(--text);font-size:14.5px;font-weight:540;opacity:0;pointer-events:none;transition:opacity .2s}
-.c-drop::after{content:"";position:absolute;inset:5px;border:1.5px dashed var(--gold-b);border-radius:15px}
-html.dragging .c-drop{opacity:1}
-.composer.over .c-drop::after{border-color:var(--gold)}
+.composer{display:grid;justify-items:center;position:relative}
+#cPick{pointer-events:auto;display:inline-flex;align-items:center;gap:8px;min-height:44px;padding:0 18px;border-radius:24px;background:var(--panel);border:1px solid var(--line2);font-size:14px;font-weight:500;color:var(--mid);box-shadow:0 4px 14px #0003;transition:background .2s,color .2s,border-color .2s}
+#cPick svg{width:16px;height:16px}
+#cPick:hover,#cPick:focus-visible{background:var(--raise);color:var(--text)}
+html.dragging #cPick{border-color:var(--gold);color:var(--gold)}
+html.dragging #cPick span{display:none}
+html.dragging #cPick::after{content:"Drop file"}
+#cNote:not(:empty){position:absolute;bottom:calc(100% + 6px);padding:8px 14px;background:var(--panel);border:1px solid var(--line2);border-radius:12px;font-size:14px;text-align:center}
 /* ---------- add to your AI (rendered by <td-add-to-ai>) ---------- */
 .section{padding:160px 0 0}
 #add{padding-top:clamp(44px,6vw,80px);scroll-margin-top:64px}
@@ -301,9 +276,6 @@ h2 .soft{display:block;color:#85858d}
   .rail{padding-left:16px;padding-right:16px;padding-top:clamp(88px,13svh,132px)}
   .you{max-width:94%}
   .bubble,.ai-line{font-size:15px}
-  .c-row{min-height:54px;padding:5px 6px}
-  .c-field{font-size:15px}
-  .c-wave{display:none}
   .section{padding-top:110px}
   .foot{margin-top:110px}
   .qa summary{font-size:16px}

@@ -16,7 +16,6 @@ const INK = '#eeeef0', GOLD = '#efc95e';
 const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
 let RM = motionQuery.matches;
 motionQuery.addEventListener('change', (e) => { RM = e.matches; });
-const coarse = matchMedia('(pointer: coarse)').matches;
 const params = new URLSearchParams(location.search);
 /* ------------------------------------------------------------------ */
 /* scrolling: each moment holds in the middle of the screen while it    */
@@ -39,7 +38,7 @@ const moments = $$('.moment').map((el, i) => {
   status.innerHTML = '<i aria-hidden="true"></i><span class="st-l" aria-hidden="true"></span><span class="st-p" aria-hidden="true"></span><span class="sr" role="status"></span>';
   const m = {
     i, el, ex, tool: el.dataset.tool, hero: i === 0,
-    you: $('.you', ex), chip, prompt: $('.bubble', ex).textContent.trim(),
+    you: $('.you', ex), chip,
     call: $('.call', ex), status, stL: $('.st-l', status), stP: $('.st-p', status), stSr: $('.sr', status),
     frame: $('.frame', ex), iframe: null, app: null, ready: false,
     played: false, revealed: false, failed: false,
@@ -161,90 +160,13 @@ async function narrate(m) {
 /* ------------------------------------------------------------------ */
 /* the composer                                                        */
 /* ------------------------------------------------------------------ */
-const composer = $('#composer'), cAtt = $('#cAtt'), cTxt = $('#cTxt'), cNote = $('#cNote'), cPh = $('#cPh'), cFile = $('#cFile');
-if (coarse) cPh.textContent = 'Add audio or a photo to try it';
-const cmp = { owner: null, noteT: 0 };
-function claim(run) {
-  if (cmp.owner && cmp.owner !== run) fastForward(cmp.owner);
-  cmp.owner = run;
-  clearTimeout(cmp.noteT);
-  composer.classList.remove('note-on', 'sending', 'press');
-}
-function attach(chipEl) {
-  cAtt.replaceChildren(chipEl);
-  void composer.offsetWidth;
-  composer.classList.add('has-att');
-}
-async function typeText(run, text, per) {
-  if (cmp.owner !== run) return;
-  composer.classList.add('typing-on');
-  waveKick(true);
-  const caret = document.createElement('span');
-  caret.className = 'caret';
-  if (run.ff || RM) { cTxt.textContent = text; composer.classList.add('ready'); waveKick(false); return; }
-  const node = document.createTextNode('');
-  cTxt.replaceChildren(node, caret);
-  for (let i = 1; i <= text.length; i++) {
-    node.data = text.slice(0, i);
-    if (i === 2) composer.classList.add('ready');
-    if (run.ff || cmp.owner !== run) break;
-    await wait(run, per + (text[i - 1] === ' ' ? per * 0.8 : 0));
-  }
-  if (cmp.owner === run) waveKick(false);
-}
-async function send(run) {
-  if (cmp.owner !== run) return;
-  composer.classList.add('press');
-  await wait(run, 100);
-  if (cmp.owner !== run) return;
-  composer.classList.remove('press');
-  composer.classList.add('sending');
-  cTxt.textContent = '';
-  composer.classList.remove('typing-on', 'ready');
-  // The message is on its way; the composer tidies itself while the thread takes over.
-  const mine = cmp.owner;
-  setTimeout(() => {
-    if (cmp.owner !== mine && composer.classList.contains('has-att') && !composer.classList.contains('sending')) return;
-    composer.classList.remove('has-att', 'sending');
-    setTimeout(() => { if (!composer.classList.contains('has-att')) cAtt.replaceChildren(); }, 340);
-  }, RM ? 0 : 200);
-}
-function composerNote(text, ms = 4200) {
-  clearTimeout(cmp.noteT);
+const composer = $('#composer'), cNote = $('#cNote'), cFile = $('#cFile');
+let noteTimer;
+function composerNote(text) {
+  clearTimeout(noteTimer);
   cNote.textContent = text;
-  composer.classList.add('note-on');
-  cmp.noteT = setTimeout(() => composer.classList.remove('note-on'), ms);
+  noteTimer = setTimeout(() => { cNote.textContent = ''; }, 4200);
 }
-
-/* The small dot waveform in the composer: still, except while something is being typed. */
-const cWave = $('#cWave');
-const wv = { on: false, raf: 0, amt: 0 };
-function waveKick(on) { wv.on = on && !RM; if (!wv.raf) wv.raf = requestAnimationFrame(waveDraw); }
-function waveDraw(now) {
-  wv.raf = 0;
-  const cv = cWave;
-  if (!cv.offsetWidth) return;
-  const dpr = Math.min(2, devicePixelRatio || 1), w = cv.offsetWidth, h = cv.offsetHeight;
-  if (cv.width !== Math.round(w * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
-  const c = cv.getContext('2d');
-  if (!c) return;
-  c.setTransform(dpr, 0, 0, dpr, 0, 0);
-  c.clearRect(0, 0, w, h);
-  wv.amt += ((wv.on ? 1 : 0) - wv.amt) * 0.12;
-  const cols = 5, rows = 5, pitch = 4.6, x0 = (w - (cols - 1) * pitch) / 2, y0 = (h - (rows - 1) * pitch) / 2;
-  const base = [1, 3, 5, 3, 1];
-  for (let i = 0; i < cols; i++) {
-    const live = 1.5 + 1.8 * (0.5 + 0.5 * Math.sin(now / 120 + i * 1.7)) * (0.6 + 0.4 * Math.sin(now / 310 + i));
-    const n = Math.round(lerp(base[i], live * 1.4, wv.amt));
-    for (let j = 0; j < rows; j++) {
-      const lit = Math.abs(j - 2) * 2 < n;
-      c.fillStyle = lit ? (i === 2 ? GOLD : '#c0c0c5') : 'rgba(255,255,255,.13)';
-      c.beginPath(); c.arc(x0 + i * pitch, y0 + j * pitch, lit ? 1.35 : 0.9, 0, TAU); c.fill();
-    }
-  }
-  if (wv.on || wv.amt > 0.02) wv.raf = requestAnimationFrame(waveDraw);
-}
-requestAnimationFrame(waveDraw);
 
 /* A dot waveform from the real file, for audio chips. */
 function waveCanvas() {
@@ -334,13 +256,6 @@ function chipFor(file) {
   }
   return el;
 }
-function cloneChip(m) {
-  const el = m.chip.cloneNode(true);
-  const src = $('canvas.wv', m.chip), dst = $('canvas.wv', el);
-  if (src && dst && src.width) { dst.width = src.width; dst.height = src.height; dst.getContext('2d')?.drawImage(src, 0, 0); }
-  return el;
-}
-
 /* ------------------------------------------------------------------ */
 /* the poof: dots burst from the tool call and draw the panel outline  */
 /* ------------------------------------------------------------------ */
@@ -479,9 +394,8 @@ function poof(m, run) {
 }
 
 /* ------------------------------------------------------------------ */
-/* one moment: the file drops in, the question types, it sends,        */
-/* Your AI answers and the panel poofs                                 */
-/* ------------------------------------------------------------------ */
+/* Show the full question once, in the chat, then reveal the tool. */
+let activeRun;
 async function play(m, opts = {}) {
   if (m.played) return m.playing;
   m.played = true;
@@ -499,14 +413,8 @@ async function play(m, opts = {}) {
       m.chip.replaceWith(mine);
       m.chip = mine;
     }
-    if (!opts.composed) {
-      claim(run);
-      attach(opts.file ? chipFor(opts.file) : cloneChip(m));
-      await wait(run, H ? 150 : 180);
-      await typeText(run, m.prompt, H ? 10 : 12);
-      await wait(run, H ? 60 : 120);
-      await send(run);
-    }
+    fastForward(activeRun);
+    activeRun = run;
     m.ex.classList.add('s1');
     await wait(run, H ? 140 : 180);
     m.ex.classList.add('s2');
@@ -586,20 +494,14 @@ function bringIntoView(m) {
 }
 async function useFile(file, preferTool) {
   const tool = preferTool || toolFor(file);
-  if (!tool) { composerNote('Try an audio file or a photo here. Text to Speech reads what you type in its box.'); return; }
+  if (!tool) { composerNote('Choose a text, audio, video or image file.'); return; }
   const m = byTool[tool];
   if (!m.played) { bringIntoView(m); return play(m, { file }); }
-  const run = newRun(false);
-  m.fileRun = run;
-  claim(run);
-  attach(chipFor(file));
+  m.fileRun = file;
   bringIntoView(m);
-  await wait(run, 300);
-  await typeText(run, m.prompt, 14);
-  await wait(run, 120);
-  await send(run);
+  fastForward(m.run);
   await m.playing;
-  if (m.fileRun === run) await giveTo(m, file, true);
+  if (m.fileRun === file) await giveTo(m, file, true);
 }
 async function giveTo(m, file, visitor = false) {
   if (m.failed || !m.app) return;
@@ -626,7 +528,7 @@ let dragT = 0;
 function dragging(on) {
   clearTimeout(dragT);
   if (on) { root.classList.add('dragging'); dragT = setTimeout(() => dragging(false), 420); }
-  else { root.classList.remove('dragging'); $$('.catch.over').forEach((c) => c.classList.remove('over')); composer.classList.remove('over'); }
+  else { root.classList.remove('dragging'); $$('.catch.over').forEach((c) => c.classList.remove('over')); }
 }
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
 addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; dragging(true); });
@@ -641,8 +543,6 @@ addEventListener('drop', (e) => {
   if (m && m.revealed) dropOnPanel(m, file); else useFile(file);
 });
 addEventListener('dragend', () => dragging(false));
-composer.addEventListener('dragenter', (e) => { if (hasFiles(e)) composer.classList.add('over'); });
-composer.addEventListener('dragleave', (e) => { if (!composer.contains(e.relatedTarget)) composer.classList.remove('over'); });
 const watchedDocs = new WeakSet();
 // Only the newest player keeps the audio channel. Leave other panels mounted
 // so visitors can resume at their previous position.
@@ -693,7 +593,6 @@ moments.forEach((m) => {
 });
 
 $('#cPick').addEventListener('click', () => cFile.click());
-$('#cField').addEventListener('click', () => cFile.click());
 cFile.addEventListener('change', () => { const f = cFile.files[0]; cFile.value = ''; if (f) useFile(f); });
 
 /* ------------------------------------------------------------------ */
@@ -738,7 +637,6 @@ document.addEventListener('keydown', (e) => {
     menuBtn.focus();
   }
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) waveKick(false); });
 // #add-chatgpt, #add-claude and #add-code target actions inside <td-add-to-ai>; the page brings the section into view.
 function addFromHash() {
   if (!/^#add-(chatgpt|claude|code)$/.test(location.hash)) return;

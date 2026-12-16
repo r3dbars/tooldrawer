@@ -14,7 +14,6 @@
     <symbol id="i-wave" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></symbol>
     <symbol id="i-img" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.8" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
-    <symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 19V6m-6 6 6-6 6 6"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 8h16M4 16h16"/></symbol>
   </defs>
 </svg>
@@ -195,18 +194,11 @@
     <!-- ===== the composer: rides along the foot of the chat column ===== -->
     <div class="dock" id="dock">
       <div class="composer" id="composer" role="group" aria-label="Try a tool with your own file">
-        <div class="c-att" aria-hidden="true"><div id="cAtt"></div></div>
-        <div class="c-row">
-          <button class="c-plus" id="cPick" type="button" aria-label="Choose a file to try"><span><svg aria-hidden="true"><use href="#i-plus"/></svg></span></button>
-          <div class="c-field" id="cField">
-            <span class="c-ph" id="cPh">Drop audio or a photo to try it here</span>
-            <span class="c-txt" id="cTxt" aria-hidden="true"></span>
-            <span class="c-note" id="cNote" role="status"></span>
-          </div>
-          <canvas class="c-wave" id="cWave" aria-hidden="true"></canvas>
-          <span class="c-send" id="cSend" aria-hidden="true"><svg><use href="#i-up"/></svg></span>
-        </div>
-        <div class="c-drop" aria-hidden="true">Drop to try it here</div>
+        <button id="cPick" type="button">
+          <svg aria-hidden="true"><use href="#i-plus"/></svg>
+          <span>Add a file</span>
+        </button>
+        <span id="cNote" role="status"></span>
         <input type="file" id="cFile" accept="audio/*,video/*,image/*,.txt,.md" hidden>
       </div>
     </div>

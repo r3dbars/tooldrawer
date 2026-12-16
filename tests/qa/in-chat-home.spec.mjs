@@ -23,12 +23,30 @@ test("@site @desktop In Chat places an editable speech example beside the introd
   await expect(panel.locator("#v-playBtn")).toBeEnabled();
   await expect(panel.locator("#v-reader")).toHaveText(/\S+/);
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Choose a file to try" }).click();
+  await page.getByRole("button", { name: "Add a file", exact: true }).click();
   const script = "My synthetic script for the green train.";
   await (await chooser).setFiles({ name: "local.txt", mimeType: "text/plain", buffer: Buffer.from(script) });
   await expect(panel.locator("#v-reader")).toHaveText(script);
   await panel.locator("#v-reader").click();
   await expect(panel.locator("#v-editor")).toHaveValue(script);
+});
+
+test("@site @desktop dropping a file on Add a file opens its contents in the chat", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const button = page.getByRole("button", { name: "Add a file", exact: true });
+  const script = "The first train leaves at sunrise.";
+  await button.evaluate((el, text) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([text], "train.txt", { type: "text/plain" }));
+    for (const type of ["dragover", "drop"]) {
+      el.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
+    }
+  }, script);
+  const chat = page.locator('.chat[data-tool="voice"]');
+  await expect(chat.locator(".you .file")).toContainText("train.txt");
+  await expect(chat.frameLocator("iframe").locator("#v-reader")).toHaveText(script);
+  await expect(button).toBeVisible();
 });
 
 test("@site @mobile reduced motion keeps chat examples and setup usable on a narrow phone", async ({ page }) => {
@@ -54,6 +72,18 @@ test("@site @mobile reduced motion keeps chat examples and setup usable on a nar
   await expect(page.locator("#add")).toBeInViewport();
   await expect(page.getByRole("link", { name: "Add to ChatGPT", exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(361);
+});
+
+test("@site @motion the prompt arrives in the chat without a typing step", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/#add");
+  const chat = page.locator('.chat[data-tool="transcribe"]');
+  await expect(page.locator("#composer button")).toHaveText("Add a file");
+  await expect(page.locator("#cTxt, #cWave, #cSend")).toHaveCount(0);
+  await chat.locator(".bubble").scrollIntoViewIfNeeded();
+  await expect(chat.locator(".ex.s1 .bubble")).toHaveText("What did they say?");
+  await expect(chat.locator(".you")).toHaveCSS("opacity", "1");
+  await expect(chat.locator(".frame.live")).toBeVisible();
 });
 
 test("@site @connect setup shows both dot logos and responds to pointer and keyboard", async ({ page }) => {
