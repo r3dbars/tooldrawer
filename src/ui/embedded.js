@@ -29,4 +29,6 @@ const grokVoice = {
   dataAudio,
   matches: () => location.protocol === "sand-mcp-app:" || /^grok([ -]?bot)?$/i.test(app.getHostVersion()?.name),
 };
-boot(app, { connectHost, mountTabAudio, grokVoice });
+// The resource shell inflates its stylesheet while these modules initialize.
+// Build the panel once the styles apply, as before.
+toolDrawerStyles.then(() => { boot(app, { connectHost, mountTabAudio, grokVoice }); });
