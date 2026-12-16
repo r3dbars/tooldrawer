@@ -229,7 +229,8 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
     get backend() { return useGPU ? "WebGPU" : "WASM"; },
     async warm() {
       const n = navigator, busy = () => ready || pending || warming || document.hidden;
-      if (busy() || !self.crossOriginIsolated ||
+      // Speech needs no threads, and chat frames are rarely cross-origin isolated.
+      if (busy() || (!voice && !self.crossOriginIsolated) ||
           n.connection?.saveData || (n.deviceMemory || 8) < 8 ||
           MOBILE.test(n.userAgent) || n.maxTouchPoints > 1) return;
       const revision = generation;
