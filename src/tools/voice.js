@@ -471,6 +471,11 @@ export function createVoiceTool({
     reader.title = "Edit script";
     setAttr(reader, "aria-description", "Activate to edit the entire script.");
     setAttr(sendBtn, "aria-label", sendBtn.firstElementChild.textContent);
+    // Closing the editor on focus transfer moves Play out from under a tap.
+    // Let the click handler finish editing after the button receives the click.
+    bind(playBtn, "mousedown", event => {
+      if (event.button === 0 && isEditing) event.preventDefault();
+    });
     bind(editor, "blur", exitEdit);
   }
   examples.onclick = () => {

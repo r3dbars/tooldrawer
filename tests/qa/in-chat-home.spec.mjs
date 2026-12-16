@@ -174,3 +174,24 @@ test("@site @motion Tumble and tool search share monochrome artwork and reversib
       symbol?.getAttribute("stroke") === "currentColor" && !symbol.querySelector('[stroke^="#"],[fill^="#"]');
   }))).toBe(true);
 });
+
+test("@site @mobile one tap on Play starts speech directly from the chat editor", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const frame = page.locator('.chat[data-tool="voice"] iframe');
+  await frame.evaluate(el => el.scrollIntoView({ behavior: "instant", block: "center" }));
+  const voice = frame.contentFrame();
+  await voice.locator("#v-reader").tap();
+  const editor = voice.locator("#v-editor");
+  await editor.fill("The yellow school bus stopped at the park. The children opened their umbrellas.");
+  await expect(editor).toBeFocused();
+  // Check that the tap actually starts a model request without downloading the weights.
+  let started = false;
+  await page.route("https://models.tooldrawer.app/**", async route => {
+    started = true;
+    await route.abort();
+  });
+  await voice.locator("#v-playBtn").tap();
+  await expect(editor).toBeHidden();
+  await expect.poll(() => started, { timeout: 5000 }).toBe(true);
+});
