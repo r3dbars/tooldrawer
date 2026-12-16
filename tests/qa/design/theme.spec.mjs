@@ -169,7 +169,7 @@ test("@voice @mcp a host script survives auditioning another voice on a phone", 
   const sample = panel.getByRole("button", { name: "Hear Bella", includeHidden: true });
   await sample.tap();
   await expect(sample).toHaveAttribute("aria-pressed", "true");
-  await expect(sample.locator("svg circle").first()).toBeVisible();
+  await expect(sample.locator("svg rect")).toBeVisible();
   await expect(panel.locator("#v-voiceMeta")).toHaveText("Heart");
   await panel.getByRole("radio", { name: /^Bella,/ }).tap();
   await expect(sample).toHaveAttribute("aria-pressed", "false");

@@ -85,7 +85,8 @@ test("@telemetry simulated MCP panel keeps an independent choice and excludes ar
   }, contents[0].text);
   await page.waitForFunction(() => window.connected, null, { timeout: 10000 });
   const app = page.frameLocator("iframe");
-  await app.getByRole("button", { name: "Open ToolDrawer home" }).click();
+  await app.locator("#toolSwitch").click();
+  await app.getByRole("button", { name: "Open ToolDrawer home library" }).click();
   await app.getByText("Device & privacy").click();
   const box = app.getByRole("checkbox", { name: /Share tool use/ });
   await expect(box).not.toBeChecked();

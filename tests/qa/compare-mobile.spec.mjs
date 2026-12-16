@@ -44,7 +44,7 @@ for (const [width, height] of [[360, 780], [390, 844]]) {
 
 test.describe("Voice cards", () => {
   test.use({ viewport: { width: 320, height: 780 }, hasTouch: true });
-  test("@compact-player voice symbols preview without changing the selected voice", async ({ page }) => {
+  test("@compact-player Play previews a voice and the rest of its card selects it", async ({ page }) => {
     await page.goto("/compare-apps?tool=voice");
     const panel = page.frameLocator("#panel");
     const summary = panel.locator(".voices summary");
@@ -54,7 +54,7 @@ test.describe("Voice cards", () => {
     const marks = await cards.evaluateAll(rows => rows.map(row => ({
       name: row.querySelector(".kname").textContent,
       top: row.getBoundingClientRect().top,
-      dots: row.querySelector(".hear svg").innerHTML
+      dots: row.querySelector(".key svg").innerHTML
     })));
     expect(marks.slice(0, 3).map(m => m.name)).toEqual(["Heart", "Nova", "George"]);
     expect(new Set(marks.slice(0, 3).map(m => m.top)).size).toBe(1);
@@ -62,12 +62,18 @@ test.describe("Voice cards", () => {
     expect(marks.every(m => m.dots.includes("circle"))).toBe(true);
     expect(await keys.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     const preview = keys.getByRole("button", { name: "Hear Nova" });
+    const play = preview.locator("path"), stop = preview.locator("rect");
+    await expect(play).toBeVisible();
+    await expect(stop).toBeHidden();
     await preview.tap();
     await expect(preview).toHaveAttribute("aria-pressed", "true");
+    await expect(stop).toBeVisible();
+    await expect(play).toBeHidden();
     await expect(summary).toContainText("Heart");
     await preview.tap();
     await expect(preview).toHaveAttribute("aria-pressed", "false");
-    await keys.getByRole("radio", { name: /^Nova/ }).tap();
+    await expect(play).toBeVisible();
+    await keys.getByRole("radio", { name: /^Nova/ }).locator("svg").tap();
     await expect(keys).toBeHidden();
     await expect(summary).toContainText("Nova");
     expect(await summary.locator("svg").innerHTML()).toBe(marks[1].dots);

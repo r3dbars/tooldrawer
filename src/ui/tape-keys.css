@@ -237,13 +237,16 @@
 
 /* Chat player. Keep the header controls within reach and the playback row in view. */
 @media screen {
-  #v-more{display:none}
+  #v-more,.dr-library{display:none}
+  body:not(.standalone):has([data-panel=voice]:not([hidden])) .dr-library{
+    display:block;min-height:44px;padding:0 8px;border:0;border-radius:10px;font:550 14px var(--sans);
+    background:var(--card-2);color:var(--text);cursor:pointer
+  }
   body:not(.standalone) #app:has([data-panel=voice]:not([hidden])){
     --pad:clamp(8px,3vw,16px);
     .hd{align-items:center;gap:0;padding:4px var(--pad)}
-    .brand{order:-1;margin-left:-6px}
-    .brand svg{width:24px;height:24px}
-    .intro{flex:1;min-width:0}
+    .brand{display:none}
+    .hd .intro{flex:1;min-width:0;padding:0;min-height:0}
     #toolSwitch{gap:3px;font-size:clamp(16px,4.8vw,20px)}
     #toolSwitchIcon,.tool-info{display:none}
     #v-more{display:block;order:1;flex:0 0 44px;height:44px;border:0;background:none;cursor:pointer;border-radius:10px}
@@ -287,25 +290,24 @@
 @media screen {
   body:not(.standalone) #app:has(#v-more) .voices{
     --gold:light-dark(#896400,#f5cc58);
-    .v-avatar,.hear svg{width:28px;height:28px;fill:currentColor;stroke:none;background:none;border-radius:0}
+    .v-avatar,.key svg{width:28px;height:28px;fill:currentColor;stroke:none;background:none;border-radius:0}
     .v-avatar{color:var(--gold)}
-    .note{text-align:center;color:var(--mute);font-size:12px;margin-top:10px}
     #v-keys{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:8px}
-    .voice-row{flex-direction:column-reverse;padding:0;border:0;background:var(--card-2);color:var(--text);border-radius:13px}
+    .voice-row{position:relative;padding:0;border:0;background:var(--card-2);color:var(--text);border-radius:13px}
     .voice-row:has([aria-checked=true]){background:var(--text);color:var(--card)}
-    .hear,#v-keys .key{width:100%;color:inherit;background:none;border-radius:12px}
-    .hear{height:46px}
-    #v-keys .key{align-items:center;gap:0;padding:0 2px 8px;min-height:44px}
+    #v-keys .key{align-items:center;gap:0;color:inherit;padding:9px 2px;min-height:90px}
+    .key svg{margin:0 clamp(0px,116px - 100%,36px) 6px 0}
+    .hear{position:absolute;right:1px;top:1px;width:44px;height:44px;color:inherit;background:none}
+    .hear svg{width:28px;height:28px;padding:6px;background:#8883;border-radius:50%;fill:currentColor}
+    .hear[aria-pressed=false] rect,.hear[aria-pressed=true] path{display:none}
+    .hear[aria-pressed=true] svg{color:var(--card);background:var(--text)}
+    .voice-row:has([aria-checked=true]) .hear[aria-pressed=true] svg{color:var(--text);background:var(--card)}
     .krow{display:none}
     .kname,.ktone{color:inherit;font-size:14px}
     .ktone{font-size:12px;line-height:1.4;opacity:.8}
-    .voice-row:has([aria-checked=true]) svg{color:light-dark(#f5cc58,#906600)}
-    .hear[aria-pressed=true]{box-shadow:inset 0 0 0 2px var(--gold)}
-    @media(hover:hover){.hear:hover,.key:hover{background:#8882}}
-    @media(prefers-reduced-motion:no-preference){
-      .hear[aria-pressed=true] svg{animation:voice-beat .45s ease-in-out infinite alternate}
-      @keyframes voice-beat{to{transform:scale(.83)}}
-    }
+    .voice-row:has([aria-checked=true]) .key svg{color:light-dark(#f5cc58,#906600)}
+    @media(hover:hover){.hear:hover svg{box-shadow:0 0 0 2px currentColor}.key:hover{background:#8882}}
+    @media(prefers-reduced-motion:no-preference){.hear:active svg{transform:scale(.92)}}
     @media(forced-colors:active){.key[aria-checked=true]{outline:2px solid Highlight}}
   }
   html:not([data-theme=dark]) body:not(.standalone) #app:has(#v-more) #v-wave{filter:invert(1)}

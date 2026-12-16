@@ -1724,12 +1724,6 @@ export function createVoiceTool({
     });
     return dots;
   }
-  if (chat) {
-    const hint = ce("div");
-    hint.className = "note";
-    hint.textContent = "Tap a symbol to listen. Tap a name to choose.";
-    keysEl.before(hint);
-  }
   const keyEls = voices.map((v) => {
     const b = ce("button");
     b.type = "button";
@@ -1756,7 +1750,10 @@ export function createVoiceTool({
     row.className = "voice-row";
     row.innerHTML = `<button type="button" class="hear" aria-pressed="false" aria-label="Hear ${v.name}">▶</button>`;
     const listen = row.firstChild;
-    if (chat) listen.innerHTML = '<svg viewBox="0 0 28 28" aria-hidden="true">'+emblem(v)+'</svg>';
+    if (chat) {
+      b.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 28 28" aria-hidden="true">'+emblem(v)+'</svg>');
+      listen.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5 14 8 5 13.5Z"/><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>';
+    }
     hearEls.push(listen);
     listen.onclick = () => auditions ? auditions.hear(v, listen) : showError("Voice previews are unavailable. Reload the page.");
     row.prepend(b);
@@ -1794,7 +1791,7 @@ export function createVoiceTool({
     }
     activeVoiceIdx = nextIdx;
     if (chat && activeVoiceIdx >= 0) {
-      const mark = hearEls[activeVoiceIdx].firstElementChild.cloneNode(true);
+      const mark = keyEls[activeVoiceIdx].firstElementChild.cloneNode(true);
       setAttr(mark, "class", "v-avatar");
       pickerSummary.firstElementChild.replaceWith(mark);
     }
@@ -1875,6 +1872,7 @@ export function createVoiceTool({
   // ---------- Speed ----------
   let lastSpeedHint = "";
   function syncSpeedHint() {
+    if (chat) return;
     const hint = curTotal
       ? `${activeTake ? "" : "≈ "}${fmt(curTotal / playSpeed)} at ${playSpeed}× · WAV stays at 1×`
       : "Playback speed";
@@ -1889,7 +1887,7 @@ export function createVoiceTool({
   setupSpeedKey(speed);
   speed.onchange = () => {
     playSpeed = Number(speed.value);
-    rateNote.textContent = `Listening at ${playSpeed}× · WAV saves at 1×`;
+    if (!chat) rateNote.textContent = `Listening at ${playSpeed}× · WAV saves at 1×`;
     audio.playbackRate = playSpeed;
     reportControl("speed");
     if (queue.playing) {

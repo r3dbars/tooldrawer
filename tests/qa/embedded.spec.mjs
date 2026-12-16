@@ -33,6 +33,11 @@ const calls = [
 ];
 
 
+async function openVoiceLibrary(frame) {
+  await frame.locator("#toolSwitch").click();
+  await frame.getByRole("button", { name: "Open ToolDrawer home library" }).click();
+}
+
 async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false) {
   const headers = { "User-Agent": host + "-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
@@ -224,7 +229,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     await connect(page, request, true);
     const events = await capture(page);
     const frame = page.frameLocator("iframe");
-    await frame.getByRole("button", { name: "Open ToolDrawer home" }).click();
+    await openVoiceLibrary(frame);
     await frame.getByText("Device & privacy").click();
     await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
     const result = await rpc(request, "tools/call", { name, arguments: args });
@@ -536,7 +541,7 @@ test("@voice @mcp ChatGPT reports blocked playback and recovers on the same reco
   await connect(page, request, false, "ChatGPT", null, "media-src 'self' https://tooldrawer.app");
   const frame = page.frameLocator("iframe");
   const events = await capture(page);
-  await frame.getByRole("button", { name: "Open ToolDrawer home" }).click();
+  await openVoiceLibrary(frame);
   await frame.getByText("Device & privacy").click();
   await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
   await frame.getByRole("button", { name: /Make a voiceover from a script/ }).click();
@@ -564,7 +569,7 @@ test("@voice @mcp ChatGPT reports blocked playback and recovers on the same reco
 test("@voice @mcp ChatGPT plays Nova without blob or data media URLs", async ({ page, request }) => {
   const frame = await restrictedVoice(page, request, true, false, "ChatGPT");
   const events = await capture(page);
-  await frame.getByRole("button", { name: "Open ToolDrawer home" }).click();
+  await openVoiceLibrary(frame);
   await frame.getByText("Device & privacy").click();
   expect(events).toEqual([]);
   await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
@@ -1036,7 +1041,7 @@ test("@voice @mcp @telemetry ChatGPT consent, Worker offer, playback, save and c
   await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
   const frame = page.frameLocator("iframe");
   const events = await capture(page);
-  await frame.getByRole("button",{name:"Open ToolDrawer home"}).click();
+  await openVoiceLibrary(frame);
   await frame.getByText("Device & privacy").click();
   const consent = frame.getByRole("checkbox",{name:/Share tool use/});
   await expect(consent).not.toBeChecked();
@@ -1078,7 +1083,7 @@ async function playAfterConsent(page, request) {
   await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
   await expect(frame.locator("#v-reader")).toHaveText(radio);
 
-  await frame.getByRole("button",{name:"Open ToolDrawer home"}).click();
+  await openVoiceLibrary(frame);
   await frame.getByText("Device & privacy").click();
   const consent = frame.getByRole("checkbox",{name:/Share tool use/});
   await expect(consent).not.toBeChecked();
@@ -1214,7 +1219,7 @@ for (const after of [true, false]) test("@voice @mcp @telemetry ChatGPT late con
     await expect(meta).toHaveText(voice);
   }
 
-  await frame.getByRole("button",{name:"Open ToolDrawer home"}).click();
+  await openVoiceLibrary(frame);
   await frame.getByText("Device & privacy").click();
   expect(events).toEqual([]);
   await frame.getByRole("checkbox",{name:/Share tool use/}).check();
@@ -1252,6 +1257,8 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
       notify("tool-result",offer);
     },{theme,offer});
     await expect(reader).toHaveText(text);
+    await expect(frame.locator(".hd .brand")).toBeHidden();
+    await expect(frame.locator("#toolSwitchName")).toHaveText("Text to Speech");
     await expect(frame.locator("#v-actions")).toBeHidden();
     await expect(frame.locator("#voiceModes")).toBeHidden();
     await expect(frame.locator("#sound")).toBeVisible();
@@ -1292,8 +1299,32 @@ for (const [host, theme, width] of [["Claude", "dark", 358], ["ChatGPT", "light"
     await frame.locator("#v-more").tap();
     await expect(frame.locator("#v-actions")).toBeHidden();
     expect(await page.evaluate(()=>window.sent)).toEqual([]);
-    await frame.getByRole("button", {name:"Open ToolDrawer home"}).tap();
+    await openVoiceLibrary(frame);
     await expect(frame.locator('main[data-panel="home"]')).toBeVisible();
     await expect(frame.locator("#v-more")).toBeHidden();
   });
 }
+
+test("@voice @mcp @compact-player speed stays under the same finger through every rate", async ({page, request}) => {
+  await page.setViewportSize({width: 390, height: 740});
+  await connect(page, request);
+  const frame = page.frameLocator("iframe");
+  const speed = frame.locator("#v-speed");
+  const play = frame.locator("#v-playBtn");
+  await expect(speed).toBeVisible();
+  for (const playing of [false, true]) {
+    if (playing) {
+      await play.tap();
+      await expect(play).toHaveAccessibleName("Pause");
+    }
+    const box = await speed.boundingBox();
+    for (const value of ["1.25×", "1.5×", "0.8×", "1×"]) {
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+      await expect(speed).toHaveText(value);
+      await expect(speed).toHaveAccessibleName("Playback speed: " + value);
+      await expect(frame.locator("#v-rate")).toBeHidden();
+      expect(await speed.getAttribute("title")).toBeNull();
+      expect(await speed.boundingBox()).toEqual(box);
+    }
+  }
+});

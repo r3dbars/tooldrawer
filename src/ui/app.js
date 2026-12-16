@@ -1056,6 +1056,16 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
       if (directoryBuild && state.standalone) history.pushState(null, "", "/claude/home");
       showLibrary();
     };
+    if (embedded && !directoryBuild) {
+      // Voice has no brand button. Keep favorites and privacy in the title menu.
+      const libraryBtn = document.createElement("button");
+      libraryBtn.type = "button";
+      libraryBtn.className = "dr-library";
+      libraryBtn.textContent = "Library";
+      libraryBtn.setAttribute("aria-label", "Open ToolDrawer home library");
+      libraryBtn.onclick = home.onclick;
+      drawerSearchBox.after(libraryBtn);
+    }
   }
   if (embedded) {
     connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse });
