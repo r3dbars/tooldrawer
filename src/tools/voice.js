@@ -1284,39 +1284,54 @@ export function createVoiceTool({
     recordVoiceSpeed("fallback");
   }
   // Chat text arrives before Play. Once the model is ready and idle, render
-  // its first sentence exactly as Play would, with no visible change. Play
-  // waits for a render in progress, then uses it if the sentence still matches.
+  // the start of its script exactly as Play would, with no visible change.
+  // Stop once the forecast shows Play can start at once and continue without
+  // a gap, or after LOOKAHEAD_S of speech. On a fast device that is the first
+  // sentence. Play stops the look-ahead after the sentence in progress and
+  // uses each rendered sentence that still matches its script.
+  const LOOKAHEAD_S = 30;
   function lookAhead() {
+    if (ahead?.settled && (ahead.voice !== curVoice.id || ahead.model !== modelSelect.value ||
+        ahead.texts[0] !== splitSentences(curText)[0])) ahead = null;
     if (ahead || restricted || curVoice.quick || !engine.ready || preparation || isSynth || activeTake ||
         container.hidden || document.hidden || chatDraft === undefined || curText !== chatDraft || scriptId()) return;
-    const sentences = splitSentences(curText);
-    const texts = sentences.slice(0, 1);
+    const texts = splitSentences(curText);
     const voice = curVoice.id, model = modelSelect.value;
     if (!texts.length) return;
     for (const take of takeCache.values()) {
       if (take.model === model && take.voice === voice && take.segs.some(seg => seg.text === texts[0])) return;
     }
-    const entry = ahead = { texts, voice, model, outs: [] };
-    entry.done = (async () => {
-      for (const text of texts) {
-        const started = performance.now();
-        const out = await engine.run({ text, voice }, event => {
-          if (event.phase === "fallback") fallbackToCPU();
-        });
-        const compute = performance.now() - started;
-        // A GPU failure moved to the CPU model. Play renders with that one.
-        if (modelSelect.value !== model) return;
-        entry.outs.push({ out, compute });
-        recordVoiceSpeed(model, compute, out.audio.byteLength / (2 * out.sampling_rate));
-        if (ahead !== entry) return;
-      }
-    })().catch(err => {
+    const entry = ahead = { texts, voice, model, chat: chatDraft, runs: [], count: 0 };
+    const plan = new Forecast(texts.map(s => s.length));
+    const current = () => ahead === entry && !entry.stop && curText === chatDraft && chatDraft === entry.chat &&
+      voice === curVoice.id && model === modelSelect.value && !container.hidden && !document.hidden;
+    const report = err => {
       if (err?.name !== "AbortError") failed(voiceFailStage(err, engine.ready ? "infer" : "load"), err);
-    }).finally(() => {
+    };
+    entry.done = (async () => {
+      let rendered = 0;
+      for (let i = 0; i < texts.length; i++) {
+        if (i && (!current() || rendered >= LOOKAHEAD_S || plan.canStart(rendered, playSpeed, 0))) return;
+        const started = performance.now();
+        // A GPU failure moves to the CPU model. Play renders with that one.
+        const result = await (entry.runs[i] = engine.run({ text: texts[i], voice }, event => {
+          if (event.phase === "fallback") fallbackToCPU();
+        }).then(out => modelSelect.value === model ? { out, compute: performance.now() - started } : null,
+          err => { report(err); return null; }));
+        if (!result) return;
+        entry.count++;
+        const seconds = result.out.audio.byteLength / (2 * result.out.sampling_rate);
+        recordVoiceSpeed(model, result.compute, seconds);
+        plan.record(seconds, result.compute / 1000, false);
+        rendered += seconds;
+      }
+    })().catch(report).finally(() => {
+      entry.settled = true;
       if (ahead !== entry) return;
       // Drop a failure. A newer chat request may have arrived meanwhile.
-      if (!entry.outs.length) ahead = null;
-      else if (curText !== chatDraft || texts[0] !== splitSentences(curText)[0] || voice !== curVoice.id) {
+      if (!entry.count) ahead = null;
+      if (curText !== chatDraft || chatDraft !== entry.chat || texts[0] !== splitSentences(curText)[0] ||
+          voice !== curVoice.id) {
         ahead = null;
         lookAhead();
       }
@@ -1472,6 +1487,8 @@ export function createVoiceTool({
     if (autoPlay && isChatGPT?.()) queue.unlock();
     else if (autoPlay && !selected?.clips) unlockAudioGesture();
     setSynthesizingVisual(true);
+    // Let a look-ahead finish only the sentence it is rendering.
+    if (ahead) ahead.stop = true;
     clearTimeout(releaseTimer);
     const job = ++revision;
     // Reuse the exact boundaries displayed in the reader even after a late host handshake.
@@ -1491,6 +1508,7 @@ export function createVoiceTool({
       });
     }
     const unlocking = plan && !native && queue.unlock();
+    let head;
 
     try {
       const request = script && (clipRequest = selected?.controller ?? new AbortController());
@@ -1501,13 +1519,10 @@ export function createVoiceTool({
       clipRequest = null;
       if (!clips) await selection;
       if (job !== revision) return null;
-      // The engine runs one request at a time. Let a look-ahead finish first.
-      const head = !clips && ahead;
-      if (head) {
-        ahead = null;
-        await head.done;
-        if (job !== revision) return null;
-      }
+      // The engine runs one request at a time. Take each look-ahead sentence
+      // as it arrives, and wait for the look-ahead before rendering anew.
+      head = !clips && ahead;
+      if (head) ahead = null;
       const voice = curVoice;
       clearTimeout(progressTimer);
       if (!sentences.length) throw Object.assign(new Error("Add some words first."), { code: "empty_input" });
@@ -1570,8 +1585,19 @@ export function createVoiceTool({
           }
         };
         const match = reuse.get(sentences[i]);
-        const early = !clips && !match && head && head.texts[i] === sentences[i] && head.outs[i] &&
-          head.voice === voice.id && head.model === model && !voice.quick ? head.outs[i] : null;
+        const pending = !clips && !match && head && head.texts[i] === sentences[i] && head.runs[i] &&
+          head.voice === voice.id && head.model === model && !voice.quick ? head.runs[i] : null;
+        const early = pending && await pending;
+        if (job !== revision) return null;
+        if (head && !clips && !match && !early) {
+          await head.done;
+          if (job !== revision) return null;
+          // The look-ahead's GPU render failed over to the CPU model.
+          if (pending && modelSelect.value !== head.model) {
+            stats.fallback = true;
+            compute = 0;
+          }
+        }
         let before = compute;
         if (!native && !clips && !match && !early && (preparation || !engine.ready)) {
           const t = performance.now();
@@ -1673,6 +1699,10 @@ export function createVoiceTool({
         }
       }
 
+      // Never leave a look-ahead render running into the next request.
+      if (head) await head.done;
+      if (job !== revision) return null;
+
       // Keep a compact waveform, not a full copy of the audio per cached take.
       const peaks = new Float32Array(peakOffset);
       let pos = 0;
@@ -1756,6 +1786,8 @@ export function createVoiceTool({
       }
       return take;
     } catch (err) {
+      // Leave the engine idle for a retry.
+      if (head) await head.done;
       if (job !== revision) return null;
       // Report the original error before it becomes a sentence for the person.
       failed(voiceFailStage(err, stats.stage === "output" ? "output" : !sentences.length ? "run" :
