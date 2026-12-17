@@ -332,7 +332,7 @@ const actions = {
   artifact: ["restored"],
   page_viewed: ["home", "app", "panel", "tools", "docs", "support", "terms", "privacy", "pro", "compare-apps"],
   demo: ["shown", "failed", "loading-model", "working", "playing", "done", "error"],
-  voice_load: ["loading", "buffered", "progress", "ready", "load_failed", "cancelled"],
+  voice_load: ["loading", "compressed", "buffered", "progress", "ready", "load_failed", "cancelled"],
   interaction: ["file_picked", "file_dropped", "paste", "edited", "option_changed", "button", "link", "expanded", "collapsed"],
   lifecycle: ["hidden", "visible", "offline", "online", "exit", "restored"],
   action_taken: [

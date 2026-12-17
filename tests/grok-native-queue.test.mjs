@@ -83,3 +83,25 @@ test("Grok iPhone cancellation invalidates pending playback and denied play stay
   await tick();
   assert.equal(media.starts.length,1);
 });
+
+test("a short Grok opening hands off to ready phrases without a false stall", async t => {
+  const {queue, media, events} = fixture(t);
+  const parts = [{...part(0),end:1}];
+  queue.start(parts,1.5);
+  await tick();
+  for (let i=1;i<=2;i++) {
+    const phrase = part(i);
+    parts.push({...phrase,start:phrase.start-3,end:phrase.end-3});
+    queue.append();
+  }
+  media.end();
+  await tick();
+  assert.equal(queue.time,1);
+  assert.equal(media.starts.length,2);
+  assert.equal(media.starts[1][1],1.5);
+  assert.deepEqual(events,[]);
+  media.end();
+  await tick();
+  assert.equal(queue.offset,9);
+  assert.deepEqual(events,["drain"]);
+});

@@ -26,10 +26,12 @@ export const test = base.extend({
   modelOrigin: [async ({}, use) => {
     if (process.env.QA_MODEL_CACHE !== "1") return use(null);
     const server = createServer((req, res) => {
-      const path = "dist/qa-models" + req.url;
-      if (!/^\/[0-9a-f]{64}\.bin$/.test(req.url) || !existsSync(path)) return res.writeHead(404).end();
+      const compressed = process.env.QA_VOICE_GZIP === "1" && req.url.endsWith(".bin.gz");
+      const path = (compressed ? "dist/voice-model" : "dist/qa-models") + req.url;
+      if (!/^\/[0-9a-f]{64}\.bin(?:\.gz)?$/.test(req.url) || !existsSync(path)) return res.writeHead(404).end();
       res.writeHead(200, {
         "content-length": statSync(path).size,
+        ...(compressed ? {"content-encoding":"gzip"} : {}),
         "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin",
       });
       const stream = createReadStream(path);
@@ -43,9 +45,10 @@ export const test = base.extend({
   }, { scope: "worker" }],
   page: async ({ page, modelOrigin }, use, info) => {
     if (modelOrigin) {
-      await page.context().route(/^https:\/\/models\.tooldrawer\.app\/v1\/[0-9a-f]{64}\.bin$/, route => {
+      await page.context().route(/^https:\/\/models\.tooldrawer\.app\/v1\/[0-9a-f]{64}\.bin(?:\.gz)?$/, route => {
         const path = new URL(route.request().url()).pathname.slice(3);
-        if (route.request().method() !== "GET" || !existsSync("dist/qa-models" + path)) return route.fallback();
+        const compressed = process.env.QA_VOICE_GZIP === "1" && path.endsWith(".bin.gz");
+        if (route.request().method() !== "GET" || !existsSync((compressed ? "dist/voice-model" : "dist/qa-models") + path)) return route.fallback();
         return route.fulfill({ status: 302, headers: {
           "access-control-allow-origin": "*", location: modelOrigin + path,
         } });

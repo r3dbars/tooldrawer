@@ -1,5 +1,5 @@
 import { playbackKeys, progressTrack, setProgressFill, flashDone } from "../ui/components/controls.js";
-import { normalizeText, splitSentences } from "./voice-sentences.js";
+import { normalizeText, splitSentences, splitOpeningClause } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 export { KOKORO_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
@@ -560,7 +560,9 @@ export function createVoiceTool({
   // ---------- Preview timeline (before synthesis) ----------
   function buildPreviewTimeline() {
     const v = curVoice;
-    const sents = splitSentences(curText);
+    let sents = splitSentences(curText);
+    if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !scriptId())
+      sents = splitOpeningClause(sents);
     const segs = new Array(sents.length);
     const invRate = 1 / (CPS * v.rate);
     const seedBase = v.seed * 7919;
@@ -1174,7 +1176,7 @@ export function createVoiceTool({
     if (preparation?.background && (activeTake || isSynth || scriptId())) return;
     const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.gpu ? 326 : 92)));
     const label = event.phase === "fallback" ? "Trying another way…" :
-      event.phase === "buffered-download" ? "Loading voice · 92 MB…" :
+      event.phase === "buffered-download" ? (event.compressed ? "Loading voice · 62 MB…" : "Loading voice · 92 MB…") :
       pct ? "Loading voice · " + pct + "%" : "Preparing voice…";
     deckHeader.hidden = false;
     cancelBtn.hidden = false;
@@ -1384,12 +1386,13 @@ export function createVoiceTool({
     setSynthesizingVisual(true);
     clearTimeout(releaseTimer);
     const job = ++revision;
-    const sentences = splitSentences(raw);
+    // Reuse the exact boundaries displayed in the reader even after a late host handshake.
+    const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
+    const sentences = native ? curSegs.map(seg => seg.text) : splitSentences(raw);
     // Start playback after the first sentence once the forecast shows the rest
     // will keep up. A script of two sentences gains as much as a longer one.
     let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 2
       ? new Forecast(sentences.map(s => s.length)) : null;
-    const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
     if (native && queue instanceof SpeechQueue) {
       queue = grokVoice.nativeQueue(audio, encodeWav, drained, () => {
         if (!stream) return;
@@ -1449,7 +1452,7 @@ export function createVoiceTool({
             loading = true;
             loadEvent("loading");
           }
-          if (event.phase === "buffered-download") loadEvent("buffered");
+          if (event.phase === "buffered-download") loadEvent(event.compressed ? "compressed" : "buffered");
           if (event.phase === "fallback") {
             stats.fallback = true;
             before = compute = 0;
@@ -2125,7 +2128,7 @@ export function createVoiceTool({
 
   function enterEdit() {
     device?.stop();
-    if (typeof __SITE_BUILD__ === "undefined" && grokPhone()) grokVoice.hintVoice();
+    if (typeof __SITE_BUILD__ === "undefined" && grokPhone() && !deferVoiceDownload()) grokVoice.hintVoice();
     cancelSynthesis(!!preparation?.background);
     pausePlayback();
     const h = reader.offsetHeight;

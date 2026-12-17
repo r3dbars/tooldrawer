@@ -1544,10 +1544,11 @@ test("@connectors @voice Grok Bot iPhone preserves the article when the inline r
 
 test("@connectors @voice Grok Bot iPhone reads custom text with the selected voice inside the main player", async ({page,request}) => {
   test.setTimeout(300000);
-  const text = "The river is open again. The first fish returned in June. The children plan to return next year. A yellow boat crossed the lake.";
+  const text = "The river is open again after many years of waiting, and the first fish returned on a sunny morning in June. The children plan to return next year. A yellow boat crossed the lake.";
   await page.addInitScript(() => {
     Object.defineProperty(navigator,"userAgent",{value:"iPhone"});
     Object.defineProperty(navigator,"gpu",{value:undefined});
+    Object.defineProperty(crypto,"subtle",{value:undefined});
     Object.defineProperty(window,"speechSynthesis",{value:undefined});
   });
   const worker=await memoryWorker();
@@ -1605,6 +1606,7 @@ test("@connectors @voice Grok Bot iPhone reads custom text with the selected voi
   await editor.fill(text);
   await frame.locator("body").evaluate(()=>{ window.takes=[]; window.sound=null; });
   await play.click();
+  await expect(frame.locator("#v-reader .sent").first()).toHaveText("The river is open again after many years of waiting,");
   const state=()=>frame.locator("body").evaluate(()=>{
     if(!document.querySelector("#v-alternate").hidden)throw Error(document.querySelector("#v-alternate").innerText);
     return window.sound?.currentTime || 0;
@@ -1631,6 +1633,11 @@ test("@connectors @voice Grok Bot iPhone reads custom text with the selected voi
   expect(await frame.locator("body").evaluate(()=>window.sound.playbackRate)).toBe(1.5);
   const reports = name => worker.rows.filter(row=>row.event===name).map(row=>row.properties);
   await expect.poll(()=>reports("td_voice_load")).toContainEqual(expect.objectContaining({action:"ready",mb:92}));
+  if (process.env.QA_VOICE_GZIP === "1") {
+    expect(weights.filter(url=>url.endsWith(".gz"))).toHaveLength(1);
+    expect(reports("td_voice_load").map(e=>e.action)).toContain("compressed");
+    expect(reports("td_voice_load").map(e=>e.action)).not.toContain("buffered");
+  }
   expect(reports("td_run_finished")).toContainEqual(expect.objectContaining({
     action:"ready",backend:"javascript",download_ms:expect.any(Number),init_ms:expect.any(Number)}));
   await expect.poll(()=>frame.locator("body").evaluate(()=>window.sound.ended),{timeout:40000}).toBe(true);

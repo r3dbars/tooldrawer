@@ -60,6 +60,18 @@ try {
         window.player = this;
       }
     };
+    // Warm takes can finish entirely on the streaming player. Observe the
+    // audio clock crossing a non-silent speech buffer, not just the final WAV.
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (when = 0, ...rest) {
+      const result = start.call(this, when, ...rest);
+      const buffer = this.buffer;
+      if (buffer?.sampleRate === 24000 && buffer.duration > .1 &&
+          buffer.getChannelData(0).some(x => Math.abs(x) > .001)) {
+        window.speechSource ??= {context:this.context, when};
+      }
+      return result;
+    };
     window.longTasks = [];
     new PerformanceObserver(list => window.longTasks.push(...list.getEntries()))
       .observe({ type: "longtask" });
@@ -87,10 +99,11 @@ try {
         const now = performance.now();
         const audio = window.player;
         // Exclude the silent data-URL unlock clip. Chrome itself stays muted.
-        if (voice && audio?.currentSrc.startsWith("blob:") && !audio.paused &&
-            !audio.muted && audio.volume > 0 && audio.currentTime > 0) {
-          window.firstPlaybackMs ??= Math.round(now - start);
-        }
+        const stream = window.speechSource;
+        const streaming = stream?.context.state === "running" && stream.context.currentTime > stream.when;
+        const playingWav = audio?.currentSrc.startsWith("blob:") && !audio.paused &&
+          !audio.muted && audio.volume > 0 && audio.currentTime > 0;
+        if (voice && (streaming || playingWav)) window.firstPlaybackMs ??= Math.round(now - start);
         const error = document.querySelector(".err:not([hidden])");
         if (error || document.querySelector(done)) window.doneAt ??= now;
         if (!window.doneAt) return false;

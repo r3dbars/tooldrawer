@@ -66,13 +66,34 @@ export async function downloadModel(spec, signal, progress) {
   return bytes;
 }
 
+// HTTP decoding precedes native integrity verification. Pin both representations
+// to the same original ONNX bytes, even in cards without Web Crypto.
+export async function compressedModel(spec, signal, progress) {
+  const read = async url => {
+    if (globalThis.crypto?.subtle) return downloadModel({...spec, url}, signal, progress);
+    progress({phase:"buffered-download", compressed:url !== spec.url});
+    return verifiedAsset({...spec, url}, signal);
+  };
+  try {
+    return await read(spec.url + ".gz");
+  } catch {
+    signal.throwIfAborted();
+    return read(spec.url);
+  }
+}
+
 async function asset(name, signal, progress) {
   const spec = assetSpec(name);
+  if (progress && signal && files[name].gzip) return compressedModel(spec, signal, progress);
   if (progress) {
     if (signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, progress);
     progress({phase:"buffered-download"});
   }
-  const response = await fetch(spec.url, signal ? {...spec.options, signal} : spec.options);
+  return verifiedAsset(spec, signal);
+}
+
+async function verifiedAsset(spec, signal) {
+  const response = await fetch(spec.url, signal ? {...spec.options, signal, referrerPolicy:"no-referrer"} : spec.options);
   if (!response.ok) throw Error("Model download failed");
   const bytes = new Uint8Array(await response.arrayBuffer());
   if (bytes.length !== spec.bytes) throw Error("Model download incomplete");

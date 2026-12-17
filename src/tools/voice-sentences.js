@@ -49,3 +49,18 @@ export function splitSentences(text) {
   push(start, clean.length);
   return out;
 }
+
+// In the workerless player the first complete utterance gates playback.
+// Split once at a balanced pause, leaving short openers and quoted speech intact.
+export function splitOpeningClause(parts) {
+  const first = parts[0];
+  if (!first || first.length < 90 || /["“”()[\]]/.test(first)) return parts;
+  for (const m of first.matchAll(/[,;:—] /g)) {
+    const cut = m.index + 1;
+    if (cut < first.length * .45 || cut > first.length * .6) continue;
+    const left = first.slice(0, cut), right = first.slice(cut + 1);
+    if ([left,right].every(s => (s.match(/[a-z]+/gi) || []).length >= 4))
+      return [left, right, ...parts.slice(1)];
+  }
+  return parts;
+}

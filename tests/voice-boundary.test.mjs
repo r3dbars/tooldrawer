@@ -57,3 +57,25 @@ test("the shipped splitter handles titles and retains every spoken word in the c
     assert.ok(parts.every(s => s.length <= 220));
   }
 });
+
+import { splitOpeningClause } from "../src/tools/voice-sentences.js";
+import { Forecast } from "../src/tools/voice-stream.mjs";
+
+test("the iPhone opening pause retains all words and leaves enough audio for the next phrase", () => {
+  const first = "The river is open again after many years of waiting,";
+  const second = "and the first fish returned on a sunny morning in June.";
+  const text = first + " " + second + " The children plan to return next year.";
+  const parts = splitOpeningClause(splitSentences(text));
+  assert.deepEqual(parts,[first,second,"The children plan to return next year."]);
+  const plan = new Forecast(parts.map(s=>s.length));
+  plan.record(3.5,1.75,false);
+  assert.equal(plan.canStart(3.5,1,0),true);
+  assert.equal(plan.canStart(3.5,2,0),false);
+  for (const sentence of [first, "Earlier, " + first.slice(0,-1) + " " + second,
+    first.replace(",", " 1,000") + " " + second, "“" + first + " " + second + "”"]) {
+    const original = splitSentences(sentence);
+    assert.deepEqual(splitOpeningClause(original), original);
+  }
+  for (const {text} of corpus)
+    assert.equal(splitOpeningClause(splitSentences(text)).join(" "), text.replace(/\s+/g," ").trim());
+});

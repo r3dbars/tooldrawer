@@ -340,6 +340,8 @@ async function runBuild() {
     if (/\.(?:m?js|html|css|json|svg)$/.test(file))
       digest.update(file).update("\0").update(fs.readFileSync(path.join(root, file))).update("\0");
   }
+  const gzipVoice = process.env.QA_VOICE_GZIP === "1";
+  if (gzipVoice) digest.update("gzip-voice");
   const appBuild = digest.digest("hex").slice(0, 12);
 
   // Spawn worker threads immediately so terser/acorn imports overlap with Bun.build and CSS/HTML prep.
@@ -395,6 +397,7 @@ async function runBuild() {
         sha256: modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[name].sha256,
       });
     }
+    if (gzipVoice) kokoroLocalFiles["onnx/model_quantized.onnx"].gzip = true;
     const kokoroLocalManifest = manifestPlugin(null, "kokoro-local", {
       stripExamplePrompt: false,
       customContents: `export default ${JSON.stringify({ "Kokoro-82M-v1.0-ONNX": { files: kokoroLocalFiles } })}`,

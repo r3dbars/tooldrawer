@@ -142,3 +142,18 @@ Run `npm run qa:lab` with the same prerequisites as the full browser suite. The 
 For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Linux uses X11 and Vulkan. Allow about 326 MB for the accelerated voice model on the first run. Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
 
 The hardware test records adapter information, rejects software fallback, checks the engine after export, validates non-silent PCM, and transcribes the saved WAV. Inspect the Playwright attachments alongside the commit ID. A GPU pass covers speech generation only.
+
+### Grok iPhone voice startup
+
+The simulated iPhone test uses the built card, an opaque frame with no Web Crypto, and real local speech. It types a short sentence, then replaces it with an article whose opening has a natural pause. It checks both WAVs by transcribing them, exercises pause and 1.5× resume, and checks the model request starts only after Play.
+
+For a local test of the compressed model, populate the QA cache first with `npm run models -- --cache`. Then run
+
+```sh
+node scripts/pack-voice.mjs
+QA_MODEL_CACHE=1 QA_VOICE_GZIP=1 npm run qa -- --grep 'Grok Bot iPhone reads custom'
+```
+
+The packer verifies the original SHA-256 and the decompressed result before writing under `dist/voice-model/`. The QA server serves the gzip representation with `Content-Encoding: gzip`. Native fetch integrity checks the decoded bytes against the original model. A `compressed` load milestone followed by `buffered` indicates a retry on the original URL. The ready size is the decoded model size.
+
+The gzip switch is for local testing. A public rollout needs the corresponding immutable `v1/<original-sha256>.bin.gz` object on the existing model mirror with gzip encoding and the same CORS policy. Verify the decoded digest from the mirror before enabling that URL in normal builds. Keep the original object available for older cards and fallback. For the real phone check, follow [device QA](device-qa.md).
