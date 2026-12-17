@@ -505,13 +505,24 @@ async function runBuild() {
       },
     };
 
+    // The full chat resource uses the same small App as the directory resource
+    // (src/ui/directory-app.js, compared with the SDK App in
+    // tests/directory-app.test.mjs), so the SDK protocol layer and its schema
+    // library ship in neither self-contained chat document.
+    const liteChatApp = {
+      name: "lite-chat-app",
+      setup(build) {
+        build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({ path: path.join(root, "src/ui/directory-app.js") }));
+      },
+    };
+
     const buildChat = (define) => {
       const focused = define.__DIRECTORY_BUILD__ === "true";
       return Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
         define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [focused ? dirManifest : compactManifest, compactMcpClient, ...(focused ? [directoryPrune] : [])],
+        plugins: [focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
       });
     };
 
@@ -568,6 +579,21 @@ export function loadTool(id) {
       },
     };
 
+    // The voice-engine frame never starts metrics (src/ui/voice-engine.js does
+    // not call startMetrics), so its reports stay in a frame-local log that
+    // nothing reads and nothing is sent. Give the frame no-op stand-ins instead
+    // of bundling the reporting client, its vocabularies and the control registry.
+    const frameMetrics = {
+      name: "frame-metrics",
+      setup(build) {
+        build.onResolve({ filter: /\/ui\/metrics\.js$/ }, () => ({ path: "frame-metrics", namespace: "frame-metrics" }));
+        build.onLoad({ filter: /.*/, namespace: "frame-metrics" }, () => ({
+          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,modelTimer=()=>({mark:n,fail:n,done:n});",
+          loader: "js",
+        }));
+      },
+    };
+
     // Launch all six Bun builds concurrently while preparing CSS/HTML assets on the main thread.
     const buildsPromise = Promise.all([
       Bun.build({
@@ -585,7 +611,7 @@ export function loadTool(id) {
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/ui/voice-engine.js")],
-        plugins: [kokoroManifest],
+        plugins: [kokoroManifest, frameMetrics],
         target: "browser", minify: true, write: false,
       }),
       Bun.build({

@@ -1,10 +1,9 @@
 // Shared, bounded telemetry vocabulary for the browser and the Worker.
 // Every label here is a fixed developer constant. Nothing in this file may be
 // derived from what a person typed, picked, recorded or linked.
-import { CONTROLS } from "./controls/index.js";
+// Control IDs live in ./controls/index.js. Import them from there so bundles
+// that only classify errors do not carry the control registry.
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
-
-export { CONTROLS };
 
 // Error constructor or DOMException names we expect. Anything else is "other".
 export const ERROR_NAMES = [

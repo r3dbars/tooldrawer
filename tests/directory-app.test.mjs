@@ -1,4 +1,5 @@
-// The directory resource replaces the ext-apps App with src/ui/directory-app.js.
+// Both chat resources (UI_HTML and DIRECTORY_HTML) replace the ext-apps App with
+// src/ui/directory-app.js.
 // Check that it accepts, rejects and transforms the same host data as the SDK
 // schemas, and that both Apps send and dispatch the same things for the same
 // host traffic.

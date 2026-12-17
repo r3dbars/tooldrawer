@@ -1,7 +1,7 @@
 // Minimal same-origin MCP Apps client used only by website demo panels
 // (homepage chat examples and /compare-apps) talking to our own bridge.js / host.client.js.
-// External MCP hosts continue using @modelcontextprotocol/ext-apps (UI_HTML)
-// and directory-app.js (DIRECTORY_HTML). watchPanel below serves both clients.
+// External MCP hosts use directory-app.js (UI_HTML and DIRECTORY_HTML), which
+// matches the @modelcontextprotocol/ext-apps App. watchPanel below serves both clients.
 const EVENTS = {
   "ui/notifications/tool-input": "toolinput",
   "ui/notifications/tool-result": "toolresult",
