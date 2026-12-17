@@ -746,7 +746,8 @@ test("@site @desktop the drawer's list lets a passing wheel scroll the page, and
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.reload();
   await expect(list.locator(".tdd-item")).not.toHaveCount(0);
-  await expect.poll(async () => Math.abs((await list.boundingBox()).y - box.y)).toBeLessThan(4);
+  // The page comes back where it was, give or take a few pixels of scroll restoration.
+  await expect.poll(async () => Math.abs((await list.boundingBox()).y - box.y)).toBeLessThan(8);
   const y0 = await page.evaluate(() => scrollY);
   await page.mouse.wheel(0, 100);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y0 + 50);

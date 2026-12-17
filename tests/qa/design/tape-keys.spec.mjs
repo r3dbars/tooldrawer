@@ -49,16 +49,29 @@ test("@voice tape keys respond to touch and keyboard without changing speech vol
   await page.waitForTimeout(600);
   expect(await travel()).toBe(6);
   expect(await page.evaluate(() => getSelection().toString())).toBe("");
-  expect((await sounds()).map(s => s.length)).toEqual([200]);
+  // A finger on a key may be the start of a scroll: the key goes down, but sounds only when the
+  // finger lifts as a tap, press and release together.
+  expect(await sounds()).toEqual([]);
   await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await expect.poll(travel).toBe(0);
-  expect((await sounds()).map(s => s.length)).toEqual([100]);
+  await expect.poll(() => page.evaluate(() => effects.length)).toBe(2);
+  expect((await sounds()).map(s => s.length)).toEqual([200, 100]);
   await expect(play).toHaveAccessibleName("Pause");
   await checkFace();
   expect(await page.evaluate(() => player.volume)).toBe(1);
   await play.tap();
   await expect.poll(() => page.evaluate(() => effects.length)).toBe(2);
   expect((await sounds()).map(s => s.length)).toEqual([200, 100]);
+  // A touch the browser takes for a scroll makes no sound and does nothing.
+  const name = await play.getAttribute("aria-label");
+  await client.send("Input.dispatchTouchEvent", {
+    type: "touchStart", touchPoints: [{ x: box.x + 20, y: box.y + 20 }],
+  });
+  await client.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+  await expect.poll(travel).toBe(0);
+  await page.waitForTimeout(200);
+  expect(await sounds()).toEqual([]);
+  expect(await play.getAttribute("aria-label")).toBe(name);
   await page.emulateMedia({ reducedMotion: "reduce" });
   await play.focus();
   await page.keyboard.down("Space");

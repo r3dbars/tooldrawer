@@ -2053,6 +2053,9 @@ document.addEventListener('focusin', (ev) => {
   if (focusedIn || !from || TAB.back || now() - TAB.at > 250) return;
   if (threadEl.compareDocumentPosition(ev.target) & Node.DOCUMENT_POSITION_FOLLOWING) tabOn(from);
 }, true);
+// A click on the page moves where Tab starts from, even on text that takes no focus: forget the
+// thread's last focus so the next Tab goes on from there. A click in a panel sets it again.
+document.addEventListener('pointerdown', () => { focusedIn = null; }, true);
 const TABBABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, iframe, [tabindex]:not([tabindex="-1"])';
 function tabOn(from) {
   const m = demo.find((x) => x.el.contains(from));
