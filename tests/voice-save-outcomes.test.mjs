@@ -168,6 +168,7 @@ function setup(t, respond, canDownload = true) {
   };
 }
 
+const submitted = ["requested", "dialog_opened", "approved", "host_requested"];
 const bytes = Buffer.alloc(1_500_000, Buffer.from("RIFF\0\0\0\0WAVEfmt "));
 const wav = () => new Blob([bytes], { type: "audio/wav" });
 const NAME = "tooldrawer-synthetic.wav";
@@ -195,17 +196,28 @@ function assertFinished(event, action, encoded) {
   else assert.equal(event.encode_ms, undefined);
 }
 
+function assertSaveSequence(events, outcome) {
+  assert.deepEqual(events.map(e => e.action), [...submitted, outcome]);
+  const [requested, prompt, approved, sent, result] = events;
+  assertRequested(requested);
+  assertFinished(prompt, "dialog_opened", false);
+  assertFinished(approved, "approved", false);
+  assertFinished(sent, "host_requested", true);
+  assertFinished(result, outcome, true);
+}
+
 test("declining consent reports declined without reading or sending the WAV", async t => {
   const host = setup(t);
   const saved = save(wav(), NAME);
   assert.deepEqual(host.controls(), ["Close", "Save via chat app"]);
   assert.equal(document.activeElement.textContent, "Close", "Close must hold focus, not Save");
   assert.match(host.message(), new RegExp(`receive the contents of ${NAME.replaceAll(".", "\\.")} for download`));
-  assert.deepEqual(host.exports().map(e => e.action), ["requested"], "requested is reported before consent");
+  assert.deepEqual(host.exports().map(e => e.action), ["requested","dialog_opened"], "only the prompt is reported before consent");
   host.click("Close");
   assert.equal(await saved, false);
-  const [requested, declined, ...rest] = host.exports();
+  const [requested, prompt, declined, ...rest] = host.exports();
   assertRequested(requested);
+  assertFinished(prompt, "dialog_opened", false);
   assertFinished(declined, "declined", false);
   assert.deepEqual(rest, []);
   assert.deepEqual(host.reads, []);
@@ -228,14 +240,11 @@ test("host refusal reports failed, sends one exact copy and offers only a browse
   assert.equal(host.message(), "Download did not finish. You can try again. " + BROWSER);
   assert.deepEqual(host.controls(), ["Open tool", "Close"], "no in-dialog retry without new consent");
   assert.equal(host.link().href, "https://tooldrawer.app/voice");
-  assert.deepEqual(host.exports(false).map(e => e.action), ["requested", "failed"]);
+  assert.deepEqual(host.exports(false).map(e => e.action), [...submitted, "failed"]);
   host.click("Close");
   assert.equal(await saved, false);
   assert.equal(options.signal.aborted, true, "finished saves abort their signal");
-  const [requested, failed, ...rest] = host.exports();
-  assertRequested(requested);
-  assertFinished(failed, "failed", true);
-  assert.deepEqual(rest, []);
+  assertSaveSequence(host.exports(), "failed");
   assert.equal(host.calls.length, 1);
   assert.deepEqual(host.dialogs(), []);
 });
@@ -255,10 +264,10 @@ test("a host rejection without an error object still reports one failure before 
   const host = setup(t, call => call.reject(null));
   const saved = save(wav(), NAME);
   await host.click("Save via chat app");
-  assert.deepEqual(host.exports(false).map(e => e.action), ["requested", "failed"]);
+  assert.deepEqual(host.exports(false).map(e => e.action), [...submitted, "failed"]);
   host.click("Close");
   assert.equal(await saved, false);
-  assert.equal(host.exports().length, 2);
+  assert.equal(host.exports().length, submitted.length + 1);
 });
 
 test("an unanswered host times out at 60 s and warns to check Downloads before retrying", async t => {
@@ -276,7 +285,7 @@ test("an unanswered host times out at 60 s and warns to check Downloads before r
   t.mock.timers.tick(59999);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(host.message(), WAITING, "timed out early");
-  assert.deepEqual(host.exports(false).map(e => e.action), ["requested"]);
+  assert.deepEqual(host.exports(false).map(e => e.action), submitted);
   t.mock.timers.tick(1);
   await download;
   assert.equal(host.message(), "The chat app did not confirm the save. Check Downloads before retrying. " + BROWSER);
@@ -284,17 +293,14 @@ test("an unanswered host times out at 60 s and warns to check Downloads before r
   // A user can abandon the panel without ever closing this dialog. No pagehide
   // or timer advance should be necessary to send the outcome.
   const sent = host.exports(false);
-  assert.deepEqual(sent.map(e => e.action), ["requested", "timeout"]);
+  assert.deepEqual(sent.map(e => e.action), [...submitted, "timeout"]);
   assert.equal(host.dialogs()[0].open, true);
   assert.equal(await save(wav(), NAME), false, "still waiting for dismissal");
   t.mock.timers.tick(10000);
   host.click("Close");
   assert.equal(await saved, false);
   assert.deepEqual(host.exports(), sent, "closing must not change or repeat the timeout");
-  const [requested, timeout, ...rest] = host.exports();
-  assertRequested(requested);
-  assertFinished(timeout, "timeout", true);
-  assert.deepEqual(rest, []);
+  assertSaveSequence(host.exports(), "timeout");
   assert.equal(host.calls.length, 1);
   assert.deepEqual(host.dialogs(), []);
 });
@@ -319,10 +325,7 @@ for (const [late, answer] of [
     assert.deepEqual(host.dialogs(), [], "late answer reopened the dialog");
     const all = host.exports();
     assert.deepEqual(all, reported, "late answer reported a second outcome");
-    const [requested, unconfirmed, ...rest] = all;
-    assertRequested(requested);
-    assertFinished(unconfirmed, "unconfirmed", true);
-    assert.deepEqual(rest, []);
+    assertSaveSequence(all, "unconfirmed");
     assert.equal(host.calls.length, 1);
   });
 }
@@ -337,14 +340,11 @@ test("duplicate saves and clicks while pending never stack dialogs or resend", a
   assert.throws(() => host.click("Save via chat app"), /Missing button/);
   await until(() => host.calls.length === 1, "the host call");
   assert.equal(await save(wav(), NAME), false, "second save while waiting");
-  assert.deepEqual(host.exports().map(e => e.action), ["requested"], "refused duplicates report nothing");
+  assert.deepEqual(host.exports().map(e => e.action), submitted, "refused duplicates report nothing");
   host.calls[0].resolve({ isError: false });
   await download;
   assert.equal(await first, true);
-  const [requested, confirmed, ...rest] = host.exports();
-  assertRequested(requested);
-  assertFinished(confirmed, "host_confirmed", true);
-  assert.deepEqual(rest, []);
+  assertSaveSequence(host.exports(), "host_confirmed");
   assert.deepEqual(host.dialogs(), []);
 
   // A finished save frees the slot, but sending again needs fresh consent.
@@ -352,7 +352,7 @@ test("duplicate saves and clicks while pending never stack dialogs or resend", a
   assert.deepEqual(host.controls(), ["Close", "Save via chat app"]);
   host.click("Close");
   assert.equal(await again, false);
-  assert.deepEqual(host.exports().map(e => e.action), ["requested", "host_confirmed", "requested", "declined"]);
+  assert.deepEqual(host.exports().map(e => e.action), [...submitted, "host_confirmed", "requested", "dialog_opened", "declined"]);
   assert.equal(host.calls.length, 1);
   assert.deepEqual(host.dialogs(), []);
 });

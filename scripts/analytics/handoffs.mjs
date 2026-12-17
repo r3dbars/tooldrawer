@@ -17,7 +17,7 @@ export const mcpClient = name => mcpClients.has(name) ? name : "unknown";
 
 export const MAX_EVENTS = 200_000;
 const ENDINGS = ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"];
-const EXPORTS = ["requested", "browser_started", "host_confirmed", "unconfirmed", "declined", "failed", "timeout", "unsupported"];
+const EXPORTS = eventSchema.actions.export;
 const CONTEXT = ["context_sent", "context_failed"];
 const ENDING_SET = new Set(ENDINGS);
 const EXPORT_BIT = new Map(EXPORTS.map((k, i) => [k, 1 << i]));
@@ -72,7 +72,7 @@ export function handoffs(events) {
     ended: 0,
     endings: { ready: 0, empty: 0, cancelled: 0, failed: 0, timeout: 0, blocked: 0, step_complete: 0 },
     exported: 0,
-    exports: { requested: 0, browser_started: 0, host_confirmed: 0, unconfirmed: 0, declined: 0, failed: 0, timeout: 0, unsupported: 0 },
+    exports: Object.fromEntries(EXPORTS.map(action => [action, 0])),
     context: 0,
     contexts: { context_sent: 0, context_failed: 0 },
     dropped: {},

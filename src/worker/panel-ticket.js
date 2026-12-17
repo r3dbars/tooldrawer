@@ -6,18 +6,25 @@ const keyFor = secret => crypto.subtle.importKey("raw", utf8.encode(secret),
   { name:"HMAC", hash:"SHA-256" }, false, ["sign", "verify"]);
 const message = value => utf8.encode("tooldrawer:panel-events:v1:" + value);
 
-export async function issueTicket(secret, now = Date.now()) {
+// The optional family describes the MCP caller. It can differ from the app
+// displaying the card. Older tickets carry no family and expire normally.
+const familyName = /^(?:claude|openai|grok|cursor|codex|t3|other)$/;
+export async function issueTicket(secret, now = Date.now(), family) {
   if (!secret) return;
-  const value = now + "." + crypto.randomUUID();
+  const value = now + "." + crypto.randomUUID() + (familyName.test(family) ? "." + family : "");
   const sig = await crypto.subtle.sign("HMAC", await keyFor(secret), message(value));
   return value + "." + btoa(String.fromCharCode(...new Uint8Array(sig)));
 }
 
-export async function validTicket(secret, ticket, now = Date.now()) {
+export async function verifyTicket(secret, ticket, now = Date.now()) {
   if (!secret || typeof ticket !== "string" ||
-      !/^\d{13}\.[a-f0-9-]{36}\.[A-Za-z0-9+/]{43}=$/.test(ticket)) return false;
-  const [time, nonce, signature] = ticket.split(".");
+      !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.)?[A-Za-z0-9+/]{43}=$/.test(ticket)) return false;
+  const fields = ticket.split(".");
+  const signature = fields.pop();
+  const [time, , family] = fields;
+  if (family && !familyName.test(family)) return false;
   if (time > now || now - time >= lifetime) return false;
-  return crypto.subtle.verify("HMAC", await keyFor(secret),
-    Uint8Array.from(atob(signature), c => c.charCodeAt(0)), message(time + "." + nonce));
+  const verified = await crypto.subtle.verify("HMAC", await keyFor(secret),
+    Uint8Array.from(atob(signature), c => c.charCodeAt(0)), message(fields.join(".")));
+  return verified && {family};
 }

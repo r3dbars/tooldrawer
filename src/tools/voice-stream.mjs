@@ -15,6 +15,7 @@ export class Forecast {
     this.units=units;
     this.done=0;
     this.measured=0;
+    this.fresh=0;
     this.seconds=0;
     this.render=0;
     this.last=0;
@@ -22,6 +23,7 @@ export class Forecast {
   record(seconds,render,cached){
     const units=this.units[this.done++];
     if(cached)return;
+    this.fresh++;
     this.measured+=units;
     this.seconds+=seconds;
     this.render+=render;
@@ -31,10 +33,15 @@ export class Forecast {
     const weight=a=>a.reduce((sum,x)=>sum+x,0);
     return weight(this.units.slice(0,this.done))/weight(this.units);
   }
+  behind(rate){
+    // A cold first render alone should not make the whole article wait.
+    // Require both the average and the latest fresh sentence to fall behind.
+    return this.fresh>=2 && this.render*rate>this.seconds && this.last*this.measured*rate>this.seconds;
+  }
   canResume(available,rate,stalls){
     // Recover quickly from one isolated delay. Repeated drains mean the
     // device may be slower than playback, so budget for the entire tail.
-    if(stalls===1 && available>=rate)return true;
+    if(stalls===1 && available>=rate && !this.behind(rate))return true;
     return this.canStart(available,rate,0,stalls>1);
   }
   canStart(available,rate,age,fullTail=false){
@@ -44,12 +51,13 @@ export class Forecast {
     // slower synthesis are the two directions that risk an underrun.
     const cost=Math.max(this.render/this.measured,this.last*.9);
     const pace=this.seconds/this.measured;
-    // A slow first render can make an entire article look minutes behind.
-    // Once six seconds are buffered, cover the next three boundaries and
-    // let the existing drain/restart path handle later changes in throughput.
-    const horizon=!fullTail && available/rate>=6 ? this.done+3 : undefined;
-    const future=this.units.slice(this.done,horizon).map(n=>({
-      render:cost*n*1.08,seconds:pace*n*.96
+    // Reserve the predicted deficit through the last sentence if synthesis
+    // loses ground. Keep jitter margins local so they don't multiply into
+    // minutes of unnecessary waiting over a long, steady article.
+    const behind=this.behind(rate);
+    const horizon=!fullTail && !behind && available/rate>=6 ? this.done+3 : undefined;
+    const future=this.units.slice(this.done,horizon).map((n,i)=>({
+      render:cost*n*(behind && i>=3 ? 1 : 1.08),seconds:pace*n*(behind && i>=3 ? 1 : .96)
     }));
     if(age>future[0].render)return false;
     return leadTime(Math.max(0,available-.35*rate),rate,future,age)===0;

@@ -1,4 +1,4 @@
-import { validTicket } from "./panel-ticket.js";
+import { verifyTicket } from "./panel-ticket.js";
 import { intentCategories } from "../tools/intent-category.js";
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 import { TOOLS_CATALOG } from "./catalog.js";
@@ -366,6 +366,9 @@ const actions = {
     "failed",
     "timeout",
     "unsupported",
+    "dialog_opened",
+    "approved",
+    "host_requested",
   ],
   playback: ["started", "blocked", "paused", "resumed", "replayed", "seek", "speed", "ended", "stalled", "recovered", "interrupted"],
   issue: [
@@ -559,7 +562,9 @@ const RULE_APP_BUILD = -3;
 const RULE_BINARY = -4;
 
 const fieldRules = new Map();
-const keyJsonPrefix = new Map();
+// Signed, collector-only fields need a serializer entry but must not be
+// accepted as fields submitted by the browser.
+const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":']]);
 for (const [key, list] of Object.entries(options)) {
   if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
   for (const v of list) {
@@ -1180,14 +1185,16 @@ export async function collect(request, env, ctx, card = false) {
       text = utf8Decoder.decode(buf.subarray(0, bytes));
     }
     const payload = JSON.parse(text);
-    if (card && !await validTicket(env.MCP_SESSION_KEY, payload?.ticket))
-      return new Response(null, {status:403, headers});
+    const ticket = card && await verifyTicket(env.MCP_SESSION_KEY, payload?.ticket);
+    if (card && !ticket) return new Response(null, {status:403, headers});
     const events = card ? payload.events : payload;
     if (!Array.isArray(events) || !events.length || events.length > 8) return new Response(null, { status: 400, headers });
     const accepted = [];
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
       if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) && validEvent(e)) {
+        // Collector-only field. Never trust a family supplied by the panel.
+        if (ticket?.family) e.mcp_family = ticket.family;
         accepted.push(e);
       }
     }

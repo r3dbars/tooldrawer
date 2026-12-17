@@ -2377,11 +2377,24 @@ export function synthesize(graph, ids, style, inspect) {
 // synchronous node at a time and no tensor references borrow them.
 export async function synthesizeInPage(graph, ids, style, inspect, signal) {
   const steps = evaluateGraph(graph, ids, style, inspect, true);
-  for (;;) {
-    signal?.throwIfAborted();
-    const step = steps.next();
-    if (step.done) return step.value;
-    await new Promise(resolve => setTimeout(resolve, 0));
+  // Yield between slices without paying the nested timer delay each time.
+  // A channel belongs to one render so cancellation cannot wake a later job.
+  let channel;
+  try {
+    for (;;) {
+      signal?.throwIfAborted();
+      const step = steps.next();
+      if (step.done) return step.value;
+      await new Promise(resolve => {
+        if (typeof MessageChannel === "undefined") return setTimeout(resolve, 0);
+        channel ??= new MessageChannel();
+        channel.port1.onmessage = resolve;
+        channel.port2.postMessage(null);
+      });
+    }
+  } finally {
+    channel?.port1.close();
+    channel?.port2.close();
   }
 }
 

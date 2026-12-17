@@ -68,8 +68,8 @@ export async function downloadModel(spec, signal, progress) {
 
 async function asset(name, signal, progress) {
   const spec = assetSpec(name);
-  if (progress && signal) {
-    if (globalThis.crypto?.subtle) return downloadModel(spec, signal, progress);
+  if (progress) {
+    if (signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, progress);
     progress({phase:"buffered-download"});
   }
   const response = await fetch(spec.url, signal ? {...spec.options, signal} : spec.options);
@@ -100,19 +100,31 @@ export function createVoiceRuntime(synthesize, progress, signal) {
   return async function run(input) {
     let voiceTask;
     if (!graph) {
+      // Start the largest asset first. Parse as soon as its verified bytes
+      // arrive, even if the dictionary is still waiting for its fallback CDN.
+      const started = performance.now();
+      let download_ms, init_ms;
+      const weights = asset("onnx/model_quantized.onnx", signal, progress).then(bytes => {
+        const loaded = performance.now();
+        download_ms = Math.round(loaded - started);
+        const parsed = parseModel(bytes);
+        init_ms = Math.round(performance.now() - loaded);
+        return parsed;
+      });
       if (!input.prepare && input.voice && !voices.has(input.voice)) {
         voiceTask = asset("voices/" + input.voice + ".bin", signal);
         voiceTask.catch(() => {});
       }
       const [model, tokens, dict] = await Promise.all([
-        asset("onnx/model_quantized.onnx", signal, progress),
+        weights,
         asset("tokenizer.json", signal),
         lexicon(signal),
       ]);
       vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
       dictionary = dict;
-      graph = parseModel(model);
-      progress({ phase: "ready" });
+      graph = model;
+      progress({ phase: "ready", mb:files["onnx/model_quantized.onnx"].bytes / 1e6,
+        download_ms, init_ms, load_ms:Math.round(performance.now() - started) });
     }
     if (input.prepare) return {};
     const { text, voice } = input;

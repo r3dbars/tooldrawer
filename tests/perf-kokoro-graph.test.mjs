@@ -685,3 +685,20 @@ test("cooperative speech releases scratch without overwriting inputs or earlier 
   assert.deepEqual(first, expected);
   await assert.rejects(synthesizeInPage(graph, [1], dummyStyle, null, AbortSignal.abort()), {name:"AbortError"});
 });
+
+test("cancelling between in-card slices leaves the next render independent", async t => {
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock += 20);
+  const graph = makeGraph({x:f32([1],[1])}, [
+    {op:"Sin", attrs:{}, inputs:["x"], outputs:["v"]},
+    {op:"Cos", attrs:{}, inputs:["v"], outputs:["waveform"]},
+  ]);
+  const controller = new AbortController();
+  const seen = [];
+  await assert.rejects(synthesizeInPage(graph, [1], dummyStyle, i => {
+    seen.push(i);
+    queueMicrotask(() => controller.abort());
+  }, controller.signal), {name:"AbortError"});
+  assert.deepEqual(seen, [0]);
+  assert.deepEqual(await synthesizeInPage(graph, [1], dummyStyle), synthesize(graph, [1], dummyStyle));
+});

@@ -10,6 +10,8 @@ class Media extends EventTarget {
   starts = [];
   async play() {
     if (this.rejected) throw Error("Playback interrupted");
+    // A new media load may restore the default rate before playback.
+    this.playbackRate = this.defaultPlaybackRate ?? 1;
     this.starts.push([this.currentTime, this.playbackRate, this.src.length]);
     this.paused = this.ended = false;
   }
