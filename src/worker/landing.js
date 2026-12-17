@@ -579,7 +579,8 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
     <p class="step-tx"><span>${esc(PRIVACY_TIP)}</span></p>
     <p class="sheet-fine"><a href="/docs">Read the docs</a>.</p>`;
 
-export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><p><a href="${esc(CLAUDE_CONNECTORS_URL)}">Add to Claude</a> · <a href="${esc(CHATGPT_PLUGINS_URL)}">Add to ChatGPT</a> · <a href="${esc(DEEP_LINKS.cursor)}">Grok Build</a> · <a href="${esc(DEEP_LINKS.vscode)}">VS Code</a> · <a href="${esc(DEEP_LINKS.lmstudio)}">LM Studio</a></p><ul>${CLI_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}</ul><p><a href="/docs">Read the docs</a></p></section>`;
+// The homepage's <td-add-to-ai> without JavaScript: the same four parts in the same order.
+export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p><a href="${esc(CHATGPT_PLUGINS_URL)}">Add to ChatGPT</a> · <a href="${esc(CLAUDE_CONNECTORS_URL)}">Add to Claude</a></p><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>Terminal commands</h3><ul>${CLI_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
 
 const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
   </div>
