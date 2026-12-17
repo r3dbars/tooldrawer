@@ -1094,9 +1094,9 @@ async function memoryWorker() {
   return {
     rows, errors, post,
     // Ask for Read Aloud the way ChatGPT does and return the reply the panel receives.
-    async offer(text) {
+    async offer(text, headers) {
       const response = await post("/mcp",{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
-        params:{name:"read_aloud",arguments:{voice:"af_nova",text}}});
+        params:{name:"read_aloud",arguments:{voice:"af_nova",text}}},headers);
       return (await response.json()).result;
     },
     // Forward the captured panel reports through the collector in browser-sized batches.
@@ -1180,6 +1180,7 @@ test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and
   const dialog = frame.getByRole("dialog");
   const confirm = dialog.getByRole("button",{name:"Save via chat app"});
   const saves = () => events.filter(e=>e.event==="export");
+  const submitted = ["requested","dialog_opened","approved","host_requested"];
   await page.clock.install();
   await page.evaluate(()=>{ window.stallDownload = true; });
   await frame.locator("#v-wavBtn").click();
@@ -1187,9 +1188,9 @@ test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and
   await page.waitForFunction(()=>window.saves.length===1);
   await page.clock.fastForward(61000);
   await expect(dialog).toContainText("Check Downloads");
-  await expect.poll(()=>saves().map(e=>e.action)).toEqual(["requested","timeout"]);
+  await expect.poll(()=>saves().map(e=>e.action)).toEqual([...submitted,"timeout"]);
   await expect(dialog).toBeVisible();
-  const timeout = saves()[1];
+  const timeout = saves().at(-1);
   expect(timeout.run).toBe(events.find(e=>e.event==="run_started").run);
   await ingest(saves());
   expect(errors).toMatchObject([{event_id:timeout.id.replaceAll("-",""),message:"panel / voice / export / timeout / none / none"}]);
@@ -1202,11 +1203,11 @@ test("@voice @mcp @telemetry ChatGPT reports a save timeout before dismissal and
   expect(await page.evaluate(()=>window.saves.length)).toBe(1);
   await confirm.click();
   await expect(dialog).toBeHidden();
-  await expect.poll(()=>saves().map(e=>e.action)).toEqual(["requested","timeout","requested","host_confirmed"]);
-  await ingest(saves().slice(2));
+  await expect.poll(()=>saves().map(e=>e.action)).toEqual([...submitted,"timeout",...submitted,"host_confirmed"]);
+  await ingest(saves().slice(submitted.length+1));
   expect(errors).toHaveLength(1);
   expect(rows.filter(r=>r.event==="td_export").map(r=>r.properties.action))
-    .toEqual(["requested","timeout","requested","host_confirmed"]);
+    .toEqual([...submitted,"timeout",...submitted,"host_confirmed"]);
   expect(JSON.stringify([rows,errors])).not.toMatch(/windowsill|tiny radio|\.wav/i);
 });
 
@@ -1484,7 +1485,7 @@ test("@connectors @voice Grok Bot iPhone preserves the article when the inline r
   },"*"),result);
   const f=page.frameLocator("iframe");
   await expect(f.locator("#v-reader")).toHaveText(text);
-  expect(downloads).toEqual([]);
+  expect(downloads.every(url=>url.includes("kokoro-local"))).toBe(true);
   await f.locator("#v-playBtn").click();
   const listen=f.getByRole("button",{name:/Listen with Samantha/});
   await expect(listen).toBeInViewport();
@@ -1540,21 +1541,30 @@ test("@connectors @voice Grok Bot iPhone reads custom text with the selected voi
     Object.defineProperty(navigator,"gpu",{value:undefined});
     Object.defineProperty(window,"speechSynthesis",{value:undefined});
   });
+  const worker=await memoryWorker();
   const scripts=[], weights=[];
   page.on("request", r => { if (r.url().startsWith("https://models.tooldrawer.app/")) weights.push(r.url()); });
-  await connect(page,request,true,"Grok Bot",null,"script-src 'unsafe-inline' https://tooldrawer.app; worker-src 'none'; media-src data:; frame-src 'none'",true);
+  await connect(page,request,true,"Grok Bot",null,"script-src 'unsafe-inline' https://tooldrawer.app; worker-src 'none'; media-src data:; frame-src 'none'",true,undefined,async route => {
+    const req = route.request();
+    intercepted.add(req);
+    const res = await worker.post("/api/panel-events",req.postDataJSON(),req.headers());
+    expect(res.status).toBe(202);
+    await route.fulfill({status:202,headers:Object.fromEntries(res.headers),body:""});
+  });
   await page.route("https://tooldrawer.app/kokoro-local-*.js", async route => {
     scripts.push(route.request().resourceType());
     await route.fulfill({response:await request.get(new URL(route.request().url()).pathname)});
   });
-  const result=await rpc(request,"tools/call",{name:"read_aloud",arguments:{text,voice:"am_michael"}});
+  const result=(await (await worker.post("/mcp",{jsonrpc:"2.0",id:1,method:"tools/call",
+    params:{name:"read_aloud",arguments:{text,voice:"am_michael"}}})).json()).result;
   await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
     jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
   },"*"),result);
   const frame=page.frameLocator("iframe"), play=frame.locator("#v-playBtn");
   await expect(frame.locator("#v-reader")).toHaveText(text);
   await expect(frame.locator("#v-voiceMeta")).toContainText("Michael");
-  expect(scripts).toEqual([]);
+  await expect.poll(()=>scripts).toEqual(["script"]);
+  expect(weights).toEqual([]);
   await frame.locator("body").evaluate(()=>{
     const original=HTMLMediaElement.prototype.play;
     window.takes=[];
@@ -1595,15 +1605,30 @@ test("@connectors @voice Grok Bot iPhone reads custom text with the selected voi
   await play.click();
   await expect(play).toHaveAccessibleName("Play");
   const at=await state();
+  await frame.locator("#v-speed").click();
+  await frame.locator("#v-speed").click();
   await page.waitForTimeout(400);
   expect(await state()).toBeCloseTo(at,1);
   await play.click();
   await expect(frame.locator("#v-waveBox")).toBeVisible({timeout:90000});
   await expect.poll(state).toBeGreaterThan(at);
   const clips=await frame.locator("body").evaluate(()=>[window.takes[0],window.sound.src]);
-  const lengths=clips.map(src=>wav(Buffer.from(src.split(",")[1],"base64")));
-  expect(lengths[1]).toBeGreaterThan(lengths[0]+6);
+  // Buffering can put multiple sentences into the first clip. Check the
+  // actual PCM prefix and the complete passage instead of a fixed time gap.
+  const [opening,complete]=clips.map(src=>Buffer.from(src.split(",")[1],"base64"));
+  expect(wav(complete)).toBeGreaterThan(10);
+  expect(wav(opening)).toBeGreaterThan(1);
+  expect(complete.subarray(44,opening.length).equals(opening.subarray(44))).toBe(true);
+  expect(await frame.locator("body").evaluate(()=>window.sound.playbackRate)).toBe(1.5);
+  const reports = name => worker.rows.filter(row=>row.event===name).map(row=>row.properties);
+  await expect.poll(()=>reports("td_voice_load")).toContainEqual(expect.objectContaining({action:"ready",mb:92}));
+  expect(reports("td_run_finished")).toContainEqual(expect.objectContaining({
+    action:"ready",backend:"javascript",download_ms:expect.any(Number),init_ms:expect.any(Number)}));
   await expect.poll(()=>frame.locator("body").evaluate(()=>window.sound.ended),{timeout:40000}).toBe(true);
+  const starts=()=>reports("td_playback").filter(e=>e.action==="started").map(e=>e.run);
+  await expect.poll(()=>reports("td_playback").filter(e=>e.action==="ended")).toHaveLength(2);
+  expect(starts()).toEqual(reports("td_run_started").map(e=>e.run));
+  for (const run of reports("td_run_finished")) if (run.stalls===0) expect(run.stall_ms).toBe(0);
   expect(await page.evaluate(()=>[window.sent,window.opened])).toEqual([[],[]]);
   // Check what the generated WAV says, not just its duration or the text box.
   await page.goto("/transcribe");
@@ -1611,6 +1636,11 @@ test("@connectors @voice Grok Bot iPhone reads custom text with the selected voi
   await page.locator("#tx-pickBtn").click();
   await (await chooser).setFiles({ name:"typed.wav", mimeType:"audio/wav", buffer:bytes });
   await expect(page.locator("#tx-output")).toContainText(/yellow.*school.*bus.*park/is,{timeout:120000});
+  await page.reload();
+  const articlePicker = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await articlePicker).setFiles({name:"article.wav",mimeType:"audio/wav",buffer:complete});
+  await expect(page.locator("#tx-output")).toContainText(/river.*fish.*children.*boat.*lake/is,{timeout:120000});
 });
 
 for (const size of [220,221]) test("@connectors @voice T3 opaque frame receives the right preparation hint for " + size + " characters", async ({page,request}) => {
@@ -1637,7 +1667,10 @@ for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","gro
   const worker = await memoryWorker();
   await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {value:"iPhone"}));
   if (stripped) await page.addInitScript(() => Object.defineProperty(crypto,"randomUUID",{value:undefined}));
-  const result = await worker.offer(radio);
+  // The product that makes the call and the app rendering it may differ.
+  const init = await worker.post("/mcp",{jsonrpc:"2.0",id:1,method:"initialize",
+    params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"Cursor",version:"1"}}});
+  const result = await worker.offer(radio, {"Mcp-Session-Id":init.headers.get("Mcp-Session-Id")});
   const ticket = result._meta["tooldrawer/report"];
   if (stripped) delete result._meta;
 
@@ -1703,7 +1736,7 @@ for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","gro
   expect(rows.filter(r=>r.event==="td_host" && r.properties.action==="connected")).toHaveLength(1);
   expect(rows.some(r=>r.event==="td_interaction")).toBe(false);
   expect(rows.length).toBeGreaterThan(2);
-  expect(rows.every(r=>r.properties.client===client && r.properties.basic === true && !r.properties.call_id && !r.properties.browser && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
+  expect(rows.every(r=>r.properties.client===client && r.properties.mcp_family==="cursor" && r.properties.basic === true && !r.properties.call_id && !r.properties.browser && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
   expect(JSON.stringify(rows)).not.toContain(ticket);
   expect(JSON.stringify(rows)).not.toContain("windowsill");
   expect(statuses.every(n=>n===202)).toBe(true);

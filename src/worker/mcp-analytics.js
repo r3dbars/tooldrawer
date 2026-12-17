@@ -347,6 +347,8 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
   let toolIndex = null;
 
   return {
+    // Carry only a normalized family from initialize, never a UA guess or raw client name.
+    family: reported ? clientFamily(s.client) : undefined,
     record(msg, response, elapsed, id) {
       try {
         const method = msg?.method;

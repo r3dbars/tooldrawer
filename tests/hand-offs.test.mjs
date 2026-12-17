@@ -36,6 +36,16 @@ test("counts a complete hand-off", () => {
   assert.doesNotMatch(JSON.stringify(r), /raw output|0000-4000/);
 });
 
+test("save milestones count once per run without implying a confirmed export", () => {
+  const {events, visit, run} = flow({tool:"voice"});
+  const steps = ["requested", "dialog_opened", "approved", "host_requested"];
+  const pending = handoffs([...events.slice(0,4), ...steps.map((action,i) =>
+    ev("export", 4+i, {action, tool:"voice", run}, visit))]);
+  assert.equal(pending.exported, 1);
+  for (const action of steps) assert.equal(pending.exports[action], 1);
+  assert.equal(pending.exports.host_confirmed, 0);
+});
+
 test("drops joins across tools", () => {
   const r = handoffs(flow({ resultTool: "transcribe_audio" }).events);
   assert.equal(r.result, 0);

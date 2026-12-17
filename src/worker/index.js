@@ -1489,7 +1489,7 @@ const worker = {
           try {
             const ref = callId && {id:callId};
             if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
-              try { ref.ticket = await issueTicket(env.MCP_SESSION_KEY); }
+              try { ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family); }
               catch { /* Reporting must never prevent a launch. */ }
             }
             response = await handleRpc(message, origin, pathname, getHostHint, ref);

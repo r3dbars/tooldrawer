@@ -168,3 +168,18 @@ test("sustained synthesis slower than playback stalls only a few times", () => {
     assert.ok(run.stalls.length <= 3, `k ${k} rate ${rate}: ${run.stalls.length} stalls`);
   }
 });
+
+test("a steady 1.15x engine covers the deficit at 1.5x without waiting for the entire article", () => {
+  const run = simulate({units:article(100), rate:1.5, render:(_,s)=>s/1.15});
+  assert.ok(run.started && run.started.after < 30, JSON.stringify(run));
+  assert.equal(run.stalls.length, 0);
+});
+
+test("sustained slowdown after a fast opening does not drain at every sentence", () => {
+  for (const rate of [1, 1.5]) {
+    const run = simulate({units:article(90), rate,
+      render:(i,s)=>s*Math.min(1.5, .3 + Math.max(0,i-10)*.12)});
+    assert.equal(run.started.after, 0);
+    assert.ok(run.stalls.length <= 3, JSON.stringify(run.stalls));
+  }
+});

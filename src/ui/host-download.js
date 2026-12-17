@@ -95,6 +95,7 @@ export function installHostDownloads(app) {
 
     async function download() {
       closeAction = "unconfirmed";
+      finish("approved");
       actions.replaceChildren(close);
       close.textContent = "Stop waiting";
       close.focus();
@@ -107,6 +108,7 @@ export function installHostDownloads(app) {
         else resource.blob = await base64(blob, signal);
         if (!dialog.open) return;
         encode_ms = elapsed(encodeStart);
+        finish("host_requested");
         const result = await app.downloadFile({ contents: [{ type: "resource", resource }] }, { signal, timeout: 60000 });
         if (!dialog.open) return;
         if (!result.isError) return dialog.close("saved");
@@ -133,6 +135,7 @@ export function installHostDownloads(app) {
           message.append(browserLink(app, document.querySelector("main:not([hidden])").dataset.panel), ".");
         }
         actions.append(button("Save via chat app", download, true));
+        finish("dialog_opened");
       } else {
         await fallback("unsupported", "This chat cannot save files.");
       }

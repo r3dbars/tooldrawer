@@ -382,7 +382,11 @@ test("worker fetches requested voice in parallel on cold start while preserving 
       integrity: expectedSri(files["voices/af_heart.bin"].sha256),
       credentials: "omit",
     });
-    assert.deepEqual(events[1], { progress: { phase: "ready" } });
+    assert.deepEqual(events[1], { progress: { phase: "buffered-download" } });
+    const ready = events[2].progress;
+    assert.equal(ready.phase, "ready");
+    assert.equal(ready.mb, modelTarget / 1e6);
+    assert.ok(ready.download_ms >= 0 && ready.init_ms >= 0 && ready.load_ms >= ready.download_ms);
     const singleResult = events.at(-1).result;
     assert.equal(singleResult.sampling_rate, 24000);
     assert.equal(singleResult.audio.length, 512);
@@ -425,7 +429,8 @@ test("worker fetches requested voice in parallel on cold start while preserving 
 
     await import(`../src/tools/kokoro-js/worker.js?case=voicefail_${Date.now()}`);
     await globalThis.self.onmessage({ data: { input: { text: "The red kite.", voice: "af_heart" } } });
-    assert.deepEqual(failEvents, [{ started: true }, { progress: { phase: "ready" } }, { error: "Download failed" }]);
+    assert.deepEqual(failEvents.map(e=>e.progress?.phase ?? e),
+      [{ started: true }, "buffered-download", "ready", { error: "Download failed" }]);
 
     // Retry reuses already-loaded graph without re-fetching model
     failEvents.length = 0;

@@ -1301,7 +1301,7 @@ export function createVoiceTool({
     curTotal = take.total;
     playT = 0;
     if (!isChatGPT?.()) audio.src = take.url;
-    audio.playbackRate = playSpeed;
+    audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
     audio.currentTime = 0;
     if (!isEditing) buildReader(false);
     syncDeckHeader();
@@ -1347,7 +1347,7 @@ export function createVoiceTool({
     const loadReport = outcome("voice_load", "voice");
     let loading = false, milestone = 0;
     function loadEvent(action, pct) {
-      loadReport(action, {ms:Math.round(performance.now()-start), mb:stats.mb, load_pct:pct, backend:stats.backend});
+      loadReport(action, {ms:Math.round(performance.now()-start), mb:stats.mb || undefined, load_pct:pct, backend:stats.backend});
     }
     let compute = 0;
     const key = takeKeyFor(curVoice.id, raw);
@@ -1450,7 +1450,7 @@ export function createVoiceTool({
           if (event.mb) {
             stats.mb = Math.max(stats.mb,Math.round(event.mb));
             const pct = Math.min(75, Math.floor(event.mb * 4 / (event.gpu ? 326 : 92)) * 25);
-            if (pct > milestone) loadEvent("progress", milestone = pct);
+            if (event.phase !== "ready" && pct > milestone) loadEvent("progress", milestone = pct);
           }
           if (event.phase === "ready") {
             if (loading) loadEvent("ready", 100);
@@ -1552,7 +1552,7 @@ export function createVoiceTool({
               playBtn.disabled = false;
               setPlayingVisual(true);
             }
-          } else if (i < sentences.length - 1 && (native || (queue.ctx.state === "running" && plan.canStart(cursorSec,playSpeed,0)))) {
+          } else if (i < sentences.length - 1 && (native || queue.ctx.state === "running") && plan.canStart(cursorSec,playSpeed,0)) {
             for (let n = 0; n < i; n++) Object.assign(curSegs[n], buildRealSegment(segMeta[n]));
             queue.offset = 0;
             queue.start(parts,playSpeed);
@@ -1614,10 +1614,11 @@ export function createVoiceTool({
 
       // Release the sentence player before assigning the same element its
       // full WAV. A paused stream must remain paused at the same position.
-      if (native && stream && queue.playing) {
-        queue.pause();
-        stream.stalled = performance.now();
-      }
+      const switching = native && stream && queue.playing;
+      if (switching) queue.pause();
+      // An advancing stream and its complete WAV are the same playback.
+      // A routine handoff is neither a stall nor a second user start.
+      if (stream && !stream.report) played.add(take);
       applyTake(finalKey, take, true);
       showVoiceStatus();
       if (stream?.stalled) stats.stall_ms += Math.round(performance.now() - stream.stalled);
@@ -1637,11 +1638,11 @@ export function createVoiceTool({
         if (queue.playing) {
           playT = queue.time;
           setPlayingVisual(true);
-          if (!stream.report) played?.add(take);
         } else {
-          const resume = stream.stalled && !stream.paused;
+          const resume = (switching || stream.stalled) && !stream.paused;
+          const streamStart = stream.report ? stream.start : undefined;
           stopStream();
-          if (resume && playT < curTotal) await playTake(undefined,"resumed");
+          if (resume && playT < curTotal) await playTake(streamStart, switching && played.has(take) ? null : "resumed");
         }
       } else if (autoPlay) {
         await playTake(start);
@@ -1754,7 +1755,7 @@ export function createVoiceTool({
     }
     if (audio.paused || audio.ended) {
       if (playT >= curTotal - 0.06) seek(0, false, false);
-      audio.playbackRate = playSpeed;
+      audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
       await playTake(undefined, played?.has(activeTake) ? (playT ? "resumed" : "replayed") : "started");
     } else {
       reportControl("paused");
@@ -1981,7 +1982,7 @@ export function createVoiceTool({
   speed.onchange = () => {
     playSpeed = Number(speed.value);
     if (!chat) rateNote.textContent = `Listening at ${playSpeed}× · WAV saves at 1×`;
-    audio.playbackRate = playSpeed;
+    audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
     reportControl("speed");
     if (queue.playing) {
       if (activeTake) { stopStream(); playTake(undefined,null); }
@@ -2424,7 +2425,8 @@ export function createVoiceTool({
         } else if (!host) clearSampleDraft();
         if (isEditing) exitEdit();
         invalidateTake(true);
-
+        if (typeof __SITE_BUILD__ === "undefined" && host && chatDraft && !scriptId() &&
+            grokPhone() && !document.hidden && !container.hidden && !deferVoiceDownload()) grokVoice.hintVoice();
         lookAhead();
       }
     },

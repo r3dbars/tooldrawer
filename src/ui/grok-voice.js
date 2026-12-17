@@ -3,7 +3,7 @@
 const src = "https://tooldrawer.app__KOKORO_JS_PATH__";
 const integrity = "sha256-__KOKORO_JS_HASH__";
 
-// On an intentional edit, get the small pinned script into the browser's
+// For a visible chat draft or an edit, get the small pinned script into the browser's
 // preload cache. No weights or text are requested until the user presses Play.
 let factory, hinted = false;
 export function hintVoice() {
@@ -140,7 +140,7 @@ export function nativeQueue(audio, encode, drain, interrupted) {
     end = batch.end;
     next = group(end);
     audio.src = url;
-    audio.playbackRate = rate;
+    audio.defaultPlaybackRate = audio.playbackRate = rate;
     audio.currentTime = queue.offset - start;
     try { await audio.play(); }
     catch { if (revision === token) suspend(); }

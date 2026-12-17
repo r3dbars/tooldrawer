@@ -65,7 +65,8 @@ let panelTicket, diagnosticButton, diagnosticStatus, diagnosticSummary;
 let basic = false;
 
 export function acceptPanelTicket(value) {
-  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (panelTicket && panelTicket !== value) flush();
   panelTicket = value;
   showDiagnostics();
 }
@@ -82,7 +83,7 @@ function flush() {
     const ticket = typeof __SITE_BUILD__ === "undefined" && panel && panelTicket;
     while (events.length) {
       const batch = events.splice(0, 8);
-      while (batch.length > 1 && JSON.stringify(batch).length > (ticket ? 8064 : 8192)) events.unshift(batch.pop());
+      while (batch.length > 1 && JSON.stringify(batch).length > (ticket ? 8056 : 8192)) events.unshift(batch.pop());
       const active = visit;
       const send = () => fetch(ticket ? "https://tooldrawer.app/api/panel-events" : panel ? "https://tooldrawer.app/api/events" : "/api/events", {
         method: "POST",
@@ -226,7 +227,7 @@ export function metric(event, action, data = {}) {
     });
     lost = 0;
     if (queue.length >= 8 || event === "run_started" ||
-        (event === "export" && ["timeout", "failed", "unsupported"].includes(action))) flush();
+        (event === "export" && ["timeout", "failed", "unsupported", "host_requested"].includes(action))) flush();
     else timer ??= setTimeout(flush, 450);
   } catch {
     /* Reporting is best effort. */
