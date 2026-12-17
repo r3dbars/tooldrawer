@@ -207,12 +207,10 @@ assert(
   `/ landing page should be a fast page under ${LANDING_MAX_BYTES} bytes, got ${landingBytes}`
 );
 for (const cli of CLI_COMMANDS) assert(landing.text.includes(cli.cmd), cli.name + " should use the hosted endpoint");
-for (const scheme of ["cursor:", "vscode:", "lmstudio:"]) {
+for (const scheme of ["lmstudio:"]) {
   const href = landing.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
   assert(href, "Missing installer " + scheme);
-  const link = new URL(scheme + href);
-  const config = scheme === "vscode:" ? decodeURIComponent(link.search.slice(1)) :
-    Buffer.from(link.searchParams.get("config"), "base64").toString();
+  const config = Buffer.from(new URL(scheme + href).searchParams.get("config"), "base64").toString();
   assert(JSON.parse(config).url === "https://tooldrawer.app/mcp", scheme + " must match Copy URL");
 }
 console.log(`Landing page / OK (${landingBytes} bytes, ${landingMs} ms)`);

@@ -62,7 +62,7 @@
 
     <div class="stage" id="stage">
       <section class="chat" id="chat" aria-label="Example chat">
-        <div class="winbar" aria-hidden="true"><span class="lights"><i></i><i></i><i></i></span><span class="title">New chat</span></div>
+        <div class="winbar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="title" aria-hidden="true">New chat</span><nav class="pips" id="pips" aria-label="In this chat"><ol><li data-k="0"><a href="#m-voice" data-k="0"><span class="sr">Text to Speech</span></a></li><li data-k="1"><a href="#m-transcribe" data-k="1"><span class="sr">Transcribe</span></a></li><li data-k="2"><a href="#m-clean-audio" data-k="2"><span class="sr">Clean Audio</span></a></li><li data-k="3"><a href="#m-cutout" data-k="3"><span class="sr">Cutout</span></a></li><li data-k="4"><a href="#m-upscale" data-k="4"><span class="sr">Photo Upscaler</span></a></li><li data-k="5"><a href="#drawer" data-k="5"><span class="sr">All tools</span></a></li></ol><span class="nm" aria-hidden="true">In this chat</span></nav></div>
         <div class="view" id="view">
           <p class="cue" aria-hidden="true"><i></i><i></i><i></i><span>Scroll to start the chat</span></p>
           <div class="thread" id="thread">
@@ -202,6 +202,7 @@
     </div>
   </div>
   <span id="dropNote" role="status"></span>
+  <i id="lvh" aria-hidden="true"></i>
 
   <!-- ===== add to your AI: <td-add-to-ai> from add-to-ai.js renders its own labelled section ===== -->
   <div class="section" id="add" data-add-src="<!--add-src-->">
