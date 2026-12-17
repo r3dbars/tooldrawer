@@ -1,5 +1,5 @@
 // Shortcuts the active panel's own handlers support. The parent adds the shared ⌘K and Esc.
-const TEXT = [["Esc", "Done editing transcript"]];
+const TEXT = [["Esc", "Cancel transcript edits"], ["⌘ or Ctrl Enter", "Save transcript edits"]];
 const MAP = {
   voice: [
     ["Space", "Play or pause"],

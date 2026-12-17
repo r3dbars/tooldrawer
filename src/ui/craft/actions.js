@@ -7,6 +7,7 @@ const FIXED = [
   ["#play", "Play voiceover"],
   ["#v-editBtn", "Edit text"],
   ["#tx-edit", "Edit text"],
+  ["#tx-edit-cancel", "Cancel edit"],
   ["#v-wavBtn", "Save WAV"],
   ["#tx-readBtn", "Open in Text to Speech"],
   ["#tx-txtBtn", "Save TXT"],
@@ -40,7 +41,8 @@ export function actionsFor(panel) {
   for (const [sel, name] of FIXED) {
     const button = root.querySelector(sel);
     if (!button) continue;
-    if (name === "Edit text" && button.textContent.trim() === "Done") add("Finish editing", button);
+    if (sel === "#tx-edit") add(button.textContent.trim(), button);
+    else if (name === "Edit text" && button.textContent.trim() === "Done") add("Finish editing", button);
     else if (sel === "#tx-play" && button.getAttribute("aria-label") === "Pause recording")
       add("Pause recording", button);
     else add(name, button);

@@ -33,7 +33,7 @@ test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the t
 test("@transcribe replay, seek and correct before copying, saving and reading", async ({ page }) => {
   await page.goto("/transcribe");
   await page.locator("#tx-sampleBtn").tap();
-  await expect(page.locator("#tx-output")).toContainText(/my fellow Americans/i, { timeout: 120_000 });
+  await expect(page.locator("#tx-output")).toContainText(/my fellow Americans.*what you can do for your country/i, { timeout: 120_000 });
   const play = page.locator("#tx-play"), original = page.locator("#tx-original");
   await play.tap();
   await expect(play).toHaveAccessibleName("Pause recording");
@@ -44,11 +44,24 @@ test("@transcribe replay, seek and correct before copying, saving and reading", 
   await expect(play).toHaveAccessibleName("Play recording");
   await page.locator("#tx-edit").tap();
   const editor = page.getByLabel("Edit transcript", { exact:true });
+  const originalText = await page.locator("#tx-output").textContent();
+  await editor.fill("Discard these replacement words.");
+  await editor.press("Escape");
+  await expect(page.locator("#tx-output")).toHaveText(originalText);
+  await expect(page.locator("#tx-edit")).toBeFocused();
+  await page.locator("#tx-edit").tap();
+  await editor.fill("Discard this draft too.");
+  await page.getByRole("button", { name: "Cancel edit" }).tap();
+  await expect(page.locator("#tx-output")).toHaveText(originalText);
+  await page.locator("#tx-edit").tap();
+  await expect(editor).toHaveValue(originalText);
   await editor.fill("");
   await expect(page.locator("#tx-txtBtn")).toBeDisabled();
   const revised = "The corrected transcript is ready.";
   await editor.fill(revised);
-  await page.locator("#tx-edit").tap();
+  await expect(page.locator("#tx-copyBtn")).toBeDisabled();
+  await expect(page.locator("#tx-output")).toHaveText(originalText);
+  await page.getByRole("button", { name: "Save edits" }).tap();
   await expect(page.locator("#tx-output")).toHaveText(revised);
   await expect(page.locator("#tx-meta")).toContainText("5 words");
   await page.locator("#tx-copyBtn").tap();

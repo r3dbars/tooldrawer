@@ -97,7 +97,11 @@ export function createTranscribeTool({
         <div class="tx-screen">
           <div class="meter" id="tx-meter" aria-hidden="true"></div>
           <span class="tx-sub">Recording <span id="tx-recTime" role="timer">0:00</span></span>
-          <span id="tx-formats">Audio or video · English</span>
+          <div class="tx-intake-copy">
+            <span id="tx-formats">Audio or video · English</span>
+            <small class="tx-size">About 50 MB on first use</small>
+            <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
+          </div>
         </div>
         <div class="transport tx-actions">
           <button type="button" class="tx-key" id="tx-pickBtn" aria-describedby="tx-formats">
@@ -107,8 +111,6 @@ export function createTranscribeTool({
             <span class="cap"><i></i><span class="start">Record</span><span class="stop">Stop</span></span>
           </button>
         </div>
-        <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
-        <small class="tx-size">First use downloads about 50 MB</small>
       </div>
 
       <span id="tx-status" role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
@@ -123,27 +125,9 @@ export function createTranscribeTool({
       <div class="tx-deck" id="tx-result" role="region" aria-label="Transcript" hidden>
         <div class="tx-deck-bar">
           <span class="tx-deck-meta" id="tx-meta"></span>
-          <button type="button" class="ghost" id="tx-edit">Edit text</button>
-          <div class="tx-deck-acts">
-            <button type="button" class="act" id="tx-readBtn" title="Open transcript in Text to Speech">
-              ${icon("M11 4 6 9H2v6h4l5 5zM15 9a4 4 0 0 1 0 6m3-9a8 8 0 0 1 0 12")}
-              <span class="l-idle">Read</span>
-            </button>
-            <button type="button" class="act" id="tx-copyBtn">
-              ${icon("M11 9h8q2 0 2 2v8q0 2-2 2h-8q-2 0-2-2v-8q0-2 2-2ZM5 15q-2 0-2-2V5q0-2 2-2h8q2 0 2 2")}
-              ${check}
-              <span class="l-idle">Copy</span><span class="l-done">Copied</span>
-            </button>
-            <button type="button" class="act" id="tx-txtBtn" title="Download transcript as a .txt file" hidden>
-              ${icon("M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4")}
-              ${check}
-              <span class="l-idle">TXT</span><span class="l-done">Saved</span>
-            </button>
-            <button type="button" class="act" id="tx-sendBtn" title="Send transcript text to chat" hidden>
-              ${icon("M3 6q0-2 2-2h14q2 0 2 2v9q0 2-2 2h-8l-5 4v-4H5q-2 0-2-2zM12 14V7m-3 3 3-3 3 3")}
-              ${check}
-              <span class="l-idle">Send to chat</span><span class="l-done">Sent</span>
-            </button>
+          <div class="tx-edit-actions">
+            <button type="button" class="ghost" id="tx-edit">Edit text</button>
+            <button type="button" class="ghost" id="tx-edit-cancel" hidden>Cancel edit</button>
           </div>
         </div>
         <div id="tx-listen" hidden>
@@ -156,6 +140,23 @@ export function createTranscribeTool({
         </div>
         <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
         <div class="tx-out" id="tx-output" tabindex="0"></div>
+        <div class="tx-deck-acts">
+          <button type="button" class="act" id="tx-copyBtn">
+            ${icon("M11 9h8q2 0 2 2v8q0 2-2 2h-8q-2 0-2-2v-8q0-2 2-2ZM5 15q-2 0-2-2V5q0-2 2-2h8q2 0 2 2")}
+            ${check}
+            <span class="l-idle">Copy</span><span class="l-done">Copied</span>
+          </button>
+          <button type="button" class="act" id="tx-txtBtn" title="Download transcript as a .txt file" hidden>
+            ${icon("M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4")}
+            ${check}
+            <span class="l-idle">TXT</span><span class="l-done">Saved</span>
+          </button>
+          <button type="button" class="act" id="tx-sendBtn" title="Send transcript text to chat" hidden>
+            ${icon("M3 6q0-2 2-2h14q2 0 2 2v9q0 2-2 2h-8l-5 4v-4H5q-2 0-2-2zM12 14V7m-3 3 3-3 3 3")}
+            ${check}
+            <span class="l-idle">Send to chat</span><span class="l-done">Sent</span>
+          </button>
+        </div>
       </div>
 
       <div class="err" role="alert" id="tx-err" hidden></div>
@@ -235,36 +236,68 @@ export function createTranscribeTool({
   const draft = $("#tx-draft");
   const outputEl = $("#tx-output");
   const edit = $("#tx-edit"), editor = $("#tx-editor");
+  const cancelEdit = $("#tx-edit-cancel");
   function editing(on) {
-    editor.hidden = !on;
+    editor.hidden = cancelEdit.hidden = !on;
     outputEl.hidden = on || !!video;
-    edit.textContent = on ? "Done" : "Edit text";
+    edit.textContent = on ? "Save edits" : "Edit text";
     if (on) {
       editor.value = lastTranscript;
       editor.focus();
     } else editor.value = "";
   }
-  edit.onclick = () => editing(editor.hidden);
-  editor.oninput = () => {
-    lastTranscript = outputEl.textContent = editor.value;
-    for (const btn of [copyBtn, txtBtn, sendBtn]) btn.classList.remove("done");
-    review.refresh();
+  function closeEditor() {
+    editing(false);
     updateMeta();
+    edit.focus();
+  }
+  edit.onclick = () => {
+    if (editor.hidden) {
+      editing(true);
+      updateMeta();
+      return;
+    }
+    if (editor.value !== lastTranscript) {
+      lastTranscript = outputEl.textContent = editor.value;
+      for (const btn of [copyBtn, txtBtn, sendBtn]) btn.classList.remove("done");
+      review.refresh();
+    }
+    closeEditor();
   };
-  editor.onkeydown = e => { if (e.key === "Escape") { editing(false); edit.focus(); } };
+  cancelEdit.onclick = closeEditor;
+  editor.onkeydown = e => {
+    if (e.isComposing) return;
+    const saveEdits = e.key === "Enter" && (e.metaKey || e.ctrlKey);
+    if (!saveEdits && e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (saveEdits) edit.click();
+    else closeEditor();
+  };
   function updateMeta(empty = false) {
     const count = empty ? 0 : lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
     metaEl.textContent = `${SAMPLES[lastFilename]?.meta || lastFilename} · ${count} ${count === 1 ? "word" : "words"}`;
-    for (const button of [copyBtn, txtBtn, readBtn, ...nextTools.children]) button.disabled = !count;
-    sendBtn.disabled = !count || sending;
+    const actionsDisabled = !count || !editor.hidden;
+    for (const button of [copyBtn, txtBtn, ...nextTools.children]) button.disabled = actionsDisabled;
+    sendBtn.disabled = actionsDisabled || sending;
     return count;
   }
   const review = quoteReview(() => lastTranscript);
-  outputEl.after(review);
-  const readBtn = $("#tx-readBtn");
-  if (!onOpenInVoice) readBtn.remove();
+  $(".tx-deck-acts").after(review);
   const nextTools = document.createElement("div");
   nextTools.className = "tx-next";
+  if (onOpenInVoice) {
+    const read = document.createElement("button");
+    read.type = "button";
+    read.className = "act";
+    read.id = "tx-readBtn";
+    read.textContent = "Read aloud";
+    read.onclick = () => {
+      tick(true);
+      onOpenInVoice(lastTranscript.replace(/\[\d{2,}:\d{2}\]\s*/g, ""));
+    };
+    nextTools.append(read);
+  }
   resultWrap.append(nextTools);
   for (const [label, id] of [["Redact", "redact"], ["Sort notes", "cluster"]]) {
     const next = document.createElement("button");
@@ -492,7 +525,7 @@ export function createTranscribeTool({
     video = videoUrl(id);
     editing(false);
     edit.hidden = true;
-    for (const button of [copyBtn, txtBtn, readBtn, ...nextTools.children]) button.disabled = false;
+    for (const button of [copyBtn, txtBtn, ...nextTools.children]) button.disabled = false;
     resultId = id;
     lastFilename = id;
     hasTranscript = true;
@@ -1034,13 +1067,6 @@ export function createTranscribeTool({
     if (busy || recorder) return;
     tick(true);
     void transcribe(null, sampleName());
-  });
-
-  readBtn.addEventListener("click", () => {
-    if (!lastTranscript) return;
-    tick(true);
-    const clean = lastTranscript.replace(/\[\d{2,}:\d{2}\]\s*/g, "");
-    onOpenInVoice?.(clean);
   });
 
   copyBtn.addEventListener("click", async () => {
