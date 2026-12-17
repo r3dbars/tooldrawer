@@ -4,13 +4,15 @@
 // downloads and model-context updates handled locally.
 //
 //   const app = await mountToolDrawer(iframe, 'voice', { onReady, onSize, onShare, onDownload, styles })
-//   tools: voice, transcribe, clean-audio, cutout, upscale
+//   tools: any live tool id. The story's five open with their example arguments; any
+//   other opens the way an AI opens it by name, open_tool with only its id
+//   (/live-api/panel in src/worker/site.js).
 //   styles (optional) is sent as MCP Apps hostContext.styles. Only pass what driver.js
 //   hostStyles() returns: today that is null, because the panel ignores host styles.
 //   app: { tool, offer, iframe, ready, doc(), destroy() }
 //   app.ready resolves once the panel has finished its handshake (same moment as onReady).
 //
-// live/driver.js works on the returned app: giveFile, watch, togglePlay.
+// driver.js works on the returned app: giveFile, watch, whereFileGoes, shownTool.
 //
 // The panel runs in a srcdoc iframe on this page's origin, so its model files,
 // examples and workers load from the local preview server.

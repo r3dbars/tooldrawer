@@ -422,7 +422,8 @@ test("@showcase the atelier home shows samples, search and setup, and its Tour l
   await expect(page.locator(".hero")).toBeHidden();
   await expect(page.locator("#stage")).toHaveCount(0);
   await page.locator(".skip").click();
-  await expect(page.locator("#drawer .btn-primary")).toBeInViewport();
+  // Leaving the tour opens the homepage at the chat's drawer moment.
+  await expect(page.locator('#thread .moment[data-tool="drawer"] .td-drawer')).toBeInViewport();
   await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
 });
 
@@ -552,7 +553,10 @@ test("@showcase direct links, browser history, and footer-only Pro link", async 
   // The Pro page links to the new home's tool directory link, not to the tour.
   await page.getByText("Explore the free tools").click();
   await expect(page).toHaveURL("/#drawer");
-  await expect(page.getByRole("link", { name: "All tools", exact: true })).toBeInViewport();
+  // The homepage's drawer moment, with its link to every tool.
+  const drawer = page.locator('#thread .moment[data-tool="drawer"]');
+  await expect(drawer.locator(".td-drawer")).toBeInViewport();
+  await expect(drawer.getByRole("link", { name: "All tools", exact: true })).toHaveAttribute("href", "/tools");
   await expect(page.locator("#story, #toolSearch")).toHaveCount(0);
   await page.goto("/cutout");
   await expect(page.locator("main:visible")).toHaveAttribute("data-panel", "cutout");
@@ -563,7 +567,7 @@ test("@showcase on a failed canvas the tour still works", async ({ page }) => {
   await page.goto("/?tour=1");
   await expect(page.locator(".opening")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.locator("#drawer .btn-primary")).toBeInViewport();
+  await expect(page.locator('#thread .moment[data-tool="drawer"] .td-drawer')).toBeInViewport();
   await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
 });
 

@@ -1,21 +1,21 @@
 import { test, expect } from "./fixture.mjs";
 
 test("@site @transcribe @voice switching homepage players pauses the previous panel", { tag: "@lab" }, async ({ page }) => {
-  await page.goto("/");
-  const voice = page.frameLocator('.chat[data-tool="voice"] iframe').locator("#v-playBtn");
-  const chat = page.locator('.chat[data-tool="transcribe"]');
-  await chat.locator(".bubble").scrollIntoViewIfNeeded();
-  await chat.getByRole("button", { name: /Try sample/i }).click();
-  const transcript = chat.frameLocator("iframe");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  // The story plays the Transcribe moment: it hands the podcast sample to the panel, which runs it.
+  await page.goto("/#m-transcribe");
+  const rail = page.locator("#rail");
+  const voice = page.frameLocator('#thread .moment[data-tool="voice"] iframe').locator("#v-playBtn");
+  const transcript = page.frameLocator('#thread .moment[data-tool="transcribe"] iframe');
   await expect(transcript.locator("#tx-output")).toContainText(/podcast/i, { timeout: 120_000 });
   const recording = transcript.getByRole("button", { name: /^(Play|Pause) recording$/ });
   await recording.click();
   await expect(recording).toHaveAccessibleName("Pause recording");
-  // Bring the player back below the sticky homepage header before clicking it.
-  await page.locator('.chat[data-tool="voice"] iframe').scrollIntoViewIfNeeded();
+  await rail.getByRole("link", { name: "Text to Speech" }).click();
   await voice.click();
   await expect(voice).toHaveAccessibleName("Pause");
   await expect(recording).toHaveAccessibleName("Play recording", { timeout: 1500 });
+  await rail.getByRole("link", { name: "Transcribe" }).click();
   await recording.click();
   await expect(recording).toHaveAccessibleName("Pause recording");
   await expect(voice).toHaveAccessibleName("Play", { timeout: 1500 });

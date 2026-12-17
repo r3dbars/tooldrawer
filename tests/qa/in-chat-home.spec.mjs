@@ -5,83 +5,429 @@ import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, CLI_COMMAND
 
 test.use({ reducedMotion: "reduce" });
 
-// These checks exercise the actual panel and setup controls, without running inference.
+// These checks exercise the actual panels and setup controls. Model downloads are refused,
+// so a panel that starts on its sample stops at the download instead of running inference.
 test.beforeEach(async ({ page }) => {
   await page.route(/https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, route => route.abort());
 });
 
-test("@site @desktop In Chat places an editable speech example beside the introduction", async ({ page }) => {
+const LEDE = "A collection of free AI tools powered by open-weight models and your own compute. " +
+  "Use them here without signing up, or add them to ChatGPT or Claude.";
+// The story's own record of what happened when (public/in-chat/page.js, window.tdStory).
+const story = page => page.evaluate(() => window.tdStory.state());
+const events = page => page.evaluate(() => window.tdStory.log.events);
+const moment = (page, tool) => page.locator('#thread .moment[data-tool="' + tool + '"]');
+const panelOf = (page, tool) => moment(page, tool).frameLocator("iframe").locator('main[data-panel="' + tool + '"]');
+// A repeat visit in the same tab: the opening does not play, so the page is the hero at once.
+const skipOpening = page => page.addInitScript(() => { try { sessionStorage.setItem("td:opening", "1"); } catch {} });
+// Wheel down in steps, as a person would, until the story position reaches `pos`.
+async function wheelTo(page, pos, step = 300) {
+  await page.mouse.move(1000, 500);
+  await expect.poll(async () => {
+    const now = (await story(page)).pos;
+    if (now < pos) await page.mouse.wheel(0, Math.min(step, Math.max(40, pos - now)));
+    return now;
+  }, { timeout: 30_000, intervals: [120] }).toBeGreaterThanOrEqual(pos);
+}
+// Wheel down a step at a time until `done()` holds.
+async function wheelUntil(page, done, step = 200) {
+  await page.mouse.move(180, 600);
+  await expect.poll(async () => {
+    if (await done()) return true;
+    await page.mouse.wheel(0, step);
+    return false;
+  }, { timeout: 30_000, intervals: [150] }).toBe(true);
+}
+// The most iframes the chat ever held at once.
+const countFrames = page => page.addInitScript(() => {
+  window.maxFrames = 0;
+  addEventListener("DOMContentLoaded", () => {
+    const thread = document.getElementById("thread");
+    if (!thread) return;
+    new MutationObserver(() => {
+      window.maxFrames = Math.max(window.maxFrames, thread.querySelectorAll("iframe").length);
+    }).observe(thread, { childList: true, subtree: true });
+  });
+});
+
+test("@site @desktop In Chat places the chat window and an editable speech example beside the introduction", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  const chat = page.locator('.chat[data-tool="voice"]');
-  await expect(chat).toBeInViewport();
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveAccessibleName("Free AI tools, right in your chat.");
+  await expect(page.locator(".lede-copy")).toHaveText(LEDE);
+  await expect(page.locator(".lede")).not.toContainText("No ToolDrawer account needed");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", LEDE);
+  await expect(page.locator(".lede .cta").getByRole("link", { name: "Add to your AI" })).toHaveAttribute("href", "#add");
+  await expect(page.locator(".lede .cta").getByRole("link", { name: "All tools" })).toHaveAttribute("href", "#drawer");
+  const chat = page.locator("#chat");
+  await expect(chat).toBeInViewport();
   const heading = await title.boundingBox();
   expect((await chat.boundingBox()).x).toBeGreaterThanOrEqual(heading.x + heading.width);
-  const panel = chat.frameLocator("iframe");
+  // The window is a chat: a composer at its bottom, and the rail of moments beside it.
+  await expect(page.locator("#composer")).toBeInViewport();
+  await expect(page.locator("#rail .stop")).toHaveCount(6);
+  // With reduced motion the first moment is there at once, as the real panel.
+  const voice = moment(page, "voice");
+  await expect(voice).toHaveClass(/\bon\b/);
+  await expect(voice.locator(".bubble")).toHaveText("Can you read my script aloud?");
+  await expect(voice.locator(".you .file")).toContainText("script.txt");
+  const panel = voice.frameLocator("iframe");
   await expect(panel.locator("#v-playBtn")).toBeEnabled();
-  await expect(panel.locator("#v-reader")).toHaveText(/\S+/);
-  await expect(page.locator("#composer, #dock, #cPick")).toHaveCount(0);
+  await expect(panel.locator("#v-reader")).toHaveText(/^A tiny radio/);
   const script = "My synthetic script for the green train.";
   await panel.locator("#v-reader").click();
   await panel.locator("#v-editor").fill(script);
   await expect(panel.locator("#v-editor")).toHaveValue(script);
 });
 
-test("@site @desktop dropping a file on the chat opens its contents in the chat", async ({ page }) => {
+test("@site @desktop Save in a panel downloads the real file after the panel's own consent", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  const target = page.locator(".chat-top .bubble");
+  const panel = moment(page, "voice").frameLocator("iframe");
+  await panel.locator("#v-wavBtn").click();
+  const download = page.waitForEvent("download");
+  await panel.getByRole("button", { name: /save via chat app/i }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toMatch(/\.wav$/);
+  const bytes = await readFile(await file.path());
+  expect(bytes.subarray(0, 4).toString()).toBe("RIFF");
+  expect(bytes.subarray(8, 12).toString()).toBe("WAVE");
+  expect(bytes.length).toBeGreaterThan(50_000);
+  // The chat line says what was saved, and keeps saying it.
+  await expect(moment(page, "voice").locator(".status")).toContainText("Saved " + file.suggestedFilename());
+  await page.waitForTimeout(1500);
+  await expect(moment(page, "voice").locator(".status")).toContainText("Saved " + file.suggestedFilename());
+});
+
+test("@site @desktop dropping a file on the composer opens its contents in the chat", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
   const script = "The first train leaves at sunrise.";
-  await target.evaluate((el, text) => {
+  await page.locator("#composer").evaluate((el, text) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File([text], "train.txt", { type: "text/plain" }));
     for (const type of ["dragover", "drop"]) {
       el.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
     }
   }, script);
-  const chat = page.locator('.chat[data-tool="voice"]');
-  await expect(chat.locator(".you .file")).toContainText("train.txt");
-  await expect(chat.frameLocator("iframe").locator("#v-reader")).toHaveText(script);
+  const voice = moment(page, "voice");
+  await expect(voice.locator(".you .file")).toContainText("train.txt");
+  await expect(voice.frameLocator("iframe").locator("#v-reader")).toHaveText(script);
   await expect(page.locator("#dropNote")).toBeEmpty();
 });
 
 test("@site @mobile reduced motion keeps chat examples and setup usable on a narrow phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 800 });
   await page.goto("/");
-  const voice = page.locator('.chat[data-tool="voice"]');
+  const chat = page.locator("#chat");
   const title = page.getByRole("heading", { level: 1 });
   await expect(title).toHaveAccessibleName("Free AI tools, right in your chat.");
-  const heading = await title.boundingBox();
-  expect((await voice.boundingBox()).y).toBeGreaterThanOrEqual(heading.y + heading.height);
+  // The lede comes first; the chat window follows it.
+  const lede = await page.locator(".lede-copy").boundingBox();
+  expect((await chat.boundingBox()).y).toBeGreaterThanOrEqual(lede.y + lede.height);
   for (const tool of ["voice", "transcribe"]) {
-    const chat = page.locator('.chat[data-tool="' + tool + '"]');
-    await chat.scrollIntoViewIfNeeded();
-    const frame = chat.locator("iframe");
+    const el = moment(page, tool);
+    // Scroll the page, never the window: each moment appears complete in its chapter.
+    await wheelUntil(page, () => el.evaluate(node => node.classList.contains("on")));
+    await expect(el).toHaveClass(/\bon\b/);
+    const frame = el.locator("iframe");
     await expect(frame).toHaveCSS("opacity", "1");
     await expect(frame.contentFrame().locator('main[data-panel="' + tool + '"]')).toBeVisible();
-    await expect(chat.locator("canvas.poof")).toHaveCount(0);
+    await expect(el.locator("canvas.poof")).toHaveCount(0);
     const box = await frame.boundingBox();
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(361);
   }
+  await expect(page.locator(".dragcard")).toBeHidden();
   await page.locator("header.top").getByRole("link", { name: "Add to your AI" }).click();
   await expect(page.locator("#add")).toBeInViewport();
   await expect(page.getByRole("link", { name: "Add to ChatGPT", exact: true })).toBeInViewport();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(361);
 });
 
-test("@site @motion the prompt arrives in the chat without a typing step", async ({ page }) => {
+test("@site @motion nothing plays before the first scroll, then the file drops in and the question types out", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await page.goto("/#add");
-  const chat = page.locator('.chat[data-tool="transcribe"]');
-  await expect(page.locator("#composer, #dock")).toHaveCount(0);
-  await expect(page.locator("#cTxt, #cWave, #cSend")).toHaveCount(0);
-  await chat.locator(".bubble").scrollIntoViewIfNeeded();
-  await expect(chat.locator(".ex.s1 .bubble")).toHaveText("What did they say?");
-  await expect(chat.locator(".you")).toHaveCSS("opacity", "1");
-  await expect(chat.locator(".frame.live")).toBeVisible();
+  await skipOpening(page);
+  await page.goto("/");
+  await expect(page.locator("html")).not.toHaveAttribute("data-opening", "play");
+  await expect(page.locator("#chat")).toBeInViewport();
+  await expect(page.locator(".winbar .title")).toHaveText("New chat");
+  await expect(page.locator("#composer")).toBeInViewport();
+  await expect(page.locator(".cue")).toBeVisible();
+  // The first panel loads quietly; nothing has been said in the chat yet.
+  await expect.poll(async () => (await events(page)).some(e => e.type === "ready" && e.tool === "voice")).toBe(true);
+  expect(await page.evaluate(() => window.tdStory.log.intent)).toBeNull();
+  await expect(page.locator("#thread .moment.on")).toHaveCount(0);
+  await expect(page.locator("#chat")).not.toHaveClass(/\bstarted\b/);
+  await expect(page.locator("#composer")).not.toHaveClass(/has-file/);
+
+  await page.mouse.move(1000, 500);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => page.evaluate(() => window.tdStory.log.intent?.why)).toBe("wheel");
+  await expect(page.locator("#chat")).toHaveClass(/\bstarted\b/);
+  // The file is carried into the composer's tray, then the question types out and is sent.
+  await expect(page.locator("#trayChip")).toContainText("script.txt");
+  const voice = moment(page, "voice");
+  await expect(voice.locator(".you .bubble")).toHaveText("Can you read my script aloud?");
+  await expect(voice.locator(".you .file")).toContainText("script.txt");
+  await expect(voice.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
+  await expect(voice.locator(".call")).toContainText("Text to Speech");
+  await expect(voice.frameLocator("iframe").locator("#v-playBtn")).toBeEnabled();
+  await expect.poll(async () => (await events(page)).some(e => e.type === "settle" && e.k === 0)).toBe(true);
+
+  const log = await events(page);
+  const at = type => log.find(e => e.type === type && (e.k === 0 || e.k === undefined))?.t;
+  const order = ["intent", "drag-start", "drag-end", "type-start", "type-end", "send", "poof", "reveal", "settle"];
+  for (const [a, b] of order.slice(1).map((type, i) => [order[i], type])) expect(at(b), a + " before " + b).toBeGreaterThanOrEqual(at(a));
+  // Slower than a glance: the drag takes over a second, and typing goes at a human pace.
+  const drag = at("drag-end") - at("drag-start");
+  expect(drag).toBeGreaterThanOrEqual(1200);
+  expect(drag).toBeLessThan(3000);
+  const typed = log.find(e => e.type === "type-end" && e.k === 0);
+  const perChar = (typed.t - at("type-start")) / typed.chars;
+  expect(perChar).toBeGreaterThanOrEqual(50);
+  expect(perChar).toBeLessThan(120);
+  // Only the first moment has played.
+  await expect(page.locator("#thread .moment.on")).toHaveCount(1);
+});
+
+test("@site @motion with no scroll the first moment starts by itself after about six seconds", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/");
+  await expect.poll(() => page.evaluate(() => window.tdStory?.log.intent?.why), { timeout: 15_000 }).toBe("idle");
+  const { intent, t0 } = await page.evaluate(() => window.tdStory.log);
+  expect(intent.t - t0).toBeGreaterThanOrEqual(5900);
+  await expect(moment(page, "voice")).toHaveClass(/\bon\b/);
+});
+
+test("@site @mobile @motion on a phone the first file waits for the composer to be in view", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/");
+  // The composer starts below the hero, so nothing starts by itself.
+  await expect(page.locator("#composer")).not.toBeInViewport({ ratio: 1 });
+  await page.waitForTimeout(7000);
+  expect(await page.evaluate(() => window.tdStory.log.intent)).toBeNull();
+  // A small first scroll starts the story, but the file waits for the composer, under the cue.
+  await page.mouse.move(200, 400);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => page.evaluate(() => window.tdStory.log.intent?.why)).toBe("wheel");
+  await page.waitForTimeout(3000);
+  expect((await events(page)).some(e => e.type === "drag-start")).toBe(false);
+  await expect(page.locator("#chat")).not.toHaveClass(/\bstarted\b/);
+  // Scrolling it into view drops the file in, in view.
+  await wheelUntil(page, async () => (await events(page)).some(e => e.type === "drag-start"), 120);
+  await expect(page.locator("#composer")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#chat")).toHaveClass(/\bstarted\b/);
+  await expect(page.locator("#trayChip")).toContainText("script.txt");
+});
+
+// The first moment, played from one wheel notch; resolves with the time its panel appeared.
+async function firstPanel(page) {
+  await page.mouse.move(1000, 500);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(async () => (await events(page)).some(e => e.type === "reveal" && e.k === 0), { timeout: 30_000 }).toBe(true);
+  return (await events(page)).find(e => e.type === "reveal" && e.k === 0).t;
+}
+const nextFile = async page => (await events(page)).find(e => e.type === "drag-start" && e.k === 1);
+
+test("@site @motion a brisk reader keeps each panel for over seven seconds before the next file", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/");
+  const shown = await firstPanel(page);
+  // Eight wheel notches a second without a pause, for a while: the speech panel keeps the
+  // window, fully in view, however far that scrolls.
+  const until = Date.now() + 5500;
+  while (Date.now() < until) {
+    await page.mouse.wheel(0, 100);
+    await page.waitForTimeout(125);
+  }
+  expect(await nextFile(page)).toBeUndefined();
+  await expect(moment(page, "voice").locator(".frame")).toBeInViewport({ ratio: 1 });
+  expect((await story(page)).shown).toBe(0);
+  // Keep scrolling at the same pace: the next moment starts once the hold is over.
+  await expect.poll(async () => {
+    if (await nextFile(page)) return true;
+    await page.mouse.wheel(0, 100);
+    return false;
+  }, { timeout: 20_000, intervals: [125] }).toBe(true);
+  const { t } = await nextFile(page);
+  const { minHoldMs, room } = await page.evaluate(() => window.tdStory.PACE);
+  expect(t - shown).toBeGreaterThanOrEqual(Math.max(7000, minHoldMs));
+  const { vh, moments: [voice, transcribe] } = await story(page);
+  // At least a full screen of scroll, too.
+  expect(transcribe.startPos - voice.revealPos).toBeGreaterThanOrEqual(room.hold * vh);
+  await expect(moment(page, "transcribe").locator(".bubble")).toHaveText("What did they say?");
+});
+
+test("@site @motion a fling cannot use up the hold, and only a scroll moves the story on", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/");
+  const shown = await firstPanel(page);
+  // A trackpad fling of about 3000 px right after the panel appears, then the visitor stops to look.
+  for (let i = 0; i < 30; i++) await page.mouse.wheel(0, 100);
+  const { minHoldMs } = await page.evaluate(() => window.tdStory.PACE);
+  await expect.poll(() => page.evaluate(() => performance.now()), { timeout: 20_000 }).toBeGreaterThan(shown + minHoldMs + 2500);
+  expect(await nextFile(page)).toBeUndefined();
+  expect((await story(page)).moments[1].state).toBe("idle");
+  await expect(moment(page, "voice").locator(".frame")).toBeInViewport({ ratio: 1 });
+  // A little more scrolling starts it.
+  await expect.poll(async () => {
+    if ((await story(page)).moments[1].state !== "idle") return true;
+    await page.mouse.wheel(0, 100);
+    return false;
+  }, { timeout: 10_000, intervals: [150] }).toBe(true);
+  const { openPos } = (await story(page)).moments[0];
+  const start = (await events(page)).find(e => e.type === "start" && e.k === 1);
+  expect(start.pos).toBeGreaterThan(openPos);
+  await expect(moment(page, "transcribe").locator(".bubble")).toHaveText("What did they say?");
+});
+
+test("@site the drawer lists the real catalog and opens any tool as its real panel", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await countFrames(page);
+  await page.goto("/#drawer");
+  const drawer = moment(page, "drawer").locator(".td-drawer");
+  await expect(drawer).toBeVisible();
+  await expect(moment(page, "drawer").locator(".bubble")).toHaveText("What else is in the drawer?");
+  // The same catalog the site search uses, in the same order.
+  const catalog = await page.evaluate(async () => (await import(document.getElementById("find").dataset.src)).tools.map(t => t.id));
+  expect(catalog.length).toBeGreaterThan(40);
+  await expect(drawer.locator(".tdd-item")).toHaveCount(catalog.length);
+  expect(await drawer.locator(".tdd-item").evaluateAll(items => items.map(b => b.dataset.id))).toEqual(catalog);
+  await expect(drawer.locator(".tdd-count")).toHaveText(catalog.length + " tools");
+
+  // Search, then pick the top match.
+  const field = drawer.getByRole("searchbox", { name: "Search tools" });
+  await field.fill("redact");
+  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Redact");
+  await expect(drawer.locator(".tdd-count")).toHaveText(/match/);
+  await drawer.locator(".tdd-item.is-top").click();
+  const redact = page.locator('#thread .moment.opened[data-tool="redact"]');
+  await expect(redact.locator(".bubble")).toHaveText("Open Redact");
+  await expect(redact.locator(".call .tn")).toHaveText("Redact");
+  await expect(panelOf(page, "redact")).toBeVisible({ timeout: 20_000 });
+
+  // Back up the thread with the rail, then a suggestion chip and its top match.
+  await page.locator("#rail").getByRole("link", { name: "All tools", exact: true }).click();
+  await expect(drawer).toBeInViewport();
+  await drawer.getByRole("button", { name: "PDF", exact: true }).click();
+  await expect(field).toHaveValue("pdf");
+  const top = drawer.locator(".tdd-item.is-top");
+  const id = await top.getAttribute("data-id");
+  expect(id).not.toBe("redact");
+  await top.click();
+  await expect(panelOf(page, id)).toBeVisible({ timeout: 20_000 });
+
+  // Free text in the composer opens the best match.
+  await page.locator("#cIn").fill("bleep the swearing in my podcast");
+  await page.locator("#cIn").press("Enter");
+  const bleep = page.locator('#thread .moment.opened[data-tool="bleep"]');
+  await expect(bleep.locator(".bubble")).toHaveText("bleep the swearing in my podcast");
+  await expect(panelOf(page, "bleep")).toBeVisible({ timeout: 20_000 });
+  await expect(bleep.locator(".frame")).toBeInViewport();
+
+  // Text that names no tool, or only says hello, opens nothing.
+  for (const text of ["asdfgh qwerty", "hi there", "what can you do?"]) {
+    await page.locator("#cNote").evaluate(el => { el.textContent = ""; });
+    await page.locator("#cIn").fill(text);
+    await page.locator("#cIn").press("Enter");
+    await expect(page.locator("#cNote")).toContainText("No tool matched");
+  }
+  await expect(page.locator("#thread .moment.opened")).toHaveCount(3);
+  // Never more than five live panels at once.
+  expect(await page.evaluate(() => window.maxFrames)).toBeLessThanOrEqual(5);
+  expect(await page.locator("#thread iframe").count()).toBeLessThanOrEqual(5);
+});
+
+test("@site @motion the composer cycles real asks and Send opens the one shown", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const source = await readFile("public/in-chat/drawer.js", "utf8");
+  const block = /export const ASKS = \[([\s\S]*?)\n\];/.exec(source)[1];
+  const asks = new Map([...block.matchAll(/\{ text: '([^']+)', tool: '([^']+)' \}/g)].map(([, text, tool]) => [text, tool]));
+  expect(asks.size).toBeGreaterThanOrEqual(8);
+  await page.goto("/#drawer");
+  await expect(page.locator("#composer")).toHaveClass(/\bopen\b/, { timeout: 20_000 });
+  await expect(moment(page, "drawer").locator(".td-drawer")).toBeVisible();
+  // The drawer types a search by itself while it is in view.
+  await expect.poll(() => moment(page, "drawer").locator(".tdd-field input").inputValue(), { timeout: 10_000 }).toMatch(/^(a|au|aud|audi|audio|p|ph|pho|phot|photo|pd|pdf)$/);
+  const send = page.locator("#cSend");
+  await expect(send).toHaveAttribute("aria-label", /^Send: Use ToolDrawer to /, { timeout: 10_000 });
+  const text = (await send.getAttribute("aria-label")).slice("Send: ".length);
+  expect(asks.has(text)).toBe(true);
+  await send.click();
+  const opened = page.locator('#thread .moment.opened[data-tool="' + asks.get(text) + '"]');
+  await expect(opened.locator(".bubble")).toHaveText(text);
+  await expect(opened.locator(".call .mark")).toBeVisible();
+  await expect(panelOf(page, asks.get(text))).toBeVisible({ timeout: 20_000 });
+});
+
+test("@site @motion tabbing onto a rail stop shows that moment complete", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/");
+  await page.locator(".lede .search-btn").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator('#rail .stop[data-k="0"] a.st')).toBeFocused();
+  await expect(moment(page, "voice")).toHaveClass(/\bon\b/);
+  // The current stop opens its own link ("Use your text"); the next Tab after it is the next stop.
+  const stop = page.locator('#rail .stop[data-k="1"] a.st');
+  await expect.poll(async () => {
+    if (await stop.evaluate(el => el === document.activeElement)) return true;
+    await page.keyboard.press("Tab");
+    return false;
+  }, { intervals: [100] }).toBe(true);
+  await expect(stop).toHaveCSS("outline-style", "solid");
+  const transcribe = moment(page, "transcribe");
+  await expect.poll(async () => (await story(page)).moments[1].state).toBe("done");
+  await expect(transcribe.locator(".ex")).toHaveClass(/\bs4\b/);
+  await expect(transcribe.locator(".frame")).toBeInViewport();
+  await expect(stop).toHaveAttribute("aria-current", "step");
+  // Shown complete: no drag or typing played for it.
+  expect((await events(page)).some(e => (e.type === "drag-start" || e.type === "type-start") && e.k === 1)).toBe(false);
+});
+
+test("@site @desktop the wheel over the drawer's list scrolls the list, then the page", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#drawer");
+  const list = moment(page, "drawer").locator(".tdd-list");
+  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
+  const box = await list.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const listAtEnd = () => list.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
+  await expect.poll(async () => { await page.mouse.wheel(0, 100); return listAtEnd(); }, { intervals: [150] }).toBe(true);
+  const y = await page.evaluate(() => scrollY);
+  await expect.poll(async () => { await page.mouse.wheel(0, 100); return page.evaluate(() => scrollY); }, { intervals: [150] })
+    .toBeGreaterThan(y + 50);
+});
+
+test("@site the homepage panel endpoint opens any real tool and refuses everything else", async ({ request }) => {
+  const panel = (query, init = {}) => request.fetch("/live-api/panel" + query, { method: "GET", ...init });
+  for (const id of ["voice", "youtube", "redact"]) {
+    const response = await panel("?tool=" + id);
+    expect(response.status(), id).toBe(200);
+    expect(response.headers()["access-control-allow-origin"]).toBeUndefined();
+    expect((await response.json()).offer.structuredContent.tab).toBe(id);
+  }
+  for (const query of ["?tool=nope", "?tool=", "?tool=redact&text=private", "?tool=voice&tool=voice", "?tool_id=redact"]) {
+    expect((await panel(query)).status(), query).toBe(400);
+  }
+  for (const method of ["POST", "PUT", "DELETE"]) expect((await panel("?tool=redact", { method, data: "private" })).status(), method).toBe(405);
+  for (const headers of [{ origin: "https://example.com" }, { "sec-fetch-site": "cross-site" }, { "sec-fetch-site": "same-site" }]) {
+    expect((await panel("?tool=youtube", { headers })).status(), JSON.stringify(headers)).toBe(403);
+  }
 });
 
 test("@site @connect setup shows both dot logos and responds to pointer and keyboard", async ({ page }) => {
@@ -212,8 +558,10 @@ test("@site @connect the last panel leads directly into setup and denied clipboa
   await expect(guide.getByRole("status")).toContainText("selected");
   await expect.poll(() => page.evaluate(() => window.getSelection().toString())).toBe(HOSTED_MCP_URL);
   await expect(page.locator(".compose-note, .end-pad, .chat-end")).toHaveCount(0);
+  // The story's scroll room ends where the setup begins.
   const gap = await page.evaluate(() => document.querySelector("td-add-to-ai").getBoundingClientRect().top -
-    document.querySelector(".last .frame").getBoundingClientRect().bottom);
+    document.querySelector("#stage").getBoundingClientRect().bottom);
+  expect(gap).toBeGreaterThanOrEqual(0);
   expect(gap).toBeLessThan(230);
 });
 
@@ -262,45 +610,31 @@ for (const variant of ["default", "drift", "cascade"]) {
   });
 }
 
-test("@site @mobile scrolling through all five chat panels leaves inference idle until a sample tap", async ({ page }) => {
-  const transfers = [];
-  page.on("request", req => {
-    if (req.method() === "GET" && /^(models\.tooldrawer\.app|huggingface\.co)$/.test(new URL(req.url()).hostname))
-      transfers.push(req.url());
-  });
+test("@site @mobile the story hands each sample to the panel's own file input", async ({ page }) => {
+  // Record what each panel's own file input receives, in every frame.
+  await page.addInitScript(() => addEventListener("change", e => {
+    const file = e.target?.matches?.("input[type=file]") && e.target.files?.[0];
+    if (file) (window.top.handed ||= []).push(file);
+  }, true));
   await page.goto("/");
-  await expect(page.locator("svg.td-opening")).toHaveCount(0);
-  await expect(page.locator(".chat.moment")).toHaveCount(5);
+  await expect(page.locator("#thread .moment")).toHaveCount(6);
+  await page.goto("/#m-upscale");
   for (const tool of ["voice", "transcribe", "clean-audio", "cutout", "upscale"]) {
-    const chat = page.locator('.chat[data-tool="' + tool + '"]');
-    await chat.locator(".bubble").scrollIntoViewIfNeeded();
-    await expect(chat.locator("iframe")).toHaveCSS("opacity", "1");
-    await expect(chat.frameLocator("iframe").locator("main[data-panel=" + tool + "]")).toBeVisible();
+    await expect(moment(page, tool)).toHaveClass(/\bon\b/);
   }
-  for (const name of ["Speech to Text", "Clean Audio", "Cutout", "Photo Upscaler"]) {
-    await expect(page.locator('aside[aria-label="' + name + '"]')).toHaveCount(1);
-  }
-  expect(transfers).toEqual([]);
-
-  // Capture the real handoff before the panel starts its expensive inference job.
-  const upscale = page.locator('.chat[data-tool="upscale"]');
-  const input = upscale.frameLocator("iframe").locator('main[data-panel="upscale"] input[type=file]').first();
-  await input.evaluate(el => {
-    for (const event of ["input", "change"]) {
-      window.addEventListener(event, e => {
-        if (e.target !== el) return;
-        e.stopImmediatePropagation();
-        if (event === "change") window.sampleFile = el.files[0];
-      }, { capture: true });
-    }
-  });
-  await upscale.getByRole("button", { name: /Try sample/i }).tap();
+  const upscale = moment(page, "upscale");
+  await expect(upscale.locator("iframe")).toHaveCSS("opacity", "1");
+  await expect(panelOf(page, "upscale")).toBeVisible();
   const expected = createHash("sha256").update(await readFile("public/examples/butterfly.png")).digest("hex");
-  await expect.poll(() => input.evaluate(async () => {
-    if (!window.sampleFile) return null;
-    const hash = await crypto.subtle.digest("SHA-256", await window.sampleFile.arrayBuffer());
+  await expect.poll(() => page.evaluate(async () => {
+    const file = window.handed?.find(f => f.name === "butterfly.png");
+    if (!file) return null;
+    const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
     return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
-  })).toBe(expected);
+  }), { timeout: 20_000 }).toBe(expected);
+  // The file in the message then offers the sample again.
+  await expect(upscale.getByRole("button", { name: /butterfly\.png · Try sample with Photo Upscaler/ })).toBeVisible();
+  expect(await page.evaluate(() => window.tdStory.state().frames)).toBeLessThanOrEqual(5);
 });
 
 test("@site @motion Tumble and tool search share monochrome artwork and reversible frames", async ({ page }) => {
@@ -330,8 +664,8 @@ test("@site @motion Tumble and tool search share monochrome artwork and reversib
 test("@site @mobile one tap on Play starts speech directly from the chat editor", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/");
-  const frame = page.locator('.chat[data-tool="voice"] iframe');
-  await frame.evaluate(el => el.scrollIntoView({ behavior: "instant", block: "center" }));
+  const frame = moment(page, "voice").locator("iframe");
+  await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
   const voice = frame.contentFrame();
   await voice.locator("#v-reader").tap();
   const editor = voice.locator("#v-editor");
@@ -353,10 +687,9 @@ test("@site @motion idle panel lights stop repainting after the opening", async 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-opening", "done");
-  const chat = page.locator('.chat[data-tool="clean-audio"]');
-  await chat.locator(".bubble").scrollIntoViewIfNeeded();
-  const panel = chat.frameLocator("iframe").locator('main[data-panel="clean-audio"]');
-  await expect(panel).toBeVisible();
+  await page.goto("/#m-clean-audio");
+  const panel = panelOf(page, "clean-audio");
+  await expect(panel).toBeVisible({ timeout: 20_000 });
   await expect.poll(() => panel.evaluate(el => el.ownerDocument.getAnimations()
     .filter(a => a.animationName === "breathe" && a.effect.target.matches(".led") && a.playState === "running")
     .length)).toBe(0);

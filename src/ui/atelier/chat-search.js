@@ -186,6 +186,12 @@ setup.addEventListener("tabchange", ({ detail }) => {
 });
 const initialHost = /^#add-(chatgpt|claude|code)$/.exec(location.hash)?.[1];
 if (initialHost) reportHost(initialHost);
+// <td-add-to-ai> reports later hash changes itself (tabchange), once its module has loaded.
+// A change that arrives before then is reported when it is defined.
+window.addEventListener("hashchange", () => {
+  const host = /^#add-(chatgpt|claude|code)$/.exec(location.hash)?.[1];
+  if (host && !customElements.get("td-add-to-ai")) customElements.whenDefined("td-add-to-ai").then(() => reportHost(host));
+});
 
 function checkHash() {
   const hash = location.hash.slice(1);

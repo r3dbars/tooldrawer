@@ -2,12 +2,18 @@ import * as build from "./html.generated.js";
 import { siteName } from "../brand.js";
 import { websiteApps } from "../website.js";
 import { siteTools as tools } from "./site-tools.js";
-import { landingHead, setupTabs, setupNoScript } from "./landing.js";
+import { landingHead, setupTabs, setupNoScript, DESCRIPTION } from "./landing.js";
 
 const json = data => JSON.stringify(data).replaceAll("<", "\\u003c");
 const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
   `<a href="/${id}" data-tool-card data-tool="${id}" class="item">${websiteApps[id]}</a>`
 ).join("");
+
+// The homepage describes itself in its lede's own words; the tour keeps DESCRIPTION.
+export const HOME_DESCRIPTION = "A collection of free AI tools powered by open-weight models and your own compute. " +
+  "Use them here without signing up, or add them to ChatGPT or Claude.";
+// Both sit in the meta tags and the JSON-LD unescaped (tests/home-story.test.mjs checks).
+const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
 
 // Hide the page before its first paint when the opening will play, so the
 // scene never covers content that has already flashed into view.
@@ -21,7 +27,7 @@ export function homepage(site, year, atelier = false) {
     const page = chat.replace("<!--cards-->", () => links)
       .replace("<!--setup-->", () => setupNoScript)
       .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year));
-    return landingHead(site) + `</script><script>${OPENING_FLAG}</script>` + page;
+    return homeHead(site) + `</script><script>${OPENING_FLAG}</script>` + page;
   }
   const { home, body, client } = build.DESIGN;
   const content = body.replace("<!--cards-->", () => cards)
@@ -76,8 +82,14 @@ const examples = [
   ["clean-audio", "clean_audio", "Clean up the background noise in my recording."],
   ["upscale", "upscale", "Enlarge a small image for me."],
 ];
+// Any other live tool opens the way an AI opens one by name: open_tool with only
+// its id. No visitor text, files or other arguments are ever passed on.
+const opener = id => [id, "open_tool", "", { tool_id: id }];
+const liveIds = new Set(tools.map(t => t.id));
+const panelExample = id => examples.find(([key]) => key === id) || (liveIds.has(id) ? opener(id) : null);
 const demoPanelCache = new Map();
-const MAX_DEMO_CACHE = 40;
+// Room for every live tool at one origin; the oldest entry goes first beyond that.
+const MAX_DEMO_CACHE = 64;
 async function demoPanel(url, worker, example) {
   const [key, name, , args = {}] = example;
   const cacheKey = url.origin + "\0" + key;
@@ -125,8 +137,7 @@ export async function livePanel(request, url, worker) {
   if ((origin && origin !== url.origin) || (source && source !== "same-origin" && source !== "none"))
     return new Response(null, { status: 403, headers: { ...headers, "cache-control": "no-store" } });
   const query = [...url.searchParams];
-  const example = query.length === 1 && query[0][0] === "tool" &&
-    examples.find(([key]) => key === query[0][1]);
+  const example = query.length === 1 && query[0][0] === "tool" && panelExample(query[0][1]);
   if (!example) return new Response(null, { status: 400, headers: { ...headers, "cache-control": "no-store" } });
   const entry = await demoPanel(url, worker, example);
   return new Response(request.method === "HEAD" ? null : entry.jsonBytes, { headers });

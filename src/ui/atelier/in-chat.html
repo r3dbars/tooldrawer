@@ -10,6 +10,9 @@
     <symbol id="i-wave" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></symbol>
     <symbol id="i-img" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="10" r="1.8" fill="currentColor"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" d="m4 17 5-4.5 4 3.5 3-2.5 4 3.5"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 8h16M4 16h16"/></symbol>
+    <symbol id="i-ai" viewBox="0 0 14 14"><circle cx="7" cy="2.6" r="1.5" fill="#c0c0c5"/><circle cx="2.6" cy="7" r="1.5" fill="#c0c0c5"/><circle cx="11.4" cy="7" r="1.5" fill="#c0c0c5"/><circle cx="7" cy="11.4" r="1.5" fill="#c0c0c5"/><circle cx="7" cy="7" r="1.5" fill="#efc95e"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M12 19V6m-6 6 6-6 6 6"/></symbol>
   </defs>
 </svg>
 
@@ -33,27 +36,37 @@
 <main id="main">
 <div class="wrap">
   <div class="story" id="chat-story">
-
-    <!-- ===== hero: text to speech ===== -->
-    <div class="lede" style="grid-row:1">
-      <h1>Free AI tools, <span class="soft">right in your chat.</span></h1>
-      <p class="lede-copy">Try the tools right here, or add them to ChatGPT or Claude. Start by turning a script into speech.</p>
-      <div class="cta" id="drawer" tabindex="-1">
-        <a class="btn btn-primary" href="#add">Add to your AI</a>
-        <a class="btn btn-ghost" href="/tools">All tools</a>
-        <button type="button" data-search aria-label="Search tools" aria-haspopup="dialog" class="search-btn">Search tools</button>
+    <div class="side">
+      <div class="lede">
+        <h1>Free AI tools, <span class="soft">right in your chat.</span></h1>
+        <p class="lede-copy">A collection of free AI tools powered by open-weight models and your own compute. Use them here without signing up, or add them to ChatGPT or Claude.</p>
+        <div class="cta">
+          <a class="btn btn-primary" href="#add">Add to your AI</a>
+          <a class="btn btn-ghost" href="#drawer" data-chapter="5">All tools</a>
+          <button type="button" data-search aria-label="Search tools" aria-haspopup="dialog" class="search-btn">Search tools</button>
+        </div>
       </div>
-      <p class="fine"><i aria-hidden="true"></i>Free. No ToolDrawer account needed.</p>
-      <div class="note note-hero">
-        <p><b>Text to Speech.</b> Paste text, pick a voice and listen.</p>
-        <a class="more" href="/voice">Use your text <span aria-hidden="true">→</span></a>
-        <span class="lead" aria-hidden="true"></span>
-      </div>
+      <nav class="rail" id="rail" aria-label="In this chat">
+        <p class="rail-h">In this chat</p>
+        <ol class="stops">
+          <li class="stop" data-k="0"><a class="st" href="#m-voice"><span class="pip" aria-hidden="true"></span><span>Text to Speech</span></a><div class="more"><div><p class="ask">Can you read my script aloud?</p><p class="d">Paste text, pick a voice and listen.</p><a href="/voice">Use your text <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="1"><a class="st" href="#m-transcribe"><span class="pip" aria-hidden="true"></span><span>Transcribe</span></a><div class="more"><div><p class="ask">What did they say?</p><p class="d">Turn a recording into text you can edit.</p><a href="/transcribe">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Clean Audio</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="3"><a class="st" href="#m-cutout"><span class="pip" aria-hidden="true"></span><span>Cutout</span></a><div class="more"><div><p class="ask">Can you remove the background?</p><p class="d">Remove the background and save a transparent PNG.</p><a href="/cutout">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="4"><a class="st" href="#m-upscale"><span class="pip" aria-hidden="true"></span><span>Photo Upscaler</span></a><div class="more"><div><p class="ask">Can you make this sharper?</p><p class="d">Enlarge a small photo to three times its size.</p><a href="/upscale">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="5"><a class="st" href="#drawer"><span class="pip" aria-hidden="true"></span><span>All tools</span></a><div class="more"><div><p class="ask">What else is in the drawer?</p><p class="d">{{count}} tools. Search them, or ask for one by name.</p><a href="/tools">See all tools <span aria-hidden="true">→</span></a></div></div></li>
+        </ol>
+        <p class="rail-note"><i aria-hidden="true"></i><span>Files you open stay on your device. The first run downloads the model, so later runs are faster.</span></p>
+      </nav>
     </div>
 
-    <section class="chat chat-top moment" style="grid-row:1" data-tool="voice" aria-label="Example chat: Text to Speech">
-      <div class="winbar" aria-hidden="true"><span class="lights"><i></i><i></i><i></i></span><span class="title">New chat</span></div>
-      <div class="hold">
+    <div class="stage" id="stage">
+      <section class="chat" id="chat" aria-label="Example chat">
+        <div class="winbar" aria-hidden="true"><span class="lights"><i></i><i></i><i></i></span><span class="title">New chat</span></div>
+        <div class="view" id="view">
+          <p class="cue" aria-hidden="true"><i></i><i></i><i></i><span>Scroll to start the chat</span></p>
+          <div class="thread" id="thread">
+      <article class="moment" data-k="0" data-tool="voice" aria-label="Text to Speech, in chat">
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
@@ -61,9 +74,9 @@
             <p class="bubble">Can you read my script aloud?</p>
           </div>
           <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
             <div class="ai-line">
-              <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg>Text to Speech</span>
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Text to Speech</span></span>
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:342px">
@@ -71,17 +84,8 @@
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- ===== speech to text ===== -->
-    <aside class="rail" aria-label="Speech to Text" style="grid-row:2"><div class="note">
-      <p><b>Speech to Text</b> Turn a recording into text you can edit.</p>
-      <a class="more" href="/transcribe">Use your audio <span aria-hidden="true">→</span></a>
-      <span class="lead" aria-hidden="true"></span>
-    </div></aside>
-    <section class="chat moment" style="grid-row:2" data-tool="transcribe" aria-label="Example chat: Speech to Text">
-      <div class="hold">
+      </article>
+      <article class="moment" data-k="1" data-tool="transcribe" aria-label="Transcribe, in chat">
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
@@ -89,9 +93,9 @@
             <p class="bubble">What did they say?</p>
           </div>
           <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
             <div class="ai-line">
-              <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg>Transcribe</span>
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Transcribe</span></span>
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:317px">
@@ -99,17 +103,8 @@
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- ===== clean audio ===== -->
-    <aside class="rail" aria-label="Clean Audio" style="grid-row:3"><div class="note">
-      <p><b>Clean Audio</b> Take the background noise out of a recording.</p>
-      <a class="more" href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a>
-      <span class="lead" aria-hidden="true"></span>
-    </div></aside>
-    <section class="chat moment" style="grid-row:3" data-tool="clean-audio" aria-label="Example chat: Clean Audio">
-      <div class="hold">
+      </article>
+      <article class="moment" data-k="2" data-tool="clean-audio" aria-label="Clean Audio, in chat">
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
@@ -117,9 +112,9 @@
             <p class="bubble">Can you take the background noise out?</p>
           </div>
           <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
             <div class="ai-line">
-              <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg>Clean Audio</span>
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Clean Audio</span></span>
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
@@ -127,17 +122,8 @@
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- ===== cutout ===== -->
-    <aside class="rail" aria-label="Cutout" style="grid-row:4"><div class="note">
-      <p><b>Cutout</b> Remove the background and save a transparent PNG.</p>
-      <a class="more" href="/cutout">Use your photo <span aria-hidden="true">→</span></a>
-      <span class="lead" aria-hidden="true"></span>
-    </div></aside>
-    <section class="chat moment" style="grid-row:4" data-tool="cutout" aria-label="Example chat: Cutout">
-      <div class="hold">
+      </article>
+      <article class="moment" data-k="3" data-tool="cutout" aria-label="Cutout, in chat">
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
@@ -145,9 +131,9 @@
             <p class="bubble">Can you remove the background?</p>
           </div>
           <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
             <div class="ai-line">
-              <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg>Cutout</span>
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Cutout</span></span>
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
@@ -155,17 +141,8 @@
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <!-- ===== photo upscaler ===== -->
-    <aside class="rail" aria-label="Photo Upscaler" style="grid-row:5"><div class="note">
-      <p><b>Photo Upscaler</b> Enlarge a small photo to three times its size.</p>
-      <a class="more" href="/upscale">Use your photo <span aria-hidden="true">→</span></a>
-      <span class="lead" aria-hidden="true"></span>
-    </div></aside>
-    <section class="chat moment last" style="grid-row:5" data-tool="upscale" aria-label="Example chat: Photo Upscaler">
-      <div class="hold">
+      </article>
+      <article class="moment" data-k="4" data-tool="upscale" aria-label="Photo Upscaler, in chat">
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
@@ -173,9 +150,9 @@
             <p class="bubble">Can you make this sharper?</p>
           </div>
           <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
             <div class="ai-line">
-              <span class="typing" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg>Photo Upscaler</span>
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">Photo Upscaler</span></span>
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
@@ -183,9 +160,46 @@
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
+      </article>
+      <article class="moment" data-k="5" data-tool="drawer" aria-label="What else is in the drawer, in chat">
+        <div class="ex">
+          <div class="you">
+            <span class="who">You</span>
+            <p class="bubble">What else is in the drawer?</p>
+          </div>
+          <div class="ai">
+            <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
+            <div class="ai-line">
+              <span class="call"><svg class="mark" aria-hidden="true"><use href="#tmark"/></svg><span class="td">ToolDrawer</span><span class="sep" aria-hidden="true">·</span><span class="tn">All tools</span></span>
+              <span class="status"></span>
+            </div>
+            <div class="frame drawer-frame">
+              <div class="drawer-mount" data-src="<!--drawer-src-->" data-css="<!--drawer-css-->">
+                <div class="fallback"><span>All {{count}} tools are on one page.</span><a class="btn btn-ghost" href="/tools">See all tools</a></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+          </div>
+        </div>
+        <div class="dock">
+          <form class="composer" id="composer" autocomplete="off">
+            <div class="tray"><div><span class="file" id="trayChip" aria-hidden="true"><span class="ico"></span><span class="nm"><b></b><small></small></span></span></div></div>
+            <div class="c-row">
+              <label class="c-plus"><input type="file" id="cFile" accept="audio/*,video/*,image/*,.txt,.md,text/plain,text/markdown"><svg aria-hidden="true"><use href="#i-plus"/></svg><span class="sr">Choose a file to try</span></label>
+              <div class="c-field">
+                <span class="c-txt" id="cTxt" aria-hidden="true"><span class="ph">Message your AI</span></span>
+                <input class="c-in" id="cIn" type="text" enterkeyhint="send" aria-label="Ask for a tool" disabled>
+              </div>
+              <button class="c-send" id="cSend" type="submit" aria-label="Send" disabled><svg aria-hidden="true"><use href="#i-up"/></svg></button>
+            </div>
+          </form>
+          <p class="c-note" id="cNote" role="status"></p>
+        </div>
+      </section>
+      <div class="track" id="track"><span class="chap" id="m-voice" data-k="0" tabindex="-1"></span><span class="chap" id="m-transcribe" data-k="1" tabindex="-1"></span><span class="chap" id="m-clean-audio" data-k="2" tabindex="-1"></span><span class="chap" id="m-cutout" data-k="3" tabindex="-1"></span><span class="chap" id="m-upscale" data-k="4" tabindex="-1"></span><span class="chap" id="drawer" data-k="5" tabindex="-1"></span></div>
+    </div>
   </div>
   <span id="dropNote" role="status"></span>
 

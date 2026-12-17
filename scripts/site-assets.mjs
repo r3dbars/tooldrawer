@@ -30,6 +30,17 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
     `import "../public/in-chat/page.js";\nimport "../src/ui/atelier/chat-search.js";\n`
   );
 
+  // public/in-chat/drawer.js imports the site ranking as "./rank.js": its versioned
+  // bundle, loaded when the story reaches the drawer, carries src/ui/atelier/rank.client.js.
+  const rankPath = fileURLToPath(new URL("../src/ui/atelier/rank.client.js", import.meta.url));
+  const siteRank = {
+    name: "site-rank",
+    setup(b) {
+      b.onResolve({ filter: /^\.\/rank\.js$/ }, args =>
+        path.dirname(args.importer) === path.join(root, "public/in-chat") ? { path: rankPath } : undefined);
+    },
+  };
+
   const [build, inChatBuild] = await Promise.all([
     Bun.build({
       entrypoints: ["atelier/chat-search.js", "atelier/home.client.js", "craft/pages.js"].map(p =>
@@ -39,8 +50,9 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
       define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
     }),
     Bun.build({
-      entrypoints: [chatEntryPath, path.join(root, "public/in-chat/add-to-ai.js")],
+      entrypoints: [chatEntryPath, path.join(root, "public/in-chat/add-to-ai.js"), path.join(root, "public/in-chat/drawer.js")],
       target: "browser", minify: true, write: false,
+      plugins: [siteRank],
       define: {
         __SITE_BUILD__: "true",
         __APP_BUILD__: JSON.stringify(appBuild),
@@ -55,22 +67,26 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
   const bundle = async file => (await build.outputs.find(o => o.path.endsWith("/" + file)).text()).replace(/<\/script/gi, "<\\/script");
   const inChatOut = async file => inChatBuild.outputs.find(o => o.path.endsWith("/" + file)).text();
 
-  const [inChatPageRaw, inChatAddRaw, pagesClientRaw] = await Promise.all([
+  const [inChatPageRaw, inChatAddRaw, inChatDrawerRaw, pagesClientRaw] = await Promise.all([
     inChatOut(".in-chat-entry.js"),
     inChatOut("add-to-ai.js"),
+    inChatOut("drawer.js"),
     bundle("pages.js"),
   ]);
   const modTerser = { module: true, ecma: 2022, compress: { passes: 2 } };
-  const [inChatPageMin, inChatAddMin, pagesClientMin] = await Promise.all([
+  const [inChatPageMin, inChatAddMin, inChatDrawerMin, pagesClientMin] = await Promise.all([
     minify(inChatPageRaw, modTerser),
     minify(inChatAddRaw, modTerser),
+    minify(inChatDrawerRaw, modTerser),
     minify(pagesClientRaw, modTerser),
   ]);
   const inChatPageJs = inChatPageMin.code.length < inChatPageRaw.length ? inChatPageMin.code : inChatPageRaw;
   const inChatAddJs = inChatAddMin.code.length < inChatAddRaw.length ? inChatAddMin.code : inChatAddRaw;
+  const inChatDrawerJs = inChatDrawerMin.code.length < inChatDrawerRaw.length ? inChatDrawerMin.code : inChatDrawerRaw;
   const pagesClient = pagesClientMin.code.length < pagesClientRaw.length ? pagesClientMin.code : pagesClientRaw;
   const inChatPageVersion = sha12(inChatPageJs);
   const inChatAddVersion = sha12(inChatAddJs);
+  const inChatDrawerVersion = sha12(inChatDrawerJs);
   const pagesJsVersion = sha12(pagesClient);
 
   // Inline critical homepage CSS to eliminate all 3 render-blocking stylesheet round-trips.
@@ -88,6 +104,9 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
   const inChatInlineCss = minifyCss(criticalPageCss + "\n" + criticalOpeningCss + "\n" + rawSearchCss);
   const inChatDeferredCss = minifyCss(deferredRules.join("\n"));
   const inChatCssVersion = sha12(inChatDeferredCss);
+  // The drawer's finder styles load with the drawer, not with the page.
+  const inChatDrawerCss = minifyCss(readPublic("in-chat/drawer.css"));
+  const inChatDrawerCssVersion = sha12(inChatDrawerCss);
 
   // Split monochrome tool symbols: inline only the 9 symbols used by Tumble and featured shortcuts;
   // serve the remaining 35 symbols + full 44-tool catalog lazily when the visitor opens Search.
@@ -124,6 +143,8 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
     .replace("<!--motion-->", () => tumble)
     .replace("<!--wordmark-->", () => wordmarkSvg)
     .replace("<!--add-src-->", () => `/in-chat/add-to-ai.js?v=${inChatAddVersion}`)
+    .replace("<!--drawer-src-->", () => `/in-chat/drawer.js?v=${inChatDrawerVersion}`)
+    .replace("<!--drawer-css-->", () => `/in-chat/drawer.css?v=${inChatDrawerCssVersion}`)
     .replace("<!--search-->", () => dialog)
     .replace("<!--scripts-->", () => `<script type="module" src="/in-chat/page.js?v=${inChatPageVersion}"></script>`);
   const body = legacy
@@ -136,6 +157,8 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
     "/in-chat/add-to-ai.js": { version: inChatAddVersion, data: inChatAddJs, type: "js" },
     "/in-chat/page.css": { version: inChatCssVersion, data: inChatDeferredCss, type: "css" },
     "/in-chat/search-data.js": { version: inChatSearchDataVersion, data: inChatSearchDataJs, type: "js" },
+    "/in-chat/drawer.js": { version: inChatDrawerVersion, data: inChatDrawerJs, type: "js" },
+    "/in-chat/drawer.css": { version: inChatDrawerCssVersion, data: inChatDrawerCss, type: "css" },
     "/pages.js": { version: pagesJsVersion, data: pagesClient, type: "js" },
     ...(panel.panelJs ? { "/panel.js": { version: panel.panelJsVersion, data: panel.panelJs, type: "js" } } : {}),
     ...(panel.panelCss ? { "/panel.css": { version: panel.panelCssVersion, data: panel.panelCss, type: "css" } } : {}),

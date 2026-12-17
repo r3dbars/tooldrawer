@@ -7,8 +7,8 @@
   --gold:#efc95e;--gold-a:rgba(239,201,94,.2);--gold-b:rgba(239,201,94,.45);
   --chat:620px;--gap:64px;--wrap:1200px;--pad:32px;--cpad:20px;
   --ease:cubic-bezier(.16,1,.3,1);
-  /* The stage: a moment holds centred below the header. */
-  --T:64px;--B:28px;--hold:clamp(390px,68svh,760px);--space:clamp(140px,21svh,248px);
+  /* The story: a chat window pinned under the header while the page scrolls through its chapters. */
+  --T:64px;--wm:16px;
 }
 *,*::before,*::after{box-sizing:border-box}
 html{background:var(--bg);-webkit-text-size-adjust:100%;text-size-adjust:100%}
@@ -43,79 +43,70 @@ canvas{display:block}
 .menu-btn{display:none;width:44px;height:44px;border-radius:12px;place-items:center;color:var(--mid)}
 .menu-btn svg{width:20px;height:20px}
 
-/* ---------- the chat tour ---------- */
-.story{display:grid;grid-template-columns:minmax(0,1fr) var(--chat);column-gap:var(--gap)}
-.lede{grid-column:1;padding:84px 0 0;display:flex;flex-direction:column;min-width:0}
+
+/* ---------- the story: hero and rail on the left, a pinned chat window on the right ---------- */
+.story{display:grid;grid-template-columns:minmax(0,1fr) var(--chat);column-gap:var(--gap);align-items:stretch}
+.side{grid-column:1;min-width:0;display:flex;flex-direction:column}
+.lede{min-height:calc(100svh - var(--T));padding:clamp(64px,13svh,150px) 0 64px;display:flex;flex-direction:column;min-width:0}
 h1{font-size:clamp(44px,4.7vw,68px);line-height:1.01;letter-spacing:-.047em;font-weight:600;margin:0 0 26px}
 h1 .soft{display:block;color:#85858d}
 .lede-copy{font-size:17px;line-height:1.55;color:var(--mid);max-width:450px;margin-bottom:30px}
 .cta{display:flex;gap:10px;flex-wrap:wrap}
-.fine{display:flex;align-items:center;gap:9px;margin-top:20px;color:var(--dim);font-size:14px}
-.fine i{width:6px;height:6px;border-radius:50%;background:var(--gold);flex:none}
 
-.chat{grid-column:2;position:relative;min-width:0;background:var(--col);border-left:1px solid var(--line);border-right:1px solid var(--line);padding:var(--space) var(--cpad) 0}
-.chat-top{margin-top:40px;border-top:1px solid var(--line);border-radius:20px 20px 0 0;padding-top:0;box-shadow:inset 0 1px 0 rgba(255,255,255,.035)}
-.moment.last{border-bottom:1px solid var(--line);border-radius:0 0 20px 20px;padding-bottom:var(--cpad)}
-.winbar{position:relative;display:flex;align-items:center;height:46px;margin:0 calc(var(--cpad) * -1) 30px;padding:0 16px;border-bottom:1px solid var(--line);color:var(--dim);font-size:13px;font-weight:500}
+/* the rail names each moment and follows the story */
+.rail{position:sticky;top:calc(var(--T) + max(24px,(100svh - var(--T) - 500px) / 2));max-width:400px;padding:0 0 48px}
+.rail-h{font-size:13.5px;color:var(--dim);margin:0 0 10px 30px}
+.stops{list-style:none;margin:0;padding:0;position:relative}
+.stops::before{content:"";position:absolute;left:5px;top:22px;bottom:22px;width:2px;background:radial-gradient(circle at 1px 1px,rgba(255,255,255,.2) .85px,transparent 1.15px) 0 0/2px 6px repeat-y}
+.st{display:flex;align-items:center;gap:18px;min-height:44px;color:var(--dim);font-size:15.5px;font-weight:520;letter-spacing:-.02em;transition:color .3s}
+.st:hover{color:var(--text)}
+.pip{position:relative;width:12px;height:12px;flex:none;display:grid;place-items:center}
+.pip::before{content:"";width:6px;height:6px;border-radius:50%;background:#3b3b42;box-shadow:0 0 0 5px var(--bg);transition:width .35s var(--ease),height .35s var(--ease),background-color .35s}
+.stop.seen .pip::before{background:#8e8e96}
+.stop.on .pip::before{width:10px;height:10px;background:var(--gold);box-shadow:0 0 0 5px var(--bg),0 0 0 6px rgba(239,201,94,.28)}
+.stop.on .st{color:var(--text)}
+.stop .more{display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--ease)}
+.stop.on .more{grid-template-rows:1fr}
+.stop .more > div{overflow:hidden;padding-left:30px}
+.stop .more .ask{font-size:15px;color:var(--text);margin-top:2px}
+.stop .more .ask::before{content:"“"}.stop .more .ask::after{content:"”"}
+.stop .more .d{font-size:14.5px;color:var(--dim);margin-top:4px;max-width:320px}
+.stop .more a{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:14.5px;font-weight:520;color:var(--text);margin-bottom:8px;transition:gap .2s}
+.stop .more a:hover{gap:10px}
+.stop:not(.on) .more a{visibility:hidden}
+.rail-note{display:flex;gap:10px;margin:22px 0 0 30px;font-size:13.5px;line-height:1.5;color:var(--dim);max-width:330px}
+.rail-note i{width:6px;height:6px;border-radius:50%;background:var(--gold);flex:none;margin-top:7px}
+
+/* the window stays put while the page scrolls through the chapters (the track) */
+.stage{grid-column:2;min-width:0;position:relative;padding-top:var(--wm)}
+.chat{position:sticky;top:calc(var(--T) + var(--wm));z-index:2;height:calc(100svh - var(--T) - var(--wm) * 2);min-height:440px;display:flex;flex-direction:column;background:var(--col);border:1px solid var(--line);border-radius:20px;box-shadow:inset 0 1px 0 rgba(255,255,255,.035);overflow:hidden}
+.winbar{position:relative;flex:none;display:flex;align-items:center;height:46px;padding:0 16px;border-bottom:1px solid var(--line);color:var(--dim);font-size:13px;font-weight:500}
 .lights{display:flex;gap:7px}
 .lights i{width:10px;height:10px;border-radius:50%;background:#232428;box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
 .winbar .title{position:absolute;left:50%;transform:translateX(-50%)}
-
-/* rail notes ride beside their moment */
-.rail{grid-column:1;position:relative;min-width:0}
-.note{position:sticky;top:calc((100svh + var(--T) - var(--B)) / 2 - 42px);margin-top:var(--space);display:grid;grid-template-columns:minmax(0,340px) 1fr;column-gap:22px;align-items:start}
-.note p{grid-column:1;font-size:16px;line-height:1.5;color:var(--dim)}
-.note b{color:var(--text);font-weight:590}
-.note .more{grid-column:1;justify-self:start;display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:15px;font-weight:500;color:var(--text);transition:gap .2s}
-.note .more:hover{gap:10px}
-.lead{grid-column:2;grid-row:1;position:relative;height:3px;margin-top:11px;margin-right:calc(var(--gap) * -1 - 1px);background:radial-gradient(circle at 1.5px 1.5px,rgba(255,255,255,.26) 1px,transparent 1.35px) 0 0/7px 3px repeat-x}
-.lead::after{content:"";position:absolute;right:-4px;top:-2.5px;width:8px;height:8px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 4px var(--bg)}
-.note-hero{margin-top:clamp(64px,10svh,116px)}
-@media (min-width:1021px){
-  .rail .note b{display:block;font-size:clamp(21px,1.8vw,26px);line-height:1.2;letter-spacing:-.035em;margin-bottom:9px}
-  .rail .note .lead{margin-top:14px}
-  .rail .note .more{margin-top:6px}
-  /* Line up the note with the centre of the panel, including as it leaves. */
-  .rail{padding-block:calc(var(--space) + var(--half,250px) - 42px) max(0px,calc(var(--half,250px) - 100px))}
-  .rail .note{margin-top:0}
-  .chat-top .hold::after{height:clamp(320px,54svh,640px)}
-}
-
-/* ---------- the stage: a moment holds in the middle while it plays, then lets go ---------- */
-.hold{position:relative}
-.hold::after{content:"";display:block;height:var(--hold)}
-.ex{position:sticky;z-index:1;
-  /* Centre a short exchange, then prioritise access to the app on small screens. */
-  --room:calc(100svh - var(--T) - var(--B) - var(--h, 600px));
-  top:calc(var(--T) + max(10px - var(--a, 200px), min(var(--room) / 2, var(--room))));
-  display:flex;flex-direction:column;gap:18px}
-/* Fade only at the viewport edge, in either direction. No scroll interception. */
-@supports (animation-timeline:view()){
-  @media (prefers-reduced-motion:no-preference){
-    .hold,.rail{view-timeline-name:--exchange}
-    .hold > .ex:not(:focus-within),.rail > .note:not(:focus-within){
-      animation:depart linear both;
-      animation-timeline:--exchange;
-      animation-range:exit-crossing 54% exit-crossing 94%;
-    }
-    /* Use the existing guide as a progress cue while the panel is held. */
-    .rail .lead::after{
-      animation:trace-guide linear both;
-      animation-timeline:--exchange;
-      animation-range:cover 35% cover 66%;
-    }
-    @keyframes trace-guide{from{right:calc(100% - 4px)}to{right:0}}
-    @keyframes depart{from{opacity:1}to{opacity:.12}}
-  }
-}
-html.free .hold::after{display:none}
-html.free .ex{position:relative;top:auto}
+.view{position:relative;flex:1;min-height:0;overflow:clip}
+html.js .view{-webkit-mask-image:linear-gradient(to bottom,transparent,#000 20px,#000 calc(100% - 14px),transparent);mask-image:linear-gradient(to bottom,transparent,#000 20px,#000 calc(100% - 14px),transparent)}
+.thread{position:relative;padding:0 var(--cpad) 6px}
+html.js .thread{will-change:transform}
+.track{position:relative;height:var(--story,0px)}
+.chap{position:absolute;left:0;top:0;width:1px;height:1px;pointer-events:none;scroll-margin:0}
+.chap:focus{outline:none}
+/* an empty new chat invites a scroll */
+.cue{position:absolute;inset:0 0 18px;display:flex;align-items:flex-end;justify-content:center;gap:6px;margin:0;color:var(--faint);font-size:13.5px;pointer-events:none;transition:opacity .4s ease}
+.cue i{width:4px;height:4px;border-radius:50%;background:var(--faint);animation:cue 1.6s ease-in-out infinite}
+.cue i:nth-child(2){animation-delay:.16s}.cue i:nth-child(3){animation-delay:.32s;margin-right:6px}
+@keyframes cue{0%,70%,100%{opacity:.3;transform:none}35%{opacity:1;transform:translateY(-2px)}}
+html:not(.js) .cue,.chat.started .cue{opacity:0}
+.chat.started .cue i{animation:none}
 
 /* ---------- chat messages ---------- */
+.moment{padding:26px 0 6px}
+html.js .moment:not(.on){position:absolute;left:var(--cpad);right:var(--cpad);top:0;opacity:0;pointer-events:none}
+.ex{position:relative;display:flex;flex-direction:column;gap:16px}
 .you{align-self:flex-end;display:flex;flex-direction:column;align-items:flex-end;gap:8px;max-width:88%}
 .who{font-size:13px;font-weight:500;color:var(--dim);letter-spacing:-.01em}
-.file{display:inline-flex;align-items:center;gap:11px;max-width:100%;padding:7px 14px 7px 7px;border:1px solid var(--line2);border-radius:13px;background:var(--panel)}
-button.file{text-align:left;transition:border-color .2s,background-color .2s}
+.file{display:inline-flex;align-items:center;gap:11px;max-width:100%;padding:7px 14px 7px 7px;border:1px solid var(--line2);border-radius:13px;background:var(--panel);text-align:left}
+button.file{transition:border-color .2s,background-color .2s}
 button.file::after{content:"";width:6px;height:6px;border:solid var(--dim);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
 button.file:is(:hover,:focus-visible){border-color:var(--gold-b);background:var(--raise)}
 button.file:is(:hover,:focus-visible)::after{border-color:var(--gold)}
@@ -126,31 +117,42 @@ button.file:is(:hover,:focus-visible)::after{border-color:var(--gold)}
 .file b{display:block;font-size:14px;font-weight:560;line-height:1.25;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .file small{display:block;font-size:12.5px;color:var(--dim);line-height:1.3;white-space:nowrap}
 .file canvas.wv{width:64px;height:24px;flex:none;margin-left:2px}
-.bubble{background:#1c1d21;border-radius:19px 19px 6px 19px;padding:10px 16px;font-size:15.5px;line-height:1.45;color:var(--text)}
-.ai{position:relative;min-width:0;padding-top:26px}
-.call{pointer-events:none;display:inline-flex;align-items:center;gap:9px;font-size:15px;font-weight:560;letter-spacing:-.025em;color:var(--text)}
-.call .mark{width:18px;height:18px;color:var(--text);transition:color .3s}
+.bubble{background:#1c1d21;border-radius:19px 19px 6px 19px;padding:10px 16px;font-size:15.5px;line-height:1.45;color:var(--text);overflow-wrap:anywhere}
+.ai{position:relative;display:flex;flex-direction:column;gap:10px;min-width:0}
+.ai-head{display:flex;align-items:center;gap:9px;min-height:24px}
+.avatar{width:24px;height:24px;border-radius:50%;background:var(--raise);border:1px solid var(--line2);display:grid;place-items:center;flex:none}
+.avatar svg{width:14px;height:14px}
+.typing{display:none;gap:4px;align-items:center;margin-left:2px}
+.typing i{width:5px;height:5px;border-radius:50%;background:var(--mid);animation:typ 1s infinite ease-in-out}
+.typing i:nth-child(2){animation-delay:.13s}.typing i:nth-child(3){animation-delay:.26s}
+@keyframes typ{0%,60%,100%{opacity:.25}30%{opacity:1}}
+.ai-line{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;min-height:30px;min-width:0}
+.call{display:inline-flex;align-items:center;gap:8px;height:30px;max-width:100%;padding:0 11px 0 9px;border-radius:9px;background:var(--panel);border:1px solid var(--line2);font-size:13px;font-weight:500;color:var(--mid);white-space:nowrap;letter-spacing:-.01em}
+.call .mark{width:13px;height:13px;flex:none;color:var(--text);transition:color .3s}
+.call .sep{color:#6c6c74}
+.call .tn{color:var(--text);overflow:hidden;text-overflow:ellipsis}
 .call.firing .mark{color:var(--gold)}
-.ai-line{position:absolute;inset:-8px 0 auto;display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;min-height:30px;font-size:15.5px;color:var(--text)}
-.typing{position:absolute;left:0;top:50%;transform:translateY(-50%);display:none;gap:5px;align-items:center}
-.typing i{width:7px;height:7px;border-radius:50%;background:var(--mid);animation:typ 1.05s infinite ease-in-out}
-.typing i:nth-child(2){animation-delay:.14s}.typing i:nth-child(3){animation-delay:.28s}
-@keyframes typ{0%,60%,100%{opacity:.28;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
-.status{position:absolute;inset:0;min-width:0;display:inline-flex;align-items:center;gap:8px;min-height:28px;font-size:13.5px;color:var(--dim);font-variant-numeric:tabular-nums;letter-spacing:-.01em;opacity:0;transition:opacity .3s;white-space:nowrap}
+.status{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;min-height:28px;font-size:13.5px;color:var(--dim);font-variant-numeric:tabular-nums;letter-spacing:-.01em;opacity:0;transition:opacity .3s;white-space:nowrap}
 .status .st-l{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .status .st-p{flex:none}
 .status.on{opacity:1}
 .status i{width:6px;height:6px;border-radius:50%;background:var(--dim);flex:none}
-.status[data-state="loading-model"] i,.status[data-state="working"] i{background:var(--gold);animation:breathe 1.3s ease-in-out infinite}
+.status[data-state="loading-model"] i,.status[data-state="working"] i,.status[data-state="handoff"] i{background:var(--gold);animation:breathe 1.3s ease-in-out infinite}
 .status[data-state="done"] i,.status[data-state="playing"] i{background:var(--gold)}
 .status[data-state="error"]{color:var(--mid)}
+.status .run{min-height:32px;padding:0 12px;border-radius:9px;border:1px solid var(--gold-b);color:var(--text);font-size:13.5px;font-weight:540}
 @keyframes breathe{0%,100%{opacity:.35}50%{opacity:1}}
 
-/* staged reveal: the layout is reserved, so nothing jumps while you scroll */
-html.js .ex .you,html.js .ex .call{opacity:0;transform:translateY(7px);transition:opacity .45s ease,transform .7s var(--ease)}
-html.js .ex.s1 .you,html.js .ex.s3 .call{opacity:1;transform:none}
-html.js .ex.s3 .ai:has(.frame.live) .call{opacity:0;transform:translateY(5px);transition:opacity .2s,transform .34s var(--ease)}
+/* staged reveal: each step's room is reserved, so nothing below it jumps */
+html.js .ex .you{opacity:0}
+html.js .ex.s1 .you{opacity:1}
+html.js .ex .ai-head,html.js .ex .ai-line{opacity:0;transform:translateY(6px);transition:opacity .35s ease,transform .55s var(--ease)}
+html.js .ex.s2 .ai-head,html.js .ex.s3 .ai-line{opacity:1;transform:none}
 html.js .ex.s2:not(.s3) .typing{display:inline-flex}
+
+/* the file travels from your message into the panel's own Choose button */
+.file.handoff{position:absolute;z-index:6;margin:0;pointer-events:none;background:#1b1c21;box-shadow:0 18px 40px -14px rgba(0,0,0,.9),0 0 0 1px rgba(239,201,94,.25)}
+.land{position:absolute;z-index:6;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:1.5px solid var(--gold);pointer-events:none}
 
 /* ---------- the real panel, framed like an app inside a chat ---------- */
 .frame{position:relative;height:var(--fh,360px);border-radius:16px;border:1px solid transparent;background:transparent;overflow:hidden;isolation:isolate}
@@ -160,8 +162,16 @@ html.js .ex.s2:not(.s3) .typing{display:inline-flex}
 .frame.live iframe{opacity:1;transform:none;pointer-events:auto;transition:opacity .34s ease,transform .6s var(--ease)}
 html:not(.js) .frame{border-color:var(--line2);background:var(--app)}
 .frame .fallback{position:absolute;inset:0;display:none;place-content:center;gap:12px;text-align:center;padding:24px;color:var(--dim);font-size:15px}
-.frame.failed .fallback,html:not(.js) .frame .fallback{display:grid}
+.frame.failed .fallback,.frame.parked .fallback,html:not(.js) .frame .fallback{display:grid}
+.frame.parked .fallback span{color:var(--faint)}
 .frame .fallback a{justify-self:center}
+/* the drawer moment: a finder from drawer.js, sized by its content */
+.frame.drawer-frame{height:auto;min-height:var(--fh,360px)}
+.drawer-frame .drawer-mount{position:relative;min-height:inherit}
+.drawer-frame .drawer-mount > .fallback{position:absolute}
+.drawer-frame:not(.formed) .drawer-mount > :not(.fallback){opacity:0}
+.drawer-frame.live .drawer-mount > *{transition:opacity .34s ease}
+.drawer-frame.has-drawer .drawer-mount > .fallback{display:none}
 /* a file dragged over the page: every panel can take it */
 .catch{position:absolute;inset:0;z-index:3;display:none;place-items:center;border-radius:15px;background:rgba(12,13,15,.78);color:var(--text);font-size:15px;font-weight:540}
 .catch span{padding:9px 14px;border-radius:10px;background:var(--raise);border:1px solid var(--line2)}
@@ -171,10 +181,58 @@ html.dragging .frame.live .catch{display:grid}
 .catch.over::after{border-color:var(--gold)}
 .frame.took{box-shadow:0 0 0 2px var(--gold-b),0 30px 70px -30px rgba(0,0,0,.75)}
 
-/* the poof canvas lives inside the moment, so it scrolls with it */
+/* the poof canvas lives inside the exchange, so it moves with the thread */
 canvas.poof{position:absolute;pointer-events:none;z-index:4;max-width:100%}
 
+/* ---------- the composer, docked at the bottom of the window ---------- */
+.dock{position:relative;flex:none;padding:6px var(--cpad) 16px}
+.composer{position:relative;display:flex;flex-direction:column;border-radius:20px;background:#141519;border:1px solid var(--line2);box-shadow:0 18px 44px -18px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.045);transition:border-color .25s,background-color .25s;margin:0}
+.composer::after{content:"";position:absolute;inset:4px;border-radius:16px;border:1.5px dashed var(--gold-b);opacity:0;transition:opacity .2s;pointer-events:none}
+.composer.drop,html.dragging .composer{background:#17181c;border-color:rgba(239,201,94,.3)}
+.composer.drop::after,html.dragging .composer::after{opacity:1}
+.tray{display:grid;grid-template-rows:0fr;transition:grid-template-rows .3s var(--ease)}
+.composer.has-file .tray{grid-template-rows:1fr}
+.tray > div{overflow:hidden;min-height:0}
+.tray .file{margin:9px 0 0 9px;padding:6px 14px 6px 6px;background:var(--panel2);opacity:0;transition:opacity .2s}
+.tray .file .ico{width:30px;height:30px;border-radius:8px}
+.tray .file.on{opacity:1}
+.composer.no-t,.composer.no-t *{transition:none!important}
+.c-row{display:flex;align-items:center;gap:10px;height:56px;padding:0 9px 0 10px}
+.c-plus{position:relative;width:34px;height:34px;border-radius:50%;border:1px solid var(--line2);display:grid;place-items:center;color:var(--dim);flex:none;cursor:pointer;transition:color .2s,border-color .2s}
+.c-plus::after{content:"";position:absolute;inset:-5px}
+.c-plus:hover{color:var(--text);border-color:var(--line3)}
+.c-plus:focus-within{outline:2px solid var(--gold);outline-offset:3px}
+.c-plus input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.c-plus svg{width:15px;height:15px}
+.c-field{position:relative;flex:1;min-width:0;align-self:stretch;display:flex;align-items:center}
+.c-txt{flex:1;min-width:0;font-size:15.5px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.c-txt .ph{color:var(--faint)}
+.caret{display:inline-block;width:2px;height:1.12em;margin-left:1px;vertical-align:-.2em;background:var(--gold);animation:blink 1s steps(2,start) infinite}
+@keyframes blink{to{visibility:hidden}}
+.c-in{position:absolute;inset:0;width:100%;height:100%;padding:0;background:transparent;border:0;outline:0;color:var(--text);font:inherit;font-size:16px;letter-spacing:-.015em;caret-color:var(--gold);opacity:0;cursor:text}
+.c-in:disabled{cursor:default;pointer-events:none}
+.composer.own .c-in{opacity:1}
+.composer.own .c-txt{visibility:hidden}
+.composer.open:focus-within{border-color:var(--gold-b)}
+.c-send{position:relative;width:36px;height:36px;border-radius:50%;background:#2a2b31;color:#6f6f78;display:grid;place-items:center;flex:none;transition:background-color .2s,color .2s}
+.c-send::after{content:"";position:absolute;inset:-4px}
+.c-send svg{width:16px;height:16px}
+.composer.ready .c-send,.composer.open .c-send:not(:disabled){background:var(--text);color:#0a0a0b}
+.c-note:not(:empty){position:absolute;left:var(--cpad);right:var(--cpad);bottom:calc(100% - 2px);z-index:3;margin:0 auto;width:max-content;max-width:calc(100% - var(--cpad) * 2);padding:8px 13px;border-radius:11px;background:var(--panel2);border:1px solid var(--line2);font-size:14px;color:var(--mid);text-align:center;box-shadow:0 14px 30px -14px rgba(0,0,0,.8)}
+.c-note a{color:var(--text);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--line3)}
+
+/* the file the story carries in from outside the window */
+.dragcard{position:fixed;left:0;top:0;z-index:58;margin:0;pointer-events:none;will-change:transform,opacity;background:#1b1c21!important;box-shadow:0 22px 44px -14px rgba(0,0,0,.9),0 0 0 1px rgba(255,255,255,.06)}
+.dragcard[hidden]{display:none}
+.dragcard .cur{position:absolute;left:calc(100% - 26px);top:calc(100% - 14px);width:17px;height:22px}
+@media (hover:none){.dragcard .cur{display:none}}
+.flyer{pointer-events:none}
+
 #dropNote:not(:empty){position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);z-index:31;width:max-content;max-width:90vw;padding:10px 16px;background:var(--panel);border:1px solid var(--line2);border-radius:12px;font-size:14px;text-align:center;pointer-events:none}
+
+/* without scripts the chat is a plain transcript */
+html:not(.js) .chat{position:relative;top:auto;height:auto}
+html:not(.js) .track{display:none}
 /* ---------- add to your AI (rendered by <td-add-to-ai>) ---------- */
 .section{padding:160px 0 0}
 #add{padding-top:clamp(44px,6vw,80px);scroll-margin-top:64px}
@@ -223,36 +281,32 @@ h2 .soft{display:block;color:#85858d}
   .copyr,.peg-hint{font-size:13px}
 }
 
+
 /* ---------- responsive ---------- */
 @media (min-width:1021px) and (max-height:825px){
-  .chat-top{margin-top:clamp(8px,calc(100svh - 760px),32px)}
-  .winbar{height:36px;margin-bottom:12px}
+  :root{--wm:10px}
+  .winbar{height:36px}
   .lede{padding-top:48px}
-  .note-hero{margin-top:48px}
+  .composer .c-row{height:50px}
+  .dock{padding-bottom:12px}
 }
 @media (min-width:1021px) and (max-width:1240px){
   h1{font-size:clamp(39px,calc(10vw - 64px),55px)}
 }
-@media (max-width:1180px){:root{--chat:580px;--gap:48px}.note{grid-template-columns:minmax(0,300px) 1fr}}
+@media (max-width:1180px){:root{--chat:580px;--gap:48px}}
 @media (max-width:1020px){
-  :root{--pad:24px;--hold:clamp(240px,52svh,520px);--B:calc(20px + env(safe-area-inset-bottom))}
+  :root{--pad:24px;--wm:0px}
   .story,.split{display:block}
-  .lede{padding:56px 0 0;max-width:640px;margin:0 auto}
-  .note.note-hero{display:none}
-  .chat{max-width:640px;margin:0 auto;padding-top:30px}
-  .chat-top{margin-top:44px;padding-top:0}
-  .rail{max-width:640px;margin:0 auto;background:var(--col);border-left:1px solid var(--line);border-right:1px solid var(--line);padding:clamp(96px,15svh,164px) 24px 0}
-  .note{position:static;margin:0;display:block;text-align:center}
-  .note p{font-size:15px;max-width:380px;margin:0 auto}
-  .rail .note b{display:block;margin-bottom:6px;font-size:20px;letter-spacing:-.03em}
-  .note .more{font-size:14.5px;min-height:44px}
-  .lead{display:none}
-  .rail:empty{display:none}
+  .lede{min-height:0;padding:56px 0 0;max-width:640px;margin:0 auto}
+  .rail{display:none}
+  .stage{max-width:640px;margin:32px auto 0;padding-top:0}
+  .chat{top:var(--T);height:calc(100svh - var(--T));min-height:0;border-radius:18px 18px 0 0;border-bottom:0}
+  .cue{align-items:flex-start;padding-top:min(34svh,240px)}
   .split > :first-child{max-width:640px;margin:0 auto 34px}
   .qa{max-width:640px;margin:0 auto}
 }
 @media (max-width:640px){
-  :root{--pad:16px;--cpad:10px;--B:calc(16px + env(safe-area-inset-bottom))}
+  :root{--pad:16px;--cpad:12px}
   .nav{display:none}
   .menu-btn{display:grid}
   .nav.open{display:flex;position:absolute;top:64px;left:0;right:0;flex-direction:column;align-items:stretch;padding:8px 16px 14px;background:rgba(8,9,10,.97);border-bottom:1px solid var(--line)}
@@ -261,20 +315,23 @@ h2 .soft{display:block;color:#85858d}
   .lede{padding-top:28px}
   h1{font-size:42px;margin-bottom:16px}
   .lede-copy{font-size:16px;margin-bottom:22px}
-  .lede .fine{display:none}
-  /* The panel is the product: on phones the chat column reaches nearly to the screen edge. */
-  .chat,.rail{margin-left:-8px;margin-right:-8px}
-  .chat{padding-left:var(--cpad);padding-right:var(--cpad)}
-  .chat-top{margin-top:26px}
-  .winbar{height:38px;margin:0 calc(var(--cpad) * -1) 16px}
-  .ex{gap:14px}
-  .status{font-size:12px;gap:5px}
-  .ai-line{flex-wrap:nowrap}
-  .call{font-size:14px;gap:7px}
-  .frame.formed,.frame.sized{transition-property:border-color,background-color}
-  .rail{padding-left:16px;padding-right:16px;padding-top:clamp(88px,13svh,132px)}
+  /* The panel is the product: on phones the window reaches nearly to the screen edge. */
+  .stage{margin:24px -8px 0}
+  .winbar{display:none}
+  .moment{padding-top:18px}
+  .ex{gap:13px}
   .you{max-width:94%}
-  .bubble,.ai-line{font-size:15px}
+  .bubble{font-size:15px;padding:9px 14px}
+  .ai{gap:8px}
+  .ai-line{flex-wrap:nowrap}
+  .call{font-size:12.5px;gap:6px;padding:0 9px 0 8px}
+  .status{font-size:12.5px;gap:5px}
+  .frame.formed,.frame.sized{transition-property:border-color,background-color}
+  .dock{padding:4px var(--cpad) calc(10px + env(safe-area-inset-bottom))}
+  .composer{border-radius:18px}
+  .c-row{height:52px}
+  /* a narrow composer wraps a longer message onto a second line instead of cutting it */
+  .c-txt{font-size:15px;white-space:normal;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
   .section{padding-top:110px}
   .foot{margin-top:110px}
   .qa summary{font-size:16px}
@@ -292,7 +349,6 @@ h2 .soft{display:block;color:#85858d}
 }
 @media (max-width:370px){.top .btn{padding:0 11px;font-size:13.5px}.brand{font-size:17.5px}}
 @media (prefers-reduced-motion:reduce){
-  .hold::after{height:12svh!important}
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
   .frame.live iframe{transition:opacity .18s ease!important}
 }

@@ -71,13 +71,64 @@ function shown(el, root) {
 }
 
 // data-panel is the panel's own routing key (tool ids), not styling. Every frame
-// opens on Text to Speech and switches once the tool result arrives, so only the
-// tool's own panel counts; the body is a last resort if the structure ever changes.
+// opens on Text to Speech and switches once the tool result arrives, so until the
+// tool's own panel exists nothing counts; the body is a last resort if the structure
+// ever changes.
+// A panel can also move on in place through its own next-step buttons: Clean Audio's
+// "Transcribe" shows Transcribe, Cutout's "Upscale transparent PNG" shows Photo
+// Upscaler. The panel keeps the tool's own panel, hidden, and shows the other one.
+// State is then read from the panel that shows when it is one of the five tools read
+// closely below; for any other tool (Redact, Sort notes, the library) the tool's own
+// panel stands in.
+const READ = new Set(['voice', 'transcribe', 'clean-audio', 'cutout', 'upscale']);
+const mains = (doc) => [...doc.querySelectorAll('main[data-panel]')];
+const visibleMain = (doc) => mains(doc).find((p) => !p.hidden) || null;
+const ownMain = (app, doc) => mains(doc).find((p) => p.dataset.panel === app?.tool) || null;
+const toolOf = (app, root) => root?.dataset?.panel || app?.tool;
+
 function panelRoot(app, doc = docOf(app)) {
   if (!doc) return null;
-  const own = doc.querySelector(`main[data-panel="${app.tool}"]`);
-  if (own) return own;
-  return doc.querySelector('main[data-panel]') ? null : doc.body;
+  const own = ownMain(app, doc);
+  if (!own) return doc.querySelector('main[data-panel]') ? null : doc.body;
+  if (!own.hidden) return own;
+  const shows = visibleMain(doc);
+  return shows && (READ.has(shows.dataset.panel) || shows.dataset.panel === app.tool) ? shows : own;
+}
+
+// The tool the panel shows now: the tool's own id until it moves on in place, then
+// the other tool's id. null while the panel is still opening.
+export function shownTool(app) {
+  const doc = docOf(app);
+  if (!doc) return null;
+  if (!ownMain(app, doc)) return doc.querySelector('main[data-panel]') ? null : app?.tool || null;
+  return visibleMain(doc)?.dataset.panel || app.tool;
+}
+
+// Whether a panel takes this file: Text to Speech takes plain text and Markdown; the
+// others take what their own file input's accept list names (MIME types, type/*
+// wildcards, .ext). `file` can be a { type, name } stand-in while a drag is in flight.
+function takes(tool, root, file) {
+  const type = String(file?.type || mimeFor(file?.name)).toLowerCase();
+  const name = String(file?.name || '').toLowerCase();
+  if (tool === 'voice') return /^text\/(plain|markdown)$/.test(type) || /\.(txt|md)$/.test(name);
+  const input = root?.querySelector('input[type=file]');
+  if (!input) return false;
+  const accept = String(input.accept || '').split(',').map((a) => a.trim().toLowerCase()).filter(Boolean);
+  if (!accept.length) return true;
+  return accept.some((a) => (a.startsWith('.') ? name.endsWith(a) : a.endsWith('/*') ? type.startsWith(a.slice(0, -1)) : type === a));
+}
+
+// Where giveFile would put this file: the tool the panel shows, if that tool takes it;
+// otherwise the tool's own panel (giveFile switches back to it) if that one takes it;
+// otherwise null. With { own: true } only the tool's own panel is considered.
+export function whereFileGoes(app, file, { own: ownOnly = false } = {}) {
+  const doc = docOf(app);
+  if (!doc || !file) return null;
+  const own = ownMain(app, doc);
+  if (!own) return doc.querySelector('main[data-panel]') ? null : takes(app.tool, doc.body, file) ? app.tool : null;
+  const shows = visibleMain(doc);
+  if (!ownOnly && shows && shows !== own && takes(shows.dataset.panel, shows, file)) return shows.dataset.panel;
+  return takes(app.tool, own, file) ? app.tool : null;
 }
 
 const buttons = (root) => [...root.querySelectorAll('button')];
@@ -167,12 +218,18 @@ function readStudio(root) {
   return { state: 'idle', label: said, progress: null };
 }
 
+function readRoot(tool, root) {
+  const kind = kindOf(tool, root);
+  const s = kind === 'voice' ? readVoice(root) : kind === 'transcribe' ? readTranscribe(root) : readStudio(root);
+  return { ...s, progress: round(s.progress) };
+}
+
+// `shows` is the tool whose panel was read (see panelRoot); it can differ from `tool`.
 function readState(app) {
   const root = panelRoot(app);
-  if (!root) return { tool: app?.tool, state: 'idle', label: 'Opening…', progress: null };
-  const kind = kindOf(app.tool, root);
-  const s = kind === 'voice' ? readVoice(root) : kind === 'transcribe' ? readTranscribe(root) : readStudio(root);
-  return { tool: app.tool, ...s, progress: round(s.progress) };
+  if (!root) return { tool: app?.tool, shows: app?.tool, state: 'idle', label: 'Opening…', progress: null };
+  const shows = toolOf(app, root);
+  return { tool: app.tool, shows, ...readRoot(shows, root) };
 }
 
 // ---------- watching ----------
@@ -184,6 +241,7 @@ const runs = new WeakMap();
 const poke = (app) => { for (const emit of watchers.get(app) || []) emit(); };
 
 export function watch(app, onState) {
+  if (!app?.iframe) return () => {};
   let doc = null, observer = null, timer = 0, last = '', stopped = false;
   const onMedia = () => schedule();
   function detach() {
@@ -210,7 +268,7 @@ export function watch(app, onState) {
     attach();
     let s;
     try { s = readState(app); } catch (e) { s = { tool: app?.tool, state: 'error', label: String(e?.message || e), progress: null }; }
-    const key = s.state + '|' + s.label + '|' + s.progress + '|' + (runs.get(app) || 0);
+    const key = s.state + '|' + s.label + '|' + s.progress + '|' + s.shows + '|' + (runs.get(app) || 0);
     if (key === last) return;
     last = key;
     try { onState(s); } catch (e) { console.error(e); }
@@ -244,12 +302,47 @@ async function until(fn, ms = 2000, step = 50) {
   }
 }
 
-async function readyRoot(app, ms = 8000) {
-  await Promise.race([app?.ready, wait(ms)]);
+// The panel has had its tool result: the tool's own panel exists (shown or not).
+async function loaded(app, ms = 8000) {
+  await Promise.race([Promise.resolve(app?.ready).catch(() => {}), wait(ms)]);
   return until(() => {
-    const root = panelRoot(app);
-    return root && !root.hidden ? root : null;
+    const doc = docOf(app);
+    if (!doc) return null;
+    return ownMain(app, doc) || (doc.querySelector('main[data-panel]') ? null : doc.body);
   }, ms);
+}
+
+// Switch the panel back to the tool's own panel through the panel's own tool switcher,
+// the way a person would: open the switcher, pick the tool (searching for it when the
+// switcher only lists a few). Focus that was on this page goes back where it was.
+async function showOwn(app) {
+  const doc = docOf(app);
+  const own = doc && ownMain(app, doc);
+  if (!own) return doc && !doc.querySelector('main[data-panel]') ? doc.body : null;
+  if (!own.hidden) return own;
+  const sw = doc.getElementById('toolSwitch');
+  if (!sw || sw.disabled) return null;
+  const before = document.activeElement;
+  const item = () => doc.querySelector(`#toolDrawer button.dr-item[data-tool="${CSS.escape(app.tool)}"]`)
+    || doc.querySelector(`button.dr-item[data-tool="${CSS.escape(app.tool)}"]`);
+  try {
+    if (sw.getAttribute('aria-expanded') !== 'true') sw.click();
+    let pick = await until(item, 1200);
+    const search = doc.getElementById('drawerSearch');
+    if (!pick && search) {
+      search.value = app.tool.replace(/-/g, ' ');
+      search.dispatchEvent(new doc.defaultView.Event('input', { bubbles: true }));
+      pick = await until(item, 2500);
+    }
+    if (pick) pick.click();
+    const root = await until(() => (own.hidden ? null : own), 2000);
+    if (!root && sw.getAttribute('aria-expanded') === 'true') doc.querySelector('[data-close-drawer]')?.click();
+    return root;
+  } finally {
+    if (before && before !== document.activeElement && before !== app.iframe && before !== document.body && before.isConnected) {
+      before.focus({ preventScroll: true });
+    }
+  }
 }
 
 // Text to Speech has no file input. A text file goes in the way a person pastes a
@@ -271,26 +364,27 @@ async function giveText(root, file) {
   return true;
 }
 
-export async function giveFile(app, file) {
-  if (!app || !file) return false;
-  const root = await readyRoot(app);
-  if (!root) return false;
-  if (app.tool === 'voice') return /^text\//.test(file.type || mimeFor(file.name)) ? giveText(root, file) : false;
-  const input = root.querySelector('input[type=file]');
-  if (!input) return false;
-  const before = readState(app);
+const BUSY = /working|loading-model/;
+const sign = (s) => s.state + '|' + s.label + '|' + (s.text || '');
+
+// Choose the file in the panel's own file input, as a person would.
+async function handTo(app, root, tool, file) {
+  if (tool === 'voice') return /^text\//.test(file.type || mimeFor(file.name)) ? giveText(root, file) : false;
+  if (!root.querySelector('input[type=file]')) return false;
+  const read = () => readRoot(tool, root);
   // A person would press Cancel, then Start over, before choosing another file.
-  if (before.state === 'working' || before.state === 'loading-model') {
+  if (BUSY.test(read().state)) {
     byText(root, /^cancel$/i)?.click();
-    await until(() => !/working|loading-model/.test(readState(app).state), 3000);
+    await until(() => !BUSY.test(read().state), 3000);
   }
   const again = byText(root, /^start over$/i);
-  if (again && kindOf(app.tool, root) === 'studio') {
+  if (again && kindOf(tool, root) === 'studio') {
     again.click();
-    await until(() => readState(app).state === 'idle', 1000);
+    await until(() => read().state === 'idle', 1000);
     poke(app);
   }
   for (const m of root.querySelectorAll('audio, video')) if (!m.paused) m.pause();
+  const before = sign(read());
   // Build the File and FileList inside the panel's own window, so the panel's
   // `instanceof Blob` checks see a native object (Transcribe uses one to offer replay).
   const win = root.ownerDocument.defaultView;
@@ -303,16 +397,38 @@ export async function giveFile(app, file) {
   target.dispatchEvent(new win.Event('change', { bubbles: true }));
   runs.set(app, (runs.get(app) || 0) + 1);
   poke(app);
+  // Taken once the panel starts on it, or lands on a new result. A result that was
+  // already showing does not count.
   const after = await until(() => {
-    const s = readState(app);
-    return /working|loading-model|done|error/.test(s.state) ? s : null;
+    const s = read();
+    return BUSY.test(s.state) || (/done|error/.test(s.state) && sign(s) !== before) ? s : null;
   }, 2500);
   return !!after && after.state !== 'error';
 }
 
+// Hand a file to the panel. On the tool's own panel it goes in as it always has. Once
+// the panel has moved on in place, it goes to the tool the panel shows if that tool
+// takes it (see whereFileGoes); otherwise, or with { own: true }, the panel first
+// switches back to the tool's own panel. Resolves true only once the panel has really
+// taken the file; false (never a throw) when it cannot.
+export async function giveFile(app, file, { own: ownOnly = false } = {}) {
+  try {
+    if (!app || !file || !(await loaded(app))) return false;
+    const where = whereFileGoes(app, file, { own: ownOnly });
+    if (!where) return false;
+    const doc = docOf(app);
+    const root = where === app.tool ? await showOwn(app) : mains(doc).find((p) => !p.hidden && p.dataset.panel === where);
+    if (!root || root.hidden) return false;
+    return await handTo(app, root, where, file);
+  } catch {
+    return false;
+  }
+}
+
 // Optional: route files dropped onto a mounted panel. The embedded panel ignores
-// drops on its photo and audio tools, so the page decides where a dropped file goes.
-// onDrop(file, toolForFile(file)) defaults to handing a matching file to this panel.
+// drops on its photo and audio tools, so the page decides where a dropped file goes:
+// onDrop(file, toolForFile(file), whereFileGoes(app, file)). Without onDrop the panel
+// keeps any file that it, or the tool it now shows, takes.
 export function catchDrops(app, onDrop) {
   let win = null;
   const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
@@ -322,9 +438,9 @@ export function catchDrops(app, onDrop) {
     if (!file) return;
     e.preventDefault();
     e.stopPropagation();
-    const tool = toolForFile(file);
-    if (onDrop) onDrop(file, tool);
-    else if (tool === app.tool) giveFile(app, file);
+    const where = whereFileGoes(app, file);
+    if (onDrop) onDrop(file, toolForFile(file), where);
+    else if (where) giveFile(app, file);
   };
   const attach = () => {
     const next = docOf(app);
@@ -339,7 +455,7 @@ export function catchDrops(app, onDrop) {
     win?.removeEventListener('drop', drop, true);
     win = null;
   };
-  Promise.resolve(app?.ready).then(attach);
+  Promise.resolve(app?.ready).then(attach, () => {});
   app?.iframe?.addEventListener('load', attach);
   return () => { app?.iframe?.removeEventListener('load', attach); detach(); };
 }

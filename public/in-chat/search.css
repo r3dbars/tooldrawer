@@ -35,4 +35,3 @@ html:has(#find[open]) {overflow:hidden}
 @media (forced-colors:active) {
   #results a[aria-current], #find input:focus {outline:2px solid Highlight; outline-offset:-2px}
 }
-#drawer { scroll-margin-top: 90px }

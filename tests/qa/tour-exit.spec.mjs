@@ -33,8 +33,9 @@ for (const [name, leave] of exits) {
     expect(url.searchParams.get("utm_source")).toBe("qa-phone");
     expect(url.searchParams.get("ref")).toBe("tour-exit");
 
-    // The scrolling homepage replaced the tour document.
-    await expect(page.locator(".chat[data-tool]")).toHaveCount(5);
+    // The scrolling homepage replaced the tour document, at the chat's drawer moment.
+    await expect(page.locator("#thread .moment[data-tool]")).toHaveCount(6);
+    await expect(page.locator('#thread .moment[data-tool="drawer"]')).toHaveClass(/\bon\b/);
     await expect(page.locator("#story")).toHaveCount(0);
     await expect(page.locator("html")).not.toHaveAttribute("data-arrival", /./);
 

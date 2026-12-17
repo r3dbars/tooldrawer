@@ -233,7 +233,7 @@ const seekable = [
 ];
 for (const asset of [
   ...seekable,
-  "/in-chat/page.js", "/in-chat/add-to-ai.js", "/in-chat/page.css",
+  "/in-chat/page.js", "/in-chat/add-to-ai.js", "/in-chat/page.css", "/in-chat/drawer.js", "/in-chat/drawer.css",
   "/examples/grove.webp", "/examples/cutout.webp", "/examples/heart.mp3", "/examples/george.mp3",
   ...["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube", "redact", "spreadsheet"].map(id => `/art/flat/${id}.svg`), "/fonts/inter.woff2", "/favicon.svg",
 ]) {

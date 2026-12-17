@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../src/worker/index.js";
+import { DESCRIPTION } from "../src/worker/landing.js";
+import { HOME_DESCRIPTION } from "../src/worker/site.js";
+import { siteTools } from "../src/worker/site-tools.js";
+
+const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + path, init), {});
+
+test("the homepage describes itself in its lede's words and keeps the hero short", async () => {
+  const html = await (await get("/")).text();
+  const lede = /<p class="lede-copy">([^<]*)<\/p>/.exec(html)?.[1];
+  assert.equal(lede, HOME_DESCRIPTION);
+  assert.equal(HOME_DESCRIPTION, "A collection of free AI tools powered by open-weight models and your own compute. " +
+    "Use them here without signing up, or add them to ChatGPT or Claude.");
+  for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
+    assert.ok(html.includes(tag + HOME_DESCRIPTION + '">'), tag);
+  assert.ok(html.includes('"description":' + JSON.stringify(HOME_DESCRIPTION)), "JSON-LD description");
+  assert.equal(html.includes(DESCRIPTION), false, "the tour's description is not on the homepage");
+  const hero = html.slice(html.indexOf('<div class="lede">'), html.indexOf('<nav class="rail"'));
+  assert.ok(hero.includes("Add to your AI") && hero.includes("All tools"));
+  assert.equal(hero.includes("No ToolDrawer account needed"), false);
+  // The tour keeps its own description.
+  assert.ok((await (await get("/?tour=1")).text()).includes(DESCRIPTION));
+});
+
+test("every moment has a chapter address and the drawer loads as versioned assets", async () => {
+  const html = await (await get("/")).text();
+  for (const id of ["m-voice", "m-transcribe", "m-clean-audio", "m-cutout", "m-upscale", "drawer"])
+    assert.match(html, new RegExp(`<span class="chap" id="${id}" data-k="\\d"`), id);
+  const mount = /<div class="drawer-mount" data-src="([^"]+)" data-css="([^"]+)">/.exec(html);
+  assert.ok(mount, "drawer mount");
+  const [, js, css] = mount;
+  assert.match(js, /^\/in-chat\/drawer\.js\?v=[0-9a-f]{12}$/);
+  assert.match(css, /^\/in-chat\/drawer\.css\?v=[0-9a-f]{12}$/);
+  for (const [path, type] of [[js, "javascript"], [css, "text/css"]]) {
+    const response = await get(path);
+    assert.equal(response.status, 200, path);
+    assert.match(response.headers.get("content-type"), new RegExp(type));
+    assert.match(response.headers.get("cache-control"), /immutable/);
+  }
+  // The site ranking is bundled in, so the drawer needs no other module.
+  const code = await (await get(js)).text();
+  assert.doesNotMatch(code, /["']\.\/rank\.js["']/);
+  assert.match(code, /export\s*\{/);
+});
+
+test("typed requests open the tool they name, and small talk opens nothing", async () => {
+  const html = await (await get("/")).text();
+  const js = /<div class="drawer-mount" data-src="([^"]+)"/.exec(html)[1];
+  const code = await (await get(js)).text();
+  const { matchTool, ASKS } = await import("data:text/javascript;base64," + Buffer.from(code).toString("base64"));
+  // Every ask the composer offers finds its own tool, typed out in full.
+  assert.ok(ASKS.length >= 8);
+  for (const { text, tool } of ASKS) assert.equal(matchTool(siteTools, text)?.id, tool, text);
+  for (const [text, tool] of [
+    ["Can you remove the background?", "cutout"],
+    ["Can you take the background noise out?", "clean-audio"],
+    ["Can you make this sharper?", "upscale"],
+    ["Can you read my script aloud?", "voice"],
+    ["blur faces in this photo, thanks", "blur-faces"],
+    ["transcirbe this", "transcribe"],
+    ["remove the backgrund", "cutout"],
+  ]) assert.equal(matchTool(siteTools, text)?.id, tool, text);
+  // Greetings, tests and questions about the drawer itself name no tool.
+  for (const text of ["hi there", "hello", "hey", "test", "testing", "help", "thanks!", "what can you do?", "what can it do",
+    "what else is in the drawer?", "show me all tools", "what tools do you have", "can you help me", "", "   "])
+    assert.equal(matchTool(siteTools, text), null, JSON.stringify(text));
+});
