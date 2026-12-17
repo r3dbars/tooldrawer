@@ -297,11 +297,15 @@ export const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
 // Single-block models repeat the same digest in hex and base64. Ship it
 // once and verify the expanded manifest against every field at build time.
 function expandManifest(manifest) {
+  const hex = digest => Array.from(atob(digest), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
   for (const {files} of Object.values(manifest)) {
-    for (const [name, [bytes, parts, digest, gzip]] of Object.entries(files)) {
-      const sha256 = Array.from(atob(digest || parts[0]), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
-      files[name] = {bytes, parts, sha256};
+    for (const [name, [bytes, parts, digest, gzip, compact]] of Object.entries(files)) {
+      files[name] = {bytes, parts, sha256: hex(digest || parts[0])};
       if (gzip) files[name].gzip = gzip;
+      if (compact) {
+        const [size, pieces, sha256, decoded] = compact;
+        files[name].compact = {bytes: size, parts: pieces, sha256: hex(sha256), decoded: hex(decoded)};
+      }
     }
   }
   return manifest;
@@ -355,10 +359,12 @@ async function runBuild() {
       if (packedManifestCache.has(key)) return packedManifestCache.get(key);
       const packed = structuredClone(subset);
       for (const {files} of Object.values(packed)) {
-        for (const [name, {bytes, parts, sha256, gzip}] of Object.entries(files)) {
+        const b64 = sha256 => Buffer.from(sha256, "hex").toString("base64");
+        for (const [name, {bytes, parts, sha256, gzip, compact}] of Object.entries(files)) {
           files[name] = [bytes, parts];
-          if (parts.length !== 1) files[name].push(Buffer.from(sha256, "hex").toString("base64"));
+          if (parts.length !== 1) files[name].push(b64(sha256));
           if (gzip) files[name][3] = gzip;
+          if (compact) files[name][4] = [compact.bytes, compact.parts, b64(compact.sha256), b64(compact.decoded)];
         }
       }
       deepStrictEqual(expandManifest(structuredClone(packed)), subset);

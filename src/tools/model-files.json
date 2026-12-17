@@ -92,7 +92,22 @@
           "l3ppnCYy0Ydsb3MKLTUEftjhDaidiLohhbVNrONBt90="
         ],
         "sha256": "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
-        "gzip": 301263805
+        "gzip": 301263805,
+        "compact": {
+          "bytes": 31868965,
+          "parts": [
+            "9CdqX432/aADAyC8Qb4LgbAERCAWy1Amlnp6W1MSsCI=",
+            "nPoKqI5r7Vc7o3ipBdX8sTY/JxFD4S3D/57hbqhzMAQ=",
+            "yVdU3grjDxfDF01mIT8hi4pJ4934c3x64j5kT9UKaT8=",
+            "2UPqYQZ/MyxFU32hZvYZOb7Z2xMQcyOhNtx9osLNLYY=",
+            "0XiDR3UERgeMmtRBYvLyeT1SG4sKfhwrZUa/UlZCnEQ=",
+            "HH8J9UIqCgDFunTsmSG/vdujrZwKj3OijxSUPn8FfHE=",
+            "DwAeGBrzXLgVgr+xDIyrs0ilTmfbEASlFP252rEoYGs=",
+            "pw4mhgRF8MG+FJHzh1TLdbUDTkx70kogmmw7f/heE20="
+          ],
+          "sha256": "d080e1ceee4e5ae79f39a83236301c31ac5aa15aaf226db3e53de68b19622cb5",
+          "decoded": "3c19021bc79254c645b4da1f56a2df8857377d46605fe822d7904e89499ce299"
+        }
       },
       "onnx/model_quantized.onnx": {
         "bytes": 92361116,
@@ -122,7 +137,23 @@
           "KXVQ3aNGyqlM5iXdxCcsC02u9486tJeno3KFdHVd2lU="
         ],
         "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
-        "gzip": 61534734
+        "gzip": 61534734,
+        "compact": {
+          "bytes": 34536397,
+          "parts": [
+            "xjUqZaZlqczv1vrdgXMujrdEfqdIwIV0NdO9PTaNgUc=",
+            "FzIQsEI5FyNIYPg3dKoM8PuDFZWMZzp2A/Pq7ocxVKU=",
+            "l1Wt4yuUuStmM6MoMo4kOzedbS/rAikjW7BldxS9Ek8=",
+            "/1ZGS/gh7DfzkxxPipozkZpiLp5u+KLzVYlRpNmno8o=",
+            "sMZclNZuIZYWySQHwf0triCKi6RJWptn4k6rlI+zW5Q=",
+            "FLmuOukYuv20PlQEZqkrxMllE4zyoqcC1s4raNjZV3Y=",
+            "Rm7+BT5DsmDFQ7/s5+54WzeAMVsmxINZxvp/L69O5go=",
+            "GNHThO8Qw5VUNiw3WHEImmf6f4ZznnxVrnm/K27njA4=",
+            "VfM2llQnQtPE+dTS9nTJYr/CWYYDnFoB5ajMIPQGeQY="
+          ],
+          "sha256": "a2153638646fee3167e29b2428c2ac908c6376244b128c827f0c7ef9251e227f",
+          "decoded": "e938defc8ff756e4ceb59893b65e771a30c788c152620a817807398eeee1dc2e"
+        }
       },
       "tokenizer.json": {
         "bytes": 3497,

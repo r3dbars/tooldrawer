@@ -86,6 +86,8 @@ class DotHero {
     this.c = canvas;
     this.host = host;
     this.ctx = canvas.getContext("2d");
+    // Without a 2D canvas the logos are decoration only: hide the empty box and keep the links.
+    if (!this.ctx) canvas.hidden = true;
     this.ps = [];
     this.bg = []; this.bgOld = []; this.bgA = 0; this.bgOldA = 0;
     this.labels = []; this.labelsOld = []; this.labA = 0; this.labOldA = 0;
@@ -106,7 +108,7 @@ class DotHero {
   get rm() { return this.host._rm; }
 
   init(tab) {
-    if (this.marks) return;
+    if (this.marks || !this.ctx) return;
     this.marks = MARKS;
     this.tab = this.tab || tab;
     this.resize(true);
@@ -334,7 +336,7 @@ class DotHero {
   }
 
   kick() {
-    if (this.raf || !this.inView || document.hidden) return;
+    if (this.raf || !this.ctx || !this.inView || document.hidden) return;
     clearTimeout(this.timer); this.timer = 0;
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -435,7 +437,7 @@ class DotHero {
 
   draw(now) {
     const { ctx, w, h, dpr } = this;
-    if (!w) return;
+    if (!w || !ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
     if (!this.L || (!this.introduced && !this.rm)) return;

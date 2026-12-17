@@ -524,8 +524,8 @@ function getDefaultLaunchEntry(origin, focused, tool) {
   if (tool.id === "home") {
     payload = {
       tab: "home",
-      webUrl: focused ? origin + "/claude/home" : origin + "/",
-      note: "Choose a task in ToolDrawer. Pick files inside the panel to process them on this device without a separate ToolDrawer subscription. No files were accessed.",
+      webUrl: focused ? origin + "/claude/home" : origin + "/tools",
+      note: "Choose a task in ToolDrawer. If you cannot confirm the panel is visible, share webUrl as a clickable link to the tool library. Only say the panel opened if you can see it. Files selected in ToolDrawer stay on this device. No files were accessed.",
     };
   } else if (tool.id === "voice") {
     payload = {

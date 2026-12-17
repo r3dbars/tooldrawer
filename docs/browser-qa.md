@@ -160,7 +160,7 @@ For the per-host acceptance matrix, see [ToolDrawer inside Claude and ChatGPT](h
 
 Run `npm run qa:lab` with the same prerequisites as the full browser suite. The 14 checks cover seven simulated chat layouts, first results, audio editing and export, CPU speech transcription, and YouTube navigation. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
 
-For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Linux uses X11 and Vulkan. Allow about 326 MB for the accelerated voice model on the first run. Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
+For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Linux uses X11 and Vulkan. Allow about 32 MB of download for the accelerated voice model on the first run (326 MB once decoded and cached). Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
 
 The hardware test records adapter information, rejects software fallback, checks the engine after export, validates non-silent PCM, and transcribes the saved WAV. Inspect the Playwright attachments alongside the commit ID. A GPU pass covers speech generation only.
 

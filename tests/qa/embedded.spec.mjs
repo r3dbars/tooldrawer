@@ -1817,6 +1817,10 @@ test("@mcp @voice cached Kokoro converts once and the next card reuses verified 
       if (corrupt) return route.fulfill({headers:{"access-control-allow-origin":"*"},body:"broken"});
       return route.fulfill({status:302,headers:{"access-control-allow-origin":"*",location:baseURL+new URL(route.request().url()).pathname}});
     });
+    // Exact Q8 parity: keep the lossy compact download out of this test.
+    const compactUrls = [fp, q8].map(f => "https://models.tooldrawer.app/v1/" + f.compact.sha256 + ".bin");
+    await context.route(url => compactUrls.includes(url.href),
+      route => route.fulfill({status:404, headers:{"access-control-allow-origin":"*"}}));
     context.on("request", req => {
       if (req.url().startsWith("https:") && ([fp,q8].some(f=>req.url().includes(f.sha256)) ||
           req.url().startsWith(key))) weights.push(req.url());
@@ -1893,4 +1897,19 @@ test("@voice @mcp @telemetry a ChatGPT card sends basic diagnostics by default: 
   expect(rows.filter(r=>r.event.startsWith("td_"))).toHaveLength(events.length);
   expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
   await test.info().attach("basic-card-events.json",{body:JSON.stringify(events,null,1),contentType:"application/json"});
+});
+
+test("@mcp home result opens the library in a simulated Codex host", async ({ page, request }) => {
+  const uri = await connect(page, request, false, "Codex", undefined, "", true);
+  const result = await rpc(request, "tools/call", {
+    name: "open_tool", arguments: { tool_id: "home" },
+  }, { "User-Agent": "Codex-local-QA" });
+  expect(result._meta.ui.resourceUri).toBe(uri);
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const app = page.frameLocator("iframe");
+  await expect(app.locator('main[data-panel="home"]')).toBeVisible();
+  await app.getByText("Make a voiceover from a script", { exact: true }).click();
+  await expect(app.locator("#v-playBtn")).toBeVisible();
 });

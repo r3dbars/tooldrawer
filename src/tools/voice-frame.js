@@ -1,3 +1,4 @@
+import { keepOriginalKokoro, ORIGINAL_KOKORO_PARAM } from "./kokoro-original-guard.js";
 // A fixed code for each handshake failure. errorName drives what the person
 // sees; the code tells telemetry which of the causes it was. The engine reads
 // errorCode and errorStage from the message (workerError) and reports the
@@ -23,7 +24,8 @@ export function voiceFrame() {
   frame.referrerPolicy = "no-referrer";
   const opaque = self.origin === "null";
   const nonce = opaque ? crypto.getRandomValues(new Uint32Array(4)).join("-") : "";
-  frame.src = origin + "/voice-engine.html" + (opaque ? "#" + nonce : "");
+  frame.src = origin + "/voice-engine.html" + (keepOriginalKokoro() ? "?" + ORIGINAL_KOKORO_PARAM : "") +
+    (opaque ? "#" + nonce : "");
   const { port1, port2 } = new MessageChannel();
   let connected = false;
   const channel = {

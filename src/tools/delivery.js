@@ -1,8 +1,10 @@
 // Serialized into dedicated workers. Keep the libraries' original Cache Storage
 // keys, so switching hosts never invalidates previously downloaded models.
 // Optional stats accumulate download_ms (network wait), verify_ms, transfer_kb
-// and mirror_fallback across downloads.
-export function installDelivery(lock, scope, stats, fromCache) {
+// and mirror_fallback across downloads. A file with a compact entry also sets
+// stats.compact to "used" or the reason it fell back to the original file.
+// decode is the compact decoder, or a string naming why compact files are off.
+export function installDelivery(lock, scope, stats, fromCache, decode) {
   let storage;
   const send = scope.fetch.bind(scope);
   const add = (key, value) => { if (stats) stats[key] = (stats[key] || 0) + value; };
@@ -14,6 +16,9 @@ export function installDelivery(lock, scope, stats, fromCache) {
   // its connection advice for those. Messages never include URLs or file names.
   const fault = (message, code, status) => Object.assign(new Error(message), status ? { code, status } : { code });
   const files = new Map();
+  // Responses holding decoded compact bytes. Their header follows the bytes
+  // into Cache Storage, so later readers can tell them from the original file.
+  const decodedBodies = new WeakSet();
   for (const [model, { files: entries, revision, repo, base }] of Object.entries(lock)) {
     if (base) continue; // Tesseract manages its own language files.
     const root = "https://huggingface.co/" + (repo || "onnx-community/" + model) + "/resolve/";
@@ -21,7 +26,10 @@ export function installDelivery(lock, scope, stats, fromCache) {
       const source = root + revision + "/" + name;
       const key = root + "main/" + name;
       const object = "https://models.tooldrawer.app/v1/" + file.sha256 + ".bin";
-      files.set(key, { ...file, source, object });
+      const compact = file.compact && {
+        ...file.compact, object: "https://models.tooldrawer.app/v1/" + file.compact.sha256 + ".bin",
+      };
+      files.set(key, { ...file, name, source, object, compact });
     }
   }
 
@@ -131,20 +139,26 @@ export function installDelivery(lock, scope, stats, fromCache) {
     // the normal request wins and prevents it from starting another GET.
     const early = file.early;
     delete file.early;
-    if (early?.body) {
-      return new Response(await early.body, { headers: { "content-length": String(file.bytes) } });
-    }
+    if (early?.body) return respond(file, await early.body);
 
     // Each worker owns one file entry per URL. Share verified bytes, never a stream.
     const data = file.parts.length === 1 && !input?.signal
       ? await (file.pending ??= download(file).finally(() => { delete file.pending; }))
       : await download(file);
-    return new Response(data, { headers: { "content-length": String(file.bytes) } });
+    return respond(file, data);
   };
+
+  function respond(file, data) {
+    const headers = { "content-length": String(file.bytes) };
+    if (decodedBodies.has(data)) headers["x-tooldrawer-decoded"] = file.compact.decoded;
+    return new Response(data, { headers });
+  }
 
   // Only the dedicated worker uses this, during an explicit model load.
   // Never fetch ahead on a warm-up, cache hit, or inaccessible storage.
-  return function startTransfer(url) {
+  // The runtime may set startTransfer.progress to the loader's callback.
+  return startTransfer;
+  function startTransfer(url) {
     const file = files.get(url);
     if (!file || file.parts.length < 2 || scope.onlyCachedModels || file.early) return;
     const early = file.early = {};
@@ -160,26 +174,93 @@ export function installDelivery(lock, scope, stats, fromCache) {
       delete file.early;
       early.body?.then(stream => stream.cancel()).catch(() => {});
     };
-  };
+  }
 
   async function canStore() {
     try { return !!await scope.caches.open("transformers-cache"); }
     catch { return false; }
   }
 
+  function single(bytes) {
+    return new ReadableStream({
+      start(stream) { stream.enqueue(bytes); stream.close(); },
+    });
+  }
+
   async function download(file) {
     const rebuilt = await fromCache?.(file.sha256, scope, undefined, stats);
-    if (rebuilt) return new ReadableStream({
-      start(stream) { stream.enqueue(rebuilt); stream.close(); },
-    });
-    // Only switch hosts before handing the response to the model loader.
-    // A failed or truncated stream must never be saved as a successful model.
-    const targets = [file.object, file.source];
-    if (file.gzip) targets.unshift(file.object + ".gz");
+    if (rebuilt) return single(rebuilt);
     // In restricted cards let the browser reuse the immutable mirror URL
     // within its own partition. Never use the HTTP cache for retries.
     const reuse = !file.tried && !await (storage ??= canStore());
     file.tried = true;
+    if (file.compact) {
+      const decoded = await expand(file, reuse);
+      if (decoded) {
+        const body = single(decoded);
+        decodedBodies.add(body);
+        return body;
+      }
+    }
+    // Only switch hosts before handing the response to the model loader.
+    // A failed or truncated stream must never be saved as a successful model.
+    const targets = [file.object, file.source];
+    if (file.gzip) targets.unshift(file.object + ".gz");
+    return transfer(file, targets, reuse);
+  }
+
+  // Download, verify and decode a compact file in memory. Any failure returns
+  // nothing and records why, and the caller downloads the original file.
+  async function expand(file, reuse) {
+    const compact = file.compact;
+    if (typeof decode !== "function") {
+      if (stats) stats.compact = decode || "off";
+      return;
+    }
+    let stage = "download";
+    try {
+      const body = await transfer(compact, [compact.object], reuse);
+      let data = new Uint8Array(compact.bytes), used = 0;
+      if (body instanceof Uint8Array) data.set(body);
+      else {
+        const reader = body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          data.set(value, used);
+          used += value.length;
+          // Report download progress on the decoded scale. The loader's own
+          // count of the decoded response continues from here.
+          startTransfer.progress?.({
+            status: "progress", file: file.name, loaded: Math.floor(used / compact.bytes * file.bytes * 0.95),
+          });
+        }
+      }
+      stage = "decode";
+      let start = performance.now();
+      const decoded = await decode(data);
+      data = null;
+      add("decode_ms", performance.now() - start);
+      stage = "size";
+      if (decoded.length !== file.bytes) throw new Error("Unexpected decoded model size");
+      stage = "hash";
+      start = performance.now();
+      const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", decoded));
+      add("verify_ms", performance.now() - start);
+      if (Array.from(hash, b => b.toString(16).padStart(2, "0")).join("") !== compact.decoded) {
+        throw new Error("Corrupt decoded model");
+      }
+      if (stats) stats.compact = "used";
+      return decoded;
+    } catch (error) {
+      if (stats) {
+        stats.compact = error?.name === "RangeError" || /memory|allocat/i.test(error?.message)
+          ? "memory" : stage === "download" && /Corrupt/.test(error?.message) ? "hash" : stage;
+      }
+    }
+  }
+
+  async function transfer(file, targets, reuse) {
     for (const target of targets) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), inactivityMs);
@@ -202,7 +283,7 @@ export function installDelivery(lock, scope, stats, fromCache) {
         return await checkedBody(response, file, target === file.object + ".gz");
       } catch (error) {
         controller.abort();
-        if (target === file.source) throw error;
+        if (target === targets[targets.length - 1]) throw error;
         if (stats) stats.mirror_fallback = true;
       } finally {
         clearTimeout(timeout);

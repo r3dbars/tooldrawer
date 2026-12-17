@@ -11,7 +11,7 @@ const keys = [
   "$mcp_session_id", "$mcp_client_name", "$mcp_tool_name", "$mcp_is_error", "$mcp_error_type",
   "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
   "silent", "check", "items", "issues", "experiment", "variant", "return_band", "processed_s", "audio_s",
-  "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "threads",
+  "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "compact", "threads",
   ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
 ];
 

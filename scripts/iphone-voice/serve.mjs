@@ -10,7 +10,8 @@ if (!owner) throw Error("No Tailscale identity");
 const base = "https://" + tail.Self.DNSName.slice(0,-1) + ":19445";
 const path = "/" + randomUUID() + "/";
 const files = new Map([["", "index.html"], ["trial.js","trial.js"]]);
-for (const name of ["engine.js","engine-runtime.js","delivery.js","model-files.json","voice-pcm.js","encode-wav.js"]) {
+for (const name of ["engine.js","engine-runtime.js","delivery.js","model-files.json","voice-pcm.js","encode-wav.js",
+    "kokoro-patch.js","kokoro-compact.js","kokoro-original-guard.js"]) {
   files.set(name, "../../src/tools/" + name);
 }
 const reports = new Set(["started","cpu","gpu","fallback","unverified","failed","unavailable","played","finished","interrupted"]);

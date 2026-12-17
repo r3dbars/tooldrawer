@@ -569,6 +569,17 @@ test("@showcase on a failed canvas the tour still works", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.locator('#thread .moment[data-tool="drawer"] .td-drawer')).toBeInViewport();
   await expect(page.getByRole("button", { name: "Search tools" })).toBeVisible();
+  // Setup drops the decorative logo canvas and keeps every link working.
+  await page.goto("/#add");
+  const setup = page.locator("td-add-to-ai");
+  await expect(setup.getByRole("heading", { name: "Add to your AI" })).toBeInViewport();
+  await expect(setup.locator("canvas")).toBeHidden();
+  for (const name of ["ChatGPT", "Claude"]) await setup.getByRole("link", { name: "Add to " + name }).hover();
+  await setup.getByRole("link", { name: "Add to ChatGPT" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(setup.getByRole("link", { name: "Add to Claude" })).toBeFocused();
+  await setup.getByRole("button", { name: "Copy URL" }).click();
+  expect(await page.evaluate(() => window.copied)).toBe("https://tooldrawer.app/mcp");
 });
 
 test("@showcase sound settings are opt-in and resilient to storage failures", async ({ page }) => {
