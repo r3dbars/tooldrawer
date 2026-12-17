@@ -296,7 +296,7 @@ export const guides = {
     heading: "How to transcribe a voice memo",
     steps: [
       "Choose an MP3, M4A or WAV file, or select Record and allow microphone access.",
-      "Keep the tab open while Moonshine converts the speech to text on your device. Check a quote compares transcript text only. It’s case-sensitive and flags whitespace or smart quote changes.",
+      "Keep the tab open while your device turns the speech into text.",
       "Check names and numbers against the recording, then copy the transcript or save it as TXT.",
     ],
     question: "Can I record directly?",

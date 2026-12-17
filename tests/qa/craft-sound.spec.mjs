@@ -64,14 +64,13 @@ test("@craft effects stay quiet while recording and return after cancel", async 
   await page.evaluate(() => {
     window.__starts = 0;
   });
-  await page.locator("#td-actions").click();
+  await page.keyboard.press("Control+Shift+K");
   await page.locator("#td-commands summary").click();
   await page.keyboard.press("Escape");
   expect(await page.evaluate(() => window.__starts)).toBe(0);
   await page.locator("#tx-cancel").click();
   await expect(page.locator(".app")).not.toHaveClass(/recording/);
-  await page.locator("#td-actions").click();
-  await expect.poll(() => page.evaluate(() => window.__starts)).toBeGreaterThan(0);
+  expect(await startsAfterDrawer(page)).toBeGreaterThan(0);
 });
 
 test("@craft home demo playback takes priority over feedback", async ({ page }) => {

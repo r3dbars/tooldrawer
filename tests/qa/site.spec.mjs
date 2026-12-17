@@ -119,7 +119,7 @@ test("@site @desktop keyboard search, switch through all six website apps and es
   await expect(search).toBeHidden();
 });
 
-test("@transcribe bad file, cancel, retry, copy, TXT and read aloud", async ({ page }) => {
+test("@transcribe bad file, cancel, retry, copy and TXT", async ({ page }) => {
   await page.goto("/transcribe");
   const file = page.locator("#tx-file");
   for (const [name, mimeType] of [["broken.txt", "text/plain"], ["broken.wav", "audio/wav"]]) {
@@ -138,9 +138,6 @@ test("@transcribe bad file, cancel, retry, copy, TXT and read aloud", async ({ p
   expect(await page.evaluate(() => window.copied)).toBe(text);
   const txt = await download(page, page.locator("#tx-txtBtn"), /\.txt$/);
   expect(txt.toString().trim()).toBe(text);
-  await page.locator("#tx-readBtn").press("Enter");
-  await expect(page.locator("#v-playBtn")).toBeFocused();
-  await expect(page.locator("#v-reader")).toHaveText(text);
 });
 
 test("@transcribe @mic denied permission then simulated recording and stop", async ({ page, context }) => {

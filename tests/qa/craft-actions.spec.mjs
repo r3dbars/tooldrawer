@@ -58,26 +58,17 @@ test("@craft actions menu runs Edit text from a filtered list without leaking te
   expect(leak, "user text stays out of URL, title and storage").toBe(false);
 });
 
-test("@craft @transcribe a real transcript offers useful next steps without a replacement sample", async ({
-  page,
-}) => {
-  await page.goto("/transcribe#example");
-  await page.locator("#tx-sampleBtn").click();
-  const output = page.locator("#tx-output");
-  await expect(output).toContainText(/podcast/i, { timeout: 120_000 });
-  const draft = await output.innerText();
-  await page.locator("#td-actions").click();
-  const menu = page.locator("#td-commands");
-  for (const name of ["Redact transcript", "Sort notes", "Open in Text to Speech"])
-    await expect(menu.getByRole("option", { name })).toBeVisible();
-  await expect(menu).not.toContainText(/sample|choose audio|send to chat/i);
-  await expect(menu).not.toContainText(draft);
-  await menu.getByRole("option", { name: "Open in Text to Speech" }).click();
-  await expect(menu).toBeHidden();
-  await expect(page.locator("#v-reader")).toHaveText(draft);
-  await page.goBack();
-  await expect(output).toBeVisible();
-  await expect(output).toHaveText(draft);
+test("@craft @transcribe keeps the tool switcher and sound with no duplicate navigation", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/transcribe");
+  await expect(page.locator("#toolSwitch")).toBeVisible();
+  await expect(page.locator("#sound")).toBeVisible();
+  for (const id of ["allToolsLink", "toolSwitchKbd", "td-actions"])
+    await expect(page.locator("#" + id)).toBeHidden();
+  await page.locator("#toolSwitch").click();
+  await expect(page.locator("#toolDrawer")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#toolDrawer")).toBeHidden();
 });
 
 test("@craft the file command opens a chooser only on explicit selection", async ({ page }) => {

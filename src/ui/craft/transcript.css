@@ -1,3 +1,19 @@
+body.standalone:has(main[data-panel="transcribe"]:not([hidden])) :is(#allToolsLink, #toolSwitchKbd, #td-actions) {
+  display: none;
+}
+.standalone [data-panel="transcribe"] .tx-deck-bar {
+  display: block;
+  padding: 0;
+  margin-bottom: 6px;
+  border: none;
+}
+.standalone [data-panel="transcribe"] .tx-deck-acts {
+  margin-top: 12px;
+}
+.standalone [data-panel="transcribe"] .tx-deck-acts .act {
+  flex: auto;
+}
+
 /* Transcribe: calm reading, clear edit focus, steady reveal. */
 :where(body.standalone) :is(#tx-output, #tx-draft, #tx-editor) {
   text-wrap: pretty;

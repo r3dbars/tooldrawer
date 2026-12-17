@@ -89,6 +89,8 @@ export function createTranscribeTool({
     `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
   const check = icon("m4 12 5 5L20 6", "i-done");
 
+  const youtube = container.dataset.panel === "youtube";
+  const simple = !youtube && typeof __SITE_BUILD__ !== "undefined";
   container.innerHTML = `
     <div class="tx">
       ${youtubeForm}
@@ -100,7 +102,7 @@ export function createTranscribeTool({
           <div class="tx-intake-copy">
             <span id="tx-formats">Audio or video · English</span>
             <small class="tx-size">About 50 MB on first use</small>
-            <button type="button" class="tx-sample" id="tx-sampleBtn">Try an 11-second sample</button>
+            <button type="button" class="tx-sample" id="tx-sampleBtn"></button>
           </div>
         </div>
         <div class="transport tx-actions">
@@ -115,7 +117,7 @@ export function createTranscribeTool({
 
       <span id="tx-status" role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
       <div class="tx-status-deck" id="tx-progDeck" hidden>
-        <span id="tx-progLabel">Preparing Moonshine Tiny...</span>
+        <span id="tx-progLabel"></span>
         <span id="tx-progPct" role="progressbar" aria-labelledby="tx-progLabel">0%</span>
         <button type="button" class="ghost" id="tx-cancel">Cancel</button>
         <div class="deck-prog show"><i id="tx-progFill"></i></div>
@@ -149,7 +151,7 @@ export function createTranscribeTool({
           <button type="button" class="act" id="tx-txtBtn" title="Download transcript as a .txt file" hidden>
             ${icon("M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4")}
             ${check}
-            <span class="l-idle">TXT</span><span class="l-done">Saved</span>
+            <span class="l-idle">${simple ? "Download TXT" : "TXT"}</span><span class="l-done">Saved</span>
           </button>
           <button type="button" class="act" id="tx-sendBtn" title="Send transcript text to chat" hidden>
             ${icon("M3 6q0-2 2-2h14q2 0 2 2v9q0 2-2 2h-8l-5 4v-4H5q-2 0-2-2zM12 14V7m-3 3 3-3 3 3")}
@@ -168,7 +170,6 @@ export function createTranscribeTool({
     </div>
   `;
 
-  const youtube = container.dataset.panel === "youtube";
   const root = container.querySelector(".tx");
   const $ = (s) => root.querySelector(s);
   const dropEl = $("#tx-drop");
@@ -283,33 +284,29 @@ export function createTranscribeTool({
     return count;
   }
   const review = quoteReview(() => lastTranscript);
-  $(".tx-deck-acts").after(review);
+  if (!simple) $(".tx-deck-acts").after(review);
   const nextTools = document.createElement("div");
   nextTools.className = "tx-next";
-  if (onOpenInVoice) {
-    const read = document.createElement("button");
-    read.type = "button";
-    read.className = "act";
-    read.id = "tx-readBtn";
-    read.textContent = "Read aloud";
-    read.onclick = () => {
-      tick(true);
-      onOpenInVoice(lastTranscript.replace(/\[\d{2,}:\d{2}\]\s*/g, ""));
-    };
-    nextTools.append(read);
-  }
-  resultWrap.append(nextTools);
-  for (const [label, id] of [["Redact", "redact"], ["Sort notes", "cluster"]]) {
-    const next = document.createElement("button");
-    next.type = "button";
-    next.className = "act";
-    next.textContent = label;
-    next.onclick = () => {
-      if (!lastTranscript) return;
-      const text = id === "cluster" ? lastTranscript.replace(/([.!?])\s+/g, "$1\n") : lastTranscript;
-      openLocal(id, { text });
-    };
-    nextTools.append(next);
+  if (!simple) {
+    resultWrap.append(nextTools);
+    function addAction(label, action) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "act";
+      button.textContent = label;
+      button.onclick = action;
+      nextTools.append(button);
+      return button;
+    }
+    if (onOpenInVoice) {
+      const read = addAction("Read aloud", () => {
+        tick(true);
+        onOpenInVoice(lastTranscript.replace(/\[\d{2,}:\d{2}\]\s*/g, ""));
+      });
+      read.id = "tx-readBtn";
+    }
+    addAction("Redact", () => openLocal("redact", { text: lastTranscript }));
+    addAction("Sort notes", () => openLocal("cluster", { text: lastTranscript.replace(/([.!?])\s+/g, "$1\n") }));
   }
   const copyBtn = $("#tx-copyBtn");
   const txtBtn = $("#tx-txtBtn");
@@ -718,7 +715,7 @@ export function createTranscribeTool({
       if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(() => {});
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
-      waveform(pcm);
+      if (!simple) waveform(pcm);
       stats.audio_s = Math.round(durationSec);
       stats.stage = "load";
       const cuts = speechCuts(pcm, TARGET_SR);
@@ -830,7 +827,7 @@ export function createTranscribeTool({
         showError("No sound captured. Share tab audio and play the video.");
         return;
       }
-      if (source instanceof Blob) {
+      if (!simple && source instanceof Blob) {
         audio.src = URL.createObjectURL(source);
         seek.max = durationSec;
         audio.ontimeupdate();
@@ -841,7 +838,7 @@ export function createTranscribeTool({
       lastTranscript = segments.join("\n\n") || "(No speech detected)";
       const words = updateMeta(segments.length === 0);
       if (!words) metaEl.textContent = filename;
-      edit.hidden = !words;
+      edit.hidden = simple || !words;
       outputEl.textContent = lastTranscript;
       review.hidden = !words;
       review.refresh();

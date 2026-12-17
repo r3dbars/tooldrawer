@@ -9,7 +9,6 @@ const MAP = {
     ["← → Home End", "Choose a voice"],
     ["Enter", "Play from a sentence"],
   ],
-  transcribe: TEXT,
   youtube: TEXT,
 };
 

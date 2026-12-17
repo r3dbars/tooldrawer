@@ -1,6 +1,6 @@
 import { test, expect } from "./fixture.mjs";
 
-test("@transcribe /transcribe#example transcribes the podcast clip and reads it aloud", async ({ page }) => {
+test("@transcribe /transcribe#example transcribes the podcast clip as plain text", async ({ page }) => {
   const clips = [];
   page.on("request", request => {
     const { pathname } = new URL(request.url());
@@ -18,13 +18,5 @@ test("@transcribe /transcribe#example transcribes the podcast clip and reads it 
   expect(clips).toContain("/examples/podcast.mp3");
   expect(clips).not.toContain("/examples/jfk.wav");
 
-  const text = await output.innerText();
-  await page.locator("#tx-readBtn").click();
-  const reader = page.locator("#v-reader");
-  await expect(reader).toHaveText(text);
-  await expect(reader).not.toContainText(/\[\d+:\d+\]/);
-
-  // Neither panel may show markup or code in place of the transcript.
-  for (const panel of [output, reader])
-    await expect(panel).not.toContainText(/<\/?script|function\s*\(|=>|\b(?:const|import)\s/);
+  await expect(output).not.toContainText(/\[\d+:\d+\]|<\/?script|function\s*\(|=>|\b(?:const|import)\s/);
 });
