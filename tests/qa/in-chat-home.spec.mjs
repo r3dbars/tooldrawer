@@ -20,15 +20,6 @@ const moment = (page, tool) => page.locator('#thread .moment[data-tool="' + tool
 const panelOf = (page, tool) => moment(page, tool).frameLocator("iframe").locator('main[data-panel="' + tool + '"]');
 // A repeat visit in the same tab: the opening does not play, so the page is the hero at once.
 const skipOpening = page => page.addInitScript(() => { try { sessionStorage.setItem("td:opening", "1"); } catch {} });
-// Wheel down in steps, as a person would, until the story position reaches `pos`.
-async function wheelTo(page, pos, step = 300) {
-  await page.mouse.move(1000, 500);
-  await expect.poll(async () => {
-    const now = (await story(page)).pos;
-    if (now < pos) await page.mouse.wheel(0, Math.min(step, Math.max(40, pos - now)));
-    return now;
-  }, { timeout: 30_000, intervals: [120] }).toBeGreaterThanOrEqual(pos);
-}
 // Wheel down a step at a time until `done()` holds.
 async function wheelUntil(page, done, step = 200) {
   await page.mouse.move(180, 600);
@@ -49,6 +40,56 @@ const countFrames = page => page.addInitScript(() => {
     }).observe(thread, { childList: true, subtree: true });
   });
 });
+// The story's playhead is the page scroll. Move the page to story position `to` (px from where
+// the window pins) at `speed` px/s, one frame at a time as a trackpad does, then wait until
+// the story has caught up and nothing is still moving.
+async function scrub(page, to, speed = 1500) {
+  await page.evaluate(({ to, speed }) => new Promise(done => {
+    const target = Math.round(scrollY - window.tdStory.state().pos + to);
+    let last = performance.now();
+    const step = t => {
+      const d = target - scrollY, px = Math.max(1, speed * Math.min(50, t - last) / 1000);
+      last = t;
+      if (Math.abs(d) <= px) { scrollTo({ top: target, behavior: "instant" }); done(); return; }
+      scrollTo({ top: scrollY + Math.sign(d) * px, behavior: "instant" });
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }), { to, speed });
+  await expect.poll(async () => (await story(page)).settled, { intervals: [30] }).toBe(true);
+}
+// Where moment k's chapter is at fraction f, and where one of its beats starts or ends.
+const at = (s, k, f) => s.moments[k].c + s.moments[k].len * f;
+const beat = (s, k, name, end = 0) => at(s, k, s.moments[k].beats[name][end]);
+// Everything the visitor sees of the story (tdStory.frame), compared within 1.5 px and 0.02 opacity.
+const frameNow = page => page.evaluate(() => window.tdStory.frame());
+function sameFrame(a, b, where, path = "") {
+  if (typeof a === "number" && typeof b === "number") {
+    expect(Math.abs(a - b), where + path).toBeLessThanOrEqual(1.5);
+    return;
+  }
+  if (a && b && typeof a === "object") {
+    expect(Object.keys(a).sort(), where + path).toEqual(Object.keys(b).sort());
+    for (const key of Object.keys(a)) sameFrame(a[key], b[key], where, path + "." + key);
+    return;
+  }
+  if (typeof a === "string" && /translate|scale/.test(a)) {
+    const na = a.match(/-?[\d.]+/g).map(Number), nb = String(b).match(/-?[\d.]+/g)?.map(Number) || [];
+    expect(nb.length, where + path).toBe(na.length);
+    na.forEach((v, i) => expect(Math.abs(v - nb[i]), where + path).toBeLessThanOrEqual(1.5));
+    return;
+  }
+  expect(b, where + path).toEqual(a);
+}
+// The page with motion and no opening, at a size.
+async function motionPage(page, width = 1440, height = 900) {
+  await page.setViewportSize({ width, height });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/");
+  await page.waitForFunction(() => window.tdStory);
+  return story(page);
+}
 
 test("@site @desktop In Chat places the chat window and an editable speech example beside the introduction", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -64,12 +105,16 @@ test("@site @desktop In Chat places the chat window and an editable speech examp
   await expect(chat).toBeInViewport();
   const heading = await title.boundingBox();
   expect((await chat.boundingBox()).x).toBeGreaterThanOrEqual(heading.x + heading.width);
-  // The window is a chat: a composer at its bottom, and the rail of moments beside it.
+  // The window is a chat: a composer at its bottom, and the rail of moments beside it. Until
+  // the first scroll it is an empty new chat that invites one.
   await expect(page.locator("#composer")).toBeInViewport();
   await expect(page.locator("#rail .stop")).toHaveCount(6);
-  // With reduced motion the first moment is there at once, as the real panel.
+  await expect(page.locator("#pips")).toBeHidden();
+  await expect(page.locator(".cue")).toBeVisible();
+  await expect(page.locator("#thread .moment.on")).toHaveCount(0);
+  // Scrolling brings the first moment, with reduced motion each part whole, as the real panel.
   const voice = moment(page, "voice");
-  await expect(voice).toHaveClass(/\bon\b/);
+  await wheelUntil(page, () => voice.locator(".frame.live").count());
   await expect(voice.locator(".bubble")).toHaveText("Can you read my script aloud?");
   await expect(voice.locator(".you .file")).toContainText("script.txt");
   const panel = voice.frameLocator("iframe");
@@ -83,7 +128,8 @@ test("@site @desktop In Chat places the chat window and an editable speech examp
 
 test("@site @desktop Save in a panel downloads the real file after the panel's own consent", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/#m-voice");
+  await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
   const panel = moment(page, "voice").frameLocator("iframe");
   await panel.locator("#v-wavBtn").click();
   const download = page.waitForEvent("download");
@@ -102,7 +148,7 @@ test("@site @desktop Save in a panel downloads the real file after the panel's o
 
 test("@site @desktop dropping a file on the composer opens its contents in the chat", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto("/");
+  await page.goto("/#m-voice");
   await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
   const script = "The first train leaves at sunrise.";
   await page.locator("#composer").evaluate((el, text) => {
@@ -112,9 +158,13 @@ test("@site @desktop dropping a file on the composer opens its contents in the c
       el.dispatchEvent(new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true }));
     }
   }, script);
-  const voice = moment(page, "voice");
-  await expect(voice.locator(".you .file")).toContainText("train.txt");
-  await expect(voice.frameLocator("iframe").locator("#v-reader")).toHaveText(script);
+  // The visitor's own file is their own action: it opens its tool after the story, in view.
+  const mine = page.locator('#thread .moment.opened[data-tool="voice"]');
+  await expect(mine.locator(".you .file")).toContainText("train.txt");
+  await expect(mine.frameLocator("iframe").locator("#v-reader")).toHaveText(script);
+  await expect(mine.locator(".frame")).toBeInViewport();
+  // The story's own moment keeps its own file and text.
+  await expect(moment(page, "voice").first().locator(".you .file")).toContainText("script.txt");
   await expect(page.locator("#dropNote")).toBeEmpty();
 });
 
@@ -129,8 +179,8 @@ test("@site @mobile reduced motion keeps chat examples and setup usable on a nar
   expect((await chat.boundingBox()).y).toBeGreaterThanOrEqual(lede.y + lede.height);
   for (const tool of ["voice", "transcribe"]) {
     const el = moment(page, tool);
-    // Scroll the page, never the window: each moment appears complete in its chapter.
-    await wheelUntil(page, () => el.evaluate(node => node.classList.contains("on")));
+    // Scroll the page, never the window: each part of a moment appears whole, at its place in the chapter.
+    await wheelUntil(page, () => el.locator(".frame.live").count());
     await expect(el).toHaveClass(/\bon\b/);
     const frame = el.locator("iframe");
     await expect(frame).toHaveCSS("opacity", "1");
@@ -147,11 +197,28 @@ test("@site @mobile reduced motion keeps chat examples and setup usable on a nar
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(361);
 });
 
-test("@site @motion nothing plays before the first scroll, then the file drops in and the question types out", async ({ page }) => {
+test("@site @desktop with reduced motion each beat appears whole at its own place in the scroll", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
   await page.goto("/");
+  const s = await story(page);
+  const prompt = "What did they say?";
+  // Inside the typing beat the question is either not there yet or all there; never part of it.
+  for (const f of [0.05, 0.35, 0.65, 0.95]) {
+    await scrub(page, beat(s, 1, "type") + (beat(s, 1, "type", 1) - beat(s, 1, "type")) * f, 4000);
+    expect(await page.locator("#cTxt").textContent()).toBe(prompt);
+    await expect(page.locator(".dragcard")).toBeHidden();
+  }
+  // The panel appears with no outline drawing, at the same place in the scroll as with motion.
+  await scrub(page, beat(s, 1, "form") + 4, 4000);
+  await expect(moment(page, "transcribe").locator(".frame")).toHaveClass(/\bformed\b/);
+  await expect(moment(page, "transcribe").locator("canvas.poof")).toHaveCount(0);
+  await scrub(page, beat(s, 1, "form") - 4, 4000);
+  await expect(moment(page, "transcribe").locator(".frame")).not.toHaveClass(/\bformed\b/);
+});
+
+test("@site @motion nothing plays before the first scroll, and a notch starts the file on its way in", async ({ page }) => {
+  await motionPage(page);
   await expect(page.locator("html")).not.toHaveAttribute("data-opening", "play");
   await expect(page.locator("#chat")).toBeInViewport();
   await expect(page.locator(".winbar .title")).toHaveText("New chat");
@@ -164,77 +231,145 @@ test("@site @motion nothing plays before the first scroll, then the file drops i
   await expect(page.locator("#chat")).not.toHaveClass(/\bstarted\b/);
   await expect(page.locator("#composer")).not.toHaveClass(/has-file/);
 
+  // One wheel notch carries the file part of the way in, and there it stops.
   await page.mouse.move(1000, 500);
   await page.mouse.wheel(0, 100);
   await expect.poll(() => page.evaluate(() => window.tdStory.log.intent?.why)).toBe("wheel");
+  await expect.poll(async () => (await story(page)).settled).toBe(true);
   await expect(page.locator("#chat")).toHaveClass(/\bstarted\b/);
-  // The file is carried into the composer's tray, then the question types out and is sent.
-  await expect(page.locator("#trayChip")).toContainText("script.txt");
+  await expect(page.locator(".dragcard")).toBeVisible();
+  await expect(page.locator(".dragcard")).toContainText("script.txt");
+  const card = await page.locator(".dragcard").boundingBox();
+  await page.waitForTimeout(500);
+  expect(await page.locator(".dragcard").boundingBox()).toEqual(card);
+  let log = await events(page);
+  expect(log.some(e => e.type === "drag-start" && e.k === 0)).toBe(true);
+  expect(log.some(e => e.type === "drag-end")).toBe(false);
+
+  // Scrolling on plays the rest of the moment, in order; the question is typed within the first screen.
+  const s = await story(page);
+  await scrub(page, at(s, 0, 0.98), 600);
+  log = await events(page);
+  const t = type => log.find(e => e.type === type && (e.k === 0 || e.k === undefined))?.t;
+  const order = ["intent", "drag-start", "drag-end", "type-start", "type-end", "send", "poof", "reveal", "settle"];
+  for (const [a, b] of order.slice(1).map((type, i) => [order[i], type])) expect(t(b), a + " before " + b).toBeGreaterThanOrEqual(t(a));
+  expect(beat(s, 0, "type", 1)).toBeLessThan(s.vh);
   const voice = moment(page, "voice");
   await expect(voice.locator(".you .bubble")).toHaveText("Can you read my script aloud?");
-  await expect(voice.locator(".you .file")).toContainText("script.txt");
-  await expect(voice.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
-  await expect(voice.locator(".call")).toContainText("Text to Speech");
+  await expect(voice.locator(".frame.live")).toBeVisible();
   await expect(voice.frameLocator("iframe").locator("#v-playBtn")).toBeEnabled();
-  await expect.poll(async () => (await events(page)).some(e => e.type === "settle" && e.k === 0)).toBe(true);
-
-  const log = await events(page);
-  const at = type => log.find(e => e.type === type && (e.k === 0 || e.k === undefined))?.t;
-  const order = ["intent", "drag-start", "drag-end", "type-start", "type-end", "send", "poof", "reveal", "settle"];
-  for (const [a, b] of order.slice(1).map((type, i) => [order[i], type])) expect(at(b), a + " before " + b).toBeGreaterThanOrEqual(at(a));
-  // Slower than a glance: the drag takes over a second, and typing goes at a human pace.
-  const drag = at("drag-end") - at("drag-start");
-  expect(drag).toBeGreaterThanOrEqual(1200);
-  expect(drag).toBeLessThan(3000);
-  const typed = log.find(e => e.type === "type-end" && e.k === 0);
-  const perChar = (typed.t - at("type-start")) / typed.chars;
-  expect(perChar).toBeGreaterThanOrEqual(50);
-  expect(perChar).toBeLessThan(120);
-  // Only the first moment has played.
   await expect(page.locator("#thread .moment.on")).toHaveCount(1);
 });
 
-test("@site @motion with no scroll the first moment starts by itself after about six seconds", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await skipOpening(page);
-  await page.goto("/");
-  await expect.poll(() => page.evaluate(() => window.tdStory?.log.intent?.why), { timeout: 15_000 }).toBe("idle");
-  const { intent, t0 } = await page.evaluate(() => window.tdStory.log);
-  expect(intent.t - t0).toBeGreaterThanOrEqual(5900);
-  await expect(moment(page, "voice")).toHaveClass(/\bon\b/);
-});
-
-test("@site @mobile @motion on a phone the first file waits for the composer to be in view", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await skipOpening(page);
-  await page.goto("/");
-  // The composer starts below the hero, so nothing starts by itself.
-  await expect(page.locator("#composer")).not.toBeInViewport({ ratio: 1 });
+test("@site @motion with no scroll nothing starts by itself", async ({ page }) => {
+  await motionPage(page);
   await page.waitForTimeout(7000);
   expect(await page.evaluate(() => window.tdStory.log.intent)).toBeNull();
-  // A small first scroll starts the story, but the file waits for the composer, under the cue.
-  await page.mouse.move(200, 400);
-  await page.mouse.wheel(0, 120);
-  await expect.poll(() => page.evaluate(() => window.tdStory.log.intent?.why)).toBe("wheel");
-  await page.waitForTimeout(3000);
-  expect((await events(page)).some(e => e.type === "drag-start")).toBe(false);
-  await expect(page.locator("#chat")).not.toHaveClass(/\bstarted\b/);
-  // Scrolling it into view drops the file in, in view.
-  await wheelUntil(page, async () => (await events(page)).some(e => e.type === "drag-start"), 120);
-  await expect(page.locator("#composer")).toBeInViewport({ ratio: 1 });
-  await expect(page.locator("#chat")).toHaveClass(/\bstarted\b/);
-  await expect(page.locator("#trayChip")).toContainText("script.txt");
+  await expect(page.locator("#thread .moment.on")).toHaveCount(0);
+  await expect(page.locator(".cue")).toBeVisible();
+  await expect(page.locator(".dragcard")).toBeHidden();
+  expect((await events(page)).some(e => e.type === "start")).toBe(false);
 });
 
-// The first moment, played from one wheel notch; resolves with the time its panel appeared.
-async function firstPanel(page) {
+// (a) The frame is a function of the scroll position: going down to a place and coming back up
+// to it shows the same frame.
+test("@site @motion the same scroll shows the same frame, going down or coming back up", async ({ page }) => {
+  const s = await motionPage(page);
+  // Chapter 0 to its panel, then chapter 1 up to its handoff: no panel does real work in
+  // between that would change what is shown (a result is real state, not the frame).
+  const points = [[0, "drag", 0.5], [0, "tray", 0.5], [0, "type", 0.4], [0, "send", 0.5], [0, "ai", 0.5], [0, "call", 0.5], [0, "form", 0.3], [0, "form", 0.9], [0, "rest", 0.5],
+    [1, "drag", 0.6], [1, "type", 0.7], [1, "send", 0.2], [1, "send", 0.8], [1, "ai", 0.6], [1, "call", 0.5]];
+  for (const [k, name, f] of points) {
+    const p = beat(s, k, name) + (beat(s, k, name, 1) - beat(s, k, name)) * f;
+    const where = `chapter ${k}, ${name} at ${f}`;
+    await scrub(page, p, 1200);
+    const down = await frameNow(page);
+    // On, but never as far as chapter 1's handoff, then back.
+    await scrub(page, Math.min(p + 0.6 * s.vh, beat(s, 1, "form") - 2), 1200);
+    await scrub(page, p, 1200);
+    sameFrame(down, await frameNow(page), where);
+    expect(down.view, where).toBeGreaterThan(-1000);
+  }
+});
+
+// (b) Speed follows the visitor: a slow scroll and a fast one end in the same frame, and the
+// question types out as fast as the page is scrolled.
+test("@site @motion scrolling faster plays faster and ends in the same frame", async ({ page, context }) => {
+  const s = await motionPage(page);
+  const to = at(s, 1, (s.moments[1].beats.send[0] + s.moments[1].beats.send[1]) / 2);
+  await scrub(page, to, 300);
+  const slow = await frameNow(page), slowLog = await events(page);
+  const fast = await context.newPage();
+  await motionPage(fast);
+  await scrub(fast, to, 1500);
+  sameFrame(slow, await frameNow(fast), "slow and fast");
+  const fastLog = await events(fast);
+  const typing = log => log.find(e => e.type === "type-end" && e.k === 1).t - log.find(e => e.type === "type-start" && e.k === 1).t;
+  // Five times the speed; the smoothing's short fixed lag brings it a little under five.
+  const ratio = typing(slowLog) / typing(fastLog);
+  expect(ratio).toBeGreaterThan(3.5);
+  expect(ratio).toBeLessThan(6);
+  for (const log of [slowLog, fastLog]) expect(log.some(e => e.type === "snap")).toBe(false);
+});
+
+// (c) Scrolling back reverses the film; the panel's real work is one-way.
+test("@site @motion scrolling up un-types the question and hides the panel, and down again shows the same panel", async ({ page }) => {
+  await page.addInitScript(() => addEventListener("change", e => {
+    const file = e.target?.matches?.("input[type=file]") && e.target.files?.[0];
+    if (file) (window.top.handed ||= []).push(file.name);
+  }, true));
+  const s = await motionPage(page);
+  const transcribe = moment(page, "transcribe");
+  await scrub(page, at(s, 0, 0.9), 1500);
+  await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
+  await scrub(page, at(s, 1, 0.9), 800);
+  await expect.poll(async () => (await events(page)).filter(e => e.type === "give" && e.k === 1).length, { timeout: 20_000 }).toBe(1);
+  await expect.poll(() => page.evaluate(() => (window.handed || []).filter(n => n === "podcast.mp3").length)).toBe(1);
+  await expect(transcribe.locator("iframe")).toHaveCSS("opacity", "1");
+  await transcribe.locator("iframe").evaluate(el => { el.dataset.tag = "first"; });
+
+  // Back up into the typing: the question is part typed, the message is back in the composer,
+  // and the panel is hidden but kept.
+  await scrub(page, beat(s, 1, "type") + (beat(s, 1, "type", 1) - beat(s, 1, "type")) * 0.5, 800);
+  const typed = await page.locator("#cTxt").textContent();
+  expect(typed.length).toBeGreaterThan(0);
+  expect(typed.length).toBeLessThan("What did they say?".length);
+  expect("What did they say?".startsWith(typed)).toBe(true);
+  await expect(transcribe.locator(".you")).toHaveCSS("opacity", "0");
+  await expect(transcribe.locator("iframe")).toHaveCSS("opacity", "0");
+  await expect(transcribe.locator(".frame")).toHaveJSProperty("inert", true);
+  await expect(transcribe.locator('iframe[data-tag="first"]')).toHaveCount(1);
+  await expect(page.locator("#trayChip")).toContainText("podcast.mp3");
+
+  // Down again: the same panel, with no second run.
+  await scrub(page, at(s, 1, 0.9), 800);
+  await expect(transcribe.locator('iframe[data-tag="first"]')).toHaveCSS("opacity", "1");
+  await expect(transcribe.locator(".frame")).toHaveJSProperty("inert", false);
+  await page.waitForTimeout(500);
+  expect((await events(page)).filter(e => e.type === "give" && e.k === 1)).toHaveLength(1);
+  expect(await page.evaluate(() => window.handed.filter(n => n === "podcast.mp3").length)).toBe(1);
+});
+
+test("@site @motion a hard fling completes the moments it passes and plays the one it lands in", async ({ page }) => {
+  const s = await motionPage(page);
+  await scrub(page, at(s, 0, 0.9), 1500);
+  // A trackpad fling from the first chapter into the fourth: big wheel deltas with no pause.
+  const target = at(s, 3, 0.25);
   await page.mouse.move(1000, 500);
-  await page.mouse.wheel(0, 100);
-  await expect.poll(async () => (await events(page)).some(e => e.type === "reveal" && e.k === 0), { timeout: 30_000 }).toBe(true);
-  return (await events(page)).find(e => e.type === "reveal" && e.k === 0).t;
-}
+  for (let p = at(s, 0, 0.9); p < target; p += 600) await page.mouse.wheel(0, Math.min(600, target - p));
+  await expect.poll(async () => (await story(page)).settled, { timeout: 10_000 }).toBe(true);
+  const log = await events(page);
+  const start = k => log.find(e => e.type === "start" && e.k === k);
+  expect(start(1).instant).toBe(true);
+  expect(start(2).instant).toBe(true);
+  expect(start(3).instant).toBe(false);
+  expect(log.some(e => (e.type === "drag-start" || e.type === "type-start") && (e.k === 1 || e.k === 2))).toBe(false);
+  // Cutout plays from its start: the file is carried in and the question types.
+  expect(log.some(e => e.type === "drag-start" && e.k === 3)).toBe(true);
+  expect(log.some(e => e.type === "type-start" && e.k === 3)).toBe(true);
+  for (const tool of ["transcribe", "clean-audio"]) await expect(moment(page, tool).locator(".ex")).toHaveClass(/\bs4\b/);
+  expect((await story(page)).shown).toBe(3);
+});
 
 // The rail as drawn: the story's P and frac, each pip's centre and the gold line's end (both
 // from the top of the list of stops), and which stops are past, on and current.
@@ -297,71 +432,148 @@ test("@site @motion the rail's dots and gold line follow the scroll, down and ba
   }
 });
 
-test("@site @motion resting on the next dot starts its moment at once, with no time gate", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await skipOpening(page);
-  await page.goto("/");
-  const shown = await firstPanel(page);
-  await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(shown + 1000);
-  const { pos, moments } = await story(page);
-  expect(moments[1].state).toBe("idle");
-  // One wheel movement to just past the second dot, then the visitor rests there.
-  const sent = await page.evaluate(() => performance.now());
-  await page.mouse.wheel(0, moments[1].c + 30 - pos);
-  await expect.poll(async () => (await events(page)).some(e => e.type === "start" && e.k === 1), { timeout: 5000 }).toBe(true);
-  const start = (await events(page)).find(e => e.type === "start" && e.k === 1);
-  expect(start.instant).toBe(false);
-  expect(start.t - sent).toBeLessThan(500);
-  await expect(moment(page, "transcribe").locator(".bubble")).toHaveText("What did they say?");
-  await expect(page.locator('#rail .stop[data-k="1"] .st')).toHaveAttribute("aria-current", "step");
-});
-
-test("@site @motion a fling plays only the moment it lands in and completes the ones it passed", async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  await skipOpening(page);
-  await page.goto("/");
-  await firstPanel(page);
-  const { pos, moments } = await story(page);
-  // A trackpad fling from the first chapter to the fourth: big wheel deltas with no pause.
-  const target = moments[3].c + 0.25 * moments[3].len;
-  for (let at = pos; at < target; at += 600) await page.mouse.wheel(0, Math.min(600, target - at));
-  await expect.poll(async () => (await story(page)).moments[3].state, { timeout: 5000 }).not.toBe("idle");
-  // Cutout plays its drag and typing; Transcribe and Clean Audio were there at once.
-  await expect.poll(async () => (await events(page)).some(e => e.type === "drag-start" && e.k === 3), { timeout: 10_000 }).toBe(true);
-  const log = await events(page);
-  const start = k => log.find(e => e.type === "start" && e.k === k);
-  expect(start(1).instant).toBe(true);
-  expect(start(2).instant).toBe(true);
-  expect(start(3).instant).toBe(false);
-  expect(log.some(e => (e.type === "drag-start" || e.type === "type-start") && (e.k === 1 || e.k === 2))).toBe(false);
-  await expect(moment(page, "cutout").locator(".bubble")).toHaveText("Can you remove the background?");
-  for (const tool of ["transcribe", "clean-audio"]) await expect(moment(page, tool).locator(".ex")).toHaveClass(/\bs4\b/);
-  expect((await story(page)).shown).toBe(3);
-});
-
-test("@site @desktop the story fits in eight and a half screens and links land on their dots", async ({ page }) => {
+test("@site @desktop the story fits in twelve screens and links land where the panel is ready", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   const { story: length, vh, moments } = await story(page);
-  const { room, pan } = await page.evaluate(() => window.tdStory.PACE);
-  expect(length).toBeLessThanOrEqual(8.5 * vh);
-  // Each moment's chapter follows the last, with a fixed length from the window's height.
+  expect(length).toBeLessThanOrEqual(12 * vh);
+  // Each chapter follows the last, its beats in order from 0 to 1.
   let c = 0;
   for (const m of moments.slice(0, 6)) {
     expect(Math.abs(m.c - c), m.tool).toBeLessThanOrEqual(1);
-    const len = vh * (room.chapter + (pan[m.tool] || 0) + (m.tool === "drawer" ? room.tail : 0));
-    expect(Math.abs(m.len - len), m.tool).toBeLessThanOrEqual(1);
-    c += len;
+    const spans = Object.values(m.beats).filter(Array.isArray).sort((a, b) => a[0] - b[0]);
+    expect(spans[0][0], m.tool).toBe(0);
+    expect(spans.at(-1)[1], m.tool).toBeCloseTo(1, 6);
+    spans.slice(1).forEach((b, i) => expect(b[0], m.tool).toBeCloseTo(spans[i][1], 6));
+    c += m.len;
   }
   expect(Math.abs(length - c)).toBeLessThanOrEqual(1);
-  // A link to a moment lands just inside its chapter, with its dot lit.
+  // A link to a moment lands where its panel is in and has its file, with its dot lit.
   await page.goto("/#m-cutout");
   await expect.poll(async () => (await story(page)).rail.P).toBe(3);
-  expect(Math.abs((await story(page)).pos - (moments[3].c + 2))).toBeLessThanOrEqual(1);
+  const s = await story(page);
+  expect(Math.abs(s.pos - at(s, 3, s.moments[3].beats.land))).toBeLessThanOrEqual(1);
   await expect(page.locator('#rail .stop[data-k="3"] .st')).toHaveAttribute("aria-current", "step");
   await expect(page.locator("#rail .stop.past")).toHaveCount(3);
+  await expect(moment(page, "cutout").locator(".frame.live")).toBeVisible();
+  for (const k of [1, 2]) expect(s.moments[k].state, s.moments[k].tool).toBe("done");
+  await expect.poll(async () => (await events(page)).some(e => e.type === "give" && e.k === 3), { timeout: 20_000 }).toBe(true);
+});
+
+test("@site @mobile @motion on a phone the chat starts where the window pins, and the question is typed within the first screen", async ({ page }) => {
+  const s = await motionPage(page, 390, 844);
+  // The window starts below the hero; nothing happens until it is pinned under the header.
+  await expect(page.locator("#composer")).not.toBeInViewport({ ratio: 1 });
+  await page.mouse.move(200, 400);
+  await page.mouse.wheel(0, 120);
+  await expect.poll(() => page.evaluate(() => window.tdStory.log.intent?.why)).toBe("wheel");
+  await expect.poll(async () => (await story(page)).settled).toBe(true);
+  expect((await events(page)).some(e => e.type === "drag-start")).toBe(false);
+  await expect(page.locator("#chat")).not.toHaveClass(/\bstarted\b/);
+  await scrub(page, 20, 600);
+  await expect(page.locator("#composer")).toBeInViewport({ ratio: 1 });
+  await expect(page.locator("#chat")).toHaveClass(/\bstarted\b/);
+  expect((await events(page)).some(e => e.type === "drag-start" && e.k === 0)).toBe(true);
+  // The whole question is in the composer before the page has scrolled one screen.
+  const typed = beat(s, 0, "type", 1);
+  expect(typed + (await page.evaluate(() => scrollY - window.tdStory.state().pos))).toBeLessThan(844);
+  await scrub(page, typed + 2, 600);
+  await expect(page.locator("#cTxt")).toHaveText("Can you read my script aloud?");
+  await expect(page.locator("#trayChip")).toContainText("script.txt");
+});
+
+// The phone's pips as drawn: which is on, which are past, the gold line's end (--at, in pips).
+const pipsNow = page => page.evaluate(() => {
+  const { rail } = window.tdStory.state();
+  const ol = document.querySelector("#pips ol"), items = [...ol.querySelectorAll("li")];
+  return {
+    ...rail, at: parseFloat(ol.style.getPropertyValue("--at") || "0"),
+    on: items.map(li => li.classList.contains("on")), past: items.map(li => li.classList.contains("past")),
+    current: items.map(li => li.querySelector("a").getAttribute("aria-current")),
+    name: document.querySelector("#pips .nm").textContent,
+  };
+});
+
+test("@site @mobile @motion on a phone the pips follow the scroll above the chat, and a tap goes to that moment", async ({ page }) => {
+  const s = await motionPage(page, 390, 844);
+  await expect(page.locator("#rail")).toBeHidden();
+  const pips = page.locator("#pips");
+  await expect(pips).toBeVisible();
+  await expect(pips.getByRole("link")).toHaveCount(6);
+  for (const [k, f] of [[0, 0.5], [2, 0.3], [3, 0.9], [5, 0.5], [1, 0.2]]) {
+    await scrub(page, at(s, k, f), 3000);
+    const now = await pipsNow(page), where = `chapter ${k} at ${f}`;
+    expect(now.P, where).toBe(k);
+    // on the last stop the line ends at its pip
+    expect(now.at, where).toBeCloseTo(Math.min(5, k + f), 2);
+    expect(now.on, where).toEqual(now.on.map((_, i) => i === k));
+    expect(now.past, where).toEqual(now.past.map((_, i) => i < k));
+    expect(now.current[k], where).toBe("step");
+    expect(now.name, where).toBe(["Text to Speech", "Transcribe", "Clean Audio", "Cutout", "Photo Upscaler", "All tools"][k]);
+    // The pips sit above the chat's view, never over the composer or a panel.
+    const [row, view, composer] = await Promise.all(["#pips", "#view", "#composer"].map(sel => page.locator(sel).boundingBox()));
+    expect(row.y + row.height, where).toBeLessThanOrEqual(view.y + 1);
+    expect(row.y, where).toBeGreaterThanOrEqual(63);
+    expect(composer.y, where).toBeGreaterThan(row.y + row.height);
+  }
+  // A tap on a pip lands where a rail click lands: the moment's panel, ready.
+  const box = await pips.getByRole("link", { name: "Clean Audio" }).boundingBox();
+  expect(box.width).toBeGreaterThanOrEqual(24);
+  expect(box.height).toBeGreaterThanOrEqual(24);
+  await pips.getByRole("link", { name: "Clean Audio" }).tap();
+  await expect.poll(async () => (await story(page)).settled).toBe(true);
+  const after = await story(page);
+  expect(Math.abs(after.pos - at(after, 2, after.moments[2].beats.land))).toBeLessThanOrEqual(2);
+  await expect(moment(page, "clean-audio").locator(".frame.live")).toBeVisible();
+});
+
+test("@site @mobile @motion a phone's browser bar showing and hiding moves nothing in the story", async ({ page }) => {
+  const s = await motionPage(page, 390, 844);
+  const mid = beat(s, 2, "type") + (beat(s, 2, "type", 1) - beat(s, 2, "type")) * 0.5;
+  await scrub(page, mid, 3000);
+  const before = await story(page), text = await page.locator("#cTxt").textContent();
+  const marks = (await events(page)).length;
+  for (const height of [764, 790, 764, 844]) {
+    await page.setViewportSize({ width: 390, height });
+    await frames(page, 3);
+    const now = await story(page);
+    expect(now.moments.slice(0, 6).map(m => [m.c, m.len]), "chapters at " + height).toEqual(before.moments.slice(0, 6).map(m => [m.c, m.len]));
+    expect(now.rail, "rail at " + height).toEqual(before.rail);
+    expect(await page.locator("#cTxt").textContent(), "composer at " + height).toBe(text);
+  }
+  expect((await events(page)).slice(marks).filter(e => /^(type|drag|start|give|snap)/.test(e.type))).toEqual([]);
+});
+
+test("@site @mobile @motion a slow touch drag types one character at a time, and dragging back un-types", async ({ page }) => {
+  const s = await motionPage(page, 390, 844);
+  await scrub(page, beat(s, 0, "type") - 5, 2000);
+  const cdp = await page.context().newCDPSession(page);
+  // Record what the composer shows on every frame while a finger drags the page slowly.
+  await page.evaluate(() => {
+    window.seen = [];
+    const typed = () => { const el = document.getElementById("cTxt"); return el.querySelector(".ph") ? 0 : el.textContent.length; };
+    const rec = () => { window.seen.push(typed()); window.rec = requestAnimationFrame(rec); };
+    window.rec = requestAnimationFrame(rec);
+  });
+  const typing = beat(s, 0, "type", 1) - beat(s, 0, "type");
+  const drag = async dy => cdp.send("Input.synthesizeScrollGesture", { x: 200, y: 500, yDistance: dy, speed: 260, gestureSourceType: "touch", repeatCount: 0, preventFling: true });
+  await drag(-Math.round(typing + 30));
+  await expect.poll(async () => (await story(page)).settled).toBe(true);
+  const down = await page.evaluate(() => window.seen.splice(0));
+  expect(down.at(-1)).toBe("Can you read my script aloud?".length);
+  const steps = down.slice(1).map((n, i) => n - down[i]);
+  expect(Math.min(...steps)).toBeGreaterThanOrEqual(0);
+  expect(Math.max(...steps)).toBeLessThanOrEqual(2);
+  expect(steps.filter(d => d > 0).length).toBeGreaterThan(14);
+  // Dragging back takes the characters away again, one at a time.
+  await drag(Math.round(typing * 0.6));
+  await expect.poll(async () => (await story(page)).settled).toBe(true);
+  const up = await page.evaluate(() => { cancelAnimationFrame(window.rec); return window.seen; });
+  const back = up.slice(1).map((n, i) => n - up[i]);
+  expect(Math.max(...back)).toBeLessThanOrEqual(0);
+  expect(Math.min(...back)).toBeGreaterThanOrEqual(-2);
+  expect(up.at(-1)).toBeGreaterThan(0);
+  expect(up.at(-1)).toBeLessThan(down.at(-1));
 });
 
 test("@site the drawer lists the real catalog and opens any tool as its real panel", async ({ page }) => {
@@ -734,7 +946,7 @@ test("@site @motion Tumble and tool search share monochrome artwork and reversib
 
 test("@site @mobile one tap on Play starts speech directly from the chat editor", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/");
+  await page.goto("/#m-voice");
   const frame = moment(page, "voice").locator("iframe");
   await expect(moment(page, "voice").locator(".frame.live")).toBeVisible();
   const voice = frame.contentFrame();
