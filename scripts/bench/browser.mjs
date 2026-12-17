@@ -24,6 +24,13 @@ export async function prepare(task, id) {
       const done = performance.now();
       return { loadMs: ready - start, firstMs: done - start };
     },
+    async firstDigest() {
+      const out = outputs[0];
+      if (!out?.length) throw Error("Empty first result");
+      if (task === "voice") audioStats(out, 24000);
+      const bytes = typeof out === "string" ? new TextEncoder().encode(out) : out;
+      return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
+    },
     async repeat() {
       for (let i = 0; i < 3; i++) {
         const start = performance.now();
