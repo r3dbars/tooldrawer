@@ -1,5 +1,5 @@
 // Check immutable public R2 objects. Releases only need small HEAD responses.
-// An explicit "npm run models" reads each object and checks its entire digest.
+// An explicit "npm run models" checks the decoded digest of every preferred object.
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdir, open, rename, rm } from "node:fs/promises";
@@ -16,16 +16,29 @@ const queue = files.flatMap(([name, file]) => {
   return quick && file.gzip ? [preferred, { ...preferred, gzip: undefined }] : [preferred];
 });
 const count = queue.length;
+async function request(key) {
+  // A dropped HEAD request should not restart the whole inventory. Never
+  // retry bad metadata or a failed integrity check.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch("https://models.tooldrawer.app/v1/" + key, {
+        method: quick ? "HEAD" : "GET",
+        headers: { Origin: "https://tooldrawer.app", "Accept-Encoding": "gzip" },
+        signal: AbortSignal.timeout(quick ? 10000 : 300000),
+      });
+    } catch (error) {
+      if (!quick || attempt >= 3) throw new Error("Could not fetch " + key, { cause: error });
+      console.warn("Retrying R2 metadata", key, error.name);
+    }
+  }
+}
+
 async function verify() {
   while (queue.length) {
     const { name, bytes, sha256, parts, gzip } = queue.shift();
     assert.match(sha256, /^[a-f0-9]{64}$/);
     const key = sha256 + (name.endsWith(".gz") ? "/" + name : gzip ? ".bin.gz" : ".bin");
-    const response = await fetch("https://models.tooldrawer.app/v1/" + key, {
-      method: quick ? "HEAD" : "GET",
-      headers: { Origin: "https://tooldrawer.app", "Accept-Encoding": "gzip" },
-      signal: AbortSignal.timeout(quick ? 20000 : 300000),
-    });
+    const response = await request(key);
     assert.equal(response.status, 200, "Missing R2 file " + name);
     assert.equal(Number(response.headers.get("content-length")), gzip || bytes, "Wrong size " + key);
     if (gzip) {
