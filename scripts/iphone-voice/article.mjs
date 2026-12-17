@@ -159,7 +159,7 @@ function card(kind){
     return html.replaceAll("https://tooldrawer.app/api/panel-events",root+"reports")
       .replaceAll("https://tooldrawer.app/api/events",root+"legacy")
       .replace("Card diagnostics","River test · Card diagnostics")
-      .replace(/ This card shares tool,[^"]*?privacy settings\./, " Playback and error reports go to this test Mac only. No text or audio.")
+      .replace(/ This card shares tool,[^"]*?privacy settings\./, " Device capabilities, timing, playback and errors go to this test Mac only. No text or audio.")
       .replace("<head>", `<head><script>
         // Keep the test button in view even when the host clips the card.
         const ready = new MutationObserver(() => {
@@ -243,7 +243,15 @@ const server=createServer(async(req,res)=>{
       log("diagnostics", /iPhone/.test(req.headers["user-agent"]), response.status,
         origin === "null" ? "opaque" : origin.startsWith("sand-mcp-app:") ? "sandbox" : origin ? "other" : "absent");
       if (response.ok) for (const e of JSON.parse(body).events)
-        if (e?.client === "grok" && e.surface === "panel" && validEvent(e)) log("accepted", e.event, e.action);
+        if (e?.client === "grok" && e.surface === "panel" && validEvent(e)) {
+          // Keep only fixed categories and bounded measurements, never IDs or payloads.
+          const stats = {};
+          for (const key of ["device_class","cores","ram","gpu","worker","backend","execution","player",
+            "elapsed_ms","ms","load_ms","first_ms","compute_ms","generation_pct","load_pct","stalls","stall_ms",
+            "rate_pct","position_s","jump_s","direction","audio_s","warm","cache","fallback","problem"])
+            if (e[key] !== undefined) stats[key] = e[key];
+          log("accepted", e.event, e.action, stats);
+        }
       res.writeHead(response.status,Object.fromEntries(response.headers));
       return res.end();
     } catch { return reject(400); }

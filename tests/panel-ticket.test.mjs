@@ -36,7 +36,7 @@ test("only signed panel batches reach the separate collector", async () => {
     assert.equal(await submit({events}),202);
     assert.equal(await submit({origin:env.PANEL_ORIGINS,events}),202);
   }
-  for (const change of [{surface:"web"}, {client:"unknown-name"}, {text:"private"}])
+  for (const change of [{surface:"web"}, {client:"unknown-name"}, {device_class:"iPhone19,4"}, {direction:"free text"}, {position_s:-1}, {generation_pct:Infinity}, {text:"private"}])
     assert.equal(await submit({events:[{...event,...change}]}),400);
   env.EVENT_LIMIT={limit:async()=>({success:false})};
   assert.equal(await submit(),429);

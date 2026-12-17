@@ -11,7 +11,7 @@ function tile(name, description, query) {
   return {name:"Voice · " + name, description, query:{kind:"DataVisualizationNode",source:{kind:"HogQLQuery",query}}};
 }
 export const health = [
-  tile("Last signal by client", "Last 30 days. Server requests and optional client reports arrive independently. Blank stages have no evidence.",
+  tile("Last signal by client", "Last 30 days. Server requests and client reports arrive independently. Blank stages have no evidence.",
     `SELECT if(event = '$mcp_tool_call', 'server', properties.surface) AS source,
       if(event = '$mcp_tool_call', properties.$mcp_client_name, properties.client) AS host,
       event AS signal, count() AS reports, max(timestamp) AS last_seen
@@ -42,5 +42,22 @@ export const health = [
       count() AS reports, count(DISTINCT properties.run) AS runs, max(timestamp) AS last_seen
     FROM events WHERE ${voice} AND event IN ('td_playback','td_export')
     GROUP BY 1,2,3,4,5 ORDER BY reports DESC`),
+  tile("Generation speed by hardware", "30 days of fresh synthesis. 1× keeps up with normal playback. CPU and memory are browser estimates. Blank means unavailable.",
+    `SELECT ${byDevice}, properties.device_class AS device_family, properties.cores AS core_band,
+      properties.ram AS memory_band, properties.gpu AS gpu_api, properties.backend AS engine,
+      count(DISTINCT properties.run) AS runs,
+      round(quantile(0.5)(toFloat(properties.generation_pct))/100,2) AS median_speed_x,
+      round(quantile(0.5)(toFloat(properties.first_ms))) AS median_first_ms
+    FROM events WHERE ${voice} AND event='td_run_finished' AND properties.action='ready'
+      AND properties.generation_pct IS NOT NULL
+    GROUP BY 1,2,3,4,5,6,7,8 ORDER BY runs DESC LIMIT 100`),
+  tile("Listening controls and skips", "Last 30 days. Counts actions and distinct runs. Position and jump distance are rounded seconds.",
+    `SELECT ${byDevice}, properties.action AS control, properties.direction AS direction,
+      toFloat(properties.rate_pct)/100 AS speed_x, count() AS actions, count(DISTINCT properties.run) AS runs,
+      round(quantile(0.5)(toFloat(properties.position_s))) AS median_position_s,
+      round(quantile(0.5)(toFloat(properties.jump_s))) AS median_jump_s
+    FROM events WHERE ${voice} AND event='td_playback'
+      AND properties.action IN ('paused','resumed','replayed','speed','seek','ended')
+    GROUP BY 1,2,3,4,5,6 ORDER BY actions DESC LIMIT 100`),
 ];
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(health));

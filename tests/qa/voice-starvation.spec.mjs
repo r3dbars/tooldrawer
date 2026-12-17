@@ -179,6 +179,9 @@ test("@voice full underrun while synthesizing resumes from the queue before gene
   expect(loads.at(-1)).toMatchObject({action:"ready",load_pct:100,mb:92});
   expect(events.filter(e => e.event === "playback" && ["stalled","recovered"].includes(e.action)).map(e => e.action))
     .toEqual(["stalled","recovered","stalled","recovered"]);
+  const recoveries = events.filter(e=>e.action==="recovered");
+  expect(recoveries.reduce((sum,e)=>sum+e.stall_ms,0)).toBe(ready.stall_ms);
+  expect(ready.generation_pct).toBeGreaterThan(0);
   expect(ready.stalls).toBe(2);
   expect(ready.stall_ms).toBeGreaterThanOrEqual(550);
   expect(ready.app_build).toMatch(/^[a-f0-9]{12}$/);

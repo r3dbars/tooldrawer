@@ -15,7 +15,7 @@ let queue = [],
   timer,
   errors = 0,
   capabilities;
-let seq = 0, viewId, interactions;
+let seq = 0, viewId, interactions, viewStart;
 const activeRuns = new Map();
 const runs = new Map(), workflows = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
@@ -137,6 +137,7 @@ function enable(on) {
     if (globalThis.document?.addEventListener)
       interactions ??= import("./interaction.js").then(m => m.install({ metric, reporting, flush }))
         .catch(() => { interactions = undefined; });
+    viewStart = performance.now();
     viewId = newId();
     visit = newId();
     if (!panel) {
@@ -165,6 +166,8 @@ function enable(on) {
               ? "safari"
               : "other",
       major: Math.min(9999, Number(match?.[1]) || 0),
+      device_class: /iPhone/.test(ua) ? "iphone" : /iPad/.test(ua) ? "ipad" :
+        /Android/.test(ua) ? "android" : /Windows|Mac|Linux/.test(ua) ? "computer" : "other",
       platform: /Android/.test(ua)
         ? "android"
         : /iPhone|iPad|iPod/.test(ua)
@@ -197,15 +200,20 @@ export function metric(event, action, data = {}) {
     if (typeof __SITE_BUILD__ === "undefined" && basic) {
       if (!["run_started","run_finished","voice_load","playback","issue","lifecycle","export"].includes(event) &&
           !(event === "host" && ["connected","failed","launch_failed"].includes(action))) return;
-      const fields = {basic:true};
-      for (const k of ["tool","run","stage","problem","backend","execution","player","ms","load_ms","load_pct","stall_ms","fallback","warm","cache"])
+      const fields = {basic:true, elapsed_ms:Math.min(86400000,Math.max(0,Math.round(performance.now()-viewStart))), platform:device.platform, app_build:device.app_build,
+        device_class:device.device_class, gpu:device.gpu, worker:device.worker,
+        cores:device.cores || undefined, ram:device.ram || undefined};
+      for (const k of ["tool","run","stage","problem","backend","execution","player","ms","load_ms","load_pct","stall_ms","fallback","warm","cache",
+        "first_ms","generation_pct","compute_ms","download_ms","init_ms","decode_ms","encode_ms","stalls","rate_pct","audio_s",
+        "position_s","direction","jump_s","blocked_ms","long_tasks","heap_pct","hidden","format","reused"])
         if (data[k] !== undefined) fields[k] = data[k];
+      if (event === "voice_load") fields.mb = data.mb;
       data = fields;
     }
     queue.push({
       tool,
       client,
-      ...(typeof __SITE_BUILD__ === "undefined" && basic ? {platform:device.platform,app_build:device.app_build} : device),
+      ...(typeof __SITE_BUILD__ === "undefined" && basic ? {} : device),
       ...data,
       missing_events: lost ? Math.min(10000, lost) : undefined,
       view_id: viewId, seq: ++seq,
@@ -292,7 +300,7 @@ function showDiagnostics() {
   diagnosticButton.onclick = () => setPanelReporting(!visit, true);
   diagnosticStatus = document.createElement("div");
   diagnosticStatus.setAttribute("role","status");
-  details.append(" This card shares tool, platform, playback, save status, performance and errors with ToolDrawer, PostHog and Sentry using temporary IDs. No text or files. Detailed usage is optional in privacy settings.", diagnosticButton, diagnosticStatus);
+  details.append(" This card shares tool, device capabilities, playback position and controls, save status, performance and errors with ToolDrawer, PostHog and Sentry using temporary IDs. No text or files. Detailed usage is optional in privacy settings.", diagnosticButton, diagnosticStatus);
   syncPanelControls();
   const panels = document.getElementById("tool-panels");
   if (panels) panels.before(details);
@@ -363,7 +371,7 @@ export function begin(id, action, data = {}) {
   } catch {
     return () => {};
   }
-  const stop = basic ? () => ({}) : watchPressure();
+  const stop = watchPressure();
   observers.add(stop);
   const retry_of = data.retry ? failed.get(id) : undefined;
   failed.delete(id);

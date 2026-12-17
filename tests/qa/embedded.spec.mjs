@@ -1675,6 +1675,19 @@ for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","gro
   await play.click();
   await expect.poll(()=>worker.rows.filter(r=>r.event==="td_playback").map(r=>r.properties.action))
     .toEqual(expect.arrayContaining(["paused","resumed"]));
+  await play.click();
+  await frame.locator("#v-speed").click();
+  const wave = frame.locator("#v-wave");
+  await wave.press("ArrowRight");
+  await wave.press("ArrowLeft");
+  const actions = () => worker.rows.filter(r=>r.event==="td_playback").map(r=>r.properties);
+  await expect.poll(actions).toEqual(expect.arrayContaining([
+    expect.objectContaining({action:"speed",rate_pct:125}),
+    expect.objectContaining({action:"seek",direction:"forward",jump_s:1}),
+    expect.objectContaining({action:"seek",direction:"backward",jump_s:1}),
+  ]));
+  expect(actions().every(p=>Number.isInteger(p.position_s) && Number.isInteger(p.elapsed_ms))).toBe(true);
+  expect(actions().filter(p=>p.action==="seek")).toHaveLength(2);
   await frame.getByRole("button",{name:"Turn off diagnostics"}).tap();
   await expect(frame.getByText("Diagnostics off",{exact:true})).toBeVisible();
   const before = statuses.length;
@@ -1690,7 +1703,7 @@ for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","gro
   expect(rows.filter(r=>r.event==="td_host" && r.properties.action==="connected")).toHaveLength(1);
   expect(rows.some(r=>r.event==="td_interaction")).toBe(false);
   expect(rows.length).toBeGreaterThan(2);
-  expect(rows.every(r=>r.properties.client===client && r.properties.basic === true && !r.properties.call_id && !r.properties.browser && r.properties.surface==="panel" && r.properties.platform==="ios")).toBe(true);
+  expect(rows.every(r=>r.properties.client===client && r.properties.basic === true && !r.properties.call_id && !r.properties.browser && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
   expect(JSON.stringify(rows)).not.toContain(ticket);
   expect(JSON.stringify(rows)).not.toContain("windowsill");
   expect(statuses.every(n=>n===202)).toBe(true);

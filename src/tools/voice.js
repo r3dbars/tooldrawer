@@ -193,8 +193,16 @@ export function createVoiceTool({
   // A transport action can reschedule a Web Audio source without starting a new take.
   const played = new WeakSet();
   let mediaStart;
-  function reportControl(action) {
-    if (stream || activeTake) outcome("playback", "voice")(action, { rate_pct: Math.round(playSpeed * 100) });
+  let dragFrom;
+  const seconds = value => Math.min(86400, Math.round(Math.abs(value)));
+  function playbackStats() {
+    return { rate_pct: Math.round(playSpeed * 100), position_s:seconds(playT) };
+  }
+  function reportControl(action, extra) {
+    if (stream || activeTake) outcome("playback", "voice")(action, { ...playbackStats(), ...extra });
+  }
+  function reportSeek(from) {
+    if (playT !== from) reportControl("seek", {direction:playT > from ? "forward" : "backward", jump_s:seconds(playT-from)});
   }
   function drained() {
     if (!stream) return;
@@ -831,7 +839,7 @@ export function createVoiceTool({
       const offset = audio.currentTime;
       await audio.play();
       if (attempt === playRevision && take === activeTake) {
-        mediaStart = {attempt, offset, take, action, report, start};
+        mediaStart = action ? {attempt, offset, take, action, report, start} : null;
         requestFrame();
       }
     } catch (error) {
@@ -1075,11 +1083,11 @@ export function createVoiceTool({
         const {take, action, report, start} = mediaStart;
         mediaStart = null;
         played.add(take);
-        report(action, {player:"media", ms: start == null ? undefined : Math.round(performance.now() - start)});
+        report(action, {...playbackStats(), player:"media", ms: start == null ? undefined : Math.round(performance.now() - start)});
       }
       if (stream?.report && playT > queue.offset) {
         if (activeTake) played?.add(activeTake);
-        stream.report(stream.action, { player: stream.player, ms: stream.start == null ? undefined : Math.round(performance.now() - stream.start) });
+        stream.report(stream.action, { ...playbackStats(), player: stream.player, ms: stream.start == null ? undefined : Math.round(performance.now() - stream.start) });
         stream.report = null;
       }
       // Leave control states and keyboard order alone while the playhead moves.
@@ -1360,7 +1368,7 @@ export function createVoiceTool({
       if (activeTakeKey !== key) applyTake(key, cached, true);
       restoreArtifact(cached);
       if (jumpToSentence !== null && curSegs[jumpToSentence]) {
-        seek(curSegs[jumpToSentence].start);
+        seek(curSegs[jumpToSentence].start, false, false);
       }
       if (autoPlay) {
         await playTake(start);
@@ -1547,8 +1555,9 @@ export function createVoiceTool({
             queue.append(part);
             if (stream.stalled && !stream.paused && (native || queue.ctx.state === "running") &&
                 plan.canResume(cursorSec - queue.offset, playSpeed, stats.stalls)) {
-              stats.stall_ms += Math.round(performance.now() - stream.stalled);
-              reportControl("recovered");
+              const stall_ms = Math.round(performance.now() - stream.stalled);
+              stats.stall_ms += stall_ms;
+              reportControl("recovered", {stall_ms});
               stream.stalled = false;
               queue.start(parts, playSpeed);
               playBtn.disabled = false;
@@ -1626,11 +1635,14 @@ export function createVoiceTool({
       finish("ready",{...stats,model:clips ? "recording" : voice.quick ? "quick" : model,
         backend:!compute ? "other" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
         execution:compute ? engine.execution : "unknown",
+        // Percent of real time. Only fresh, uninterrupted synthesis has a comparable denominator.
+        generation_pct:compute > 0 && !stats.reused && !stats.fallback && !clips
+          ? Math.min(1000000, Math.round(total * 100000 / compute)) : undefined,
         compute_ms:Math.round(compute),audio_s:Math.round(total),chunks:sentences.length});
       onResult?.({ tool: "voice" });
 
       if (jumpToSentence !== null && curSegs[jumpToSentence]) {
-        seek(curSegs[jumpToSentence].start);
+        seek(curSegs[jumpToSentence].start, false, false);
       }
       if (stream) {
         if (queue.playing) {
@@ -1714,15 +1726,16 @@ export function createVoiceTool({
     if (preloadAllowed) preloadExample();
   }
 
-  function seek(t, play = false) {
+  function seek(t, play = false, user = true) {
+    const from = playT;
     playRevision++;
     const wasStreaming = Boolean(stream);
     const resume = queue.playing;
     stopStream();
     playT = clamp(t, 0, curTotal);
     if (activeTake) audio.currentTime = playT;
-    if (resume || (play && audio.paused)) playTake(undefined,"seek");
-    else if (activeTake && !isDragging && t > 0) reportControl("seek");
+    if (user && activeTake && !isDragging) reportSeek(from);
+    if (resume || (play && audio.paused)) playTake(undefined, null);
     if (isDragging && !wasStreaming) { updatePosition(); updateReader(); }
     else syncUI();
     requestFrame();
@@ -1751,7 +1764,7 @@ export function createVoiceTool({
       return;
     }
     if (audio.paused || audio.ended) {
-      if (playT >= curTotal - 0.06) seek(0);
+      if (playT >= curTotal - 0.06) seek(0, false, false);
       audio.playbackRate = playSpeed;
       await playTake(undefined, played?.has(activeTake) ? (playT ? "resumed" : "replayed") : "started");
     } else {
@@ -2180,6 +2193,7 @@ export function createVoiceTool({
 
 
   function beginDrag(e) {
+    dragFrom = playT;
     resumeDrag = queue.playing || !audio.paused;
     pausePlayback();
     isDragging = true;
@@ -2237,8 +2251,8 @@ export function createVoiceTool({
     isDragging = false;
     dragLeft = null;
     scrubber?.end();
-    if (resumeDrag && activeTake) void playTake(undefined,"seek");
-    else if (activeTake) reportControl("seek");
+    if (activeTake) reportSeek(dragFrom);
+    if (resumeDrag && activeTake) void playTake(undefined,null);
     if (e.pointerType !== "mouse") {
       hoverX = null;
       hideTip();

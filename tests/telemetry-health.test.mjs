@@ -7,7 +7,7 @@ import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 
 test("health queries exclude local builds, audits and known QA windows", () => {
   const tiles = [...app, ...voice];
-  assert.equal(new Set(tiles.map(t => t.name)).size, 11);
+  assert.equal(new Set(tiles.map(t => t.name)).size, 13);
   for (const {query: {source}} of tiles) {
     assert.equal(source.kind, "HogQLQuery");
     for (const clause of ["properties.release != 'local'", "properties.audit_release IS NULL", outsideQa(QA_WINDOWS)])
