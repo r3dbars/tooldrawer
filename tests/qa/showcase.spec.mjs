@@ -650,6 +650,8 @@ test("@showcase example links, setup and a forced replay on a return visit", asy
   await page.keyboard.press("Escape");
   await page.goto(classic + "#add-code");
   await expect(page.locator("#panel-code")).toBeVisible();
+  // The one desktop app left beside the terminal commands, as on the homepage.
+  await expect(page.locator("#panel-code .app")).toHaveText([/LM Studio/]);
   await page.getByRole("tab", {name: "Code"}).press("ArrowRight");
   await expect(page.locator("#panel-claude")).toBeVisible();
 });

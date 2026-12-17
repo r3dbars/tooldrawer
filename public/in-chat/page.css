@@ -65,7 +65,7 @@ h1 .soft{display:block;color:#85858d}
 .st{display:flex;align-items:center;gap:18px;min-height:44px;color:var(--dim);font-size:15.5px;font-weight:520;letter-spacing:-.02em;transition:color .3s}
 .st:hover{color:var(--text)}
 .pip{position:relative;z-index:1;width:12px;height:12px;flex:none;display:grid;place-items:center}
-.pip::before{content:"";width:6px;height:6px;border-radius:50%;background:#3b3b42;box-shadow:0 0 0 5px var(--bg);transition:width .35s var(--ease),height .35s var(--ease),background-color .35s}
+.pip::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--pip,#6e6e78);box-shadow:0 0 0 5px var(--bg);transition:width .35s var(--ease),height .35s var(--ease),background-color .35s}
 .stop.past .pip::before{background:var(--gold)}
 .stop.on .pip::before{width:10px;height:10px;background:var(--gold);box-shadow:0 0 0 5px var(--bg),0 0 0 6px rgba(239,201,94,.28)}
 .stop.on .st{color:var(--text)}
@@ -83,7 +83,7 @@ h1 .soft{display:block;color:#85858d}
 .pips{display:none;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0}
 .pips ol{--pitch:30px;position:relative;display:flex;flex:none;list-style:none;margin:0 0 0 -12px;padding:0}
 .pips a{position:relative;z-index:1;display:grid;place-items:center;width:var(--pitch);height:34px;border-radius:8px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;-webkit-touch-callout:none}
-.pips a::before{content:"";width:6px;height:6px;border-radius:50%;background:#3b3b42;box-shadow:0 0 0 4px var(--col);transition:width .35s var(--ease),height .35s var(--ease),background-color .35s}
+.pips a::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--pip,#6e6e78);box-shadow:0 0 0 4px var(--col);transition:width .35s var(--ease),height .35s var(--ease),background-color .35s}
 .pips a::after{content:"";position:absolute;inset:0 0 -10px}
 .pips li.past a::before{background:var(--gold)}
 .pips li.on a::before{width:10px;height:10px;background:var(--gold);box-shadow:0 0 0 4px var(--col),0 0 0 5px rgba(239,201,94,.28)}
@@ -389,6 +389,12 @@ h2 .soft{display:block;color:#85858d}
 @media (max-width:419px){.pips ol{--pitch:40px}}
 @media (max-width:380px){.pips ol{--pitch:36px}}
 @media (max-width:340px){.pips ol{--pitch:30px}.pips .nm{font-size:12.5px}}
+/* Where the browser can measure the row, each pip is as wide as the row allows next to the longest
+   name (about 92px), up to a full 44px thumb: 44 on wide phones, 42 at 390, 39 at 375, 37 at 360. */
+@supports (width:1cqw){
+  .pips{container-type:inline-size}
+  @media (max-width:1020px){.pips ol{--pitch:clamp(30px,calc((100cqw - 92px) / 6),44px)}}
+}
 @media (max-width:1020px) and (max-height:520px){.winbar{display:none}}
 @media (forced-colors:active){.pips a::before{background:CanvasText}.pips li.on a::before{background:Highlight}}
 @media (prefers-reduced-motion:reduce){
