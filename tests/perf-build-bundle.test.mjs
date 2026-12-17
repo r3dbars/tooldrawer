@@ -142,6 +142,9 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     assert.ok(cssText.includes(".studio") && cssText.includes(".transport"), `${name} decompressed CSS incomplete`);
     const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
     assert.equal(scripts.length, 2, `${name} should have style loader + inline app script`);
+    // embedded.js reads globalThis.toolDrawerStyles. A top-level const would not
+    // be visible there, so the panel would report its unstyled 0 px height first.
+    assert.match(scripts[0], /^globalThis\.toolDrawerStyles=/, `${name} style loader must publish its promise`);
     for (const s of scripts) new Script(s);
   }
 

@@ -624,11 +624,13 @@ export function loadTool(id) {
     const packed = gzipSync(panelCss, { level: 9 }).toString("base64");
     // Let the inline stylesheet finish before starting the host's size observer.
     // Otherwise it publishes the height of the unstyled page to the chat first.
+    // Publish the promise on globalThis: a top-level const is not a window
+    // property, so src/ui/embedded.js would boot without waiting for it.
     // Keep the unstyled page out of layout entirely, and decode the payload
     // with a plain loop instead of a per-byte callback.
     const embeddedShell = shell.replace("<body>", '<body class="td-theme">')
       .replace("<!--TOOL_GUIDE-->", "")
-      .replace(styleTag, () => `<style id="app-style">body{display:none}</style><script>const toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
+      .replace(styleTag, () => `<style id="app-style">body{display:none}</style><script>globalThis.toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
 
     const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
     const homeRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/home.js"), "utf8"));
