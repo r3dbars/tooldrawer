@@ -5,7 +5,7 @@ export { KOKORO_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
-import { reporting, begin, outcome, rememberArtifact, restoreArtifact, bindCall } from "../ui/metrics.js";
+import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall } from "../ui/metrics.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
@@ -205,6 +205,11 @@ export function createVoiceTool({
   function reportSeek(from) {
     if (playT !== from) reportControl("seek", {direction:playT > from ? "forward" : "backward", jump_s:seconds(playT-from)});
   }
+  // A choice made before any speech stands alone. Once speech exists, it reacts to that run.
+  function reportChoice(action) {
+    if (stream || activeTake || isSynth) outcome("audio_control", "voice")(action);
+    else metric("audio_control", action, { tool: "voice" });
+  }
   function drained() {
     if (!stream) return;
     if (isSynth) {
@@ -323,6 +328,7 @@ export function createVoiceTool({
   options.onclick = () => {
     modelSelect.hidden = !modelSelect.hidden;
     setAttr(options, "aria-expanded", String(!modelSelect.hidden));
+    if (!modelSelect.hidden) reportChoice("options_opened");
   };
   let choice, clearing, preferenceRevision = 0, trialEligible = false, trialSpent = false;
   async function prepareChoice(override) {
@@ -358,6 +364,7 @@ export function createVoiceTool({
   }
   bind(modelSelect, "change", () => {
     const mode = modelSelect.value;
+    reportChoice({ auto: "model_auto", small: "model_small", fast: "model_fast" }[mode] || "model_changed");
     try {
       if (mode === "auto") localStorage.removeItem("tooldrawer:voice-model");
       else localStorage.setItem("tooldrawer:voice-model", mode);
@@ -376,7 +383,7 @@ export function createVoiceTool({
   const wavBtn = $("#v-wavBtn"), rateNote = $("#v-rate");
   const sendBtn = $("#v-sendBtn");
   let sending = false, sendRevision = 0;
-  let edited = false, takes = 0;
+  let edited = false, takes = 0, typed = false;
   let locallyEdited = false, narratorChosen = false, receivedHostInput = false;
   // Your own draft or narrator change, or any run, spends a chat request's
   // link. The host reads the count so a late copy cannot restore it.
@@ -435,6 +442,7 @@ export function createVoiceTool({
   examples.onclick = () => {
     chips.hidden = !chips.hidden;
     setAttr(examples, "aria-expanded", String(!chips.hidden));
+    if (!chips.hidden) reportChoice("samples_opened");
   };
   const chipPairs = Array.from(container.querySelectorAll(".chip[data-sample]"), c => [c, SAMPLES.find(x => x.id === c.dataset.sample), "false"]);
 
@@ -1793,7 +1801,12 @@ export function createVoiceTool({
   const pickerSummary = picker.querySelector("summary");
   const voiceTone = voiceMeta.nextElementSibling;
   function stopAudition() { auditions?.stop(); }
-  bind(picker, "toggle", () => { if (!picker.open) stopAudition(); });
+  let voiceChanged = false;
+  bind(picker, "toggle", () => {
+    if (!picker.open) return stopAudition();
+    voiceChanged = false;
+    reportChoice("voices_opened");
+  });
   pickerSummary.onclick = () => cue(picker.open ? "close" : "open");
   bind(editBtn, "click", () => { if (isEditing) cue("done"); }, true);
 
@@ -1849,7 +1862,11 @@ export function createVoiceTool({
       listen.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 2.5 14 8 5 13.5Z"/><rect x="3.5" y="3.5" width="9" height="9" rx="1"/></svg>';
     }
     hearEls.push(listen);
-    listen.onclick = () => auditions ? auditions.hear(v, listen) : showError("Voice previews are unavailable. Reload the page.");
+    listen.onclick = () => {
+      if (!auditions) return showError("Voice previews are unavailable. Reload the page.");
+      if (listen.getAttribute("aria-pressed") !== "true") reportChoice("audition");
+      auditions.hear(v, listen);
+    };
     row.prepend(b);
     keysFrag.appendChild(row);
     return b;
@@ -1898,6 +1915,8 @@ export function createVoiceTool({
   function selectVoice(v) {
     narratorChosen = true;
     if (v === curVoice) return;
+    // Arrowing through the picker counts as one change per opening.
+    if (!voiceChanged) { voiceChanged = true; reportChoice("voice_changed"); }
     unlink();
     setVoiceUI(v);
     invalidateTake(true);
@@ -1914,6 +1933,7 @@ export function createVoiceTool({
 
   bind(undoSample, "click", () => {
     if (!sampleDraft) return;
+    reportChoice("sample_undone");
     unlink();
     if (isEditing) exitEdit();
     setVoiceUI(sampleDraft.voice);
@@ -1944,7 +1964,7 @@ export function createVoiceTool({
   }
 
   for (const [c, s] of chipPairs) {
-    if (s) bind(c, "click", () => trySample(s));
+    if (s) bind(c, "click", () => { reportChoice("sample_chosen"); trySample(s); });
   }
 
   bind(keysEl, "keydown", (e) => {
@@ -1984,6 +2004,7 @@ export function createVoiceTool({
     if (!chat) rateNote.textContent = `Listening at ${playSpeed}× · WAV saves at 1×`;
     audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
     reportControl("speed");
+    if (!stream && !activeTake) reportChoice("speed");
     if (queue.playing) {
       if (activeTake) { stopStream(); playTake(undefined,null); }
       else { queue.pause(); queue.start(stream.parts, playSpeed); }
@@ -2066,6 +2087,8 @@ export function createVoiceTool({
   async function jumpSentence(idx) {
 
     if (!activeTake) {
+      // A finished take reports this as a seek. Before then, record the jump here.
+      reportChoice("sentence_jump");
       await synthesizeCurrent({ autoPlay: true, jumpToSentence: idx });
       return;
     }
@@ -2076,6 +2099,7 @@ export function createVoiceTool({
 
   function editPreview() {
     if (!chat && (activeTake || isSynth)) return false;
+    reportChoice("edit_opened");
     enterEdit();
     return true;
   }
@@ -2106,6 +2130,7 @@ export function createVoiceTool({
     pausePlayback();
     const h = reader.offsetHeight;
     isEditing = true;
+    typed = false;
     editor.value = curText;
     editor.style.minHeight = Math.max(54, h) + "px";
     reader.hidden = true;
@@ -2131,10 +2156,12 @@ export function createVoiceTool({
 
   bind(editBtn, "click", () => {
     if (isEditing) exitEdit();
-    else enterEdit();
+    else { reportChoice("edit_opened"); enterEdit(); }
   });
 
   bind(editor, "input", () => {
+    // Once per editing session, never per keystroke.
+    if (!typed) { typed = true; reportChoice("text_edited"); }
     locallyEdited = edited = true;
     unlink();
     clearSampleDraft();

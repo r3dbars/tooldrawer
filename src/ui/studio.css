@@ -73,7 +73,7 @@ body:not(.standalone) .studio {
   letter-spacing: -.025em;
   text-wrap: balance;
 }
-.pick strong::before {
+.pick strong::before, .clean-intake .pick .cap::before {
   content: "";
   flex: none;
   width: 20px;
@@ -93,18 +93,38 @@ body:not(.standalone) .studio {
 .studio .intake textarea + .rail:has(:disabled) { display:none }
 .tx-next {display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
 .tx-next .act {min-height:44px;justify-content:center;background:var(--purple-tint);color:var(--purple-ink);border-radius:12px;flex:1}
-[data-panel="clean-audio"] .output > .rail:first-child {
-  padding: 4px;
-  gap: 4px;
-  background: var(--well);
-  box-shadow: var(--inset);
-  border-radius: 16px;
-}
-[data-panel="clean-audio"] .studio-btn[aria-pressed] { min-height: 48px }
-[data-panel="clean-audio"] .studio-btn[aria-pressed=false] {
-  background: none;
-  border-color: transparent;
-  box-shadow: none;
+/* A stable input key and a single timeline for both recordings. */
+[data-panel="clean-audio"] .studio {
+  gap: 8px;
+  .td-keys { margin: 0 }
+  .clean-intake { gap: 10px }
+  .clean-line { margin: 0 0 4px; font: 400 16px/1.45 var(--sans); color: var(--soft); text-wrap: pretty }
+  .pick[data-key] { min-height: 44px }
+  .pick .cap { gap: 8px; font-size: 16px }
+  .example { margin: 0; font-weight: 500; color: var(--soft) }
+  .example::before { display: none }
+  .filename + button { color: var(--soft); background: transparent; padding-inline: 8px }
+  .output { gap: 12px }
+  .output > [role=group] { flex-wrap: nowrap; padding: 4px; gap: 3px; background: var(--card-2); border-radius: 14px }
+  .output > [role=group] button {
+    min-width: 0; padding-inline: 2px; border: 1px solid transparent;
+    font: 550 clamp(13px, 4vw, 15px) var(--sans);
+    background: transparent; color: var(--mute); box-shadow: none;
+  }
+  .output > [role=group] button[aria-pressed=true] {
+    color: var(--text); background: var(--card); border-color: var(--line);
+    box-shadow: 0 1px 3px #0001;
+  }
+  .playback { padding: 8px 12px; background: var(--card-2); border-radius: 16px; gap: 6px }
+  /* Invert ink and paper together when the system theme changes. */
+  .playback .round { transition-property: transform }
+  .playback .plot { box-shadow: none; border-radius: 4px }
+  .signal { background: transparent; height: 62px; stroke-width: 2.1 }
+  .plot .scrub { touch-action: pan-y }
+  .timecode { font: 500 13px var(--sans); font-variant-numeric: tabular-nums }
+  .playback .note:empty { display: none }
+  .more summary { font: 500 14px/20px var(--sans); text-align: center; color: var(--soft) }
+  .more button { flex: 1; padding-inline: 6px }
 }
 @media (hover: hover) {
   .studio .pick:hover {
@@ -579,11 +599,6 @@ body:not(.standalone) .studio {
 .studio .round[aria-label="Pause"] path:first-child { display: none }
 .studio .playback > .note {font-size:14px;color:var(--mute);text-wrap:balance;text-align:center}
 .studio .playback .timecode:has(+ button) {margin-left:0}
-[data-panel="clean-audio"] .playback .timecode + button {flex:0 1 auto;margin-left:auto}
-@media(max-width:360px){
-  [data-panel="clean-audio"] .playback .timecode + button {font-size:13px;padding-inline:7px}
-  [data-panel="clean-audio"] .studio .playback .timecode {font-size:12px}
-}
 .studio .playback .timecode {
   font: 13px var(--mono);
   white-space: nowrap;

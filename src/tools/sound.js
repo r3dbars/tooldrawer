@@ -9,6 +9,8 @@ import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
 import { shortenPauses } from "./pauses.js";
+import { outcome } from "../ui/metrics.js";
+import { actionKey } from "../ui/components/controls.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
   group.onkeydown = (e) => {
@@ -73,16 +75,18 @@ async function denoise(ctx, pcm, model) {
   const frame = new Float32Array(size),
     out = new Float32Array(pcm.length);
   try {
-    // Flush one frame of latency at EOF.
-    for (let i = 0; i < pcm.length + size; i += size) {
+    // Pinned Shiguredo 2025.1.5 delays speech by 960 samples at 48 kHz.
+    // Process two padded frames so the final syllable survives at EOF.
+    const delay = 2 * size;
+    for (let i = 0; i < pcm.length + delay; i += size) {
       // Reads past the end of a typed array are slow, so pad the last frame instead.
       const read = Math.min(size, pcm.length - i);
       for (let j = 0; j < read; j++) frame[j] = (pcm[i + j] || 0) * 32768;
       if (read < size) frame.fill(0, Math.max(0, read));
       state.processFrame(frame);
-      if (i) for (let j = 0; j < size && i + j - size < out.length; j++) out[i + j - size] = frame[j] / 32768;
+      if (i >= delay) for (let j = 0; j < size && i + j - delay < out.length; j++) out[i + j - delay] = frame[j] / 32768;
       if (i % (size * 300) === 0) {
-        ctx.status("Quieting background noise…", i / pcm.length);
+        ctx.status("Quieting background noise…", Math.min(1, i / pcm.length));
         await new Promise((r) => setTimeout(r, 0));
         ctx.signal.throwIfAborted();
       }
@@ -90,52 +94,75 @@ async function denoise(ctx, pcm, model) {
   } finally {
     state.destroy();
   }
-  ctx.measure?.("clean_audio_output", 1, out.some(v => Math.abs(v) > 1e-4) ? 0 : 1);
+  const silent = !out.some(v => Math.abs(v) > 1e-4);
+  ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
+  const report = outcome("audio_control", "clean-audio");
   function version(samples, name) {
     const file = new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" });
-    return { file, plot: waveform(samples), label: "Save " + name + " WAV" };
+    return { file, name, plot: waveform(samples), label: "Save " + name + " WAV" };
   }
   const clean = version(out, "clean"),
     player = playFile(ctx, clean.file),
     display = line(clean.plot);
   clean.src = player.src;
   let original, shortened, selected = clean;
-  const download = button(clean.label, () => save(selected.file, selected.file.name), true);
-  const before = button("Original", () => choose(original ??= version(pcm, "original"))),
-    after = button("Cleaned", () => choose(clean)),
-    shorter = button("Shortened", () => choose(shortened));
+  // While a new source loads, the element can report 0 s and paused.
+  // Keep the listener's moment until the new source has its metadata.
+  let pending = null;
+  player.addEventListener("loadedmetadata", () => (pending = null));
+  player.addEventListener("play", () => pending && (pending.playing = true));
+  player.addEventListener("pause", () => pending && player.paused && (pending.playing = false));
+  const download = actionKey(clean.label, { primary: true });
+  download.title = clean.file.name;
+  download.addEventListener("click", () => {
+    report("save_" + selected.name);
+    save(selected.file, selected.file.name);
+  });
+  const keys = el("div", "transport td-keys");
+  keys.append(download);
+  const before = button("Original", () => choose(() => (original ??= version(pcm, "original")))),
+    after = button("Cleaned", () => choose(() => clean)),
+    shorter = button("Shortened", () => choose(() => shortened));
   before.ariaPressed = "false";
   after.ariaPressed = "true";
   const compare = line(before, after);
   compare.setAttribute("role", "group");
   compare.setAttribute("aria-label", "Compare recordings");
   arrows(compare, "ArrowLeft", "ArrowRight");
-  function choose(next) {
+  // Read the moment before building a version, so a slow first encode
+  // still resumes where the listener tapped.
+  function choose(make) {
+    const from = pending ?? { time: player.currentTime, playing: !player.paused },
+      next = make();
     if (selected === next) return;
+    report("compare_" + next.name);
     // Only the original and cleaned tracks share a timeline.
-    const time = selected === shortened || next === shortened ? 0 : player.currentTime,
-      playing = !player.paused;
+    const time = selected === shortened || next === shortened ? 0 : from.time;
     player.src = next.src ??= ctx.url(next.file);
+    pending = { time, playing: from.playing };
     seekTo(player, time);
-    if (playing) play(player);
+    if (from.playing) play(player);
     selected = next;
     display.replaceChildren(next.plot);
-    download.textContent = next.label;
+    download.firstChild.textContent = next.label;
+    download.title = next.file.name;
     before.ariaPressed = String(next === original);
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
   }
-  const hint = "Switch tracks as you listen to compare them.";
+  const hint = silent ? "The cleaned track sounds silent. Check Original before saving." : "";
   const result = el("span", "note", hint);
   result.setAttribute("aria-live", "polite");
   const edit = button("Shorten pauses", () => {
     if (shorter.parentNode) {
-      choose(clean);
+      report("undo_shorten");
+      choose(() => clean);
       shorter.remove();
       edit.textContent = "Shorten pauses";
       result.textContent = hint;
       return;
     }
+    report("shorten");
     if (!shortened) {
       const { audio, cuts, removedSeconds } = shortenPauses(out, 48000);
       if (!cuts) {
@@ -147,19 +174,24 @@ async function denoise(ctx, pcm, model) {
       shortened.summary = removedSeconds.toFixed(1) + " s saved";
     }
     compare.append(shorter);
-    choose(shortened);
+    choose(() => shortened);
     edit.textContent = "Undo";
     result.textContent = shortened.summary;
   });
   const plot = el("div", "plot");
   plot.append(display);
-  const deck = transport(player, plot, { action: edit });
+  const deck = transport(player, plot, { onControl: report });
   deck.append(result);
-  ctx.show(
-    compare,
-    deck,
-    line(download, button("Transcribe", () => ctx.openLocal("transcribe", selected.file))),
+  const more = el("details", "more");
+  more.ontoggle = () => { if (more.open) report("more_opened"); };
+  more.append(
+    el("summary", "", "More options"),
+    line(edit, button("Transcribe", () => {
+      report("transcribe_" + selected.name);
+      ctx.openLocal("transcribe", selected.file);
+    })),
   );
+  ctx.show(compare, deck, keys, more);
 }
 export async function soundTool(ctx, file) {
   const clean = ctx.tool.id === "clean-audio";

@@ -314,7 +314,19 @@ export function observeDiscovery(env, path, method, host, tool) {
   }
 }
 
+// Detailed, opt-in gestures. Nothing here accepts a label from the DOM.
+export const audioControls = {
+  voice: ["voices_opened", "voice_changed", "audition", "samples_opened", "sample_chosen",
+    "sample_undone", "edit_opened", "text_edited", "options_opened", "model_auto", "model_small",
+    "model_fast", "model_changed", "speed", "sentence_jump"],
+  transcribe: ["pick_file", "pick_cancel", "file_unsupported", "record_stop", "record_discard",
+    "mic_cancel", "take_discard", "play", "pause", "end", "seek", "share"],
+  "clean-audio": ["pick_file", "start_over", "play", "pause", "end", "seek", "more_opened",
+    "compare_original", "compare_clean", "compare_shortened", "shorten", "undo_shorten",
+    "save_original", "save_clean", "save_shortened", "transcribe_original", "transcribe_clean", "transcribe_shortened"],
+};
 const actions = {
+  audio_control: [...new Set(Object.values(audioControls).flat())],
   quality: ["checked"],
   feedback: ["helpful", "unhelpful"],
   artifact: ["restored"],
@@ -625,6 +637,7 @@ export function validEvent(e) {
     (e.surface !== "web" && e.surface !== "panel") ||
     (e.edition !== "full" && e.edition !== "focused") ||
     (ev === "voice_load" && e.tool !== "voice") ||
+    (ev === "audio_control" && (e.basic || !audioControls[e.tool]?.includes(e.action))) ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.

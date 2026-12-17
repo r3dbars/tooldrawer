@@ -347,8 +347,8 @@ export const guides = {
     heading: "How to clean up a noisy recording",
     steps: [
       "Choose a voice memo, recorded interview or video with speech.",
-      "Play a section with a little silence between sentences. Switch between Original and Cleaned to hear what changed. Optionally select Shorten pauses.",
-      "Save the cleaned audio as WAV or pass it to Transcribe for a text copy.",
+      "Press Play and switch between Original and Cleaned. Listen for the background noise between words.",
+      "Save the version you hear as a WAV. Open More options to shorten pauses or transcribe it.",
     ],
     question: "Will my recording stay in stereo?",
     answer: "Clean Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",

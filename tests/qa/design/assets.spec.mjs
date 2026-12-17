@@ -22,7 +22,9 @@ async function openWithoutAssets(page, path) {
   });
   await page.goto(path);
   await page.evaluate(() => document.fonts.ready.then(() => true));
-  await expect.poll(() => [...blocked].sort()).toEqual(["font", "webp"]);
+  // Clean Audio uses an SVG and no longer requests a WebP illustration.
+  await expect.poll(() => blocked.has("font")).toBe(true);
+  if (path !== "/clean-audio") await expect.poll(() => blocked.has("webp")).toBe(true);
   return models;
 }
 

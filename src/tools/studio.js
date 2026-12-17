@@ -7,6 +7,7 @@ function deferWarm(c = navigator.connection) {
 }
 
 import { el, button, line, editor, select, resetPicker } from "./controls.js";
+import { actionKey } from "../ui/components/controls.js";
 const TEXT_SAMPLE_IDS = new Set(["cluster", "compare", "client-check", "fit-thread"]);
 export function downloadHint(tool) {
   if (tool.id === "clean-contacts") return "CSV · no model download";
@@ -30,42 +31,58 @@ for (const id of "attention whiteboard charts grab takes".split(" ")) warm[id] =
 export function mountDrawer(tool, options) {
   const { container, onStatusHtml } = options;
   let pick = el("input"), pickerTimer, warmTimer;
-  const studio = el("div", "studio"),
-    hero = button("", () => {
-      if (!canOpen()) return;
-      // Some chat hosts silently ignore the native chooser.
-      try {
-        pick.click();
-        if (!options.isStandalone()) {
-          clearTimeout(pickerTimer);
-          pickerTimer = setTimeout(() => {
-            if (!job && !container.hidden && !face.hidden && !notice.textContent) unavailable();
-          }, 1000);
-        }
-      } catch {
-        unavailable();
+  // Clean Audio uses the Speech to Text intake: one line and a shared key.
+  const clean = tool.id === "clean-audio";
+  function choose() {
+    if (!canOpen()) return;
+    // Some chat hosts silently ignore the native chooser.
+    try {
+      pick.click();
+      if (clean) metric("audio_control", "pick_file", {tool: tool.id});
+      if (!options.isStandalone()) {
+        clearTimeout(pickerTimer);
+        pickerTimer = setTimeout(() => {
+          if (!job && !container.hidden && !face.hidden && !notice.textContent) unavailable();
+        }, 1000);
       }
-    }),
-    face = el("div", "intake"),
+    } catch {
+      unavailable();
+    }
+  }
+  const studio = el("div", "studio"),
+    hero = clean ? actionKey(tool.pick, { primary: true }) : button("", choose),
+    face = el("div", clean ? "intake clean-intake" : "intake"),
     body = el("div", "output"),
     notice = el("div", "note"),
     progress = el("progress"),
     cancel = button("Cancel", stop),
     retry = button("Retry", null),
-    clear = button("Start over", reset);
+    clear = button("Start over", clean ? () => {
+      outcome("audio_control", tool.id)("start_over");
+      reset();
+      hero.focus();
+    } : reset);
   pick.type = "file";
   pick.accept = tool.accept;
   pick.multiple = !!tool.multiple || tool.id === "spreadsheet";
   pick.hidden = true;
-  const label = el("span");
-  label.append(el("small", "", tool.formats));
-  const modelSize = downloadHint(tool);
-  if (modelSize) label.append(el("small", "", modelSize));
+  // Tests and the command palette find every drawer's file control by .pick.
   hero.className = "pick";
-  hero.append(el("strong", "", tool.pick), label);
-  hero.setAttribute("aria-label", tool.pick);
-  label.id = tool.id + "-formats";
-  hero.setAttribute("aria-describedby", label.id);
+  hero.setAttribute("aria-describedby", tool.id + "-formats");
+  let lead;
+  if (clean) {
+    hero.onclick = choose;
+    lead = el("p", "clean-line", "Reduce background noise in an audio or video recording.");
+    lead.id = tool.id + "-formats";
+  } else {
+    const label = el("span");
+    label.append(el("small", "", tool.formats));
+    const modelSize = downloadHint(tool);
+    if (modelSize) label.append(el("small", "", modelSize));
+    hero.append(el("strong", "", tool.pick), label);
+    hero.setAttribute("aria-label", tool.pick);
+    label.id = tool.id + "-formats";
+  }
   const info = el("div", "readout");
   info.setAttribute("role", "status");
   progress.setAttribute("aria-label", tool.name);
@@ -74,7 +91,11 @@ export function mountDrawer(tool, options) {
   activity.append(info, cancel, retry);
   const fileName = el("span", "filename");
   const head = line(fileName, clear);
-  face.append(hero);
+  if (clean) {
+    const keys = el("div", "transport td-keys");
+    keys.append(hero);
+    face.append(lead, keys);
+  } else face.append(hero);
   studio.append(pick, face, head, body, activity);
   container.append(studio);
   let activation = 0;
@@ -90,6 +111,10 @@ export function mountDrawer(tool, options) {
     head.hidden = !face.hidden && retry.hidden;
     progress.hidden = cancel.hidden = !busy;
     face.inert = body.inert = busy;
+    if (clean) {
+      hero.disabled = busy;
+      face.setAttribute("aria-busy", busy);
+    }
     info.hidden = !busy && !notice.textContent;
     activity.hidden = info.hidden && retry.hidden;
     onStatusHtml("<b>" + tool.model + " · </b>" + (busy ? "Working" : "Local"));
@@ -199,6 +224,8 @@ export function mountDrawer(tool, options) {
       retry.onclick = null;
       notice.textContent = "";
       finish("step_complete", {warm:ctx.warm});
+      if (clean && !container.hidden && document.activeElement === document.body)
+        body.querySelector(".round")?.focus({preventScroll:true});
       options.onResult?.();
       options.onCacheChanged?.();
     } catch (e) {

@@ -426,7 +426,8 @@ function syncSwitcher(tabId) {
     (document.getElementById("v-actions") || appEl.querySelector(".tool-info")).prepend(voiceModes);
   } else if (voiceModes.parentElement !== appEl) panelsEl.before(voiceModes);
   const sound = document.getElementById("sound");
-  const target = appEl.querySelector(tabId === "voice" || tabId === "transcribe" || tabId === "youtube" ? ".hd" : ".tool-info");
+  const audioTool = ["transcribe", "youtube", "clean-audio"].includes(tabId);
+  const target = appEl.querySelector(tabId === "voice" || audioTool ? ".hd" : ".tool-info");
   if (sound.parentElement !== target) target.append(sound);
   voiceModes.hidden = !narration;
   if (narration) {
@@ -435,7 +436,7 @@ function syncSwitcher(tabId) {
   }
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1").setAttribute("aria-label", def.label);
-  introEl.querySelector("p").textContent = narration || tabId === "transcribe" || tabId === "youtube" ? "" : def.blurb + ".";
+  introEl.querySelector("p").textContent = narration || audioTool ? "" : def.blurb + ".";
   switchIconEl.innerHTML = site && tabId === "transcribe" ? transcriptIcon : toolIcon(def.id);
   const ready = TOOL_REGISTRY.length;
   switchBtn.setAttribute(

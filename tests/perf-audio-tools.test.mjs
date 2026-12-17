@@ -123,11 +123,11 @@ function originalDenoise(pcm, model) {
   const frame = new Float32Array(size),
     out = new Float32Array(pcm.length),
     progress = [];
-  for (let i = 0; i < pcm.length + size; i += size) {
+  for (let i = 0; i < pcm.length + 2 * size; i += size) {
     for (let j = 0; j < size; j++) frame[j] = (pcm[i + j] || 0) * 32768;
     state.processFrame(frame);
-    if (i) for (let j = 0; j < size && i + j - size < out.length; j++) out[i + j - size] = frame[j] / 32768;
-    if (i % (size * 300) === 0) progress.push(i / pcm.length);
+    if (i >= 2 * size) for (let j = 0; j < size && i + j - 2 * size < out.length; j++) out[i + j - 2 * size] = frame[j] / 32768;
+    if (i % (size * 300) === 0) progress.push(Math.min(1, i / pcm.length));
   }
   state.destroy();
   return { out, progress, silent: out.some((v) => Math.abs(v) > 1e-4) ? 0 : 1 };
@@ -196,7 +196,7 @@ async function cleanAudio(pcm, { abortAt } = {}) {
   return { done, frames, progress, files, measured: () => measured };
 }
 
-test("Clean audio writes the same WAV, progress and silence report as the original loop", async () => {
+test("Clean audio writes the same WAV, progress and silence report as the two-frame reference loop", async () => {
   const next = random(5);
   const tone = (length) => new Float32Array(length).map((_, i) => 0.4 * Math.sin(i * 0.05) * next());
   const special = tone(480 * 3 + 9);
@@ -218,7 +218,7 @@ test("Clean audio writes the same WAV, progress and silence report as the origin
     const input = pcm.slice();
     const run = await cleanAudio(pcm);
     await run.done;
-    assert.deepEqual(run.frames, [Math.ceil(pcm.length / 480) + 1]);
+    assert.deepEqual(run.frames, [Math.ceil(pcm.length / 480) + 2]);
     const expected = originalDenoise(pcm, noiseModel());
     assert.ok(same(new Uint8Array(pcm.buffer), new Uint8Array(input.buffer)), "input changed");
     assert.deepEqual(run.progress, expected.progress);
@@ -255,14 +255,14 @@ function copyFrames(pcm, padded) {
   const size = 480,
     frame = new Float32Array(size),
     out = new Float32Array(pcm.length);
-  for (let i = 0; i < pcm.length + size; i += size) {
+  for (let i = 0; i < pcm.length + 2 * size; i += size) {
     if (padded) {
       const read = Math.min(size, pcm.length - i);
       for (let j = 0; j < read; j++) frame[j] = (pcm[i + j] || 0) * 32768;
       if (read < size) frame.fill(0, Math.max(0, read));
     } else for (let j = 0; j < size; j++) frame[j] = (pcm[i + j] || 0) * 32768;
     for (let j = 0; j < size; j++) frame[j] *= 0.5;
-    if (i) for (let j = 0; j < size && i + j - size < out.length; j++) out[i + j - size] = frame[j] / 32768;
+    if (i >= 2 * size) for (let j = 0; j < size && i + j - 2 * size < out.length; j++) out[i + j - 2 * size] = frame[j] / 32768;
   }
   return out;
 }

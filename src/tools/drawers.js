@@ -44,7 +44,7 @@ export const DRAWERS = [
     "clean noise noisy mic denoise hiss podcast recording remove reduce reduction suppress static",
     "Clean up a noisy voice memo",
     media,
-    "Choose a recording",
+    "Choose file",
     "WAV, MP3, M4A or video",
   ),
   drawer(

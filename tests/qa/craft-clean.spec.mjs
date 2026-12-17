@@ -42,6 +42,19 @@ test("@craft @clean-audio the saved WAV reduces noise in a pause while preservin
   await get("Original").click();
   const before = await download(page, get("Save original WAV"), /^original\.wav$/);
   expect(wav(after)).toEqual(wav(before));
+  // A missing flush frame moves the speech by 10 ms but leaves length and RMS intact.
+  function correlation(lag) {
+    let product = 0, a2 = 0, b2 = 0;
+    for (let i = 44; i < before.length - 960; i += 2) {
+      const a = before.readInt16LE(i), b = after.readInt16LE(i + 2 * lag);
+      product += a * b;
+      a2 += a * a;
+      b2 += b * b;
+    }
+    return product / Math.sqrt(a2 * b2);
+  }
+  expect(correlation(0)).toBeGreaterThan(0.7);
+  expect(correlation(0)).toBeGreaterThan(correlation(480) + 0.2);
   const rms = (bytes, start, end) => {
     let sum = 0;
     for (let i = start * 48; i < end * 48; i++) sum += bytes.readInt16LE(44 + i * 2) ** 2;

@@ -114,7 +114,51 @@ Before release, verify the vendor projects and retention settings, confirm synth
 
 ## Reusable dashboard
 
-Run `node scripts/telemetry-dashboard.mjs` for the twelve product insights and `node scripts/mcp-dashboard.mjs` for the sixteen MCP insights offline. Each insight is limited to a named ToolDrawer event and excludes local releases. On the chosen project, search for the dashboard first. Validate each query with the connector's `query-trends` before creating or updating insights. Attach each new insight to the returned dashboard ID and read the dashboard back. The definitions alone do not create a hosted dashboard. An empty chart before launch is expected.
+Run `node scripts/telemetry-dashboard.mjs` for the fifteen product insights and `node scripts/mcp-dashboard.mjs` for the nineteen MCP insights offline. Each insight is limited to a named ToolDrawer event and excludes local releases. On the chosen project, search for the dashboard first. Validate each query with the connector's `query-trends` before creating or updating insights. Attach each new insight to the returned dashboard ID and read the dashboard back. The definitions alone do not create a hosted dashboard. An empty chart before launch is expected.
+
+## What did someone do with an audio tool?
+
+Start with the question you want to answer. A server request, a control press and a completed export each have their own signal.
+
+| Question | PostHog evidence |
+| --- | --- |
+| What did the chat request? | On `$mcp_tool_call`, `audio_tool` resolves direct calls and `open_tool` aliases to `voice`, `transcribe` or `clean-audio`. `audio_start` distinguishes `chat_text`, `sample`, `local_input`, `youtube_link` and `none` for a rejected call. A link can take the user to YouTube Transcript. |
+| Did they use a sample or their own input? | Read the action on `td_run_started`. The request gives the initial state. Someone can change it before starting. |
+| Did they customize speech? | Text to Speech reports voice previews and changes, sample selection, edits and model choices in `td_audio_control`. Voice changes count once per picker opening and typing once per editing session. Use `td_playback` for speech playback, seeks and speed changes during playback. |
+| Did they check the transcript? | Speech to Text reports recording controls and original audio play, pause, seek and end. A pause can come from the operating system. Check `td_action_taken` for copy and `td_export` for TXT. |
+| Did they compare the result and keep it? | Clean Audio reports playback controls, changes of track, pause shortening, undo and the version chosen for export or transcription. `save_clean` records a press. Check the matching `td_export` for the download outcome. |
+
+The [allowed labels](../src/worker/observability.js) contain no typed text, transcript, audio, filename or link. Detailed controls require opt-in. Basic card diagnostics exclude them. An action before a run can lack a run ID. Generic `td_interaction` events can cover the same gesture, so keep them out of control counts. A Clean Audio play press records intent. Speech to Text observes the player event. Neither proves someone heard the audio.
+
+Join an eligible panel start to a server request by `call_id`, then join controls and exports by `run`. An ordinary website visit has no MCP call. Use `view_id` and `seq` to order events within a view. Count a missing observation as unknown. A browser download can still be cancelled and a host acknowledgment cannot verify a file on disk.
+
+This read-only query counts distinct observed Clean Audio runs at each step, grouped by surface and source. It excludes basic diagnostics and local tests. A run may appear in several columns. Use the same time window and release filter for each step.
+
+```sql
+SELECT surface, source, count() AS starts,
+       countIf(compared = 1) AS compared,
+       countIf(clean_requested = 1) AS chose_clean_wav,
+       countIf(exported = 1) AS any_version_export_started,
+       countIf(finished = 0) AS outcome_unknown
+FROM (
+  SELECT properties.run AS run_id, properties.surface AS surface,
+         anyIf(properties.action, event = 'td_run_started') AS source,
+         countIf(event = 'td_run_started') AS started,
+         max(event = 'td_run_finished') AS finished,
+         max(event = 'td_audio_control' AND properties.action = 'compare_original') AS compared,
+         max(event = 'td_audio_control' AND properties.action = 'save_clean') AS clean_requested,
+         max(event = 'td_export' AND properties.action IN ('browser_started','host_confirmed')) AS exported
+  FROM events
+  WHERE timestamp >= now() - INTERVAL 7 DAY
+    AND properties.release != 'local' AND properties.tool = 'clean-audio'
+    AND properties.run IS NOT NULL AND coalesce(properties.basic, false) = false
+    AND event IN ('td_run_started','td_run_finished','td_audio_control','td_export')
+  GROUP BY run_id, surface
+  HAVING started > 0
+)
+GROUP BY surface, source
+ORDER BY starts DESC
+```
 
 ## Is Read Aloud telemetry arriving?
 

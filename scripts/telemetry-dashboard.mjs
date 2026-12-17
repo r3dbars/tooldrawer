@@ -30,6 +30,9 @@ const dashboard = {
     "Opted-in website and panel activity. Cloudflare counts server requests separately. Local test events are excluded.",
 };
 const insights = [
+  ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Clean Audio"]]
+    .map(([id, title]) => tile(title + " controls", "Opted-in control actions, including repeat taps. Compare with run outcomes and export confirmations.",
+      "audio_control", "action", [filter("tool", id)])),
   tile("Starts by tool", "Includes examples and individual workflow steps.", "run_started", "tool"),
   tile("Where work starts", "Website and embedded panel starts, including samples.", "run_started", "surface"),
   tile(

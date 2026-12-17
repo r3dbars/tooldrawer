@@ -736,7 +736,7 @@ export function loadTool(id) {
     // concurrently with all worker batches.
     const uiChatCode = compactChat((await minify(compactMarkup(uiChatRaw), {
       ...topOpts, mangle: { properties: { regex: sdkFields } },
-    })).code);
+    })).code, { minSavings: 1 });
 
     await Promise.all(workerPromises);
 

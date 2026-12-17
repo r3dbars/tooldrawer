@@ -11,7 +11,7 @@ const calls = [
   ["transcribe_audio", "transcribe", "Transcribe", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["redact", "redact", "Redact", "Review text", { text: "Write to alex@example.org." }],
-  ["clean_audio", "clean-audio", "Clean Audio", "Choose a recording"],
+  ["clean_audio", "clean-audio", "Clean Audio", "Choose file"],
   ["cutout", "cutout", "Cutout", "Choose a photo"],
   ["extract", "extract", "Extract", "Choose an image or PDF"],
   ["spreadsheet", "spreadsheet", "Spreadsheet", "Choose receipts or a table"],
@@ -343,6 +343,9 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       await panel.locator("#tx-pickBtn").click();
       await (await picker).setFiles("public/examples/story.mp4");
       await expect(panel.locator("#tx-output")).toContainText(/red kite flew across the sky\b.*hear the ocean\b/is, { timeout: 120_000 });
+      await panel.locator("#tx-play").click();
+      await expect.poll(() => events.some(e => e.event === "audio_control" && e.action === "play")).toBe(true);
+      await panel.locator("#tx-play").click();
       await panel.locator("#tx-edit").click();
       await panel.locator("#tx-editor").fill((await panel.locator("#tx-editor").inputValue()) + " Reviewed.");
       await panel.locator("#tx-edit").click();
@@ -397,6 +400,12 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
     for (const event of events) expect(validEvent(event), JSON.stringify(event)).toBe(true);
     const start = events.find(e => e.event === "run_started" && e.tool === id);
     expect(start?.call_id).toBe(call);
+    if (id === "transcribe" || id === "clean-audio") {
+      const action = id === "transcribe" ? "play" : "save_clean";
+      const control = events.find(e => e.event === "audio_control" && e.action === action);
+      expect(control).toMatchObject({ tool: id, run: start.run, workflow: start.workflow });
+      expect(control).not.toHaveProperty("call_id");
+    }
     if (id !== "transcribe") expect(events.some(e => e.tool === id && e.event === "quality"), id).toBe(true);
     expect(events.some(e => e.event === "run_finished" && e.run === start.run)).toBe(true);
     expect(events.find(e => e.action === "host_confirmed")?.workflow).toBe(start.workflow);
