@@ -1,3 +1,4 @@
+import { toolSwitch, soundSwitch } from "../src/ui/components/header.js";
 import { compactChat } from "./compact-chat.mjs";
 import { siteAssets } from "./site-assets.mjs";
 import { siteName, iconSvg, markSvg, tagline } from "../src/brand.js";
@@ -594,7 +595,7 @@ export function loadTool(id) {
     ]);
 
     const ui = file => fs.readFileSync(path.join(root, "src/ui", file), "utf8");
-    const tpl = ui("template.html");
+    const tpl = ui("template.html").replace("{{tool-switch}}", toolSwitch).replace("{{sound-switch}}", soundSwitch);
     const styles = ["studio.css", "tape-keys.css"].map(ui).join("\n");
     // Chat resources must be self-contained. Website routes share cached CSS and JavaScript.
     const css = minifyCss(tpl.match(/<style>([\s\S]*?)<\/style>/)[1] + "\n" + styles);

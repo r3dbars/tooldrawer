@@ -2,16 +2,16 @@
 // never schedule a return until the finger or keyboard key actually lifts.
 import { keySound } from "./sfx.js";
 
-const selector = '.tx-actions button, [data-panel="voice"] :is(button,summary), #voiceModes button, #sound';
-const pitches = { "tx-recBtn": 1.12, "tx-pickBtn": .85, "v-playBtn": .85, "v-wavBtn": 1.05, play: .85, "v-speed": 1.14 };
+const selector = '[data-key], .tx-actions button, [data-panel="voice"] :is(button,summary), #voiceModes button, #sound';
+const pitches = { record: 1.12, file: .85, play: .85, speed: 1.14, save: 1.05 };
 
-export function setupTapeKeys({ useThock = () => true } = {}) {
+export function setupTapeKeys() {
   const held = new Map();
   const pending = new Map();
   function press(key, input) {
     if (!key || key.disabled || held.has(input) || key.hasAttribute("data-down")) return;
-    const pitch = pitches[key.id] ?? (key.classList.contains("speed") ? 1.14 : key.classList.contains("wav") ? 1.05 : 1);
-    const audible = useThock(key) && key.id !== "sound" && document.documentElement.dataset.sound === "on";
+    const pitch = pitches[key.dataset.key] ?? 1;
+    const audible = key.hasAttribute("data-key") && !key.closest(".recording") && document.documentElement.dataset.sound === "on";
     const start = performance.now();
     held.set(input, { key, start, pitch, audible });
     key.setAttribute("data-down", "");
@@ -25,7 +25,7 @@ export function setupTapeKeys({ useThock = () => true } = {}) {
     function finish() {
       pending.delete(key);
       key.removeAttribute("data-down");
-      if (audible && !cancel) keySound(pitch, true, performance.now() - start < 165);
+      if (audible && !cancel && !key.closest(".recording")) keySound(pitch, true, performance.now() - start < 165);
     }
     const wait = 110 - (performance.now() - start);
     if (cancel || wait <= 0) finish();
@@ -42,13 +42,20 @@ export function setupTapeKeys({ useThock = () => true } = {}) {
   document.addEventListener("pointerdown", e => {
     if (e.button === 0) begin(e.target.closest(selector), e.pointerId);
   }, true);
-  window.addEventListener("pointerup", e => lift(e.pointerId), true);
+  window.addEventListener("pointerup", e => {
+    const key = held.get(e.pointerId)?.key;
+    if (key) lift(e.pointerId, !key.contains(document.elementFromPoint(e.clientX, e.clientY)));
+  }, true);
   window.addEventListener("pointercancel", e => lift(e.pointerId, true), true);
   window.addEventListener("blur", () => {
     for (const input of held.keys()) lift(input, true);
   });
   document.addEventListener("keydown", e => {
-    if (!e.repeat && (e.key === " " || e.key === "Enter")) begin(e.target.closest(selector), e.key);
+    const key = e.target.closest(selector);
+    if (!key || (e.key !== " " && e.key !== "Enter")) return;
+    if (e.repeat) {
+      if (key.hasAttribute("data-key")) e.preventDefault();
+    } else begin(key, e.key);
   }, true);
   document.addEventListener("keyup", e => lift(e.key), true);
   document.addEventListener("contextmenu", e => {

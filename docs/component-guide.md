@@ -2,6 +2,43 @@
 
 Use this guide to apply the [ToolDrawer design philosophy](app-design.md). Start with the controls the app already has. Share the behavior people expect to carry from one tool to another. Let each tool decide what the person needs to see.
 
+## Run the component gallery
+
+Run `npm run components` and open `/components.html` on the local URL Wrangler prints. The gallery uses the app stylesheet and shared controls. It lives in `dist/component-preview` and stays out of the deployed assets. Restart the command after changing a template or gallery script.
+
+Try a held press, keyboard activation, light and dark themes and Compact width. Play the bundled clip, change its speed and check that the original WAV still downloads. Choose a file or record a short take and listen back. The progress and recovery examples simulate a job. They never run a speech model. Use the actual tools for inference and chat checks.
+
+Run `npm run qa -- component-pack.spec.mjs` for the gallery. Use [browser QA](browser-qa.md) to repeat the gesture in the affected tools.
+
+## Use the pack in a tool
+
+The shell installs the [header](../src/ui/components/header.js), sound preference and [press handlers](../src/ui/tape-keys.js) once. Keep your tool’s existing container. Start with one native key from [controls.js](../src/ui/components/controls.js).
+
+```js
+import { actionKey } from "../ui/components/controls.js";
+
+const row = document.createElement("div");
+row.className = "transport td-keys";
+const clean = actionKey("Clean audio", { primary: true });
+clean.addEventListener("click", cleanAudio);
+row.append(clean);
+container.append(row);
+```
+
+The tool supplies `cleanAudio` and owns its busy state. Use `disabled` while the action is unavailable. The key handles the press, release and sound through the shell. Bind the action to `click` once so touch, keyboard and assistive technology all use the same path.
+
+For groups, use a short, unique, developer-defined prefix such as `clip`. The templates return HTML for the tool’s initial markup. Use static prefixes and icon paths. Set file names and result text with `textContent`. Scope lookups to the mounted tool.
+
+| Need | Start with | Connect it to |
+| --- | --- | --- |
+| File and microphone | `inputKeys("clip", "Choose file")` | Provide `clip-formats` for the description. Bind `clip-pickBtn` and `clip-recBtn` to your picker and capture logic. Keep permission, stop and cleanup in the tool. |
+| Playback | `playbackKeys("clip")` | Wire `clip-playBtn` and `clip-wavBtn`. Call `setupSpeedKey` on `clip-speed` and listen for `change`. Use the rate only for listening. |
+| Progress and retry | `progressPanel("clip")`, `recovery("clip", message, retryLabel)` | Toggle `hidden` for each state. Call `setProgressFill(fill, percent, readout)` for measured work. Use `progressTrack` alone inside an existing display. Only offer retry when the input survived. |
+| Original audio | `reviewPlayer("clip")` from [review.js](../src/ui/components/review.js) | Call `bindReviewPlayer` on `clip-listen` with an error handler. Use `load(blob, seconds)` and `waveform(samples)`. Call `clearAudio()` on disposal to pause and release the object URL. |
+| Text output | `textExports("clip")` | Bind `clip-copyBtn` and `clip-txtBtn` to [copyResult and save](../src/tools/controls.js). Call `flashDone(button, status)` only if the action succeeded and the result is still current. Enable `share` only for an explicit chat handoff. |
+
+The [gallery markup](../scripts/components.mjs) and [event handlers](../prototypes/components/gallery.js) show how these fit together without a tool engine. Keep gallery layout rules in the prototype. Put reusable styles in the shared stylesheets.
+
 ## What belongs in the pack?
 
 | Part | Shared behavior | Each app decides |
@@ -15,9 +52,9 @@ Use this guide to apply the [ToolDrawer design philosophy](app-design.md). Start
 
 Do not render empty sections. Choosing a file can start the work. A tool with no useful settings needs no settings row.
 
-## Work through one component before making ten
+## Check the action key
 
-Start with the **action key**. Use Play and Record as the two cases. They share a feel, but one can start sound while the other needs silence.
+Try Play and Record in both speech apps. They share a feel, but one can start sound while the other needs silence.
 
 | Try this | What should happen |
 | --- | --- |
@@ -41,13 +78,13 @@ Use 44 × 44 CSS pixels as the default hit area for custom touch controls. A sma
 ## Where to start in the code
 
 1. **Keep both builds in view.** [The build script](../scripts/build-html.mjs) includes the base styles and theme in chat. The site adds the craft layer. Put shared color roles, spacing, key sizes and focus rules where both builds receive them. Preserve contrast in light and dark themes. Check the embedded size budget.
-2. **Extend the existing keys.** [Key behavior](../src/ui/tape-keys.js), [sounds](../src/ui/sfx.js) and [transport styles](../src/ui/atelier/transport.css) already carry much of the feel. Replace lists of tool IDs with explicit control roles as each control moves over. Keep one owner for each sound.
+2. **Extend the existing keys.** [Key behavior](../src/ui/tape-keys.js), [sounds](../src/ui/sfx.js) and [transport styles](../src/ui/atelier/transport.css) already carry much of the feel. Use the shared key roles for color and sound. Keep IDs for events and accessibility. Keep one owner for each sound.
 3. **Keep processing local to the tool.** [Voice](../src/tools/voice.js) streams newly generated speech. [Transcribe](../src/tools/transcribe.js) replays a source file. Reuse the seek, clock and accessibility behavior from [media controls](../src/tools/transport.js) where the timelines agree. Keep each engine responsible for what is actually playable.
 4. **Use the existing save and clipboard helpers** in [controls](../src/tools/controls.js). The browser can block a download after the app requests it. Report only what the app can confirm. Reopen the file in testing and check its contents.
 
 ## How a change earns wider use
 
-Try a shared component in two tools that need it. For audio controls, start with both speech apps. Keep a small page of real states for review, including held, busy, failed, empty and ready. Compare phone and desktop, web and embedded, sound on and off. Fix a shared defect once, then show the failing gesture passing in both tools.
+Try a shared component in two tools that need it. For audio controls, start with both speech apps. Add new states to the gallery so reviewers can reproduce them. Compare phone and desktop, web and embedded, sound on and off. Fix a shared defect once, then show the failing gesture passing in both tools.
 
 Try a third case with **Clean Audio**. Switch between Original and Cleaned at the same second, at matched loudness. Listen for missing consonants. Reopen the download and check which version it contains. If the controls can do that without inheriting a voice picker or transcript actions, the boundary is working.
 

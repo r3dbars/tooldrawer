@@ -7,14 +7,7 @@
 .sw-ico img[src^="/art/flat/"]{filter:none}
 .switcher,.dr-name b,.wave .tip,.tb-link,.tb-back,.sb-link,.app .hd #sound[aria-pressed],
 .app .voices summary #v-voiceMeta,
-.app .hw-btn:not(.primary),.app:not(.recording) .tx #tx-recBtn,
-.app [data-panel=voice] .transport button#v-speed{color:#5421e2}
-.app [data-panel=voice] .transport button.play{
-  --face:#ff5428;--wall:#d53e0e;color:white;font-size:20px
-}
-@media(prefers-contrast:more){
-  .app [data-panel=voice] .transport button.play{--face:#ce4109}
-}
+.app .hw-btn:not(.primary){color:#5421e2}
 
 /* Tab capture only runs on the standalone site. */
 #yt-form.sharing-tab > :not(.tab-audio){display:none}

@@ -1,3 +1,5 @@
+import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
+import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult } from "./controls.js";
 import { begin, metric } from "../ui/metrics.js";
 import { pastedCaptions } from "./pasted-captions.js";
@@ -35,11 +37,6 @@ function safeBase(name) {
     .replace(/^-+|-+$/g, "")
     .slice(0, 60);
   return base || "transcript";
-}
-
-function fmt(sec) {
-  sec = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
-  return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
 }
 
 function fmtPad(sec) {
@@ -85,10 +82,6 @@ export function createTranscribeTool({
   let recTimer = 0;
   let recStart = 0;
 
-  const icon = (path, cls = "i-idle") =>
-    `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
-  const check = icon("m4 12 5 5L20 6", "i-done");
-
   const youtube = container.dataset.panel === "youtube";
   const site = typeof __SITE_BUILD__ !== "undefined";
   const simple = site && !youtube;
@@ -108,14 +101,7 @@ export function createTranscribeTool({
               ${sample}
             </div>`}
         </div>
-        <div class="transport tx-actions">
-          <button type="button" class="tx-key" id="tx-pickBtn" aria-describedby="tx-formats">
-            <span class="cap" id="tx-browse">${icon("M2 7V5h7l2 2h11v12H2z")}${site ? "Choose file" : "Choose audio"}</span>
-          </button>
-          <button type="button" class="tx-key" id="tx-recBtn" aria-label="Start recording">
-            <span class="cap"><i></i><span class="start">Record</span><span class="stop">Stop</span></span>
-          </button>
-        </div>
+        ${inputKeys("tx", site ? "Choose file" : "Choose audio")}
         ${site ? `<div class="tx-foot">
           <span>${icon("M7 10V7a5 5 0 0 1 10 0v3M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2ZM12 15v2")}Audio stays on this device</span>
           ${sample}
@@ -123,12 +109,7 @@ export function createTranscribeTool({
       </div>
 
       <span id="tx-status" role="status" style="position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden"></span>
-      <div class="tx-status-deck" id="tx-progDeck" hidden>
-        <span id="tx-progLabel"></span>
-        <span id="tx-progPct" role="progressbar" aria-labelledby="tx-progLabel">0%</span>
-        <button type="button" class="ghost" id="tx-cancel">Cancel</button>
-        <div class="deck-prog show"><i id="tx-progFill"></i></div>
-      </div>
+      ${progressPanel("tx")}
 
       <div id="tx-draft" class="tx-out" hidden></div>
       <div class="tx-deck" id="tx-result" role="region" aria-label="Transcript" hidden>
@@ -139,41 +120,14 @@ export function createTranscribeTool({
             <button type="button" class="ghost" id="tx-edit-cancel" hidden>Cancel edit</button>
           </div>
         </div>
-        <div id="tx-listen" hidden>
-          <audio preload="metadata" id="tx-original"></audio>
-          <button type="button" id="tx-play" aria-label="Play recording">${icon("M7 4v16l13-8z")}${icon("M8 5v14M16 5v14","pause")}</button>
-          <div class="tx-seek"><canvas width="700" height="88" aria-hidden="true"></canvas>
-            <input type="range" value="0" min="0" step=".01" aria-label="Recording position">
-          </div>
-          <span></span>
-        </div>
+        ${reviewPlayer("tx")}
         <textarea id="tx-editor" aria-label="Edit transcript" rows="6" hidden></textarea>
         <div class="tx-out" id="tx-output" tabindex="0"></div>
-        <div class="tx-deck-acts">
-          <button type="button" class="act" id="tx-copyBtn">
-            ${icon("M11 9h8q2 0 2 2v8q0 2-2 2h-8q-2 0-2-2v-8q0-2 2-2ZM5 15q-2 0-2-2V5q0-2 2-2h8q2 0 2 2")}
-            ${check}
-            <span class="l-idle">Copy</span><span class="l-done">Copied</span>
-          </button>
-          <button type="button" class="act" id="tx-txtBtn" title="Download transcript as a .txt file">
-            ${icon("M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4")}
-            ${check}
-            <span class="l-idle">${simple ? "Download TXT" : "TXT"}</span><span class="l-done">Saved</span>
-          </button>
-          ${site ? "" : `<button type="button" class="act" id="tx-sendBtn" title="Send transcript text to chat" hidden>
-            ${icon("M3 6q0-2 2-2h14q2 0 2 2v9q0 2-2 2h-8l-5 4v-4H5q-2 0-2-2zM12 14V7m-3 3 3-3 3 3")}
-            ${check}
-            <span class="l-idle">Send to chat</span><span class="l-done">Sent</span>
-          </button>`}
-        </div>
+        ${textExports("tx", simple ? "Download TXT" : "TXT", { share: !site, compact: !simple })}
       </div>
 
       <div class="err" role="alert" id="tx-err" hidden></div>
-      <div id="tx-recovery" hidden>
-        <span>Recording kept in this tab</span>
-        <button class="hw-btn" type="button" id="tx-retry">Retry recording</button>
-        <button class="ghost" type="button" id="tx-discard">Discard</button>
-      </div>
+      ${recovery("tx", "Recording kept in this tab", "Transcribe again")}
     </div>
   `;
 
@@ -199,90 +153,7 @@ export function createTranscribeTool({
   const cancelBtn = $("#tx-cancel");
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
-  const audio = $("#tx-original");
-  const listen = $("#tx-listen"), play = $("#tx-play"), seek = $(".tx-seek input");
-  const clock = $("#tx-listen span");
-  const canvas = $(".tx-seek canvas");
-  const unplayed = simple ? "#89898f" : "#eee5ff";
-  let ctx, frame, painted;
-  function waveform(pcm) {
-    ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    painted = 0;
-    ctx.clearRect(0, 0, 700, 88);
-    ctx.fillStyle = unplayed;
-    const step = pcm.length / 70;
-    const stride = Math.max(1, Math.floor(step / 400));
-    for (let i = 0; i < 70; i++) {
-      let peak = 0;
-      for (let j = Math.floor(i * step); j < (i + 1) * step && j < pcm.length; j += stride)
-        peak = Math.max(peak, Math.abs(pcm[j]));
-      const h = 3 + 40 * Math.sqrt(Math.min(1, peak));
-      ctx.fillRect(i * 10, 44 - h, 5, 2 * h);
-    }
-  }
-  // Tint the cached waveform without retaining the decoded audio.
-  function position() {
-    seek.value = audio.currentTime;
-    if (!simple || !ctx) return;
-    const x = Math.round(canvas.width * seek.valueAsNumber / +seek.max);
-    if (x === painted) return;
-    ctx.globalCompositeOperation = "source-atop";
-    if (x < painted) {
-      ctx.fillStyle = unplayed;
-      ctx.fillRect(x, 0, painted - x, canvas.height);
-    }
-    ctx.fillStyle = getComputedStyle(canvas).color;
-    ctx.fillRect(0, 0, x, canvas.height);
-    ctx.globalCompositeOperation = "source-over";
-    painted = x;
-  }
-  function animate() {
-    position();
-    if (!audio.paused) frame = requestAnimationFrame(animate);
-  }
-  play.onclick = () => {
-    if (audio.paused) audio.play().catch(e => {
-      if (e.name !== "AbortError") showError("Could not play this recording.");
-    });
-    else audio.pause();
-  };
-  function syncPlayback() {
-    play.classList.toggle("playing", !audio.paused);
-    play.setAttribute("aria-label", audio.paused ? "Play recording" : "Pause recording");
-    cancelAnimationFrame(frame);
-    if (simple && !audio.paused) animate();
-  }
-  audio.onplay = audio.onpause = syncPlayback;
-  function updateTime() {
-    position();
-    const elapsed = fmt(audio.currentTime), total = fmt(+seek.max);
-    clock.textContent = simple ? elapsed + " / " + total : fmt(+seek.max - audio.currentTime);
-    seek.setAttribute("aria-valuetext", elapsed + " of " + total);
-  }
-  audio.ontimeupdate = updateTime;
-  function seekRecording() {
-    audio.currentTime = seek.valueAsNumber;
-    updateTime();
-  }
-  seek.oninput = seekRecording;
-  if (simple) seek.onkeydown = event => {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-    event.preventDefault();
-    seek.valueAsNumber += event.key === "ArrowRight" ? 5 : -5;
-    seekRecording();
-  };
-  function clearAudio() {
-    audio.pause();
-    syncPlayback();
-    if (audio.hasAttribute("src")) {
-      URL.revokeObjectURL(audio.src);
-      audio.removeAttribute("src");
-      audio.load();
-    }
-    listen.hidden = true;
-  }
-  audio.onerror = () => { if (audio.error) clearAudio(); };
+  const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), showError, simple);
   const draft = $("#tx-draft");
   const outputEl = $("#tx-output");
   const edit = $("#tx-edit"), editor = $("#tx-editor");
@@ -425,12 +296,8 @@ export function createTranscribeTool({
     }
     if (!progDeck.hidden) pct = Math.max(pct, +progPct.getAttribute("aria-valuenow"));
     progDeck.hidden = false;
-    progPct.hidden = pct === 0;
     cancelBtn.hidden = false;
-    const c = Math.max(0, Math.min(100, pct));
-    progFill.style.width = `${c.toFixed(1)}%`;
-    progPct.textContent = `${Math.round(c)}%`;
-    progPct.setAttribute("aria-valuenow", Math.round(c));
+    setProgressFill(progFill, pct, progPct);
     if (label) {
       progLabel.textContent = label;
       announce(announcement);
@@ -439,16 +306,7 @@ export function createTranscribeTool({
 
   function flashDone(btn) {
     tick(true);
-    clearTimeout(btn._t);
-    btn.classList.remove("done");
-    void btn.offsetWidth;
-    btn.classList.add("done");
-    const message = btn.querySelector(".l-done").textContent;
-    announce(message);
-    btn._t = setTimeout(() => {
-      btn.classList.remove("done");
-      if (status.textContent === message) announce("");
-    }, 1800);
+    confirmAction(btn, status);
   }
 
   function syncHostButton() {
@@ -473,10 +331,10 @@ export function createTranscribeTool({
     onBusyChange?.(on);
   }
 
-  const recovery = $("#tx-recovery");
+  const recoveryPanel = $("#tx-recovery");
   function keepTake(take) {
     failedTake = take;
-    recovery.hidden = !take;
+    recoveryPanel.hidden = !take;
   }
   $("#tx-retry").onclick = () => {
     if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind, {retry:true});
@@ -877,11 +735,7 @@ export function createTranscribeTool({
         return;
       }
       if (source instanceof Blob) {
-        audio.src = URL.createObjectURL(source);
-        // MediaRecorder files can lack a finite duration in their metadata.
-        seek.max = durationSec;
-        updateTime();
-        listen.hidden = false;
+        load(source, durationSec);
       }
       hasTranscript = true;
       lastFilename = filename;

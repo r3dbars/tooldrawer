@@ -1,3 +1,4 @@
+import { playbackKeys, progressTrack, setProgressFill, flashDone } from "../ui/components/controls.js";
 import { normalizeText, splitSentences } from "./voice-sentences.js";
 import { KOKORO_VOICES } from "./kokoro-voices.js";
 export { KOKORO_VOICES, splitSentences };
@@ -285,23 +286,11 @@ export function createVoiceTool({
         <div class="tip" id="v-tip">0:00</div>
       </div>
       <div class="time"><span id="v-cur">0:00</span><span class="tot" id="v-tot"></span></div>
-      <div class="deck-prog" id="v-prog"><i id="v-progFill"></i></div>
+      ${progressTrack("v")}
     </section>
 
     <p class="note" id="v-rate" hidden style="margin:0 var(--pad);text-align:end"></p>
-    <section class="transport">
-      <button type="button" class="play" id="v-playBtn" aria-label="Play" title="Play or pause (Space)"><span class="cap">
-        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.5 5.6a1.6 1.6 0 0 1 2.4-1.4l11 6.4a1.6 1.6 0 0 1 0 2.8l-11 6.4a1.6 1.6 0 0 1-2.4-1.4z"/></svg>
-        <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6.5v11m8-11v11" stroke="currentColor" stroke-width="4.5" stroke-linecap="round"/></svg>
-        <svg class="i-spin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="34 20"/></svg>
-      </span></button>
-      <button type="button" class="speed" id="v-speed" aria-label="Playback speed: 1×" value="1"><span class="cap">1×</span></button>
-      <button type="button" class="act wav" id="v-wavBtn" aria-label="Export WAV"><span class="cap">
-        <svg class="i-idle" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5v10m0 0-3.8-3.8M12 14.5l3.8-3.8M5 16v2.2c0 .9.7 1.6 1.6 1.6h10.8c.9 0 1.6-.7 1.6-1.6V16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <svg class="i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 12.6l4.1 4L18.5 7.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span class="l-idle">Save</span><span class="l-done">Saved</span>
-      </span></button>
-    </section>
+    ${playbackKeys("v")}
 
     <section class="studio" id="v-alternate" hidden>
       <p class="note reason" role="status"></p>
@@ -543,7 +532,7 @@ export function createVoiceTool({
       return;
     }
     progEl.classList.add("show");
-    progFill.style.width = `${clamp(pct, 0, 100).toFixed(1)}%`;
+    setProgressFill(progFill, pct);
     if (label) deckLeft.textContent = label;
   }
 
@@ -2014,13 +2003,6 @@ export function createVoiceTool({
 
   // ---------- Transport & Actions ----------
   bind(playBtn, "click", togglePlay);
-  function flashDone(btn) {
-    clearTimeout(btn._t);
-    btn.classList.remove("done");
-    void btn.offsetWidth;
-    btn.classList.add("done");
-    btn._t = setTimeout(() => btn.classList.remove("done"), 1800);
-  }
 
   bind(wavBtn, "click", async () => {
     let take = activeTake;
