@@ -1,4 +1,6 @@
 import { test, expect, download, wav } from "../fixture.mjs";
+import { capture } from "../capture-metrics.mjs";
+import { inspectWav } from "../../../scripts/voice-wav.mjs";
 
 test("@voice @transcribe CPU Voice WAV roundtrips through the audio picker", { tag: "@lab" }, async ({ page }) => {
   await roundtrip(page, "WASM");
@@ -22,8 +24,12 @@ if (process.env.QA_WEBGPU === "1") {
 }
 
 async function roundtrip(page, backend) {
+  const events = await capture(page);
   const model = backend === "WebGPU" ? "fast" : "small";
-  await page.addInitScript(value => localStorage.setItem("tooldrawer:voice-model", value), model);
+  await page.addInitScript(value => {
+    localStorage.setItem("td-metrics-v1", "on");
+    localStorage.setItem("tooldrawer:voice-model", value);
+  }, model);
   const sentence = "The yellow school bus stopped at the park.";
   await page.goto("/voice?text=" + encodeURIComponent(sentence));
   if (backend === "WebGPU") {
@@ -42,6 +48,16 @@ async function roundtrip(page, backend) {
   // The engine can fall back to WASM after the adapter check.
   await expect(page.locator('[data-panel="voice"]')).toHaveAttribute("data-backend", backend);
   expect(wav(buffer)).toBeGreaterThan(1);
+
+  // Fleet QA reads this attachment to confirm which engine produced valid audio.
+  const audio = inspectWav(buffer);
+  await expect.poll(() => events.find(e => e.event === "run_finished")?.backend).toBeTruthy();
+  const { backend: ran, ms } = events.find(e => e.event === "run_finished");
+  await test.info().attach("inference.json", {
+    body: JSON.stringify({ backend: ran, ms, audio }), contentType: "application/json",
+  });
+  expect(audio.failed).toEqual([]);
+  expect(ran).toBe(backend.toLowerCase());
 
   await page.locator("#toolSwitch").click();
   await page.locator('.dr-item[data-tool="transcribe"]').click();

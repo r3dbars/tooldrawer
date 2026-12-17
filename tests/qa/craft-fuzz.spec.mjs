@@ -33,6 +33,8 @@ function seededQueries(seed = 0xb186199) {
       name + "!",
       a + name[i] + name[i] + b,
       a + b,
+      a + b[0] + name[i] + b.slice(1),
+      name + "🌐",
       name.slice(0, i + 1),
     ];
     queries.forEach((q, n) => cases.push({ q, id, exact: n === 0, hits: [] }));
@@ -41,7 +43,7 @@ function seededQueries(seed = 0xb186199) {
 }
 
 test("@craft seeded search agrees on home, directory and tool switcher", async ({ page }) => {
-  const cases = seededQueries();
+  const cases = seededQueries(Number(process.env.QA_SEED ?? 0xb186199));
   expect(siteTools).toHaveLength(44);
   for (const { path, open, input, hit } of surfaces) {
     await page.goto(path);
