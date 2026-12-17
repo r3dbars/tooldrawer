@@ -2,9 +2,7 @@
 // Owned by one instrumentation slice. Keep sorted. Max 63 chars, [a-z0-9_.].
 export default [
   "extras.add_advanced",
-  "extras.add_app_cursor",
   "extras.add_app_lmstudio",
-  "extras.add_app_vscode",
   "extras.add_close",
   "extras.add_copy_blocked",
   "extras.add_copy_cli",

@@ -62,8 +62,6 @@ function b64json(obj) {
 
 function deepLinks(mcpUrl) {
   return {
-    cursor: `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_NAME}&config=${b64json({ type: "http", url: mcpUrl })}`,
-    vscode: `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: MCP_NAME, type: "http", url: mcpUrl }))}`,
     lmstudio: `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url: mcpUrl }))}`,
   };
 }
@@ -555,10 +553,8 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
       <p class="step-tx"><span>If a tool doesn’t appear in chat, ask for its browser link.</span></p>
     </div>
     <div data-panel="code" id="panel-code" role="tabpanel" aria-label="Coding tools" hidden>
-      <p class="sub">Desktop apps</p>
+      <p class="sub">Desktop app</p>
       <div class="apps">
-        <a class="app" data-deeplink="cursor" href="${esc(DEEP_LINKS.cursor)}"><span class="app-ic">GB</span>Grok Build<small>Install</small></a>
-        <a class="app" data-deeplink="vscode" href="${esc(DEEP_LINKS.vscode)}"><span class="app-ic">VS</span>VS Code<small>Install</small></a>
         <a class="app" data-deeplink="lmstudio" href="${esc(DEEP_LINKS.lmstudio)}"><span class="app-ic">LM</span>LM Studio<small>Install</small></a>
       </div>
 

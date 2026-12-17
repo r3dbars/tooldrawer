@@ -458,3 +458,21 @@ test("a warm landing page shows the new year after New Year's Eve", async () => 
     Date.now = realNow;
   }
 });
+
+test("Kokoro patch serves exactly one layer of Brotli and no request credentials", async () => {
+  const url = "https://tooldrawer.app/voice/32c7d09e86ad.bin";
+  const bytes = readFileSync(new URL("../public/voice/32c7d09e86ad.br", import.meta.url));
+  const env = { ASSETS: { async fetch(req) {
+    assert.equal(req.url, url.replace(".bin", ".br"));
+    assert.equal(req.headers.has("cookie"), false);
+    return new Response(req.method === "HEAD" ? null : bytes);
+  } } };
+  for (const method of ["GET", "HEAD"]) {
+    const response = await worker.fetch(new Request(url, { method, headers: { cookie:"synthetic" } }), env);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-encoding"), "br");
+    assert.equal(response.headers.get("access-control-allow-origin"), "*");
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), method === "HEAD" ? Buffer.alloc(0) : bytes);
+  }
+  assert.equal((await worker.fetch(new Request(url), {})).status, 404);
+});

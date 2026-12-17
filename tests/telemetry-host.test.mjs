@@ -230,11 +230,11 @@ test("a refused play in the Grok card reports playback, an interruption does not
 });
 
 let mode;
-// The workerless iPhone card: the pinned script's createVoice(progress, signal,
+// The workerless iPhone card: the pinned script's createVoice(progress, signal, assets,
 // report) records reach engine.js through the port, like a worker's messages.
 test("the in-card voice passes engine records through the port and reports each failure once", async t => {
   mode = undefined;
-  const factory = (progress, signal, report) => async () => {
+  const factory = (progress, signal, assets, report) => async () => {
     report({ type: "td", kind: "model_load", model_id: "kokoro", stage: "start", ms: 0, fields: { backend: "javascript" } });
     const err = Object.assign(new TypeError(mode === "recorded" ? "Load failed" : "Graph failed"), { code: "fetch_failed" });
     if (mode === "recorded") {

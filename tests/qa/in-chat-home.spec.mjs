@@ -571,8 +571,19 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
   }
   // A tap on a pip lands where a rail click lands: the moment's panel, ready.
   const box = await pips.getByRole("link", { name: "Clean Audio" }).boundingBox();
-  expect(box.width).toBeGreaterThanOrEqual(24);
-  expect(box.height).toBeGreaterThanOrEqual(24);
+  // As wide as the row allows beside the longest name (42px at 390), and a thumb tall with its pad.
+  expect(box.width).toBeGreaterThanOrEqual(41);
+  expect(box.height).toBeGreaterThanOrEqual(34);
+  // A dot not reached yet stands out from the window at 3:1 or more.
+  const contrast = await page.evaluate(() => {
+    const rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number);
+    const lum = ([r, g, b]) => [r, g, b].map(v => (v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+      .reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0);
+    const dot = lum(rgb(getComputedStyle(document.querySelector("#pips li:last-child a"), "::before").backgroundColor));
+    const win = lum(rgb(getComputedStyle(document.documentElement).getPropertyValue("--col").trim().replace(/^#(..)(..)(..)$/, (_, r, g, b) => `rgb(${parseInt(r, 16)},${parseInt(g, 16)},${parseInt(b, 16)})`)));
+    return (Math.max(dot, win) + 0.05) / (Math.min(dot, win) + 0.05);
+  });
+  expect(contrast).toBeGreaterThanOrEqual(3);
   await pips.getByRole("link", { name: "Clean Audio" }).tap();
   await expect.poll(async () => (await story(page)).settled).toBe(true);
   const after = await story(page);

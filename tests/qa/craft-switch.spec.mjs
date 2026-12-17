@@ -18,12 +18,14 @@ function shuffled(seed) {
 
 for (const { width, height, scheme } of [
   { width: 320, height: 568, scheme: "dark" },
+  { width: 390, height: 844, scheme: "light" },
+  { width: 768, height: 840, scheme: "dark" },
   { width: 1440, height: 840, scheme: "light" },
 ]) {
   test("@craft shuffled switch keeps history and drafts at " + width, async ({ page }) => {
     test.setTimeout(180_000);
     expect(siteTools).toHaveLength(44);
-    const seed = 0xb186199 + width;
+    const seed = Number(process.env.QA_SEED ?? 0xb186199) + width;
     const { order, rnd } = shuffled(seed);
     const draft = "QA " + seed + " · Keep my draft 🪁.";
 

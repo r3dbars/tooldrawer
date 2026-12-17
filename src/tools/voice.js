@@ -167,9 +167,9 @@ export function createVoiceTool({
   let frameGeneration = 0;
   const engine = createEngine("voice", {
     allowIPhoneGPU: !restricted,
-    frame: restricted ? signal => {
+    frame: restricted ? (signal, assets) => {
       frameGeneration++;
-      return (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal, grokPhone()) : voiceFrame();
+      return (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal, grokPhone(), assets) : voiceFrame();
     } : null,
   });
 

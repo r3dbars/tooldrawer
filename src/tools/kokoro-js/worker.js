@@ -4,10 +4,11 @@ import { recordError, wasRecorded } from "./telemetry.js";
 
 // The same pinned script can run on a worker or inside a workerless iPhone
 // card. Keep the factory on its requesting script, never on the global object.
-// A card that forwards telemetry passes `report` (see forward.js).
+// A card may pass a retry map (`assets`) and, to forward telemetry, `report`
+// (see forward.js).
 if (typeof document !== "undefined") {
-  document.currentScript.createVoice = (progress, signal, report) =>
-    createVoiceRuntime((...args) => synthesizeInPage(...args, signal), progress, signal, report);
+  document.currentScript.createVoice = (progress, signal, assets, report) =>
+    createVoiceRuntime((...args) => synthesizeInPage(...args, signal), progress, signal, assets, report);
 } else {
   // A page that forwards telemetry sends `td: 1` with its request. Then each
   // record (see telemetry.js) arrives as its own {type:"td", ...} message, the
@@ -15,7 +16,7 @@ if (typeof document !== "undefined") {
   // crashes. Other pages see no change.
   let live = false;
   const report = record => { if (live) self.postMessage(record); };
-  const run = createVoiceRuntime(synthesize, progress => self.postMessage({ progress }), undefined, report);
+  const run = createVoiceRuntime(synthesize, progress => self.postMessage({ progress }), undefined, undefined, report);
   self.onmessage = async ({ data }) => {
     if (data?.td === 1) live = true;
     try {

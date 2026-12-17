@@ -18,6 +18,7 @@
     "qa": "playwright test --config=tests/qa/playwright.config.mjs",
     "qa:connectors": "npm run qa -- tests/qa/embedded.spec.mjs --grep @connectors",
     "qa:lab": "npm run qa -- --grep @lab",
+    "qa:fleet": "node scripts/fleet/run.mjs",
     "qa:voice:loop": "node scripts/voice-loop.mjs",
     "qa:voice:gate": "node scripts/voice-gate.mjs",
     "qa:voice": "node scripts/voice-qa.mjs",

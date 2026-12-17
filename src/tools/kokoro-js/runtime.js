@@ -1,3 +1,4 @@
+import { cachedKokoroQ8 } from "../kokoro-patch.js";
 import { cachedModel } from "../cached-model.js";
 import { parseModel } from "./model.js";
 import { phonemes, groups } from "./english.js";
@@ -43,7 +44,9 @@ function assetSpec(name) {
 // reader. Where Web Crypto is available, verify before parsing instead.
 // `load` is an optional loadRecorder for telemetry. It never changes the transfer.
 export async function downloadModel(spec, signal, progress, load) {
-  const response = await fetch(spec.url, {credentials:"omit", referrerPolicy:"no-referrer", signal});
+  const response = await fetch(spec.url, {
+    credentials:"omit", referrerPolicy:"no-referrer", signal, cache:spec.options.cache,
+  });
   if (!response.ok || !response.body)
     throw withCode(Error("Model download failed"), response.ok ? "not_supported" : undefined, response.status);
   const reader = response.body.getReader();
@@ -77,12 +80,13 @@ export async function downloadModel(spec, signal, progress, load) {
 // to the same original ONNX bytes, even in cards without Web Crypto.
 export async function compressedModel(spec, signal, progress, load) {
   const read = async url => {
-    if (progress && signal && globalThis.crypto?.subtle) return downloadModel({...spec, url}, signal, progress, load);
-    progress?.({phase:"buffered-download", compressed:url !== spec.url});
     // The opaque card may have only the browser HTTP cache. The gzip URL
     // includes its digest and native SRI still verifies the decoded model.
     const cache = url !== spec.url ? "force-cache" : "no-store";
-    return verifiedAsset({...spec, url, options:{...spec.options, cache}}, signal, load);
+    const request = {...spec, url, options:{...spec.options, cache}};
+    if (progress && signal && globalThis.crypto?.subtle) return downloadModel(request, signal, progress, load);
+    progress?.({phase:"buffered-download", compressed:url !== spec.url});
+    return verifiedAsset(request, signal, load);
   };
   try {
     return await read(spec.url + ".gz");
@@ -99,7 +103,7 @@ const assetLabel = name => name.startsWith("voices/") ? "voice" : name.startsWit
 
 // Only the weights pass `load`: their fetch, cache and verify stages make the
 // load timeline. Every asset tags its own failure with the asset label.
-async function asset(name, signal, progress, load) {
+async function fetchAsset(name, signal, progress, load) {
   const spec = assetSpec(name);
   const key = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + name;
   let missed = false;
@@ -123,6 +127,14 @@ async function asset(name, signal, progress, load) {
 }
 
 async function loadAsset(name, spec, signal, progress, load) {
+  if (name === "onnx/model_quantized.onnx") {
+    const rebuilt = await cachedKokoroQ8(files[name].sha256, globalThis, signal);
+    if (rebuilt) {
+      // Rebuilt from the cached FP32 model and a small verified patch.
+      load?.mark("fetch_done", {bytes_mb:rebuilt.length / 1e6, transfer:"cache"});
+      return rebuilt;
+    }
+  }
   if (files[name].gzip) return compressedModel(spec, signal, progress, load);
   if (progress) {
     if (signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, progress, load);
@@ -149,7 +161,7 @@ async function lexicon(signal) {
   const data = await cachedModel(key, LEXICON_OPTIONS.integrity, 4699401, signal, async () => {
     for (const host of LEXICON_HOSTS) {
       try {
-        const res = await fetch("https://" + host + LEXICON_PATH, { ...LEXICON_OPTIONS, signal, referrerPolicy:"no-referrer" });
+        const res = await fetch("https://" + host + LEXICON_PATH, { ...LEXICON_OPTIONS, cache:"force-cache", signal, referrerPolicy:"no-referrer" });
         if (res.ok) return new Uint8Array(await res.arrayBuffer());
         status = res.status;
       } catch (error) {
@@ -172,7 +184,24 @@ async function lexicon(signal) {
 
 // `report` is optional. When given, it receives bounded telemetry records
 // (see telemetry.js) for the page to forward. It never changes the result.
-export function createVoiceRuntime(synthesize, progress, signal, report) {
+export function createVoiceRuntime(synthesize, progress, signal, assets, report) {
+  // Only the workerless card passes a retry map. Never retain a pending
+  // promise (it belongs to the old signal), text, graph state or audio.
+  async function asset(name, onProgress, load) {
+    if (assets?.has(name)) {
+      const kept = assets.get(name);
+      if (load) {
+        load.mark("fetch_start");
+        load.mark("cache_hit");
+        load.mark("fetch_done", {bytes_mb:(kept?.length || 0) / 1e6, cache:true, transfer:"cache"});
+      }
+      return kept;
+    }
+    const value = name === "dictionary" ? await lexicon(signal) : await fetchAsset(name, signal, onProgress, load);
+    signal?.throwIfAborted();
+    assets?.set(name, value);
+    return value;
+  }
   let graph, vocab, dictionary, load, inferred = false;
   const voices = new Map();
   if (report) setTelemetrySink(report);
@@ -185,7 +214,7 @@ export function createVoiceRuntime(synthesize, progress, signal, report) {
       let download_ms, init_ms, decoded;
       load = loadRecorder("kokoro", {backend:"javascript"});
       const timeline = load;
-      const weights = asset("onnx/model_quantized.onnx", signal, progress, timeline).then(bytes => {
+      const weights = asset("onnx/model_quantized.onnx", progress, timeline).then(bytes => {
         const loaded = performance.now();
         download_ms = Math.round(loaded - started);
         let parsed;
@@ -200,14 +229,14 @@ export function createVoiceRuntime(synthesize, progress, signal, report) {
         return parsed;
       });
       if (!input.prepare && input.voice && !voices.has(input.voice)) {
-        voiceTask = asset("voices/" + input.voice + ".bin", signal);
+        voiceTask = asset("voices/" + input.voice + ".bin");
         voiceTask.catch(() => {});
       }
       try {
         const [model, tokens, dict] = await Promise.all([
           weights,
-          asset("tokenizer.json", signal),
-          lexicon(signal),
+          asset("tokenizer.json"),
+          asset("dictionary"),
         ]);
         try {
           vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
@@ -240,7 +269,7 @@ export function createVoiceRuntime(synthesize, progress, signal, report) {
 
   async function speak(text, voice, voiceTask, began) {
     if (!voices.has(voice)) {
-      const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin", signal));
+      const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin"));
       voices.set(voice, new Float32Array(voiceBytes.buffer));
     }
     const styles = voices.get(voice);

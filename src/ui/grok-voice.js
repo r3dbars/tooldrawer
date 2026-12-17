@@ -26,7 +26,7 @@ export function hintVoice() {
   }
 }
 
-async function inCard(signal) {
+async function inCard(signal, assets) {
   if (!factory) {
     const script = document.createElement("script");
     script.src = src;
@@ -71,7 +71,7 @@ async function inCard(signal) {
     if (record?.kind === "error" || record?.err) recorded++;
     post(record);
   };
-  const run = factory(progress => post({progress}), lifetime.signal, report);
+  const run = factory(progress => post({progress}), lifetime.signal, assets, report);
   const port = {
     async postMessage({input}) {
       const before = recorded;
@@ -98,8 +98,8 @@ async function inCard(signal) {
   return port;
 }
 
-export async function localWorker(signal, phone) {
-  if (phone) return inCard(signal);
+export async function localWorker(signal, phone, assets) {
+  if (phone) return inCard(signal, assets);
   const response = await fetch(src, {
     integrity, credentials: "omit", signal,
   }).catch(err => {

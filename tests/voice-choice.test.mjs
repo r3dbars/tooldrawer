@@ -271,3 +271,42 @@ test("a buffered integrity download survives 60 seconds but still times out", as
   await failed;
   assert.ok(device.workers[0].stopped);
 });
+
+test("in-card voice retries keep verified assets until clear, failure or idle expiry", async t => {
+  t.mock.timers.enable({apis:["setTimeout"]});
+  stub(t, {navigator:{value:{}}});
+  const ports = [];
+  const engine = createEngine("voice", {
+    frame(signal, assets) {
+      const port = {
+        assets,
+        postMessage() { assets.set("model", true); },
+        terminate() { this.stopped = true; },
+      };
+      ports.push(port);
+      return port;
+    },
+  });
+  async function interrupt(reason = null) {
+    const pending = assert.rejects(engine.run(voice), reason ? /bad model/ : {name:"AbortError"});
+    await flush();
+    const port = ports.at(-1);
+    port.onmessage({data:{started:true}});
+    if (reason) port.onmessage({data:{error:reason}});
+    else engine.cancel();
+    await pending;
+    assert.ok(port.stopped);
+    return port.assets;
+  }
+  const initial = await interrupt();
+  t.mock.timers.tick(59999);
+  assert.equal(await interrupt(), initial);
+  t.mock.timers.tick(60000);
+  const fresh = await interrupt();
+  assert.notEqual(fresh, initial);
+  engine.clear();
+  const cleared = await interrupt("bad model");
+  assert.notEqual(cleared, fresh);
+  assert.notEqual(await interrupt(), cleared);
+  engine.clear();
+});

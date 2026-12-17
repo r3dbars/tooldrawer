@@ -79,7 +79,7 @@ test("an engine-tagged stage wins so duplicate reports match", () => {
 test("the engine alone times the speech model load", () => {
   // One model_load timeline per load: createEngine("transcribe") times it.
   assert.doesNotMatch(source, /modelTimer/);
-  assert.match(source, /createEngine\("transcribe"\)/);
+  assert.match(source, /createEngine\("transcribe", \{ tool: "transcribe" \}\)/);
   const engine = readFileSync(new URL("../src/tools/engine.js", import.meta.url), "utf8");
   assert.match(engine, /kind === "transcribe" \? "moonshine"/);
   for (const stage of ["start", "first_infer", "cancelled", "fallback"]) assert.ok(engine.includes(`mark("${stage}"`), stage);

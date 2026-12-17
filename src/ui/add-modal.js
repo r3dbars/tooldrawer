@@ -86,10 +86,6 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     mcpUrlText.textContent = url;
     document.getElementById("connectorPrivacy").textContent = PRIVACY_TIP;
 
-    document.getElementById("lnkCursor").href =
-      `cursor://anysphere.cursor-deeplink/mcp/install?name=${MCP_NAME}&config=${b64json({ type: "http", url })}`;
-    document.getElementById("lnkVscode").href =
-      `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: MCP_NAME, type: "http", url }))}`;
     document.getElementById("lnkLmstudio").href =
       `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url }))}`;
 

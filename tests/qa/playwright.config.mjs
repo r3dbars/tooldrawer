@@ -23,7 +23,7 @@ export default defineConfig({
   use: {
     baseURL, channel: "chrome", actionTimeout: 10_000, navigationTimeout: 30_000,
     viewport: { width: 390, height: 844 }, hasTouch: true,
-    launchOptions: { args: ["--mute-audio", "--use-fake-device-for-media-stream"] },
+    launchOptions: { executablePath: process.env.QA_CHROME_PATH || undefined, args: ["--mute-audio", "--use-fake-device-for-media-stream"] },
     screenshot: "only-on-failure", trace: "retain-on-failure",
   },
 });
