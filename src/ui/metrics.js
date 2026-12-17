@@ -50,7 +50,18 @@ export function restoreArtifact(take) {
   }
 }
 
-let panelTicket;
+// Some embedded views expose getRandomValues but lack the secure-context UUID API.
+function newId() {
+  if (typeof __SITE_BUILD__ !== "undefined" || typeof crypto.randomUUID === "function")
+    return crypto.randomUUID();
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
+}
+
+let panelTicket, diagnosticButton, diagnosticStatus;
 export function acceptPanelTicket(value) {
   if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.[A-Za-z0-9+/]{43}=$/.test(value)) return;
   panelTicket = value;
@@ -124,8 +135,8 @@ function enable(on) {
     if (globalThis.document?.addEventListener)
       interactions ??= import("./interaction.js").then(m => m.install({ metric, reporting, flush }))
         .catch(() => { interactions = undefined; });
-    viewId = crypto.randomUUID();
-    visit = crypto.randomUUID();
+    viewId = newId();
+    visit = newId();
     if (!panel) {
       let prior;
       try { prior = JSON.parse(sessionStorage.getItem(key)); } catch {}
@@ -187,7 +198,7 @@ export function metric(event, action, data = {}) {
       ...data,
       missing_events: lost ? Math.min(10000, lost) : undefined,
       view_id: viewId, seq: ++seq,
-      id: crypto.randomUUID(),
+      id: newId(),
       visit,
       event,
       action,
@@ -237,6 +248,24 @@ export function startMetrics(page, embedded = false) {
   metric("page_viewed", page, visit && !panel ? { return_band: returnBand(localStorage) } : {});
 }
 
+const panelDisclosure = " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.";
+
+function syncPanelControls() {
+  for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = !!visit;
+  if (diagnosticButton) {
+    diagnosticButton.textContent = visit ? "Turn off diagnostics" : "Turn on diagnostics";
+    diagnosticStatus.textContent = visit ? "Diagnostics on" : "Diagnostics off";
+  }
+}
+
+function setPanelReporting(on) {
+  enable(on);
+  syncPanelControls();
+  if (on && !visit && diagnosticStatus) diagnosticStatus.textContent = "Couldn’t start diagnostics in this card.";
+  metric("page_viewed", "panel");
+  if (capabilities) metric("host", "connected", capabilities);
+}
+
 function showDiagnostics() {
   if (!panel || client !== "grok" || !panelTicket || document.getElementById("td-panel-diagnostics")) return;
   const details = document.createElement("details");
@@ -244,7 +273,13 @@ function showDiagnostics() {
   const summary = document.createElement("summary");
   summary.textContent = "Playback diagnostics";
   details.append(summary);
-  offerPanelMetrics(details);
+  diagnosticButton = document.createElement("button");
+  diagnosticButton.type = "button";
+  diagnosticButton.onclick = () => setPanelReporting(!visit);
+  diagnosticStatus = document.createElement("div");
+  diagnosticStatus.setAttribute("role","status");
+  details.append(panelDisclosure, diagnosticButton, diagnosticStatus);
+  syncPanelControls();
   const panels = document.getElementById("tool-panels");
   if (panels) panels.before(details);
   else document.body.prepend(details);
@@ -257,16 +292,8 @@ export function offerPanelMetrics(settings) {
   box.type = "checkbox";
   box.className = "td-panel-metrics";
   box.checked = !!visit;
-  box.onchange = () => {
-    enable(box.checked);
-    for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = !!visit;
-    metric("page_viewed", "panel");
-    if (capabilities) metric("host", "connected", capabilities);
-  };
-  label.append(
-    box,
-    " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.",
-  );
+  box.onchange = () => setPanelReporting(box.checked);
+  label.append(box, panelDisclosure);
   settings.append(label);
 }
 
@@ -313,7 +340,7 @@ export function begin(id, action, data = {}) {
   const active = visit;
   let run;
   try {
-    run = crypto.randomUUID();
+    run = newId();
   } catch {
     return () => {};
   }

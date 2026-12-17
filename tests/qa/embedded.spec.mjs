@@ -1633,6 +1633,7 @@ for (const stripped of [false, true]) test("@telemetry Grok Bot signed reports f
   (stripped ? "without result metadata" : "with result metadata"), async ({page,request}) => {
   const worker = await memoryWorker();
   await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {value:"iPhone"}));
+  if (stripped) await page.addInitScript(() => Object.defineProperty(crypto,"randomUUID",{value:undefined}));
   const result = await worker.offer(radio);
   const ticket = result._meta["tooldrawer/report"];
   if (stripped) delete result._meta;
@@ -1662,13 +1663,15 @@ for (const stripped of [false, true]) test("@telemetry Grok Bot signed reports f
   await expect(summary).toBeInViewport();
   expect((await summary.boundingBox()).y).toBeLessThan((await frame.locator("#v-reader").boundingBox()).y);
   await summary.click();
-  const consent = frame.getByRole("checkbox",{name:/Share tool use/});
-  await expect(consent).not.toBeChecked();
+  const consent = frame.getByRole("button",{name:"Turn on diagnostics"});
+  await expect(consent).toBeInViewport();
   expect(statuses).toEqual([]);
-  await consent.check();
+  await consent.tap();
+  await expect(frame.getByText("Diagnostics on",{exact:true})).toBeVisible();
   await frame.locator("#v-playBtn").click();
   await expect.poll(()=>worker.rows.some(r=>r.event==="td_playback" && r.properties.action==="started")).toBe(true);
-  await consent.uncheck();
+  await frame.getByRole("button",{name:"Turn off diagnostics"}).tap();
+  await expect(frame.getByText("Diagnostics off",{exact:true})).toBeVisible();
   const rows = worker.rows.filter(r=>r.event.startsWith("td_"));
   expect(rows.length).toBeGreaterThan(2);
   expect(rows.every(r=>r.properties.client==="grok" && r.properties.surface==="panel" && r.properties.platform==="ios")).toBe(true);

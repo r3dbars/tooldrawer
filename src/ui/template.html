@@ -112,8 +112,8 @@ button{font:inherit;color:inherit}
 
 #td-panel-diagnostics{margin:0 var(--pad) 12px;font-size:14px;line-height:1.45}
 #td-panel-diagnostics summary{cursor:pointer;padding:10px 0}
-#td-panel-diagnostics label{display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:8px 0}
-#td-panel-diagnostics input{flex:none;appearance:auto;width:20px;height:20px;margin:0}
+#td-panel-diagnostics button{display:block;width:100%;min-height:46px;margin:10px 0 4px;border:0;border-radius:12px;background:var(--text);color:var(--card);font:inherit;font-weight:600;cursor:pointer;touch-action:manipulation}
+#td-panel-diagnostics [role=status]{text-align:center;font-size:13px}
 /* Shared tool surface */
 .app{
   --pad:clamp(16px,4vw,26px);

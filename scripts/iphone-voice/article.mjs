@@ -160,7 +160,7 @@ function card(kind){
       .replaceAll("https://tooldrawer.app/api/events",root+"legacy")
       .replace("Playback diagnostics","River test · Playback diagnostics")
       .replace("<head>", `<head><script>
-        // Keep the test checkbox in view even when the host clips the card.
+        // Keep the test button in view even when the host clips the card.
         const ready = new MutationObserver(() => {
           const box = document.getElementById("td-panel-diagnostics");
           if (!box) return;
