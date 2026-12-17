@@ -204,7 +204,7 @@
 .recording .tx #tx-cancel{color:white;min-height:48px;font:600 15px var(--sans)}
 .tx-actions .stop,.recording :is(#tx-pickBtn,#tx-formats,.tx-size,.tx-actions .start),
 .app:not(.recording) .tx-sub,.tx:has(#tx-result:not([hidden])) :is(.tx-size,#tx-sampleBtn),
-.app:not(.recording) .tx:has(#tx-result:not([hidden])) .tx-screen{display:none}
+.app:not(.recording) .tx:has(#tx-result:not([hidden])) .tx-screen:has(.tx-intake-copy){display:none}
 .recording .tx-actions .stop{display:inline}
 .recording .tx #tx-result{display:none}
 .tx-edit-actions{display:flex;gap:12px;flex-wrap:wrap;justify-content:flex-end}
@@ -227,7 +227,7 @@
 .tx-seek input::-moz-range-thumb{width:5px;height:42px;border:none;border-radius:4px;background:#ff632b}
 .tx-seek input:active::-webkit-slider-thumb{transform:scaleX(1.55)}
 #tx-draft{padding:12px;background:var(--field);border-radius:12px}
-.tx:has(#tx-progDeck:not([hidden])) :is(.tx-screen,.tx-size){display:none}
+.tx:has(#tx-progDeck:not([hidden])) .tx-screen:has(.tx-intake-copy){display:none}
 .tx .tx-status-deck{background:linear-gradient(155deg,#37177d,#5424df);color:white}
 .tx-status-deck .ghost{color:white;font-size:14px}
 .tx-status-deck .deck-prog{height:5px;background:#ffffff36}

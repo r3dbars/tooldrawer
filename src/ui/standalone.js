@@ -1,55 +1,25 @@
 import { boot } from "./app.js";
-let active, storageEl, storageDetails, guideEl;
-
-// Keep the full guide available without JS. Fold audio guides below the player once it loads.
-function foldAudioGuide(guide) {
-  if (!["voice", "transcribe", "youtube"].includes(guide.dataset.tool)) return;
-  const heading = guide.querySelector(":scope > h2");
-  if (!heading) return;
-  const details = document.createElement("details");
-  const summary = document.createElement("summary");
-  summary.append(heading);
-  details.append(summary, ...guide.childNodes);
-  guide.append(details);
-}
+// Help and keyboard actions share a deferred bundle, separate from model code.
+const enhancements = import("./craft/commands.js").catch(() => null);
+let active;
 
 // The first guide is server-rendered. Fetch other guides only on a switch.
 async function syncPage(id, name) {
   active = id;
-  storageEl ??= document.querySelector("#standaloneBar .sb-left");
-  if (storageEl) {
-    const parent = storageEl.parentElement;
-    const audio = id === "voice" || id === "transcribe" || id === "youtube";
-    if (audio && parent?.tagName === "DETAILS") {
-      parent.open = false;
-    } else if (audio) {
-      if (!storageDetails) {
-        storageDetails = document.createElement("details");
-        const summary = document.createElement("summary");
-        summary.textContent = "Storage";
-        storageDetails.append(summary);
-      }
-      // Reopen the audio tools with Storage collapsed, like a freshly built expander.
-      storageDetails.open = false;
-      storageEl.replaceWith(storageDetails);
-      storageDetails.append(storageEl);
-    } else if (parent?.tagName === "DETAILS") {
-      parent.replaceWith(storageEl);
-    }
-  }
-  const guide = (guideEl ??= document.getElementById("tool-guide"));
+  const guide = document.getElementById("tool-guide");
   if (!guide) return;
-  guide.hidden = guide.dataset.tool !== id;
-  if (!guide.hidden) return foldAudioGuide(guide);
-  const src = "/guides.js?v=__GUIDE_VERSION__";
-  const module = await import(src).catch(() => null);
-  if (active !== id) return;
-  if (!module) {
-    document.title = id + " | ToolDrawer";
-    return;
+  guide.hidden = true;
+  if (guide.dataset.tool !== id) {
+    const src = "/guides.js?v=__GUIDE_VERSION__";
+    const module = await import(src).catch(() => null);
+    if (active !== id) return;
+    if (module) module.updateGuide(guide, id, name);
+    else document.title = id + " | ToolDrawer";
   }
-  module.updateGuide(guide, id, name);
-  foldAudioGuide(guide);
+  const controls = await enhancements;
+  if (active !== id) return;
+  guide.hidden = guide.dataset.tool !== id;
+  controls?.layoutGuide(id, guide);
 }
 
 async function mountTabAudio(options) {
@@ -106,5 +76,4 @@ boot(null, { syncPage, mountTabAudio, installAddDialog,
   loadSiteSearch: () => import("./atelier/switch-search.js"),
 });
 
-// Optional enhancements load after the working panel, independently of model code.
-import("./craft/commands.js").then(({ install }) => install()).catch(() => {});
+enhancements.then(module => module?.install()).catch(() => {});

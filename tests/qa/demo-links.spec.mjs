@@ -18,7 +18,7 @@ const idle = (page, id) => {
       if (player) expect(player.paused && !player.src.startsWith("blob:"), "no automatic speech").toBe(true);
     },
     transcribe: async (requests) => {
-      await expect(page.locator("#tx-sampleBtn")).toHaveText("Try the 5-second podcast sample");
+      await expect(page.locator("#tx-sampleBtn")).toHaveText("Try a podcast sample");
       await expect(page.locator("#tx-sampleBtn")).toBeEnabled();
       await expect(page.locator("#tx-output")).toBeEmpty();
       expect(requests).not.toContain("/examples/podcast.mp3");
@@ -65,7 +65,7 @@ test("@example @clean-audio the homepage clip produces a playable cleaned WAV", 
 test("@example the sample follows history and switching between tools", async ({ page }) => {
   await page.goto("/transcribe#example");
   const sample = page.locator("#tx-sampleBtn");
-  await expect(sample).toHaveText("Try the 5-second podcast sample");
+  await expect(sample).toHaveText("Try a podcast sample");
   for (const name of ["Background Remover", "Speech to Text"]) {
     await page.locator("#toolSwitch").click();
     await page.locator("#drawerSearch").fill(name);
@@ -73,8 +73,8 @@ test("@example the sample follows history and switching between tools", async ({
     await expect(page.locator("#toolSwitchName")).toHaveText(name);
     expect(new URL(page.url()).hash).toBe("");
   }
-  await expect(sample).toHaveText("Try an 11-second sample");
+  await expect(sample).toHaveText("Try a sample");
   await page.goBack();
   await page.goBack();
-  await expect(sample).toHaveText("Try the 5-second podcast sample");
+  await expect(sample).toHaveText("Try a podcast sample");
 });

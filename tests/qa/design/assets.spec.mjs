@@ -55,7 +55,7 @@ test("@design @mobile home search opens Transcribe without fonts or WebP at 390p
   await onScreen(page, card);
   await card.tap();
   await expect(page).toHaveURL("/transcribe");
-  await checkFileControls(page, page.locator('main[data-panel="transcribe"]'), "Choose audio");
+  await checkFileControls(page, page.locator('main[data-panel="transcribe"]'), "Choose file");
   expect(models).toEqual([]);
 });
 

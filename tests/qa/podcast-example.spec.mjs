@@ -8,7 +8,7 @@ test("@transcribe /transcribe#example transcribes the podcast clip as plain text
   });
   await page.goto("/transcribe#example");
   const sample = page.locator("#tx-sampleBtn");
-  await expect(sample).toHaveText("Try the 5-second podcast sample");
+  await expect(sample).toHaveText("Try a podcast sample");
   await sample.click();
 
   const output = page.locator("#tx-output");

@@ -108,11 +108,18 @@ test("@site @desktop keyboard search, switch through all six website apps and es
     await expect(page.locator("main:visible")).toHaveCount(1);
     await expect(page.locator("#toolSwitchName")).toHaveText(websiteApps[tool.id]);
     await expect(page.locator("#intro h1")).toHaveAccessibleName(websiteApps[tool.id]);
-    const icon = page.locator("#toolSwitchIcon img");
-    await expect(icon).toHaveAttribute("src", "/art/flat/" + tool.id + ".svg");
-    await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
-    await expect(page.locator("#tool-guide")).toHaveAttribute("data-tool", tool.id);
-    await expect(page.locator("#tool-guide")).toBeVisible();
+    const guide = page.locator("#tool-guide");
+    await expect(guide).toHaveAttribute("data-tool", tool.id);
+    if (tool.id === "transcribe") {
+      await expect(page.locator("#toolSwitchIcon svg")).toBeVisible();
+      await expect(guide).toBeHidden();
+      await expect(page.getByRole("button", { name: "How it works" })).toBeVisible();
+    } else {
+      const icon = page.locator("#toolSwitchIcon img");
+      await expect(icon).toHaveAttribute("src", "/art/flat/" + tool.id + ".svg");
+      await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
+      await expect(guide).toBeVisible();
+    }
   }
   await page.locator("#toolSwitch").click();
   await page.keyboard.press("Escape");
@@ -147,8 +154,11 @@ test("@transcribe @mic denied permission then simulated recording and stop", asy
   await record.click();
   await expect(page.locator("#tx-err")).toBeVisible();
   await context.grantPermissions(["microphone"]);
+  await page.evaluate(() => document.fonts.ready);
+  const start = await record.boundingBox();
   await record.click();
   await expect(record).toHaveAccessibleName("Stop recording");
+  expect(await record.boundingBox()).toEqual(start);
   await expect(page.locator("#tx-recTime")).not.toHaveText("0:00");
   await record.click();
   await expect(record).toHaveAccessibleName("Start recording");

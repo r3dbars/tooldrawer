@@ -3,6 +3,7 @@ import { glyph } from "./glyph.js";
 import { shortcutsFor } from "./shortcuts.js";
 import { installFeedback } from "./feedback.js";
 import { installSkip } from "./skip.js";
+export { layoutGuide } from "./guide.js";
 
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const shortcut = mod + " ⇧ K";
@@ -111,6 +112,8 @@ export function install() {
       items.push({
         name: "How to use this tool",
         run() {
+          const help = guide.closest("dialog");
+          if (help) return help.showModal();
           const details = guide.querySelector(":scope > details");
           if (details) details.open = true;
           const title = guide.querySelector("summary,h2") || guide;

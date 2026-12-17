@@ -1,3 +1,4 @@
+import { transcribe as transcriptIcon } from "./atelier/icons.json";
 import { browseTools } from "./browse-tools.js";
 import { opened, startMetrics, metric, outcome, reporting } from "./metrics.js";
 import { classifyIntent } from "../tools/intent-category.js";
@@ -435,7 +436,7 @@ function syncSwitcher(tabId) {
   switchNameEl.textContent = def.label;
   introEl.querySelector("h1").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = narration || tabId === "transcribe" || tabId === "youtube" ? "" : def.blurb + ".";
-  switchIconEl.innerHTML = toolIcon(def.id);
+  switchIconEl.innerHTML = site && tabId === "transcribe" ? transcriptIcon : toolIcon(def.id);
   const ready = TOOL_REGISTRY.length;
   switchBtn.setAttribute(
     "aria-label",

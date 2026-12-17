@@ -51,7 +51,7 @@ export function actionsFor(panel) {
   const draft = root.querySelector(".studio .intake textarea");
   if (!draft?.value && !root.querySelector(".studio .filename")?.textContent && pick)
     add(pick.getAttribute("aria-label") || "Choose a file", pick);
-  if (root.querySelector("#tx-result")?.hidden) add("Choose audio", root.querySelector("#tx-pickBtn"));
+  if (root.querySelector("#tx-result")?.hidden) add("Choose file", root.querySelector("#tx-pickBtn"));
   for (const b of root.querySelectorAll(".tx-next > button")) {
     const name = NEXT[b.textContent.trim()];
     if (name) add(name, b);

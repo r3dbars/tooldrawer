@@ -14,9 +14,16 @@ test("@transcribe @design Speech to Text progress stays neutral with a gold fill
   let held;
   await page.route("**/examples/jfk.wav", route => { held = route; });
   await page.goto("/transcribe");
+  await page.evaluate(() => document.fonts.ready);
+  const keys = page.locator("#tx-drop .transport");
+  const row = await keys.boundingBox();
   await page.locator("#tx-sampleBtn").click();
   const deck = page.locator("#tx-progDeck");
   await expect(deck).toBeVisible();
+  await expect(keys).toBeHidden();
+  const progress = await deck.boundingBox();
+  expect(progress.y).toBeGreaterThanOrEqual(row.y);
+  expect(progress.y + progress.height).toBeLessThanOrEqual(row.y + row.height);
 
   const expected = {
     light: { bg: "rgb(245, 245, 245)", ink: "rgb(23, 23, 23)", track: "rgb(212, 212, 212)", fill: "rgb(167, 122, 8)" },

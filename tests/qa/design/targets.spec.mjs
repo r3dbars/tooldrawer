@@ -56,7 +56,7 @@ for (const { id, path } of DRAWERS) {
 
 test("@transcribe @mobile 320px audio controls are reachable and separate", async ({ page }) => {
   await page.goto("/transcribe");
-  await expect(page.getByRole("button", { name: /choose.*audio/i })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Choose file" })).toHaveCount(1);
   for (const selector of ["#tx-pickBtn", "#tx-recBtn"]) {
     await checkTarget(page.locator(selector));
   }

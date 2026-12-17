@@ -71,11 +71,16 @@ test("@site Storage starts collapsed each time Text to Speech is reopened", asyn
   await page.locator("#standaloneBar summary").click();
   await expect(clear).toBeVisible();
   await switchTool(page, "transcribe");
-  await expect(storage).toHaveCount(1);
+  await expect(storage).toHaveCount(0);
   await expect(clear).toBeHidden();
-  await storage.locator("summary").click();
+  const help = page.getByRole("button", { name: "How it works" });
+  await help.click();
+  await expect(page.getByRole("dialog", { name: "How it works" })).toContainText("about 50 MB");
   await expect(clear).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(help).toBeFocused();
   await switchTool(page, "voice");
+  await expect(help).toBeHidden();
   await expect(clear).toBeHidden();
   await switchTool(page, "cutout");
   await expect(storage).toHaveCount(0);

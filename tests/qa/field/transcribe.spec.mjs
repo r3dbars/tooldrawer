@@ -32,8 +32,12 @@ test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the t
 
 test("@transcribe web transcript offers only Copy and Download TXT", async ({ page }) => {
   await page.goto("/transcribe");
+  const record = page.locator("#tx-recBtn");
+  await page.evaluate(() => document.fonts.ready);
+  const original = await record.boundingBox();
   await page.locator("#tx-sampleBtn").tap();
   await expect(page.locator("#tx-output")).toContainText(/my fellow Americans.*what you can do for your country/i, { timeout: 120_000 });
+  expect(await record.boundingBox()).toEqual(original);
   const result = page.locator("#tx-result");
   await expect(result.getByRole("button")).toHaveText(["Copy", "Download TXT"], { useInnerText: true });
   await expect(result.getByRole("textbox")).toHaveCount(0);
@@ -43,4 +47,21 @@ test("@transcribe web transcript offers only Copy and Download TXT", async ({ pa
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(text);
   const txt = await download(page, page.locator("#tx-txtBtn"), /-transcript\.txt$/);
   expect(txt.toString()).toBe(text + "\n");
+});
+
+test("@transcribe @mobile file and mic come before the sample and help", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/transcribe");
+  const panel = page.getByRole("main");
+  await expect(panel.getByRole("button")).toHaveText(["Choose file", "Record", "Try a sample"], { useInnerText: true });
+  await expect(panel.getByText(/English audio or video/)).toBeVisible();
+  await expect(panel.getByText(/Audio stays on this device/)).toBeVisible();
+  await expect(page.locator("summary:visible, .tx-size:visible, #cacheInfo:visible")).toHaveCount(0);
+  const help = page.getByRole("button", { name: "How it works" });
+  await help.click();
+  const dialog = page.getByRole("dialog", { name: "How it works" });
+  await expect(dialog.getByText(/downloads a speech model/)).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Clear cache" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(help).toBeFocused();
 });
