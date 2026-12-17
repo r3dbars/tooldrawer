@@ -1,3 +1,5 @@
+import { keepOriginalKokoro, ORIGINAL_KOKORO_PARAM } from "./kokoro-original-guard.js";
+
 // Sandboxed chats can give the child an opaque origin, even when its HTTPS
 // URL is allowed. Bootstrap with an empty port, never a draft. Require proof
 // of the random fragment on that port before the engine may receive inputs.
@@ -9,7 +11,8 @@ export function voiceFrame() {
   frame.referrerPolicy = "no-referrer";
   const opaque = self.origin === "null";
   const nonce = opaque ? crypto.getRandomValues(new Uint32Array(4)).join("-") : "";
-  frame.src = origin + "/voice-engine.html" + (opaque ? "#" + nonce : "");
+  frame.src = origin + "/voice-engine.html" + (keepOriginalKokoro() ? "?" + ORIGINAL_KOKORO_PARAM : "") +
+    (opaque ? "#" + nonce : "");
   const { port1, port2 } = new MessageChannel();
   let connected = false;
   const channel = {

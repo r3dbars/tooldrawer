@@ -18,7 +18,9 @@ export async function cachedKokoroQ8(target, scope, signal, stats) {
   try {
     const cache = await scope.caches?.open("transformers-cache");
     const base = await cache?.match("https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model.onnx");
-    if (!base?.ok || !base.body) return;
+    // Decoded compact weights differ from the original FP32 file the patch
+    // expects. Skip them here instead of reading 326 MB to fail the digest.
+    if (!base?.ok || !base.body || base.headers.has("x-tooldrawer-decoded")) return;
     reader = base.body.getReader();
     signal?.throwIfAborted();
     signal?.addEventListener("abort", cancel, {once:true});

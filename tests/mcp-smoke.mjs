@@ -477,7 +477,8 @@ assert(current?.uri === uiUri && current.mimeType === UI_MIME, "resources/read m
 const currentHtml = current.text || "";
 assert(currentHtml.includes(iconSvg) && currentHtml.includes('href="#td-mark"'), "Missing embedded ToolDrawer artwork");
 assert(currentHtml.length > 500, "UI resource HTML unexpectedly short");
-assert(Buffer.byteLength(currentHtml) < 535_000, "Embedded UI must stay under 535000 bytes");
+// 540 KB since the compact Kokoro decoder (see tests/perf-build-bundle.test.mjs).
+assert(Buffer.byteLength(currentHtml) < 540_000, "Embedded UI must stay under 540000 bytes");
 assert(
   /<script\b[^>]*>\s*[^\s<]/i.test(currentHtml) && !/<script\b[^>]*\ssrc\s*=/i.test(currentHtml),
   "Embedded UI must keep scripts inline"

@@ -134,7 +134,8 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
 
   // Self-contained chat documents stay well under host budget with valid compressed CSS and inline JS.
   for (const [name, html] of [["UI_HTML", gen.UI_HTML], ["DIRECTORY_HTML", gen.DIRECTORY_HTML]]) {
-    assert.ok(Buffer.byteLength(html) < 535_000, `${name} exceeds 535 KB budget`);
+    // 540 KB since the compact Kokoro decoder (about 6 KB inline, ~270 MB less to download).
+    assert.ok(Buffer.byteLength(html) < 540_000, `${name} exceeds 540 KB budget`);
     assert.ok(!/<script\b[^>]*\ssrc\s*=/i.test(html), `${name} must not have external scripts`);
     const b64 = html.match(/atob\("([^"]+)"\)/)?.[1];
     assert.ok(b64, `${name} missing compressed CSS payload`);

@@ -63,7 +63,7 @@ function fmt(s) {
   return fmtSec(wholeSec(s));
 }
 
-const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "transfer_kb", "mirror_fallback", "threads"];
+const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "decode_ms", "transfer_kb", "mirror_fallback", "compact", "threads"];
 
 function mulberry32(a) {
   a = ((a | 0) + 0x6d2b79f5) | 0;
@@ -276,8 +276,8 @@ export function createVoiceTool({
       <button type="button" class="ghost" id="v-options" aria-controls="v-model" aria-expanded="false" hidden>Advanced settings</button>
       <select id="v-model" aria-label="Voice model and download size" hidden>
         <option value="auto">Choose automatically</option>
-        <option value="fast">WebGPU · 326 MB</option>
-        <option value="small">CPU · 92 MB</option>
+        <option value="fast">WebGPU · 32 MB</option>
+        <option value="small">CPU · 35 MB</option>
       </select>
     </details>
 
@@ -1174,6 +1174,7 @@ export function createVoiceTool({
 
   function reportLoading(event = {}) {
     if (preparation?.background && (activeTake || isSynth || scriptId())) return;
+    // Progress counts decoded model bytes, even for a compact download.
     const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.gpu ? 326 : 92)));
     const label = event.phase === "fallback" ? "Trying another way…" :
       event.phase === "buffered-download" ? (event.compressed ? "Loading voice · 62 MB…" : "Loading voice · 92 MB…") :

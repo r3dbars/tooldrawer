@@ -8,7 +8,9 @@ import models from "../src/tools/model-files.json" with { type: "json" };
 const quick = process.argv.includes("--verify");
 const cache = !quick && process.argv.includes("--cache");
 if (cache) await mkdir("dist/qa-models", { recursive: true });
-const files = Object.values(models).flatMap(m => Object.entries(m.files));
+// Compact Kokoro files are separate immutable objects with their own hashes.
+const files = Object.values(models).flatMap(m => Object.entries(m.files)).flatMap(([name, file]) =>
+  file.compact ? [[name, file], [name + " (compact)", { ...file.compact, gzip: undefined }]] : [[name, file]]);
 // Check both immutable representations before every release. Full downloads
 // exercise the preferred URL and verify the original decoded blocks and hash.
 const queue = files.flatMap(([name, file]) => {

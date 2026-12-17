@@ -1811,6 +1811,10 @@ test("@mcp @voice cached Kokoro converts once and the next card reuses verified 
       if (corrupt) return route.fulfill({headers:{"access-control-allow-origin":"*"},body:"broken"});
       return route.fulfill({status:302,headers:{"access-control-allow-origin":"*",location:baseURL+new URL(route.request().url()).pathname}});
     });
+    // Exact Q8 parity: keep the lossy compact download out of this test.
+    const compactUrls = [fp, q8].map(f => "https://models.tooldrawer.app/v1/" + f.compact.sha256 + ".bin");
+    await context.route(url => compactUrls.includes(url.href),
+      route => route.fulfill({status:404, headers:{"access-control-allow-origin":"*"}}));
     context.on("request", req => {
       if (req.url().startsWith("https:") && ([fp,q8].some(f=>req.url().includes(f.sha256)) ||
           req.url().startsWith(key))) weights.push(req.url());

@@ -16,7 +16,7 @@ export function downloadHint(tool) {
     Tesseract: "Scans · ~3 MB English model",
     "OR-MBG": "Model · ~44 MB",
     "Whisper Tiny": "Model · ~43 MB",
-    "Kokoro 82M": "Model · 92 MB",
+    "Kokoro 82M": "Model · 35 MB",
   })[tool.model];
 }
 

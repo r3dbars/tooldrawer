@@ -1,4 +1,6 @@
 import { cachedKokoroQ8 } from "./kokoro-patch.js";
+import { decodeKokoroCompact } from "./kokoro-compact.js";
+import { keepOriginalKokoro } from "./kokoro-original-guard.js";
 import { packVoice } from "./voice-pcm.js";
 import { installDelivery } from "./delivery.js";
 import modelFiles from "./model-files.json" with { type: "json" };
@@ -114,6 +116,8 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       lastUpdate = t ?? now();
       progress({ phase: "download", mb: totalBytes / 1e6, gpu });
     }
+    // Delivery reports a compact download through the same per-file counts.
+    if (startTransfer) startTransfer.progress = p => options.progress_callback(p);
     const options = {
       device: gpu ? "webgpu" : "wasm",
       // Both fp16 variants generated NaNs and unintelligible audio on Metal.
@@ -130,9 +134,13 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       },
     };
     const initStart = now();
-    model = voice
-      ? await lib.KokoroTTS.from_pretrained(org + kokoroId, options)
-      : await lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options);
+    try {
+      model = voice
+        ? await lib.KokoroTTS.from_pretrained(org + kokoroId, options)
+        : await lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options);
+    } finally {
+      if (startTransfer) startTransfer.progress = null;
+    }
     await settle?.();
     stats.init_ms = now() - initStart;
     flush();
@@ -191,9 +199,13 @@ const compactBlobs = new WeakMap();
 export function makeWorker(compact) {
   let blob = compact ? compactBlobs.get(compact) : defaultBlob;
   if (!blob) {
+    // Pass the compact decoder, or the reason this page keeps the original
+    // files. Name each serialized function directly so the chat build leaves
+    // its source intact (see scripts/compact-chat.mjs).
     blob = new Blob([`const files = ${JSON.stringify(modelFiles)};
     const stats = {};
-    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()});
+    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()},${
+      keepOriginalKokoro() ? '"guard"' : decodeKokoroCompact.toString()});
     (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`], { type: "text/javascript" });
     compact ? compactBlobs.set(compact, blob) : (defaultBlob = blob);
   }
@@ -210,6 +222,7 @@ export function makeWorker(compact) {
 let directTransfer;
 
 export function directRuntime(compact) {
-  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self, undefined, cachedKokoroQ8);
+  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self, undefined, cachedKokoroQ8,
+    keepOriginalKokoro() ? "guard" : decodeKokoroCompact);
   return createRuntime(modelFiles, directTransfer, packVoice, compact);
 }
