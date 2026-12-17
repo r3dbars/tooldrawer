@@ -1,3 +1,4 @@
+import { validTicket } from "./panel-ticket.js";
 import { intentCategories } from "../tools/intent-category.js";
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 import { TOOLS_CATALOG } from "./catalog.js";
@@ -1099,12 +1100,15 @@ function isAllowedPanelOrigin(raw, origin) {
   return cachedPanelOriginsSet.has(origin);
 }
 
-export async function collect(request, env, ctx) {
+export async function collect(request, env, ctx, card = false) {
   if (env?.APP_METRICS !== "on") return new Response(null, { status: 404, headers: NO_STORE_HEADERS });
   const origin = request.headers.get("origin");
-  if (!origin || origin === "null") return new Response(null, { status: 403, headers: NO_STORE_HEADERS });
-  const panel = !sameOrigin(request.url, origin);
-  if (panel && (!origin.startsWith("https://") || !isAllowedPanelOrigin(env.PANEL_ORIGINS, origin))) {
+  if (card && (request.method !== "POST" ||
+      !["null", "https://grok.com"].includes(origin) && !/^sand-mcp-app:\/\/[a-z0-9.-]*$/i.test(origin)))
+    return new Response(null, {status:403, headers:NO_STORE_HEADERS});
+  if (!card && (!origin || origin === "null")) return new Response(null, { status: 403, headers: NO_STORE_HEADERS });
+  const panel = card || !sameOrigin(request.url, origin);
+  if (!card && panel && (!origin.startsWith("https://") || !isAllowedPanelOrigin(env.PANEL_ORIGINS, origin))) {
     return new Response(null, { status: 403, headers: NO_STORE_HEADERS });
   }
   const method = request.method;
@@ -1123,7 +1127,9 @@ export async function collect(request, env, ctx) {
   }
   const headers = { "Cache-Control": "no-store", Vary: "Origin", "Access-Control-Allow-Origin": origin };
   if (method !== "POST") return new Response(null, { status: 405, headers });
-  if (request.headers.get("content-type") !== "application/json") return new Response(null, { status: 415, headers });
+  const type = request.headers.get("content-type");
+  if (card ? !/^text\/plain(?:;\s*charset=utf-8)?$/i.test(type) : type !== "application/json")
+    return new Response(null, { status: 415, headers });
   if (!env.EVENT_LIMIT && env.RELEASE_SHA) return new Response(null, { status: 503, headers });
   if (
     env.EVENT_LIMIT &&
@@ -1168,12 +1174,15 @@ export async function collect(request, env, ctx) {
       }
       text = utf8Decoder.decode(buf.subarray(0, bytes));
     }
-    const events = JSON.parse(text);
+    const payload = JSON.parse(text);
+    if (card && !await validTicket(env.MCP_SESSION_KEY, payload?.ticket))
+      return new Response(null, {status:403, headers});
+    const events = card ? payload.events : payload;
     if (!Array.isArray(events) || !events.length || events.length > 8) return new Response(null, { status: 400, headers });
     const accepted = [];
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
-      if (e && typeof e === "object" && (e.surface === "panel") === panel && validEvent(e)) {
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || e.client === "grok") && validEvent(e)) {
         accepted.push(e);
       }
     }

@@ -1,4 +1,6 @@
 // Disposable, single-tool MCP fixture. Only the fixed article and built player are served.
+import { collect, validEvent } from "../../src/worker/observability.js";
+import { issueTicket } from "../../src/worker/panel-ticket.js";
 import { inlineCard } from "./inline-card.mjs";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -16,6 +18,9 @@ if(!/^\/[0-9a-f-]{36}\/$/.test(prefix)) throw Error("Invalid test URL");
 const expiry = restore ? statSync(link).mtimeMs+7200000 : Date.now()+7200000;
 if (expiry<=Date.now()) throw Error("Article test expired");
 const inline = process.argv.includes("--inline");
+const diagnostics = process.argv.includes("--diagnostics");
+const secret = randomUUID() + randomUUID();
+if (diagnostics && !process.argv.includes("--integrated")) throw Error("Use --integrated for diagnostics");
 const integrated = process.argv.includes("--integrated");
 const enginePath = Object.keys(CHUNKS).find(path => /^\/kokoro-local-[a-f0-9]{12}\.js$/.test(path));
 if (integrated && (!enginePath || inline || process.argv.includes("--recording"))) throw Error("Use the integrated player alone");
@@ -148,6 +153,14 @@ function observe(url,ending,recording) {
 function card(kind){
   // Only the origin changes. Keep the production SRI digest on the test script.
   const html = integrated ? UI_HTML.replaceAll("https://tooldrawer.app"+enginePath,root+enginePath.slice(1)) : UI_HTML;
+  if (diagnostics) {
+    if (!html.includes("https://tooldrawer.app/api/panel-events")) throw Error("Rebuild the player");
+    return html.replaceAll("https://tooldrawer.app/api/panel-events",root+"reports")
+      .replaceAll("https://tooldrawer.app/api/events",root+"legacy")
+      .replace("Playback diagnostics","River test · Playback diagnostics")
+      .replace(/ Share tool use, button,[^"]*?No files or chat content\./,
+        " Share test actions and playback status with the test Mac only. No text or audio.");
+  }
   return html.replace("<head>",()=>"<head><script>("+observe.toString()+")("+JSON.stringify(root+kind)+",\"The children plan to return next year.\","+JSON.stringify(kind==="card" && audio ? root+"river.m4a" : null)+")</script>");
 }
 const embedded=inline ? inlineCard(article,root+"card") : card("card");
@@ -203,6 +216,26 @@ const server=createServer(async(req,res)=>{
     res.setHeader("Content-Type","text/html;charset=utf-8");
     return res.end(path==="listen"?listen:card("browser"));
   }
+  if (diagnostics && path === "reports" && req.method === "POST") {
+    try {
+      let body = "";
+      for await (const chunk of req) {
+        body += chunk;
+        if (body.length > 8192) return reject(413);
+      }
+      const origin = req.headers.origin ?? "";
+      const response = await collect(new Request(root+"reports", {method:"POST",body,
+        headers:{origin,"content-type":req.headers["content-type"] || ""}}),
+        {APP_METRICS:"on", MCP_SESSION_KEY:secret, PROBE:"smoke"}, {waitUntil(){}}, true);
+      log("diagnostics", /iPhone/.test(req.headers["user-agent"]), response.status,
+        origin === "null" ? "opaque" : origin.startsWith("sand-mcp-app:") ? "sandbox" : origin ? "other" : "absent");
+      if (response.ok) for (const e of JSON.parse(body).events)
+        if (e?.client === "grok" && e.surface === "panel" && validEvent(e)) log("accepted", e.event, e.action);
+      res.writeHead(response.status,Object.fromEntries(response.headers));
+      return res.end();
+    } catch { return reject(400); }
+  }
+  if (diagnostics && path !== "mcp") return reject();
   if(!["mcp","card","browser"].includes(path))return reject();
   res.setHeader("Access-Control-Allow-Origin","*");
   if(req.method==="OPTIONS")return res.writeHead(204,{"Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"Content-Type, MCP-Protocol-Version, MCP-Session-Id, Accept"}).end();
@@ -220,7 +253,9 @@ const server=createServer(async(req,res)=>{
     const {id,method,params}=message;
     if(id==null)return reject(202);
     if(!["string","number"].includes(typeof id))return reject(400);
-    const data=rpc(method,params||{});
+    let data=rpc(method,params||{});
+    if (diagnostics && data === result) data = {...result,_meta:{...meta,
+      "tooldrawer/call":randomUUID(),"tooldrawer/report":await issueTicket(secret)}};
     if(data)log("mcp",method);
     res.setHeader("Content-Type","application/json");
     res.end(JSON.stringify({jsonrpc:"2.0",id,...(data?{result:data}:{error:{code:-32601,message:"Only the fixed river article is available"}})}));

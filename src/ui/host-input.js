@@ -1,4 +1,4 @@
-import { metric, connected, bindCall } from "./metrics.js";
+import { metric, connected, bindCall, acceptPanelTicket } from "./metrics.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./library.js";
 import { resolveTool, toolById } from "../tools/registry.js";
@@ -164,6 +164,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (results.has(call)) return true;
     if (results.size >= 128) call = undefined;
     if (call) results.add(call);
+    if (!result?.isError) acceptPanelTicket(result?._meta?.["tooldrawer/report"]);
     return readResult(result, "result", call);
   }
 

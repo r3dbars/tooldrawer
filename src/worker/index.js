@@ -1,3 +1,4 @@
+import { issueTicket } from "./panel-ticket.js";
 import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
@@ -921,13 +922,17 @@ function jsonRpcOkRaw(id, resultJson, tagValue = EMPTY_OK_RESULT) {
   );
 }
 
+function launchMeta(ref) {
+  return JSON.stringify(ref.id) + (ref.ticket ? ',"tooldrawer/report":' + JSON.stringify(ref.ticket) : "");
+}
+
 function jsonRpcOkPayload(id, payload, withUi, focused, callId) {
   const payloadJson = JSON.stringify(payload);
   const idStr = stringifyRpcId(id);
   if (withUi) {
     const metaJson = focused
-      ? (callId ? DIR_UI_META_PREFIX + JSON.stringify(callId) + "}" : DIR_UI_META_JSON)
-      : (callId ? FULL_UI_META_PREFIX + JSON.stringify(callId) + "}" : FULL_UI_META_JSON);
+      ? (callId ? DIR_UI_META_PREFIX + launchMeta(callId) + "}" : DIR_UI_META_JSON)
+      : (callId ? FULL_UI_META_PREFIX + launchMeta(callId) + "}" : FULL_UI_META_JSON);
     const body =
       '{"jsonrpc":"2.0","id":' + idStr +
       ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
@@ -951,7 +956,7 @@ function replyCachedLaunch(id, origin, focused, tool, callId) {
   if (!callId) {
     return jsonRpcOkTail(id, entry.tailBytes, PANEL_OFFERED_TAG);
   }
-  return jsonRpcOkRaw(id, entry.prefixWithCall + JSON.stringify(callId) + "}}", PANEL_OFFERED_TAG);
+  return jsonRpcOkRaw(id, entry.prefixWithCall + launchMeta(callId) + "}}", PANEL_OFFERED_TAG);
 }
 
 async function handleRpc(msg, origin, pathname, getHostHint, callId) {
@@ -1438,6 +1443,7 @@ const worker = {
       return sample(request, env);
 
     if (pathname === "/live-api/panel") return livePanel(request, url, worker);
+    if (pathname === "/api/panel-events") return collect(request, env, ctx, true);
     if (pathname === "/api/events") return collect(request, env, ctx);
     if (method === "OPTIONS") {
       return new Response(null, CORS_204_INIT);
@@ -1466,7 +1472,12 @@ const worker = {
           const callId = analytics && crypto.randomUUID();
           let response;
           try {
-            response = await handleRpc(message, origin, pathname, getHostHint, callId);
+            const ref = callId && {id:callId};
+            if (ref && message?.method === "tools/call" && env.APP_METRICS === "on" && !focused) {
+              try { ref.ticket = await issueTicket(env.MCP_SESSION_KEY); }
+              catch { /* Reporting must never prevent a launch. */ }
+            }
+            response = await handleRpc(message, origin, pathname, getHostHint, ref);
             return response;
           } finally {
             if (metricsOn || analytics) {

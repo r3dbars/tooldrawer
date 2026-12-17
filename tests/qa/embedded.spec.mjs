@@ -1,5 +1,5 @@
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-import { capture } from "./capture-metrics.mjs";
+import { capture, intercepted } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { workflows } from "../../src/tools/workflow-list.js";
 import { createHash } from "node:crypto";
@@ -1064,11 +1064,11 @@ async function memoryWorker() {
   const {default:worker} = await import("../../src/worker/index.js");
   const { randomUUID } = await import("node:crypto");
   const env = {RELEASE_SHA:"a".repeat(40), APP_METRICS:"on", MCP_POSTHOG:"on",
-    POSTHOG_REGION:"us", POSTHOG_PROJECT_TOKEN:"synthetic", EVENT_LIMIT:{limit:async()=>({success:true})},
+    MCP_SESSION_KEY:"ab".repeat(32), POSTHOG_REGION:"us", POSTHOG_PROJECT_TOKEN:"synthetic", EVENT_LIMIT:{limit:async()=>({success:true})},
     PANEL_ORIGINS:"https://tooldrawer-app.web-sandbox.oaiusercontent.com"};
   const rows = [], errors = [];
   env.SENTRY_DSN = "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1";
-  async function post(path,body) {
+  async function post(path,body,headers={}) {
     const jobs = [], previous = globalThis.fetch;
     try {
       globalThis.fetch = async (url,opts) => {
@@ -1082,14 +1082,14 @@ async function memoryWorker() {
         return new Response();
       };
       const res = await worker.fetch(new Request("https://tooldrawer.app"+path,{
-        method:"POST",headers:{"content-type":"application/json",origin:env.PANEL_ORIGINS,"user-agent":"OpenAI"},
+        method:"POST",headers:{"content-type":"application/json",origin:env.PANEL_ORIGINS,"user-agent":"OpenAI",...headers},
         body:JSON.stringify(body)}),env,{waitUntil:task=>jobs.push(task)});
       await Promise.all(jobs);
       return res;
     } finally { globalThis.fetch = previous; }
   }
   return {
-    rows, errors,
+    rows, errors, post,
     // Ask for Read Aloud the way ChatGPT does and return the reply the panel receives.
     async offer(text) {
       const response = await post("/mcp",{jsonrpc:"2.0",id:randomUUID(),method:"tools/call",
@@ -1625,4 +1625,47 @@ for (const size of [220,221]) test("@connectors @voice T3 opaque frame receives 
   await frame.locator("#v-playBtn").click();
   await expect.poll(()=>page.evaluate(()=>window.firstRequest)).toEqual(size<=220 ? {prepare:true,short:true} : {prepare:true});
   await frame.locator("#v-cancel").click();
+});
+
+test("@telemetry Grok Bot signed reports from an opaque iPhone card", async ({page,request}) => {
+  const worker = await memoryWorker();
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {value:"iPhone"}));
+  await connect(page,request,false,"Grok Bot");
+  const frame = page.frameLocator("iframe");
+  const result = await worker.offer(radio);
+  const ticket = result._meta["tooldrawer/report"];
+  expect(ticket).toBeTruthy();
+  expect(JSON.stringify(result.structuredContent)).not.toContain(ticket);
+  const statuses = [];
+  await page.route("**/api/panel-events", async route => {
+    const req = route.request();
+    intercepted.add(req);
+    const headers = req.headers();
+    expect(headers.origin).toBe("null");
+    expect(headers.cookie).toBeUndefined();
+    expect(headers.referer).toBeUndefined();
+    expect(headers["content-type"]).toBe("text/plain");
+    const payload = JSON.parse(req.postData());
+    expect(payload.ticket).toBe(ticket);
+    const res = await worker.post("/api/panel-events",payload,headers);
+    statuses.push(res.status);
+    await route.fulfill({status:res.status, headers:Object.fromEntries(res.headers),body:""});
+  });
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await frame.getByText("Playback diagnostics",{exact:true}).click();
+  const consent = frame.getByRole("checkbox",{name:/Share tool use/});
+  await expect(consent).not.toBeChecked();
+  expect(statuses).toEqual([]);
+  await consent.check();
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>worker.rows.some(r=>r.event==="td_playback" && r.properties.action==="started")).toBe(true);
+  await consent.uncheck();
+  const rows = worker.rows.filter(r=>r.event.startsWith("td_"));
+  expect(rows.length).toBeGreaterThan(2);
+  expect(rows.every(r=>r.properties.client==="grok" && r.properties.surface==="panel" && r.properties.platform==="ios")).toBe(true);
+  expect(JSON.stringify(rows)).not.toContain(ticket);
+  expect(JSON.stringify(rows)).not.toContain("windowsill");
+  expect(statuses.every(n=>n===202)).toBe(true);
 });

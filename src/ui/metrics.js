@@ -50,6 +50,13 @@ export function restoreArtifact(take) {
   }
 }
 
+let panelTicket;
+export function acceptPanelTicket(value) {
+  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  panelTicket = value;
+  showDiagnostics();
+}
+
 function flush() {
   clearTimeout(timer);
   timer = null;
@@ -59,17 +66,18 @@ function flush() {
   try {
     if (!consentCurrent()) return;
     // Only fixed ASCII labels, UUIDs and numbers reach this queue.
+    const ticket = typeof __SITE_BUILD__ === "undefined" && panel && client === "grok" && panelTicket;
     while (events.length) {
       const batch = events.splice(0, 8);
-      while (batch.length > 1 && JSON.stringify(batch).length > 8192) events.unshift(batch.pop());
+      while (batch.length > 1 && JSON.stringify(batch).length > (ticket ? 8064 : 8192)) events.unshift(batch.pop());
       const active = visit;
-      const send = () => fetch(panel ? "https://tooldrawer.app/api/events" : "/api/events", {
+      const send = () => fetch(ticket ? "https://tooldrawer.app/api/panel-events" : panel ? "https://tooldrawer.app/api/events" : "/api/events", {
         method: "POST",
         credentials: "omit",
         referrerPolicy: "no-referrer",
         keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(batch),
+        headers: { "Content-Type": ticket ? "text/plain" : "application/json" },
+        body: JSON.stringify(ticket ? {ticket, events:batch} : batch),
         redirect: "error",
       });
       // Retry explicit pre-ingest refusals once. An ambiguous network failure
@@ -229,14 +237,27 @@ export function startMetrics(page, embedded = false) {
   metric("page_viewed", page, visit && !panel ? { return_band: returnBand(localStorage) } : {});
 }
 
+function showDiagnostics() {
+  if (!panel || client !== "grok" || !panelTicket || document.getElementById("td-panel-diagnostics")) return;
+  const details = document.createElement("details");
+  details.id = "td-panel-diagnostics";
+  const summary = document.createElement("summary");
+  summary.textContent = "Playback diagnostics";
+  details.append(summary);
+  offerPanelMetrics(details);
+  document.body.append(details);
+}
+
 export function offerPanelMetrics(settings) {
   if (typeof __SITE_BUILD__ !== "undefined" || !panel) return;
   const label = document.createElement("label");
   const box = document.createElement("input");
   box.type = "checkbox";
+  box.className = "td-panel-metrics";
   box.checked = !!visit;
   box.onchange = () => {
     enable(box.checked);
+    for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = !!visit;
     metric("page_viewed", "panel");
     if (capabilities) metric("host", "connected", capabilities);
   };
@@ -269,10 +290,11 @@ export function opened(id, action) {
 export function connected(name, caps) {
   if (typeof __SITE_BUILD__ !== "undefined") return;
   if (typeof name !== "string") name = "";
-  client = /^t3([ -]?code)?$/i.test(name) ? "t3" :
+  client = globalThis.location?.protocol === "sand-mcp-app:" ? "grok" : /^t3([ -]?code)?$/i.test(name) ? "t3" :
     ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
     (/chatgpt/i.test(name) ? "openai" : "other");
   capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
+  showDiagnostics();
   metric("host", "connected", capabilities);
 }
 

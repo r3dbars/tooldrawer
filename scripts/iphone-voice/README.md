@@ -44,3 +44,9 @@ First keep the app open through the final sentence. On a separate run, lock for 
 For an automated run, build the UI and run `node scripts/iphone-voice/full-article.mjs` with Chrome or add `--webkit` for Playwright WebKit. It takes several minutes at normal speed. The simulation loads the built bundle, downloads the public model assets, and checks for stalls, playback restarts, an incomplete WAV, clipping and silence. It uses a synthetic host on this computer. It cannot verify background audio, phone memory limits or the actual Grok Bot sandbox.
 
 After a rebuild, ask for a **new** card. A previously rendered card can reference a retired script. The fixture logs `engine stale` when that happens. For a current card look for `engine served`, then `engine-loaded` in the client. An `engine-error` without a request can indicate client policy blocking the script. A load error after `engine-loaded` calls for checking the model and dictionary next.
+
+### Grok Bot card reporting trial
+
+Use `node scripts/iphone-voice/article.mjs --integrated --diagnostics` after building the UI. Sharing still requires approval. Treat the random link as private. Ask for a new `read_river_article` result. Expand **River test · Playback diagnostics**, opt in, tap Play and then pause and resume. A new card starts with reporting off. Request a fresh card if the 30-minute reporting ticket expires.
+
+This mode replaces the usual trial observer. It sends the signed reports only to the local test server, using the production validator with vendor forwarding disabled. Check `dist/grok-article/events.jsonl` for a diagnostics status of 202 and accepted playback actions. A tools/call entry alone only proves a request. The test saves coarse origin and device categories, status and fixed action labels. It never logs ticket values or speech input. Local success cannot confirm PostHog ingestion.
