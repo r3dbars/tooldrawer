@@ -1,6 +1,18 @@
-# ToolDrawer inside Claude and ChatGPT
+# ToolDrawer inside Claude, ChatGPT and Grok Bot
 
 The first successful run ends when someone has a useful local result. Opening a panel, transmitting a file and adding model context are three separate events. A browser link is an alternate path. Only an explicit Send action should add the reviewed result to model context.
+
+## Start here
+
+Run `npm run qa:connectors` for the three simulated chat hosts. This uses Chrome, synthetic inputs and local inference. Some speech tests fetch public model weights. The routing sweep opens every live tool at phone and desktop widths, varies the order, resizes the card, and mixes input-first, result-only and duplicate notifications. It checks the selected panel, overflow and unintended transfers. Opening a tool does not establish the quality of its output.
+
+Use `QA_SEED=826 npm run qa:connectors` to reproduce a run. For a faster routing-only pass use `QA_SEED=826 npm run qa -- --grep @connector-fuzz`. The default seed is 825. The Playwright report includes the route and failing step. Change the seed to explore another ordering. Keep the same seed across all hosts for comparison.
+
+## Signed-in checks
+
+Run `npm run verify:connectors -- --status` to see the latest manual result for each client and surface at the checkout commit. Run one check at a time from the live commit, for example `npm run verify:connectors -- grokbot mac`. Choose `claude`, `chatgpt` or `grokbot` and `web`, `mac`, `windows` or `iphone`. Web means a desktop browser. Use the actual installed app for each other target and a physical phone for iPhone. Mark unavailable apps as unavailable. These are test targets, not support claims.
+
+Use an authorized account with synthetic content. Check natural discovery before naming ToolDrawer. Test inline library, audible speech, exported WAV, copied sample transcript, privacy and a fresh chat. Record a browser handoff separately. The command checks the release before and after, saves one private manual report in `dist/connector-acceptance/`, and exits unsuccessfully for incomplete checks. These are tester observations. They cannot establish the identity of a remote client or prove which cached panel ran. Keep the deeper checks below for debugging.
 
 ## How to verify a build
 

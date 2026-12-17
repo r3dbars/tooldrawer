@@ -181,6 +181,7 @@ export function createVoiceTool({
   isConnected,
   isStandalone,
   browserLink,
+  copyText,
   grokVoice,
   isChatGPT,
   canDownload,
@@ -195,7 +196,16 @@ export function createVoiceTool({
   const voices = restricted ? bank : [...bank, ...QUICK_VOICES];
   // The tool can mount before the MCP handshake completes.
   const grok = () => restricted && grokVoice?.matches();
-  const engine = createEngine("voice", { frame: restricted ? signal => (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal) : voiceFrame() : null });
+  // A replacement frame can select different weights after an idle reset.
+  // Keep complete takes playable, but only splice sentences from this frame.
+  let frameGeneration = 0;
+  const engine = createEngine("voice", {
+    allowIPhoneGPU: !restricted,
+    frame: restricted ? signal => {
+      frameGeneration++;
+      return (typeof __SITE_BUILD__ === "undefined" && grok()) ? grokVoice.localWorker(signal, grokPhone()) : voiceFrame();
+    } : null,
+  });
 
   const takeCache = new Map();
   let revision = 0, playRevision = 0;
@@ -245,7 +255,7 @@ export function createVoiceTool({
   function reportControl(action) {
     if (stream || activeTake) outcome("playback", "voice")(action, { rate_pct: Math.round(playSpeed * 100) });
   }
-  const queue = new SpeechQueue(() => {
+  function drained() {
     if (!stream) return;
     if (isSynth) {
       stream.stalled = performance.now();
@@ -258,7 +268,8 @@ export function createVoiceTool({
     reportControl("ended");
     stopStream();
     syncUI();
-  });
+  }
+  let queue = new SpeechQueue(drained);
   function stopStream() {
     if (!stream) return;
     queue.pause();
@@ -403,7 +414,7 @@ export function createVoiceTool({
     if (!engine.ready && !isSynth) showVoiceStatus();
   }
   function showVoiceStatus() {
-    container.dataset.backend = engine.ready ? engine.backend : "";
+    container.dataset.backend = engine.ready ? (restricted && grok() ? "JavaScript" : engine.backend) : "";
     onStatusHtml?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
   }
   bind(modelSelect, "change", () => {
@@ -493,6 +504,9 @@ export function createVoiceTool({
   const altRetry = alternate.querySelector(".retry");
   const deck = $(".deck"), transport = $(".transport");
   let device, chatDraft;
+  function grokPhone() {
+    return grok() && (/iPhone/.test(navigator.userAgent) || navigator.platform === "iPhone");
+  }
   function alternatePlayback(show, error) {
     alternate.hidden = !show;
     deck.hidden = transport.hidden = show;
@@ -507,10 +521,20 @@ export function createVoiceTool({
         VoiceSynthesisError: ["synthesis", "This voice couldn’t read the text."],
       };
       const [code, message] = reasons[error.name] || ["voice-start", "This voice couldn’t start in this chat."];
+      const phone = grokPhone();
       recordBlock("voice", code);
       altReason.textContent = message;
+      if (phone) {
+        $(".stage").before(alternate);
+        const listen = alternate.querySelector(".preview");
+        listen.classList.remove("primary");
+        alternate.prepend(alternate.querySelector(".browser"), listen);
+        altRetry.textContent = "Try selected voice";
+      }
       device ??= deviceSpeech(alternate, {
+        article: phone,
         draft: () => curText,
+        splitSentences, copyText,
         chatDraft: () => chatDraft,
         narrator: () => curVoice,
         voiceLinkOpener,
@@ -522,8 +546,9 @@ export function createVoiceTool({
         },
       });
       device.reset();
-      onStatusHtml?.("Text to Speech unavailable");
-      altRetry.focus({ preventScroll: true });
+
+      onStatusHtml?.(phone ? "On this iPhone" : "Text to Speech unavailable");
+      if (!phone) altRetry.focus({ preventScroll: true });
     } else {
       showVoiceStatus();
       syncDeckHeader();
@@ -1196,7 +1221,8 @@ export function createVoiceTool({
     if (preparation?.background && (activeTake || isSynth || scriptId())) return;
     const pct = Math.min(99, Math.round((event.mb || 0) * 100 / (event.gpu ? 326 : 92)));
     const label = event.phase === "fallback" ? "Trying another way…" :
-      pct ? "Preparing voice · " + pct + "%" : "Preparing voice…";
+      event.phase === "buffered-download" ? "Loading voice · 92 MB…" :
+      pct ? "Loading voice · " + pct + "%" : "Preparing voice…";
     deckHeader.hidden = false;
     cancelBtn.hidden = false;
     setProgress(isSynth ? pct * 0.45 : pct, label);
@@ -1212,7 +1238,10 @@ export function createVoiceTool({
     }
     const load = preparation = { report, background };
     if (background) syncDeckHeader();
-    load.done = engine.run(curVoice.quick ? { prepare: true, quick: curVoice.quick } : { prepare: true }, event => {
+    const input = { prepare: true };
+    if (curVoice.quick) input.quick = curVoice.quick;
+    else if (restricted && curText.trim().length <= 220) input.short = true;
+    load.done = engine.run(input, event => {
       if (preparation !== load) return;
       if (event.phase === "fallback") fallbackToCPU();
       load.latest = event;
@@ -1402,7 +1431,16 @@ export function createVoiceTool({
     // will keep up. A script of two sentences gains as much as a longer one.
     let plan = autoPlay && !script && jumpToSentence === null && sentences.length >= 2
       ? new Forecast(sentences.map(s => s.length)) : null;
-    const unlocking = plan && queue.unlock();
+    const native = typeof __SITE_BUILD__ === "undefined" && grokPhone();
+    if (native && queue instanceof SpeechQueue) {
+      queue = grokVoice.nativeQueue(audio, encodeWav, drained, () => {
+        if (!stream) return;
+        stream.paused = true;
+        playBtn.disabled = false;
+        setPlayingVisual(false);
+      });
+    }
+    const unlocking = plan && !native && queue.unlock();
 
     try {
       const request = script && (clipRequest = selected?.controller ?? new AbortController());
@@ -1433,6 +1471,7 @@ export function createVoiceTool({
       stats.requested = clips ? "recording" : voice.quick ? "quick" : model;
       const reuse = new Map();
       for (const take of takeCache.values()) {
+        if (restricted && !clips && (!engine.ready || take.frameGeneration !== frameGeneration)) continue;
         if (take.model !== model || take.voice !== voice.id || take.sampleRate !== sampleRate) continue;
         for (const seg of take.segs) reuse.set(seg.text, { take, seg });
       }
@@ -1469,7 +1508,7 @@ export function createVoiceTool({
         const early = !clips && !match && head && head.texts[i] === sentences[i] && head.outs[i] &&
           head.voice === voice.id && head.model === model && !voice.quick ? head.outs[i] : null;
         let before = compute;
-        if (!clips && !match && !early && (preparation || !engine.ready)) {
+        if (!native && !clips && !match && !early && (preparation || !engine.ready)) {
           const t = performance.now();
           await prepare(report);
           stats.load_ms ??= Math.round(performance.now() - t);
@@ -1531,22 +1570,22 @@ export function createVoiceTool({
         byteOffset = byteEnd;
         peakOffset = peakEnd;
         cursorSec += segDur;
-        if (plan && sampleRate === 24000 && queue.ctx) {
+        if (plan && sampleRate === 24000 && (native || queue.ctx)) {
           plan.record(segDur, (compute - before) / 1000, !!match);
           const part = {bytes:new Uint8Array(out.audio.buffer ?? out.audio, out.audio.byteOffset || 0, out.audio.byteLength),
             start:segMeta[i].start, end:cursorSec};
           parts.push(part);
           if (stream) {
             queue.append(part);
-            if (stream.stalled && !stream.paused && queue.ctx.state === "running" &&
-                (cursorSec - queue.offset >= playSpeed || plan.canStart(cursorSec - queue.offset, playSpeed, 0))) {
+            if (stream.stalled && !stream.paused && (native || queue.ctx.state === "running") &&
+                plan.canResume(cursorSec - queue.offset, playSpeed, stats.stalls)) {
               stats.stall_ms += Math.round(performance.now() - stream.stalled);
               stream.stalled = false;
               queue.start(parts, playSpeed);
               playBtn.disabled = false;
               setPlayingVisual(true);
             }
-          } else if (queue.ctx.state === "running" && i < sentences.length - 1 && plan.canStart(cursorSec,playSpeed,0)) {
+          } else if (i < sentences.length - 1 && (native || (queue.ctx.state === "running" && plan.canStart(cursorSec,playSpeed,0)))) {
             for (let n = 0; n < i; n++) Object.assign(curSegs[n], buildRealSegment(segMeta[n]));
             queue.offset = 0;
             queue.start(parts,playSpeed);
@@ -1586,7 +1625,7 @@ export function createVoiceTool({
       const take = {
         url,
         blob: wavBlob,
-        model, voice: voice.id,
+        model, voice: voice.id, frameGeneration,
         bytes: wavBlob.size + peaks.byteLength + ((typeof __SITE_BUILD__ === "undefined" && grok()) ? url.length : 0),
         peaks,
         sampleRate,
@@ -1606,6 +1645,12 @@ export function createVoiceTool({
         progressTimer = setTimeout(() => setProgress(null), 420);
       }
 
+      // Release the sentence player before assigning the same element its
+      // full WAV. A paused stream must remain paused at the same position.
+      if (native && stream && queue.playing) {
+        queue.pause();
+        stream.stalled = performance.now();
+      }
       applyTake(finalKey, take, true);
       showVoiceStatus();
       if (stream?.stalled) stats.stall_ms += Math.round(performance.now() - stream.stalled);
@@ -1640,13 +1685,10 @@ export function createVoiceTool({
       setProgress(null);
       syncDeckHeader();
       showVoiceStatus();
-      if ((typeof __SITE_BUILD__ === "undefined" && grok())) {
-        recordBlock("voice", "local-speech");
-        showError(/download|fetch/i.test(err.message)
-          ? "Check your connection and press Play again."
-          : "Try a shorter English sentence and press Play again.");
-      } else if (restricted && curSegs.length) alternatePlayback(true, err);
-      else showError(modelError(err));
+      if (restricted && curSegs.length) {
+        const download = /download|fetch|load failed|loading stalled|network/i.test(err.message);
+        alternatePlayback(true, grok() && download ? { name: "VoiceLoadError" } : err);
+      } else showError(modelError(err));
       return null;
     } finally {
       finish("cancelled",stats);
@@ -1747,6 +1789,16 @@ export function createVoiceTool({
     }
   }
 
+  // Once the full WAV is seekable, let iOS play it without keeping the
+  // synthesis queue alive. Never resume a paused or superseded stream.
+  if (/iPhone/.test(navigator.userAgent) && !restricted && !isChatGPT?.()) {
+    bind(audio, "canplay", () => {
+      if (!stream || stream.paused || !queue.playing || isSynth || audio.src !== activeTake?.url ||
+          !audio.seekable.length || audio.seekable.end(0) <= queue.time) return;
+      stopStream();
+      if (playT < curTotal) playTake(undefined, "resumed");
+    });
+  }
   bind(audio, "play", () => setPlayingVisual(true));
   bind(audio, "pause", () => {
     if (audio.src !== activeTake?.url || !audio.paused) return;
@@ -2081,6 +2133,7 @@ export function createVoiceTool({
 
   function enterEdit() {
     device?.stop();
+    if (typeof __SITE_BUILD__ === "undefined" && grokPhone()) grokVoice.hintVoice();
     cancelSynthesis(!!preparation?.background);
     pausePlayback();
     const h = reader.offsetHeight;
@@ -2298,7 +2351,7 @@ export function createVoiceTool({
     get changes() { return changes; },
     onActivate() {
       if (!alternate.hidden) {
-        onStatusHtml?.("Text to Speech unavailable");
+        onStatusHtml?.(grokPhone() ? "On this iPhone" : "Text to Speech unavailable");
         device.reset();
         return;
       }
@@ -2403,6 +2456,7 @@ export function createVoiceTool({
         } else if (!host) clearSampleDraft();
         if (isEditing) exitEdit();
         invalidateTake(true);
+
         lookAhead();
       }
     },

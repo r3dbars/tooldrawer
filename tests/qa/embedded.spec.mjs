@@ -1,3 +1,4 @@
+import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { workflows } from "../../src/tools/workflow-list.js";
@@ -233,6 +234,55 @@ for (const [profile, { defaultBrowserType, ...options }] of [
   });
 }
 
+// Replay one permutation on each host so differences can be compared directly.
+function connectorRoute(seed) {
+  let state = seed;
+  const route = TOOLS_CATALOG.filter(t => t.status === "live").map(t => t.id);
+  for (let i = route.length - 1; i > 0; i--) {
+    state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+    const j = Math.floor(state / 2 ** 32 * (i + 1));
+    [route[i], route[j]] = [route[j], route[i]];
+  }
+  return route.map((id, index) => ({
+    id, inputFirst: (index + seed) % 2 === 0, duplicate: (index + seed) % 5 === 0,
+    resize: (index + seed) % 7 === 0,
+  }));
+}
+
+for (const host of ["Claude", "ChatGPT", "Grok Bot"]) {
+  for (const width of [390, 1280]) test.describe(`simulated ${host} ${width}px`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: width === 390, isMobile: width === 390 });
+    test("@mcp @connectors @connector-fuzz opens every live tool without side effects", async ({ page, request }, info) => {
+      const seed = Number(process.env.QA_SEED ?? 825);
+      if (!Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) throw Error("QA_SEED must be a uint32");
+      const route = connectorRoute(seed);
+      await info.attach("route.json", { contentType: "application/json", body: JSON.stringify({ seed, host, width, route }) });
+      const uri = await connect(page, request, false, host);
+      const panel = page.frameLocator("iframe").getByRole("main");
+      for (const [index, { id, inputFirst, duplicate, resize }] of route.entries()) await test.step(`seed ${seed} step ${index} open ${id}`, async () => {
+        const invocation = { name: "open_tool", arguments: { tool_id: id } };
+        const notify = (event, params) => page.evaluate(({ event, params }) =>
+          document.querySelector("iframe").contentWindow.postMessage({
+            jsonrpc: "2.0", method: "ui/notifications/" + event, params,
+          }, "*"), { event, params });
+        if (inputFirst) await notify("tool-input", invocation);
+        if (resize) await page.setViewportSize({ width: width === 390 ? 320 : 951, height: 667 });
+        const result = await rpc(request, "tools/call", invocation, { "User-Agent": host + "-local-QA" });
+        expect(result.structuredContent.tab).toBe(id);
+        expect(result._meta.ui.resourceUri).toBe(uri);
+        await notify("tool-result", result);
+        if (duplicate) await notify("tool-result", result);
+        await expect(panel).toHaveAttribute("data-panel", id);
+        await expect(panel).toBeVisible();
+        await expect.poll(() => panel.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+        if (resize) await page.setViewportSize({ width, height: 844 });
+        expect(await page.evaluate(() => window.methods.filter(m =>
+          ["ui/update-model-context", "ui/message", "ui/download-file", "ui/open-link"].includes(m)))).toEqual([]);
+      });
+    });
+  });
+}
+
 // Real inference inside the MCP resource, separately from the quick routing matrix.
 for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voice"), ...workflows.map(t=>[t.mcpToolName,t.id])]) {
   test("@mcp @host-output @" + id + " export and explicit handoff", { tag: id === "edit-audio" ? ["@lab"] : [] }, async ({ page, request }) => {
@@ -440,7 +490,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
 }
 
 for (const host of ["Claude", "ChatGPT"]) {
-  test(`@mcp @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: "@lab" }, async ({ page, request }) => {
+  test(`@mcp @connectors @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: "@lab" }, async ({ page, request }) => {
     const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
     // ChatGPT may send the only panel selection before MCP initialization completes.
     const uri = await connect(page, request, true, host, host === "ChatGPT" ? result.structuredContent : null);
@@ -461,8 +511,8 @@ for (const host of ["Claude", "ChatGPT"]) {
   });
 }
 
-test("@mcp @transcribe WebAssembly blocked by chat offers a clean browser link before intake", async ({ page, request }) => {
-  await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
+for (const host of ["Restricted", "Grok Bot"]) test(host + " @mcp @transcribe @connectors WebAssembly blocked by chat offers a clean browser link before intake", async ({ page, request }) => {
+  await connect(page, request, false, host, null, "script-src 'unsafe-inline' blob: https:");
   const frame = page.frameLocator("iframe");
   await frame.locator("body").evaluate(() => {
     window.intake = [];
@@ -492,7 +542,7 @@ test("@mcp @transcribe WebAssembly blocked by chat offers a clean browser link b
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
-test("@mcp @visual WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
+test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
   await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
   const frame = page.frameLocator("iframe");
   await frame.locator("body").evaluate(() => {
@@ -547,7 +597,7 @@ async function restrictedVoice(page, request, frames, opaque = false, host = "Re
   return frame;
 }
 
-test("@voice @mcp ChatGPT reports blocked playback and recovers on the same recording", async ({ page, request }) => {
+test("@voice @mcp @connectors ChatGPT reports blocked playback and recovers on the same recording", async ({ page, request }) => {
   await connect(page, request, false, "ChatGPT", null, "media-src 'self' https://tooldrawer.app");
   const frame = page.frameLocator("iframe");
   const events = await capture(page);
@@ -576,7 +626,7 @@ test("@voice @mcp ChatGPT reports blocked playback and recovers on the same reco
   expect(events.every(validEvent)).toBe(true);
 });
 
-test("@voice @mcp ChatGPT plays Nova without blob or data media URLs", async ({ page, request }) => {
+test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs", async ({ page, request }) => {
   const frame = await restrictedVoice(page, request, true, false, "ChatGPT");
   const events = await capture(page);
   await openVoiceLibrary(frame);
@@ -675,9 +725,10 @@ test("@voice @mcp ChatGPT plays Nova without blob or data media URLs", async ({ 
   expect(JSON.stringify(events)).not.toMatch(/bicycle|kite|dunes/i);
 });
 
-for (const opaque of [true, false]) test("@voice @mcp restricted Voice uses the declared ToolDrawer frame for real speech and WAV " +
+for (const [opaque, host] of [[true, "Restricted"], [false, "Restricted"], [false, "Claude"]]) test(
+  (host === "Claude" ? "@connectors simulated Claude " : "") + "@voice @mcp restricted Voice uses the declared ToolDrawer frame for real speech and WAV " +
   (opaque ? "in the T3 opaque sandbox" : "with an origin"), async ({ page, request }) => {
-  const frame = await restrictedVoice(page, request, true, opaque);
+  const frame = await restrictedVoice(page, request, true, opaque, host);
   if (opaque) expect(await frame.locator("body").evaluate(() => self.origin)).toBe("null");
   const play = frame.locator("#v-playBtn");
   await play.click();
@@ -702,9 +753,14 @@ for (const opaque of [true, false]) test("@voice @mcp restricted Voice uses the 
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
-test("@voice @mcp Grok Bot plays real Michael in a scripts-only card without a child frame", async ({ page, request }) => {
+for (const article of [false, true]) test("@voice @mcp @connectors Grok Bot plays real Michael " +
+  (article ? "through a short article in one tap" : "in a scripts-only card without a child frame"), async ({ page, request }) => {
   test.setTimeout(300_000);
-  const text = "The red kite sailed over the dunes.";
+  const text = article ? [
+    "The river is open again. For years, the old mill blocked the way upstream.",
+    "Last spring, workers removed the last concrete wall. The first fish returned in June.",
+    "This week, a school group counted more than a hundred fish in one morning. The children plan to return next year.",
+  ].join("\n\n") : "The red kite sailed over the dunes.";
   const calls = [];
   const domains = "https://tooldrawer.app https://models.tooldrawer.app https://cdn.jsdelivr.net https://fastly.jsdelivr.net";
   // This host disallows the local model-cache redirect. Keep its policy intact
@@ -729,6 +785,11 @@ test("@voice @mcp Grok Bot plays real Michael in a scripts-only card without a c
   await expect(frame.locator("#v-voiceMeta")).toContainText("Michael");
   await expect(frame.locator("#v-wavBtn")).toBeHidden();
   await frame.locator("body").evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function(blob) {
+      if (blob.type === "audio/wav") this.addEventListener("load", () => { window.articleAudio = this.result; });
+      return read.call(this, blob);
+    };
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function() {
       if (this.src.startsWith("data:audio/wav") && this.src.length > 1000) window.take = this;
@@ -739,12 +800,16 @@ test("@voice @mcp Grok Bot plays real Michael in a scripts-only card without a c
   await expect.poll(() => frame.locator("body").evaluate(() => {
     const error = document.querySelector("#v-err").textContent;
     if (error || !document.querySelector("#v-alternate").hidden) throw Error(error || "Unexpected alternate player");
-    return window.take?.currentTime || 0;
-  }), { timeout: 260_000 }).toBeGreaterThan(0.05);
-  const uri = await frame.locator("body").evaluate(() => window.take.src);
+    return Number(document.querySelector("#v-wave").getAttribute("aria-valuenow"));
+  }), { timeout: 220_000 }).toBeGreaterThan(0.05);
+  await expect(frame.locator("#v-waveBox")).toBeVisible({timeout: 120_000});
+  const uri = await frame.locator("body").evaluate(() => window.articleAudio || window.take?.src);
   const bytes = Buffer.from(uri.split(",")[1], "base64");
-  expect(wav(bytes)).toBeGreaterThan(1);
-  await test.info().attach("Michael-red-kite.wav", { body: bytes, contentType: "audio/wav" });
+  const duration = wav(bytes);
+  expect(duration).toBeGreaterThan(article ? 12 : 1);
+  await test.info().attach(article ? "Michael-article.wav" : "Michael-red-kite.wav", { body: bytes, contentType: "audio/wav" });
+  if (article) await expect.poll(async () => Number(await frame.locator("#v-wave").getAttribute("aria-valuenow")),
+    { timeout: 60_000 }).toBeGreaterThan(duration - 0.5);
   await expect(frame.locator("#v-stageLabel")).toHaveText("Follow along");
   await expect(frame.locator("iframe")).toHaveCount(0);
   expect(calls.some(url => url.includes("voice-engine") || url.includes(".wasm"))).toBe(false);
@@ -898,7 +963,7 @@ test("@voice @mcp restricted Voice sends no input to an unverified opaque frame"
 });
 
 for (const host of ["Claude", "ChatGPT"]) {
-  test(`@youtube @mcp simulated ${host} prefills a video and sends only on request`, async ({ page, request }) => {
+  test(`@youtube @mcp @connectors simulated ${host} prefills a video and sends only on request`, async ({ page, request }) => {
     const args = { youtube_url: "https://youtu.be/abcDE123_-4?si=private" };
     const result = await rpc(request, "tools/call", { name: "youtube_transcript", arguments: args });
     expect(result.structuredContent.webUrl).toContain("/youtube#youtube=abcDE123_-4");
@@ -1341,4 +1406,223 @@ test("@voice @mcp @compact-player speed stays under the same finger through ever
       expect(await speed.boundingBox()).toEqual(box);
     }
   }
+});
+
+for (const failure of ["download", "startup"]) test("@connectors @voice Grok Bot keeps a full article playable after failed " + failure, async ({page, request}) => {
+  const text = Array.from({length: 36}, (_, i) =>
+    `On day ${i + 1}, we walked down to the river and watched the morning mist lift from the water.`).join(" ");
+  await page.setViewportSize({width: 390, height: 844});
+  await connect(page, request, false, "Grok Bot", null, "script-src 'unsafe-inline' https:; frame-src 'none'", true);
+  await page.route("https://tooldrawer.app/kokoro-local-*.js", async route => {
+    if (failure === "download") return route.abort();
+    await route.fulfill({response: await request.get(new URL(route.request().url()).pathname)});
+  });
+  const result = await rpc(request, "tools/call", {name: "read_aloud", arguments: {text}});
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await frame.locator("body").evaluate(() => {
+    window.spoken = [];
+    window.Worker = class { constructor() { throw Error("Worker unavailable"); } };
+    const synth = new EventTarget();
+    synth.getVoices = () => [{localService: true, lang: "en-US", name: "Local"}];
+    synth.speak = u => { window.spoken.push(u.text); window.last = u; u.onstart(); };
+    synth.cancel = () => {};
+    Object.defineProperty(window, "speechSynthesis", {value: synth});
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {value: class {constructor(t) {this.text = t;}}});
+  });
+  await frame.locator("#v-playBtn").click();
+  const alt = frame.locator("#v-alternate");
+  await expect(alt).toBeVisible();
+  await expect(alt.locator("a")).toHaveAttribute("href", "https://tooldrawer.app/voice");
+  await alt.getByRole("button", {name: "Copy text"}).click();
+  expect(await alt.evaluate(() => window.copied)).toBe(text);
+  const listen = alt.locator(".preview");
+  await listen.click();
+  const parts = await alt.evaluate(() => {
+    for (let i = 0; i < 100; i++) {
+      const prev = window.last;
+      prev.onend();
+      if (prev === window.last) break;
+    }
+    return window.spoken;
+  });
+  expect(parts.join(" ")).toBe(text);
+  expect(Math.max(...parts.map(s => s.length))).toBeLessThanOrEqual(220);
+  await listen.click();
+  await listen.click();
+  await alt.evaluate(() => window.last.onend());
+  expect(await alt.evaluate(() => window.spoken.length)).toBe(parts.length + 1);
+  expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
+});
+
+test("@connectors @voice Grok Bot iPhone preserves the article when the inline runtime cannot load", async ({page,request}) => {
+  const downloads = [];
+  page.on("request", r => { if (/kokoro-local|models\.tooldrawer|\.wasm/.test(r.url())) downloads.push(r.url()); });
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", {value: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)"});
+    Object.defineProperty(navigator, "gpu", {value: undefined});
+    const synth = new EventTarget();
+    synth.getVoices = () => [{name:"Samantha",lang:"en-US",localService:true}];
+    window.spoken = [];
+    synth.speak = u => { window.spoken.push(u.text); u.onstart(); u.onend(); };
+    Object.defineProperty(window, "speechSynthesis", {value:synth});
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {value:class {constructor(t){this.text=t}}});
+  });
+  const text = (await (await import("node:fs/promises")).readFile(new URL("../../scripts/iphone-voice/river.txt",import.meta.url),"utf8")).trim();
+  await connect(page,request,false,"Grok Bot",null,"script-src 'unsafe-inline' https:; frame-src 'none'",true);
+  const result = await rpc(request,"tools/call",{name:"read_aloud",arguments:{text}});
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
+  },"*"),result);
+  const f=page.frameLocator("iframe");
+  await expect(f.locator("#v-reader")).toHaveText(text);
+  expect(downloads).toEqual([]);
+  await f.locator("#v-playBtn").click();
+  const listen=f.getByRole("button",{name:/Listen with Samantha/});
+  await expect(listen).toBeInViewport();
+  expect(await listen.evaluate(el=>el.getBoundingClientRect().top<document.querySelector("#v-reader").getBoundingClientRect().top)).toBe(true);
+  expect(await listen.evaluate(()=>window.spoken)).toEqual([]);
+  await listen.click();
+  expect(await listen.evaluate(()=>window.spoken.join(" "))).toBe(text.replace(/\s+/g," "));
+  expect(await page.evaluate(()=>[window.opened,window.sent])).toEqual([[],[]]);
+  expect(downloads).toHaveLength(1);
+  const alt = f.locator("#v-alternate");
+  const parts = await alt.evaluate(() => window.spoken);
+  expect(parts.length).toBeGreaterThan(1);
+  expect(Math.max(...parts.map(s => s.length))).toBeLessThanOrEqual(220);
+  await alt.evaluate(() => {
+    window.spoken = [];
+    speechSynthesis.speak = u => {
+      window.spoken.push(u.text);
+      u.onstart();
+      if (window.spoken.length === 2) { u.onerror(); u.onend(); }
+      else u.onend();
+    };
+  });
+  await listen.click();
+  await alt.getByRole("button", { name: "Continue listening" }).click();
+  expect(await alt.evaluate(() => window.spoken)).toEqual([parts[0], parts[1], ...parts.slice(1)]);
+  await alt.getByRole("button", { name: "Open article in browser" }).click();
+  await expect.poll(() => page.evaluate(() => window.opened.length)).toBe(1);
+  const link = new URL(await page.evaluate(() => window.opened[0]));
+  expect(link.searchParams.has("text")).toBe(false);
+  expect(new URLSearchParams(link.hash.slice(1)).get("text")).toBe(text);
+  await f.locator("#v-reader").click();
+  await f.locator("#v-editor").fill("Private edit");
+  await f.locator("#v-editor").press("Escape");
+  await expect(alt.getByText("Open article in browser")).toHaveCount(0);
+  await alt.getByText("Copy text").click();
+  expect(await alt.evaluate(() => window.copied)).toBe("Private edit");
+  const site = await page.context().newPage();
+  await site.goto(link.pathname + link.search + link.hash);
+  await expect(site.locator("#v-reader")).toHaveText(text);
+  expect(new URL(site.url()).hash).toBe("");
+  await site.goto("/health");
+  await site.goto(link.pathname + link.hash.slice(0,-100));
+  await expect(site.locator("#hostStatus")).toContainText("shortened");
+  await expect(site.locator("#v-reader")).not.toContainText(text.slice(0,50));
+  await site.close();
+});
+
+test("@connectors @voice Grok Bot iPhone reads custom text with the selected voice inside the main player", async ({page,request}) => {
+  test.setTimeout(300000);
+  const text = "The river is open again. The first fish returned in June. The children plan to return next year. A yellow boat crossed the lake.";
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator,"userAgent",{value:"iPhone"});
+    Object.defineProperty(navigator,"gpu",{value:undefined});
+    Object.defineProperty(window,"speechSynthesis",{value:undefined});
+  });
+  const scripts=[], weights=[];
+  page.on("request", r => { if (r.url().startsWith("https://models.tooldrawer.app/")) weights.push(r.url()); });
+  await connect(page,request,true,"Grok Bot",null,"script-src 'unsafe-inline' https://tooldrawer.app; worker-src 'none'; media-src data:; frame-src 'none'",true);
+  await page.route("https://tooldrawer.app/kokoro-local-*.js", async route => {
+    scripts.push(route.request().resourceType());
+    await route.fulfill({response:await request.get(new URL(route.request().url()).pathname)});
+  });
+  const result=await rpc(request,"tools/call",{name:"read_aloud",arguments:{text,voice:"am_michael"}});
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
+  },"*"),result);
+  const frame=page.frameLocator("iframe"), play=frame.locator("#v-playBtn");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  await expect(frame.locator("#v-voiceMeta")).toContainText("Michael");
+  expect(scripts).toEqual([]);
+  await frame.locator("body").evaluate(()=>{
+    const original=HTMLMediaElement.prototype.play;
+    window.takes=[];
+    HTMLMediaElement.prototype.play=function(){
+      if(this.src.startsWith("data:audio/wav") && this.src.length>1000) {
+        window.sound=this;
+        window.takes.push(this.src);
+      }
+      return original.call(this);
+    };
+  });
+  // The chat provides the article. The local editor replaces it before Play.
+  const typed = "The yellow school bus stopped at the park.";
+  await frame.locator("#v-reader").tap();
+  const editor = frame.locator("#v-editor");
+  await expect(editor).toBeFocused();
+  await editor.pressSequentially(typed);
+  await expect(editor).toHaveValue(typed);
+  await expect.poll(()=>scripts.length).toBe(1);
+  expect(weights).toEqual([]);
+  await play.tap();
+  await expect(frame.locator("#v-reader")).toHaveText(typed);
+  await expect(frame.locator("#v-waveBox")).toBeVisible({timeout:120000});
+  const spoken = await frame.locator("body").evaluate(() => window.sound.src);
+  const bytes = Buffer.from(spoken.split(",")[1], "base64");
+  expect(wav(bytes)).toBeGreaterThan(1);
+  await expect.poll(()=>frame.locator("body").evaluate(()=>window.sound.ended)).toBe(true);
+  await frame.locator("#v-reader").tap();
+  await editor.fill(text);
+  await frame.locator("body").evaluate(()=>{ window.takes=[]; window.sound=null; });
+  await play.click();
+  const state=()=>frame.locator("body").evaluate(()=>{
+    if(!document.querySelector("#v-alternate").hidden)throw Error(document.querySelector("#v-alternate").innerText);
+    return window.sound?.currentTime || 0;
+  });
+  await expect.poll(state,{timeout:120000}).toBeGreaterThan(.1);
+  expect(scripts).toEqual(["script"]);
+  await play.click();
+  await expect(play).toHaveAccessibleName("Play");
+  const at=await state();
+  await page.waitForTimeout(400);
+  expect(await state()).toBeCloseTo(at,1);
+  await play.click();
+  await expect(frame.locator("#v-waveBox")).toBeVisible({timeout:90000});
+  await expect.poll(state).toBeGreaterThan(at);
+  const clips=await frame.locator("body").evaluate(()=>[window.takes[0],window.sound.src]);
+  const lengths=clips.map(src=>wav(Buffer.from(src.split(",")[1],"base64")));
+  expect(lengths[1]).toBeGreaterThan(lengths[0]+6);
+  await expect.poll(()=>frame.locator("body").evaluate(()=>window.sound.ended),{timeout:40000}).toBe(true);
+  expect(await page.evaluate(()=>[window.sent,window.opened])).toEqual([[],[]]);
+  // Check what the generated WAV says, not just its duration or the text box.
+  await page.goto("/transcribe");
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await chooser).setFiles({ name:"typed.wav", mimeType:"audio/wav", buffer:bytes });
+  await expect(page.locator("#tx-output")).toContainText(/yellow.*school.*bus.*park/is,{timeout:120000});
+});
+
+for (const size of [220,221]) test("@connectors @voice T3 opaque frame receives the right preparation hint for " + size + " characters", async ({page,request}) => {
+  const frame = await restrictedVoice(page,request,true,true);
+  await page.route("https://tooldrawer.app/voice-engine.html*", route => route.fulfill({
+    contentType:"text/html",
+    body:`<script>
+      onmessage = ({ports:[port]}) => {
+        port.onmessage = ({data}) => top.postMessage({firstRequest:data.input},"*");
+        port.postMessage({started:true,proof:location.hash.slice(1)});
+      };
+    </script>`,
+  }));
+  await page.evaluate(()=>addEventListener("message", e=>{ if(e.data?.firstRequest) window.firstRequest ??= e.data.firstRequest; }));
+  await frame.locator("#v-reader").click();
+  await frame.locator("#v-editor").fill("The river " + "a".repeat(size-10));
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>page.evaluate(()=>window.firstRequest)).toEqual(size<=220 ? {prepare:true,short:true} : {prepare:true});
+  await frame.locator("#v-cancel").click();
 });

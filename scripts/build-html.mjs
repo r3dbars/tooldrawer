@@ -690,7 +690,7 @@ async function runBuild() {
     // parenthesized function so V8 compiles it once, without a separate
     // pre-parse, and keeps its names off the window.
     const makeHtml = source => embeddedShell
-      .replace("/*__INLINE_APP_JS__*/", () => `(function(){${source.replace("__KOKORO_JS_PATH__", localPath).replace("__KOKORO_JS_HASH__", localHash)}})();`);
+      .replace("/*__INLINE_APP_JS__*/", () => `(function(){${source.replaceAll("__KOKORO_JS_PATH__", localPath).replaceAll("__KOKORO_JS_HASH__", localHash)}})();`);
     const html = makeHtml(uiChatCode);
     const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);

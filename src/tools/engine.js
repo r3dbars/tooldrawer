@@ -22,13 +22,13 @@ export const helperCount = (left, n = navigator) =>
   MOBILE.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8 ? 0
     : Math.max(0, Math.min(2, left, (n.hardwareConcurrency >> 1) - 1));
 
-// Q8 Moonshine measured faster on WASM. Only attempt the larger Kokoro
-// weights on desktop hardware. Skip the initial download on slow networks.
-function supportsFastVoice() {
+// Q8 Moonshine measured faster on WASM. The voice player can use a hardware
+// adapter on iPhone. Keep restricted frames and other mobile devices on CPU.
+function supportsFastVoice(allowIPhoneGPU) {
   const n = navigator, gpu = n.gpu;
   if (!gpu || deferVoiceDownload() ||
       (n.deviceMemory && n.deviceMemory < 8) ||
-      MOBILE.test(n.userAgent) ||
+      (MOBILE.test(n.userAgent) && !(allowIPhoneGPU && /iPhone/.test(n.userAgent))) ||
       (n.platform === "MacIntel" && n.maxTouchPoints > 1)) return FALSE;
   return gpuCache.get(gpu) ?? gpuCache.set(gpu, (async () => {
     let timer;
@@ -76,7 +76,7 @@ export function recordVoiceSpeed(mode, milliseconds, seconds) {
 
 // A returning visitor may already have CPU weights from another browser
 // configuration. Reuse them before starting a much larger GPU download.
-export async function onlySmallVoiceCached() {
+export async function onlySmallVoiceCached(preferSmallOnMiss = false) {
   try {
     const root = HF + KOKORO + MAIN, full = root + FULL, smallUrl = root + SMALL;
     const list = await (await caches.open(CACHE)).keys();
@@ -86,8 +86,8 @@ export async function onlySmallVoiceCached() {
       if (url === full) return false;
       if (url === smallUrl) small = true;
     }
-    return small;
-  } catch { return false; }
+    return small || preferSmallOnMiss;
+  } catch { return preferSmallOnMiss; }
 }
 
 export function preferSmallVoice(saved) {
@@ -98,7 +98,7 @@ export function preferSmallVoice(saved) {
 
 // One request at a time per tool. A timeout destroys its worker, including
 // hung imports, downloads or synchronous ONNX work. Late replies are ignored.
-export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000 } = {}) {
+export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60000, inferenceMs = 90000 } = {}) {
   const voice = kind === "voice";
   const err = m => new Error(m);
   let worker, direct, pending, useGPU, runtimeModule, compact;
@@ -142,7 +142,9 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
       function progress(event) {
         if (!live()) return;
         if (event.phase === "ready") ready = true;
-        arm(runMs());
+        // Opaque iPhone cards without Web Crypto use native fetch integrity.
+        // No intermediate bytes are visible while the 92 MB model downloads.
+        arm(voice && !ready && event.phase === "buffered-download" ? 4 * stallMs : runMs());
         onProgress(event);
       }
       function fallback() {
@@ -150,7 +152,7 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
         if (!live()) return;
         worker?.terminate();
         worker = null;
-        if (frame) return finish(err("Voice frame unavailable"));
+        if (frame) return finish(Object.assign(err("Voice frame unavailable"), { name: "FrameDenied" }));
         if (input === null) return finish(err("No worker for background loading"));
         direct ||= runtimeModule.directRuntime(compact);
         arm(runMs());
@@ -217,7 +219,7 @@ export function createEngine(kind, { frame, stallMs = 60000, inferenceMs = 90000
 
   let generation = 0;
   let capability;
-  const canAccelerate = () => capability ??= voice ? supportsFastVoice() : FALSE;
+  const canAccelerate = () => capability ??= voice ? supportsFastVoice(allowIPhoneGPU && !frame) : FALSE;
   const cancel = () => {
     generation++;
     warming = null;

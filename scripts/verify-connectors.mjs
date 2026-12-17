@@ -1,8 +1,9 @@
+import { clients, surfaces, interview, outcome, latest, target } from "./connector-acceptance.mjs";
 // Manual acceptance. The MCP smoke test cannot tell whether a chat client opened the panel.
 import { createInterface } from "node:readline/promises";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile, readdir, readFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
-import { HOSTED_MCP_URL, LIBRARY_PROMPT, firstRun } from "../src/connectors.js";
+import { HOSTED_MCP_URL } from "../src/connectors.js";
 
 const site = new URL(HOSTED_MCP_URL).origin;
 const sha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
@@ -23,30 +24,33 @@ async function verify() {
     console.log("The public challenge matches the supplied value.");
     return;
   }
-  if (process.argv.length !== 2 || !process.stdin.isTTY) throw Error("Run npm run verify:connectors in a terminal with both signed-in clients available.");
+  const dir = "dist/connector-acceptance";
+  const [client, surface, ...rest] = process.argv.slice(2);
+  if (!client || (client === "--status" && !surface)) {
+    const files = await readdir(dir).catch(e => { if (e.code === "ENOENT") return []; throw e; });
+    const records = await Promise.all(files.filter(f => f.endsWith(".json")).map(async f =>
+      JSON.parse(await readFile(dir + "/" + f, "utf8"))));
+    console.log("Manual results for checkout " + sha);
+    for (const name of Object.keys(clients)) for (const device of surfaces) {
+      const r = latest(records, sha, name, device);
+      console.log(name, device, r ? [outcome(r), r.checkedAt, r.version || "", r.voice, r.transcribe].join(" ") : "pending");
+    }
+    console.log("Run npm run verify:connectors -- <claude|chatgpt|grokbot> <web|mac|windows|iphone>");
+    return;
+  }
+  target(client, surface);
+  if (rest.length || !process.stdin.isTTY) throw Error("Run with one client and one surface in an interactive terminal.");
   await checkRelease();
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
-  const results = [];
   try {
-    for (const host of ["Claude", "ChatGPT"]) {
-      console.log("\nUse a fresh, authorized " + host + " connection from " + site + "/#add-" + host.toLowerCase());
-      console.log("In a new chat, select ToolDrawer and send this prompt.\n" + LIBRARY_PROMPT);
-      const library = await terminal.question("Did open_tool show a searchable drawer inline? Type yes to continue. ");
-      if (library.trim().toLowerCase() !== "yes") throw Error(host + " library unverified. Check the installed server and refresh its tools.");
-      console.log(firstRun(host.toLowerCase()));
-      const answer = await terminal.question("Did transcribe_audio open inline after installation? Type yes to continue. ");
-      if (answer.trim().toLowerCase() !== "yes") throw Error(host + " installation or inline panel unverified.");
-      const sample = await terminal.question("Paste the built-in sample transcript on one line. Do not paste private text. ");
-      if (!/my fellow americans\b.*\byour country/i.test(sample)) throw Error(host + " sample transcript did not match.");
-      const repeat = await terminal.question("Open Transcribe in a second chat and copy the sample result. Did both work? Type yes. ");
-      if (repeat.trim().toLowerCase() !== "yes") throw Error(host + " repeat use unverified.");
-      results.push({ host, checkedAt: new Date().toISOString(), library: true, inline: true, sampleMatched: true, repeatCopy: true });
-    }
+    const result = await interview(client, surface, q => terminal.question(q));
     await checkRelease();
-    await mkdir("dist", { recursive: true });
-    const path = "dist/connector-acceptance-" + sha + ".json";
-    await writeFile(path, JSON.stringify({ sha, site, method: "manual", results }, null, 2) + "\n");
-    console.log("Recorded both manual host checks in " + path);
+    const record = { ...result, sha, method: "manual-v2", endpoint: HOSTED_MCP_URL, checkedAt: new Date().toISOString() };
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const path = dir + "/" + client + "-" + surface + "-" + crypto.randomUUID() + ".json";
+    await writeFile(path, JSON.stringify(record, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    console.log(outcome(record), path);
+    if (outcome(record) !== "passed") process.exitCode = 1;
   } finally {
     terminal.close();
   }

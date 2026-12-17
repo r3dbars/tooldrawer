@@ -2370,6 +2370,22 @@ function setSlotPooled(slots, slot, t, owned, externalBuffers, styleBuf, pool) {
 }
 
 export function synthesize(graph, ids, style, inspect) {
+  return evaluateGraph(graph, ids, style, inspect, false).next().value;
+}
+
+// Only the UI-thread adapter yields. Scratch arrays are used inside one
+// synchronous node at a time and no tensor references borrow them.
+export async function synthesizeInPage(graph, ids, style, inspect, signal) {
+  const steps = evaluateGraph(graph, ids, style, inspect, true);
+  for (;;) {
+    signal?.throwIfAborted();
+    const step = steps.next();
+    if (step.done) return step.value;
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+}
+
+function* evaluateGraph(graph, ids, style, inspect, cooperative) {
   const plan = compileGraph(graph);
   const slots = new Array(plan.numSlots);
   const canPool = !inspect || (inspect.length > 0 && inspect.length <= 2);
@@ -2401,7 +2417,12 @@ export function synthesize(graph, ids, style, inspect) {
   const hasInspect = typeof inspect === "function";
   const needInspectArgs = hasInspect && (inspect.length === 0 || inspect.length >= 4);
 
+  let deadline = cooperative ? performance.now() + 16 : 0;
   for (let i = 0; i < nodeCount; i++) {
+    if (cooperative && performance.now() >= deadline) {
+      yield;
+      deadline = performance.now() + 16;
+    }
     const node = compiled[i];
     const inSlots = node.inSlots;
     const inLen = inSlots.length;
@@ -2459,5 +2480,17 @@ export function synthesize(graph, ids, style, inspect) {
       );
     }
   }
-  return slots[plan.waveformSlot].d;
+  const waveform = slots[plan.waveformSlot].d;
+  // WebKit can defer collecting large typed arrays across many sentences.
+  // Only discard scratch buffers whose last graph consumer has finished.
+  if (cooperative && pool && ArrayBuffer.prototype.transfer) {
+    for (const buckets of [pool.f32, pool.u8]) {
+      for (const views of buckets.values()) {
+        for (const view of views) {
+          if (view.byteLength >= 65536 && view.buffer !== waveform.buffer) view.buffer.transfer(0);
+        }
+      }
+    }
+  }
+  return waveform;
 }

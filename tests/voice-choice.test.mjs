@@ -206,7 +206,7 @@ for (const [name, descriptor] of Object.entries({
 
 // The embedded speech frame chooses its own model from the same history and cache.
 let frames = 0;
-async function frameRun(t, { history, cached = [] }) {
+async function frameRun(t, { history, cached = [], input = voice, hash = "#proof" }) {
   const device = devices(t, (w, { gpu }) => w.reply({ result: { gpu } }));
   if (history) memoryStorage(t, JSON.stringify(history));
   else memoryStorage(t);
@@ -214,7 +214,7 @@ async function frameRun(t, { history, cached = [] }) {
   const parent = {};
   let listener;
   stub(t, {
-    self: { value: {} }, top: { value: {} }, parent: { value: parent }, location: { value: { hash: "#proof" } },
+    self: { value: {} }, top: { value: {} }, parent: { value: parent }, location: { value: { hash } },
     addEventListener: { value: (type, handler) => { listener = handler; } },
     removeEventListener: { value: () => { listener = null; } },
     caches: { value: { open: async () => ({ keys: async () => cached.map(file => ({ url: root + file })) }) } },
@@ -224,7 +224,7 @@ async function frameRun(t, { history, cached = [] }) {
   const reply = new Promise(resolve => { done = resolve; });
   const port = { postMessage(message) { if ("result" in message || "error" in message) done(message); } };
   listener({ source: parent, data: "tooldrawer-voice-v1", ports: [port] });
-  port.onmessage({ data: { kind: "voice", input: voice } });
+  port.onmessage({ data: { kind: "voice", input } });
   return { device, reply: await reply };
 }
 
@@ -246,4 +246,28 @@ test("the speech frame returns to the GPU after the cooldown expires", async t =
   });
   assert.deepEqual(reply, { result: { gpu: true } });
   assert.equal(device.probes, 1);
+});
+
+for (const [name, options, gpu] of [
+  ["short draft in fresh opaque chat", {}, false],
+  ["short draft with full weights cached", {cached:["model.onnx"]}, true],
+  ["short draft in a regular frame", {hash:""}, true],
+  ["long article in fresh opaque chat", {input:{prepare:true}}, true],
+]) test("voice download choice for " + name, async t => {
+  const {reply} = await frameRun(t, {input:{prepare:true, short:true}, ...options});
+  assert.deepEqual(reply, {result:{gpu}});
+});
+
+test("a buffered integrity download survives 60 seconds but still times out", async t => {
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const device = devices(t, w => w.reply({progress:{phase:"buffered-download"}}));
+  const engine = createEngine("voice");
+  const failed = assert.rejects(engine.run({prepare:true}), /loading stalled/);
+  await flush();
+  t.mock.timers.tick(150000);
+  assert.equal(device.workers.length, 1);
+  assert.ok(!device.workers[0].stopped);
+  t.mock.timers.tick(90000);
+  await failed;
+  assert.ok(device.workers[0].stopped);
 });

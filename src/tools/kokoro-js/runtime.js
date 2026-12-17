@@ -1,0 +1,156 @@
+import { parseModel } from "./model.js";
+import { phonemes, groups } from "./english.js";
+import { packVoice } from "../voice-pcm.js";
+import lock from "../model-files.json" with { type: "json" };
+
+const files = lock["Kokoro-82M-v1.0-ONNX"].files;
+const utf8 = new TextDecoder();
+const assetSpecs = new Map();
+const LEXICON_HOSTS = ["cdn.jsdelivr.net", "fastly.jsdelivr.net"];
+const LEXICON_PATH = "/npm/cmu-pronouncing-dictionary@3.0.0/index.js";
+const LEXICON_PREFIX = "export const dictionary = ";
+const LEXICON_OPTIONS = {
+  integrity: "sha256-74srl20uWAG3VB68x3FPU40f+g67KGRSWVNuJma9KUg=",
+  credentials: "omit",
+};
+
+function assetSpec(name) {
+  let spec = assetSpecs.get(name);
+  if (spec) return spec;
+  const file = files[name];
+  const hex = file.sha256;
+  let bin = "";
+  for (let i = 0; i < hex.length; i += 2) {
+    bin += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
+  }
+  spec = {
+    url: "https://models.tooldrawer.app/v1/" + hex + ".bin",
+    options: {
+      integrity: "sha256-" + btoa(bin),
+      credentials: "omit",
+    },
+    bytes: file.bytes,
+  };
+  assetSpecs.set(name, spec);
+  return spec;
+}
+
+// Native fetch integrity also works in opaque workers with no SubtleCrypto.
+// No script, voiceover text or audio is sent to the model or dictionary host.
+// Native fetch integrity can buffer the entire response before exposing a
+// reader. Where Web Crypto is available, verify before parsing instead.
+export async function downloadModel(spec, signal, progress) {
+  const response = await fetch(spec.url, {credentials:"omit", referrerPolicy:"no-referrer", signal});
+  if (!response.ok || !response.body) throw Error("Model download failed");
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(spec.bytes);
+  let offset = 0, reported = 0;
+  for (;;) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    if (offset + value.length > bytes.length) {
+      await reader.cancel();
+      throw Error("Model download too large");
+    }
+    bytes.set(value, offset);
+    offset += value.length;
+    if (offset - reported >= 500000 || offset === bytes.length) {
+      progress({mb:offset / 1e6});
+      reported = offset;
+    }
+  }
+  if (offset !== bytes.length) throw Error("Model download incomplete");
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  if ("sha256-" + btoa(String.fromCharCode(...hash)) !== spec.options.integrity)
+    throw Error("Model download integrity mismatch");
+  return bytes;
+}
+
+async function asset(name, signal, progress) {
+  const spec = assetSpec(name);
+  if (progress && signal) {
+    if (globalThis.crypto?.subtle) return downloadModel(spec, signal, progress);
+    progress({phase:"buffered-download"});
+  }
+  const response = await fetch(spec.url, signal ? {...spec.options, signal} : spec.options);
+  if (!response.ok) throw Error("Model download failed");
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.length !== spec.bytes) throw Error("Model download incomplete");
+  return bytes;
+}
+
+// CMUdict data via cmu-pronouncing-dictionary (ISC). Read only the JSON object.
+async function lexicon(signal) {
+  for (const host of LEXICON_HOSTS) {
+    try {
+      const res = await fetch("https://" + host + LEXICON_PATH, signal ? {...LEXICON_OPTIONS, signal} : LEXICON_OPTIONS);
+      if (res.ok) {
+        const body = await res.text();
+        const pos = body.indexOf(LEXICON_PREFIX);
+        if (pos !== -1) return JSON.parse(body.slice(pos + LEXICON_PREFIX.length));
+      }
+    } catch { signal?.throwIfAborted(); }
+  }
+  throw Error("Dictionary download failed");
+}
+
+export function createVoiceRuntime(synthesize, progress, signal) {
+  let graph, vocab, dictionary;
+  const voices = new Map();
+  return async function run(input) {
+    let voiceTask;
+    if (!graph) {
+      if (!input.prepare && input.voice && !voices.has(input.voice)) {
+        voiceTask = asset("voices/" + input.voice + ".bin", signal);
+        voiceTask.catch(() => {});
+      }
+      const [model, tokens, dict] = await Promise.all([
+        asset("onnx/model_quantized.onnx", signal, progress),
+        asset("tokenizer.json", signal),
+        lexicon(signal),
+      ]);
+      vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
+      dictionary = dict;
+      graph = parseModel(model);
+      progress({ phase: "ready" });
+    }
+    if (input.prepare) return {};
+    const { text, voice } = input;
+    if (!voices.has(voice)) {
+      const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin", signal));
+      voices.set(voice, new Float32Array(voiceBytes.buffer));
+    }
+    const styles = voices.get(voice);
+    const parts = groups(phonemes(text, dictionary, voice[0] === "b"), vocab);
+    const partCount = parts.length;
+    const nodeCount = graph.nodes.length;
+    let samples;
+    if (partCount === 1) {
+      const ids = parts[0];
+      const styleOffset = (ids.length - 2) * 256;
+      samples = await synthesize(graph, ids, styles.subarray(styleOffset, styleOffset + 256), (i) => {
+        if (i % 100 === 0) progress({ phase: "synthesis", fraction: i / nodeCount });
+      });
+    } else {
+      const audio = new Array(partCount);
+      let total = 0;
+      for (let index = 0; index < partCount; index++) {
+        const ids = parts[index];
+        const styleOffset = (ids.length - 2) * 256;
+        const pcm = await synthesize(graph, ids, styles.subarray(styleOffset, styleOffset + 256), (i) => {
+          if (i % 100 === 0) progress({ phase: "synthesis", fraction: (index + i / nodeCount) / partCount });
+        });
+        audio[index] = pcm;
+        total += pcm.length;
+      }
+      samples = new Float32Array(total);
+      let offset = 0;
+      for (let index = 0; index < partCount; index++) {
+        const pcm = audio[index];
+        samples.set(pcm, offset);
+        offset += pcm.length;
+      }
+    }
+    return packVoice(samples, 24000);
+  };
+}

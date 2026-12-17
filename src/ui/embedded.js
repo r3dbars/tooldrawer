@@ -1,6 +1,6 @@
 // Keep first: it must run before any module builds a zod schema.
 import "./zod-jitless.js";
-import { localWorker, dataAudio } from "./grok-voice.js";
+import { localWorker, dataAudio, nativeQueue, hintVoice } from "./grok-voice.js";
 import { connectHost } from "./host-input.js";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { boot } from "./app.js";
@@ -27,7 +27,7 @@ async function mountTabAudio({ importer, browserLink }) {
 }
 
 const grokVoice = {
-  localWorker,
+  localWorker, nativeQueue, hintVoice,
   dataAudio,
   matches: () => location.protocol === "sand-mcp-app:" || /^grok([ -]?bot)?$/i.test(app.getHostVersion()?.name),
 };

@@ -31,14 +31,24 @@ export class Forecast {
     const weight=a=>a.reduce((sum,x)=>sum+x,0);
     return weight(this.units.slice(0,this.done))/weight(this.units);
   }
-  canStart(available,rate,age){
+  canResume(available,rate,stalls){
+    // Recover quickly from one isolated delay. Repeated drains mean the
+    // device may be slower than playback, so budget for the entire tail.
+    if(stalls===1 && available>=rate)return true;
+    return this.canStart(available,rate,0,stalls>1);
+  }
+  canStart(available,rate,age,fullTail=false){
     if(this.done===this.units.length)return true;
     if(!this.measured || available/rate<.5)return false;
     // Avoid overconfidence from a very short opener. Shorter speech and
     // slower synthesis are the two directions that risk an underrun.
     const cost=Math.max(this.render/this.measured,this.last*.9);
     const pace=this.seconds/this.measured;
-    const future=this.units.slice(this.done).map(n=>({
+    // A slow first render can make an entire article look minutes behind.
+    // Once six seconds are buffered, cover the next three boundaries and
+    // let the existing drain/restart path handle later changes in throughput.
+    const horizon=!fullTail && available/rate>=6 ? this.done+3 : undefined;
+    const future=this.units.slice(this.done,horizon).map(n=>({
       render:cost*n*1.08,seconds:pace*n*.96
     }));
     if(age>future[0].render)return false;

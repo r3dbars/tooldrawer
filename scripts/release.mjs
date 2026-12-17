@@ -73,7 +73,7 @@ async function release() {
   run("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString());
   run("git", "push", "origin", "refs/tags/" + tag);
   console.log("Health and MCP checks passed for " + tag + ". Still on dev.");
-  console.log("Signed-in host checks are pending. Run npm run verify:connectors with Claude and ChatGPT before declaring connector acceptance.");
+  console.log("Signed-in host checks are pending. Review npm run verify:connectors -- --status for Claude, ChatGPT and Grok Bot before declaring connector acceptance.");
 }
 
 release().catch(error => {

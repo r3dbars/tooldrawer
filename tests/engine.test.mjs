@@ -186,3 +186,28 @@ test("automatic voice can reuse the CPU model without fetching the GPU version",
   Object.defineProperty(globalThis, "caches", { get() { throw Error("denied"); } });
   assert.equal(await onlySmallVoiceCached(), false);
 });
+
+test("iPhone voice trial requires opt-in and falls back to CPU after a failed GPU run", async t => {
+  const { requests } = harness(t, (w, { gpu }) => w.reply(gpu ? { error: "Invalid voice output" } : { result: "cpu" }),
+    { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)" });
+  assert.equal(await createEngine("voice").canAccelerate(), false);
+  assert.equal(await createEngine("voice", { allowIPhoneGPU: true, frame: () => {} }).canAccelerate(), false);
+  const engine = createEngine("voice", { allowIPhoneGPU: true });
+  assert.equal(await engine.canAccelerate(), true);
+  assert.equal(await engine.run(voice), "cpu");
+  assert.equal(engine.backend, "WASM");
+  assert.deepEqual(requests.map(r => r.gpu), [true, false]);
+});
+
+test("the iPhone trial respects memory and data limits and leaves Android unchanged", async t => {
+  const nav = { userAgent: "iPhone", deviceMemory: 4 };
+  harness(t, () => {}, nav);
+  const probe = () => createEngine("voice", { allowIPhoneGPU: true }).canAccelerate();
+  assert.equal(await probe(), false);
+  delete navigator.deviceMemory;
+  navigator.connection = { saveData: true };
+  assert.equal(await probe(), false);
+  navigator.connection = undefined;
+  navigator.userAgent = "Android";
+  assert.equal(await probe(), false);
+});

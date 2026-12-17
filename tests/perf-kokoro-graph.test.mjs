@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { synthesize } from "../src/tools/kokoro-js/graph.js";
+import { synthesize, synthesizeInPage } from "../src/tools/kokoro-js/graph.js";
 import { tensor } from "../src/tools/kokoro-js/kernels.js";
 
 function rng(seed = 12345) {
@@ -666,4 +666,22 @@ test("kernel delegation ops (MatMul, FusedMatMul, MatMulInteger, Conv, ConvTrans
     [{ op: "STFT", attrs: {}, inputs: ["sig", "step", "win", "size"], outputs: ["waveform"] }],
   );
   assertClose(synthesize(gStft, [1], dummyStyle), Float32Array.of(0, 0, 2, 0, 0, 0), 1e-5, "STFT");
+});
+
+test("cooperative speech releases scratch without overwriting inputs or earlier audio", async () => {
+  const rand = rng(123);
+  const x = randTensor([32768], rand);
+  const original = x.d.slice();
+  const graph = makeGraph({ x }, ["Sin", "Cos", "Tanh", "Atan", "Sin"].map((op,i) => ({
+    op, attrs:{}, inputs:[i ? "v"+i : "x"], outputs:[i === 4 ? "waveform" : "v"+(i+1)],
+  })));
+  const expected = synthesize(graph, [1], dummyStyle);
+  const first = await synthesizeInPage(graph, [1], dummyStyle);
+  assert.deepEqual(first, expected);
+  assert.deepEqual(x.d, original);
+  x.d.fill(0);
+  const again = await synthesizeInPage(graph, [1], dummyStyle);
+  assert.deepEqual(again, synthesize(graph, [1], dummyStyle));
+  assert.deepEqual(first, expected);
+  await assert.rejects(synthesizeInPage(graph, [1], dummyStyle, null, AbortSignal.abort()), {name:"AbortError"});
 });

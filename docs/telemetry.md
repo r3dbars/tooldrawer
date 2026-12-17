@@ -115,3 +115,31 @@ Before release, verify the vendor projects and retention settings, confirm synth
 ## Reusable dashboard
 
 Run `node scripts/telemetry-dashboard.mjs` for the twelve product insights and `node scripts/mcp-dashboard.mjs` for the sixteen MCP insights offline. Each insight is limited to a named ToolDrawer event and excludes local releases. On the chosen project, search for the dashboard first. Validate each query with the connector's `query-trends` before creating or updating insights. Attach each new insight to the returned dashboard ID and read the dashboard back. The definitions alone do not create a hosted dashboard. An empty chart before launch is expected.
+
+## Is Read Aloud telemetry arriving?
+
+Run this read-only query in ToolDrawer PostHog project 817129. It shows the
+latest event at each observed stage in the last 24 hours. An absent row means
+no evidence for that stage. Replays and seeks can produce multiple events.
+Use the call and run joins above for attribution. Keep unknown clients unknown.
+
+```sql
+SELECT event,
+       if(event = '$mcp_tool_call', properties.$mcp_client_name, properties.client) AS client_label,
+       if(event = '$mcp_tool_call', 'server', properties.surface) AS source,
+       if(event = 'td_playback', properties.action, '') AS playback_action,
+       count() AS events_seen, max(timestamp) AS latest
+FROM events
+WHERE timestamp >= now() - INTERVAL 24 HOUR
+  AND properties.release != 'local'
+  AND ((event = '$mcp_tool_call' AND properties.$mcp_tool_name = 'read_aloud')
+    OR (event IN ('td_run_started','td_run_finished','td_playback','td_export') AND properties.tool = 'voice'))
+GROUP BY 1,2,3,4
+ORDER BY latest DESC
+```
+
+A server call can arrive even if the card never opens. Optional client events
+require consent and an accepted origin. A temporary iPhone test connector and
+the local Mac speech adapter run outside the production Worker. Keep those
+diagnostics local. Use a signed-in test to verify each supported host before
+claiming playback coverage. A playback start only confirms player activity.

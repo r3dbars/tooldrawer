@@ -360,3 +360,16 @@ test("voiceFrame enforces handshake proof, reports CSP/errors and forwards messa
   assert.deepEqual(posted.at(-1), { cmd: "ping" });
   ch2.terminate();
 });
+
+test("article startup covers near-term speech without projecting cold startup over every sentence", () => {
+  const article = new Forecast(Array(90).fill(50));
+  article.record(3, 4, false);
+  assert.equal(article.canStart(3, 1, 0), false);
+  article.record(3, 3, false);
+  assert.equal(article.canStart(6, 1, 0), true);
+  assert.equal(article.canStart(6, 2, 0), false);
+  const longNext = new Forecast([50, 50, 220, 30, 30, 30]);
+  longNext.record(3, 4, false);
+  longNext.record(3, 3, false);
+  assert.equal(longNext.canStart(6, 1, 0), false);
+});

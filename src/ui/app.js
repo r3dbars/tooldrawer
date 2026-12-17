@@ -289,6 +289,7 @@ function ensureTool(id) {
       onCacheChanged: refreshCacheInfo,
       onSendToHost: sendSilentContext,
       browserLink: () => browserLink(app, def.id),
+      copyText,
       grokVoice: state.grokVoice,
       isChatGPT: typeof __SITE_BUILD__ !== "undefined" ? undefined : () => !!app && (self.origin === "https://tooldrawer-app.web-sandbox.oaiusercontent.com" ||
         /chatgpt|openai/i.test(app.getHostVersion?.()?.name)),
@@ -346,11 +347,16 @@ function applyQueryPrefill(route) {
   }
   if (directoryBuild) return;
   const text = fragment.get("text") ?? params.get("text");
-  if (fragment.has("text") || params.has("text")) {
+  const article = fragment.has("n") && route.id === "voice";
+  if (article || fragment.has("text") || params.has("text")) {
     const clean = new URL(location.href);
     clean.searchParams.delete("text");
-    if (fragment.has("text")) clean.hash = "";
+    if (article || fragment.has("text")) clean.hash = "";
     try { history.replaceState(history.state, "", clean); } catch { /* restricted host */ }
+  }
+  if (article && (!fragment.has("text") || text.length > 8000 || String(text.length) !== fragment.get("n"))) {
+    hostNotice("The article link was shortened. Copy the full text from chat to listen.", true);
+    return;
   }
   const voice = params.get("voice");
   if (!(text && text.trim()) && !voice) return;

@@ -15,13 +15,7 @@ const seconds = [1, 1.5, 1.25, 1.75, 2];
 const held = [0, 1, 2, 4];
 const played = n => seconds.slice(0, n).reduce((a, b) => a + b, 0);
 
-test("@voice full underrun while synthesizing resumes from the queue before generation ends", async ({ page }) => {
-  const events = await capture(page);
-  const external = [];
-  await page.context().route(url => !["127.0.0.1", "localhost"].includes(url.hostname), route => {
-    external.push(new URL(route.request().url()).origin);
-    return route.abort();
-  });
+async function openHeldArticle(page) {
   await page.addInitScript(({ seconds, held }) => {
     localStorage.setItem("td-sound", "off");
     localStorage.setItem("td-metrics-v1", "on");
@@ -88,6 +82,16 @@ test("@voice full underrun while synthesizing resumes from the queue before gene
   await page.locator("#v-editBtn").click();
   await page.locator("#v-editor").fill(draft);
   await page.locator("#v-editBtn").click();
+}
+
+test("@voice full underrun while synthesizing resumes from the queue before generation ends", async ({ page }) => {
+  const events = await capture(page);
+  const external = [];
+  await page.context().route(url => !["127.0.0.1", "localhost"].includes(url.hostname), route => {
+    external.push(new URL(route.request().url()).origin);
+    return route.abort();
+  });
+  await openHeldArticle(page);
   const play = page.locator("#v-playBtn"), save = page.locator("#v-wavBtn"), wave = page.locator("#v-wave");
   const pending = () => page.evaluate(() => requests - arrivals.length);
   const finished = () => events.some(e => e.event === "run_finished");
@@ -173,4 +177,34 @@ test("@voice full underrun while synthesizing resumes from the queue before gene
   for (const e of events) expect(validEvent(e), JSON.stringify(e)).toBe(true);
   expect(JSON.stringify(events)).not.toMatch(/gulls|ferry|harbor/);
   expect(external).toEqual([]);
+});
+
+for (const paused of [false, true]) test("@voice @mobile iPhone finishes streaming into native audio " +
+    (paused ? "without overriding pause" : "without restarting"), async ({page}) => {
+  await capture(page);
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", { value: "iPhone" }));
+  await openHeldArticle(page);
+  const play = page.locator("#v-playBtn");
+  await play.click();
+  await page.waitForFunction(() => window.voiceCtx?.state === "running");
+  for (const index of [0, 1, 2]) {
+    await page.waitForFunction(n => requests === n + 1, index);
+    await page.evaluate(() => inference.postMessage({ release: true }));
+  }
+  await page.waitForFunction(() => voiceLog.length === 4 && requests === 5 && voiceCtx.currentTime > .45);
+  if (paused) await play.click();
+  const before = await page.evaluate(() => voiceCtx.currentTime - voiceLog[0].at);
+  await page.evaluate(() => inference.postMessage({ release: true }));
+  await page.waitForFunction(() => player.src.startsWith("blob:") && player.readyState >= 3);
+  if (paused) {
+    await expect(play).toHaveAccessibleName("Play");
+    expect(await page.evaluate(() => player.paused)).toBe(true);
+    await play.click();
+  }
+  await page.waitForFunction(() => !player.paused && player.currentTime > 0);
+  const offset = await page.evaluate(() => player.currentTime);
+  expect(offset).toBeGreaterThan(before - .15);
+  expect(offset).toBeLessThan(before + 1);
+  await expect(play).toHaveAccessibleName("Pause");
+  await page.waitForFunction(t => player.currentTime > t + .3, offset);
 });

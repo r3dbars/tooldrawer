@@ -53,7 +53,12 @@ export async function speak({text,voice,speed},signal){
       style:new ort.Tensor("float32",style.subarray(offset,offset+256),[1,256]),
       speed:new ort.Tensor("float32",Float32Array.of(speed),[1])
     });
-    chunks.push(packVoice(waveform.data,24000).audio);
+    // Keep occasional peaks above full scale from clipping during PCM conversion.
+    const pcm=waveform.data;
+    let peak=0;
+    for(const sample of pcm)peak=Math.max(peak,Math.abs(sample));
+    if(peak>.98)for(let i=0;i<pcm.length;i++)pcm[i]*=.98/peak;
+    chunks.push(packVoice(pcm,24000).audio);
   }
   const wav=Buffer.from(await encodeWav(chunks,24000).arrayBuffer());
   return {wav,durationSec:(wav.length-44)/48000,sha256:digest(wav)};
