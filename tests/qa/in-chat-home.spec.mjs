@@ -506,7 +506,7 @@ test("@site @connect setup shows both dot logos and responds to pointer and keyb
   const guide = page.locator("td-add-to-ai");
   const scene = () => guide.evaluate(el => el.hero.labels.map(label => label.text));
   await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
-  const names = ["ChatGPT", "Claude", "Grok Build", "VS Code"];
+  const names = ["ChatGPT", "Claude"];
   for (const name of names) {
     await guide.getByRole("link", { name: "Add to " + name }).hover();
     await expect.poll(scene).toEqual([name]);
@@ -522,28 +522,57 @@ test("@site @connect setup shows both dot logos and responds to pointer and keyb
   await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
 });
 
-test("@site @motion desktop hover paints the editor logos on the setup canvas", async ({ page }) => {
+test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Terminal commands, in that order", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#add");
+  const guide = page.locator("td-add-to-ai");
+  await expect(guide.getByRole("heading", { name: "Add to your AI" })).toBeInViewport();
+  // Everything a visitor can reach before opening Terminal commands, in page order.
+  const controls = guide.locator("a, button, summary").filter({ visible: true });
+  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Terminal commands"]);
+  await expect.poll(() => guide.evaluate(el => el.hero.labels.map(label => label.text))).toEqual(["ChatGPT", "Claude"]);
+  // Terminal commands still holds the command-line clients.
+  await guide.locator("summary").click();
+  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...CLI_COMMANDS.map(() => "Copy"), "Add to LM Studio"]);
+  // The two buttons are one balanced pair, side by side and the same size, at desktop and phone widths.
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const [a, b] = await guide.locator(".apps a").evaluateAll(links => links.map(link => link.getBoundingClientRect().toJSON()));
+    expect(Math.abs(a.y - b.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(a.width - b.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(a.height - b.height)).toBeLessThanOrEqual(1);
+    expect(b.x).toBeGreaterThan(a.x + a.width);
+  }
+  // Without JavaScript the page offers the same four, in the same order, and no other installer.
+  const html = await (await page.request.get("/")).text();
+  const fallback = html.split("<td-add-to-ai><noscript>")[1].split("</noscript>")[0];
+  const at = ["Add to ChatGPT", "Add to Claude", "MCP URL", "Terminal commands"].map(text => fallback.indexOf(text));
+  expect(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at)).toBe(true);
+  expect([...fallback.matchAll(/href="([a-z]+):/g)].map(m => m[1])).toEqual(["https", "https", "lmstudio"]);
+});
+
+test("@site @motion desktop hover paints each chat app's logo on the setup canvas", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/#add");
   const guide = page.locator("td-add-to-ai");
   const canvas = guide.locator("canvas");
-  // Sample the logo area, excluding the gold connector and ToolDrawer mark.
+  // Sample the logo area, excluding the ToolDrawer mark; the gold connector is neither colour.
   // Count solid pixels so the glow and antialiasing don't determine the result.
   const colors = () => canvas.evaluate(el => {
     const { data } = el.getContext("2d").getImageData(0, 0, Math.floor(el.width / 2), el.height);
-    let blue = 0, white = 0;
+    let orange = 0, white = 0;
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] < 180) continue;
-      if (data[i + 2] - data[i] > 90) blue++;
+      if (data[i] - data[i + 1] > 60 && data[i] - data[i + 2] > 90) orange++;
       if (data[i] > 150 && Math.abs(data[i + 2] - data[i]) < 15) white++;
     }
-    return { blue, white };
+    return { orange, white };
   });
-  await guide.getByRole("link", { name: "Add to VS Code" }).hover();
-  await expect.poll(async () => (await colors()).blue).toBeGreaterThan(500);
-  await guide.getByRole("link", { name: "Add to Grok Build" }).hover();
-  await expect.poll(async () => (await colors()).blue).toBeLessThan(50);
+  await guide.getByRole("link", { name: "Add to Claude" }).hover();
+  await expect.poll(async () => (await colors()).orange).toBeGreaterThan(500);
+  await guide.getByRole("link", { name: "Add to ChatGPT" }).hover();
+  await expect.poll(async () => (await colors()).orange).toBeLessThan(50);
   await expect.poll(async () => (await colors()).white).toBeGreaterThan(500);
 });
 
@@ -594,12 +623,6 @@ test("@site @connect direct setup links and terminal commands use the hosted con
   await expect(link("Claude")).toBeInViewport();
   await expect(link("Claude")).toHaveAttribute("href", CLAUDE_CONNECTORS_URL);
   await expect(link("ChatGPT")).toHaveAttribute("href", CHATGPT_PLUGINS_URL);
-  const cursor = new URL(await link("Grok Build").getAttribute("href"));
-  expect(cursor.protocol).toBe("cursor:");
-  expect(JSON.parse(Buffer.from(cursor.searchParams.get("config"), "base64"))).toEqual({type:"http",url:HOSTED_MCP_URL});
-  const vs = await link("VS Code").getAttribute("href");
-  expect(vs).toMatch(/^vscode:mcp\/install\?/);
-  expect(JSON.parse(decodeURIComponent(vs.split("?")[1]))).toEqual({name:"tooldrawer",type:"http",url:HOSTED_MCP_URL});
   const popup = page.waitForEvent("popup");
   await link("ChatGPT").click();
   const host = await popup;

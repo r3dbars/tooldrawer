@@ -163,7 +163,7 @@ document.addEventListener("demo-state", e => {
     metric("demo", e.detail, {tool});
 });
 setup.addEventListener("install-open", ({detail:target}) => {
-  if (["chatgpt","claude","grok","vscode","lmstudio"].includes(target)) metric("action_taken","install_open",{target});
+  if (["chatgpt","claude","lmstudio"].includes(target)) metric("action_taken","install_open",{target});
 });
 setup.addEventListener("setup-copy", ({detail}) => {
   const target = detail?.target === "url" ? "mcp" : detail?.target;
