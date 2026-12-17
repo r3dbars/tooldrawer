@@ -21,15 +21,31 @@ export const LINKS = {
 };
 
 const GOLD = [239, 201, 94];
+const GOLD_RGB = "rgb(239,201,94)";
 const CLAUDE_FALLBACK = [217, 119, 87];
 const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const smooth = (a, b, v) => { const t = clamp((v - a) / (b - a)); return t * t * (3 - 2 * t); };
-const LOGO_BASE = new URL("./logos/", import.meta.url);
 const MARKS = {
-  grok: { file: "grok.svg", tone: "mono" },
-  vscode: { file: "vscode.svg", tone: "own" },
-  openai: { file: "openai.svg", tone: "mono" },
-  claude: { file: "claude-color.svg", tone: "own" },
+  grok: {
+    id: "grok", tone: "mono", vb: [0, 0, 24, 24],
+    paths: [{ d: "M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815", rule: "evenodd", fill: null }],
+  },
+  vscode: {
+    id: "vscode", tone: "own", vb: [0, 0, 24, 24],
+    paths: [{ d: "M17.7 1.4 23 3.6v16.8l-5.3 2.2L7.5 14.7l-4.3 3.4L1 17.2V6.8l2.2-.9 4.3 3.4zM17 7l-6.1 5 6.1 5zM3 9v6l3-3z", rule: "evenodd", fill: "#39a9ef" }],
+  },
+  openai: {
+    id: "openai", tone: "mono", vb: [0, 0, 24, 24],
+    paths: [{ d: "M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z", rule: "evenodd", fill: null }],
+  },
+  claude: {
+    id: "claude", tone: "own", vb: [0, 0, 24, 24],
+    paths: [{ d: "M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z", rule: "nonzero", fill: "#D97757" }],
+  },
+};
+const markSvg = (id) => {
+  const m = MARKS[id], p = m.paths[0];
+  return `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${p.d}" fill="${p.fill || "#ffffff"}" fill-rule="${p.rule}"/></svg>`;
 };
 const SCENES = {
   grok: [{ mark: "grok", label: "Grok Build" }],
@@ -38,27 +54,6 @@ const SCENES = {
   chatgpt: [{ mark: "openai", label: "ChatGPT" }],
   claude: [{ mark: "claude", label: "Claude" }],
 };
-const markCache = new Map();
-function loadMark(id) {
-  if (!markCache.has(id)) {
-    markCache.set(id, (async () => {
-      const m = MARKS[id];
-      const res = await fetch(new URL(m.file, LOGO_BASE));
-      if (!res.ok) throw Error("Could not load " + m.file + " (" + res.status + ")");
-      const svg = new DOMParser().parseFromString(await res.text(), "image/svg+xml").documentElement;
-      const rootRule = svg.getAttribute("fill-rule") || "nonzero";
-      const paths = [...svg.querySelectorAll("path")]
-        .filter((el) => !m.skip?.(el))
-        .map((el) => {
-          const fill = el.getAttribute("fill") || "";
-          return { d: el.getAttribute("d"), rule: el.getAttribute("fill-rule") || rootRule, fill: /^#[0-9a-f]{3,8}$/i.test(fill) ? fill : null };
-        });
-      const vb = (svg.getAttribute("viewBox") || "0 0 24 24").trim().split(/[\s,]+/).map(Number);
-      return { id, paths, vb, tone: m.tone };
-    })());
-  }
-  return markCache.get(id);
-}
 const sampleCache = new Map();
 function sampleMark(mark, N) {
   const key = mark.id + ":" + N;
@@ -122,10 +117,9 @@ class DotHero {
   }
   get rm() { return this.host._rm; }
 
-  async init(tab) {
-    const ids = Object.keys(MARKS);
-    const loaded = await Promise.all(ids.map(loadMark));
-    this.marks = Object.fromEntries(loaded.map((m) => [m.id, m]));
+  init(tab) {
+    if (this.marks) return;
+    this.marks = MARKS;
     this.tab = this.tab || tab;
     this.resize(true);
     if (this.inView) this.intro();
@@ -220,7 +214,8 @@ class DotHero {
   }
 
   particle(x, y, t) {
-    return { x, y, vx: 0, vy: 0, t, r: 0, a: 0, rgb: [...t.rgb], wake: 0, dying: false };
+    const rgb = [...t.rgb];
+    return { x, y, vx: 0, vy: 0, t, r: 0, a: 0, rgb, rgbStr: `rgb(${rgb[0] | 0},${rgb[1] | 0},${rgb[2] | 0})`, wake: 0, dying: false };
   }
 
   // First appearance: dots pop out of each logo's centre and settle into the grid.
@@ -249,6 +244,7 @@ class DotHero {
   }
 
   setTab(tab) {
+    if (!this.marks) this.init(tab);
     if (tab === this.tab) return;
     this.tab = tab;
     if (!this.marks || !this.w) return;
@@ -346,7 +342,7 @@ class DotHero {
 
   setVisible(v) {
     this.inView = v;
-    if (v) { this.intro(); this.kick(); } else { this.stop(); this.last = 0; }
+    if (v) { if (!this.marks) this.init(this.tab || "both"); this.intro(); this.kick(); } else { this.stop(); this.last = 0; }
   }
 
   kick() {
@@ -381,8 +377,10 @@ class DotHero {
     const k = 190, c = 2 * Math.sqrt(k) * 0.58;
     const f = 1 - Math.exp(-dt * 11);
     const sub = dt > 1 / 70 ? 2 : 1, h = dt / sub;
-    const keep = [];
-    for (const q of this.ps) {
+    let dropped = false;
+    const ps = this.ps;
+    for (let i = 0; i < ps.length; i++) {
+      const q = ps[i];
       if (now >= q.wake) {
         for (let s = 0; s < sub; s++) {
           q.vx += (k * (q.t.x - q.x) - c * q.vx) * h;
@@ -391,18 +389,20 @@ class DotHero {
         }
         q.r += (q.t.r - q.r) * f;
         q.a += (q.t.a - q.a) * f;
+        const r0 = q.rgb[0] | 0, g0 = q.rgb[1] | 0, b0 = q.rgb[2] | 0;
         q.rgb[0] += (q.t.rgb[0] - q.rgb[0]) * f;
         q.rgb[1] += (q.t.rgb[1] - q.rgb[1]) * f;
         q.rgb[2] += (q.t.rgb[2] - q.rgb[2]) * f;
+        const r1 = q.rgb[0] | 0, g1 = q.rgb[1] | 0, b1 = q.rgb[2] | 0;
+        if (r0 !== r1 || g0 !== g1 || b0 !== b1) q.rgbStr = `rgb(${r1},${g1},${b1})`;
         const moving = Math.abs(q.vx) + Math.abs(q.vy) > 1.2 || Math.abs(q.t.x - q.x) + Math.abs(q.t.y - q.y) > 0.25 ||
           Math.abs(q.t.a - q.a) > 0.01 || Math.abs(q.t.r - q.r) > 0.02 || Math.abs(q.t.rgb[0] - q.rgb[0]) > 1;
         if (moving) busy = true;
         else if (!q.dying) { q.x = q.t.x; q.y = q.t.y; q.vx = q.vy = 0; q.a = q.t.a; q.r = q.t.r; }
       } else busy = true;
-      if (q.dying && q.a < 0.02 && now >= q.wake + 80) continue;
-      keep.push(q);
+      if (q.dying && q.a < 0.02 && now >= q.wake + 80) dropped = true;
     }
-    this.ps = keep;
+    if (dropped) this.ps = ps.filter((q) => !(q.dying && q.a < 0.02 && now >= q.wake + 80));
     // Background grid, labels and glow cross-fade.
     const fade = 1 - Math.exp(-dt * 7);
     const introDone = !this.introAt || now - this.introAt > 380;
@@ -418,12 +418,12 @@ class DotHero {
     }
     // The T, the link and the glow glide to the new composition.
     if (this.cur && this.L) {
-      const goal = { tx: this.L.T.x, lx0: this.L.link.x0, lx1: this.L.link.x1, gx: this.L.glowAt.x, ly: this.L.labelY };
-      const g = 1 - Math.exp(-dt * 8);
-      for (const key in goal) {
-        const d = goal[key] - this.cur[key];
-        if (Math.abs(d) > 0.15) { this.cur[key] += d * g; busy = true; } else this.cur[key] = goal[key];
-      }
+      const g = 1 - Math.exp(-dt * 8), cur = this.cur, L = this.L;
+      const stepCur = (k, target) => {
+        const d = target - cur[k];
+        if (Math.abs(d) > 0.15) { cur[k] += d * g; busy = true; } else cur[k] = target;
+      };
+      stepCur("tx", L.T.x); stepCur("lx0", L.link.x0); stepCur("lx1", L.link.x1); stepCur("gx", L.glowAt.x); stepCur("ly", L.labelY);
     }
     // Lens follows the pointer with a little lag.
     const L = this.lens;
@@ -469,11 +469,16 @@ class DotHero {
     // glow
     if (this.glow[3] > 0.002) {
       const g = this.glowAt, gx = this.cur?.gx ?? g.x;
-      const grd = ctx.createRadialGradient(gx, g.y, 0, gx, g.y, g.r);
       const [r, gg, b, a] = this.glow;
-      grd.addColorStop(0, `rgba(${r | 0},${gg | 0},${b | 0},${a})`);
-      grd.addColorStop(1, `rgba(${r | 0},${gg | 0},${b | 0},0)`);
-      ctx.fillStyle = grd;
+      const gKey = `${gx | 0}|${g.y | 0}|${g.r | 0}|${r | 0}|${gg | 0}|${b | 0}|${a.toFixed(3)}`;
+      if (this._gKey !== gKey) {
+        this._gKey = gKey;
+        const grd = ctx.createRadialGradient(gx, g.y, 0, gx, g.y, g.r);
+        grd.addColorStop(0, `rgba(${r | 0},${gg | 0},${b | 0},${a})`);
+        grd.addColorStop(1, `rgba(${r | 0},${gg | 0},${b | 0},0)`);
+        this._grd = grd;
+      }
+      ctx.fillStyle = this._grd;
       ctx.fillRect(0, 0, w, h);
     }
     // background matrix
@@ -491,7 +496,7 @@ class DotHero {
       }
       ctx.fill();
       // Under the lens the empty grid lights up gold.
-      ctx.fillStyle = `rgb(${GOLD.join(",")})`;
+      ctx.fillStyle = GOLD_RGB;
       for (const [x, y, sz, g] of near) {
         ctx.globalAlpha = (0.075 + 0.32 * g) * alpha;
         ctx.beginPath(); ctx.arc(x, y, pr * sz * (1 + 0.6 * g), 0, 6.2832); ctx.fill();
@@ -520,7 +525,7 @@ class DotHero {
         if (reveal > 0 && reveal < 1 && Math.abs(u - reveal) < 0.08) { a = 1; r = 2; gold = true; }
         const m = lens(x, lk.y);
         ctx.globalAlpha = Math.min(1, a + m.g * 0.45);
-        ctx.fillStyle = gold ? `rgb(${GOLD.join(",")})` : "#fff";
+        ctx.fillStyle = gold ? GOLD_RGB : "#fff";
         ctx.beginPath(); ctx.arc(m.x, m.y, r * m.s, 0, 6.2832); ctx.fill();
       }
     }
@@ -539,7 +544,7 @@ class DotHero {
           const pop = smooth(0, 1, clamp(tIn * 1.6 - (cy / TDOT.length) * 0.6));
           if (!on) {
             ctx.globalAlpha = 0.075 * pop + 0.25 * m.g;
-            ctx.fillStyle = m.g > 0.01 ? `rgb(${GOLD.join(",")})` : "#fff";
+            ctx.fillStyle = m.g > 0.01 ? GOLD_RGB : "#fff";
             ctx.beginPath(); ctx.arc(x, y, T.p * 0.15 * m.s, 0, 6.2832); ctx.fill();
             continue;
           }
@@ -547,7 +552,7 @@ class DotHero {
           let r = T.p * 0.4 * (0.4 + 0.6 * pop) * m.s * (1 + 0.25 * ripple);
           if (slot) r *= 1 + 0.4 * arrive;
           ctx.globalAlpha = pop * (slot ? 1 : 0.94);
-          ctx.fillStyle = slot ? `rgb(${GOLD.join(",")})` : "#fff";
+          ctx.fillStyle = slot ? GOLD_RGB : "#fff";
           ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
           if (slot && arrive > 0.02) {
             ctx.globalAlpha = 0.18 * arrive;
@@ -563,17 +568,21 @@ class DotHero {
     const B = this.L.bounds;
     for (const q of this.ps) {
       if (q.a < 0.01 || q.r < 0.05) continue;
-      let r = q.r, a = q.a, x = q.x, y = q.y, rgb = q.rgb;
+      let r = q.r, a = q.a, x = q.x, y = q.y, fill = q.rgbStr;
       const m = lens(x, y);
       if (m.g > 0) { x = m.x; y = m.y; r *= m.s; a = a + (1 - a) * 0.5 * m.g; }
       if (shimmer >= 0) {
         const u = (q.x - B.x + (q.y - B.y)) / B.span;
         const s = shimmer * 1.5 - 0.25;
         const b = Math.max(0, 1 - Math.abs(u - s) / 0.07);
-        if (b > 0) { r *= 1 + 0.2 * b; a = a + (1 - a) * 0.6 * b; rgb = [rgb[0] + (255 - rgb[0]) * 0.3 * b, rgb[1] + (255 - rgb[1]) * 0.3 * b, rgb[2] + (255 - rgb[2]) * 0.3 * b]; }
+        if (b > 0) {
+          const rgb = q.rgb;
+          r *= 1 + 0.2 * b; a = a + (1 - a) * 0.6 * b;
+          fill = `rgb(${(rgb[0] + (255 - rgb[0]) * 0.3 * b) | 0},${(rgb[1] + (255 - rgb[1]) * 0.3 * b) | 0},${(rgb[2] + (255 - rgb[2]) * 0.3 * b) | 0})`;
+        }
       }
       ctx.globalAlpha = Math.min(1, a);
-      ctx.fillStyle = `rgb(${rgb[0] | 0},${rgb[1] | 0},${rgb[2] | 0})`;
+      ctx.fillStyle = fill;
       ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -717,10 +726,10 @@ class TdAddToAi extends HTMLElement {
           <h2 id="setup-title">Add to your AI</h2>
           <canvas aria-hidden="true"></canvas>
           <div class="apps">
-            ${link("chatgpt","ChatGPT",'<img class="mono" src="/in-chat/logos/openai.svg" alt="">')}
-            ${link("claude","Claude",'<img src="/in-chat/logos/claude-color.svg" alt="">')}
-            ${link("grok","Grok Build",'<img class="mono" src="/in-chat/logos/grok.svg" alt="">')}
-            ${link("vscode","VS Code",'<img src="/in-chat/logos/vscode.svg" alt="">')}
+            ${link("chatgpt","ChatGPT",markSvg("openai"))}
+            ${link("claude","Claude",markSvg("claude"))}
+            ${link("grok","Grok Build",markSvg("grok"))}
+            ${link("vscode","VS Code",markSvg("vscode"))}
           </div>
           <div class="url address">${row("url",MCP_URL,"URL")}<div role="status"></div><span class="feedback" aria-live="polite"></span></div>
           <details><summary>${ICON_TERM}Terminal commands</summary>
@@ -730,7 +739,7 @@ class TdAddToAi extends HTMLElement {
         </section>`;
       this.motion = matchMedia("(prefers-reduced-motion: reduce)");
       this.hero = new DotHero(root.querySelector("canvas"), this);
-      this.hero.init("both").catch(() => { this.hero.c.hidden = true; });
+      if (/^#add\b/.test(location.hash)) this.hero.init("both");
       const apps = root.querySelector(".apps");
       const highlight = e => {
         const scene = e.target.closest("a")?.dataset.scene;
@@ -748,6 +757,13 @@ class TdAddToAi extends HTMLElement {
         if (btn || host === "chatgpt") this.copy(btn || root.querySelector(".url button"), !btn);
       });
     }
+    this.warmIO = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) {
+        this.warmIO.disconnect();
+        this.hero.init(this.hero.tab || "both");
+      }
+    }, { rootMargin: "900px 0px" });
+    this.warmIO.observe(this.hero.c);
     this.io = new IntersectionObserver(entries => this.hero.setVisible(entries.at(-1).isIntersecting));
     this.io.observe(this.hero.c);
     this.ro = new ResizeObserver(() => this.hero.resize());
@@ -770,6 +786,7 @@ class TdAddToAi extends HTMLElement {
   get _rm() { return this.motion.matches; }
 
   disconnectedCallback() {
+    this.warmIO?.disconnect();
     this.io.disconnect();
     this.ro.disconnect();
     this.hero.setVisible(false);

@@ -6,7 +6,7 @@ import { youtubeForm, captionView } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { speechCuts } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
-import { assetBase } from "./examples.js";
+import { assetBase } from "./asset-base.js";
 import { resetPicker, save } from "./controls.js";
 import { quoteReview } from "./quote-review.js";
 import { tick } from "../ui/sfx.js";

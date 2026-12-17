@@ -1,10 +1,31 @@
+/fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+
 /art/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
 
 /examples/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
+
+/examples/speech/v1/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/in-chat/logos/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+
+/favicon.svg
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+
+/favicon.png
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+
+/apple-touch-icon.png
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
 
 /.well-known/agent-skills/*
   Access-Control-Allow-Origin: *

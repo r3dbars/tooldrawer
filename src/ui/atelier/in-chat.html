@@ -1,8 +1,4 @@
-<link rel="modulepreload" href="/in-chat/bridge.js">
-<link rel="modulepreload" href="/in-chat/driver.js">
-<link rel="stylesheet" href="/in-chat/page.css">
-<link rel="stylesheet" href="/in-chat/opening.css">
-<link rel="stylesheet" href="/in-chat/search.css">
+<!--styles-->
 <script>document.documentElement.classList.add("js")</script>
 </head>
 <body id="top">
@@ -145,7 +141,7 @@
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
-            <span class="file" data-file="daisy.png"><span class="ico"><img src="/examples/daisy.png" alt="" width="34" height="34" decoding="async" loading="lazy"></span><span class="nm"><b>daisy.png</b><small>Image · 680 × 440</small></span></span>
+            <span class="file" data-file="daisy.png"><span class="ico"><img src="/examples/daisy-thumb.webp" alt="" width="34" height="34" decoding="async" loading="lazy"></span><span class="nm"><b>daisy.png</b><small>Image · 680 × 440</small></span></span>
             <p class="bubble">Can you remove the background?</p>
           </div>
           <div class="ai">
@@ -173,7 +169,7 @@
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
-            <span class="file" data-file="butterfly.png"><span class="ico"><img src="/examples/butterfly.png" alt="" width="34" height="34" decoding="async" loading="lazy"></span><span class="nm"><b>butterfly.png</b><small>Image · 240 × 160</small></span></span>
+            <span class="file" data-file="butterfly.png"><span class="ico"><img src="/examples/butterfly-thumb.webp" alt="" width="34" height="34" decoding="async" loading="lazy"></span><span class="nm"><b>butterfly.png</b><small>Image · 240 × 160</small></span></span>
             <p class="bubble">Can you make this sharper?</p>
           </div>
           <div class="ai">
@@ -194,7 +190,7 @@
   <span id="dropNote" role="status"></span>
 
   <!-- ===== add to your AI: <td-add-to-ai> from add-to-ai.js renders its own labelled section ===== -->
-  <div class="section" id="add">
+  <div class="section" id="add" data-add-src="<!--add-src-->">
     <td-add-to-ai><noscript><!--setup--></noscript></td-add-to-ai>
   </div>
 
@@ -249,7 +245,6 @@
 </footer>
 
 <!--search-->
-<script type="module" src="/in-chat/page.js"></script>
-<script type="module" src="/in-chat/add-to-ai.js"></script>
+<!--scripts-->
 </body>
 </html>

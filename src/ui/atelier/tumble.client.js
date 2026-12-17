@@ -51,12 +51,21 @@
     const sx = u => ((ax * u + bx) * u + cx) * u, sy = u => ((ay * u + by) * u + cy) * u;
     return x => {
       if (x <= 0) return 0; if (x >= 1) return 1;
-      let lo = 0, hi = 1, u = x;
+      let u = x;
+      for (let i = 0; i < 6; i++) {
+        const err = sx(u) - x;
+        if (Math.abs(err) < 1e-7) return sy(u);
+        const d = (3 * ax * u + 2 * bx) * u + cx;
+        if (Math.abs(d) < 1e-6) break;
+        u -= err / d;
+      }
+      let lo = 0, hi = 1; u = x;
       for (let i = 0; i < 36; i++) { if (sx(u) < x) lo = u; else hi = u; u = (lo + hi) / 2; }
       return sy(u);
     };
   }
   const dockEase = bezier(.38, 0, .16, 1);
+  const zoomEase = bezier(.4, 0, .2, 1);
 
   const flipEase = bezier(.45, 0, .25, 1);
   const f = n => Math.round(n * 1e5) / 1e5;       // enough precision that scales never drift the landing
@@ -84,7 +93,14 @@
     if (parent) parent.appendChild(n);
     return n;
   };
-  const set = (n, k, v) => n.setAttribute(k, v);
+  const set = (n, k, v) => {
+    const c = n.__a || (n.__a = Object.create(null));
+    if (c[k] !== v) { c[k] = v; n.setAttribute(k, v); }
+  };
+  const rmAttr = (n, k) => {
+    const c = n.__a;
+    if (!c || c[k] !== undefined) { if (c) delete c[k]; n.removeAttribute(k); }
+  };
   const show = (n, on) => { const v = on ? '' : 'none'; if (n.style.display !== v) n.style.display = v; };
 
   const P = {};
@@ -246,6 +262,7 @@
   }
 
   /* ---------- drawer ---------- */
+  let lastFoldKey = '';
   function drawDrawer(t) {
     const S0 = G.S;
     // Rattle, jerk open (closed-form underdamped spring), slide home.
@@ -268,7 +285,7 @@
     const tuck = fold(170, 220);
     const narrow = fold(110, 230);
     const grow = fold(180, 380);
-    const zoom = bezier(.4, 0, .2, 1)(clamp01((t - A.fold0 - 40) / 520));
+    const zoom = zoomEase(clamp01((t - A.fold0 - 40) / 520));
     const travel = 9 * pull, d = 9.8 * tilt;
     const barH = mix(BAR, 9, tilt), sy = barH / 9;
     const stemBottom = mix(barH, 32, grow);
@@ -280,7 +297,7 @@
     if (ap < 1) {
       const pcx = ox + 4.6 * S0, pcy = oy;
       set(P.all, 'transform', `translate(${f(pcx)} ${f(pcy + (1 - ap) * 12)}) scale(${f(mix(.94, 1, ap))}) translate(${f(-pcx)} ${f(-pcy)})`);
-    } else P.all.removeAttribute('transform');
+    } else rmAttr(P.all, 'transform');
     const tf = `translate(${f(ox)} ${f(oy)}) rotate(${f(shake * tilt)}) scale(${f(S)}) skewY(${f(8 * tilt)})`;
     set(P.dBack, 'transform', tf); set(P.dFront, 'transform', tf);
 
@@ -291,36 +308,41 @@
     show(P.tray, travel > .001);
     show(P.opening, travel > .001);
 
-    set(P.case, 'transform', `translate(0 ${f(1.2 * tuck)}) scale(${f(1 - .15 * tuck)} ${f(1 - .43 * tuck)})`);
-    set(P.case, 'opacity', f(1 - phase(tuck, .45, .55)));
-    show(P.case, tuck < 1);
-    if (tuck < 1) {
-      set(P.shell, 'd', `M-16.45 -.45l${f(d)} ${f(-d)}q.55-.55 1.45-.55h30q2 0 2 2v7q0 1-.6 1.45l${f(-d)} ${f(d)}L15 10H-15Z`);
-      set(P.top, 'd', `M-16.45 -.45l${f(d)} ${f(-d)}q.55-.55 1.45-.55h30q1 0 1.45 .55l${f(-d)} ${f(d)}Z`);
-      set(P.edge, 'd', `M16.45 -.45l${f(d)} ${f(-d)}`);
-    }
-    // The front takes the brand T's exact proportions as it turns face-on.
     const r = mix(CORNER, 1.45, tilt);
     const exposed = Math.min(1, travel);
     show(P.rim, travel > .001);
-    set(P.rim, 'd', rrect(-16 + exposed, -exposed, 32, barH, r));
-    set(P.face, 'd', rrect(-16, 0, 32, barH, r));
-    show(P.bevel, tilt > .001);
-    P.bevel.setAttribute('opacity', f(tilt));
-    set(P.glint, 'd', rrect(-16, 0, 32, barH, r));
-    set(P.hilite, 'd', `M-14.5 ${f(.35 * sy)}H14.5`);
-    set(P.hshadow, 'd', rrect(-5.4, 3.5 * sy, 10.8, 2.9 * sy, 1.45 * sy));
-    const hs = 2 * K;
-    const hx = mix(-24 * K, -5.4, tilt), hy = mix(14 * K, 3.05, tilt), hwid = mix(48 * K, 10.8, tilt), hh = mix(12 * K, 2.9, tilt);
-    set(P.pull, 'd', pill(hx + hs / 2, hy + hs / 2, hwid - hs, hh - hs));
-    set(P.pull, 'stroke-width', f(hs));
-    // A soft gloss along the pull's top edge while it is still a drawer handle.
-    show(P.pullHi, tilt > .001);
-    set(P.pullHi, 'd', `M${f(hx + hh * .62)} ${f(hy + hh * .2)}H${f(hx + hwid - hh * .62)}`);
-    P.pullHi.setAttribute('opacity', f(.85 * tilt));
-    set(P.stem, 'd', stemPath(mix(28, STEM, narrow), 5, stemBottom, CORNER));
-    const ink = drift ? `rgb(255,${Math.round(250 - 39 * tilt)},${Math.round(240 - 155 * tilt)})` : `rgb(${Math.round(mix(255, 247, tilt))},${Math.round(mix(250, 247, tilt))},${Math.round(mix(240, 245, tilt))})`;
-    set(P.face, 'fill', ink); set(P.stem, 'fill', ink);
+    if (travel > .001) set(P.rim, 'd', rrect(-16 + exposed, -exposed, 32, barH, r));
+
+    const foldKey = `${tilt}|${tuck}|${narrow}|${grow}`;
+    if (foldKey !== lastFoldKey) {
+      lastFoldKey = foldKey;
+      set(P.case, 'transform', `translate(0 ${f(1.2 * tuck)}) scale(${f(1 - .15 * tuck)} ${f(1 - .43 * tuck)})`);
+      set(P.case, 'opacity', f(1 - phase(tuck, .45, .55)));
+      show(P.case, tuck < 1);
+      if (tuck < 1) {
+        set(P.shell, 'd', `M-16.45 -.45l${f(d)} ${f(-d)}q.55-.55 1.45-.55h30q2 0 2 2v7q0 1-.6 1.45l${f(-d)} ${f(d)}L15 10H-15Z`);
+        set(P.top, 'd', `M-16.45 -.45l${f(d)} ${f(-d)}q.55-.55 1.45-.55h30q1 0 1.45 .55l${f(-d)} ${f(d)}Z`);
+        set(P.edge, 'd', `M16.45 -.45l${f(d)} ${f(-d)}`);
+      }
+      // The front takes the brand T's exact proportions as it turns face-on.
+      set(P.face, 'd', rrect(-16, 0, 32, barH, r));
+      show(P.bevel, tilt > .001);
+      set(P.bevel, 'opacity', f(tilt));
+      set(P.glint, 'd', rrect(-16, 0, 32, barH, r));
+      set(P.hilite, 'd', `M-14.5 ${f(.35 * sy)}H14.5`);
+      set(P.hshadow, 'd', rrect(-5.4, 3.5 * sy, 10.8, 2.9 * sy, 1.45 * sy));
+      const hs = 2 * K;
+      const hx = mix(-24 * K, -5.4, tilt), hy = mix(14 * K, 3.05, tilt), hwid = mix(48 * K, 10.8, tilt), hh = mix(12 * K, 2.9, tilt);
+      set(P.pull, 'd', pill(hx + hs / 2, hy + hs / 2, hwid - hs, hh - hs));
+      set(P.pull, 'stroke-width', f(hs));
+      // A soft gloss along the pull's top edge while it is still a drawer handle.
+      show(P.pullHi, tilt > .001);
+      set(P.pullHi, 'd', `M${f(hx + hh * .62)} ${f(hy + hh * .2)}H${f(hx + hwid - hh * .62)}`);
+      set(P.pullHi, 'opacity', f(.85 * tilt));
+      set(P.stem, 'd', stemPath(mix(28, STEM, narrow), 5, stemBottom, CORNER));
+      const ink = drift ? `rgb(255,${Math.round(250 - 39 * tilt)},${Math.round(240 - 155 * tilt)})` : `rgb(${Math.round(mix(255, 247, tilt))},${Math.round(mix(250, 247, tilt))},${Math.round(mix(240, 245, tilt))})`;
+      set(P.face, 'fill', ink); set(P.stem, 'fill', ink);
+    }
 
     // Tiles below the lip edge are hidden inside the drawer: clip them to the region above the lip's bottom edge.
     const k8 = Math.tan(8 * tilt * Math.PI / 180);
@@ -360,7 +382,7 @@
           const th = 3.2 * kpx * sn;
           set(tile.side, 'd', rrect(-G.hw * c - th, -G.hw + 1, th, G.tp - 2 + dep, Math.min(th / 2, 2)));
           show(tile.side, true);
-          tile.dim.setAttribute('opacity', f(.42 * (1 - c)));
+          set(tile.dim, 'opacity', f(.42 * (1 - c)));
           show(letter, false);
         } else {
           placeTile(tile, null);
@@ -371,7 +393,7 @@
         continue;
       }
       show(letter, t >= A.flipEnd);
-      if (t >= A.flipEnd) { letter.removeAttribute('transform'); placeTile(tile, null); continue; }
+      if (t >= A.flipEnd) { rmAttr(letter, 'transform'); placeTile(tile, null); continue; }
       const q = tilePose(p, t);
       if (!q) { placeTile(tile, null); continue; }
       placeTile(tile, q.behind ? P.tilesBehind : P.tilesFront);
@@ -380,7 +402,7 @@
       set(tile.face, 'transform', `rotate(${f(q.rot * 180 / Math.PI)}) scale(${f(k)})`);
       set(tile.slab, 'transform', `translate(0 ${f(dep * q.sc)}) rotate(${f(q.rot * 180 / Math.PI)}) scale(${f(k)})`);
       show(tile.side, false);
-      tile.dim.setAttribute('opacity', '0');
+      set(tile.dim, 'opacity', '0');
     }
     // Keep paint order stable: the later launch sits in front.
     return null;
@@ -449,7 +471,7 @@
     show(P.dBack, drawerOn);
     show(P.dFront, drawerOn);
     if (drawerOn) drawDrawer(time);
-    else P.all.removeAttribute("transform");
+    else rmAttr(P.all, "transform");
     drawTiles(time);
     drawWord(time);
     if (scrub) {
@@ -468,6 +490,7 @@
   }
   function resize() {
     G = null;
+    lastFoldKey = '';
     paint(elapsed);
   }
   function tick(now) {
@@ -481,6 +504,7 @@
   function play(time = 0, freeze = false) {
     finish();
     G = start = null;
+    lastFoldKey = '';
     elapsed = time;
     root.dataset.opening = "play";
     paint(time);

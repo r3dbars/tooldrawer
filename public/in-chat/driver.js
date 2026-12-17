@@ -62,10 +62,10 @@ function docOf(app) {
 
 // Shown = not inside a [hidden] subtree and not display:none up to the panel root.
 function shown(el, root) {
-  if (!el || !el.isConnected || el.closest('[hidden]')) return false;
+  if (!el || !el.isConnected || el.hidden || el.closest('[hidden]')) return false;
   const win = el.ownerDocument.defaultView;
   for (let n = el; n && n !== root?.parentElement; n = n.parentElement) {
-    if (win.getComputedStyle(n).display === 'none') return false;
+    if (n.hidden || n.style.display === 'none' || win.getComputedStyle(n).display === 'none') return false;
   }
   return true;
 }

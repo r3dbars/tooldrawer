@@ -1,6 +1,7 @@
 // Samples use the same file-processing path as user selections.
 import { png } from "./local-vision.js";
-export const assetBase = globalThis.self === globalThis.top ? "" : "https://tooldrawer.app";
+import { assetBase } from "./asset-base.js";
+export { assetBase };
 const story =
   "A red kite flew across the sky. I could hear the ocean. From the top of the dunes, the boats looked like paper folded into the blue.";
 // Only the five built-in document samples share encoded bytes. Each run gets a fresh File.

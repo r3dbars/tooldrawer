@@ -6,9 +6,11 @@ import { intentFor } from "../tools/intent.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { el, button } from "../tools/controls.js";
-import { assetBase } from "../tools/examples.js";
+import { assetBase } from "../tools/asset-base.js";
 import { directoryBuild } from "../edition.js";
 import { websiteIcon } from "../website.js";
+import { listRecent as list, writeRecent as write, remember } from "./recent-tools.js";
+export { remember };
 
 // Keep the task and the deliverable together. Other tools already have
 // action-oriented blurbs in the shared registry.
@@ -21,28 +23,6 @@ const featured = {
   spreadsheet: ["Turn receipts into a spreadsheet", "Editable CSV"],
   redact: ["Hide private details before sharing", "Text, image or PDF"],
 };
-
-const prefix = directoryBuild ? "tooldrawer:focused:" : "tooldrawer:";
-function read(key) {
-  try {
-    const ids = JSON.parse(localStorage.getItem(prefix + key));
-    return Array.isArray(ids) ? [...new Set(ids.filter(id => typeof id === "string" && toolById(id)))] : [];
-  } catch { return []; }
-}
-let favorites, recent;
-function list(key) {
-  return key === "favorites" ? favorites ??= read(key) : recent ??= read(key);
-}
-function write(key, ids) {
-  if (key === "favorites") favorites = ids;
-  else recent = ids;
-  try { localStorage.setItem(prefix + key, JSON.stringify(ids)); } catch { /* Session only. */ }
-}
-export function remember(id) {
-  // Standalone routes use the site catalog and never mount this panel.
-  if (typeof __SITE_BUILD__ !== "undefined") return;
-  if (toolById(id)) write("recent", [id, ...list("recent").filter(x => x !== id)].slice(0, 5));
-}
 
 export function library(panel, choose, copy, capabilities, clearDownloads, modelReady) {
   panel.className = "library";

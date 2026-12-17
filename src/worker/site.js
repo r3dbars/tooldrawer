@@ -2,7 +2,7 @@ import * as build from "./html.generated.js";
 import { siteName } from "../brand.js";
 import { websiteApps } from "../website.js";
 import { siteTools as tools } from "./site-tools.js";
-import { landingHead, setupTabs } from "./landing.js";
+import { landingHead, setupTabs, setupNoScript } from "./landing.js";
 
 const json = data => JSON.stringify(data).replaceAll("<", "\\u003c");
 const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
@@ -15,14 +15,12 @@ const OPENING_FLAG = 'try{var n=performance.getEntriesByType("navigation")[0];if
 
 export function homepage(site, year, atelier = false) {
   if (!atelier) {
-    const { chat, search } = build.DESIGN;
+    const { chat } = build.DESIGN;
     const links = Object.entries(websiteApps).map(([id, label]) =>
       `<a href="/${id}" data-tool-card data-tool="${id}"><svg width="18" height="18" aria-hidden="true"><use href="#tool-${id}"/></svg>${label}</a>`).join("");
     const page = chat.replace("<!--cards-->", () => links)
-      .replace("<!--setup-->", () => setupTabs)
-      .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year))
-      .replace("<!--catalog-->", () => `<script type="application/json" id="catalog">${json(tools)}</script>
-        <script type="module">${search}</script>`);
+      .replace("<!--setup-->", () => setupNoScript)
+      .replaceAll("{{count}}", String(tools.length)).replace("{{year}}", String(year));
     return landingHead(site) + `</script><script>${OPENING_FLAG}</script>` + page;
   }
   const { home, body, client } = build.DESIGN;
@@ -36,11 +34,14 @@ export function homepage(site, year, atelier = false) {
 
 export function stylePage(page, path) {
   if (!build.DESIGN) return page;
-  const { signature, directory, pages } = build.DESIGN;
+  const { signature, directory, pages, pagesJsVersion, pagesClient } = build.DESIGN;
   const tools = path === "/tools";
+  const scriptTag = pagesJsVersion
+    ? `<script type="module" src="/pages.js?v=${pagesJsVersion}"></script>`
+    : `<script type="module">${pagesClient}</script>`;
   return page
     .replace("</head>", () => `<style>${tools ? directory : pages}</style></head>`)
-    .replace("</body>", () => `<script type="module">${build.DESIGN.pagesClient}</script></body>`)
+    .replace("</body>", () => `${scriptTag}</body>`)
     .replace("</footer>", () => tools ? "</footer>" + signature : signature + "</footer>");
 }
 
@@ -75,7 +76,13 @@ const examples = [
   ["clean-audio", "clean_audio", "Clean up the background noise in my recording."],
   ["upscale", "upscale", "Enlarge a small image for me."],
 ];
-async function demoPanel(url, worker, [, name, , args = {}]) {
+const demoPanelCache = new Map();
+const MAX_DEMO_CACHE = 40;
+async function demoPanel(url, worker, example) {
+  const [key, name, , args = {}] = example;
+  const cacheKey = url.origin + "\0" + key;
+  const cached = demoPanelCache.get(cacheKey);
+  if (cached) return cached;
   async function rpc(method, params) {
     const response = await worker.fetch(
       new Request(new URL("/mcp", url), {
@@ -94,35 +101,42 @@ async function demoPanel(url, worker, [, name, , args = {}]) {
     return result;
   }
   const offer = await rpc("tools/call", { name, arguments: args });
-  return { panelHtml: withDemoSettings(build.UI_HTML), offer };
+  const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || build.UI_HTML;
+  const panelHtml = withDemoSettings(baseHtml);
+  const entry = { panelHtml, offer, jsonBytes: new TextEncoder().encode(JSON.stringify({ panelHtml, offer })) };
+  if (demoPanelCache.size >= MAX_DEMO_CACHE) demoPanelCache.delete(demoPanelCache.keys().next().value);
+  demoPanelCache.set(cacheKey, entry);
+  return entry;
 }
 
 // A same-origin demo, never a proxy for arbitrary MCP arguments or files.
 export async function livePanel(request, url, worker) {
   const headers = {
     "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
+    "cache-control": "private, max-age=300",
     "x-content-type-options": "nosniff",
     "cross-origin-resource-policy": "same-origin",
     "x-robots-tag": "noindex",
   };
   if (request.method !== "GET" && request.method !== "HEAD")
-    return new Response(null, { status: 405, headers: { ...headers, allow: "GET, HEAD" } });
+    return new Response(null, { status: 405, headers: { ...headers, "cache-control": "no-store", allow: "GET, HEAD" } });
   const origin = request.headers.get("origin");
   const source = request.headers.get("sec-fetch-site");
   if ((origin && origin !== url.origin) || (source && source !== "same-origin" && source !== "none"))
-    return new Response(null, { status: 403, headers });
+    return new Response(null, { status: 403, headers: { ...headers, "cache-control": "no-store" } });
   const query = [...url.searchParams];
   const example = query.length === 1 && query[0][0] === "tool" &&
     examples.find(([key]) => key === query[0][1]);
-  if (!example) return new Response(null, { status: 400, headers });
-  return new Response(request.method === "HEAD" ? null : JSON.stringify(await demoPanel(url, worker, example)), { headers });
+  if (!example) return new Response(null, { status: 400, headers: { ...headers, "cache-control": "no-store" } });
+  const entry = await demoPanel(url, worker, example);
+  return new Response(request.method === "HEAD" ? null : entry.jsonBytes, { headers });
 }
 
 export async function compareApps(url, worker) {
   const example = examples.find(([key]) => key === url.searchParams.get("tool")) || examples[0];
   const [id, , prompt] = example;
-  const { panelHtml: panel, offer } = await demoPanel(url, worker, example);
+  const { panelHtml: rawPanel, offer } = await demoPanel(url, worker, example);
+  const panel = rawPanel.replace("<head>", () => `<head><script>window.__TD_TAB__=${json(id)};</script>`);
   const {compare: comparisonPage, host, name:markCss} = build.DESIGN;
   const wordmark = siteName;
   const options = examples

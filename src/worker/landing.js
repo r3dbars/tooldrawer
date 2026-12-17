@@ -394,7 +394,7 @@ const HEAD_P0 = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
+<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>
 <title>${ESC_TITLE}</title>
 <meta name="description" content="${ESC_DESCRIPTION}">
 <link rel="canonical" href="`;
@@ -578,6 +578,8 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
     </div>
     <p class="step-tx"><span>${esc(PRIVACY_TIP)}</span></p>
     <p class="sheet-fine"><a href="/docs">Read the docs</a>.</p>`;
+
+export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><p><a href="${esc(CLAUDE_CONNECTORS_URL)}">Add to Claude</a> · <a href="${esc(CHATGPT_PLUGINS_URL)}">Add to ChatGPT</a> · <a href="${esc(DEEP_LINKS.cursor)}">Grok Build</a> · <a href="${esc(DEEP_LINKS.vscode)}">VS Code</a> · <a href="${esc(DEEP_LINKS.lmstudio)}">LM Studio</a></p><ul>${CLI_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}</ul><p><a href="/docs">Read the docs</a></p></section>`;
 
 const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
   </div>

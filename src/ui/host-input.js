@@ -1,8 +1,8 @@
 import { metric, connected, bindCall, acceptPanelTicket } from "./metrics.js";
 import { youtubeId, videoUrl } from "../youtube.js";
-import { remember } from "./library.js";
-import { resolveTool, toolById } from "../tools/registry.js";
-import { KOKORO_VOICES } from "../tools/voice.js";
+import { remember } from "./recent-tools.js";
+import { resolveTool, toolById, loadTool } from "../tools/registry.js";
+import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 
 const CALL_REF = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 function callRef(meta) {
@@ -123,6 +123,15 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
 
     lastPrefill = { id, text: text || prev?.text, voice: voice || prev?.voice || KOKORO_VOICES[0].id };
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
+    const def = toolById(id);
+    if (def && !def.mount && !state.mountedTools.has(id)) {
+      const targetRev = state.panelRevision;
+      loadTool(id).then(() => {
+        if (state.panelRevision !== targetRev) return;
+        applyToolPayload(payload, fallback, undefined, call_id);
+      }, () => launchFailed());
+      return true;
+    }
     if (state.activeTab !== id) setActiveTab(id);
     else {
       remember(id);

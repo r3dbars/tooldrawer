@@ -14,23 +14,58 @@
 //
 // The panel runs in a srcdoc iframe on this page's origin, so its model files,
 // examples and workers load from the local preview server.
+const panelCache = new Map();
+export function prefetchPanel(tool) {
+  if (!panelCache.has(tool)) {
+    const p = fetch('/live-api/panel?tool=' + encodeURIComponent(tool), {
+      signal: AbortSignal.timeout(20000), mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer',
+    }).then(async (res) => {
+      if (!res.ok) throw Error('Could not load the ToolDrawer panel (' + res.status + ')');
+      const data = await res.json();
+      if (typeof data?.panelHtml !== 'string' || data?.offer?.structuredContent?.tab !== tool) throw Error('Unexpected ToolDrawer panel');
+      return data;
+    }).catch((e) => {
+      panelCache.delete(tool);
+      throw e;
+    });
+    panelCache.set(tool, p);
+  }
+  return panelCache.get(tool);
+}
+
+const FAST_PANEL_HTML = typeof __PANEL_HTML__ === 'string' && __PANEL_HTML__ ? __PANEL_HTML__ : '';
+const PANEL_CHUNKS = typeof __PANEL_TOOL_CHUNKS__ === 'object' && __PANEL_TOOL_CHUNKS__ ? __PANEL_TOOL_CHUNKS__ : null;
+
 export async function mountToolDrawer(iframe, tool, hooks = {}) {
-  const res = await fetch('/live-api/panel?tool=' + encodeURIComponent(tool), { signal: AbortSignal.timeout(20000), mode: 'same-origin', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
-  if (!res.ok) throw Error('Could not load the ToolDrawer panel (' + res.status + ')');
-  const { panelHtml, offer } = await res.json();
-  if (typeof panelHtml !== 'string' || offer?.structuredContent?.tab !== tool) throw Error('Unexpected ToolDrawer panel');
+  const offerP = prefetchPanel(tool);
+  let panelHtml = FAST_PANEL_HTML;
+  let initialOffer = null;
+  if (!panelHtml) {
+    const data = await offerP;
+    panelHtml = data.panelHtml;
+    initialOffer = data.offer;
+  }
   const send = (data) => iframe.contentWindow?.postMessage({ jsonrpc: '2.0', ...data }, location.origin);
   const theme = 'dark';
-  let markReady;
-  const ready = new Promise((resolve) => (markReady = resolve));
+  let markReady, failReady, settled = false, destroyed = false;
+  const ready = new Promise((resolve, reject) => {
+    markReady = () => { if (!settled) { settled = true; resolve(); } };
+    failReady = (err) => { if (!settled) { settled = true; reject(err); } };
+  });
+  offerP.catch((err) => { if (!destroyed) failReady(err); });
   function onMessage(event) {
     if (event.source !== iframe.contentWindow || event.origin !== location.origin || event.data?.jsonrpc !== '2.0') return;
     const { method, id } = event.data;
     const params = event.data.params || {};
     if (method === 'ui/notifications/initialized') {
-      send({ method: 'ui/notifications/tool-result', params: offer });
-      markReady();
-      hooks.onReady?.();
+      const deliver = (offer) => {
+        if (destroyed) return;
+        send({ method: 'ui/notifications/tool-result', params: offer });
+        markReady();
+        hooks.onReady?.();
+      };
+      if (initialOffer) deliver(initialOffer);
+      else offerP.then((d) => deliver(d.offer), failReady);
       return;
     }
     if (method === 'ui/notifications/size-changed') {
@@ -74,13 +109,19 @@ export async function mountToolDrawer(iframe, tool, hooks = {}) {
     send({ id, result });
   }
   addEventListener('message', onMessage);
-  iframe.srcdoc = panelHtml.replaceAll('https://tooldrawer.app', location.origin);
+  const chunkKey = tool === 'voice' ? 'voice' : (tool === 'transcribe' || tool === 'youtube') ? 'transcribe' : 'studio';
+  const preloads = (PANEL_CHUNKS?.[chunkKey] || []).map((href) => `<link rel="modulepreload" href="${href}">`).join('');
+  const bootHint = `<script>window.__TD_TAB__=${JSON.stringify(tool)};</script>${preloads}`;
+  iframe.srcdoc = panelHtml
+    .replaceAll('https://tooldrawer.app', location.origin)
+    .replace('<html ', '<html data-theme="dark" ')
+    .replace('<head>', '<head>' + bootHint);
   return {
     tool,
-    offer,
+    offer: initialOffer,
     iframe,
     ready,
     doc: () => iframe.contentDocument,
-    destroy() { removeEventListener('message', onMessage); iframe.srcdoc = ''; },
+    destroy() { destroyed = true; removeEventListener('message', onMessage); iframe.srcdoc = ''; },
   };
 }

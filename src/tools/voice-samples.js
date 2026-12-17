@@ -1,4 +1,4 @@
-import { assetBase } from "./examples.js";
+import { assetBase } from "./asset-base.js";
 import { packVoice } from "./voice-pcm.js";
 
 // Only bundled scripts have a recording. Never send a draft or its hash.

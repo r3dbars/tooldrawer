@@ -1,7 +1,7 @@
 // ToolDrawer In Chat, live version.
 // The chat moments mount the real ToolDrawer panels (bridge.js) and drive them the way
 // a person would (driver.js). The panels run in same-origin frames.
-import { mountToolDrawer } from './bridge.js';
+import { mountToolDrawer, prefetchPanel } from './bridge.js';
 import { sampleFile, giveFile, toolForFile, watch, catchDrops } from './driver.js';
 
 const root = document.documentElement;
@@ -38,10 +38,11 @@ const moments = $$('.moment').map((el, i) => {
   status.innerHTML = '<i aria-hidden="true"></i><span class="st-l" aria-hidden="true"></span><span class="st-p" aria-hidden="true"></span><span class="sr" role="status"></span>';
   const m = {
     i, el, ex, tool: el.dataset.tool, hero: i === 0,
-    you: $('.you', ex), chip,
-    call: $('.call', ex), status, stL: $('.st-l', status), stP: $('.st-p', status), stSr: $('.sr', status),
+    you: $('.you', ex), ai: $('.ai', ex),
+    rail: el.previousElementSibling?.matches('.rail') ? el.previousElementSibling : null,
+    chip, call: $('.call', ex), status, stL: $('.st-l', status), stP: $('.st-p', status), stSr: $('.sr', status),
     frame: $('.frame', ex), iframe: null, app: null, ready: false,
-    played: false, revealed: false, failed: false,
+    played: false, revealed: false, failed: false, _h: 0, _a: 0,
   };
   m.name = NAMES[m.tool];
   m.kind = ACCEPTS[m.tool];
@@ -53,16 +54,33 @@ const moments = $$('.moment').map((el, i) => {
 const byTool = Object.fromEntries(moments.map((m) => [m.tool, m]));
 
 /* Each moment's height drives its sticky centre; a ResizeObserver keeps it current, never a scroll handler. */
+const targetMoment = new WeakMap();
 const exRO = new ResizeObserver((entries) => {
+  const dirty = new Set();
   for (const e of entries) {
-    const ex = e.target.closest('.ex');
-    const rail = ex.closest('.moment').previousElementSibling;
-    if (rail?.matches('.rail')) rail.style.setProperty('--half', Math.ceil(ex.offsetHeight / 2) + 'px');
-    ex.style.setProperty('--h', Math.ceil(ex.offsetHeight) + 'px');
-    ex.style.setProperty('--a', $('.ai', ex).offsetTop + 'px');
+    const m = targetMoment.get(e.target);
+    if (m) dirty.add(m);
+  }
+  const reads = [];
+  for (const m of dirty) reads.push([m, Math.ceil(m.ex.offsetHeight), m.ai.offsetTop]);
+  for (const [m, h, a] of reads) {
+    if (h !== m._h) {
+      m._h = h;
+      if (m.rail) m.rail.style.setProperty('--half', Math.ceil(h / 2) + 'px');
+      m.ex.style.setProperty('--h', h + 'px');
+    }
+    if (a !== m._a) {
+      m._a = a;
+      m.ex.style.setProperty('--a', a + 'px');
+    }
   }
 });
-moments.forEach((m) => { exRO.observe(m.ex); exRO.observe(m.you); });
+moments.forEach((m) => {
+  targetMoment.set(m.ex, m);
+  targetMoment.set(m.you, m);
+  exRO.observe(m.ex);
+  exRO.observe(m.you);
+});
 
 /* ------------------------------------------------------------------ */
 /* small helpers: waits that a newer moment can fast-forward           */
@@ -325,9 +343,10 @@ function poof(m, run) {
     const parts = per.pts.map((q) => {
       let d = Math.abs(q.s - s0); d = Math.min(d, per.total - d) / (per.total / 2);
       const ang = Math.random() * TAU, rad = 3 + Math.random() * (small ? 14 : 18);
-      const bx = ox + Math.cos(ang) * rad, by = oy + Math.sin(ang) * rad * 0.7;
+      const bxOff = Math.cos(ang) * rad, byOff = Math.sin(ang) * rad * 0.7;
+      const bx = ox + bxOff, by = oy + byOff;
       const dx = q.x - bx, dy = q.y - by, L = Math.hypot(dx, dy) || 1, bend = (Math.random() - 0.5) * 0.4 * Math.min(L, 300);
-      return { ang, rad, tx: q.x, ty: q.y, cx: (bx + q.x) / 2 - (dy / L) * bend, cy: (by + q.y) / 2 + (dx / L) * bend,
+      return { bxOff, byOff, tx: q.x, ty: q.y, cx: (bx + q.x) / 2 - (dy / L) * bend, cy: (by + q.y) / 2 + (dx / L) * bend,
         delay: 60 + d * 250, dur: 330 + Math.random() * 80, gold: Math.random() < 0.16, u: q.s / per.total };
     });
     // 2. a faint field of dots inside, lit by a front that spreads from the call
@@ -337,6 +356,11 @@ function poof(m, run) {
       const d = Math.hypot(x - ox, y - oy); far = Math.max(far, d);
       field.push({ x, y, d, gold: Math.random() < 0.05 });
     }
+    const B = 16;
+    const fInk = Array.from({ length: B }, () => []);
+    const fGold = Array.from({ length: B }, () => []);
+    const oInk = Array.from({ length: B }, () => []);
+    const oGold = Array.from({ length: B }, () => []);
     m.call.classList.add('firing');
     const t0 = performance.now();
     let shownAt = 0;
@@ -350,25 +374,41 @@ function poof(m, run) {
       const fade = shownAt ? 1 - clamp((T - shownAt) / 320) : 1;
       c.setTransform(dpr, 0, 0, dpr, 0, 0);
       c.clearRect(0, 0, W, H);
+      for (let b = 0; b < B; b++) { fInk[b].length = fGold[b].length = oInk[b].length = oGold[b].length = 0; }
       // field
       const front = clamp((T - 150) / 520) * far * 1.08;
-      for (const p of field) {
+      for (let i = 0; i < field.length; i++) {
+        const p = field[i];
         const k = clamp((front - p.d) / 70);
         if (k <= 0) continue;
-        const flash = Math.exp(-(((front - p.d) - 30) ** 2) / 900);
+        const dd = (front - p.d) - 30;
+        const flash = Math.exp(-(dd * dd) / 900);
         const a = (0.1 + 0.32 * flash) * k * fade;
         if (a < 0.01) continue;
-        c.globalAlpha = a; c.fillStyle = p.gold || flash > 0.7 ? GOLD : INK;
-        c.fillRect(p.x - 0.8, p.y - 0.8, 1.6, 1.6);
+        const bi = Math.min(B - 1, (a * B) | 0);
+        (p.gold || flash > 0.7 ? fGold : fInk)[bi].push(p.x - 0.8, p.y - 0.8);
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        const buckets = pass ? fGold : fInk;
+        c.fillStyle = pass ? GOLD : INK;
+        for (let b = 0; b < B; b++) {
+          const arr = buckets[b];
+          if (!arr.length) continue;
+          c.globalAlpha = (b + 0.5) / B;
+          for (let j = 0; j < arr.length; j += 2) c.fillRect(arr[j], arr[j + 1], 1.6, 1.6);
+        }
       }
       // outline
       const puff = eOut(clamp(T / 150));
       const holding = !shownAt && T > OUTLINE + 40;
-      for (const p of parts) {
-        const bx = ox + Math.cos(p.ang) * p.rad * puff, by = oy + Math.sin(p.ang) * p.rad * 0.7 * puff;
+      const holdU = holding ? ((T - OUTLINE) / 1400) % 1 : 0;
+      const t60 = 0.8 * clamp(T / 60);
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        const bx = ox + p.bxOff * puff, by = oy + p.byOff * puff;
         const q = clamp((T - p.delay) / p.dur);
         let x, y, r, a, gold;
-        if (q <= 0) { x = bx; y = by; r = 1.2; a = 0.8 * clamp(T / 60); gold = p.gold; }
+        if (q <= 0) { x = bx; y = by; r = 1.2; a = t60; gold = p.gold; }
         else {
           const e = eInOut(q), ie = 1 - e;
           x = ie * ie * bx + 2 * ie * e * p.cx + e * e * p.tx;
@@ -376,14 +416,30 @@ function poof(m, run) {
           r = lerp(1.3, 1.05, e); a = lerp(0.95, 0.72, e); gold = q < 0.85 ? p.gold : false;
         }
         if (holding) { // still downloading the panel: a quiet light travels the outline
-          const u = ((T - OUTLINE) / 1400) % 1, du = Math.min(Math.abs(p.u - u), 1 - Math.abs(p.u - u));
+          const du = Math.min(Math.abs(p.u - holdU), 1 - Math.abs(p.u - holdU));
           const g = Math.exp(-(du * du) / 0.0016);
           a = Math.min(1, a + 0.3 * g); gold = g > 0.5;
         }
         a *= fade;
         if (a < 0.01) continue;
-        c.globalAlpha = a; c.fillStyle = gold ? GOLD : INK;
-        c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill();
+        const bi = Math.min(B - 1, (a * B) | 0);
+        (gold ? oGold : oInk)[bi].push(x, y, r);
+      }
+      for (let pass = 0; pass < 2; pass++) {
+        const buckets = pass ? oGold : oInk;
+        c.fillStyle = pass ? GOLD : INK;
+        for (let b = 0; b < B; b++) {
+          const arr = buckets[b];
+          if (!arr.length) continue;
+          c.globalAlpha = (b + 0.5) / B;
+          c.beginPath();
+          for (let j = 0; j < arr.length; j += 3) {
+            const x = arr[j], y = arr[j + 1], r = arr[j + 2];
+            c.moveTo(x + r, y);
+            c.arc(x, y, r, 0, TAU);
+          }
+          c.fill();
+        }
       }
       c.globalAlpha = 1;
       if (shownAt && T - shownAt > 340) {
@@ -601,20 +657,24 @@ moments.forEach((m) => {
 /* when each moment mounts and plays                                   */
 /* ------------------------------------------------------------------ */
 const hero = moments[0];
-mount(hero);
-// Load the real panel during the opening, but save the visible chat for afterwards.
+// Prefetch the hero payload during Tumble so the opening stays 60fps without
+// iframe JS contention, then mount immediately once the opening finishes.
 if (root.dataset.opening === 'play') {
+  prefetchPanel(hero.tool).catch(() => {});
   const opening = new MutationObserver(() => {
     if (root.dataset.opening === 'play') return;
     opening.disconnect();
     play(hero);
   });
   opening.observe(root, { attributes: true, attributeFilter: ['data-opening'] });
-} else play(hero);
+} else {
+  mount(hero);
+  play(hero);
+}
 const mountIO = new IntersectionObserver((entries) => {
   if (jumping) return;
   for (const e of entries) if (e.isIntersecting) { const m = moments.find((x) => x.el === e.target); mount(m); mountIO.unobserve(e.target); }
-}, { rootMargin: '0px 0px 85% 0px' });
+}, { rootMargin: '0px 0px 45% 0px' });
 const playIO = new IntersectionObserver((entries) => {
   if (jumping) return;
   for (const e of entries) if (e.isIntersecting) { const m = moments.find((x) => x.ex === e.target); play(m); playIO.unobserve(e.target); }
@@ -639,8 +699,35 @@ document.addEventListener('keydown', (e) => {
     menuBtn.focus();
   }
 });
+// Lazy-load <td-add-to-ai> when approaching #add, clicking an Add link, targeting #add*, or idle.
+const addSection = $('#add');
+let addModuleP;
+function loadAddToAi() {
+  if (!addModuleP) {
+    const src = addSection?.dataset.addSrc;
+    addModuleP = src ? import(src).catch(() => { addModuleP = null; }) : Promise.resolve();
+  }
+  return addModuleP;
+}
+if (addSection?.dataset.addSrc) {
+  if (/^#add\b/.test(location.hash)) loadAddToAi();
+  const addIO = new IntersectionObserver((entries) => {
+    if (entries.some((e) => e.isIntersecting)) { addIO.disconnect(); loadAddToAi(); }
+  }, { rootMargin: '900px 0px' });
+  addIO.observe(addSection);
+  document.addEventListener('click', (e) => {
+    if (e.target.closest?.('a[href^="#add"]')) loadAddToAi();
+  }, { passive: true });
+  heroGateP.then(() => {
+    const warm = () => loadAddToAi();
+    if ('requestIdleCallback' in window) requestIdleCallback(warm, { timeout: 3500 });
+    else setTimeout(warm, 1800);
+  });
+}
+
 // #add-chatgpt, #add-claude and #add-code target actions inside <td-add-to-ai>; the page brings the section into view.
 function addFromHash() {
+  if (/^#add\b/.test(location.hash)) loadAddToAi();
   if (!/^#add-(chatgpt|claude|code)$/.test(location.hash)) return;
   customElements.whenDefined('td-add-to-ai').then(() => requestAnimationFrame(() => $('#add').scrollIntoView({ block: 'start' })));
 }
@@ -654,19 +741,29 @@ addFromHash();
   const el = $('#peg'), canvas = $('#pegCanvas'), ctx = canvas.getContext('2d');
   const hint = $('.peg-hint'), mark = $('.brand .td-wordmark');
   if (!ctx || !mark) { el.hidden = hint.hidden = true; return; }
-  const mask = document.createElement('canvas');
-  const ink = mask.getContext('2d', { willReadFrequently: true });
-  const paths = $$('path', mark).map(path => ({
-    shape: new Path2D(path.getAttribute('d')),
-    handle: path.classList.contains('td-handle'),
-    initial: !!path.closest('.initial'),
-  }));
-  let width, height, pitch, dots = [], visible = false, frame = 0, timer = 0;
+  let mask, ink, paths;
+  let width = 0, height = 0, pitch = 1, dots = [], visible = false, near = false, dirty = true, frame = 0, timer = 0;
   let arrival = null, gleam = 0, hover = null, waves = [];
+  const B = 20;
+  const buckets = Array.from({ length: 3 }, () => Array.from({ length: B }, () => []));
+  const PALETTE = [INK, '#c4b5fc', GOLD];
+  function ensurePaths() {
+    if (paths) return;
+    mask = document.createElement('canvas');
+    ink = mask.getContext('2d', { willReadFrequently: true });
+    paths = $$('path', mark).map(path => ({
+      shape: new Path2D(path.getAttribute('d')),
+      handle: path.classList.contains('td-handle'),
+      initial: !!path.closest('.initial'),
+    }));
+  }
   function layout() {
+    if (!near) { dirty = true; return; }
+    dirty = false;
     width = canvas.clientWidth;
     height = canvas.clientHeight;
     if (!width || !height) return;
+    ensurePaths();
     const dpr = Math.min(2, devicePixelRatio || 1);
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
@@ -700,8 +797,18 @@ addFromHash();
       }
       if (alpha < 600) continue;
       const u = (col + 0.5) / cols;
-      dots.push({ x: u * width, y: (row + 0.5) * pitch, u, gold: gold > 850,
-        size: Math.sqrt(alpha / 4080), phase: (col * 71 + row * 53) % 97 / 97 });
+      const py = (row + 0.5) * pitch;
+      const size = Math.sqrt(alpha / 4080);
+      const ph = ((col * 71 + row * 53) % 97) / 97;
+      dots.push({
+        x: u * width, y: py, u, yNorm: py / height, gold: gold > 850,
+        tOff: u * 0.55 + ph * 0.17,
+        sinP: Math.sin(ph * TAU) * 6 * pitch,
+        scY: height * (0.5 + 0.34 * Math.sin(u * 9 + ph * 2)) - py,
+        baseA: 0.98 - 0.46 * (py / height),
+        rBase: pitch * size * 0.397,
+        rLight: pitch * size * 0.076,
+      });
     }
     wake();
   }
@@ -724,55 +831,87 @@ addFromHash();
     const motion = RM ? 0 : Math.min(age, 1.6) + (shining ? Math.sin(sweep * Math.PI) * 0.4 : 0);
     const active = waves.at(-1);
     const pulse = !RM && active ? Math.sin((now - active.at) / 1550 * Math.PI) : 0;
+    const colCount = width / pitch;
     for (let j = 0; j < 14; j++) {
       const v = j / 13;
+      const amp = 0.24 + pulse * 0.05;
+      const p1 = v * 1.9 + motion;
+      const p2 = -v * 2 + motion + pulse * 2;
+      const r = pitch * (0.095 + 0.052 * Math.abs(2 * v - 1));
       ctx.fillStyle = j < 7 ? '#b4a3ff' : GOLD;
       ctx.globalAlpha = (0.13 + 0.26 * Math.abs(2 * v - 1)) * (1 + pulse);
       ctx.beginPath();
-      for (let i = 0; i < width / pitch; i++) {
+      for (let i = 0; i < colCount; i++) {
         const x = (i + 0.5) * pitch, u = x / width;
-        const y = height * (0.5 + (0.24 + pulse * 0.05) * Math.sin(7.8 * u + v * 1.9 + motion)
-          + 0.12 * Math.cos(11 * u - v * 2 + motion + pulse * 2));
-        const r = pitch * (0.095 + 0.052 * Math.abs(2 * v - 1));
+        const y = height * (0.5 + amp * Math.sin(7.8 * u + p1) + 0.12 * Math.cos(11 * u + p2));
         ctx.moveTo(x + r, y);
         ctx.arc(x, y, r, 0, TAU);
       }
       ctx.fill();
     }
-    for (const p of dots) {
-      const t = clamp((age - p.u * 0.55 - p.phase * 0.17) / 0.8);
-      const scatter = (1 - t) ** 3;
-      let x = p.x + Math.sin(p.phase * TAU) * scatter * 6 * pitch;
-      let y = p.y + scatter * (height * (0.5 + 0.34 * Math.sin(p.u * 9 + p.phase * 2)) - p.y);
-      let light = shining ? clamp(1 - Math.abs(p.u + p.y / height * 0.1 - (sweep * 1.5 - 0.2)) * 7) : 0;
+    for (let c = 0; c < 3; c++) for (let b = 0; b < B; b++) buckets[c][b].length = 0;
+    const sweepPos = sweep * 1.5 - 0.2;
+    const hoverDen = pitch * pitch * 110;
+    const waveDiv = pitch * 9;
+    const hasHover = !!(hover && !RM);
+    const wLen = waves.length;
+    for (let di = 0; di < dots.length; di++) {
+      const p = dots[di];
+      const t = clamp((age - p.tOff) / 0.8);
+      const inv = 1 - t;
+      const scatter = inv * inv * inv;
+      let x = p.x + p.sinP * scatter;
+      let y = p.y + scatter * p.scY;
+      let light = shining ? clamp(1 - Math.abs(p.u + p.yNorm * 0.1 - sweepPos) * 7) : 0;
       let heat = 0;
-      if (hover && !RM) {
+      if (hasHover) {
         const dx = x - hover.x, dy = y - hover.y;
-        const strength = clamp(1 - (dx * dx + dy * dy) / (pitch * pitch * 110)) ** 2;
-        x += dx * 0.32 * strength;
-        y += dy * 0.32 * strength;
-        light += strength;
-        heat = strength;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < hoverDen) {
+          const s1 = 1 - d2 / hoverDen;
+          const strength = s1 * s1;
+          x += dx * 0.32 * strength;
+          y += dy * 0.32 * strength;
+          light += strength;
+          heat = strength;
+        }
       }
-      for (const wave of waves) {
+      for (let wi = 0; wi < wLen; wi++) {
+        const wave = waves[wi];
         const dt = (now - wave.at) / 1550;
         if (RM) { light = 1; continue; }
         const dx = x - wave.x, dy = y - wave.y, dist = Math.hypot(dx, dy) || 1;
-        const offset = (dist - dt * width * 1.25) / (pitch * 9);
-        if (Math.abs(offset) >= 2) continue;
+        const offset = (dist - dt * width * 1.25) / waveDiv;
+        if (offset <= -2 || offset >= 2) continue;
         const force = Math.exp(-offset * offset) * (1 - dt);
         const push = pitch * 4.5 * force * Math.sin(offset * 2.7);
-        x += dx / dist * push;
-        y += dy / dist * push;
-        heat = Math.max(heat, force * 1.55);
+        x += (dx / dist) * push;
+        y += (dy / dist) * push;
+        const fh = force * 1.55;
+        if (fh > heat) heat = fh;
         light += force * 2;
       }
-      const radius = pitch * p.size * (0.397 + 0.076 * clamp(light));
-      ctx.globalAlpha = clamp((0.98 - 0.46 * p.y / height + 0.38 * light) * (1 - scatter));
-      ctx.fillStyle = p.gold || heat > 0.45 ? GOLD : heat > 0.18 ? '#c4b5fc' : INK;
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, TAU);
-      ctx.fill();
+      const a = clamp((p.baseA + 0.38 * light) * (1 - scatter));
+      if (a < 0.01) continue;
+      const radius = p.rBase + p.rLight * clamp(light);
+      const ci = p.gold || heat > 0.45 ? 2 : heat > 0.18 ? 1 : 0;
+      const bi = Math.min(B - 1, (a * B) | 0);
+      buckets[ci][bi].push(x, y, radius);
+    }
+    for (let c = 0; c < 3; c++) {
+      ctx.fillStyle = PALETTE[c];
+      for (let b = 0; b < B; b++) {
+        const arr = buckets[c][b];
+        if (!arr.length) continue;
+        ctx.globalAlpha = (b + 0.5) / B;
+        ctx.beginPath();
+        for (let j = 0; j < arr.length; j += 3) {
+          const x = arr[j], y = arr[j + 1], r = arr[j + 2];
+          ctx.moveTo(x + r, y);
+          ctx.arc(x, y, r, 0, TAU);
+        }
+        ctx.fill();
+      }
     }
     ctx.globalAlpha = 1;
     if (sweep >= 1) gleam = now + 7600;
@@ -785,8 +924,9 @@ addFromHash();
     const box = canvas.getBoundingClientRect();
     return { x: e.clientX - box.left, y: e.clientY - box.top };
   }
-  function ripple(origin = { x: width / 2, y: height / 2 }) {
-    waves = [...waves.slice(-2), { ...origin, at: performance.now() }];
+  function ripple(origin) {
+    if (!width) { near = true; layout(); }
+    waves = [...waves.slice(-2), { ...(origin || { x: width / 2, y: height / 2 }), at: performance.now() }];
     wake();
   }
   el.addEventListener('pointermove', e => {
@@ -801,10 +941,20 @@ addFromHash();
   });
   hint.addEventListener('click', () => ripple({ x: width * 0.94, y: height * 0.65 }));
   new ResizeObserver(layout).observe(canvas);
+  const nearIO = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    near = true;
+    nearIO.disconnect();
+    if (dirty || !dots.length) layout();
+  }, { rootMargin: '400px 0px' });
+  nearIO.observe(canvas);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
-    if (visible) wake();
-    else clearTimeout(timer);
+    if (visible) {
+      if (!near) { near = true; nearIO.disconnect(); }
+      if (dirty || !dots.length) layout();
+      wake();
+    } else clearTimeout(timer);
   }).observe(canvas);
   motionQuery.addEventListener('change', wake);
   document.addEventListener('visibilitychange', wake);

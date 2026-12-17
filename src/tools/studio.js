@@ -1,17 +1,13 @@
 import { begin, metric, outcome, reporting } from "../ui/metrics.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { sortNotes } from "./notes.js";
-import { samples, openReview } from "./review.js";
-import { sticker } from "./sticker.js";
-import { examples } from "./examples.js";
-import { documentTool, bookInput } from "./documents.js";
-import { soundTool, narrate } from "./sound.js";
-import { executionBlocked, prepareModel } from "./inference.js";
 import { release } from "./warm.js";
-import { deferVoiceDownload } from "./engine.js";
-import { cutout } from "./local-vision.js";
+
+function deferWarm(c = navigator.connection) {
+  return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
+}
 
 import { el, button, line, editor, select, resetPicker } from "./controls.js";
+const TEXT_SAMPLE_IDS = new Set(["cluster", "compare", "client-check", "fit-thread"]);
 export function downloadHint(tool) {
   if (tool.id === "clean-contacts") return "CSV · no model download";
   if (tool.size) return "Model · " + tool.size;
@@ -208,16 +204,17 @@ export function mountDrawer(tool, options) {
     } catch (e) {
       if (!signal.aborted) {
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
-        finish(executionBlocked(e) ? "blocked" : timedOut ? "timeout" : "failed", {stage: face.hidden ? "work" : "load", warm:ctx.warm}, e);
+        const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), () => false);
+        finish(blocked ? "blocked" : timedOut ? "timeout" : "failed", {stage: face.hidden ? "work" : "load", warm:ctx.warm}, e);
         local.abort();
-        recordBlock(tool.id, executionBlocked(e) ? "runtime-blocked" : "processing");
-        if (executionBlocked(e)) unavailable("Local processing blocked. Open ");
+        recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
+        if (blocked) unavailable("Local processing blocked. Open ");
         else if (e?.name === "EncodingError") {
           notice.textContent = e.message;
           retry.onclick = () => hero.click();
         } else if (!face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name))
           unavailable("Reselect your file or open ");
-        else if (typeof __SITE_BUILD__ !== "undefined" && /dynamically imported module|Importing a module script failed/i.test(e?.message))
+        else if ((typeof __SITE_BUILD__ !== "undefined" || typeof __PANEL_BUILD__ !== "undefined") && /dynamically imported module|Importing a module script failed/i.test(e?.message))
           notice.textContent = "Could not load this tool. Check your connection, then choose Retry.";
         else notice.textContent = e?.message?.slice(0, 180) || "Could not open this file. Try another format.";
       }
@@ -248,16 +245,19 @@ export function mountDrawer(tool, options) {
       }
       if (sample) {
         ctx.status("Opening example…");
-        files = samples[tool.id]
-          ? [new File([samples[tool.id][0]], "Example.txt", {type:"text/plain"})]
-          : tool.id === "dumpling" ? [{name:"Sample expression"}] : await examples(tool.id, ctx);
+        if (TEXT_SAMPLE_IDS.has(tool.id)) {
+          const { samples } = await import("./review.js");
+          files = [new File([samples[tool.id][0]], "Example.txt", {type:"text/plain"})];
+        } else {
+          files = tool.id === "dumpling" ? [{name:"Sample expression"}] : await (await import("./examples.js")).examples(tool.id, ctx);
+        }
         ctx.signal.throwIfAborted();
         fileName.textContent = files.length > 1 ? "Sample receipts" : files[0].name;
       }
       const file = files[0];
       if (tool.visual) return (await import("./visual.js")).runVisual(ctx, file);
       switch (tool.id) {
-        case "cluster": return sortNotes(ctx, file);
+        case "cluster": return (await import("./notes.js")).sortNotes(ctx, file);
         case "upscale":
         case "trace":
         case "erase": {
@@ -265,20 +265,23 @@ export function mountDrawer(tool, options) {
           ctx.signal.throwIfAborted();
           return photo[tool.id](ctx, file);
         }
-        case "dumpling": return sticker(ctx, file, sample);
+        case "dumpling": return (await import("./sticker.js")).sticker(ctx, file, sample);
         case "compare":
         case "client-check":
-        case "fit-thread": return openReview(ctx, file, sample);
+        case "fit-thread": return (await import("./review.js")).openReview(ctx, file, sample);
         case "cutout":
-          return cutout(ctx, file);
-        case "audiobook":
+          return (await import("./local-vision.js")).cutout(ctx, file);
+        case "audiobook": {
+          const [{ bookInput }, { narrate }] = await Promise.all([import("./documents.js"), import("./sound.js")]);
+          ctx.signal.throwIfAborted();
           return bookInput(ctx, file, narrate);
+        }
         case "clip":
         case "caption":
         case "clean-audio":
-          return soundTool(ctx, file);
+          return (await import("./sound.js")).soundTool(ctx, file);
         default:
-          return documentTool(ctx, files);
+          return (await import("./documents.js")).documentTool(ctx, files);
       }
     }, sample ? "sample" : pasted ? "paste" : "file", {
       layout:mode?.value,
@@ -287,7 +290,7 @@ export function mountDrawer(tool, options) {
       mb:sample ? undefined : Math.min(10000, Math.ceil(files.reduce((n,f) => n + f.size, 0) / 1e6)),
     });
   };
-  if (["private-copy", "feedback", "support-ticket", "listening-queue"].includes(tool.id) || samples[tool.id] || tool.id === "redact" || tool.id === "audiobook") {
+  if (["private-copy", "feedback", "support-ticket", "listening-queue"].includes(tool.id) || TEXT_SAMPLE_IDS.has(tool.id) || tool.id === "redact" || tool.id === "audiobook") {
     const [hint, action] = {
       compare: ["Or paste the original text…", "Continue"],
       "client-check": ["Or paste your proposal…", "Continue"],
@@ -391,10 +394,10 @@ export function mountDrawer(tool, options) {
       // Let the panel paint first. Skip on data saver and slow connections.
       const opened = activation, key = warm[tool.id];
       if (key) warmTimer = setTimeout(() => {
-        if (opened !== activation || document.hidden || deferVoiceDownload() || !canCompile()) return;
+        if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
         if (key.startsWith("visual:"))
           import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), () => {});
-        else prepareModel(key);
+        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), () => {});
       }, 250);
     },
     onHostConnected() {

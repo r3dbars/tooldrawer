@@ -974,6 +974,9 @@ body:not(.standalone) :is(.dr-sheet,.sheet){max-height:min(640px,100%)}
 
 /* Size to the usable panel, so a split view and a narrow chat use the same controls. */
 #tool-panels{container-type:inline-size}
+body.standalone #tool-panels:empty{min-height:420px}
+body.standalone:has(> #intro) #app .hd{display:none}
+body.standalone:has(> #intro) #app .tool-info{visibility:hidden}
 /* Chat hosts set their frame height from our content. Base the embedded
    layout on available width so a resize can't cause another resize. */
 body:not(.standalone) #tool-panels{container-name:split-voice}

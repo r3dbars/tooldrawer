@@ -1276,6 +1276,19 @@ const STATIC_ASSET_MAP = new Map([
   ["/home.js", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: CLIENT_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
   ["/home.css", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: HOME_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
 ]);
+if (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.assets) {
+  for (const [assetPath, entry] of Object.entries(build.DESIGN.assets)) {
+    const isCss = entry.type === "css";
+    STATIC_ASSET_MAP.set(assetPath, {
+      version: entry.version,
+      exactQuery: "?v=" + entry.version,
+      data: entry.data,
+      bytes: null,
+      immutableInit: isCss ? STATIC_CSS_IMMUTABLE_INIT : STATIC_JS_IMMUTABLE_INIT,
+      noStoreInit: isCss ? STATIC_CSS_NO_STORE_INIT : STATIC_JS_NO_STORE_INIT,
+    });
+  }
+}
 
 function toolDirectory(origin) {
   return {

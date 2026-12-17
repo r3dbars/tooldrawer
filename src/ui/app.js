@@ -1,13 +1,12 @@
 import { browseTools } from "./browse-tools.js";
 import { opened, startMetrics, metric, outcome, reporting } from "./metrics.js";
 import { classifyIntent } from "../tools/intent-category.js";
-import { assetBase } from "../tools/examples.js";
-import { library, remember } from "./library.js";
+import { assetBase } from "../tools/asset-base.js";
+import { remember } from "./recent-tools.js";
+import { getIntentHelpers, loadIntentHelpers, getLibrary, loadLibrary } from "./app-extras.js";
 import { diagnostics } from "../tools/capabilities.js";
 import { websiteApps, websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
-import { workflowIntent } from "../tools/workflow-intent.js";
-import { intentFor, fallbackTools } from "../tools/intent.js";
 import {
   TOOL_REGISTRY,
   TOOL_CATEGORIES,
@@ -15,6 +14,7 @@ import {
   toolByPath,
   toolInCategory,
   toolMatchesQuery,
+  loadTool,
 } from "../tools/registry.js";
 import { validVideoId, videoUrl } from "../youtube.js";
 import { browserLink } from "../tools/controls.js";
@@ -194,6 +194,19 @@ function hostNotice(message, error = false) {
 
 function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (tabId === "home") return showLibrary();
+  const def = toolById(tabId);
+  if (!def) return;
+  if (!def.mount && !state.mountedTools.has(tabId)) {
+    const target = (state.pendingTab = tabId);
+    loadTool(tabId).then(() => {
+      if (state.pendingTab === target) {
+        state.pendingTab = null;
+        setActiveTab(tabId, playSound, { updateUrl });
+      }
+    }).catch(() => {});
+    return;
+  }
+  state.pendingTab = null;
   const tool = ensureTool(tabId);
   if (!tool) return;
   const prevId = state.activeTab;
@@ -304,20 +317,28 @@ function ensureTool(id) {
       },
       openLocal(id, payload) {
         metric("action_taken","handoff",{tool:id});
-        setActiveTab(id, true);
-        const target = state.mountedTools.get(id);
-        if (!target) return;
-        if (payload instanceof File) {
-          if (target.transcribeFile) target.transcribeFile(payload);
-          else target.acceptFiles?.([payload]);
-        }
-        else target.applyInput(payload);
+        const finish = () => {
+          setActiveTab(id, true);
+          const target = state.mountedTools.get(id);
+          if (!target) return;
+          if (payload instanceof File) {
+            if (target.transcribeFile) target.transcribeFile(payload);
+            else target.acceptFiles?.([payload]);
+          }
+          else target.applyInput(payload);
+        };
+        if (!toolById(id)?.mount && !state.mountedTools.has(id)) loadTool(id).then(finish, () => {});
+        else finish();
       },
       onOpenInVoice: !toolById("voice") ? null : (text) => {
         metric("action_taken","handoff",{tool:"voice"});
-        setActiveTab("voice", false);
-        state.mountedTools.get("voice")?.applyInput?.({ text });
-        document.getElementById("v-playBtn")?.focus();
+        const finish = () => {
+          setActiveTab("voice", false);
+          state.mountedTools.get("voice")?.applyInput?.({ text });
+          document.getElementById("v-playBtn")?.focus();
+        };
+        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, () => {});
+        else finish();
       },
       isConnected: canSendContext,
       isStandalone: () => state.standalone,
@@ -365,9 +386,17 @@ function applyQueryPrefill(route) {
   if (text && text.trim()) args.text = text.slice(0, 8000);
   if (voice) args.voice = voice.trim();
   if (!route.explicit || route.id === "voice") {
-    setActiveTab("voice", false, { updateUrl: false });
+    const finish = () => {
+      setActiveTab("voice", false, { updateUrl: false });
+      ensureTool("voice")?.applyInput?.(args);
+    };
+    if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, () => {});
+    else finish();
+    return;
   }
-  ensureTool("voice")?.applyInput?.(args);
+  const applyVoice = () => ensureTool("voice")?.applyInput?.(args);
+  if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(applyVoice, () => {});
+  else applyVoice();
 }
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
@@ -465,7 +494,8 @@ function syncDrawerCats() {
   else if (typeof __SITE_BUILD__ !== "undefined" && searchPending) drawerMatches = [];
   else if (typeof __SITE_BUILD__ !== "undefined" && searchSite) drawerMatches = searchSite(q).map(toolById).filter(Boolean);
   else drawerMatches = TOOL_REGISTRY.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
-  state.suggestions = !site && !drawerMatches.length ? fallbackTools(q).map(drawerTool).filter(Boolean) : [];
+  const helpers = getIntentHelpers();
+  state.suggestions = !site && !drawerMatches.length && helpers ? helpers.fallbackTools(q).map(drawerTool).filter(Boolean) : [];
   const all = state.suggestions.length ? state.suggestions : drawerMatches;
   drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
     const cat = b.dataset.cat;
@@ -581,6 +611,16 @@ function openDrawer(opener = document.activeElement) {
   state.drawerOpen = true;
   state.showAll = false;
   loadSearch();
+  if (!getIntentHelpers()) {
+    loadIntentHelpers().then(() => {
+      if (state.drawerOpen && state.drawerQuery.trim()) {
+        const h = getIntentHelpers();
+        state.drawerIntent = h ? (h.workflowIntent(state.drawerQuery) || h.intentFor(state.drawerQuery)) : null;
+        syncDrawerCats();
+        renderDrawerList();
+      }
+    }).catch(() => {});
+  }
   state.drawerLastFocus = opener;
   state.drawerQuery = "";
   state.drawerIntent = null;
@@ -686,10 +726,15 @@ function showLibrary() {
   if (state.drawerOpen) closeDrawer({ restoreFocus: false });
   let home = state.mountedTools.get("home");
   if (!home) {
+    const lib = getLibrary();
+    if (!lib) {
+      loadLibrary().then(() => showLibrary()).catch(() => {});
+      return;
+    }
     const panel = document.createElement("main");
     panel.dataset.panel = "home";
     panelsEl.append(panel);
-    home = library(panel, id => {
+    home = lib(panel, id => {
       chooseTool(id);
       switchBtn.focus({ preventScroll: true });
     }, copyText, () => diagnostics(state.connected, canSendContext()), clearDownloads,
@@ -757,7 +802,18 @@ function setupDrawer() {
   });
   drawerSearch.addEventListener("input", () => {
     state.drawerQuery = drawerSearch.value;
-    state.drawerIntent = workflowIntent(state.drawerQuery) || intentFor(state.drawerQuery);
+    const h = getIntentHelpers();
+    state.drawerIntent = h ? (h.workflowIntent(state.drawerQuery) || h.intentFor(state.drawerQuery)) : null;
+    if (!h && state.drawerQuery.trim()) {
+      loadIntentHelpers().then(() => {
+        if (state.drawerOpen && state.drawerQuery.trim()) {
+          const loaded = getIntentHelpers();
+          state.drawerIntent = loaded ? (loaded.workflowIntent(state.drawerQuery) || loaded.intentFor(state.drawerQuery)) : null;
+          syncDrawerCats();
+          renderDrawerList();
+        }
+      }).catch(() => {});
+    }
     state.drawerKb = 0;
     syncDrawerCats();
     renderDrawerList();
@@ -909,8 +965,12 @@ function setupPageDrop() {
     if (!file) return;
     const active = state.mountedTools.get(state.activeTab);
     if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files]);
-    if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
-    state.mountedTools.get("transcribe")?.transcribeFile?.(file);
+    const finish = () => {
+      if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
+      state.mountedTools.get("transcribe")?.transcribeFile?.(file);
+    };
+    if (!toolById("transcribe")?.mount && !state.mountedTools.has("transcribe")) loadTool("transcribe").then(finish, () => {});
+    else finish();
   });
   window.addEventListener("blur", hide);
 }
@@ -963,7 +1023,11 @@ function setupStandalone(installAddDialog) {
     const tool = state.mountedTools.get("transcribe");
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
     import("./handoff.js").then(m => m.pickupAudioHandoff(token, state, tool)).catch(() => tool?.handoffFailed());
-  } else void import("./handoff.js").then(m => m.takeAudio()).catch(() => {});
+  } else {
+    const sweep = () => void import("./handoff.js").then(m => m.takeAudio()).catch(() => {});
+    if (typeof requestIdleCallback === "function") requestIdleCallback(sweep, { timeout: 2500 });
+    else setTimeout(sweep, 1500);
+  }
   window.addEventListener("hashchange", () => {
     state.mountedTools.get(state.activeTab)?.onHashChange?.();
     const fields = new URLSearchParams(location.hash.slice(1));
@@ -1010,7 +1074,10 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
       if (e.target instanceof HTMLImageElement) e.target.hidden = true;
     }, true);
   }
-  const route = embedded ? { id: TOOL_REGISTRY[0].id } : initialTab();
+  const tabHint = embedded && (new URLSearchParams(location.search).get("tab") || (typeof globalThis.__TD_TAB__ === "string" && globalThis.__TD_TAB__));
+  const hinted = tabHint && toolById(tabHint);
+  const route = embedded ? { id: hinted ? hinted.id : TOOL_REGISTRY[0].id } : initialTab();
+  await loadTool(route.id);
   setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
   state.activeTab = route.id;
   setActiveTab(route.id, false, { updateUrl: false });
@@ -1061,5 +1128,5 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
     setupStandalone(installAddDialog);
   }
 
-  await refreshCacheInfo();
+  if (!embedded) await refreshCacheInfo();
 }

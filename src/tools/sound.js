@@ -1,7 +1,9 @@
 import { mixMono } from "./mono.js";
 import { transport, waveform } from "./transport.js";
 import { createEngine } from "./engine.js";
-import { encodeWav, splitSentences, KOKORO_VOICES } from "./voice.js";
+import { encodeWav } from "./encode-wav.js";
+import { splitSentences } from "./voice-sentences.js";
+import { KOKORO_VOICES } from "./kokoro-voices.js";
 import { appendShare, el, line, button, select, editor, playFile, save } from "./controls.js";
 import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";

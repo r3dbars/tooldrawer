@@ -32,5 +32,5 @@ const grokVoice = {
   matches: () => location.protocol === "sand-mcp-app:" || /^grok([ -]?bot)?$/i.test(app.getHostVersion()?.name),
 };
 // The resource shell inflates its stylesheet while these modules initialize.
-// Build the panel once the styles apply, as before.
-toolDrawerStyles.then(() => { boot(app, { connectHost, mountTabAudio, grokVoice }); });
+// Same-origin website panels load a cached stylesheet link directly.
+(globalThis.toolDrawerStyles || Promise.resolve()).then(() => { boot(app, { connectHost, mountTabAudio, grokVoice }); });

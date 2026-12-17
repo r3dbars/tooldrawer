@@ -1,4 +1,6 @@
-import { continuesSentence } from "./voice-boundary.js";
+import { normalizeText, splitSentences } from "./voice-sentences.js";
+import { KOKORO_VOICES } from "./kokoro-voices.js";
+export { KOKORO_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
@@ -10,7 +12,7 @@ import { canCompile, recordBlock } from "./capabilities.js";
 import { recordedSpeech } from "./voice-samples.js";
 import { deviceSpeech } from "./device-speech.js";
 import { followWords, save, copyResult } from "./controls.js";
-import { assetBase } from "./examples.js";
+import { assetBase } from "./asset-base.js";
 
 
 import { createEngine, modelError, onlySmallVoiceCached, preferSmallVoice, deferVoiceDownload, recordVoiceSpeed } from "./engine.js";
@@ -32,18 +34,6 @@ const SAMPLES = [
     "The lighthouse keeper climbed the stairs one last time. Below him, the sea was calm and silver. " +
     "He lit the lamp, sat down in his old chair, and waited for the boats to come home."],
 ].map(([id, label, voice, text]) => ({ id, label, voice, text }));
-
-export const KOKORO_VOICES = [
-  ["af_heart", "Heart", "US", "Warm", 11, 0.84, 0.16, 0.1, 0.22, 0.3, 1.0, 523.25],
-  ["af_bella", "Bella", "US", "Soft", 23, 0.66, 0.12, 0.05, 0.16, 0.2, 0.97, 587.33],
-  ["af_nova", "Nova", "US", "Bright", 37, 0.92, 0.26, 0.22, 0.1, 0.46, 1.05, 783.99],
-  ["af_sky", "Sky", "US", "Airy", 41, 0.6, 0.22, 0.28, 0.08, 0.38, 1.03, 880.0],
-  ["am_michael", "Michael", "US", "Deep", 53, 0.95, 0.1, 0.04, 0.3, 0.16, 0.93, 329.63],
-  ["am_adam", "Adam", "US", "Crisp", 67, 0.88, 0.24, 0.16, 0.2, 0.42, 1.02, 392.0],
-  ["bf_emma", "Emma", "UK", "Clear", 71, 0.8, 0.18, 0.11, 0.24, 0.34, 0.99, 659.25],
-  ["bm_george", "George", "UK", "Classic", 89, 0.9, 0.14, 0.07, 0.32, 0.26, 0.95, 440.0],
-].map(([id, name, reg, tone, seed, base, varr, rough, fall, syl, rate, hz]) =>
-  ({ id, name, reg, tone, seed, base, varr, rough, fall, syl, rate, hz }));
 
 // The document reader and restricted speech frame support the original bank.
 const QUICK_VOICES = [
@@ -72,13 +62,7 @@ function fmt(s) {
   return fmtSec(wholeSec(s));
 }
 
-const WS_RE = /\s{2,}|[^\S ]/g;
-const SENT_END_RE = /[.!?]+["'”’)\]]*(?= |$)/g;
-const ASCII_ALNUM_RE = /[A-Za-z0-9]/;
-const HAS_SPOKEN_RE = /[\p{L}\p{N}]/u;
 const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "transfer_kb", "mirror_fallback", "threads"];
-
-const normalizeText = s => s.replace(WS_RE, " ").trim();
 
 function mulberry32(a) {
   a = ((a | 0) + 0x6d2b79f5) | 0;
@@ -99,49 +83,6 @@ function wordLen(w) {
 function noise(i, s) {
   const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453;
   return x - Math.floor(x);
-}
-
-// Bound long unpunctuated text before Kokoro's tokenizer truncates it.
-// Prefer word boundaries and keep Unicode code points intact.
-export function splitSentences(text) {
-  // Do not turn a decimal, a domain or an email address into separate utterances.
-  const clean = normalizeText(text);
-  if (!clean) return [];
-  const out = [];
-  const emit = (a, b) => {
-    if (b > a && clean.charCodeAt(b - 1) === 32) b--;
-    if (b > a) {
-      const part = clean.slice(a, b);
-      if (ASCII_ALNUM_RE.test(part) || HAS_SPOKEN_RE.test(part)) out.push(part);
-    }
-  };
-  const push = (from, to) => {
-    if (from < to && clean.charCodeAt(from) === 32) from++;
-    if (to > from && clean.charCodeAt(to - 1) === 32) to--;
-    while (to - from > 220) {
-      let cut = from + 220, min = from + 90;
-      while (cut >= min && clean.charCodeAt(cut) !== 32) cut--;
-      if (cut < min) cut = from + ((clean.charCodeAt(from + 219) & 0xfc00) === 0xd800 ? 219 : 220);
-      emit(from, cut);
-      from = cut + (clean.charCodeAt(cut) === 32 ? 1 : 0);
-    }
-    emit(from, to);
-  };
-  SENT_END_RE.lastIndex = 0;
-  let start = 0, m;
-  while ((m = SENT_END_RE.exec(clean)) !== null) {
-    const idx = m.index;
-    if (m[0] === "." && idx && idx + 1 < clean.length) {
-      const p = clean.charCodeAt(idx - 1);
-      if ((p >= 128 || (p >= 65 && p <= 90) || p === 114 || p === 115 || p === 102 || p === 116 || clean.charCodeAt(idx - 2) === 46) &&
-          continuesSentence(clean.slice(Math.max(0, idx - 24), idx + 3), Math.min(idx, 24))) continue;
-    }
-    const end = idx + m[0].length;
-    push(start, end);
-    start = end;
-  }
-  push(start, clean.length);
-  return out;
 }
 
 function computePcmPeaks(pcm, barCount) {

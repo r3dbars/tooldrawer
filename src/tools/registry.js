@@ -127,3 +127,8 @@ export function toolMatchesQuery(tool, query, intent = intentFor(query)) {
     .toLowerCase();
   return q.split(/\s+/).every((word) => hay.includes(word)) || intent === tool.id;
 }
+
+/** No-op in single-file chat builds; overridden in split website builds to lazy-load tool modules. */
+export function loadTool() {
+  return Promise.resolve();
+}

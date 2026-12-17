@@ -332,7 +332,7 @@ parentPort.on("message", async (jobs) => {
 async function runBuild() {
   // Stable client source fingerprint. A retained panel can outlive its serving Worker.
   const digest = crypto.createHash("sha256");
-  const sources = ["src/tools", "src/ui"].flatMap(dir =>
+  const sources = ["src/tools", "src/ui", "public/in-chat"].flatMap(dir =>
     fs.readdirSync(path.join(root, dir), { recursive: true }).map(name => dir + "/" + name));
   for (const file of [...sources, "src/edition.js", "src/brand.js", "src/tagline.js", "src/worker/catalog.js",
     "scripts/build-html.mjs", "scripts/site-assets.mjs", "scripts/compact-chat.mjs", "package-lock.json"].sort()) {
@@ -441,21 +441,15 @@ async function runBuild() {
             src = src.replace('const photo = await import("./photos.js");', "const photo = null;");
           }
           if (!dirSet.has("dumpling")) {
-            src = src
-              .replace(/^import \{ sticker \} from "\.\/sticker\.js";\n/m, "")
-              .replace('case "dumpling": return sticker(ctx, file, sample);', "");
+            src = src.replace('case "dumpling": return (await import("./sticker.js")).sticker(ctx, file, sample);', "");
           }
           if (!anyInDir(["clean-audio", "caption", "clip", "audiobook"])) {
             src = src
-              .replace(/^import \{ soundTool, narrate \} from "\.\/sound\.js";\n/m, "")
-              .replace('import { documentTool, bookInput } from "./documents.js";', 'import { documentTool } from "./documents.js";')
-              .replace("return bookInput(ctx, file, narrate);", "")
-              .replace("return soundTool(ctx, file);", "");
+              .replace(/case "audiobook": \{[\s\S]*?return bookInput\(ctx, file, narrate\);\s*\}/, "")
+              .replace('return (await import("./sound.js")).soundTool(ctx, file);', "");
           }
           if (!dirSet.has("cutout")) {
-            src = src
-              .replace(/^import \{ cutout \} from "\.\/local-vision\.js";\n/m, "")
-              .replace("return cutout(ctx, file);", "");
+            src = src.replace('return (await import("./local-vision.js")).cutout(ctx, file);', "");
           }
           return { contents: src, loader: "js" };
         });
@@ -517,13 +511,73 @@ async function runBuild() {
       });
     };
 
-    // Launch all five Bun builds concurrently while preparing CSS/HTML assets on the main thread.
+    const panelLightApp = {
+      name: "panel-light-app",
+      setup(build) {
+        build.onResolve({ filter: /^@modelcontextprotocol\/ext-apps$/ }, () => ({
+          path: path.join(root, "src/ui/panel-app.js"),
+        }));
+      },
+    };
+
+    // Split voice, transcribe, studio, library, and intent-search modules out of
+    // initial website/panel bundles so each route or chat panel loads only its active tool.
+    const splitWebsiteTools = {
+      name: "split-website-tools",
+      setup(build) {
+        build.onResolve({ filter: /^\.\/app-extras\.js$/ }, ({ importer }) => {
+          if (importer.replaceAll("\\", "/").endsWith("/src/ui/app.js")) {
+            return { path: path.join(root, "src/ui/app-extras-lazy.js") };
+          }
+        });
+        build.onLoad({ filter: /\/src\/tools\/registry\.js$/ }, async ({ path: p }) => {
+          let src = await fs.promises.readFile(p, "utf8");
+          src = src
+            .replace(/^import \{ intentFor \} from "\.\/intent\.js";\n/m, "")
+            .replace(/^import \{ mountDrawer \} from "\.\/studio\.js";\n/m, "")
+            .replace(/^import \{ createVoiceTool \} from "\.\/voice\.js";\n/m, "")
+            .replace(/^import \{ createTranscribeTool \} from "\.\/transcribe\.js";\n/m, "")
+            .replace(/mount: createVoiceTool,/g, "mount: null,")
+            .replace(/mount: createTranscribeTool,/g, "mount: null,")
+            .replace("mount: options => mountDrawer(tool, options),", "mount: null,")
+            .replace("intent = intentFor(query)", "intent = null")
+            .replace(
+              /export function loadTool\(\) \{\s*return Promise\.resolve\(\);\s*\}/,
+              `const _loads = new Map();
+export function loadTool(id) {
+  const def = toolById(id);
+  if (!def || def.mount) return Promise.resolve();
+  const kind = id === "voice" ? "voice" : (id === "transcribe" || id === "youtube") ? "transcribe" : "studio";
+  if (!_loads.has(kind)) {
+    const p = kind === "voice"
+      ? import("./voice.js").then(m => { const v = toolById("voice"); if (v) v.mount = m.createVoiceTool; })
+      : kind === "transcribe"
+      ? import("./transcribe.js").then(m => { for (const k of ["transcribe", "youtube"]) { const t = toolById(k); if (t) t.mount = m.createTranscribeTool; } })
+      : import("./studio.js").then(m => { for (const t of TOOL_REGISTRY) { if (t.id !== "voice" && t.id !== "transcribe" && t.id !== "youtube") t.mount = opts => m.mountDrawer(t, opts); } });
+    _loads.set(kind, p.catch(err => { _loads.delete(kind); throw err; }));
+  }
+  return _loads.get(kind);
+}`
+            );
+          return { contents: src, loader: "js" };
+        });
+      },
+    };
+
+    // Launch all six Bun builds concurrently while preparing CSS/HTML assets on the main thread.
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [compactManifest],
-        target: "browser", minify: true, splitting: true, write: false,
+        plugins: [compactManifest, splitWebsiteTools],
+        target: "browser", minify: true, splitting: true, write: false, metafile: true,
         define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
+      }),
+      Bun.build({
+        entrypoints: [path.join(root, "src/ui/embedded.js")],
+        plugins: [compactManifest, panelLightApp, splitWebsiteTools],
+        target: "browser", minify: true, splitting: true, write: false, metafile: true,
+        naming: { chunk: "panel-[hash].js" },
+        define: { __SITE_BUILD__: "undefined", __PANEL_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/ui/voice-engine.js")],
@@ -553,12 +607,11 @@ async function runBuild() {
       .replace("{{rows}}", () => JSON.stringify(rows))
       .replaceAll("{{receipts}}", samples.map(([shop,date,item,total]) => `<div class="slip"><strong>${shop}</strong><span>${date}</span><b>${item}</b><span>TOTAL ${total}</span><i></i></div>`).join(""))
       .replace(/{{icon:(.*?)}}/g, (_,name)=>fs.readFileSync(path.join(root,"public/art/apps",name+".svg"),"utf8").replace("<svg ", '<svg aria-hidden="true" '));
-    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild);
     const homeCSS = minifyCss(["story.css","minimal.css","atelier/tour.css","atelier/showcase.css"].map(ui).join("\n"));
     const theme = minifyCss(["apps", "transport", "library"].map(n => ui("atelier/" + n + ".css")).join("\n"))
       .replace(/\.standalone(?![\w-])/g, ".td-theme");
-    const siteCss = css + minifyCss(ui("guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
-    const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
+    const panelCss = css + theme;
+    const panelCssVersion = crypto.createHash("sha256").update(panelCss).digest("hex").slice(0, 12);
     const styleTag = /<style>[\s\S]*?<\/style>/;
     const shell = compactHtml(tpl.replace(styleTag, "<style></style>"))
 
@@ -567,20 +620,21 @@ async function runBuild() {
       .replaceAll("<!--BRAND_MARK-->", () => iconSvg);
     // Keep chat resources self-contained without making the host transfer the
     // full stylesheet as JSON. Older webviews can request the same versioned CSS.
-    const packed = gzipSync(css + theme, { level: 9 }).toString("base64");
+    const packed = gzipSync(panelCss, { level: 9 }).toString("base64");
     // Let the inline stylesheet finish before starting the host's size observer.
     // Otherwise it publishes the height of the unstyled page to the chat first.
     // Keep the unstyled page out of layout entirely, and decode the payload
     // with a plain loop instead of a per-byte callback.
     const embeddedShell = shell.replace("<body>", '<body class="td-theme">')
       .replace("<!--TOOL_GUIDE-->", "")
-      .replace(styleTag, () => `<style id="app-style">body{display:none}</style><script>const toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${version}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
+      .replace(styleTag, () => `<style id="app-style">body{display:none}</style><script>const toolDrawerStyles=(async()=>{const s=document.getElementById("app-style");try{const b=atob("${packed}"),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);s.textContent=await new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream("gzip"))).text()}catch{const l=document.createElement("link");l.rel="stylesheet";l.href="https://tooldrawer.app/tools.css?v=${panelCssVersion}";await new Promise(r=>{l.onload=l.onerror=r;document.head.append(l)});s.remove()}})();</script>`);
 
     const guideRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/guides.js"), "utf8"));
     const homeRaw = compactMarkup(fs.readFileSync(path.join(root, "dist/home.js"), "utf8"));
 
-    const [site, voiceEngine, localVoice, uiChatBundle, dirChatBundle] = await buildsPromise;
+    const [site, panelSite, voiceEngine, localVoice, uiChatBundle, dirChatBundle] = await buildsPromise;
     if (!site.success) throw new AggregateError(site.logs, "Site bundle failed");
+    if (!panelSite.success) throw new AggregateError(panelSite.logs, "Panel bundle failed");
     if (!voiceEngine.success) throw new AggregateError(voiceEngine.logs, "Voice engine build failed");
     if (!localVoice.success) throw new AggregateError(localVoice.logs, "Local voice worker build failed");
     if (!uiChatBundle.success) throw new AggregateError(uiChatBundle.logs, "Chat bundle failed");
@@ -588,14 +642,20 @@ async function runBuild() {
 
     const entry = site.outputs.find(o => o.kind === "entry-point");
     const siteChunks = site.outputs.filter(o => o.kind === "chunk");
-    const [engineRaw, localRaw, entryRaw, uiChatRaw, dirChatRaw, ...chunkRaws] = await Promise.all([
+    const panelEntry = panelSite.outputs.find(o => o.kind === "entry-point");
+    const panelChunks = panelSite.outputs.filter(o => o.kind === "chunk");
+    const [engineRaw, localRaw, entryRaw, panelEntryRaw, uiChatRaw, dirChatRaw, ...allChunkRaws] = await Promise.all([
       voiceEngine.outputs[0].text(),
       localVoice.outputs[0].text(),
       entry.text(),
+      panelEntry.text(),
       uiChatBundle.outputs[0].text(),
       dirChatBundle.outputs[0].text(),
       ...siteChunks.map(c => c.text()),
+      ...panelChunks.map(c => c.text()),
     ]);
+    const chunkRaws = allChunkRaws.slice(0, siteChunks.length);
+    const panelChunkRaws = allChunkRaws.slice(siteChunks.length);
 
     // A final compression pass keeps both self-contained chat resources under
     // the host payload budget. The website and chat share the same interaction code.
@@ -609,6 +669,7 @@ async function runBuild() {
     const secondaryJobs = [
       { id: "dirChat", code: compactMarkup(dirChatRaw), options: topOpts, sdkRegex, compact: true, weight: dirChatRaw.length * 1.4 },
       { id: "tools", code: compactMarkup(entryRaw), options: modOpts, weight: entryRaw.length },
+      { id: "panel", code: compactMarkup(panelEntryRaw), options: modOpts, weight: panelEntryRaw.length },
       { id: "home", code: homeRaw, options: topOpts, keepSmaller: true, weight: homeRaw.length },
       { id: "guide", code: guideRaw, options: modOpts, keepSmaller: true, weight: guideRaw.length },
       { id: "engine", code: compactMarkup(engineRaw), options: modOpts, keepSmaller: true, weight: engineRaw.length },
@@ -619,6 +680,13 @@ async function runBuild() {
         options: modOpts,
         keepSmaller: true,
         weight: chunkRaws[i].length,
+      })),
+      ...panelChunks.map((chunk, i) => ({
+        id: "pchunk:/" + path.basename(chunk.path),
+        code: compactMarkup(panelChunkRaws[i]),
+        options: modOpts,
+        keepSmaller: true,
+        weight: panelChunkRaws[i].length,
       })),
     ];
 
@@ -681,8 +749,58 @@ async function runBuild() {
       const name = "/" + path.basename(chunk.path);
       chunks[name] = outMap.get("chunk:" + name);
     }
+    for (const chunk of panelChunks) {
+      const name = "/" + path.basename(chunk.path);
+      chunks[name] = outMap.get("pchunk:" + name)
+        .replaceAll("__KOKORO_JS_PATH__", localPath)
+        .replaceAll("__KOKORO_JS_HASH__", localHash);
+    }
     const js = compactChat(outMap.get("tools"), "module").replace("__GUIDE_VERSION__", guideVersion);
     const jsVersion = crypto.createHash("sha256").update(js).digest("hex").slice(0, 12);
+    const panelJs = compactChat(outMap.get("panel"), "module")
+      .replaceAll("__KOKORO_JS_PATH__", localPath)
+      .replaceAll("__KOKORO_JS_HASH__", localHash);
+    const panelJsVersion = crypto.createHash("sha256").update(panelJs).digest("hex").slice(0, 12);
+    const panelPreloads = [...new Set([...panelJs.matchAll(/from"\.\/(panel-[^"]+\.js)"/g)].map(m => m[1]))];
+    const panelPreloadLinks = panelPreloads.map(c => `<link rel="modulepreload" href="/${c}">`).join("");
+    const panelHtml = shell
+      .replace("<body>", '<body class="td-theme">')
+      .replace("<!--TOOL_GUIDE-->", "")
+      .replace(styleTag, () => `<link rel="stylesheet" href="/panel.css?v=${panelCssVersion}">${panelPreloadLinks}<script type="module" src="/panel.js?v=${panelJsVersion}"></script>`)
+      .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
+
+    const panelDemoBoot = `<script>if(window.parent!==window){try{Object.defineProperty(navigator,"connection",{value:{saveData:true},configurable:true})}catch{}const f=window.fetch.bind(window);window.fetch=(i,n)=>f(typeof i==="string"&&i.startsWith("https://tooldrawer.app/examples/")?new URL(i).pathname+new URL(i).search:i,n)}</script>`;
+    const panelFrameHtml = panelHtml.replace("<head>", () => "<head>" + panelDemoBoot);
+    const panelToolChunks = {};
+    if (panelSite.metafile?.outputs) {
+      const outs = Object.entries(panelSite.metafile.outputs);
+      const staticDeps = (file, seen = new Set()) => {
+        if (seen.has(file)) return [];
+        seen.add(file);
+        const src = chunks[file];
+        if (!src) return [];
+        const out = [file];
+        for (const m of src.matchAll(/from"\.\/(panel-[^"]+\.js)"/g)) {
+          out.push(...staticDeps("/" + m[1], seen));
+        }
+        return out;
+      };
+      const findFor = (suffix) => {
+        const hit = outs.find(([, info]) => Object.keys(info.inputs || {}).some(k => k.replaceAll("\\", "/").endsWith(suffix)));
+        if (!hit) return [];
+        const base = "/" + path.basename(hit[0]);
+        return [...new Set(staticDeps(base))].filter(h => h !== "/embedded.js" && !panelPreloads.includes(h.slice(1)));
+      };
+      panelToolChunks.voice = findFor("src/tools/voice.js");
+      panelToolChunks.transcribe = findFor("src/tools/transcribe.js");
+      panelToolChunks.studio = findFor("src/tools/studio.js");
+    }
+
+    const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, compactHtml, {
+      panelHtml, panelFrameHtml, panelToolChunks, panelCss, panelCssVersion, panelJs, panelJsVersion, panelPreloads,
+    });
+    const siteCss = css + minifyCss(ui("guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
+    const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     const home = outMap.get("home").replace(/<\/script/gi, "<\\/script");
 
     // Initialize the modules immediately. src/ui/embedded.js waits for the
@@ -690,19 +808,46 @@ async function runBuild() {
     // parenthesized function so V8 compiles it once, without a separate
     // pre-parse, and keeps its names off the window.
     const makeHtml = source => embeddedShell
+      .replace("https://tooldrawer.app/tools.css?v=" + panelCssVersion, "https://tooldrawer.app/tools.css?v=" + version)
       .replace("/*__INLINE_APP_JS__*/", () => `(function(){${source.replaceAll("__KOKORO_JS_PATH__", localPath).replaceAll("__KOKORO_JS_HASH__", localHash)}})();`);
     const html = makeHtml(uiChatCode);
     const directoryHtml = makeHtml(outMap.get("dirChat"));
     const directoryHash = crypto.createHash("sha256").update(directoryHtml).digest("hex").slice(0, 8);
+    const siteToolChunks = { shared: [], voice: [], transcribe: [], studio: [] };
+    const siteStaticPreloads = [...new Set([...js.matchAll(/from"\.\/(chunk-[^"]+\.js)"/g)].map(m => "/" + m[1]))];
+    siteToolChunks.shared = siteStaticPreloads;
+    if (site.metafile?.outputs) {
+      const sOuts = Object.entries(site.metafile.outputs);
+      const sDeps = (file, seen = new Set()) => {
+        if (seen.has(file)) return [];
+        seen.add(file);
+        const src = chunks[file];
+        if (!src) return [];
+        const out = [file];
+        for (const m of src.matchAll(/from"\.\/(chunk-[^"]+\.js)"/g)) {
+          out.push(...sDeps("/" + m[1], seen));
+        }
+        return out;
+      };
+      const findSite = (suffix) => {
+        const hit = sOuts.find(([, info]) => Object.keys(info.inputs || {}).some(k => k.replaceAll("\\", "/").endsWith(suffix)));
+        if (!hit) return [];
+        const base = "/" + path.basename(hit[0]);
+        return [...new Set(sDeps(base))].filter(h => h !== "/standalone.js" && !siteStaticPreloads.includes(h));
+      };
+      siteToolChunks.voice = findSite("src/tools/voice.js");
+      siteToolChunks.transcribe = findSite("src/tools/transcribe.js");
+      siteToolChunks.studio = findSite("src/tools/studio.js");
+    }
     const standalone = shell
       .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
-      .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}"><script type="module" src="/tools.js?v=${jsVersion}"></script>`)
+      .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script type="module" src="/tools.js?v=${jsVersion}"></script>`)
       .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
     fs.writeFileSync(
       path.join(root, "src/worker/html.generated.js"),
-      `export const DESIGN = ${JSON.stringify(design)};\nexport const APP_BUILD = ${JSON.stringify(appBuild)};\nexport const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+      `export const DESIGN = ${JSON.stringify(design)};\nexport const APP_BUILD = ${JSON.stringify(appBuild)};\nexport const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const SITE_TOOL_CHUNKS = ${JSON.stringify(siteToolChunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
     );
     console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
     console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);

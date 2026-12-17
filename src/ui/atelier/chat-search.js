@@ -4,11 +4,39 @@ import { browseTools } from "../browse-tools.js";
 import { metric, startMetrics } from "../metrics.js";
 import { classifyIntent } from "../../tools/intent-category.js";
 
-const tools = JSON.parse(document.getElementById("catalog").textContent);
-const trigger = document.querySelector("[data-search]");
 const dialog = document.getElementById("find");
+const trigger = document.querySelector("[data-search]");
 const input = dialog.querySelector("input");
 const results = dialog.querySelector("#results");
+const catalogEl = document.getElementById("catalog");
+let tools = catalogEl ? JSON.parse(catalogEl.textContent) : null;
+let searchDataP = null;
+function ensureSearchData() {
+  if (tools) return Promise.resolve(tools);
+  if (!searchDataP) {
+    const src = dialog.dataset.src;
+    searchDataP = (src ? import(src) : Promise.resolve({ tools: [], symbols: "" }))
+      .then(({ tools: loaded, symbols }) => {
+        if (symbols) {
+          const defs = document.querySelector("body > svg defs");
+          if (defs) {
+            const tpl = document.createElement("template");
+            tpl.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg">${symbols}</svg>`;
+            for (const sym of [...tpl.content.firstChild.children]) {
+              if (!document.getElementById(sym.id)) defs.append(sym);
+            }
+          }
+        }
+        tools = loaded || [];
+        return tools;
+      })
+      .catch(() => {
+        searchDataP = null;
+        return [];
+      });
+  }
+  return searchDataP;
+}
 const status = document.createElement("span");
 status.className = "sr";
 status.setAttribute("role", "status");
@@ -23,6 +51,7 @@ let current = 0;
 let pending = false;
 function report() {
   if (!pending || !input.value.trim()) return;
+  if (!tools) { ensureSearchData().then(() => { render(); report(); }); return; }
   pending = false;
   const matches = results.childElementCount;
   metric("action_taken", matches ? "search_hit" : "search_empty", {
@@ -42,6 +71,10 @@ function select(index) {
 }
 
 function render() {
+  if (!tools) {
+    ensureSearchData().then(() => { if (dialog.open) render(); });
+    return;
+  }
   const list = rank(tools, input.value);
   results.replaceChildren(...list.map(tool => {
     const link = document.createElement("a");
@@ -67,14 +100,18 @@ function render() {
   else status.textContent = results.textContent = "No matching tools. Try “audio” or “image”.";
 }
 
-function openSearch() {
+async function openSearch() {
+  if (!tools) await ensureSearchData();
+  if (dialog.open) return;
   input.value = "";
   pending = false;
-  dialog.showModal();
   render();
+  dialog.showModal();
   input.focus();
 }
 
+trigger.addEventListener("pointerenter", ensureSearchData, { once: true, passive: true });
+trigger.addEventListener("focus", ensureSearchData, { once: true });
 trigger.addEventListener("click", openSearch);
 dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
 dialog.querySelector(".browse").addEventListener("click", e => browseTools(e, input.value));
@@ -96,8 +133,8 @@ input.addEventListener("keydown", e => {
     select(current + (e.key === "ArrowDown" ? 1 : -1));
   } else if (e.key === "Enter") {
     e.preventDefault();
-    report();
-    results.children[current]?.click();
+    const go = () => { report(); results.children[current]?.click(); };
+    if (tools) go(); else ensureSearchData().then(() => { render(); go(); });
   } else if (e.key === "Escape") {
     e.preventDefault();
     dialog.close();
@@ -114,7 +151,9 @@ document.addEventListener("keydown", e => {
   }
 });
 
-void takeAudio().catch(() => {});
+const sweepAudio = () => { void takeAudio().catch(() => {}); };
+if ("requestIdleCallback" in window) requestIdleCallback(sweepAudio, { timeout: 2500 });
+else setTimeout(sweepAudio, 1500);
 
 const setup = document.querySelector("td-add-to-ai");
 document.addEventListener("demo-state", e => {

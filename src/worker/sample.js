@@ -5,6 +5,13 @@ export async function sample(request, env) {
   if (asset.status !== 200) return asset;
   const headers = new Headers(asset.headers);
   headers.set("accept-ranges", "bytes");
+  const path = new URL(request.url).pathname;
+  headers.set(
+    "cache-control",
+    path.startsWith("/examples/speech/v1/")
+      ? "public, max-age=31536000, immutable"
+      : "public, max-age=604800, stale-while-revalidate=2592000"
+  );
   const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range"));
   if (request.method === "HEAD" || !range || !(range[1] || range[2])) return new Response(asset.body, { headers });
   const data = await asset.arrayBuffer(),
