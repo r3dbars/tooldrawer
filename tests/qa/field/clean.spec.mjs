@@ -64,6 +64,7 @@ test("@clean-audio @transcribe keep the seek position across comparisons and tra
   expect(exported[0]).not.toEqual(exported[1]);
   await button("Cleaned").click();
 
+  await studio.getByText("More options", { exact: true }).click();
   await button("Transcribe").click();
   const output = page.locator("#tx-output");
   await expect(output).toContainText(/red kite/i, { timeout: 120_000 });

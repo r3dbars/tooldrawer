@@ -38,7 +38,7 @@ export function audioStrip(media, samples, name, onTime) {
 }
 
 // Use the same media element as the audio clock for seeking and playback.
-export function transport(media, plot = el("div", "plot"), { speed = false, action, compact = false, onTime } = {}) {
+export function transport(media, plot = el("div", "plot"), { speed = false, action, compact = false, onTime, onControl } = {}) {
   media.controls = false;
   const deck = el("div", "playback"),
     seek = el("input", "scrub"),
@@ -47,6 +47,7 @@ export function transport(media, plot = el("div", "plot"), { speed = false, acti
   const play = button(
     "",
     async () => {
+      onControl?.(media.paused ? "play" : "pause");
       if (!media.paused) return media.pause();
       try {
         await media.play();
@@ -104,6 +105,10 @@ export function transport(media, plot = el("div", "plot"), { speed = false, acti
     play.setAttribute("aria-label", "Play");
     time();
   });
+  if (onControl) {
+    seek.onchange = () => onControl("seek");
+    media.addEventListener("ended", () => onControl("end"));
+  }
   seek.oninput = () => {
     if (Number.isFinite(media.duration)) {
       media.currentTime = (media.duration * seek.valueAsNumber) / 1000;

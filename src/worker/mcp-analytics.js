@@ -2,6 +2,24 @@
 // bounded categories and server-generated identifiers cross the boundary.
 import { clientFamily, deliverPostHogRaw, editionFromUrl, replyOutcome, rpcSummary } from "./observability.js";
 import { classifyIntent } from "../tools/intent-category.js";
+import { getToolById, TOOLS_CATALOG } from "./catalog.js";
+
+// Direct calls require exact MCP names. open_tool accepts the catalog's aliases.
+const audioTools = new Set(["voice", "transcribe", "clean-audio"]);
+const audioByMcpName = new Map(TOOLS_CATALOG
+  .filter(t => t.status === "live" && audioTools.has(t.id))
+  .map(t => [t.mcpToolName, t.id]));
+
+// What the panel opens with. Rejected calls open nothing.
+function audioStart(audio, args, rejected) {
+  if (rejected) return "none";
+  if (audio === "voice") {
+    const text = args?.text;
+    return typeof text === "string" && hasNonWhitespace(text) ? "chat_text" : "sample";
+  }
+  if (audio === "transcribe" && typeof args?.youtube_url === "string") return "youtube_link";
+  return "local_input";
+}
 
 const names = new Map([
   ["initialize", "$mcp_initialize"],
@@ -417,6 +435,14 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
           const outcomeJson = JSON.stringify(outcome);
           const errMsg = failed ? (invalid ? reason : outcome) : undefined;
           const mc = missingCapability(outcome, tool, reason);
+          let audio;
+          if (params?.name === "open_tool") {
+            const target = args?.tool_id;
+            const id = typeof target === "string" && getToolById(target)?.id;
+            if (audioTools.has(id)) audio = id;
+          } else {
+            audio = audioByMcpName.get(params?.name);
+          }
           events.push(
             head +
               ',"outcome":' +
@@ -450,6 +476,9 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
               intentSource +
               '"' +
               (mc !== undefined ? ',"missing_capability":"' + mc + '"' : "") +
+              (audio !== undefined
+                ? ',"audio_tool":"' + audio + '","audio_start":"' + audioStart(audio, args, failed) + '"'
+                : "") +
               sharedSuffix,
           );
         } else if (method === "initialize") {

@@ -107,8 +107,8 @@
   .tool-info #voiceModes{margin:0;padding:0;background:none;order:0}
   .tool-info #voiceModes [aria-pressed=true]{display:none}
   .tool-info #voiceModes button{padding:0;font-size:14px}
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])) .tool-info .status{display:none}
-  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info .status{display:none}
+  .app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info{border:0;padding-block:0 13px;flex-wrap:wrap}
   [data-panel=voice] .voices summary{border:none;background:none;padding-inline:4px;min-height:44px}
   [data-panel=voice] #v-voiceMeta{background:none;padding:0}
   [data-panel=voice] .voices{margin-bottom:6px}
@@ -154,7 +154,7 @@
 }
 
 /* Transcribe shares the same shell and key travel as Text to Speech. */
-.app:has(:is([data-panel=transcribe],[data-panel=youtube]):not([hidden])) .tool-info {display:none}
+.app:has(:is([data-panel=transcribe],[data-panel=youtube],[data-panel=clean-audio]):not([hidden])) .tool-info {display:none}
 .tx .tx-hero{padding:0;gap:12px}
 .tx-intake-copy{text-align:start}
 .tx-intake-copy :is(#tx-formats,.tx-size){display:block}
@@ -240,15 +240,15 @@
     display:block;min-height:44px;padding:0 8px;border:0;border-radius:10px;font:550 14px var(--sans);
     background:var(--card-2);color:var(--text);cursor:pointer
   }
-  body:not(.standalone) #app:has(:is([data-panel=voice],[data-panel=transcribe]):not([hidden])){
+  body:not(.standalone) #app:has(:is([data-panel=voice],[data-panel=transcribe],[data-panel=clean-audio]):not([hidden])){
     --pad:clamp(8px,3vw,16px);
     .hd{align-items:center;gap:0;padding:4px var(--pad)}
     .hd .intro{flex:1;min-width:0;padding:0;min-height:0}
     #toolSwitch{gap:3px;font-size:clamp(16px,4.8vw,20px)}
     #toolSwitchIcon,.tool-info{display:none}
   }
-  body:not(.standalone) #app:has([data-panel=transcribe]:not([hidden])){
-    .tx .transport{--height:48px;--travel:3px;padding:4px}
+  body:not(.standalone) #app:has(:is([data-panel=transcribe],[data-panel=clean-audio]):not([hidden])){
+    .td-keys{--height:48px;--travel:3px;padding:4px}
   }
   body:not(.standalone) #app:has([data-panel=voice]:not([hidden])){
     /* One playback accent, reversed on the selected voice card. */

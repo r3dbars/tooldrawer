@@ -49,11 +49,12 @@ async function denoiser(legacy) {
   return input => {
     const state = create(), frame = new Float32Array(480), output = new Float32Array(input.length);
     try {
-      // Flush the one-frame algorithmic delay, as in sound.js.
-      for (let i = 0; i < input.length + 480; i += 480) {
+      // Jitsi delays one frame, the pinned Shiguredo release delays two.
+      const delay = legacy ? 480 : 960;
+      for (let i = 0; i < input.length + delay; i += 480) {
         for (let j = 0; j < 480; j++) frame[j] = (input[i + j] ?? 0) * 32768;
         state.processFrame(frame);
-        if (i) for (let j = 0; j < 480 && i - 480 + j < input.length; j++) output[i - 480 + j] = frame[j] / 32768;
+        if (i >= delay) for (let j = 0; j < 480 && i - delay + j < input.length; j++) output[i - delay + j] = frame[j] / 32768;
       }
       return output;
     } finally { state.destroy(); }

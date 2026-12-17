@@ -131,6 +131,7 @@ for (const { id, path } of DRAWERS) {
       const length = wav(await save(id === "audiobook" ? "Save WAV" : "Save clean WAV", /\.wav$/));
       expect(length).toBeCloseTo(await audio.evaluate(a => a.duration), 2);
       if (id === "clean-audio") {
+        await p.getByText("More options", { exact: true }).click();
         await click("Shorten pauses");
         await expect(button(p, "Shortened")).toHaveAttribute("aria-pressed", "true");
         const shortened = wav(await save("Save shortened WAV", /\.wav$/));

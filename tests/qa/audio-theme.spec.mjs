@@ -50,7 +50,13 @@ test("@clean-audio @design Audio Enhancer sample player keeps a neutral Play key
     headers: { "access-control-allow-origin": "*" },
     body: "export const Rnnoise = { load: async () => ({ frameSize: 480, createDenoiseState: () => ({ processFrame() {}, destroy() {} }) }) };",
   }));
+  await page.setViewportSize({ width: 900, height: 720 });
   await page.goto("/clean-audio");
+  // Desktop artwork used to escape its tile, leaving a second, empty square.
+  const icon = page.locator("#toolSwitchIcon");
+  const tile = await icon.boundingBox(), glyph = await icon.locator("img,svg").boundingBox();
+  expect(Math.abs(tile.x + tile.width / 2 - glyph.x - glyph.width / 2)).toBeLessThan(1);
+  expect(Math.abs(tile.y + tile.height / 2 - glyph.y - glyph.height / 2)).toBeLessThan(1);
   const studio = page.locator('main[data-panel="clean-audio"] .studio');
   await studio.getByRole("button", { name: "Try a sample", exact: true }).click();
   const play = studio.locator(".playback .round");

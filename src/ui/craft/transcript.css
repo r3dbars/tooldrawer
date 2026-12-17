@@ -1,5 +1,5 @@
 /* The file and microphone are the only primary actions on the web tool. */
-body.standalone:has(main[data-panel="transcribe"]:not([hidden])) {
+body.standalone:has(main:is([data-panel="transcribe"],[data-panel="clean-audio"]):not([hidden])) {
   --page-width: 624px;
   :is(#allToolsLink, #toolSwitchKbd, #td-actions, .sb-add, .tb-link) {
     display: none;
@@ -40,7 +40,9 @@ body.standalone:has(main[data-panel="transcribe"]:not([hidden])) {
     color: var(--td-accent);
     background: color-mix(in srgb, var(--td-gold) 12%, transparent);
   }
-  #toolSwitchIcon svg { width: 26px; height: 26px }
+  /* Keep the file tool artwork inside its tile even at desktop widths. */
+  #intro:has(#toolSwitchIcon img) { padding-left: 0 }
+  #toolSwitchIcon > :is(svg, img) { position: static; width: 26px; height: 26px }
   #sound { margin-right: -10px }
   #standaloneBar {
     margin-top: 10px;

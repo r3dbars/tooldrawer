@@ -39,7 +39,7 @@ function showHelpButton(guide) {
 // Keep the original guide and cache controls, including their event handlers,
 // when switching between tools or using browser history.
 export function layoutGuide(id, guide) {
-  if (id === "transcribe" && !guide.hidden) {
+  if ((id === "transcribe" || id === "clean-audio") && !guide.hidden) {
     storage?.remove();
     showHelpButton(guide);
     return;

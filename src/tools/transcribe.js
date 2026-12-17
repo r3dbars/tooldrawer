@@ -1,7 +1,7 @@
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult } from "./controls.js";
-import { begin, metric } from "../ui/metrics.js";
+import { begin, metric, outcome } from "../ui/metrics.js";
 import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView } from "./youtube.js";
@@ -154,6 +154,42 @@ export function createTranscribeTool({
   const resultWrap = $("#tx-result");
   const metaEl = $("#tx-meta");
   const { audio, waveform, clearAudio, load } = bindReviewPlayer($("#tx-listen"), showError, simple);
+  // Fixed labels for the capture and replay controls a person used. No text,
+  // names or positions. The YouTube panel is left out.
+  const control = action => { if (!youtube) metric("audio_control", action, { tool: "transcribe" }); };
+  const forRun = () => youtube ? () => {} : outcome("audio_control", "transcribe");
+  // Replay reports bind to the run that produced the transcript. The app's own
+  // pauses (recording starts, the tool closes) are not counted.
+  let replay, listening = false, autoPause = false;
+  const pauseReplay = () => {
+    autoPause ||= !audio.paused;
+    audio.pause();
+  };
+  if (!youtube) {
+    audio.addEventListener("play", () => {
+      autoPause = false;
+      listening = true;
+      replay?.("play");
+    });
+    audio.addEventListener("pause", () => {
+      // Reaching the end pauses first. The ended listener reports that.
+      if (audio.ended) return;
+      listening = false;
+      if (autoPause) autoPause = false;
+      else replay?.("pause");
+    });
+    audio.addEventListener("ended", () => {
+      if (listening) replay?.("end");
+      listening = false;
+    });
+    // One seek per release or key press. On the web the player moves the
+    // range itself for arrow keys, so those never reach change.
+    const seek = $("#tx-listen input");
+    seek.addEventListener("change", () => replay?.("seek"));
+    seek.addEventListener("keydown", e => {
+      if (e.defaultPrevented && !e.repeat && (e.key === "ArrowLeft" || e.key === "ArrowRight")) replay?.("seek");
+    });
+  }
   const draft = $("#tx-draft");
   const outputEl = $("#tx-output");
   const edit = $("#tx-edit"), editor = $("#tx-editor");
@@ -340,6 +376,7 @@ export function createTranscribeTool({
     if (failedTake) void transcribe(failedTake.blob, failedTake.name, failedTake.kind, {retry:true});
   };
   $("#tx-discard").onclick = () => {
+    if (failedTake) forRun()("take_discard");
     keepTake(null);
     showError("");
     announce("Recording discarded");
@@ -358,7 +395,11 @@ export function createTranscribeTool({
   }
   cancelBtn.addEventListener("click", () => {
     if (job) cancelJob();
-    else stopRecording();
+    else {
+      // A cancelled job already ends its run. Record which take was given up.
+      if (recorder || busy) control(recorder ? "record_discard" : "mic_cancel");
+      stopRecording();
+    }
     if (simple) recBtn.focus();
     announce("Cancelled");
   });
@@ -736,6 +777,8 @@ export function createTranscribeTool({
       }
       if (source instanceof Blob) {
         load(source, durationSec);
+        replay = forRun();
+        autoPause = listening = false;
       }
       hasTranscript = true;
       lastFilename = filename;
@@ -785,6 +828,7 @@ export function createTranscribeTool({
       return;
     }
     if (!looksLikeMedia(file)) {
+      control("file_unsupported");
       showError("Choose an audio file such as MP3, WAV, M4A or WebM.");
       return;
     }
@@ -826,12 +870,13 @@ export function createTranscribeTool({
   async function toggleRecording() {
     if (busy) return;
     if (recorder) {
+      control("record_stop");
       stopRecording(true);
       return;
     }
     if (!canTranscribeHere()) return;
     showError("");
-    audio.pause();
+    pauseReplay();
     metric("action_taken", "mic_request");
     const policy = document.permissionsPolicy || document.featurePolicy;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
@@ -929,6 +974,7 @@ export function createTranscribeTool({
     showError("");
     try {
       fileInput.click();
+      control("pick_file");
       if (!isStandalone()) pickerTimer = setTimeout(() => {
         if (!busy && !recorder && !container.hidden && errEl.hidden) pickerHelp();
       }, 1000);
@@ -938,6 +984,7 @@ export function createTranscribeTool({
   }
   fileInput.oncancel = () => {
     clearTimeout(pickerTimer);
+    control("pick_cancel");
     if (errEl.querySelector("a")) showError("");
   };
   pickBtn.addEventListener("click", chooseAudio);
@@ -1005,6 +1052,8 @@ export function createTranscribeTool({
 
   if (typeof __SITE_BUILD__ === "undefined") sendBtn.addEventListener("click", async () => {
     if (!lastTranscript || resultWrap.hidden || sendBtn.disabled || !isConnected?.()) return;
+    // Copy and TXT already report each tap. A send the host can't take reports nothing.
+    forRun()("share");
     const revision = resultRevision;
     showError("");
     sendBtn.classList.remove("done");
@@ -1046,7 +1095,7 @@ export function createTranscribeTool({
       syncHostButton();
     },
     onDeactivate() {
-      audio.pause();
+      pauseReplay();
       tabAudio?.cancel?.();
       clearTimeout(pickerTimer);
       fileInput = resetPicker(fileInput);
@@ -1061,7 +1110,7 @@ export function createTranscribeTool({
     applyInput({ text } = {}) {
       if (youtube && text && youtubeId(text)) {
         if (busy || recorder) return false;
-        audio.pause();
+        pauseReplay();
         link.value = text;
         syncLink();
       }

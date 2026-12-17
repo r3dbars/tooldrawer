@@ -30,6 +30,9 @@ function trend(name, description, event, property, filters = [], math = {}) {
 const call = "$mcp_tool_call";
 const panel = [eq("surface", "panel")];
 const insights = [
+  ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Clean Audio"]]
+    .map(([id, title]) => trend(title + " calls", "Direct and open_tool requests by initial input. Rejected requests appear as none. Panel starts are measured separately.",
+      call, "audio_start", [eq("audio_tool", id)])),
   trend("Tools called", "Calls by registered MCP method, including rejected requests.", call, "$mcp_tool_name"),
   trend(
     "Client families",
