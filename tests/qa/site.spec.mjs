@@ -112,13 +112,24 @@ test("@site @desktop keyboard search, switch through all six website apps and es
     await expect(guide).toHaveAttribute("data-tool", tool.id);
     if (tool.id === "transcribe") {
       await expect(page.locator("#toolSwitchIcon svg")).toBeVisible();
-      await expect(guide).toBeHidden();
-      await expect(page.getByRole("button", { name: "How it works" })).toBeVisible();
     } else {
       const icon = page.locator("#toolSwitchIcon img");
       await expect(icon).toHaveAttribute("src", "/art/flat/" + tool.id + ".svg");
       await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
+    }
+    const help = page.getByRole("button", { name: "How it works" });
+    if (tool.id === "transcribe" || tool.id === "clean-audio") {
+      // The audio file tools keep their guide in the footer's help dialog.
+      await expect(guide).toBeHidden();
+      await help.click();
+      await expect(page.locator("#tx-help")).toBeVisible();
       await expect(guide).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(guide).toBeHidden();
+      await expect(help).toBeFocused();
+    } else {
+      await expect(guide).toBeVisible();
+      await expect(help).toHaveCount(0);
     }
   }
   await page.locator("#toolSwitch").click();
