@@ -22,6 +22,7 @@ test("one R2 GET streams multiple verified blocks with arbitrary network boundar
   const scope = fixture(data, (path, opts) => {
     assert.equal(path, "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin");
     assert.equal(opts.credentials, "omit");
+    assert.equal(opts.cache, "no-store", "a retry must bypass an unfinished HTTP cache entry");
     requests++;
     return new Response(new ReadableStream({
       start(controller) {

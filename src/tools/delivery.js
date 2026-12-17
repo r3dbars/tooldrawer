@@ -161,7 +161,13 @@ export function installDelivery(lock, scope, stats) {
       const timeout = setTimeout(() => controller.abort(), inactivityMs);
       const start = performance.now();
       try {
-        const response = await Promise.resolve(send(target, { credentials: "omit", signal: controller.signal }))
+        // Firefox can queue a retry behind a cancelled worker's HTTP cache write.
+        // The model loader still stores verified weights in Cache Storage.
+        const response = await Promise.resolve(send(target, {
+          credentials: "omit",
+          cache: "no-store",
+          signal: controller.signal,
+        }))
           .finally(() => add("download_ms", performance.now() - start));
         if (response.status !== 200 || !response.body) {
           throw new Error("Model download failed with HTTP " + response.status);
