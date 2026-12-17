@@ -3,6 +3,7 @@
 import { clientFamily, deliverPostHogRaw, editionFromUrl, replyOutcome, rpcSummary } from "./observability.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { getToolById, TOOLS_CATALOG } from "./catalog.js";
+import { classifyError, ERROR_CODES, ERROR_NAMES, errorName } from "../telemetry/vocab.js";
 
 // Direct calls require exact MCP names. open_tool accepts the catalog's aliases.
 const audioTools = new Set(["voice", "transcribe", "clean-audio"]);
@@ -21,6 +22,137 @@ function audioStart(audio, args, rejected) {
   return "local_input";
 }
 
+// Size bands only. A length can describe a value, never reproduce it.
+function sizeBand(n) {
+  if (n === 0) return "0";
+  if (n <= 100) return "1-100";
+  if (n <= 1000) return "101-1000";
+  if (n <= 10000) return "1001-10000";
+  return ">10000";
+}
+
+function valueType(v) {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "array";
+  const t = typeof v;
+  return t === "string" || t === "number" || t === "boolean" || t === "object" ? t : "other";
+}
+
+// Bounded band for strings (length), arrays (length) and objects (own key count).
+function valueBand(v) {
+  if (typeof v === "string") return sizeBand(v.length);
+  if (Array.isArray(v)) return sizeBand(v.length);
+  if (v && typeof v === "object") {
+    let n = 0;
+    for (const k in v) {
+      if (Object.hasOwn(v, k) && ++n > 10000) break;
+    }
+    return sizeBand(n);
+  }
+  return undefined;
+}
+
+// What a tools/call result carried. index.js notes a fixed developer shape on
+// each reply it builds. Nothing from the reply body is read here.
+const resultShapes = new WeakMap();
+export const TOOL_RESULT_PANEL = Object.freeze({ text: 1, resource: 0, image: 0, structured: true, ui: true });
+export const TOOL_RESULT_DATA = Object.freeze({ text: 1, resource: 0, image: 0, structured: true, ui: false });
+export function noteToolResult(response, shape) {
+  try {
+    if (response && typeof response === "object" && shape) resultShapes.set(response, shape);
+  } catch {
+    /* Never affect the reply. */
+  }
+  return response;
+}
+
+function resultPart(response) {
+  const r = resultShapes.get(response);
+  if (!r) return "";
+  return (
+    ',"result_block_count":' + (r.text + r.resource + r.image) +
+    ',"result_text_blocks":' + r.text +
+    ',"result_resource_blocks":' + r.resource +
+    ',"result_image_blocks":' + r.image +
+    ',"result_structured":' + (r.structured ? "true" : "false") +
+    ',"result_ui_meta":' + (r.ui ? "true" : "false")
+  );
+}
+
+// A fixed category for every protocol outcome.
+function outcomeCategory(outcome) {
+  switch (outcome) {
+    case "panel_offered": return "panel";
+    case "matches":
+    case "no_matches": return "search";
+    case "ok": return "ok";
+    case "soon":
+    case "not_found": return "unavailable";
+    case "error": return "tool_error";
+    case "-32602": return "invalid_params";
+    case "exception": return "exception";
+    case "notification": return "notification";
+    default: return outcome.charCodeAt(0) === 45 ? "rpc_error" : "other";
+  }
+}
+
+const NAME_SET = new Set(ERROR_NAMES);
+const CODE_SET = new Set(ERROR_CODES);
+const RPC_ERROR_CODES = new Map([
+  [-32700, "parse_failed"],
+  [-32600, "bad_format"],
+  [-32601, "not_supported"],
+  [-32602, "bad_format"],
+  [-32603, "unknown"],
+]);
+
+// Bounded error fields: a known constructor name, a fixed code and the
+// JSON-RPC code. Server messages can echo arguments, so none are sent.
+function errorPart(outcome, thrown) {
+  let name;
+  let code;
+  let rpc;
+  if (thrown !== undefined) {
+    try {
+      name = errorName(thrown);
+      code = classifyError(thrown);
+    } catch {
+      /* Fall through to unknown. */
+    }
+    rpc = -32603;
+  } else if (outcome.charCodeAt(0) === 45) {
+    const n = Number(outcome);
+    rpc = Number.isInteger(n) && n >= -32768 && n <= -32000 ? n : undefined;
+    name = "ProtocolError";
+    code = rpc !== undefined ? RPC_ERROR_CODES.get(rpc) || "unknown" : "unknown";
+  } else if (outcome === "error" || outcome === "exception") {
+    name = "other";
+    code = "unknown";
+  } else {
+    return "";
+  }
+  if (!NAME_SET.has(name)) name = "other";
+  if (!CODE_SET.has(code)) code = "unknown";
+  return ',"err_name":"' + name + '","err_code":"' + code + '"' + (rpc !== undefined ? ',"jsonrpc_code":' + rpc : "");
+}
+
+// Coarse family of the HTTP client that sent the MCP request.
+const reUaClaude = /claude|anthropic/i;
+const reUaOpenai = /openai|chatgpt/i;
+const reUaNode = /^node|undici|node-fetch|axios|\bnode\//i;
+const reUaPython = /python|aiohttp|httpx|^requests\//i;
+const reUaCurl = /^curl\//i;
+export function httpClientFamily(ua) {
+  if (typeof ua !== "string" || !ua) return "other";
+  const u = ua.length > 512 ? ua.slice(0, 512) : ua;
+  if (reUaClaude.test(u)) return "claude";
+  if (reUaOpenai.test(u)) return "openai";
+  if (reUaCurl.test(u)) return "curl";
+  if (reUaPython.test(u)) return "python";
+  if (reUaNode.test(u)) return "node";
+  return "other";
+}
+
 const names = new Map([
   ["initialize", "$mcp_initialize"],
   ["tools/list", "$mcp_tools_list"],
@@ -30,6 +162,11 @@ const names = new Map([
   ["resources/read", "$mcp_resource_read"],
 ]);
 const protocolSet = new Set(["2025-03-26", "2025-06-18", "2025-11-25"]);
+// What the client asked for, before the server falls back to its default.
+function requestedProtocol(raw) {
+  if (raw === undefined) return "none";
+  return protocolSet.has(raw) ? raw : "other";
+}
 const defaultProtocol = "2025-06-18";
 const bytes = new TextEncoder();
 const RESOLVED_UNDEFINED = Promise.resolve();
@@ -275,6 +412,7 @@ function missingCapability(outcome, tool, reason) {
   return undefined;
 }
 
+const argLabel = /^[a-z][a-z0-9_]{0,31}$/;
 const toolIndexCache = new WeakMap();
 function getToolIndex(tools) {
   let index = toolIndexCache.get(tools);
@@ -288,6 +426,8 @@ function getToolIndex(tools) {
     if (!byName.has(t.name)) {
       const propKeys = t.inputSchema ? Object.keys(t.inputSchema.properties || {}) : null;
       const propKeyJson = propKeys ? propKeys.map((k) => JSON.stringify(k)) : null;
+      // Schema keys are developer constants. Skip any that cannot be a plain property label.
+      const argPrefix = propKeys ? propKeys.map((k) => (argLabel.test(k) ? ',"arg_' + k : null)) : null;
       const desc = t.description?.slice(0, 512);
       byName.set(t.name, {
         tool: t,
@@ -295,6 +435,7 @@ function getToolIndex(tools) {
         descJson: desc !== undefined ? JSON.stringify(desc) : null,
         propKeys,
         propKeyJson,
+        argPrefix,
       });
     }
   }
@@ -303,7 +444,7 @@ function getToolIndex(tools) {
   return index;
 }
 
-function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
+function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient = "other") {
   const reported = s.client !== "other";
   const isAudit = env.PROBE === "audit";
   getReleaseFragments(env.RELEASE_SHA);
@@ -342,7 +483,9 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
     edition +
     '","batch":' +
     (isBatch ? "true" : "false") +
-    ',"surface":"mcp"';
+    ',"surface":"mcp","$mcp_http_client":"' +
+    httpClient +
+    '"';
 
   const sharedSuffix =
     (isAudit ? cachedAuditSuffix : cachedProdSuffix) +
@@ -367,7 +510,7 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
   return {
     // Carry only a normalized family from initialize, never a UA guess or raw client name.
     family: reported ? clientFamily(s.client) : undefined,
-    record(msg, response, elapsed, id) {
+    record(msg, response, elapsed, id, thrown) {
       try {
         const method = msg?.method;
         const eventName = names.get(method);
@@ -432,6 +575,32 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
               if (acc) inputKeysJson = "[" + acc + "]";
             }
           }
+          // Argument shape: counts, types and size bands. Never values, never unknown key names.
+          let argsType = "none";
+          let argCount = 0;
+          let knownCount = 0;
+          let argShape = "";
+          if (args !== undefined) {
+            argsType = valueType(args);
+            if (argsType === "object") {
+              for (const k in args) {
+                if (Object.hasOwn(args, k)) argCount++;
+              }
+              if (entry && entry.propKeys) {
+                const propKeys = entry.propKeys;
+                const argPrefix = entry.argPrefix;
+                for (let i = 0; i < propKeys.length; i++) {
+                  if (!Object.hasOwn(args, propKeys[i])) continue;
+                  knownCount++;
+                  const prefix = argPrefix[i];
+                  if (prefix === null) continue;
+                  const v = args[propKeys[i]];
+                  const band = valueBand(v);
+                  argShape += prefix + '_type":"' + valueType(v) + '"' + (band !== undefined ? prefix + '_band":"' + band + '"' : "");
+                }
+              }
+            }
+          }
           const outcomeJson = JSON.stringify(outcome);
           const errMsg = failed ? (invalid ? reason : outcome) : undefined;
           const mc = missingCapability(outcome, tool, reason);
@@ -457,6 +626,20 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
               (errMsg !== undefined ? ',"$mcp_error_message":' + JSON.stringify(errMsg) : "") +
               ',"$mcp_input_keys":' +
               inputKeysJson +
+              ',"args_type":"' +
+              argsType +
+              '","arg_count":' +
+              argCount +
+              ',"known_arg_count":' +
+              knownCount +
+              ',"unknown_arg_count":' +
+              (argCount - knownCount) +
+              argShape +
+              ',"outcome_category":"' +
+              outcomeCategory(outcome) +
+              '"' +
+              errorPart(outcome, thrown) +
+              resultPart(response) +
               ',"$mcp_tool_category":"' +
               info.mode +
               '","tool":"' +
@@ -496,6 +679,22 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
               (capabilities?.extensions?.["io.modelcontextprotocol/ui"] ? "true" : "false") +
               ',"elicitation":' +
               (capabilities?.elicitation ? "true" : "false") +
+              ',"cap_roots":' +
+              (capabilities?.roots ? "true" : "false") +
+              ',"cap_sampling":' +
+              (capabilities?.sampling ? "true" : "false") +
+              ',"cap_experimental":' +
+              (capabilities?.experimental ? "true" : "false") +
+              ',"cap_extensions":' +
+              (capabilities?.extensions ? "true" : "false") +
+              ',"requested_protocol":"' +
+              requestedProtocol(msg.params?.protocolVersion) +
+              '","client_info":' +
+              (typeof msg.params?.clientInfo?.name === "string" ? "true" : "false") +
+              ',"outcome_category":"' +
+              outcomeCategory(outcome) +
+              '"' +
+              errorPart(outcome, thrown) +
               (m ? ',"$mcp_client_version":"' + m[1] + '"' : "") +
               sharedSuffix,
           );
@@ -511,6 +710,10 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
               toolIndex.listedNamesJson +
               ',"tool_count":' +
               tools.length +
+              ',"outcome_category":"' +
+              outcomeCategory(outcome) +
+              '"' +
+              errorPart(outcome, thrown) +
               sharedSuffix,
           );
         } else if (method === "resources/read") {
@@ -522,11 +725,25 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
               statusPart +
               ',"$mcp_resource_name":' +
               (outcome === "ok" ? '"tool_panel"' : '"unknown"') +
+              ',"outcome_category":"' +
+              outcomeCategory(outcome) +
+              '"' +
+              errorPart(outcome, thrown) +
               sharedSuffix,
           );
         } else {
           const outcome = replyOutcome(response);
-          events.push(head + ',"outcome":' + JSON.stringify(outcome) + statusPart + sharedSuffix);
+          events.push(
+            head +
+              ',"outcome":' +
+              JSON.stringify(outcome) +
+              statusPart +
+              ',"outcome_category":"' +
+              outcomeCategory(outcome) +
+              '"' +
+              errorPart(outcome, thrown) +
+              sharedSuffix,
+          );
         }
       } catch {
         /* Never affect the reply. */
@@ -536,10 +753,10 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
   };
 }
 
-async function finishAsync(sessionPromise, env, ctx, edition, isBatch, tools, server, hostHint) {
+async function finishAsync(sessionPromise, env, ctx, edition, isBatch, tools, server, hostHint, httpClient) {
   try {
     const s = await sessionPromise;
-    return makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint);
+    return makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient);
   } catch {
     return;
   }
@@ -558,6 +775,7 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
     const isBatch = Array.isArray(body);
     const init = !isBatch && body?.method === "initialize" && body.id != null ? body : null;
     const secret = env.MCP_SESSION_KEY;
+    const httpClient = httpClientFamily(request.headers.get("user-agent"));
 
     if (init) {
       if (!secret || secret.length < 32) {
@@ -568,9 +786,9 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
           client: harness(init.params?.clientInfo?.name),
           protocol: protocolSet.has(rawProto) ? rawProto : defaultProtocol,
         };
-        return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint));
+        return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient));
       }
-      return finishAsync(issueSession(init, secret, edition), env, ctx, edition, isBatch, tools, server, hostHint);
+      return finishAsync(issueSession(init, secret, edition), env, ctx, edition, isBatch, tools, server, hostHint, httpClient);
     }
 
     if (secret && secret.length >= 32) {
@@ -589,12 +807,12 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
                 protocolPart: cached.protocolPart,
                 evidence: "continued",
               };
-              return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint));
+              return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient));
             }
             sessionCache.delete(header);
           }
           const s = { id: crypto.randomUUID(), evidence: "request", client: "other" };
-          return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint));
+          return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient));
         }
 
         const d1 = header.indexOf(".");
@@ -621,6 +839,7 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
                 tools,
                 server,
                 hostHint,
+                httpClient,
               );
             }
           }
@@ -629,7 +848,7 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
     }
 
     const s = { id: crypto.randomUUID(), evidence: "request", client: "other" };
-    return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint));
+    return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient));
   } catch {
     return RESOLVED_UNDEFINED;
   }

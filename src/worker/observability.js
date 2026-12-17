@@ -2,6 +2,11 @@ import { verifyTicket } from "./panel-ticket.js";
 import { intentCategories } from "../tools/intent-category.js";
 // Bounded Cloudflare dimensions and optional delivery to independent sinks.
 import { TOOLS_CATALOG } from "./catalog.js";
+import {
+  ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
+  HOST_APPS, GPU_VENDORS, VOICE_IDS, isScrubbedMessage,
+} from "../telemetry/vocab.js";
+import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 
 const live = TOOLS_CATALOG.filter((t) => t.status === "live");
 const ids = new Set(["home", ...live.map((t) => t.id)]);
@@ -394,6 +399,14 @@ const actions = {
     "worker",
     "network",
   ],
+  // Where a failure happened, with a fixed name and reason. See src/telemetry/vocab.js.
+  error: ERROR_STAGES,
+  // Model loading milestones with per-stage timings.
+  model_load: MODEL_STAGES,
+  // Panel lifecycle: mount, host handshake, mode and backend.
+  panel: PANEL_ACTIONS,
+  // Detailed-only gestures named by fixed per-area IDs in src/telemetry/controls.
+  control: CONTROLS,
 };
 const options = {
   intent: intentCategories,
@@ -430,6 +443,13 @@ const options = {
   stage: ["load", "read", "decode", "infer", "output", "work"],
   problem: ["compile", "abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
   format: ["audio", "video", "image", "text", "application", "other"],
+  err_name: ERROR_NAMES,
+  err_code: ERROR_CODES,
+  model_id: MODEL_IDS,
+  mode: PANEL_MODES,
+  host_app: HOST_APPS,
+  gpu_vendor: GPU_VENDORS,
+  voice_id: VOICE_IDS,
 };
 const binary = new Set([
   "basic",
@@ -445,6 +465,7 @@ const binary = new Set([
   "warm",
   "sample",
   "saveData",
+  "on", "drag", "online", "webview", "debug",
 ]);
 const numeric = {
   items: 1000000, issues: 1000000, rank: 1000, words: 1000000, cues: 1000000, status: 599,
@@ -472,6 +493,9 @@ const numeric = {
   mount_ms: 86400000, ttfb_ms: 86400000,
   load_pct: 100, seq: 1000000000,
   missing_events: 10000, stalls: 10000, stall_ms: 86400000,
+  fetch_ms: 86400000, session_ms: 86400000, first_infer_ms: 86400000, handshake_ms: 86400000, drag_ms: 86400000,
+  attempt: 10, os_major: 99, index: 100000, count: 1000000,
+  chars: 1000000, chars_added: 1000000, chars_removed: 1000000,
 };
 const sentryUserRe = /^[a-f0-9]{16,64}$/;
 const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;
@@ -566,12 +590,15 @@ for (const [ev, list] of Object.entries(actions)) {
   actionSets.set(ev, new Set(list));
   if (ev.startsWith("run_")) runRequiredEvents.add(ev);
 }
+// Share the merged control set so validation and the vocabulary never drift.
+actionSets.set("control", CONTROL_SET);
 
 const RULE_SKIP = 0;
 const RULE_UUID = -1;
 const RULE_CALL_ID = -2;
 const RULE_APP_BUILD = -3;
 const RULE_BINARY = -4;
+const RULE_ERR_MSG = -5;
 
 const fieldRules = new Map();
 // Signed, collector-only fields need a serializer entry but must not be
@@ -601,6 +628,8 @@ fieldRules.set("run", RULE_UUID);
 fieldRules.set("workflow", RULE_UUID);
 fieldRules.set("retry_of", RULE_UUID);
 fieldRules.set("call_id", RULE_CALL_ID);
+// A scrubbed developer error message. Only on detailed `error` events.
+fieldRules.set("err_msg", RULE_ERR_MSG);
 // Validated upfront before the own-key loop:
 fieldRules.set("event", RULE_SKIP);
 fieldRules.set("action", RULE_SKIP);
@@ -610,7 +639,7 @@ fieldRules.set("edition", RULE_SKIP);
 fieldRules.set("visit", RULE_SKIP);
 fieldRules.set("id", RULE_SKIP);
 
-for (const key of ["app_build", "view_id", "run", "workflow", "retry_of", "call_id", "action", "tool", "surface", "edition"]) {
+for (const key of ["app_build", "view_id", "run", "workflow", "retry_of", "call_id", "err_msg", "action", "tool", "surface", "edition"]) {
   keyJsonPrefix.set(key, '"' + key + '":');
 }
 
@@ -625,6 +654,17 @@ const posthogSuffixKeys = new Set([
 
 export const eventSchema = {actions, options, binary, numeric};
 
+// err_msg is accepted only on a detailed `error` event and only when it is
+// exactly what scrubMessage would produce. The collector drops a field that
+// fails this instead of discarding the whole event.
+function errMsgAllowed(e, value) {
+  return e.event === "error" && e.basic !== true && isScrubbedMessage(value);
+}
+export function stripUnsafeFields(e) {
+  if (e && typeof e === "object" && Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
+  return e;
+}
+
 export function validEvent(e) {
   if (!e || typeof e !== "object") return false;
   const ev = e.event;
@@ -638,6 +678,7 @@ export function validEvent(e) {
     (e.edition !== "full" && e.edition !== "focused") ||
     (ev === "voice_load" && e.tool !== "voice") ||
     (ev === "audio_control" && (e.basic || !audioControls[e.tool]?.includes(e.action))) ||
+    (ev === "control" && e.basic) ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.
@@ -663,6 +704,8 @@ export function validEvent(e) {
         if (!isUuidV4(value)) return false;
       } else if (rule === RULE_BINARY) {
         if (typeof value !== "boolean") return false;
+      } else if (rule === RULE_ERR_MSG) {
+        if (!errMsgAllowed(e, value)) return false;
       } else if (rule === RULE_CALL_ID) {
         if (
           e.surface !== "panel" ||
@@ -807,6 +850,53 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
   );
 }
 
+const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "backend", "model_id", "host_app", "platform", "browser", "app_build", "status"];
+
+// A `td_error` event grouped by tool, stage and reason. The scrubbed message
+// goes in `extra`, never in a tag, the message or the fingerprint.
+function buildSentryErrorBody(dsn, e, environment, release) {
+  const event_id = stripHyphens(e.id);
+  const stage = typeof e.action === "string" ? e.action : "none";
+  const code = typeof e.err_code === "string" ? e.err_code : "unknown";
+  const tags = { stage };
+  for (const k of sentryErrorTags) {
+    const v = e[k];
+    if (typeof v === "string") tags[k] = v;
+    else if (typeof v === "number" && Number.isFinite(v)) tags[k] = String(v);
+  }
+  const item = {
+    event_id,
+    platform: "javascript",
+    timestamp: Date.now() / 1000,
+    level: "error",
+    environment,
+    release,
+    message: "td_error " + stage + " " + code,
+    fingerprint: [typeof e.tool === "string" ? e.tool : "none", stage, code],
+    tags,
+  };
+  if (typeof e.err_msg === "string" && e.basic !== true) item.extra = { err_msg: e.err_msg };
+  return (
+    '{"event_id":' +
+    JSON.stringify(event_id) +
+    ',"dsn":' +
+    dsn.hrefJson +
+    '}\n{"type":"event"}\n' +
+    JSON.stringify(item) +
+    "\n"
+  );
+}
+
+// Which accepted events become Sentry issues. Model load failures are
+// reported once, by the `error` event the client sends with them.
+function sentryWorthy(e) {
+  const ev = e.event;
+  if (ev === "issue" || ev === "error") return true;
+  if (ev === "model_load" || ev === "control" || ev === "panel") return false;
+  const act = e.action;
+  return act === "failed" || act === "timeout" || act === "blocked";
+}
+
 async function sendTelemetry(service, url, body, send) {
   try {
     const r = await send(url, {
@@ -917,7 +1007,7 @@ function serializeTrustedBatch(token, events, phRelease, isAudit, auditRelease) 
       if (v === undefined) continue;
       if (sep) out += ",";
       sep = true;
-      out += keyJsonPrefix.get(k) + (typeof v === "string" ? '"' + v + '"' : v);
+      out += keyJsonPrefix.get(k) + (typeof v === "string" ? (k === "err_msg" ? JSON.stringify(v) : '"' + v + '"') : v);
     }
     out += (sep ? "," : "") + suffixHead + '"' + e.visit + '"' + suffixTail;
   }
@@ -1013,8 +1103,7 @@ function forwardTrusted(env, events) {
     let releaseJson;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
-      const act = e.action;
-      if (e.event === "issue" || act === "failed" || act === "timeout" || act === "blocked") {
+      if (sentryWorthy(e)) {
         try {
           if (!dsnResolved) {
             dsn = parseSentryDsn(env.SENTRY_DSN);
@@ -1022,7 +1111,10 @@ function forwardTrusted(env, events) {
             if (dsn) releaseJson = JSON.stringify(release);
           }
           if (!dsn) throw Error();
-          const body = buildSentryBodyTrusted(dsn, e, sentryEnv, releaseJson);
+          const body =
+            e.event === "error"
+              ? buildSentryErrorBody(dsn, e, sentryEnv, release)
+              : buildSentryBodyTrusted(dsn, e, sentryEnv, releaseJson);
           if (!jobs) jobs = phJob ? [phJob] : [];
           jobs.push(sendTelemetry("sentry", dsn.endpoint, body, fetch));
         } catch {
@@ -1064,15 +1156,17 @@ export function forward(env, events, send = fetch) {
     const sentryEnv = isAudit ? "audit" : auditRelease ? "production" : "development";
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
-      const act = e.action;
-      if (e.event === "issue" || act === "failed" || act === "timeout" || act === "blocked") {
+      if (sentryWorthy(e)) {
         try {
           if (!dsnResolved) {
             dsn = parseSentryDsn(env.SENTRY_DSN);
             dsnResolved = true;
           }
           if (!dsn) throw Error();
-          const body = buildSentryBodyUntrusted(dsn, e, sentryEnv, release);
+          const body =
+            e.event === "error"
+              ? buildSentryErrorBody(dsn, e, sentryEnv, release)
+              : buildSentryBodyUntrusted(dsn, e, sentryEnv, release);
           if (!jobs) jobs = phJob ? [phJob] : [];
           jobs.push(sendTelemetry("sentry", dsn.endpoint, body, send));
         } catch {
@@ -1205,7 +1299,7 @@ export async function collect(request, env, ctx, card = false) {
     const accepted = [];
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
-      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) && validEvent(e)) {
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) && validEvent(stripUnsafeFields(e))) {
         // Collector-only field. Never trust a family supplied by the panel.
         if (ticket?.family) e.mcp_family = ticket.family;
         accepted.push(e);

@@ -1,4 +1,6 @@
-export function install({ metric, reporting, flush }) {
+import { CONTROL_SET } from "../telemetry/controls/index.js";
+
+export function install({ metric, reporting, flush, control }) {
   // Count fixed actions only. Never inspect text, key presses, filenames, links or field values.
   const doc = globalThis.document;
   const edits = new WeakSet();
@@ -22,7 +24,13 @@ export function install({ metric, reporting, flush }) {
     doc.addEventListener("click", e => {
       if (!reporting() || !e.isTrusted) return;
       const el = e.target.closest?.("a,button,[role=button]");
-      if (el) interaction(el.tagName === "A" ? "link" : "button");
+      if (!el) return;
+      interaction(el.tagName === "A" ? "link" : "button");
+      // Named controls only: a developer label from data-td-control or the id.
+      try {
+        const id = [el.closest("[data-td-control]")?.dataset.tdControl, el.id].find(v => CONTROL_SET.has(v));
+        if (id) control?.(id);
+      } catch {}
     }, true);
     doc.addEventListener("toggle", e => {
       if (reporting() && e.target.tagName === "DETAILS") interaction(e.target.open ? "expanded" : "collapsed");

@@ -2,7 +2,7 @@ import { issueTicket } from "./panel-ticket.js";
 import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
-import { mcpAnalytics } from "./mcp-analytics.js";
+import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
 import { collect, observeDiscovery, observeRpc, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
@@ -940,13 +940,13 @@ function jsonRpcOkPayload(id, payload, withUi, focused, callId) {
       ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
       '}],"structuredContent":' + payloadJson +
       ',"_meta":' + metaJson + "}}";
-    return tagReply(new Response(body, JSON_RPC_OK_INIT), PANEL_OFFERED_TAG);
+    return noteToolResult(tagReply(new Response(body, JSON_RPC_OK_INIT), PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
   }
   const body =
     '{"jsonrpc":"2.0","id":' + idStr +
     ',"result":{"content":[{"type":"text","text":' + JSON.stringify(payloadJson) +
     '}],"structuredContent":' + payloadJson + "}}";
-  return tagReply(new Response(body, JSON_RPC_OK_INIT), { structuredContent: payload });
+  return noteToolResult(tagReply(new Response(body, JSON_RPC_OK_INIT), { structuredContent: payload }), TOOL_RESULT_DATA);
 }
 
 function jsonRpcError(id, code, message, reason) {
@@ -956,9 +956,9 @@ function jsonRpcError(id, code, message, reason) {
 function replyCachedLaunch(id, origin, focused, tool, callId) {
   const entry = getDefaultLaunchEntry(origin, focused, tool);
   if (!callId) {
-    return jsonRpcOkTail(id, entry.tailBytes, PANEL_OFFERED_TAG);
+    return noteToolResult(jsonRpcOkTail(id, entry.tailBytes, PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
   }
-  return jsonRpcOkRaw(id, entry.prefixWithCall + launchMeta(callId) + "}}", PANEL_OFFERED_TAG);
+  return noteToolResult(jsonRpcOkRaw(id, entry.prefixWithCall + launchMeta(callId) + "}}", PANEL_OFFERED_TAG), TOOL_RESULT_PANEL);
 }
 
 async function handleRpc(msg, origin, pathname, getHostHint, callId) {
@@ -1045,7 +1045,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
         const query = typeof args.query === "string" ? args.query.trim() : "";
         if (!query) {
           const cached = getFindAllCached(origin, focused);
-          return jsonRpcOkTail(id, cached.tailBytes, cached.tagValue);
+          return noteToolResult(jsonRpcOkTail(id, cached.tailBytes, cached.tagValue), TOOL_RESULT_DATA);
         }
         return jsonRpcOkPayload(id, buildFindToolPayload(query, origin, focused), false, focused, callId);
       }
@@ -1486,6 +1486,7 @@ const worker = {
           const start = metricsOn || analytics ? Date.now() : 0;
           const callId = analytics && crypto.randomUUID();
           let response;
+          let thrown;
           try {
             const ref = callId && {id:callId};
             if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
@@ -1494,11 +1495,14 @@ const worker = {
             }
             response = await handleRpc(message, origin, pathname, getHostHint, ref);
             return response;
+          } catch (err) {
+            thrown = err;
+            throw err;
           } finally {
             if (metricsOn || analytics) {
               const elapsed = Date.now() - start;
               if (metricsOn) observeRpc(env, request, message, response, elapsed, getHostHint(), batch);
-              analytics?.record(message, response, elapsed, callId);
+              analytics?.record(message, response, elapsed, callId, thrown);
             }
           }
         }

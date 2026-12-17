@@ -4,6 +4,9 @@ import { directoryBuild } from "../edition.js";
 
 import { watchPressure } from "./pressure.js";
 import { returnBand } from "./return-band.js";
+import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS } from "../telemetry/vocab.js";
+import { CONTROL_SET } from "../telemetry/controls/index.js";
+import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 
 const key = "td-metrics-v1";
 let panel = false,
@@ -20,6 +23,9 @@ const activeRuns = new Map();
 const runs = new Map(), workflows = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
 let binding, epoch, lost = 0, held, consented;
+// Per-view send budgets, error dedupe, run context and the local-only log.
+const spent = new Map(), recent = new Map(), context = {}, log = [], listeners = new Set();
+let clientName = "", debug = false;
 const callLifetime = 30 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const consentCurrent = () => panel || (localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch);
@@ -61,7 +67,7 @@ function newId() {
   return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
 }
 
-let panelTicket, diagnosticButton, diagnosticStatus, diagnosticSummary;
+let panelTicket, diagnosticButton, diagnosticStatus, diagnosticHeading;
 let basic = false;
 
 export function acceptPanelTicket(value) {
@@ -115,6 +121,57 @@ function flush() {
   }
 }
 
+function readDevice() {
+  const ua = navigator.userAgent;
+  const match = /Edg(?:A|iOS)?\/(\d+)/.exec(ua) || /(?:Firefox|FxiOS|Chrome|CriOS|Version)\/(\d+)/.exec(ua);
+  const band = (n) => (n ? Math.max(1, Math.min(16, 2 ** Math.ceil(Math.log2(n)))) : 0);
+  return {
+    ...(typeof __APP_BUILD__ !== "undefined" && {app_build:__APP_BUILD__}),
+    browser: /Edg(?:A|iOS)?\//.test(ua)
+      ? "edge"
+      : /Firefox|FxiOS/.test(ua)
+        ? "firefox"
+        : /Chrome|CriOS/.test(ua)
+          ? "chrome"
+          : /Safari/.test(ua)
+            ? "safari"
+            : "other",
+    major: Math.min(9999, Number(match?.[1]) || 0),
+    device_class: /iPhone/.test(ua) ? "iphone" : /iPad/.test(ua) ? "ipad" :
+      /Android/.test(ua) ? "android" : /Windows|Mac|Linux/.test(ua) ? "computer" : "other",
+    platform: /Android/.test(ua)
+      ? "android"
+      : /iPhone|iPad|iPod/.test(ua)
+        ? "ios"
+        : /Mac/.test(ua)
+          ? "mac"
+          : /Windows/.test(ua)
+            ? "windows"
+            : /Linux/.test(ua)
+              ? "linux"
+              : "other",
+    ram: band(navigator.deviceMemory),
+    cores: band(navigator.hardwareConcurrency),
+    gpu: !!navigator.gpu,
+    isolated: !!self.crossOriginIsolated,
+    worker: !!self.Worker,
+    touch: navigator.maxTouchPoints > 0,
+    saveData: !!navigator.connection?.saveData,
+    width: Math.min(12, Math.ceil(innerWidth / 200)),
+    host_app: currentHostApp(ua),
+    os_major: osMajor(ua),
+    webview: isWebview(ua),
+  };
+}
+
+function currentHostApp(ua = globalThis.navigator?.userAgent) {
+  try {
+    return hostApp({ clientName, ua, origin: globalThis.location?.origin, protocol: globalThis.location?.protocol, embedded: panel });
+  } catch {
+    return panel ? "other" : "browser";
+  }
+}
+
 function enable(on) {
   clearTimeout(timer);
   timer = visit = null;
@@ -127,6 +184,8 @@ function enable(on) {
   for (const stop of observers) stop.cancel();
   observers.clear();
   failed.clear();
+  spent.clear();
+  recent.clear();
   runs.clear();
   globalThis.document?.querySelectorAll?.(".td-feedback").forEach(el => el.remove());
   workflows.clear();
@@ -136,7 +195,7 @@ function enable(on) {
   }
   try {
     if (globalThis.document?.addEventListener)
-      interactions ??= import("./interaction.js").then(m => m.install({ metric, reporting, flush }))
+      interactions ??= import("./interaction.js").then(m => m.install({ metric, reporting, flush, control }))
         .catch(() => { interactions = undefined; });
     viewStart = performance.now();
     viewId = newId();
@@ -152,61 +211,33 @@ function enable(on) {
         visit = prior.id;
       try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch, time: Date.now() })); } catch {}
     }
-    const ua = navigator.userAgent;
-    const match = /Edg(?:A|iOS)?\/(\d+)/.exec(ua) || /(?:Firefox|FxiOS|Chrome|CriOS|Version)\/(\d+)/.exec(ua);
-    const band = (n) => (n ? Math.max(1, Math.min(16, 2 ** Math.ceil(Math.log2(n)))) : 0);
-    device = {
-      ...(typeof __APP_BUILD__ !== "undefined" && {app_build:__APP_BUILD__}),
-      browser: /Edg(?:A|iOS)?\//.test(ua)
-        ? "edge"
-        : /Firefox|FxiOS/.test(ua)
-          ? "firefox"
-          : /Chrome|CriOS/.test(ua)
-            ? "chrome"
-            : /Safari/.test(ua)
-              ? "safari"
-              : "other",
-      major: Math.min(9999, Number(match?.[1]) || 0),
-      device_class: /iPhone/.test(ua) ? "iphone" : /iPad/.test(ua) ? "ipad" :
-        /Android/.test(ua) ? "android" : /Windows|Mac|Linux/.test(ua) ? "computer" : "other",
-      platform: /Android/.test(ua)
-        ? "android"
-        : /iPhone|iPad|iPod/.test(ua)
-          ? "ios"
-          : /Mac/.test(ua)
-            ? "mac"
-            : /Windows/.test(ua)
-              ? "windows"
-              : /Linux/.test(ua)
-                ? "linux"
-                : "other",
-      ram: band(navigator.deviceMemory),
-      cores: band(navigator.hardwareConcurrency),
-      gpu: !!navigator.gpu,
-      isolated: !!self.crossOriginIsolated,
-      worker: !!self.Worker,
-      touch: navigator.maxTouchPoints > 0,
-      saveData: !!navigator.connection?.saveData,
-      width: Math.min(12, Math.ceil(innerWidth / 200)),
-    };
+    device = readDevice();
   } catch {
     visit = null;
   }
 }
 
 export function metric(event, action, data = {}) {
-  if (!visit) return;
+  record(event, action, data, send(event, action, data));
+}
+
+// Queue one event. Returns whether it was queued for this consent period.
+function send(event, action, data) {
+  if (!visit) return false;
   try {
+    if (context.backend || context.gpu_vendor) data = { ...context, ...data };
     // An independent allowlist keeps new fields and interaction events opt-in.
     if (typeof __SITE_BUILD__ === "undefined" && basic) {
-      if (!["run_started","run_finished","voice_load","playback","issue","lifecycle","export"].includes(event) &&
-          !(event === "host" && ["connected","failed","launch_failed"].includes(action))) return;
+      if (!["run_started","run_finished","voice_load","playback","issue","lifecycle","export","error","model_load","panel"].includes(event) &&
+          !(event === "host" && ["connected","failed","launch_failed"].includes(action))) return false;
       const fields = {basic:true, elapsed_ms:Math.min(86400000,Math.max(0,Math.round(performance.now()-viewStart))), platform:device.platform, app_build:device.app_build,
         device_class:device.device_class, gpu:device.gpu, worker:device.worker,
-        cores:device.cores || undefined, ram:device.ram || undefined};
+        cores:device.cores || undefined, ram:device.ram || undefined, host_app:device.host_app, os_major:device.os_major};
       for (const k of ["tool","run","stage","problem","backend","execution","player","ms","load_ms","load_pct","stall_ms","fallback","warm","cache",
         "first_ms","generation_pct","compute_ms","download_ms","init_ms","decode_ms","encode_ms","stalls","rate_pct","audio_s",
-        "position_s","direction","jump_s","blocked_ms","long_tasks","heap_pct","hidden","format","reused"])
+        "position_s","direction","jump_s","blocked_ms","long_tasks","heap_pct","hidden","format","reused",
+        "err_name","err_code","status","model_id","attempt","online","fetch_ms","verify_ms","session_ms","first_infer_ms",
+        "mode","handshake_ms","gpu_vendor"])
         if (data[k] !== undefined) fields[k] = data[k];
       if (event === "voice_load") fields.mb = data.mb;
       data = fields;
@@ -216,6 +247,7 @@ export function metric(event, action, data = {}) {
       client,
       ...(typeof __SITE_BUILD__ === "undefined" && basic ? {} : device),
       ...data,
+      debug: debug || undefined,
       missing_events: lost ? Math.min(10000, lost) : undefined,
       view_id: viewId, seq: ++seq,
       id: newId(),
@@ -229,13 +261,210 @@ export function metric(event, action, data = {}) {
     if (queue.length >= 8 || event === "run_started" ||
         (event === "export" && ["timeout", "failed", "unsupported", "host_requested"].includes(action))) flush();
     else timer ??= setTimeout(flush, 450);
+    return true;
   } catch {
     /* Reporting is best effort. */
+    return false;
   }
+}
+
+// ---- Local diagnostics log. In memory only: never persisted, never sent. ----
+
+function record(event, action, data, sent) {
+  try {
+    const fields = {};
+    for (const [k, v] of Object.entries(data || {}))
+      if (typeof v === "number" || typeof v === "boolean" || (typeof v === "string" && v.length <= 160)) fields[k] = v;
+    const entry = { t: Math.round(performance.now()), event, action, fields, sent: !!sent };
+    log.push(entry);
+    if (log.length > 300) log.splice(0, log.length - 300);
+    for (const fn of listeners) try { fn(entry); } catch {}
+  } catch {}
+}
+
+export const diagnosticLog = () => log.slice();
+
+export function onDiagnostic(fn) {
+  if (typeof fn === "function") listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+export function diagnosticSummary() {
+  let d = device;
+  try { d ??= readDevice(); } catch { d = {}; }
+  return {
+    visit: visit ? visit.slice(0, 8) : undefined,
+    view: visit && viewId ? viewId.slice(0, 8) : undefined,
+    app_build: d.app_build,
+    host_app: currentHostApp(),
+    platform: d.platform,
+    browser: d.browser,
+    os_major: d.os_major,
+    backend: context.backend,
+    gpu_vendor: context.gpu_vendor,
+    reporting: !visit ? "off" : basic ? "basic" : "detailed",
+    debug,
+  };
+}
+
+// ---- Bounded helpers for errors, model loading, controls and panel events. ----
+
+const now = () => performance.now();
+const spend = (k, max) => {
+  const n = spent.get(k) || 0;
+  if (n >= max) return false;
+  spent.set(k, n + 1);
+  return true;
+};
+const label = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const runId = v => typeof v === "string" && uuid.test(v);
+const caps = {
+  rate_pct: 200, position_s: 86400, jump_s: 86400, drag_ms: 86400000, chars: 1000000, chars_added: 1000000,
+  chars_removed: 1000000, index: 100000, count: 1000000, ms: 86400000, handshake_ms: 86400000, bytes_mb: 1024,
+  attempt: 10, load_ms: 86400000, fetch_ms: 86400000, verify_ms: 86400000, decode_ms: 86400000, session_ms: 86400000,
+  first_infer_ms: 86400000,
+};
+const flags = new Set(["on", "drag", "cache", "fallback"]);
+const enums = {
+  direction: ["forward", "backward"], mode: PANEL_MODES, host_app: HOST_APPS, gpu_vendor: GPU_VENDORS, model_id: MODEL_IDS,
+  requested: ["auto", "fast", "small", "quick", "recording"],
+  model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
+};
+
+// Keep only allowlisted keys with the expected shape. Drops anything else.
+function clean(data, keys) {
+  const out = {};
+  if (!data || typeof data !== "object") return out;
+  for (const k of keys) {
+    const v = data[k];
+    if (v === undefined || v === null) continue;
+    if (k in caps) { if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(caps[k], Math.max(0, Math.round(v))); }
+    else if (flags.has(k)) { if (typeof v === "boolean") out[k] = v; }
+    else if (k === "run") { if (runId(v)) out[k] = v; }
+    else if (k === "backend") { const b = backendLabel(v); if (b) out[k] = b; }
+    else if (k === "voice_id") { if (typeof v === "string") out[k] = VOICE_IDS.includes(v) ? v : "other"; }
+    else if (k in enums) { if (enums[k].includes(v)) out[k] = v; }
+    else if (typeof v === "string" && label.test(v)) out[k] = v;
+  }
+  return out;
+}
+
+function backendLabel(v) {
+  if (typeof v !== "string" || !v) return undefined;
+  v = v.toLowerCase();
+  return v === "webgpu" || v === "wasm" || v === "javascript" ? v : v === "js" ? "javascript" : "other";
+}
+
+export function setBackend(backend, gpu_vendor) {
+  try {
+    const b = backendLabel(backend);
+    if (b) context.backend = b;
+    if (gpu_vendor !== undefined) context.gpu_vendor = GPU_VENDORS.includes(gpu_vendor) ? gpu_vendor : "other";
+  } catch {}
+}
+
+const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms"];
+
+export function reportError(stage, err, data = {}) {
+  try {
+    if (!ERROR_STAGES.includes(stage)) stage = "ui";
+    const local = errorFields(err, { detail: true });
+    const key = stage + "|" + local.err_code + "|" + local.err_name, t = now();
+    if (t - (recent.get(key) ?? -Infinity) < 2000) return;
+    recent.set(key, t);
+    if (recent.size > 100) recent.delete(recent.keys().next().value);
+    const fields = clean(data, ERROR_KEYS);
+    const run = activeRuns.get(fields.tool ?? tool)?.run;
+    if (run && !fields.run) fields.run = run;
+    const online = globalThis.navigator?.onLine;
+    if (typeof online === "boolean") fields.online = online;
+    const { err_msg, ...bounded } = local;
+    const out = { ...fields, ...bounded, ...(reporting() && err_msg ? { err_msg } : {}) };
+    const sent = !!visit && spend("error", 25) && send("error", stage, out);
+    record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
+  } catch {}
+}
+
+const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback"];
+const CUMULATIVE = { verify_done: "verify_ms", decode_done: "decode_ms", session_created: "session_ms", first_infer: "first_infer_ms" };
+
+export function modelTimer(model_id, { backend, attempt } = {}) {
+  const base = clean({ model_id: MODEL_IDS.includes(model_id) ? model_id : "other", backend, attempt }, ["model_id", "backend", "attempt"]);
+  const start = now(), totals = {};
+  let last = start, fetchStart, state = "open";
+  const emit = (stage, extra, more) => {
+    const t = now();
+    Object.assign(base, clean(extra, ["backend", "attempt"]));
+    const fields = { ...clean(extra, LOAD_KEYS), ...base, ms: Math.min(86400000, Math.round(t - last)) };
+    if (stage === "fetch_start") fetchStart = t;
+    if (stage === "fetch_done") totals.fetch_ms = Math.round(t - (fetchStart ?? start));
+    else if (CUMULATIVE[stage]) totals[CUMULATIVE[stage]] = fields.ms;
+    if (stage === "cache_hit" || stage === "cache_miss") totals.cache = stage === "cache_hit";
+    if (["ready", "failed", "cancelled"].includes(stage)) totals.load_ms = Math.round(t - start);
+    last = t;
+    const out = { ...fields, ...clean(totals, Object.keys(totals)), ...more };
+    const sent = !!visit && spend("model_load", 80) && send("model_load", stage, out);
+    record("model_load", stage, out, sent);
+  };
+  // After ready only first_infer may follow; after failed or cancelled nothing does.
+  const mark = (stage, extra) => {
+    try {
+      if (!MODEL_STAGES.includes(stage) || stage === "failed") return;
+      if (state === "closed" || (state === "ready" && stage !== "first_infer")) return;
+      if (stage === "ready" || stage === "cancelled") state = stage === "ready" ? "ready" : "closed";
+      else if (state === "ready") state = "closed";
+      emit(stage, extra);
+    } catch {}
+  };
+  return {
+    mark,
+    fail(err, errorStage = "model_fetch", extra) {
+      try {
+        if (state === "closed") return;
+        state = "closed";
+        const { err_name, err_code, status } = errorFields(err);
+        emit("failed", extra, { err_name, err_code, ...(status ? { status } : {}) });
+        reportError(errorStage, err, { ...clean(extra, ["tool", "run"]), ...base });
+      } catch {}
+    },
+    done(extra) { mark("ready", extra); },
+  };
+}
+
+const CONTROL_KEYS = ["tool", "on", "rate_pct", "position_s", "jump_s", "direction", "drag", "drag_ms", "voice_id",
+  "requested", "model", "chars", "chars_added", "chars_removed", "index", "count", "run"];
+
+export function control(id, data) {
+  try {
+    if (!CONTROL_SET.has(id)) return;
+    const fields = clean(data, CONTROL_KEYS);
+    const sent = reporting() && spend("control:" + id, 80) && spend("control", 400) && send("control", id, fields);
+    record("control", id, fields, sent);
+  } catch {}
+}
+
+export function panelEvent(action, data) {
+  try {
+    if (!PANEL_ACTIONS.includes(action)) return;
+    const fields = clean(data, ["mode", "host_app", "handshake_ms", "backend", "gpu_vendor", "ms"]);
+    if (fields.backend) context.backend = fields.backend;
+    if (fields.gpu_vendor) context.gpu_vendor = fields.gpu_vendor;
+    if (!fields.host_app) fields.host_app = currentHostApp();
+    const sent = !!visit && spend("panel", 60) && send("panel", action, fields);
+    record("panel", action, fields, sent);
+  } catch {}
 }
 
 export function startMetrics(page, embedded = false) {
   panel = typeof __SITE_BUILD__ === "undefined" && embedded;
+  // On the website, ?td_debug=1 marks this browser's events for filtering and
+  // ?td_debug=0 clears it. It never turns reporting on. Panels never touch storage.
+  if (!panel) try {
+    const flag = new URLSearchParams(globalThis.location?.search || "").get("td_debug");
+    if (flag === "1") localStorage.setItem("td-debug", "1");
+    else if (flag === "0") localStorage.removeItem("td-debug");
+    debug = localStorage.getItem("td-debug") === "1";
+  } catch {}
   if (!panel) {
     const sync = () => {
       try {
@@ -262,18 +491,41 @@ export function startMetrics(page, embedded = false) {
     flush();
   });
   for (const event of ["error", "unhandledrejection"])
-    window.addEventListener(event, () => {
-      if (visit && errors++ < 3) metric("issue", event === "error" ? "script" : "promise", activeRuns.get(tool));
+    window.addEventListener(event, e => {
+      const stage = event === "error" ? "script" : "promise";
+      if (visit && errors++ < 3) metric("issue", stage, activeRuns.get(tool));
+      if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
     });
   metric("page_viewed", page, visit && !panel ? { return_band: returnBand(localStorage) } : {});
+  if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
 }
 
-const panelDisclosure = " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.";
+// A collapsed, local-only log viewer. Loaded only when someone opens it.
+function diagnosticsDisclosure(parent) {
+  try {
+    const details = document.createElement("details");
+    details.className = "td-diagnostics-log";
+    const summary = document.createElement("summary");
+    summary.textContent = "Diagnostics log";
+    const body = document.createElement("div");
+    details.append(summary, body);
+    let mounted;
+    details.addEventListener("toggle", () => {
+      if (!details.open || mounted) return;
+      mounted = import("./diagnostics-view.js")
+        .then(m => m.mountDiagnostics(body, { diagnosticLog, onDiagnostic, diagnosticSummary }))
+        .catch(() => { mounted = undefined; });
+    });
+    parent.append(details);
+  } catch {}
+}
+
+const panelDisclosure = " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure, error types and error messages with links, paths and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.";
 
 function syncPanelControls() {
   for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();
   if (diagnosticButton) {
-    diagnosticSummary.textContent = "Card diagnostics · " + (visit ? "on" : "off");
+    diagnosticHeading.textContent = "Card diagnostics · " + (visit ? "on" : "off");
     diagnosticButton.textContent = visit ? "Turn off diagnostics" : "Turn on diagnostics";
     diagnosticStatus.textContent = visit ? "Diagnostics on" : "Diagnostics off";
   }
@@ -294,7 +546,7 @@ function showDiagnostics() {
   const details = document.createElement("details");
   details.id = "td-panel-diagnostics";
   const summary = document.createElement("summary");
-  diagnosticSummary = summary;
+  diagnosticHeading = summary;
   details.append(summary);
   diagnosticButton = document.createElement("button");
   diagnosticButton.type = "button";
@@ -321,6 +573,7 @@ export function offerPanelMetrics(settings) {
   box.onchange = () => setPanelReporting(box.checked);
   label.append(box, panelDisclosure);
   settings.append(label);
+  diagnosticsDisclosure(settings);
 }
 
 export function opened(id, action) {
@@ -345,6 +598,8 @@ export function opened(id, action) {
 export function connected(name, caps) {
   if (typeof __SITE_BUILD__ !== "undefined") return;
   if (typeof name !== "string") name = "";
+  clientName = name;
+  if (device) device.host_app = currentHostApp();
   client = globalThis.location?.protocol === "sand-mcp-app:" ? "grok" : /^t3([ -]?code)?$/i.test(name) ? "t3" :
     ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
     (/chatgpt/i.test(name) ? "openai" : "other");
