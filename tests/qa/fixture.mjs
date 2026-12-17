@@ -2,6 +2,8 @@ import { intercepted } from "./capture-metrics.mjs";
 import { test as base, expect } from "@playwright/test";
 import { serveModels, routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
 import { readFile } from "node:fs/promises";
+import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
+import { ERROR_NAMES } from "../../src/telemetry/vocab.js";
 
 export { expect };
 
@@ -16,6 +18,26 @@ export function localMedia(route, { examples = false } = {}) {
     path: "public" + pathname,
     headers: { "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" },
   });
+}
+
+// Website basic diagnostics are on by default, so a flow that opens a site page
+// (for example /transcribe to check an export) posts them to its own origin.
+// Allow only that: a same-origin /api/events batch where every event is a basic
+// event with basic: true, only basic fields, and only numbers, booleans, fixed
+// lowercase labels and IDs, or a fixed error name as values. Anything else, or
+// any text, is a failure.
+const LABEL = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+export function basicReport(request, info) {
+  const url = new URL(request.url());
+  if (request.method() !== "POST" || url.pathname !== "/api/events") return false;
+  try { if (url.origin !== new URL(info.project.use.baseURL).origin) return false; } catch { return false; }
+  let events;
+  try { events = JSON.parse(request.postData() || ""); } catch { return false; }
+  return Array.isArray(events) && events.length > 0 && events.length <= 8 && events.every(e =>
+    e && typeof e === "object" && !Array.isArray(e) && e.basic === true && e.surface === "web" && basicEvent(e.event, e.action) &&
+    Object.entries(e).every(([key, value]) => BASIC_FIELD_SET.has(key) &&
+      (typeof value === "boolean" || Number.isFinite(value) ||
+        (typeof value === "string" && (key === "err_name" ? ERROR_NAMES.includes(value) : LABEL.test(value))))));
 }
 
 export const test = base.extend({
@@ -59,7 +81,7 @@ export const test = base.extend({
       if (log?.length) await info.attach("playback.json", { body: JSON.stringify(log, null, 2), contentType: "application/json" });
     }
     for (const request of writes) {
-      if (!intercepted.has(request)) errors.push(request.method() + " " + new URL(request.url()).origin);
+      if (!intercepted.has(request) && !basicReport(request, info)) errors.push(request.method() + " " + new URL(request.url()).origin);
     }
     expect(errors, "Uncaught errors or unexpected writes").toEqual([]);
   },

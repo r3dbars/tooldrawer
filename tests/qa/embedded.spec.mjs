@@ -1,6 +1,6 @@
 import models from "../../src/tools/model-files.json" with { type: "json" };
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
-import { capture, intercepted } from "./capture-metrics.mjs";
+import { capture, intercepted, ticketOf } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { workflows } from "../../src/tools/workflow-list.js";
 import { createHash } from "node:crypto";
@@ -1109,11 +1109,17 @@ async function memoryWorker() {
         params:{name:"read_aloud",arguments:{voice:"af_nova",text}}},headers);
       return (await response.json()).result;
     },
-    // Forward the captured panel reports through the collector in browser-sized batches.
+    // Forward the captured panel reports through the collector in browser-sized batches,
+    // each through the endpoint the card used: with its signed ticket when it had one
+    // (basic card diagnostics are refused without it), else the plain report endpoint.
     async ingest(events) {
-      for (let i=0;i<events.length;i+=4) {
-        const batch = events.slice(i,i+4);
-        const accepted = await post("/api/events",batch);
+      for (let i=0;i<events.length;) {
+        const ticket = ticketOf.get(events[i]);
+        const batch = [];
+        while (i<events.length && batch.length<4 && ticketOf.get(events[i])===ticket) batch.push(events[i++]);
+        const accepted = ticket
+          ? await post("/api/panel-events",{ticket,events:batch},{"content-type":"text/plain"})
+          : await post("/api/events",batch);
         expect(accepted.status).toBe(202);
         expect(Number(accepted.headers.get("x-accepted-events"))).toBe(batch.length);
       }
@@ -1855,4 +1861,36 @@ test("@mcp @voice cached Kokoro converts once and the next card reuses verified 
       expect(digest).toBe(q8.sha256);
     }
   } finally { await context.close(); }
+});
+
+test("@voice @mcp @telemetry a ChatGPT card sends basic diagnostics by default: panel handshake, mode and playback, never the script", async ({page,request}) => {
+  // Simulated host only. The real Worker runs in memory and keeps its rows here.
+  const {rows, offer, ingest} = await memoryWorker();
+  await connect(page,request,false,"ChatGPT",null,"media-src 'self' https://tooldrawer.app");
+  const frame = page.frameLocator("iframe");
+  const events = await capture(page);
+  const result = await offer(radio);
+  expect(result._meta["tooldrawer/report"], "the Worker signs a reporting ticket").toBeTruthy();
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await expect(frame.locator("#v-reader")).toHaveText(radio);
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(()=>events.some(e=>e.event==="playback"&&e.action==="started")).toBe(true);
+
+  // Nobody opted in: every event is basic, travelled with the ticket and passes the schema.
+  expect(events.every(e=>e.basic===true && e.surface==="panel" && ticketOf.has(e))).toBe(true);
+  expect(events.every(validEvent)).toBe(true);
+  const panel = events.filter(e=>e.event==="panel").map(e=>e.action);
+  for (const action of ["mount","handshake_ok","mode"]) expect(panel).toContain(action);
+  expect(events.find(e=>e.event==="panel"&&e.action==="handshake_ok")).toMatchObject({host_app:expect.any(String),handshake_ms:expect.any(Number)});
+  expect(events.find(e=>e.event==="panel"&&e.action==="mode")).toMatchObject({mode:expect.any(String)});
+  expect(events.some(e=>"call_id" in e || "err_msg" in e || "voice_id" in e)).toBe(false);
+  expect(JSON.stringify(events)).not.toMatch(/windowsill|tiny radio|Nova|af_nova/i);
+
+  // The collector accepts every one of them through the ticketed endpoint.
+  await ingest(events);
+  expect(rows.filter(r=>r.event.startsWith("td_"))).toHaveLength(events.length);
+  expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
+  await test.info().attach("basic-card-events.json",{body:JSON.stringify(events,null,1),contentType:"application/json"});
 });

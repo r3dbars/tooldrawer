@@ -12,7 +12,10 @@ function connect(event) {
   const post = (...args) => port.postMessage(...args);
   const proof = location.hash.slice(1);
   if (!canCompile()) return post({ error: "Local speech unavailable", errorName: "CompileError", proof });
-  const engine = createEngine("voice");
+  // This frame bundles no reporting client. The engine sends its bounded
+  // telemetry notes ({type:"td"}, messages already scrubbed) over the port, and
+  // the outer page's engine reports them as its own timeline (engine.js relay).
+  const engine = createEngine("voice", { relay: note => post(note) });
   // Probe hardware inside the execution frame. The outer chat may have
   // different WebGPU and storage permissions. Reuse downloaded CPU weights.
   // A fresh opaque card may have no persistent cache. For a short draft

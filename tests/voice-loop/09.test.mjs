@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { report } from "../../scripts/agent-report.mjs";
 import { columns } from "../../scripts/analytics/export.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
+import { isDiagnostic } from "../../scripts/analytics/diagnostic-events.mjs";
 
 // Synthetic private text for a fictional person. Any trace of it in the report is a leak.
 const NAME = "Halvorsen";
@@ -36,8 +37,10 @@ function window({ failing }) {
     const base = { tool, surface, client: "openai", run, call_id, experiment: "voice_startup", variant: "control", model: "fast",
       backend: "wasm", browser: "chrome", player: "media", check: "speech_word_times", items: 3, issues: 1, intent: "speech",
       return_band: "first", ms: 1200, first_ms: 300, load_ms: 500, heap_pct: 20, warm: false };
+    // The export query leaves out diagnostic events (errors, model loads, panel, controls), so the
+    // report never receives them; the fixture mirrors the export.
     for (const [name, actions] of Object.entries(eventSchema.actions))
-      for (const action of actions) add("td_" + name, visit, { ...base, action });
+      if (!isDiagnostic("td_" + name)) for (const action of actions) add("td_" + name, visit, { ...base, action });
   }
   for (let i = 0; i < 40; i++) {
     const visit = id(), run = id(), fail = i < failing;

@@ -1,4 +1,7 @@
 export const intercepted = new WeakSet();
+// The signed ticket a card sent each captured event with, so a test can replay it
+// through the same collector endpoint (/api/panel-events) the card used.
+export const ticketOf = new WeakMap();
 import { expect } from "@playwright/test";
 export async function capture(page) {
   const events = [];
@@ -12,7 +15,9 @@ export async function capture(page) {
       const body = JSON.parse(req.postData());
       // Website basic diagnostics are on by default. These specs check detailed
       // reports, so they leave web basic events out; card events stay.
-      events.push(...(body.events ?? body).filter(e => !(e?.basic && e.surface === "web")));
+      const sent = (body.events ?? body).filter(e => !(e?.basic && e.surface === "web"));
+      if (body.ticket) for (const e of sent) if (e && typeof e === "object") ticketOf.set(e, body.ticket);
+      events.push(...sent);
     }
     return route.fulfill({
       status: 202,

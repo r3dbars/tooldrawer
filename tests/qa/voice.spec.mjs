@@ -229,7 +229,9 @@ test("@voice @error blocked model download shows a recoverable error", async ({ 
   await context.route(runtime, route => { blocked++; return route.abort("failed"); });
   await open(page, "?text=Read%20my%20script.");
   await play(page);
-  await expect(page.locator("#v-err")).toContainText(/connection|try again/i, { timeout: 30000 });
+  // A blocked runtime script is a code-load failure: the message offers a retry and names the code.
+  await expect(page.locator("#v-err")).toContainText(/\bretry\b|try again/i, { timeout: 30000 });
+  await expect(page.locator("#v-err")).toContainText("(Code: module_load_failed)");
   expect(blocked).toBeGreaterThan(0);
   await context.unroute(runtime);
   await expect(page.locator("#v-playBtn")).toBeEnabled();

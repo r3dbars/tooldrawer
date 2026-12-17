@@ -53,7 +53,12 @@ const hold = (page, on) => page.evaluate(on => {
 }, on);
 const source = page => page.evaluate(() => window.player?.src || "");
 const prompt = page => page.getByRole("group", { name: "Was this result helpful?" });
-const visit = page => page.evaluate(() => sessionStorage.getItem("td-metrics-v1"));
+// The detailed (opted-in) visit ID. Website basic diagnostics keep a separate
+// visit with epoch "basic" after an opt-out, which never links votes or runs.
+const visit = page => page.evaluate(() => {
+  const raw = sessionStorage.getItem("td-metrics-v1");
+  try { return JSON.parse(raw)?.epoch === "basic" ? null : raw; } catch { return raw; }
+});
 const finished = events => events.filter(e => e.event === "run_finished" && e.tool === "voice" && e.action === "ready");
 const votes = events => events.filter(e => e.event === "feedback");
 

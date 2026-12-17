@@ -60,11 +60,12 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
   // Telemetry notes use the {type:"td"} message shape that engine.js forwards
   // to modelTimer. Fixed stage names and counts only, never file names or URLs.
   // `stage` also tags a thrown error with where it happened.
-  let stage;
+  let stage, asset;
   const mark = (note, name, fields) => { try { note({ type: "td", kind: "model_load", stage: name, fields }); } catch {} };
   async function load(kind, gpu, progress, began, note) {
     const voice = kind === "voice";
     stage = "model_fetch";
+    asset = "runtime";
     mark(note, "fetch_start");
     const cdn = "https://cdn.jsdelivr.net/";
     const fastly = "https://fastly.jsdelivr.net/";
@@ -150,6 +151,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       },
     };
     const initStart = now();
+    asset = "weights";
     model = voice
       ? await lib.KokoroTTS.from_pretrained(org + kokoroId, options)
       : await lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options);
@@ -198,7 +200,13 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     try {
       return await run(request, progress, current, note);
     } catch (error) {
-      try { if (error && typeof error === "object" && !error.stage) error.stage = stage; } catch {}
+      try {
+        if (error && typeof error === "object") {
+          if (!error.stage) error.stage = stage;
+          // Which download failed: the library code or the model weights.
+          if (stage === "model_fetch" && !error.asset) error.asset = asset;
+        }
+      } catch {}
       throw error;
     }
   };
@@ -217,6 +225,7 @@ function serve(run) {
         errorStage: typeof err?.stage === "string" ? err.stage : undefined,
         errorCode: typeof err?.code === "string" ? err.code : undefined,
         errorStatus: Number.isInteger(err?.status) ? err.status : undefined,
+        errorAsset: typeof err?.asset === "string" ? err.asset : undefined,
       });
     }
   };

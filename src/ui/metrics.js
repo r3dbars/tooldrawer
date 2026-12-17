@@ -5,10 +5,13 @@ import { directoryBuild } from "../edition.js";
 import { watchPressure } from "./pressure.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, TTFV_STAGES, INPUT_KINDS } from "../telemetry/vocab.js";
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
+
+// Fixed error constructor names, the only capitalized strings basic events keep.
+const ERROR_NAME_SET = new Set(ERROR_NAMES);
 
 const key = "td-metrics-v1";
 let panel = false,
@@ -247,8 +250,11 @@ function send(event, action, data) {
       // fixed label, so a stray name, path or sentence is dropped here too.
       if (!basicEvent(event, action)) return false;
       const fields = { basic: true, elapsed_ms };
+      // Error names are fixed constructor names (TypeError, NetworkError), so
+      // they are checked against ERROR_NAMES instead of the lowercase label rule.
       const keep = (k, v) => {
-        if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && label.test(v)))
+        if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" &&
+            (k === "err_name" ? ERROR_NAME_SET.has(v) : label.test(v))))
           fields[k] = v;
       };
       keep("tool", data.tool);
@@ -652,7 +658,7 @@ function showDiagnostics() {
   if (panels) panels.before(details);
   else document.body.prepend(details);
   // Decide once per card. Neither a second result nor a reconnect overrides Off.
-  if (!visit && !consented && navigator.globalPrivacyControl !== true && navigator.doNotTrack !== "1")
+  if (!visit && !consented && !privacySignal())
     setPanelReporting(true, true);
 }
 

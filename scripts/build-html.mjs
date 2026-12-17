@@ -579,10 +579,12 @@ export function loadTool(id) {
       },
     };
 
-    // The voice-engine frame never starts metrics (src/ui/voice-engine.js does
-    // not call startMetrics), so its reports stay in a frame-local log that
-    // nothing reads and nothing is sent. Give the frame no-op stand-ins instead
-    // of bundling the reporting client, its vocabularies and the control registry.
+    // The voice-engine frame never starts metrics. Its engine runs in relay
+    // mode (src/ui/voice-engine.js): model loading and error notes travel over
+    // the frame's port to the outer page, which reports them. A failed WebAssembly
+    // check is answered with CompileError, which the outer page reports. So the
+    // metrics functions the engine modules import can be no-op stand-ins
+    // instead of the reporting client, its vocabularies and the control registry.
     const frameMetrics = {
       name: "frame-metrics",
       setup(build) {

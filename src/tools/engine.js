@@ -1,6 +1,6 @@
 import { reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
-import { classifyError, errorStatus, scrubMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS } from "../telemetry/vocab.js";
+import { classifyError, errorStatus, scrubMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS } from "../telemetry/vocab.js";
 
 const gpuCache = new WeakMap();
 const HF = "https://huggingface.co/onnx-community/";
@@ -55,11 +55,12 @@ export function gpuVendor(info) {
 }
 let vendor;
 let webgpuNoted = false;
-// A device that could use WebGPU but cannot. Reported once per page.
-function noteWebGPU(code, message, raw) {
+// A device that could use WebGPU but cannot. Reported once per page, through
+// `sink` when a relay engine (inside the speech frame) hands reports outward.
+function noteWebGPU(code, message, raw, sink = reportError) {
   if (webgpuNoted) return;
   webgpuNoted = true;
-  safe(() => reportError("model_session", raw ?? { name: "NotSupportedError", message, code }, { model_id: "kokoro", backend: "wasm" }));
+  safe(() => sink("model_session", raw ?? { name: "NotSupportedError", message, code }, { model_id: "kokoro", backend: "wasm" }));
 }
 
 // Extra workers for the rest of a long clip. Desktop-class
@@ -70,7 +71,7 @@ export const helperCount = (left, n = navigator) =>
 
 // Q8 Moonshine measured faster on WASM. The voice player can use a hardware
 // adapter on iPhone. Keep restricted frames and other mobile devices on CPU.
-function supportsFastVoice(allowIPhoneGPU) {
+function supportsFastVoice(allowIPhoneGPU, sink) {
   const n = navigator, gpu = n.gpu;
   const policy = deferVoiceDownload() ||
       (n.deviceMemory && n.deviceMemory < 8) ||
@@ -78,7 +79,7 @@ function supportsFastVoice(allowIPhoneGPU) {
       (n.platform === "MacIntel" && n.maxTouchPoints > 1);
   if (!gpu) {
     vendor ??= "none";
-    if (!policy) noteWebGPU("webgpu_unavailable", "WebGPU unavailable");
+    if (!policy) noteWebGPU("webgpu_unavailable", "WebGPU unavailable", null, sink);
   }
   if (!gpu || policy) return FALSE;
   return gpuCache.get(gpu) ?? gpuCache.set(gpu, (async () => {
@@ -91,10 +92,10 @@ function supportsFastVoice(allowIPhoneGPU) {
       const software = !!adapter && !!(adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter);
       if (adapter) vendor = safe(() => gpuVendor(adapter.info)) || "other";
       if (!adapter || software) noteWebGPU("webgpu_no_adapter",
-        software ? "Only a fallback WebGPU adapter" : adapter === null ? "No WebGPU adapter" : "WebGPU adapter request timed out");
+        software ? "Only a fallback WebGPU adapter" : adapter === null ? "No WebGPU adapter" : "WebGPU adapter request timed out", null, sink);
       return !!adapter && !software;
     } catch (error) {
-      noteWebGPU(null, null, error);
+      noteWebGPU(null, null, error, sink);
       return false;
     } finally {
       clear(timer);
@@ -204,7 +205,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       return { mark: (stage, extra) => t.mark(stage, withTool(extra)), done: extra => t.done(withTool(extra)),
         fail: (error, stage, extra) => t.fail(error, stage, withTool(extra)) };
     }
-    const base = withTool({ model_id, backend, attempt });
+    // The outer page cannot see this frame's adapter: send its vendor bucket along.
+    const base = withTool({ model_id, backend, attempt, ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }) });
     const mark = (stage, extra) => note({ type: "td", kind: "model_load", stage, fields: { ...base, ...extra } });
     return { mark, done: extra => mark("ready", extra), fail: (error, stage, extra) => report(stage, error, { ...base, ...extra }) };
   }
@@ -248,13 +250,18 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     return safe(() => {
       if (typeof data.model_id === "string") {
         load = null;
-        forwardTd(data, { attempt: attemptNo, tool: toolName });
+        // Inside a relay frame, pass the record on with its message scrubbed
+        // here, so raw developer text never leaves the frame.
+        if (relay) note(data.err && typeof data.err === "object"
+          ? { ...data, err: { ...data.err, msg: scrubMessage(data.err.msg) } } : data);
+        else forwardTd(data, { attempt: attemptNo, tool: toolName });
         return data.kind === "error" || !!data.err;
       }
       const f = data.fields && typeof data.fields === "object" ? data.fields : {};
       const extra = {};
       for (const k of ["backend", "attempt", "bytes_mb", "cache", "fallback"]) if (f[k] !== undefined) extra[k] = f[k];
-      if (typeof f.backend === "string") setBackend(f.backend, GPU_VENDORS.includes(f.gpu_vendor) ? f.gpu_vendor : undefined);
+      if (ASSET_KINDS.includes(f.asset)) extra.asset = f.asset;
+      if (typeof f.backend === "string" && !relay) setBackend(f.backend, GPU_VENDORS.includes(f.gpu_vendor) ? f.gpu_vendor : undefined);
       const e = data.err && typeof data.err === "object" ? data.err : null;
       const error = e && { name: typeof e.name === "string" ? e.name : "Error", message: typeof e.msg === "string" ? e.msg : "",
         code: e.code, status: e.status };
@@ -292,7 +299,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       markReported(error);
       markReported(original);
       if (forwarded) return;
-      const fields = { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo };
+      const fields = { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo,
+        ...(ASSET_KINDS.includes(original?.asset) && { asset: original.asset }) };
       // A GPU failure that the CPU retry may still rescue.
       if (retryable && gpu && retriesOnCpu(error)) report(stage, original, { ...fields, fallback: true });
       else if (load && !loadReady) failLoad(original, stage, fields);
@@ -439,7 +447,11 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
 
   let generation = 0;
   let capability;
-  const canAccelerate = () => capability ??= voice ? supportsFastVoice(allowIPhoneGPU && !frame) : FALSE;
+  // In a relay frame the missing-WebGPU note travels with fallback: true (the
+  // engine runs on the CPU instead), so the outer engine reports it on its own
+  // and never as the failure of the load in progress.
+  const canAccelerate = () => capability ??= voice ? supportsFastVoice(allowIPhoneGPU && !frame,
+    relay ? (stage, error, fields) => report(stage, error, { ...fields, fallback: true }) : undefined) : FALSE;
   const cancel = () => {
     generation++;
     warming = null;
@@ -538,6 +550,7 @@ function workerError(data) {
     if (typeof data.errorCode === "string") error.code = data.errorCode;
     if (Number.isInteger(data.errorStatus)) error.status = data.errorStatus;
     if (ERROR_STAGES.includes(data.errorStage)) error.stage = data.errorStage;
+    if (ASSET_KINDS.includes(data.errorAsset)) error.asset = data.errorAsset;
   });
   return error;
 }
