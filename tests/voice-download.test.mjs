@@ -10,7 +10,7 @@ test("iPhone voice reports transfer progress and verifies all bytes before use",
   const signal = new AbortController().signal;
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(url, spec.url);
-    assert.deepEqual(options, {credentials:"omit", referrerPolicy:"no-referrer", signal});
+    assert.deepEqual(options, {credentials:"omit", referrerPolicy:"no-referrer", signal, cache:undefined});
     return new Response(new ReadableStream({start(c) {
       for (let i=0; i<data.length; i+=500000) c.enqueue(data.slice(i,i+500000));
       c.close();
@@ -63,10 +63,10 @@ test("a bad compressed response cannot bypass the streaming hash check", async t
   const spec = {url:"https://models.tooldrawer.app/v1/test.bin",bytes:data.length,
     options:{integrity:"sha256-"+createHash("sha256").update(data).digest("base64")}};
   const seen = [];
-  t.mock.method(globalThis,"fetch",async url=>{
-    seen.push(url);
+  t.mock.method(globalThis,"fetch",async (url, options)=>{
+    seen.push([url, options.cache]);
     return new Response(url.endsWith(".gz") ? new Uint8Array(data.length) : data);
   });
   assert.deepEqual(await compressedModel(spec,new AbortController().signal,()=>{}),data);
-  assert.deepEqual(seen,[spec.url+".gz",spec.url]);
+  assert.deepEqual(seen,[[spec.url+".gz","force-cache"],[spec.url,"no-store"]]);
 });

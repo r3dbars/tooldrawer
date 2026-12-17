@@ -4,8 +4,8 @@ import { synthesize, synthesizeInPage } from "./graph.js";
 // The same pinned script can run on a worker or inside a workerless iPhone
 // card. Keep the factory on its requesting script, never on the global object.
 if (typeof document !== "undefined") {
-  document.currentScript.createVoice = (progress, signal) =>
-    createVoiceRuntime((...args) => synthesizeInPage(...args, signal), progress, signal);
+  document.currentScript.createVoice = (progress, signal, assets) =>
+    createVoiceRuntime((...args) => synthesizeInPage(...args, signal), progress, signal, assets);
 } else {
   const run = createVoiceRuntime(synthesize, progress => self.postMessage({ progress }));
   self.onmessage = async ({ data }) => {

@@ -23,7 +23,7 @@ export function hintVoice() {
   }
 }
 
-async function inCard(signal) {
+async function inCard(signal, assets) {
   if (!factory) {
     const script = document.createElement("script");
     script.src = src;
@@ -47,7 +47,7 @@ async function inCard(signal) {
   // lifetime for the shared model so cancellation can also interrupt a graph.
   const lifetime = new AbortController();
   const post = data => { if (!lifetime.signal.aborted) port.onmessage?.({data}); };
-  const run = factory(progress => post({progress}), lifetime.signal);
+  const run = factory(progress => post({progress}), lifetime.signal, assets);
   const port = {
     async postMessage({input}) {
       try { post({result:await run(input)}); }
@@ -59,8 +59,8 @@ async function inCard(signal) {
   return port;
 }
 
-export async function localWorker(signal, phone) {
-  if (phone) return inCard(signal);
+export async function localWorker(signal, phone, assets) {
+  if (phone) return inCard(signal, assets);
   const response = await fetch(src, {
     integrity, credentials: "omit", signal,
   });

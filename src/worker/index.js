@@ -1225,7 +1225,7 @@ const VOICE_ENGINE_INIT = Object.freeze({
     "content-security-policy":
       "default-src 'none'; base-uri 'none'; form-action 'none'; worker-src blob:; " +
       "script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net https://fastly.jsdelivr.net; " +
-      "connect-src " + CSP_CONFIG.connectDomains.join(" "),
+      "connect-src https://tooldrawer.app " + CSP_CONFIG.connectDomains.join(" "),
   }),
 });
 
@@ -1605,6 +1605,23 @@ const worker = {
         case "/mcp/server-card":
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
           return cardResponse(request, false);
+
+        case "/voice/32c7d09e86ad.bin": {
+          // Already compressed. Let the browser decode before verifying SRI.
+          const asset = new Request(new URL("/voice/32c7d09e86ad.br", request.url), { method });
+          const patch = await env?.ASSETS?.fetch(asset);
+          if (!patch?.ok) return new Response(null, CORS_404_INIT);
+          return new Response(isHead ? null : patch.body, {
+            encodeBody: "manual",
+            headers: {
+              "content-type": "application/octet-stream",
+              "content-encoding": "br",
+              "cache-control": "public, max-age=31536000, immutable, no-transform",
+              "access-control-allow-origin": "*",
+              "cross-origin-resource-policy": "cross-origin",
+            },
+          });
+        }
 
         case "/voice-engine.html":
           return new Response(isHead ? null : VOICE_ENGINE_BYTES, VOICE_ENGINE_INIT);

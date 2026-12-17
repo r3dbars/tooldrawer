@@ -104,10 +104,14 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   let worker, direct, pending, useGPU, runtimeModule, compact;
   let directQueue = Promise.resolve();
   let ready = false;
-  let idleTimer, warming;
+  let idleTimer, warming, frameAssets;
   const runMs = () => ready ? inferenceMs : stallMs;
   const deferReset = () => { clear(idleTimer); idleTimer = later(reset, 60000); };
-  function reset() {
+  function reset(retry = false) {
+    // A replacement in-page transport may reuse public assets after Cancel.
+    // Always kill the old job. Clear, failures and idle expiry drop the map.
+    if (retry && frameAssets?.size) deferReset();
+    else frameAssets = null;
     worker?.terminate();
     worker = direct = runtimeModule = compact = null;
     ready = false;
@@ -124,7 +128,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         clear(timer);
         if (error) {
           // A failed voice pack does not invalidate a healthy GPU session.
-          if (!ready || !voice || !networkError(error)) reset();
+          if (!ready || !voice || !networkError(error)) reset(error.name === "AbortError");
           reject(error);
         } else {
           ready = true;
@@ -169,7 +173,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         const starting = !worker;
         if (starting && frame) {
           arm(stallMs);
-          const transport = await frame(controller.signal);
+          const transport = await frame(controller.signal, frameAssets ??= new Map());
           if (!live()) return transport.terminate();
           worker = transport;
         }

@@ -2,7 +2,7 @@
 // keys, so switching hosts never invalidates previously downloaded models.
 // Optional stats accumulate download_ms (network wait), verify_ms, transfer_kb
 // and mirror_fallback across downloads.
-export function installDelivery(lock, scope, stats) {
+export function installDelivery(lock, scope, stats, fromCache) {
   let storage;
   const send = scope.fetch.bind(scope);
   const add = (key, value) => { if (stats) stats[key] = (stats[key] || 0) + value; };
@@ -162,6 +162,10 @@ export function installDelivery(lock, scope, stats) {
   }
 
   async function download(file) {
+    const rebuilt = await fromCache?.(file.sha256, scope, undefined, stats);
+    if (rebuilt) return new ReadableStream({
+      start(stream) { stream.enqueue(rebuilt); stream.close(); },
+    });
     // Only switch hosts before handing the response to the model loader.
     // A failed or truncated stream must never be saved as a successful model.
     const targets = [file.object, file.source];

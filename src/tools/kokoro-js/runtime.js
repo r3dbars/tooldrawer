@@ -1,3 +1,4 @@
+import { cachedKokoroQ8 } from "../kokoro-patch.js";
 import { cachedModel } from "../cached-model.js";
 import { parseModel } from "./model.js";
 import { phonemes, groups } from "./english.js";
@@ -41,7 +42,9 @@ function assetSpec(name) {
 // Native fetch integrity can buffer the entire response before exposing a
 // reader. Where Web Crypto is available, verify before parsing instead.
 export async function downloadModel(spec, signal, progress) {
-  const response = await fetch(spec.url, {credentials:"omit", referrerPolicy:"no-referrer", signal});
+  const response = await fetch(spec.url, {
+    credentials:"omit", referrerPolicy:"no-referrer", signal, cache:spec.options.cache,
+  });
   if (!response.ok || !response.body) throw Error("Model download failed");
   const reader = response.body.getReader();
   const bytes = new Uint8Array(spec.bytes);
@@ -71,12 +74,13 @@ export async function downloadModel(spec, signal, progress) {
 // to the same original ONNX bytes, even in cards without Web Crypto.
 export async function compressedModel(spec, signal, progress) {
   const read = async url => {
-    if (progress && signal && globalThis.crypto?.subtle) return downloadModel({...spec, url}, signal, progress);
-    progress?.({phase:"buffered-download", compressed:url !== spec.url});
     // The opaque card may have only the browser HTTP cache. The gzip URL
     // includes its digest and native SRI still verifies the decoded model.
     const cache = url !== spec.url ? "force-cache" : "no-store";
-    return verifiedAsset({...spec, url, options:{...spec.options, cache}}, signal);
+    const request = {...spec, url, options:{...spec.options, cache}};
+    if (progress && signal && globalThis.crypto?.subtle) return downloadModel(request, signal, progress);
+    progress?.({phase:"buffered-download", compressed:url !== spec.url});
+    return verifiedAsset(request, signal);
   };
   try {
     return await read(spec.url + ".gz");
@@ -86,7 +90,7 @@ export async function compressedModel(spec, signal, progress) {
   }
 }
 
-async function asset(name, signal, progress) {
+async function fetchAsset(name, signal, progress) {
   const spec = assetSpec(name);
   const key = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + name;
   return cachedModel(key, spec.options.integrity, spec.bytes, signal,
@@ -95,6 +99,10 @@ async function asset(name, signal, progress) {
 }
 
 async function loadAsset(name, spec, signal, progress) {
+  if (name === "onnx/model_quantized.onnx") {
+    const rebuilt = await cachedKokoroQ8(files[name].sha256, globalThis, signal);
+    if (rebuilt) return rebuilt;
+  }
   if (files[name].gzip) return compressedModel(spec, signal, progress);
   if (progress) {
     if (signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, progress);
@@ -117,7 +125,7 @@ async function lexicon(signal) {
   const data = await cachedModel(key, LEXICON_OPTIONS.integrity, 4699401, signal, async () => {
     for (const host of LEXICON_HOSTS) {
       try {
-        const res = await fetch("https://" + host + LEXICON_PATH, { ...LEXICON_OPTIONS, signal, referrerPolicy:"no-referrer" });
+        const res = await fetch("https://" + host + LEXICON_PATH, { ...LEXICON_OPTIONS, cache:"force-cache", signal, referrerPolicy:"no-referrer" });
         if (res.ok) return new Uint8Array(await res.arrayBuffer());
       } catch { signal?.throwIfAborted(); }
     }
@@ -129,7 +137,16 @@ async function lexicon(signal) {
   return JSON.parse(body.slice(pos + LEXICON_PREFIX.length));
 }
 
-export function createVoiceRuntime(synthesize, progress, signal) {
+export function createVoiceRuntime(synthesize, progress, signal, assets) {
+  // Only the workerless card passes a retry map. Never retain a pending
+  // promise (it belongs to the old signal), text, graph state or audio.
+  async function asset(name, report) {
+    if (assets?.has(name)) return assets.get(name);
+    const value = name === "dictionary" ? await lexicon(signal) : await fetchAsset(name, signal, report);
+    signal?.throwIfAborted();
+    assets?.set(name, value);
+    return value;
+  }
   let graph, vocab, dictionary;
   const voices = new Map();
   return async function run(input) {
@@ -139,7 +156,7 @@ export function createVoiceRuntime(synthesize, progress, signal) {
       // arrive, even if the dictionary is still waiting for its fallback CDN.
       const started = performance.now();
       let download_ms, init_ms;
-      const weights = asset("onnx/model_quantized.onnx", signal, progress).then(bytes => {
+      const weights = asset("onnx/model_quantized.onnx", progress).then(bytes => {
         const loaded = performance.now();
         download_ms = Math.round(loaded - started);
         const parsed = parseModel(bytes);
@@ -147,13 +164,13 @@ export function createVoiceRuntime(synthesize, progress, signal) {
         return parsed;
       });
       if (!input.prepare && input.voice && !voices.has(input.voice)) {
-        voiceTask = asset("voices/" + input.voice + ".bin", signal);
+        voiceTask = asset("voices/" + input.voice + ".bin");
         voiceTask.catch(() => {});
       }
       const [model, tokens, dict] = await Promise.all([
         weights,
-        asset("tokenizer.json", signal),
-        lexicon(signal),
+        asset("tokenizer.json"),
+        asset("dictionary"),
       ]);
       vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
       dictionary = dict;
@@ -164,7 +181,7 @@ export function createVoiceRuntime(synthesize, progress, signal) {
     if (input.prepare) return {};
     const { text, voice } = input;
     if (!voices.has(voice)) {
-      const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin", signal));
+      const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin"));
       voices.set(voice, new Float32Array(voiceBytes.buffer));
     }
     const styles = voices.get(voice);

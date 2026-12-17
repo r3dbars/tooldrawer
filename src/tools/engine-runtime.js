@@ -1,3 +1,4 @@
+import { cachedKokoroQ8 } from "./kokoro-patch.js";
 import { packVoice } from "./voice-pcm.js";
 import { installDelivery } from "./delivery.js";
 import modelFiles from "./model-files.json" with { type: "json" };
@@ -192,7 +193,7 @@ export function makeWorker(compact) {
   if (!blob) {
     blob = new Blob([`const files = ${JSON.stringify(modelFiles)};
     const stats = {};
-    const startTransfer = (${installDelivery.toString()})(files,self,stats);
+    const startTransfer = (${installDelivery.toString()})(files,self,stats,${cachedKokoroQ8.toString()});
     (${serve.toString()})((${createRuntime.toString()})(files,startTransfer,${packVoice.toString()},${compact?.toString() || "null"},stats));`], { type: "text/javascript" });
     compact ? compactBlobs.set(compact, blob) : (defaultBlob = blob);
   }
@@ -209,6 +210,6 @@ export function makeWorker(compact) {
 let directTransfer;
 
 export function directRuntime(compact) {
-  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self);
+  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self, undefined, cachedKokoroQ8);
   return createRuntime(modelFiles, directTransfer, packVoice, compact);
 }

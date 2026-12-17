@@ -1780,3 +1780,79 @@ for (const signal of ["globalPrivacyControl","doNotTrack"]) test("@telemetry sig
   await page.waitForTimeout(600);
   expect(events).toEqual([]);
 });
+
+// A persistent, temporary profile can store the real 326 MB base. Chrome's
+// private test contexts may have a much smaller per-origin storage quota.
+test("@mcp @voice cached Kokoro converts once and the next card reuses verified Q8", async ({request, modelOrigin, baseURL}) => {
+  test.skip(!modelOrigin, "Requires QA_MODEL_CACHE=1 and both pinned Kokoro fixtures");
+  const { chromium } = await import("@playwright/test");
+  const { routeModels } = await import("../../scripts/bench/mcp-perf-serve.mjs");
+  const context = await chromium.launchPersistentContext("", {
+    baseURL, channel: "chrome", args: ["--mute-audio"], viewport: {width:390, height:844}, hasTouch:true,
+  });
+  try {
+    await context.addInitScript(() => Object.defineProperty(navigator,"gpu",{value:undefined}));
+    await routeModels(context, modelOrigin);
+    const files = models["Kokoro-82M-v1.0-ONNX"].files;
+    const key = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/";
+    const fp = files["onnx/model.onnx"], q8 = files["onnx/model_quantized.onnx"];
+    const seed = await context.newPage();
+    await seed.goto(baseURL + "/health");
+    await seed.evaluate(async ([key, url]) => {
+      const cache = await caches.open("transformers-cache");
+      const response = await fetch(url);
+      if (!response.ok) throw Error("Missing FP32 fixture");
+      await cache.put(key + "model.onnx", response);
+    }, [key, modelOrigin + "/" + fp.sha256 + ".bin"]);
+    const weights = [];
+    let corrupt = false, firstWav;
+    await context.route("https://tooldrawer.app/voice/*.bin", route => {
+      weights.push("patch");
+      if (corrupt) return route.fulfill({headers:{"access-control-allow-origin":"*"},body:"broken"});
+      return route.fulfill({status:302,headers:{"access-control-allow-origin":"*",location:baseURL+new URL(route.request().url()).pathname}});
+    });
+    context.on("request", req => {
+      if (req.url().startsWith("https:") && ([fp,q8].some(f=>req.url().includes(f.sha256)) ||
+          req.url().startsWith(key))) weights.push(req.url());
+    });
+    const text = "The yellow school bus stopped at the park.";
+    const result = await rpc(request, "tools/call", {name:"read_aloud",arguments:{text,voice:"am_michael"}});
+    // The host names exercise the UI adapters. Storage is deliberately in
+    // one partition here, not shared between real chat applications.
+    for (const host of ["Claude", "T3 Code", "ChatGPT"]) {
+      corrupt = host === "ChatGPT";
+      if (corrupt) {
+        await seed.evaluate(async key=>(await caches.open("transformers-cache")).delete(key+"model_quantized.onnx"),key);
+        weights.length = 0;
+      }
+      const page = await context.newPage();
+      await connect(page,request,true,host);
+      await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+        jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
+      },"*"), result);
+      const frame = page.frameLocator("iframe");
+      await expect(frame.locator("#v-reader")).toHaveText(text);
+      await frame.locator("#v-playBtn").click();
+      await expect(frame.locator("#v-waveBox")).toBeVisible({timeout:90000});
+      await expect.poll(async()=>Number(await frame.locator("#v-wave").getAttribute("aria-valuenow"))).toBeGreaterThan(.05);
+      expect(weights).toEqual(corrupt
+        ? ["patch","https://models.tooldrawer.app/v1/"+q8.sha256+".bin.gz"] : ["patch"]);
+      await frame.locator("#v-wavBtn").click();
+      await frame.getByRole("button", {name:"Save via chat app"}).click();
+      await expect.poll(()=>page.evaluate(()=>window.saves.length)).toBe(1);
+      const audio = Buffer.from(await page.evaluate(()=>window.saves[0].blob),"base64");
+      expect(wav(audio)).toBeGreaterThan(1);
+      firstWav ??= audio;
+      expect(audio.equals(firstWav)).toBe(true);
+      await test.info().attach(host+".wav",{body:audio,contentType:"audio/wav"});
+      await page.close();
+      const digest = await seed.evaluate(async key=>{
+        const hit = await (await caches.open("transformers-cache")).match(key+"model_quantized.onnx");
+        if (!hit) return null;
+        return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await hit.arrayBuffer())),
+          b=>b.toString(16).padStart(2,"0")).join("");
+      },key);
+      expect(digest).toBe(q8.sha256);
+    }
+  } finally { await context.close(); }
+});
