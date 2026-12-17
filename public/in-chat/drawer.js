@@ -238,13 +238,13 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
   }
 
   // Ranked hits first, in rank order; the rest of the drawer stays, quieter, after them.
-  function apply(value, user) {
+  function apply(value, user, slide = true) {
     const q = value.trim();
     const found = q ? rank(tools, q) : tools;
     const hit = new Set(found);
     const next = q ? [...found, ...tools.filter((t) => !hit.has(t))] : tools.slice();
     hits = found.length;
-    move(next);
+    move(next, slide);
     list.classList.toggle('is-filtering', !!q);
     next.forEach((t, i) => {
       const b = items.get(t.id);
@@ -266,19 +266,22 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
     }
   }
 
-  // Reorder the pills; with motion, slide each from where it was (FLIP).
-  function move(next) {
+  // Reorder the pills; with motion, slide each from where it was (FLIP). All the places are read
+  // in one pass before and one after, so a reorder costs two layouts however many tools there are.
+  function move(next, slide = true) {
     const same = next.length === order.length && next.every((t, i) => t === order[i]);
     order = next;
     if (same) return;
-    const animate = !still() && visible && list.isConnected && tools.length;
+    const animate = slide && !still() && visible && list.isConnected && tools.length;
     const before = animate ? new Map([...items].map(([k, b]) => [k, b.getBoundingClientRect()])) : null;
     list.append(...next.map((t) => items.get(t.id).parentElement));
     if (!before) return;
+    const sliding = [...items.values()].flatMap((b) => b.getAnimations());
+    for (const x of sliding) x.cancel();
+    const after = new Map([...items].map(([k, b]) => [k, b.getBoundingClientRect()]));
     for (const [k, b] of items) {
-      const a = before.get(k), r = b.getBoundingClientRect();
+      const a = before.get(k), r = after.get(k);
       const dx = a.left - r.left, dy = a.top - r.top;
-      b.getAnimations().forEach((x) => x.cancel());
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) continue;
       b.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.7,.2,1)' });
     }
@@ -381,16 +384,32 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
   // The fade at the bottom says there is more; it goes once the list is at its end.
   const atEnd = () => list.classList.toggle('is-end', list.scrollTop + list.clientHeight >= list.scrollHeight - 2);
   list.addEventListener('scroll', atEnd, { passive: true });
-  box.addEventListener('pointerdown', touch);
+  // The list scrolls inside itself only once the visitor is using the drawer (is-engaged): a
+  // page scroll that passes over it, by wheel or by thumb, carries on with the page. Using it is
+  // a click or tap in the drawer, the keyboard, or a mouse moved over the list while the page
+  // is still.
+  let pageScrolledAt = 0;
+  const onPageScroll = () => { pageScrolledAt = performance.now(); };
+  addEventListener('scroll', onPageScroll, { passive: true });
+  const engaged = () => box.classList.contains('is-engaged');
+  const engage = () => box.classList.add('is-engaged');
+  for (const type of ['click', 'focusin', 'keydown']) box.addEventListener(type, engage);
+  list.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse' && (e.movementX || e.movementY) && performance.now() - pageScrolledAt > 500) engage();
+  });
+  // A thumb that lands on the drawer may only be scrolling the page past it: a tap (click) counts.
+  box.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'touch') touch(); });
+  box.addEventListener('click', touch);
   box.addEventListener('focusin', touch);
-  list.addEventListener('wheel', touch, { passive: true });
-  list.addEventListener('touchstart', touch, { passive: true });
+  list.addEventListener('wheel', () => { if (engaged()) touch(); }, { passive: true });
+  list.addEventListener('touchstart', () => { if (engaged()) touch(); }, { passive: true });
 
   /* the self-typing search */
+  // Halting clears a half-typed word without sliding the pills: the drawer is usually going out of view.
   function halt() {
     clearTimeout(timer);
     timer = 0;
-    if (typing && !touched) { input.value = ''; autoText = false; apply('', false); }
+    if (typing && !touched) { input.value = ''; autoText = false; apply('', false, false); }
     typing = false;
   }
   function schedule(fn, ms) { clearTimeout(timer); timer = setTimeout(fn, ms); }
@@ -461,6 +480,7 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
       running = false;
       halt();
       clearTimeout(announceT);
+      removeEventListener('scroll', onPageScroll);
       seen?.disconnect();
       motion.removeEventListener?.('change', onMotion);
       box.remove();

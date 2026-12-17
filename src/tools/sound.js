@@ -72,6 +72,9 @@ async function denoise(ctx, pcm, model) {
     size = model.frameSize;
   const frame = new Float32Array(size),
     out = new Float32Array(pcm.length);
+  // Work in slices of a few milliseconds and let the page run between them: the panel shares its
+  // thread with the page around it (a scroll, a story), which must not stall while it works.
+  let slice = performance.now();
   try {
     // Flush one frame of latency at EOF.
     for (let i = 0; i < pcm.length + size; i += size) {
@@ -81,10 +84,12 @@ async function denoise(ctx, pcm, model) {
       if (read < size) frame.fill(0, Math.max(0, read));
       state.processFrame(frame);
       if (i) for (let j = 0; j < size && i + j - size < out.length; j++) out[i + j - size] = frame[j] / 32768;
-      if (i % (size * 300) === 0) {
-        ctx.status("Quieting background noise…", i / pcm.length);
+      const progress = i % (size * 300) === 0;
+      if (progress) ctx.status("Quieting background noise…", i / pcm.length);
+      if (progress || performance.now() - slice > 8) {
         await new Promise((r) => setTimeout(r, 0));
         ctx.signal.throwIfAborted();
+        slice = performance.now();
       }
     }
   } finally {

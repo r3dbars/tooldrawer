@@ -1,4 +1,4 @@
-import { el, line, button, save } from "./controls.js";
+import { el, line, button, save, scrollSafe } from "./controls.js";
 import { infer, executionBlocked } from "./inference.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 export async function readPDF(file, ctx, visit) {
@@ -251,6 +251,7 @@ export async function cutout(ctx, file) {
   slide.type = "range";
   slide.value = 0;
   slide.setAttribute("aria-label", "Reveal original photo");
+  scrollSafe(slide);
   reveal.style.minWidth = "12ch";
   // Defer the second full-size decode until a comparison starts.
   function loadOriginal() {
