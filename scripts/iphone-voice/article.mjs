@@ -20,6 +20,7 @@ if (expiry<=Date.now()) throw Error("Article test expired");
 const inline = process.argv.includes("--inline");
 const diagnostics = process.argv.includes("--diagnostics");
 const secret = randomUUID() + randomUUID();
+const resourceTickets = new Set();
 if (diagnostics && !process.argv.includes("--integrated")) throw Error("Use --integrated for diagnostics");
 const integrated = process.argv.includes("--integrated");
 const enginePath = Object.keys(CHUNKS).find(path => /^\/kokoro-local-[a-f0-9]{12}\.js$/.test(path));
@@ -158,6 +159,16 @@ function card(kind){
     return html.replaceAll("https://tooldrawer.app/api/panel-events",root+"reports")
       .replaceAll("https://tooldrawer.app/api/events",root+"legacy")
       .replace("Playback diagnostics","River test · Playback diagnostics")
+      .replace("<head>", `<head><script>
+        // Keep the test checkbox in view even when the host clips the card.
+        const ready = new MutationObserver(() => {
+          const box = document.getElementById("td-panel-diagnostics");
+          if (!box) return;
+          box.open = true;
+          ready.disconnect();
+        });
+        ready.observe(document.documentElement, {subtree:true,childList:true});
+      </script>`)
       .replace(/ Share tool use, button,[^"]*?No files or chat content\./,
         " Share test actions and playback status with the test Mac only. No text or audio.");
   }
@@ -227,6 +238,7 @@ const server=createServer(async(req,res)=>{
       const response = await collect(new Request(root+"reports", {method:"POST",body,
         headers:{origin,"content-type":req.headers["content-type"] || ""}}),
         {APP_METRICS:"on", MCP_SESSION_KEY:secret, PROBE:"smoke"}, {waitUntil(){}}, true);
+      log("ticket-source",resourceTickets.has(JSON.parse(body)?.ticket) ? "resource" : "result");
       log("diagnostics", /iPhone/.test(req.headers["user-agent"]), response.status,
         origin === "null" ? "opaque" : origin.startsWith("sand-mcp-app:") ? "sandbox" : origin ? "other" : "absent");
       if (response.ok) for (const e of JSON.parse(body).events)
@@ -254,6 +266,12 @@ const server=createServer(async(req,res)=>{
     if(id==null)return reject(202);
     if(!["string","number"].includes(typeof id))return reject(400);
     let data=rpc(method,params||{});
+    if (diagnostics && method === "resources/read" && data?.contents) {
+      const ticket = await issueTicket(secret);
+      if (resourceTickets.size >= 64) resourceTickets.delete(resourceTickets.values().next().value);
+      resourceTickets.add(ticket);
+      data.contents[0].text = embedded.replace("<head>", '<head><meta name="td-panel-ticket" content="'+ticket+'">');
+    }
     if (diagnostics && data === result) data = {...result,_meta:{...meta,
       "tooldrawer/call":randomUUID(),"tooldrawer/report":await issueTicket(secret)}};
     if(data)log("mcp",method);

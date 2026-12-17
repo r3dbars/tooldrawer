@@ -39,11 +39,13 @@ async function openVoiceLibrary(frame) {
   await frame.getByRole("button", { name: "Open ToolDrawer home library" }).click();
 }
 
-async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false) {
+async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false, resourceTicket) {
   const headers = { "User-Agent": host + "-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
   const { uri } = resources[0];
   const { contents } = await rpc(request, "resources/read", { uri }, headers);
+  if (resourceTicket) contents[0].text = contents[0].text.replace("<head>",
+    '<head><meta name="td-panel-ticket" content="' + resourceTicket + '">');
   if (host === "ChatGPT") expect(contents[0]._meta.ui.domain).toBe("https://tooldrawer.app");
   else if (host === "Claude") expect(contents[0]._meta.ui.domain).toMatch(/\.claudemcpcontent\.com$/);
   else expect(contents[0]._meta.ui.domain).toBeUndefined();
@@ -1627,13 +1629,15 @@ for (const size of [220,221]) test("@connectors @voice T3 opaque frame receives 
   await frame.locator("#v-cancel").click();
 });
 
-test("@telemetry Grok Bot signed reports from an opaque iPhone card", async ({page,request}) => {
+for (const stripped of [false, true]) test("@telemetry Grok Bot signed reports from an opaque iPhone card " +
+  (stripped ? "without result metadata" : "with result metadata"), async ({page,request}) => {
   const worker = await memoryWorker();
   await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {value:"iPhone"}));
-  await connect(page,request,false,"Grok Bot");
-  const frame = page.frameLocator("iframe");
   const result = await worker.offer(radio);
   const ticket = result._meta["tooldrawer/report"];
+  if (stripped) delete result._meta;
+  await connect(page,request,false,"Grok Bot",null,"",false,stripped ? ticket : undefined);
+  const frame = page.frameLocator("iframe");
   expect(ticket).toBeTruthy();
   expect(JSON.stringify(result.structuredContent)).not.toContain(ticket);
   const statuses = [];
@@ -1654,7 +1658,10 @@ test("@telemetry Grok Bot signed reports from an opaque iPhone card", async ({pa
   await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
     jsonrpc:"2.0",method:"ui/notifications/tool-result",params
   },"*"),result);
-  await frame.getByText("Playback diagnostics",{exact:true}).click();
+  const summary = frame.getByText("Playback diagnostics",{exact:true});
+  await expect(summary).toBeInViewport();
+  expect((await summary.boundingBox()).y).toBeLessThan((await frame.locator("#v-reader").boundingBox()).y);
+  await summary.click();
   const consent = frame.getByRole("checkbox",{name:/Share tool use/});
   await expect(consent).not.toBeChecked();
   expect(statuses).toEqual([]);

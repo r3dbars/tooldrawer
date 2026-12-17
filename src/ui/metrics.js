@@ -245,7 +245,9 @@ function showDiagnostics() {
   summary.textContent = "Playback diagnostics";
   details.append(summary);
   offerPanelMetrics(details);
-  document.body.append(details);
+  const panels = document.getElementById("tool-panels");
+  if (panels) panels.before(details);
+  else document.body.prepend(details);
 }
 
 export function offerPanelMetrics(settings) {
@@ -294,6 +296,10 @@ export function connected(name, caps) {
     ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
     (/chatgpt/i.test(name) ? "openai" : "other");
   capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
+  // A host may omit tool-result metadata. A resource ticket stays in this
+  // document and never creates a call binding or enables reporting.
+  if (panel && client === "grok" && !panelTicket)
+    acceptPanelTicket(document.querySelector('meta[name="td-panel-ticket"]')?.content);
   showDiagnostics();
   metric("host", "connected", capabilities);
 }
