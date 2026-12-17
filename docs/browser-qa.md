@@ -22,6 +22,12 @@ npm run qa -- --grep "switch samples" --headed --debug
 
 Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command covers unit tests, the production build, a dry run and HTTP/MCP contracts. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
 
+## Embedded browser regressions
+
+With a cross-browser Playwright configuration, run `embedded.spec.mjs` with `--grep 'open accessible panels|auto-sized chat panels|Grok Bot iPhone preserves|@host-output @(transcribe|clean-audio|spreadsheet|caption|audiobook|clip|handwriting) '`. Include `table-overflow.spec.mjs` separately for keyboard scrolling and resizing. Keep the build fixed during the run. Changing the Worker bundle also changes the resource URI that the simulated host verified at startup.
+
+If several Linux WebKit tools reject the same recording before inference, check the media stack before investigating file delivery. Run `gst-inspect-1.0` for each of `qtdemux`, `avdec_aac`, `deinterleave`, `wavparse` and `id3demux` in the runner environment. The M1 lab uses the GStreamer Good and libav plug-ins. Verify that WebKit can decode `public/examples/street.m4a` and `public/examples/story.mp4` and rerun the actual export checks. Decoding alone does not confirm a successful export.
+
 ## Homepage tour and setup
 
 Run `npm run qa -- tests/qa/in-chat-home.spec.mjs tests/qa/in-chat-audio.spec.mjs tests/qa/field/onboarding.spec.mjs tests/qa/telemetry.spec.mjs` after changing the tour or setup.

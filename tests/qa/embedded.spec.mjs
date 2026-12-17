@@ -203,8 +203,8 @@ for (const [profile, { defaultBrowserType, ...options }] of [
           await expect(app.locator("#intro h1")).toHaveAccessibleName(label);
           const icon = app.locator("#toolSwitchIcon img");
           await expect(icon).toHaveAttribute("src", "https://tooldrawer.app/art/flat/" + id + ".svg");
-          if (id === "voice") {
-            // The compact player hides the icon. Chrome can defer loading it indefinitely.
+          if (["voice", "transcribe", "clean-audio"].includes(id)) {
+            // Compact audio headers hide the lazy image. The switch must still work.
             await expect(app.locator("#toolSwitchIcon")).toBeHidden();
             await app.locator("#toolSwitch").click({ trial: true });
           } else {
@@ -1495,7 +1495,9 @@ test("@connectors @voice Grok Bot iPhone preserves the article when the inline r
   },"*"),result);
   const f=page.frameLocator("iframe");
   await expect(f.locator("#v-reader")).toHaveText(text);
-  expect(downloads.every(url=>url.includes("kokoro-local"))).toBe(true);
+  // A failed preload can be cached as a failure or retried once by the actual script.
+  await expect.poll(() => downloads.length).toBe(1);
+  expect(downloads[0]).toMatch(/^https:\/\/tooldrawer\.app\/kokoro-local-[0-9a-f]{12}\.js$/);
   await f.locator("#v-playBtn").click();
   const listen=f.getByRole("button",{name:/Listen with Samantha/});
   await expect(listen).toBeInViewport();
@@ -1504,7 +1506,8 @@ test("@connectors @voice Grok Bot iPhone preserves the article when the inline r
   await listen.click();
   expect(await listen.evaluate(()=>window.spoken.join(" "))).toBe(text.replace(/\s+/g," "));
   expect(await page.evaluate(()=>[window.opened,window.sent])).toEqual([[],[]]);
-  expect(downloads).toHaveLength(1);
+  expect(downloads.length).toBeLessThanOrEqual(2);
+  expect(new Set(downloads).size).toBe(1);
   const alt = f.locator("#v-alternate");
   const parts = await alt.evaluate(() => window.spoken);
   expect(parts.length).toBeGreaterThan(1);

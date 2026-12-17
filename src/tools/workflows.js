@@ -93,16 +93,10 @@ async function samples(ctx) {
     case "product-photos":
       return examples("cutout", ctx);
     case "handwriting": {
-      const c = document.createElement("canvas");
-      c.width = 880;
-      c.height = 130;
-      const g = c.getContext("2d");
-      g.fillStyle = "white";
-      g.fillRect(0, 0, 880, 130);
-      g.fillStyle = "#242933";
-      g.font = "italic 66px cursive";
-      g.fillText("Bread and butter", 40, 90);
-      return [new File([await new Promise((r) => c.toBlob(r))], "Practice.png", { type: "image/png" })];
+      // Use the same pixels on every device. Generic cursive fonts change the OCR input.
+      const response = await fetch(assetBase + "/examples/handwriting.png", { signal: ctx.signal });
+      if (!response.ok) throw Error("Sample unavailable. Choose a photo instead.");
+      return [new File([await response.blob()], "Practice.png", { type: "image/png" })];
     }
     default:
       return examples("clip", ctx);

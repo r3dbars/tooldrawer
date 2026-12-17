@@ -462,10 +462,21 @@ function spreadsheet(ctx, pages) {
     } else for (const n of ["tabindex", "role", "aria-label", "aria-describedby"]) wrap.removeAttribute(n);
   };
   if (typeof ResizeObserver === "function") {
-    const watch = new ResizeObserver(fits);
+    // Showing the scroll hint changes the enclosing card's height. Let the
+    // current resize delivery finish before writing to that layout.
+    let frame;
+    const watch = new ResizeObserver(() => {
+      frame ??= requestAnimationFrame(() => {
+        frame = undefined;
+        fits();
+      });
+    });
     watch.observe(wrap);
     watch.observe(table);
-    ctx.cleanup(() => watch.disconnect());
+    ctx.cleanup(() => {
+      watch.disconnect();
+      if (frame != null) cancelAnimationFrame(frame);
+    });
   }
   const focusCell = (i, j = 0) => (table.rows[i]?.cells[j + 1].lastChild || addRow).focus();
   // Adding a row or column only appends cells, so keep the rest of the table.
