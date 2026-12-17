@@ -30,7 +30,7 @@ test("@telemetry all 44 opted-in website tool routes emit exact valid route even
     if (req.method() === "POST") {
       const batch = req.postDataJSON();
       batches.push({ url: req.url(), headers: req.headers(), batch });
-      if (Array.isArray(batch)) events.push(...batch);
+      if (Array.isArray(batch)) events.push(...batch.filter((e) => !e.basic)); // detailed reports only
     }
     await route.fulfill({
       status: 202,

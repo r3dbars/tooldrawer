@@ -659,28 +659,54 @@ export const renderPrivacyPage = makeOriginPageRenderer({
     <h2>1. Accounts and tracking</h2>
     <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
 
-    <h3>Chat card diagnostics</h3>
-    <p>Cards that receive a reporting ticket start with basic diagnostics on unless your browser signals Global Privacy Control or Do Not Track. Open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
-    <p>Cloudflare forwards tool and device categories, the host app and OS major version, approximate memory and processor capacity where available, GPU API availability, app build, connection and visibility changes, card start-up and connection steps, run outcomes, playback position, speed and controls, audio duration, model loading stages and timings, performance, error types with a fixed error code and save status to PostHog and error categories to Sentry. Random IDs group events within this card. Basic diagnostics exclude error messages, button names, chat request IDs, text, filenames, audio and file contents.</p>
-    <h3 id="usage">Optional usage and error reports</h3>
-    <p>When enabled, ToolDrawer sends page and tool visits, tab visibility, connection changes, which buttons and controls you use, file selections, drops, paste and edit activity, feedback, coarse device, browser, OS major version, host app and return-day buckets, app build, model settings, model loading stages and timings, experiment variant, audio duration, playback controls, timings, delivery gaps, device pressure, local quality counts (never inputs) and save outcomes through Cloudflare to PostHog and Sentry. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Errors include the error type, a fixed error code and the error message with links, paths, emails, numbers and quoted text removed. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
-    <label><input id="usage-choice" type="checkbox"> Share usage and error reports in this browser</label>
+    <h3 id="usage">Basic diagnostics (on by default)</h3>
+    <p>To find out why a tool fails or loads slowly, the website and chat cards that receive a reporting ticket send basic diagnostics unless your browser signals Global Privacy Control or Do Not Track. They go through Cloudflare to PostHog, and error categories go to Sentry.</p>
+    <p>Basic diagnostics say which page or tool opened; when a run starts and how it ends (ready, failed, timed out, blocked, cancelled or empty) with stage timings; model loading steps with load times and whether files came from the browser cache or the network; the processing backend and whether a GPU is available; error types with a fixed error code, status and stage; save and export outcomes; playback state, position and speed; page visibility and connection changes; card start-up and connection steps; and device categories: platform, device type, browser and major version, OS major version, host app, rough memory and processor bands, GPU, worker and isolation support, touch and a screen width band. App build and a debug flag are included.</p>
+    <p>Basic diagnostics never include your text, audio, file contents, filenames, links, search words, error messages, which buttons or controls you use, voice choices, feedback or chat request IDs. No cookies are set. On the website a random visit ID in tab storage groups events for up to 30 minutes. A card uses random IDs that last only as long as the card.</p>
+    <label><input id="basic-choice" type="checkbox"> Send basic diagnostics from this browser</label>
+    <p id="basic-state" role="status"></p>
+    <p>Turning this off stops reports right away, clears the visit ID and stores a plain off setting in this browser. In a chat card, open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
+    <h3 id="detailed">Detailed usage (opt-in)</h3>
+    <p>When you turn this on, ToolDrawer also sends which buttons and controls you use, file selections, drops, paste and edit activity, feedback, return-day buckets, model and voice settings, experiment variant, local quality counts (never inputs) and delivery gaps. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Errors include the error message with links, paths, emails, numbers and quoted text removed. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
+    <label><input id="usage-choice" type="checkbox"> Share detailed usage and error reports from this browser</label>
     <p id="usage-state" role="status"></p>
-    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. A random visit ID in tab storage groups activity. Turn this off to stop future reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy and include the same details for that card. Some hosts prevent reporting.</p>
+    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. Turn this off to stop detailed reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy in the card and include the same details for that card. Some hosts prevent reporting.</p>
     <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy log puts it on your clipboard, so you decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
     <script>
       (() => {
-        const box = document.getElementById("usage-choice"), key = "td-metrics-v1";
+        const key = "td-metrics-v1", off = "td-basic-v1";
+        const basic = document.getElementById("basic-choice"), box = document.getElementById("usage-choice");
+        const signal = navigator.globalPrivacyControl === true || navigator.doNotTrack === "1";
         function unavailable() {
-          box.checked = false;
-          box.disabled = true;
+          basic.checked = box.checked = false;
+          basic.disabled = box.disabled = true;
           document.getElementById("usage-state").textContent = "Storage unavailable. Reports are off.";
         }
-        try { box.checked = localStorage.getItem(key) === "on"; } catch { unavailable(); }
+        function show() {
+          box.checked = localStorage.getItem(key) === "on";
+          basic.checked = box.checked || (!signal && localStorage.getItem(off) !== "off");
+          document.getElementById("basic-state").textContent = signal && !box.checked ?
+            "Your browser signals Global Privacy Control or Do Not Track, so basic diagnostics are off." : "";
+        }
+        try { show(); } catch { unavailable(); }
+        basic.disabled ||= signal;
+        // Listeners run before metrics.js syncs, so storage is current when it reads it.
+        basic.onchange = () => {
+          try {
+            if (basic.checked) localStorage.removeItem(off);
+            else {
+              localStorage.setItem(off, "off");
+              localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day");
+              sessionStorage.removeItem(key);
+            }
+            show();
+          } catch { unavailable(); }
+        };
         box.onchange = () => {
           try {
-            if (box.checked) { localStorage.setItem(key+"-epoch", crypto.randomUUID()); localStorage.setItem(key,"on"); }
+            if (box.checked) { localStorage.removeItem(off); localStorage.setItem(key+"-epoch", crypto.randomUUID()); localStorage.setItem(key,"on"); }
             else { localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); sessionStorage.removeItem(key); }
+            show();
           } catch { unavailable(); }
         };
       })();

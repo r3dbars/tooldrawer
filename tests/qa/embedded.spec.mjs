@@ -1758,7 +1758,7 @@ for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","gro
   expect(rows.filter(r=>r.event==="td_host" && r.properties.action==="connected")).toHaveLength(1);
   expect(rows.some(r=>r.event==="td_interaction")).toBe(false);
   expect(rows.length).toBeGreaterThan(2);
-  expect(rows.every(r=>r.properties.client===client && r.properties.mcp_family==="cursor" && r.properties.basic === true && !r.properties.call_id && !r.properties.browser && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
+  expect(rows.every(r=>r.properties.client===client && r.properties.mcp_family==="cursor" && r.properties.basic === true && !r.properties.call_id && !r.properties.voice_id && ["chrome","safari","firefox","edge","other"].includes(r.properties.browser) && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
   expect(JSON.stringify(rows)).not.toContain(ticket);
   expect(JSON.stringify(rows)).not.toContain("windowsill");
   expect(statuses.every(n=>n===202)).toBe(true);

@@ -162,7 +162,8 @@ test("ChatGPT: a Read Aloud result finished before opt-in stays unattributed aft
   flush();
 
   const early = events();
-  assert.deepEqual(early.map(e => `${e.event}/${e.action}`), ["page_viewed/panel", "host/connected", "playback/resumed", "export/requested"]);
+  assert.deepEqual(early.map(e => `${e.event}/${e.action}`), ["page_viewed/panel", "host/connected", "tool_opened/host", "playback/resumed", "export/requested"]);
+  assert.equal(early[2].tool, "voice", "reporting that starts after a tool opened names that tool once");
   assert.equal(early[0].tool, "voice", "the tool opened before consent labels the opt-in");
   assert.deepEqual([early[1].download, early[1].share], [true, true]);
   for (const e of early)

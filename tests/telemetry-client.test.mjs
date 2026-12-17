@@ -70,10 +70,14 @@ const element = tag => ({
 });
 
 // A fake page around a fresh copy of the real metrics module.
-async function page(t, { ua = UA.safariMac, search = "", origin = "https://tooldrawer.app", consent = false, embedded = false, clock } = {}) {
+// Basic website diagnostics are on by default. These tests turn them off with
+// the privacy-page switch unless they ask for basic; tests/telemetry-basic-default
+// covers the default.
+async function page(t, { ua = UA.safariMac, search = "", origin = "https://tooldrawer.app", consent = false, embedded = false, clock, basic = false } = {}) {
   const posts = [];
   const local = storage();
   if (consent) local.setItem("td-metrics-v1", "on");
+  if (!basic) local.setItem("td-basic-v1", "off");
   const window = new EventTarget();
   const globals = {
     self: { crossOriginIsolated: false },

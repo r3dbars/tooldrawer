@@ -129,7 +129,9 @@ function withDiagnostics() {
 test("run, hand-off and outcome reports ignore diagnostic events that share a run", () => {
   const { base, mixed, extra } = withDiagnostics();
   const a = report(base), b = report(mixed);
-  assert.equal(b.coverage.accepted, a.coverage.accepted + extra.length);
+  // agent-report drops diagnostic events before counting them as accepted.
+  assert.equal(b.coverage.accepted, a.coverage.accepted);
+  assert.equal(b.coverage.skipped, a.coverage.skipped + extra.length);
   for (const key of ["handoffs", "runs", "quality", "performance", "voice", "chatgpt_voice", "navigation", "experiments", "clients"])
     assert.deepEqual(b[key], a[key], key);
   assert.deepEqual(b.journeys.searches, a.journeys.searches);

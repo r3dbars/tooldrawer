@@ -7,6 +7,7 @@ import {
   HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, isScrubbedMessage, errorName, classifyError,
 } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
+import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
 
 const live = TOOLS_CATALOG.filter((t) => t.status === "live");
 const ids = new Set(["home", ...live.map((t) => t.id)]);
@@ -663,8 +664,15 @@ export const eventSchema = {actions, options, binary, numeric};
 function errMsgAllowed(e, value) {
   return e.event === "error" && e.basic !== true && isScrubbedMessage(value);
 }
+// Basic diagnostics are on by default, so the collector enforces their
+// contract (src/telemetry/basic.js) itself: a basic event loses every field
+// outside the basic list, and validEvent rejects a basic event of any other
+// type.
 export function stripUnsafeFields(e) {
-  if (e && typeof e === "object" && Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
+  if (!e || typeof e !== "object") return e;
+  if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
+  if (e.basic === true)
+    for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
   return e;
 }
 
@@ -682,6 +690,8 @@ export function validEvent(e) {
     (ev === "voice_load" && e.tool !== "voice") ||
     (ev === "audio_control" && (e.basic || !audioControls[e.tool]?.includes(e.action))) ||
     (ev === "control" && e.basic) ||
+    // Defaults stay narrow even if stripUnsafeFields was skipped.
+    (e.basic === true && (!basicEvent(ev, e.action) || Object.keys(e).some(k => !BASIC_FIELD_SET.has(k)))) ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.
@@ -1485,13 +1495,18 @@ export async function collect(request, env, ctx, card = false) {
     const events = card ? payload.events : payload;
     if (!Array.isArray(events) || !events.length || events.length > 8) return reject(env, ctx, card, "schema", 400, headers);
     const accepted = [];
-    let stripped = 0;
+    let stripped = 0, basicStripped = 0;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
-      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client))) {
-        const hadMsg = Object.hasOwn(e, "err_msg");
+      // Basic card diagnostics need a signed ticket. Basic website events come
+      // only from the same origin, like detailed ones.
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) &&
+          (e.basic !== true || !panel || card)) {
+        const hadMsg = Object.hasOwn(e, "err_msg"), before = Object.keys(e).length;
         stripUnsafeFields(e);
-        if (hadMsg && !Object.hasOwn(e, "err_msg")) stripped++;
+        const lostMsg = hadMsg && !Object.hasOwn(e, "err_msg");
+        if (lostMsg) stripped++;
+        if (before - Object.keys(e).length > (lostMsg ? 1 : 0)) basicStripped++;
         if (validEvent(e)) {
           // Collector-only field. Never trust a family supplied by the panel.
           if (ticket?.family) e.mcp_family = ticket.family;
@@ -1502,6 +1517,7 @@ export async function collect(request, env, ctx, card = false) {
     try {
       countDropped(env, "dropped_events", events.length - accepted.length);
       countDropped(env, "msg_stripped", stripped);
+      countDropped(env, "basic_stripped", basicStripped);
     } catch {
       /* Counting never changes the reply. */
     }

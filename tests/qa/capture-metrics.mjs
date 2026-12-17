@@ -10,7 +10,9 @@ export async function capture(page) {
       expect(req.headers().cookie).toBeUndefined();
       intercepted.add(req);
       const body = JSON.parse(req.postData());
-      events.push(...(body.events ?? body));
+      // Website basic diagnostics are on by default. These specs check detailed
+      // reports, so they leave web basic events out; card events stay.
+      events.push(...(body.events ?? body).filter(e => !(e?.basic && e.surface === "web")));
     }
     return route.fulfill({
       status: 202,

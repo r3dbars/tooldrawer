@@ -8,7 +8,7 @@ async function capture(context) {
     if (req.method() === "POST") {
       expect(req.headers().referer).toBeUndefined();
       expect(req.headers().cookie).toBeUndefined();
-      events.push(...req.postDataJSON());
+      events.push(...req.postDataJSON().filter((e) => !e.basic)); // detailed reports only
     }
     return route.fulfill({
       status: 202,
@@ -38,7 +38,9 @@ test("@telemetry opt-out and re-enable in another tab rotates visit ID and clear
   const firstVisit = events.find((e) => e.event === "page_viewed").visit;
   await expect.poll(() => page.evaluate(() => localStorage.getItem("td-report-day"))).toMatch(/^\d+$/);
 
-  await choice.uncheck();
+  // Detailed off falls back to basic diagnostics; the basic switch stops both.
+  await privacy.locator("#basic-choice").uncheck();
+  await expect(choice).not.toBeChecked();
   await expect.poll(() => page.evaluate(() => localStorage.getItem("td-report-day"))).toBeNull();
   await expect.poll(() => page.evaluate(() => sessionStorage.getItem("td-metrics-v1"))).toBeNull();
 

@@ -8,6 +8,7 @@ import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANE
   BACKENDS, ASSET_KINDS, TRANSFER_KINDS } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
+import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
 
 const key = "td-metrics-v1";
 let panel = false,
@@ -29,7 +30,14 @@ const spent = new Map(), recent = new Map(), context = {}, log = [], listeners =
 let clientName = "", debug = false;
 const callLifetime = 30 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const consentCurrent = () => panel || (localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch);
+const detailedOn = () => localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch;
+// Basic website diagnostics are on unless this browser turned them off or
+// signals Global Privacy Control or Do Not Track. Without storage there is no
+// way to keep an off choice, so basic stays off.
+const basicAllowed = () => {
+  try { return !privacySignal() && localStorage.getItem(BASIC_OFF_KEY) !== "off"; } catch { return false; }
+};
+const consentCurrent = () => panel || (basic ? basicAllowed() && !detailedOn() : detailedOn());
 export const reporting = id => !!visit && !basic && (!id || runs.has(id));
 
 export function bindCall(id, call, accepted) {
@@ -69,7 +77,7 @@ function newId() {
 }
 
 let panelTicket, diagnosticButton, diagnosticStatus, diagnosticHeading;
-let basic = false;
+let basic = false, openedAction;
 
 export function acceptPanelTicket(value) {
   if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
@@ -202,15 +210,17 @@ function enable(on) {
     viewId = newId();
     visit = newId();
     if (!panel) {
+      // Basic and detailed visits never share an ID.
+      const scope = basic ? "basic" : epoch;
       let prior;
       try { prior = JSON.parse(sessionStorage.getItem(key)); } catch {}
       if (
-        typeof prior?.id === "string" && (prior.epoch ?? null) === epoch && uuid.test(prior.id) &&
+        typeof prior?.id === "string" && (prior.epoch ?? null) === scope && uuid.test(prior.id) &&
         Date.now() >= prior.time &&
         Date.now() - prior.time < 1800000
       )
         visit = prior.id;
-      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch, time: Date.now() })); } catch {}
+      try { sessionStorage.setItem(key, JSON.stringify({ id: visit, epoch: scope, time: Date.now() })); } catch {}
     }
     device = readDevice();
   } catch {
@@ -230,25 +240,27 @@ function send(event, action, data) {
     // Every event carries its offset into the view, so a timeline needs no batch time.
     const elapsed_ms = Math.min(86400000, Math.max(0, Math.round(performance.now() - viewStart)));
     // An independent allowlist keeps new fields and interaction events opt-in.
-    if (typeof __SITE_BUILD__ === "undefined" && basic) {
-      if (!["run_started","run_finished","voice_load","playback","issue","lifecycle","export","error","model_load","panel"].includes(event) &&
-          !(event === "host" && ["connected","failed","launch_failed"].includes(action))) return false;
-      const fields = {basic:true, elapsed_ms, platform:device.platform, app_build:device.app_build,
-        device_class:device.device_class, gpu:device.gpu, worker:device.worker,
-        cores:device.cores || undefined, ram:device.ram || undefined, host_app:device.host_app, os_major:device.os_major};
-      for (const k of ["tool","run","stage","problem","backend","execution","player","ms","load_ms","load_pct","stall_ms","fallback","warm","cache",
-        "first_ms","generation_pct","compute_ms","download_ms","init_ms","decode_ms","encode_ms","stalls","rate_pct","audio_s",
-        "position_s","direction","jump_s","blocked_ms","long_tasks","heap_pct","hidden","format","reused",
-        "err_name","err_code","status","model_id","attempt","online","fetch_ms","verify_ms","session_ms","first_infer_ms",
-        "mode","handshake_ms","gpu_vendor","asset","transfer","on"])
-        if (data[k] !== undefined) fields[k] = data[k];
-      if (event === "voice_load") fields.mb = data.mb;
+    if (basic) {
+      // The basic contract (src/telemetry/basic.js) picks fixed fields only.
+      // Anything else, including new fields, stays in detailed reports.
+      // Device facts come from readDevice only. A string must look like a
+      // fixed label, so a stray name, path or sentence is dropped here too.
+      if (!basicEvent(event, action)) return false;
+      const fields = { basic: true, elapsed_ms };
+      const keep = (k, v) => {
+        if (typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && label.test(v)))
+          fields[k] = v;
+      };
+      keep("tool", data.tool);
+      for (const k of BASIC_DATA) keep(k, data[k]);
+      for (const k of BASIC_DEVICE) keep(k, device[k]);
+      if (!fields.cores) delete fields.cores;
+      if (!fields.ram) delete fields.ram;
       data = fields;
-    } else data = { ...data, elapsed_ms };
+    } else data = { ...device, ...data, elapsed_ms };
     queue.push({
       tool,
       client,
-      ...(typeof __SITE_BUILD__ === "undefined" && basic ? {} : device),
       ...data,
       debug: debug || undefined,
       missing_events: lost ? Math.min(10000, lost) : undefined,
@@ -478,21 +490,27 @@ export function startMetrics(page, embedded = false) {
     debug = localStorage.getItem("td-debug") === "1";
   } catch {}
   if (!panel) {
+    // Detailed reports need opt-in. Otherwise basic diagnostics run unless
+    // this browser turned them off or signals GPC or Do Not Track.
     const sync = () => {
       try {
         const next = localStorage.getItem(key + "-epoch");
         const on = localStorage.getItem(key) === "on";
-        if (visit && on && epoch === next) return;
+        const lite = !on && basicAllowed();
+        if (visit && ((on && !basic && epoch === next) || (lite && basic))) return;
         epoch = next;
-        enable(on);
+        basic = lite;
+        enable(on || lite);
       } catch {
+        basic = false;
         enable(false);
       }
     };
     sync();
-    globalThis.document?.getElementById?.("usage-choice")?.addEventListener("change", sync);
+    for (const id of ["usage-choice", "basic-choice"])
+      globalThis.document?.getElementById?.(id)?.addEventListener("change", sync);
     window.addEventListener("storage", (e) => {
-      if (!e.key || e.key === key || e.key === key + "-epoch") sync();
+      if (!e.key || e.key === key || e.key === key + "-epoch" || e.key === BASIC_OFF_KEY) sync();
     });
     window.addEventListener("pageshow", (e) => {
       if (e.persisted) sync();
@@ -508,7 +526,7 @@ export function startMetrics(page, embedded = false) {
       if (visit && errors++ < 3) metric("issue", stage, activeRuns.get(tool));
       if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
     });
-  metric("page_viewed", page, visit && !panel ? { return_band: returnBand(localStorage) } : {});
+  metric("page_viewed", page, visit && !panel && !basic ? { return_band: returnBand(localStorage) } : {});
   if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
 }
 
@@ -532,7 +550,7 @@ function diagnosticsDisclosure(parent) {
   } catch {}
 }
 
-const panelDisclosure = " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure, error types and error messages with links, paths, emails, numbers and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.";
+const panelDisclosure = " Share tool use, in more detail than card diagnostics: which buttons and controls you use, voice and model choices, file selection and edit counts, visibility changes, quality counts, feedback and error messages with links, paths, emails, numbers and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files, text or chat content.";
 
 function syncPanelControls() {
   for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();
@@ -551,6 +569,8 @@ function setPanelReporting(on, limited = false) {
   if (on && !visit && diagnosticStatus) diagnosticStatus.textContent = "Couldn’t start diagnostics in this card.";
   metric("page_viewed", "panel");
   if (capabilities) metric("host", "connected", capabilities);
+  // The tool opened before reporting started. Name it once for this view.
+  if (on && openedAction) metric("tool_opened", openedAction);
 }
 
 function showDiagnostics() {
@@ -565,7 +585,7 @@ function showDiagnostics() {
   diagnosticButton.onclick = () => setPanelReporting(!visit, true);
   diagnosticStatus = document.createElement("div");
   diagnosticStatus.setAttribute("role","status");
-  details.append(" This card shares tool, device capabilities, playback position and controls, save status, performance and errors with ToolDrawer, PostHog and Sentry using temporary IDs. No text or files. Detailed usage is optional in privacy settings.", diagnosticButton, diagnosticStatus);
+  details.append(" On by default unless your browser sends Global Privacy Control or Do Not Track. This card sends the tool, run and save outcomes with timings, model loading steps, playback state, error types and codes, and device, browser and host app categories to ToolDrawer, PostHog and Sentry, grouped by random IDs for this card. Never your text, files, filenames, error messages or which buttons you press. Detailed usage is a separate opt-in.", diagnosticButton, diagnosticStatus);
   syncPanelControls();
   const panels = document.getElementById("tool-panels");
   if (panels) panels.before(details);
@@ -596,6 +616,7 @@ export function opened(id, action) {
     else if (id !== "voice") held = undefined;
   }
   tool = id;
+  openedAction = action;
   const route = {};
   if (visit && !panel && id === "voice" && action === "route") {
     try {

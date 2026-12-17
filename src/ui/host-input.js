@@ -201,8 +201,11 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     if (results.has(call)) return true;
     if (results.size >= 128) call = undefined;
     if (call) results.add(call);
+    // Open the requested tool first, so card diagnostics that start with this
+    // ticket name that tool rather than the default tab.
+    const handled = readResult(result, "result", call);
     if (!result?.isError) acceptPanelTicket(result?._meta?.["tooldrawer/report"]);
-    return readResult(result, "result", call);
+    return handled;
   }
 
   function readResult(result, source, call) {
@@ -264,7 +267,15 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     const { toolOutput, toolInput } = globals;
     const { call, replay } = legacyCall(globals);
     if (toolOutput?.isError) return launchFailed();
-    if (toolOutput) acceptPanelTicket(toolOutput._meta?.["tooldrawer/report"] ?? globals.toolResponseMetadata?.["tooldrawer/report"]);
+    // Accept the ticket after the tool opens (see handleToolResult).
+    const ticket = toolOutput && (toolOutput._meta?.["tooldrawer/report"] ?? globals.toolResponseMetadata?.["tooldrawer/report"]);
+    try {
+      return showWidget(globals, toolOutput, toolInput, call, replay);
+    } finally {
+      if (ticket) acceptPanelTicket(ticket);
+    }
+  }
+  function showWidget(globals, toolOutput, toolInput, call, replay) {
     if (replay) {
       if (!applyToolPayload(toolOutput)) readResult(toolOutput);
       return;

@@ -13,7 +13,7 @@ async function capture(page) {
     if (req.method() === "POST") {
       expect(req.headers().referer).toBeUndefined();
       expect(req.headers().cookie).toBeUndefined();
-      events.push(...req.postDataJSON());
+      events.push(...req.postDataJSON().filter((e) => !e.basic)); // detailed reports only
     }
     return route.fulfill({
       status: 202,
