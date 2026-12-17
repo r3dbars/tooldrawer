@@ -94,7 +94,7 @@ const DRAWER_TOOLS = [
   ...workflows.map(t => drawerTool(t.mcpToolName, t.tagline + " Pick " + t.formats + " locally. " + guides[t.id].limit)),
   drawerTool(
     "redact",
-    "Mask sensitive details in an image, PDF or text before sharing. Open the local review panel and ask the user to check every page. For private text, omit text and paste in the panel.",
+    "Open the local review panel with {} to mask sensitive details in images, PDFs or text before sharing, and ask the user to check every page. For private text, omit text and paste in the panel.",
     "Optional text already in chat to redact. For private text, omit this and paste it directly in the panel."
   ),
   drawerTool(
@@ -111,11 +111,11 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "spreadsheet",
-    "Convert receipts or photographed tables into editable rows and CSV. Pick images or PDFs locally. Receipts yield one total per page. For plain text use extract."
+    "Open a spreadsheet to convert receipts or photographed tables to editable rows and CSV. Call with {} before the user picks images or PDFs locally. Receipts yield one total per page. For plain text use extract."
   ),
   drawerTool(
     "caption",
-    "Create timed English subtitles from local audio or video. Edit captions in the panel and export SRT or WebVTT, or choose Save TXT for the edited words without timestamps. For transcription alone use transcribe_audio."
+    "Open the English subtitle editor for synchronized on-screen captions. Call with {} before the user picks audio or video. Export SRT, WebVTT or plain TXT. For written transcripts, even with time markers, use transcribe_audio."
   ),
   drawerTool(
     "audiobook",
@@ -177,7 +177,7 @@ const TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio",
     description:
-      "Transcribe a recording or microphone input locally. For YouTube links use youtube_transcript. Sharing with chat is optional. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
+      "Open Speech to Text for a written transcript, dictation or a quote. Call with {} before the user selects a local recording or microphone. For YouTube links use youtube_transcript. Sharing with chat is optional. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -421,6 +421,8 @@ const INITIALIZE_TAIL_BYTES = new Map(
             },
           },
           serverInfo: SERVER_INFO,
+          instructions:
+            "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. For written words, even a transcript with timestamps, call transcribe_audio with {}. Use caption for synchronized subtitles. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
         }) +
         "}"
     ),

@@ -381,6 +381,9 @@ assert(init.serverInfo?.version === "0.4.1", `serverInfo.version expected 0.4.1,
 assert(init.protocolVersion === "2025-06-18", "Supported revision should be preserved");
 const unknown = await rpc("initialize", { protocolVersion: "2099-01-01", capabilities: {} });
 assert(unknown.protocolVersion === "2025-06-18", "Unknown revisions must negotiate a supported fallback");
+assert(init.instructions?.includes("chosen privately") && init.instructions.includes("transcribe_audio") &&
+  init.instructions.includes("caption"), "Hosts need local file and transcript vs subtitle guidance");
+assert(unknown.instructions === init.instructions, "Fallback protocol should include the same launcher guidance");
 console.log("Initialize OK:", init.serverInfo);
 
 // 6. MCP tools/list + annotations
