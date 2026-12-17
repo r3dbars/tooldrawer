@@ -1,4 +1,4 @@
-import { el, line, button } from "./controls.js";
+import { el, line, button, scrollSafe } from "./controls.js";
 
 function clock(seconds) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
@@ -65,6 +65,7 @@ export function transport(media, plot = el("div", "plot"), { speed = false, acti
   seek.max = 1000;
   seek.value = 0;
   seek.setAttribute("aria-label", "Seek playback");
+  scrollSafe(seek);
   let lastFraction, lastSecond, lastDuration;
   const time = () => {
     const at = media.currentTime,

@@ -629,6 +629,11 @@ function selectText(el) {
   el.focus({ preventScroll: true });
   const sel = window.getSelection();
   if (!sel) return;
+  // Safari ignores a range added inside a shadow root, but takes the same selection this way.
+  const text = el.firstChild;
+  if (text?.nodeType === 3 && sel.setBaseAndExtent) {
+    try { sel.setBaseAndExtent(text, 0, text, text.length); if (sel.toString()) return; } catch {}
+  }
   const range = document.createRange();
   range.selectNodeContents(el);
   sel.removeAllRanges();
@@ -669,6 +674,7 @@ summary:hover{color:var(--text)}
 .commands{display:grid;gap:8px}
 .commands a{font-size:14px;padding:0 14px;min-height:48px}
 [role=status]{position:absolute;font-size:13px;color:var(--gold);margin-top:5px}
+@media(min-width:1021px){.url:has([role=status]:not(:empty)) + details{margin-top:16px}}
 .address{position:relative;min-width:0}
 .feedback{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(min-width:1021px) and (max-width:1100px){

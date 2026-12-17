@@ -23,10 +23,14 @@ export const PACE = {
   // A move of more than snapVh into another chapter at once (a link, End, a scrollbar drag), or a
   // fling faster than flingVh a second, snaps the playhead to that chapter's near edge: the
   // chapters in between complete (or empty, going up) at once. A fling holds the playhead there
-  // until it has slowed under restVh a second; then the playhead runs the rest of the way in
-  // about jumpMs, a fast-forward of that one moment. Under restVh the scroll has come to rest:
-  // panels near it load, and a sample it passed while a panel loaded is given.
-  snapVh: 0.5, flingVh: 6.5, jumpMs: 900, restVh: 2, settleMs: 180,
+  // until it has slowed under restVh a second. Then the playhead fast-forwards the rest of the
+  // way: it gathers speed over ff.rampMs, runs at no more than ff.vh viewport heights a second
+  // (so a question still types over a quarter of a second or more) and eases into the scroll
+  // with a critically damped spring of rate ff.w (1/s), following the scroll if it still moves.
+  // Under restVh the scroll has come to rest: panels near it load, and a sample it passed while
+  // a panel loaded is given.
+  snapVh: 0.5, flingVh: 6.5, restVh: 2, settleMs: 180,
+  ff: { vh: 1.4, rampMs: 160, w: 20 },
   // the first scroll past intentPx starts the chat
   intentPx: 4,
   // The beat map. A chapter is its beats in order, each a stretch of scroll in viewport heights:
@@ -72,6 +76,7 @@ const clamp = (v, a = 0, b = 1) => (v < a ? a : v > b ? b : v);
 const lerp = (a, b, t) => a + (b - a) * t;
 const eOut = (t) => 1 - Math.pow(1 - t, 3);
 const eInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const eSoft = (t) => t * t * (3 - 2 * t);
 const TAU = Math.PI * 2;
 const INK = '#eeeef0', GOLD = '#efc95e';
 const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
@@ -309,13 +314,16 @@ function geo(e) {
   const fr = offsetIn(e.frame, e.ex), call = offsetIn(e.call, e.ex);
   const chip = e.chip && e.chip.isConnected ? offsetIn(e.chip, e.ex) : null;
   const cs = getComputedStyle(e.call);
+  const fh = e.frame.offsetHeight;
   e.g = {
     top: t,
     youTop: you.y, youBottom: you.y + e.you.offsetHeight, youRight: you.x + e.you.offsetWidth,
     headBottom: head.y + e.aiHead.offsetHeight,
     callTop: line.y, lineBottom: line.y + e.aiLine.offsetHeight,
-    frameTop: exTop + fr.y, frameBottom: exTop + fr.y + e.frame.offsetHeight,
+    frameTop: exTop + fr.y, frameBottom: exTop + fr.y + fh,
     bottom: exTop + e.ex.offsetHeight,
+    // the exchange's foot as it was before its panel had a file (see anchorsOf)
+    preBottom: exTop + e.ex.offsetHeight - fh + (e.story && e.fh0 ? e.fh0 : fh),
     // inside the exchange: for the outline and the handoff
     exW: e.ex.offsetWidth, exH: e.ex.offsetHeight,
     fx: fr.x, fy: fr.y, fw: e.frame.offsetWidth, fh: e.frame.offsetHeight,
@@ -365,8 +373,9 @@ const chatTop = (raw) => G.pinTop - Math.min(0, raw) - Math.max(0, raw - G.track
 /* ------------------------------------------------------------------ */
 /* the playhead                                                        */
 /* ------------------------------------------------------------------ */
-// cur follows the scroll; v is the scroll's speed (px/s); jump is a fast-forward after a snap.
-const PH = { cur: 0, v: 0, lastRaw: 0, lastT: 0, jump: null, snapped: false, snap: false, fling: false, hold: null, input: 'wheel' };
+// cur follows the scroll; v is the scroll's speed (px/s); jump is a fast-forward after a snap,
+// jv the playhead's own speed during it (px/s).
+const PH = { cur: 0, v: 0, jv: 0, lastRaw: 0, lastT: 0, jump: null, snapped: false, snap: false, fling: false, hold: null, input: 'wheel' };
 let scrolledAt = 0;
 function trackSpeed(raw, dt, restarted) {
   if (restarted) { PH.lastRaw = raw; PH.v = 0; return; }
@@ -390,25 +399,40 @@ function stepPlayhead(raw, dt, t) {
     PH.cur = Number.isFinite(to) ? to : raw;
     PH.snapped = true;
     mark('snap', { to: kr });
-    const len = kr >= 0 && kr <= LAST ? demo[kr].len : G.vh;
-    PH.jump = { from: PH.cur, t0: t, ms: Math.max(220, PACE.jumpMs * clamp(Math.abs(raw - PH.cur) / len)), dir: Math.sign(raw - PH.cur) };
+    PH.jump = { dir: Math.sign(raw - PH.cur) || 1 };
+    PH.jv = 0;
+    // this frame shows the chapter's edge; the fast-forward starts with the next
+    return;
   }
   if (PH.jump) {
-    const j = PH.jump;
     // A hard fling holds the playhead at the edge of the chapter it reached until it slows down.
-    if (hard) { j.t0 = t; j.from = PH.cur; return; }
+    if (hard) { PH.jv = 0; return; }
     // The fast-forward runs toward wherever the scroll is now; scrolling back the other way ends it.
-    if (Math.sign(raw - PH.cur) === -j.dir && Math.abs(raw - PH.cur) > 2) PH.jump = null;
-    else {
-      const k = clamp((t - j.t0) / j.ms);
-      PH.cur = lerp(j.from, raw, eInOut(k));
-      if (k >= 1) PH.jump = null;
-      return;
-    }
+    if (Math.sign(raw - PH.cur) === -PH.jump.dir && Math.abs(raw - PH.cur) > 2) { PH.jump = null; PH.jv = 0; }
+    else { fastForward(raw, dt); return; }
   }
   const tau = PACE.follow[PH.input] || PACE.follow.wheel;
   PH.cur += (raw - PH.cur) * (1 - Math.exp(-dt / tau));
   if (Math.abs(raw - PH.cur) < 0.35) PH.cur = raw;
+}
+// The fast-forward after a snap: a critically damped spring toward the scroll whose speed
+// builds over ff.rampMs and never passes ff.vh viewport heights a second. Slowing down is not
+// limited, so it settles into the scroll without passing it.
+function fastForward(raw, dt) {
+  const F = PACE.ff, vmax = F.vh * G.vh, amax = vmax / (F.rampMs / 1000), w = F.w, dir = PH.jump.dir;
+  let x = PH.cur - raw, v = PH.jv;
+  for (let left = dt / 1000; left > 1e-6;) {
+    const h = Math.min(0.008, left);
+    left -= h;
+    let a = -w * w * x - 2 * w * v;
+    if (v === 0 || Math.sign(a) === Math.sign(v)) a = clamp(a, -amax, amax);
+    v = clamp(v + a * h, -vmax, vmax);
+    x += v * h;
+    if (x * dir > 0) { x = 0; v = 0; }
+  }
+  PH.cur = raw + x;
+  PH.jv = v;
+  if (Math.abs(x) < 0.5 && Math.abs(v) < 40) { PH.cur = raw; PH.jump = null; PH.jv = 0; }
 }
 // The input that moves the page sets how closely the playhead follows it. Passive: these never
 // stop or change the scroll.
@@ -453,7 +477,8 @@ function frame(t) {
   const ph = PH.cur;
   // Write.
   for (const e of demo) {
-    let x = clamp((ph - e.c) / e.len);
+    // nothing plays before the scroll that starts the chat (the cue shows until then)
+    let x = ph <= PACE.intentPx ? 0 : clamp((ph - e.c) / e.len);
     if (RM) x = quantize(e, x);
     e.tp = PH.snapped ? null : e.t;
     e.t = x;
@@ -468,7 +493,7 @@ function frame(t) {
   }
   drawChrome(ph, raw);
   lifecycle(t);
-  const busy = PH.cur !== raw || PH.jump || clocks || VIEW.bias || POOF.live || Math.abs(PH.v) > 1;
+  const busy = PH.cur !== raw || PH.jump || clocks || VIEW.bias || POOF.live || Math.abs(PH.v) > 1 || t < LATE.until;
   if (busy) kick(); else PH.lastT = 0;
 }
 
@@ -476,6 +501,8 @@ function frame(t) {
 /* one exchange, every visible part from its t                         */
 /* ------------------------------------------------------------------ */
 const SHOW = PACE.outlineMs / (PACE.outlineMs + PACE.fadeMs);
+// until when a late panel's fade in, or its glide back to the scroll, needs frames
+const LATE = { until: 0 };
 function drawExchange(e, raw, off, t) {
   const x = e.t;
   if (!e.beats) return;
@@ -500,12 +527,17 @@ function drawExchange(e, raw, off, t) {
   const fin = RM ? (f > 0 ? 1 : 0) : r3(clamp((f - SHOW) / (1 - SHOW)));
   let pin = ready ? fin : 0;
   if (fin > 0 && !ready) e.waited = true;
-  // A panel that was not ready when its outline finished fades in on the clock when it is; once
-  // it has, it follows the scroll again.
-  if (fin <= 0 || (e.waited && e.lateAt && t - e.lateAt > PACE.fadeMs + 60)) { e.waited = false; e.lateAt = 0; }
+  // A panel that was not ready when its outline finished fades in on the clock when it is (from
+  // lateAt, wherever it is); once it has, it follows the scroll again, gliding to it if the
+  // scroll is part way through the fade (lateOff).
+  if (ready && e.waited && !e.lateAt) { e.lateAt = t; LATE.until = Math.max(LATE.until, t + PACE.fadeMs + 80); }
+  if (fin <= 0 || (e.waited && e.lateAt && t - e.lateAt > PACE.fadeMs + 60)) {
+    if (e.waited && fin < 1) { e.lateOff = t; LATE.until = Math.max(LATE.until, t + PACE.fadeMs + 60); }
+    e.waited = false; e.lateAt = 0;
+  }
   const late = ready && e.waited;
   if (late) pin = 1;
-  setClass(e.frame, 'late', late);
+  setClass(e.frame, 'late', late || (e.lateOff > 0 && t - e.lateOff < PACE.fadeMs + 60));
   setVar(e.frame, '--fin', String(fin));
   setVar(e.frame, '--in', String(pin));
   setClass(e.frame, 'formed', fin > 0);
@@ -520,14 +552,15 @@ function drawExchange(e, raw, off, t) {
   e.panelIn = pin;
   drawPoof(e, RM ? (f > 0 ? 1 : 0) : f, ready, t);
   if (e.beats.hand) drawHandoff(e, RM ? 0 : u(e, 'hand'), pin);
-  beatMarks(e);
+  beatMarks(e, raw);
 }
 // Marks for the pacing check and the metrics, on frames that played forward across a beat.
-function beatMarks(e) {
+// raw is the scroll read at the start of the frame: reading it again here would force a layout.
+function beatMarks(e, raw) {
   const x = e.t, p = e.tp, b = e.beats;
   if (x > 0 && !e.started) {
     e.started = true;
-    mark('start', { k: e.k, tool: e.tool, instant: p == null || (p === 0 && x >= b.done), pos: Math.round(pos()) });
+    mark('start', { k: e.k, tool: e.tool, instant: p == null || (p === 0 && x >= b.done), pos: Math.round(raw) });
   }
   if (p == null || x <= p) return;
   const cross = (at) => at != null && p < at && x >= at;
@@ -542,7 +575,7 @@ function beatMarks(e) {
     e.el.dispatchEvent(new CustomEvent('demo-state', { bubbles: true, detail: 'shown' }));
   }
   if (after(b.form[0])) mark('poof', { k: e.k });
-  if (cross(b.done)) mark('settle', { k: e.k, tool: e.tool, pos: Math.round(pos()) });
+  if (cross(b.done)) mark('settle', { k: e.k, tool: e.tool, pos: Math.round(raw) });
 }
 // The message: hidden until it is sent; then it rises from the composer's text into its place
 // in the thread, which rises to make room for it.
@@ -565,24 +598,30 @@ function drawMessage(e, s, raw, off) {
 // foot (a tall one pans between the two). Before a moment is sent, the window still shows the
 // previous one at its foot. Every step is an eased blend between these, so the offset is a
 // continuous function of the playhead: nothing jumps when a beat appears or disappears.
+// A panel grows once it has a file and again with its result. The beats up to the handoff are
+// framed from its height before it had a file (preBottom), so they look the same on every pass,
+// going down or coming back; only the pan and the rest follow its height now.
 function anchorsOf(e, V) {
   const g = geo(e), last = g.bottom + PAD_B - V;
   return {
     you: Math.min(g.youBottom + PAD_B - V, g.youTop - PAD_T),
     head: Math.min(g.headBottom + PAD_B - V, g.youTop - PAD_T),
     line: Math.min(g.lineBottom + PAD_B - V, g.callTop - PAD_T),
-    first: Math.min(last, g.callTop - PAD_T),
+    first: Math.min(g.preBottom + PAD_B - V, g.callTop - PAD_T),
     last,
   };
 }
+// The two long moves (making room for the message as it is sent, and bringing the panel up as
+// its outline draws, which starts with the call line) use a gentle curve, so the thread never
+// runs far ahead of the hand that scrolls it.
 const ease = (e, n) => eInOut(u(e, n));
 function offOf(e, prevLast, V, ph) {
-  const A = anchorsOf(e, V);
+  const A = anchorsOf(e, V), b = e.beats;
   let off = prevLast ?? A.you;
-  off = lerp(off, A.you, eInOut(clamp((u(e, 'send') - PACE.pressEnd) / (1 - PACE.pressEnd))));
+  off = lerp(off, A.you, eSoft(clamp((u(e, 'send') - PACE.pressEnd) / (1 - PACE.pressEnd))));
   off = lerp(off, A.head, ease(e, 'ai'));
   off = lerp(off, A.line, ease(e, 'call'));
-  off = lerp(off, A.first, ease(e, 'form'));
+  off = lerp(off, A.first, eSoft(clamp((e.t - b.call[0]) / Math.max(1e-6, b.form[1] - b.call[0]))));
   if (e.opened) {
     // a tall panel opened from the drawer pans through its own room
     const pf = clamp((fracIn(e, ph) - PACE.panFrom) / (PACE.panTo - PACE.panFrom));
@@ -682,6 +721,8 @@ function railAt(p) {
 }
 function drawChrome(ph, raw) {
   setClass(chatEl, 'started', ph > PACE.intentPx);
+  // pinned under the header, and not about to leave (page.css carries a phone window to the screen's foot)
+  setClass(chatEl, 'pinned', raw >= 0 && raw < G.track - 120);
   const { P, frac } = railAt(raw);
   RAIL.frac = frac;
   if (P !== RAIL.P) {
@@ -719,7 +760,7 @@ function measureRail() {
   if (!box.height) { RAIL.pipY = []; return; }
   RAIL.pipY = stops.map((li) => { const r = $('.pip', li).getBoundingClientRect(); return r.top + r.height / 2 - box.top; });
   RAIL.top = parseFloat(getComputedStyle(stopsEl, '::after').top) || 0;
-  stopsEl.style.setProperty('--tail', (box.height - RAIL.pipY[RAIL.pipY.length - 1]).toFixed(1) + 'px');
+  setVar(stopsEl, '--tail', (box.height - RAIL.pipY[RAIL.pipY.length - 1]).toFixed(1) + 'px');
   paintFill();
 }
 if (stopsEl) {
@@ -753,15 +794,17 @@ function farness(e) {
   if (e.story) return Math.abs(e.k - clamp(zoneAt(p), 0, LAST));
   return Math.abs(e.c - p) / G.vh + 0.5;
 }
-// Make room for `keep`: park the frames farthest from the playhead first. The one shown, the
-// next one, a panel that is playing or one the visitor touched just now stays.
+// Make room for `keep` (or, with none, get back under the budget): park the frames farthest from
+// the playhead first. The moment at the playhead and the ones next to it, a panel that is
+// playing and one the visitor touched just now stay. Says whether there is room now.
 function budget(keep) {
   const live = liveFrames().filter((e) => e !== keep);
-  let over = live.length + 1 - maxFrames();
-  if (over <= 0) return;
+  let over = live.length + (keep && !keep.iframe ? 1 : 0) - maxFrames();
+  if (over <= 0) return true;
   const t = now();
-  const far = live.filter((e) => e !== VIEW.e && farness(e) > 1 && !isPlaying(e) && t - e.touchedAt > PACE.holdStillMs).sort((a, b) => farness(b) - farness(a));
-  for (const e of far) { if (over-- <= 0) break; park(e); }
+  const far = live.filter((e) => farness(e) > 1 && !isPlaying(e) && t - e.touchedAt > PACE.holdStillMs).sort((a, b) => farness(b) - farness(a));
+  for (const e of far) { if (over <= 0) break; park(e); over--; }
+  return over <= 0;
 }
 function park(e) {
   if (!e.iframe) return;
@@ -785,10 +828,11 @@ new IntersectionObserver(([en]) => {
   kick();
 }).observe(chatEl);
 
-function mount(e) {
+// A spare mount (a neighbour loaded ahead of the playhead) waits when the budget has no room.
+function mount(e, { spare = false } = {}) {
   if (e.isDrawer) return mountDrawer();
   if (e.mounting) return e.mounting;
-  budget(e);
+  if (!budget(e) && spare) return null;
   const iframe = document.createElement('iframe');
   iframe.title = 'ToolDrawer ' + e.name;
   iframe.setAttribute('allow', 'autoplay; microphone; clipboard-write');
@@ -807,6 +851,8 @@ function mount(e) {
         onSize(h) {
           if (e.iframe !== iframe) return;
           e.frame.style.setProperty('--fh', h + 'px');
+          // its height before any file, which frames its beats up to the handoff
+          if (!e.filed) e.fh0 = h;
           G.dirty = true;
           kick();
           // the panel laid itself out again: Choose may have moved
@@ -846,7 +892,7 @@ function wire(e) {
   if (e.kind && e.kind !== 'text' && !e.gave) { findChoose(e); setTimeout(() => findChoose(e), 400); }
   if (e.parked) {
     e.parked = false;
-    if (e.lastFile) { mark('give', { tool: e.tool, k: e.k, again: true }); giveFile(e.app, e.lastFile).catch(() => false); }
+    if (e.lastFile) { mark('give', { tool: e.tool, k: e.k, again: true }); give(e, e.lastFile).catch(() => false); }
   }
 }
 function failed(e) {
@@ -885,13 +931,17 @@ function lifecycle(t) {
     LIFE.timer = setTimeout(kick, PACE.settleMs + 16);
   }
   const rested = t - LIFE.at >= PACE.settleMs && Math.abs(PH.v) < PACE.restVh * G.vh;
+  // A jump can leave more panels live than the budget holds for a moment: park the far ones.
+  if (liveFrames().length > maxFrames()) budget(null);
   if (rested && log.intent && chatOnScreen) {
     const k = clamp(z, 0, LAST);
-    for (const j of [k - 1, k, k + 1]) {
+    for (const j of [k, k + 1, k - 1]) {
       const e = demo[j];
-      if (e && !e.failed && (j !== k - 1 || e.t > 0) && (e.isDrawer ? !e.mounting : !e.iframe)) mount(e);
+      if (e && !e.failed && (j !== k - 1 || e.t > 0) && (e.isDrawer ? !e.mounting : !e.iframe)) mount(e, { spare: j !== k });
     }
     if (z >= LAST - 1 && !drawerEx.mounting) mountDrawer();
+    // A tool opened from the drawer that was parked comes back when the visitor returns to it.
+    for (const o of opened) if (!o.iframe && !o.mounting && !o.failed && (VIEW.e === o || Math.abs(o.c - PH.cur) < 1.2 * G.vh)) mount(o);
   }
   for (const e of demo) {
     if (!e.beats.give || e.gave || e.visitor || !e.app || !e.ready || e.failed || e.t < e.beats.give) continue;
@@ -903,17 +953,30 @@ function lifecycle(t) {
   if (demo[0].t >= demo[0].beats.done) heroGate();
   if (drawerUi) {
     const vis = drawerEx.panelIn >= 1 && onScreen(drawerEx) && chatOnScreen;
-    if (vis !== drawerRunning) { drawerRunning = vis; try { vis ? drawerUi.start() : drawerUi.stop(); } catch (err) { console.warn(err); } }
+    // The drawer's own work (its list moving as it types or clears) runs after this frame, never in it.
+    if (vis !== drawerRunning) {
+      drawerRunning = vis;
+      setTimeout(() => { if (drawerRunning !== vis) return; try { vis ? drawerUi.start() : drawerUi.stop(); } catch (err) { console.warn(err); } });
+    }
   }
+}
+// Every file that goes into a panel goes through here: from then on the panel is taller than the
+// one the story framed (see anchorsOf), and its handoff flies to its edge (drawHandoff).
+function give(e, file) {
+  if (e.fh0 == null) e.fh0 = parseFloat(e.frame.style.getPropertyValue('--fh')) || e.frame.offsetHeight;
+  e.filed = true;
+  return giveFile(e.app, file);
 }
 async function giveOnce(e) {
   e.gave = true;
+  // In a task of its own, so the panel's work on the file never lengthens a scroll frame.
+  await sleep(0);
   const file = await (e.sampleP || sampleFile(e.tool).catch(() => null));
   if (!file || !e.app) { e.gave = false; return; }
   if (gated()) { offerRun(e, file); return; }
   say(e, 'handoff', 'You choose it in the panel');
   mark('give', { tool: e.tool, k: e.k });
-  const ok = await giveFile(e.app, file).catch(() => false);
+  const ok = await give(e, file).catch(() => false);
   if (ok) e.lastFile = file;
   else say(e, 'error', e.name + ' could not open ' + file.name);
   offerSample(e);
@@ -1160,6 +1223,15 @@ function drawComposer(ph, raw, t) {
   const open = ph >= drawerEx.c + drawerEx.len * drawerEx.beats.open || opened.length > 0 && ph >= opened[0].from;
   if (open) {
     if (COMP.mode !== 'open') { COMP.mode = 'open'; setComposerOpen(true); setTray(0, null); hideCard(); setClass(compEl, 'drop', false); composer.setText(''); composer.idle(); }
+    else if (PH.v < -60) {
+      // Scrolling back up stops the asks at once; they start again once the scroll rests.
+      if (composer.idling || composer.shown) { composer.stopIdle(); composer.shown = ''; composer.setText(''); }
+      clearTimeout(COMP.resume);
+      COMP.resume = setTimeout(kick, 320);
+    } else if (!composer.idling) {
+      if (t - scrolledAt > 300) composer.idle();
+      else { clearTimeout(COMP.resume); COMP.resume = setTimeout(kick, 320); }
+    }
     return;
   }
   setComposerOpen(false);
@@ -1307,10 +1379,8 @@ function drawPoof(e, f, ready, t) {
   const OUT = PACE.outlineMs, FADE = PACE.fadeMs;
   let T = f * (OUT + FADE), shown = OUT, holding = false, fade;
   if (!ready && f > 0 && T >= OUT) { T = OUT; shown = 0; holding = true; e.lateAt = 0; }
-  if (ready && e.waited) {
-    if (!e.lateAt) e.lateAt = t;
-    fade = 1 - clamp((t - e.lateAt) / FADE);
-  } else fade = shown && T >= shown ? 1 - clamp((T - shown) / FADE) : 1;
+  if (ready && e.waited) fade = 1 - clamp((t - (e.lateAt || t)) / FADE);
+  else fade = shown && T >= shown ? 1 - clamp((T - shown) / FADE) : 1;
   const visible = !RM && f > 0 && fade > 0 && (f < 1 || holding || fade < 1) && onScreen(e, 60);
   if (!visible) { if (e.cv?.isConnected) e.cv.remove(); return; }
   POOF.live = POOF.live || holding || fade < 1 && e.waited;
@@ -1410,17 +1480,21 @@ function findChoose(e) {
   e.flyTo = { x: fr.x + e.iframe.offsetLeft + b.left + b.width / 2, y: fr.y + e.iframe.offsetTop + b.top + b.height / 2 };
 }
 // h: where the hand beat is. The chip leaves the message, arcs into Choose and shrinks into it,
-// and a ring opens where it lands; scrolling back flies it back to the message.
+// and a ring opens where it lands; scrolling back flies it back to the message. Once the panel
+// has its file Choose is gone, so from then on, both ways, the chip goes into the panel's top
+// edge with no ring. A pass through the beat keeps the target it started with.
 function drawHandoff(e, h, pin) {
   const g = geo(e);
+  if (h <= 0 || h >= 1 || !e.handTo) e.handTo = e.filed ? 'edge' : 'choose';
+  const edge = e.handTo === 'edge';
   const fly = h > 0 && h < PACE.handLand && pin >= 1 && g.chip;
-  const ring = h >= PACE.handLand * 0.92 && h < 1 && pin >= 1 && g.chip;
+  const ring = !edge && h >= PACE.handLand * 0.92 && h < 1 && pin >= 1 && g.chip;
   if (!fly && !ring) {
     if (e.fly) setStyle(e.fly, 'visibility', 'hidden');
     if (e.ring) setStyle(e.ring, 'visibility', 'hidden');
     return;
   }
-  const to = e.flyTo || { x: g.fx + g.fw / 2, y: g.fy + Math.min(140, g.fh / 3) };
+  const to = edge ? { x: e.flyTo ? e.flyTo.x : g.fx + g.fw / 2, y: g.fy + 22 } : e.flyTo || { x: g.fx + g.fw / 2, y: g.fy + Math.min(140, g.fh / 3) };
   const c = g.chip, dx = to.x - (c.x + c.w / 2), dy = to.y - (c.y + c.h / 2);
   if (fly) {
     if (!e.fly) {
@@ -1499,7 +1573,7 @@ function offerRun(e, file) {
   b.title = 'Runs in your browser. The first run downloads the model.';
   b.addEventListener('click', async () => {
     say(e, 'handoff', 'You choose it in the panel');
-    const ok = await giveFile(e.app, file).catch(() => false);
+    const ok = await give(e, file).catch(() => false);
     if (ok) e.lastFile = file; else say(e, 'error', e.name + ' could not open ' + file.name);
   }, { once: true });
   e.status.removeAttribute('aria-hidden');
@@ -1529,7 +1603,7 @@ function offerSample(e) {
       e.visitor = false;
       say(e, 'handoff', 'You choose it in the panel');
       await flyChip(e, button);
-      const ok = await giveFile(e.app, file).catch(() => false);
+      const ok = await give(e, file).catch(() => false);
       if (ok) e.lastFile = file; else say(e, 'error', e.name + ' could not open ' + file.name);
     } catch {
       say(e, 'error', 'Sample unavailable. Try again or choose your own file.');
@@ -1769,7 +1843,7 @@ async function giveTo(e, file, { quiet = false } = {}) {
   }
   e.frame.classList.add('took');
   setTimeout(() => e.frame.classList.remove('took'), 900);
-  const ok = await giveFile(e.app, file).catch(() => false);
+  const ok = await give(e, file).catch(() => false);
   if (ok) e.lastFile = file;
   else say(e, 'error', e.name + ' could not open that file');
   return ok;
@@ -1872,15 +1946,20 @@ function watchPanel(e, iframe) {
   }).observe(doc, { subtree: true, attributes: true, attributeFilter: ['aria-label'] });
   // The visitor is using this panel: the window holds still under their hand (holdStillMs).
   // A touch the browser takes for a scroll (pointercancel) was not a hand on the panel.
+  // Only the visitor's own events count: the story's handoff fires input and change in the panel too.
   let before = 0;
-  doc.addEventListener('pointerdown', () => { before = e.touchedAt; e.touchedAt = now(); }, true);
+  doc.addEventListener('pointerdown', (ev) => { if (!ev.isTrusted) return; before = e.touchedAt; e.touchedAt = now(); }, true);
   doc.addEventListener('pointercancel', () => { e.touchedAt = before; }, true);
-  for (const type of ['pointerup', 'keydown', 'input', 'focusout']) doc.addEventListener(type, () => { e.touchedAt = now(); kick(); }, true);
+  for (const type of ['pointerup', 'keydown', 'input', 'focusout']) doc.addEventListener(type, (ev) => { if (!ev.isTrusted) return; e.touchedAt = now(); kick(); }, true);
   // Focus that arrives from the keyboard brings this exchange into the window. While focus is in
-  // a shown story panel, the playhead keeps it shown (see PH.hold) until a real scroll.
+  // a shown story panel, the playhead keeps it shown (see PH.hold) until a real scroll, without
+  // moving from where it is now: a field in the panel before, still in view, holds the story too.
   doc.addEventListener('focusin', (ev) => {
     if (now() - e.touchedAt > 300) bringToView(e);
-    if (e.story && e.panelIn >= 1 && inField(ev.target)) PH.hold = { e, lo: e.c + e.len * e.beats.done, hi: e.c + e.len - 1 };
+    if (e.story && e.panelIn >= 1 && inField(ev.target)) {
+      const p = pos();
+      PH.hold = { e, lo: Math.min(p, PH.cur, e.c + e.len * e.beats.done), hi: Math.max(p, PH.cur, e.c + e.len - 1) };
+    }
   }, true);
   win.addEventListener('blur', () => { if (PH.hold?.e === e) letGo(); });
   // A scroll the visitor starts over the panel is theirs: the story follows it again.
@@ -1915,13 +1994,13 @@ function jumpTo(k, { instant = false } = {}) {
   LIFE.jumpTarget = e;
   LIFE.k = zoneAt(to); LIFE.at = -1e9;
   PH.snap = true;
+  PH.jv = 0;
   if (RM || instant || to < from) { PH.cur = to; PH.jump = null; }
-  else {
-    const start = Math.max(from, e.c);
-    PH.cur = start;
-    PH.jump = { from: start, t0: now(), ms: PACE.jumpMs * clamp((to - start) / Math.max(1, to - e.c)), dir: 1 };
-  }
-  for (const j of [k - 1, k, k + 1]) if (demo[j]) mount(demo[j]);
+  else { PH.cur = Math.max(from, e.c); PH.jump = { dir: 1 }; }
+  // The target first, then the one after it, then the one before; on a phone only as many as
+  // its budget holds (the panels left behind are parked to make room).
+  mount(e);
+  for (const j of [k + 1, k - 1]) if (demo[j]) mount(demo[j], { spare: true });
   kick();
 }
 function linkTo(ev) {
@@ -1952,7 +2031,8 @@ document.addEventListener('click', (ev) => { if (!ev.target.closest?.('#rail, #p
 // is already in view when the browser checks.
 threadEl.addEventListener('focusin', (ev) => bringToView(exchanges.find((x) => x.el.contains(ev.target))));
 function bringToView(e) {
-  if (!e || (VIEW.e === e && onScreen(e))) return;
+  // A panel that can be seen already, wherever the story is, never moves the page.
+  if (!e || onScreen(e)) return;
   if (e.story) { if (e.t > 0) jumpTo(e.k, { instant: true }); }
   else { scrollTo({ top: Math.round(G.pinStart + e.c + 2), behavior: 'auto' }); PH.cur = pos(); PH.snap = true; }
   frame(now());
@@ -2032,21 +2112,28 @@ const story = {
       })),
     };
   },
-  // Everything the visitor sees of the story, for checking that a position always shows the same frame.
+  // Everything the visitor sees of the story, for checking that a position always shows the same
+  // frame: for every moment, reached or not, what can be seen of it, and the rail as drawn.
   frame: () => {
     const box = (el) => { const r = el.getBoundingClientRect(); return [r1(r.left), r1(r.top), r1(r.width), r1(r.height)]; };
     const op = (el) => r3(+getComputedStyle(el).opacity);
+    const shown = (el) => !!el && el.style.visibility === 'visible';
     return {
+      started: chatEl.classList.contains('started'),
       composer: { text: cTxt.textContent, file: compEl.classList.contains('has-file'), ready: compEl.classList.contains('ready'), drop: compEl.classList.contains('drop'),
         tray: COMP.tray, chip: trayChip.classList.contains('on') ? box(trayChip) : null, card: card.hidden ? null : [box(card), op(card)], send: cSend.style.transform || 'none' },
-      view: r1(VIEW.off), rail: railAt(pos()),
-      // a moment not yet reached shows nothing; for the others, what can be seen
-      moments: demo.map((e) => e.t <= 0 ? { t: 0 } : ({
-        t: r3(e.t), on: e.el.classList.contains('on'), you: op(e.you) > 0 ? [op(e.you), box(e.you)] : 0, head: op(e.aiHead), line: op(e.aiLine),
-        dots: e.ex.classList.contains('dots'), fin: +(e.frame.style.getPropertyValue('--fin') || 0), panel: e.panelIn,
-        frame: e.panelIn > 0 || e.frame.classList.contains('formed') ? box(e.frame) : 0,
-        fly: e.fly && e.fly.style.visibility === 'visible' ? e.fly.style.transform : null,
-      })),
+      view: r1(VIEW.off),
+      rail: { P: RAIL.P, fill: RAIL.fill, at: pipList ? pipList.style.getPropertyValue('--at') : null, past: stops.filter((li) => li.classList.contains('past')).length, on: stops.findIndex((li) => li.classList.contains('on')) },
+      moments: demo.map((e) => {
+        const you = op(e.you);
+        return {
+          t: r3(e.t), on: e.el.classList.contains('on'), you: you > 0 ? [you, box(e.you)] : 0,
+          head: op(e.aiHead), line: op(e.aiLine), dots: e.ex.classList.contains('dots'), firing: e.call.classList.contains('firing'),
+          fin: +(e.frame.style.getPropertyValue('--fin') || 0), in: +(e.frame.style.getPropertyValue('--in') || 0), iframe: e.iframe ? op(e.iframe) : 0,
+          frame: e.panelIn > 0 || e.frame.classList.contains('formed') ? box(e.frame) : 0, poof: !!e.cv?.isConnected,
+          fly: shown(e.fly) ? [e.fly.style.transform, +e.fly.style.opacity] : null, ring: shown(e.ring) ? [e.ring.style.transform, +e.ring.style.opacity] : null,
+        };
+      }),
     };
   },
 };

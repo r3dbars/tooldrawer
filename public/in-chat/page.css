@@ -59,9 +59,9 @@ h1 .soft{display:block;color:#85858d}
 .rail{position:sticky;top:calc(var(--T) + max(24px,(100svh - var(--T) - 500px) / 2));max-width:400px;padding:0 0 48px}
 .rail-h{font-size:13.5px;color:var(--dim);margin:0 0 10px 30px}
 .stops{list-style:none;margin:0;padding:0;position:relative}
-.stops::before,.stops::after{content:"";position:absolute;left:5px;top:22px;width:2px;background:radial-gradient(circle at 1px 1px,rgba(255,255,255,.2) .85px,transparent 1.15px) 0 0/2px 6px repeat-y}
-.stops::before{bottom:var(--tail,22px)}
-.stops::after{height:var(--fill,0px);background-image:radial-gradient(circle at 1px 1px,var(--gold) .85px,transparent 1.15px)}
+.stops::before,.stops::after{content:"";position:absolute;left:5px;top:22px;bottom:var(--tail,22px);width:2px;background:radial-gradient(circle at 1px 1px,rgba(255,255,255,.2) .85px,transparent 1.15px) 0 0/2px 6px repeat-y}
+/* the gold line is the whole line, clipped to --fill: a scroll frame repaints it without a layout */
+.stops::after{clip-path:inset(0 0 calc(100% - var(--fill,0px)) 0);background-image:radial-gradient(circle at 1px 1px,var(--gold) .85px,transparent 1.15px)}
 .st{display:flex;align-items:center;gap:18px;min-height:44px;color:var(--dim);font-size:15.5px;font-weight:520;letter-spacing:-.02em;transition:color .3s}
 .st:hover{color:var(--text)}
 .pip{position:relative;z-index:1;width:12px;height:12px;flex:none;display:grid;place-items:center}
@@ -126,7 +126,10 @@ html:not(.js) .cue,.chat.started .cue{opacity:0}
 .who{font-size:13px;font-weight:500;color:var(--dim);letter-spacing:-.01em}
 .file{display:inline-flex;align-items:center;gap:11px;max-width:100%;padding:7px 14px 7px 7px;border:1px solid var(--line2);border-radius:13px;background:var(--panel);text-align:left}
 button.file{transition:border-color .2s,background-color .2s}
-button.file::after{content:"";width:6px;height:6px;border:solid var(--dim);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+/* the message's file becomes a button (Try sample) once the panel has run it: its chevron's room
+   is there from the start, so the message keeps its size */
+button.file::after,.you span.file::after{content:"";flex:none;width:6px;height:6px;border:solid var(--dim);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.you span.file::after{border-color:transparent}
 button.file:is(:hover,:focus-visible){border-color:var(--gold-b);background:var(--raise)}
 button.file:is(:hover,:focus-visible)::after{border-color:var(--gold)}
 .file .ico{position:relative;width:34px;height:34px;border-radius:9px;background:var(--raise);display:grid;place-items:center;color:var(--mid);flex:none;overflow:hidden}
@@ -326,8 +329,16 @@ h2 .soft{display:block;color:#85858d}
   .winbar .lights,.winbar .title{display:none}
   .winbar{padding:0 calc(var(--cpad) + 2px)}
   .pips{display:flex}
+  /* each chapter is a whole pitch of gold dots; wide enough for a thumb */
+  .pips ol{--pitch:44px}
   .stage{max-width:640px;margin:32px auto 0;padding-top:0}
+  /* The window is as tall as the smallest screen (the browser's bar shown). When the bar hides
+     the screen grows under it: the window's background and sides carry on to the screen's foot
+     (a shadow exactly that much lower, which the window's own overflow does not clip), so no
+     bare page shows there. Where the two heights are the same the shadow is behind the window.
+     Only while the window is pinned (page.js sets .pinned): it must not cover the next section. */
   .chat{top:var(--T);height:calc(100svh - var(--T));min-height:0;border-radius:18px 18px 0 0;border-bottom:0}
+  .chat.pinned{box-shadow:0 calc(100lvh - 100svh) 0 -1px var(--col),0 calc(100lvh - 100svh) 0 0 var(--line)}
   .cue{align-items:flex-start;padding-top:min(34svh,240px)}
   .split > :first-child{max-width:640px;margin:0 auto 34px}
   .qa{max-width:640px;margin:0 auto}
@@ -375,6 +386,9 @@ h2 .soft{display:block;color:#85858d}
   h1{font-size:36px}
 }
 @media (max-width:370px){.top .btn{padding:0 11px;font-size:13.5px}.brand{font-size:17.5px}}
+@media (max-width:419px){.pips ol{--pitch:40px}}
+@media (max-width:380px){.pips ol{--pitch:36px}}
+@media (max-width:340px){.pips ol{--pitch:30px}.pips .nm{font-size:12.5px}}
 @media (max-width:1020px) and (max-height:520px){.winbar{display:none}}
 @media (forced-colors:active){.pips a::before{background:CanvasText}.pips li.on a::before{background:Highlight}}
 @media (prefers-reduced-motion:reduce){

@@ -61,25 +61,32 @@ async function scrub(page, to, speed = 1500) {
 // Where moment k's chapter is at fraction f, and where one of its beats starts or ends.
 const at = (s, k, f) => s.moments[k].c + s.moments[k].len * f;
 const beat = (s, k, name, end = 0) => at(s, k, s.moments[k].beats[name][end]);
-// Everything the visitor sees of the story (tdStory.frame), compared within 1.5 px and 0.02 opacity.
+// Everything the visitor sees of the story (tdStory.frame). Compared field by field: opacities
+// and other 0-1 values within 0.02, scale() within 0.005, positions and sizes within 1.5 px.
 const frameNow = page => page.evaluate(() => window.tdStory.frame());
-function sameFrame(a, b, where, path = "") {
+const FRACTION = new Set(["head", "line", "fin", "in", "iframe", "t", "frac"]);
+function frameDiffs(a, b, path = "", out = []) {
+  const keys = path.split("."), key = keys.at(-1), parent = keys.at(-2);
   if (typeof a === "number" && typeof b === "number") {
-    expect(Math.abs(a - b), where + path).toBeLessThanOrEqual(1.5);
-    return;
+    const tolerance = FRACTION.has(key) || (key === "0" && parent === "you") || (key === "1" && /^(card|fly|ring)$/.test(parent)) ? 0.02 : 1.5;
+    if (!(Math.abs(a - b) <= tolerance)) out.push(`${path}: ${a} then ${b}`);
+    return out;
   }
-  if (a && b && typeof a === "object") {
-    expect(Object.keys(a).sort(), where + path).toEqual(Object.keys(b).sort());
-    for (const key of Object.keys(a)) sameFrame(a[key], b[key], where, path + "." + key);
-    return;
+  if (typeof a === "string" && typeof b === "string" && /translate|scale|rotate/.test(a)) {
+    const parts = s => [...s.matchAll(/(translate|scale|rotate)\(([^)]*)\)/g)].flatMap(([, f, args]) => args.split(",").map(v => [f, parseFloat(v)]));
+    const na = parts(a), nb = parts(b);
+    if (na.length !== nb.length || na.some(([f, v], i) => nb[i][0] !== f || !(Math.abs(v - nb[i][1]) <= (f === "scale" ? 0.005 : 1.5)))) out.push(`${path}: ${a} then ${b}`);
+    return out;
   }
-  if (typeof a === "string" && /translate|scale/.test(a)) {
-    const na = a.match(/-?[\d.]+/g).map(Number), nb = String(b).match(/-?[\d.]+/g)?.map(Number) || [];
-    expect(nb.length, where + path).toBe(na.length);
-    na.forEach((v, i) => expect(Math.abs(v - nb[i]), where + path).toBeLessThanOrEqual(1.5));
-    return;
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) frameDiffs(a[k], b[k], path + "." + k, out);
+    return out;
   }
-  expect(b, where + path).toEqual(a);
+  if (JSON.stringify(a) !== JSON.stringify(b)) out.push(`${path}: ${JSON.stringify(a)} then ${JSON.stringify(b)}`);
+  return out;
+}
+function sameFrame(a, b, where, skip = () => false) {
+  expect(frameDiffs(a, b).filter(d => !skip(d)), where).toEqual([]);
 }
 // The page with motion and no opening, at a size.
 async function motionPage(page, width = 1440, height = 900) {
@@ -272,44 +279,77 @@ test("@site @motion with no scroll nothing starts by itself", async ({ page }) =
 });
 
 // (a) The frame is a function of the scroll position: going down to a place and coming back up
-// to it shows the same frame.
-test("@site @motion the same scroll shows the same frame, going down or coming back up", async ({ page }) => {
-  const s = await motionPage(page);
-  // Chapter 0 to its panel, then chapter 1 up to its handoff: no panel does real work in
-  // between that would change what is shown (a result is real state, not the frame).
-  const points = [[0, "drag", 0.5], [0, "tray", 0.5], [0, "type", 0.4], [0, "send", 0.5], [0, "ai", 0.5], [0, "call", 0.5], [0, "form", 0.3], [0, "form", 0.9], [0, "rest", 0.5],
-    [1, "drag", 0.6], [1, "type", 0.7], [1, "send", 0.2], [1, "send", 0.8], [1, "ai", 0.6], [1, "call", 0.5]];
+// to it shows the same frame. First through chapter 0 and chapter 1 up to its handoff, before
+// any panel has done real work; then, once one pass has given every panel its file, at the
+// handoff, the pan of a tall panel and the drawer, in every chapter. The rail's gold line is
+// left out here (its pips glide for half a second after a dot is reached; its own test covers it).
+async function downAndBack(page, s, points, { ahead = 0.6, limit = () => Infinity, skip = () => false } = {}) {
   for (const [k, name, f] of points) {
     const p = beat(s, k, name) + (beat(s, k, name, 1) - beat(s, k, name)) * f;
     const where = `chapter ${k}, ${name} at ${f}`;
     await scrub(page, p, 1200);
     const down = await frameNow(page);
-    // On, but never as far as chapter 1's handoff, then back.
-    await scrub(page, Math.min(p + 0.6 * s.vh, beat(s, 1, "form") - 2), 1200);
+    await scrub(page, Math.min(p + ahead * s.vh, limit(k)), 1200);
     await scrub(page, p, 1200);
-    sameFrame(down, await frameNow(page), where);
+    sameFrame(down, await frameNow(page), where, d => d.startsWith(".rail.fill") || skip(k, name, d));
     expect(down.view, where).toBeGreaterThan(-1000);
   }
+}
+// One slow pass to the end, waiting at each panel until it has its file and has settled.
+async function passToEnd(page, s) {
+  for (let k = 0; k < 6; k++) {
+    await scrub(page, at(s, k, 0.97), 1500);
+    if (s.moments[k].beats.give != null) await expect.poll(async () => (await story(page)).moments[k].gave, { timeout: 20_000 }).toBe(true);
+    await page.waitForTimeout(1500);
+  }
+}
+const askCycle = (k, name, d) => k === 5 && /^\.composer\.(text|ready)/.test(d);
+test("@site @motion the same scroll shows the same frame, going down or coming back up", async ({ page }) => {
+  test.setTimeout(300_000);
+  const s = await motionPage(page);
+  await downAndBack(page, s, [[0, "drag", 0.5], [0, "tray", 0.5], [0, "type", 0.4], [0, "send", 0.5], [0, "ai", 0.5], [0, "call", 0.5], [0, "form", 0.3], [0, "form", 0.9], [0, "rest", 0.5],
+    [1, "drag", 0.6], [1, "type", 0.7], [1, "send", 0.2], [1, "send", 0.8], [1, "ai", 0.6], [1, "call", 0.5]], { limit: () => beat(s, 1, "form") - 2 });
+  await passToEnd(page, s);
+  await downAndBack(page, s, [[1, "form", 0.6], [1, "hand", 0.3], [1, "hand", 0.8], [1, "pan", 0.5], [2, "send", 0.5], [2, "form", 0.5], [2, "hand", 0.5], [2, "rest", 0.5],
+    [3, "type", 0.5], [3, "form", 0.7], [3, "hand", 0.4], [3, "hand", 0.9], [3, "pan", 0.5], [4, "call", 0.5], [4, "hand", 0.6], [4, "pan", 0.3], [5, "send", 0.5], [5, "form", 0.5], [5, "rest", 0.3]], { skip: askCycle });
 });
 
-// (b) Speed follows the visitor: a slow scroll and a fast one end in the same frame, and the
+test("@site @mobile @motion on a phone the same scroll shows the same frame, going down or coming back up", async ({ page }) => {
+  test.setTimeout(300_000);
+  const s = await motionPage(page, 390, 844);
+  // Moves stay inside the chapter, so a phone's smaller panel budget parks nothing in between.
+  const inside = k => s.moments[k].c + s.moments[k].len - 2;
+  await downAndBack(page, s, [[0, "drag", 0.5], [0, "type", 0.5], [0, "send", 0.5], [0, "call", 0.5], [0, "form", 0.5], [0, "rest", 0.3],
+    [1, "drag", 0.5], [1, "type", 0.6], [1, "send", 0.5], [1, "ai", 0.5]], { ahead: 0.3, limit: k => Math.min(inside(k), beat(s, 1, "form") - 2) });
+  await passToEnd(page, s);
+  await downAndBack(page, s, [[2, "form", 0.6], [2, "hand", 0.5], [2, "pan", 0.5], [3, "send", 0.5], [3, "form", 0.5], [3, "hand", 0.5], [3, "pan", 0.4], [3, "pan", 0.9]],
+    { ahead: 0.3, limit: inside });
+});
+
+// (b) Speed follows the visitor: a slow scroll and fast ones end in the same frame, and the
 // question types out as fast as the page is scrolled.
 test("@site @motion scrolling faster plays faster and ends in the same frame", async ({ page, context }) => {
   const s = await motionPage(page);
   const to = at(s, 1, (s.moments[1].beats.send[0] + s.moments[1].beats.send[1]) / 2);
   await scrub(page, to, 300);
   const slow = await frameNow(page), slowLog = await events(page);
-  const fast = await context.newPage();
-  await motionPage(fast);
-  await scrub(fast, to, 1500);
-  sameFrame(slow, await frameNow(fast), "slow and fast");
-  const fastLog = await events(fast);
   const typing = log => log.find(e => e.type === "type-end" && e.k === 1).t - log.find(e => e.type === "type-start" && e.k === 1).t;
+  const runs = [];
+  for (const speed of [1500, 3000]) {
+    const fast = await context.newPage();
+    await motionPage(fast);
+    await scrub(fast, to, speed);
+    sameFrame(slow, await frameNow(fast), "slow and " + speed + " px/s", d => d.startsWith(".rail.fill"));
+    runs.push(await events(fast));
+    await fast.close();
+  }
   // Five times the speed; the smoothing's short fixed lag brings it a little under five.
-  const ratio = typing(slowLog) / typing(fastLog);
+  const ratio = typing(slowLog) / typing(runs[0]);
   expect(ratio).toBeGreaterThan(3.5);
   expect(ratio).toBeLessThan(6);
-  for (const log of [slowLog, fastLog]) expect(log.some(e => e.type === "snap")).toBe(false);
+  // Twice as fast again types faster again: there is no cap on the speed below a fling.
+  expect(typing(runs[1])).toBeLessThan(typing(runs[0]) * 0.8);
+  for (const log of [slowLog, ...runs]) expect(log.some(e => e.type === "snap")).toBe(false);
 });
 
 // (c) Scrolling back reverses the film; the panel's real work is one-way.
@@ -352,21 +392,34 @@ test("@site @motion scrolling up un-types the question and hides the panel, and 
 
 test("@site @motion a hard fling completes the moments it passes and plays the one it lands in", async ({ page }) => {
   const s = await motionPage(page);
-  await scrub(page, at(s, 0, 0.9), 1500);
-  // A trackpad fling from the first chapter into the fourth: big wheel deltas with no pause.
-  const target = at(s, 3, 0.25);
-  await page.mouse.move(1000, 500);
-  for (let p = at(s, 0, 0.9); p < target; p += 600) await page.mouse.wheel(0, Math.min(600, target - p));
+  await scrub(page, at(s, 0, 0.4), 1500);
+  // A trackpad fling from the first chapter into the fourth, timed in the page: 15,000 px a
+  // second whatever the frame rate, so a busy machine cannot slow it into separate notches.
+  const target = at(s, 3, 0.5);
+  await page.evaluate(to => new Promise(done => {
+    const end = Math.round(scrollY - window.tdStory.state().pos + to);
+    let last = performance.now();
+    const step = t => {
+      const d = end - scrollY;
+      if (d <= 0) return done();
+      scrollBy({ top: Math.min(d, 600, Math.max(1, 15000 * (t - last) / 1000)), behavior: "instant" });
+      last = t;
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }), target);
   await expect.poll(async () => (await story(page)).settled, { timeout: 10_000 }).toBe(true);
   const log = await events(page);
   const start = k => log.find(e => e.type === "start" && e.k === k);
+  const at3 = type => log.find(e => e.type === type && e.k === 3);
   expect(start(1).instant).toBe(true);
   expect(start(2).instant).toBe(true);
   expect(start(3).instant).toBe(false);
   expect(log.some(e => (e.type === "drag-start" || e.type === "type-start") && (e.k === 1 || e.k === 2))).toBe(false);
-  // Cutout plays from its start: the file is carried in and the question types.
-  expect(log.some(e => e.type === "drag-start" && e.k === 3)).toBe(true);
-  expect(log.some(e => e.type === "type-start" && e.k === 3)).toBe(true);
+  // Cutout plays from its start: the file is carried in and the question types, fast but
+  // readable, not in a frame or two.
+  expect(at3("drag-start")).toBeTruthy();
+  expect(at3("type-end").t - at3("type-start").t).toBeGreaterThanOrEqual(220);
   for (const tool of ["transcribe", "clean-audio"]) await expect(moment(page, tool).locator(".ex")).toHaveClass(/\bs4\b/);
   expect((await story(page)).shown).toBe(3);
 });
@@ -381,7 +434,7 @@ const railNow = page => page.evaluate(() => {
   return {
     ...rail, pos, moments: moments.slice(0, 6),
     pips: stops.map(li => { const r = li.querySelector(".pip").getBoundingClientRect(); return r.top + r.height / 2 - top; }),
-    end: parseFloat(line.top) + parseFloat(line.height),
+    end: parseFloat(line.top) + parseFloat(getComputedStyle(list).getPropertyValue("--fill") || "0"),
     past: stops.map(li => li.classList.contains("past")),
     on: stops.map(li => li.classList.contains("on")),
     current: stops.map(li => li.querySelector(".st").getAttribute("aria-current")),
@@ -682,18 +735,95 @@ test("@site @motion tabbing onto a rail stop shows that moment complete", async 
   expect((await events(page)).some(e => (e.type === "drag-start" || e.type === "type-start") && e.k === 1)).toBe(false);
 });
 
-test("@site @desktop the wheel over the drawer's list scrolls the list, then the page", async ({ page }) => {
+test("@site @desktop the drawer's list lets a passing wheel scroll the page, and scrolls itself once the visitor uses it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#drawer");
   const list = moment(page, "drawer").locator(".tdd-list");
   await expect(list.locator(".tdd-item")).not.toHaveCount(0);
   const box = await list.boundingBox();
+  // The pointer rests where the list is and the page loads again under it, as when the story
+  // scrolls the list under a still pointer: the wheel over the list moves the page, not the list.
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.reload();
+  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
+  await expect.poll(async () => Math.abs((await list.boundingBox()).y - box.y)).toBeLessThan(4);
+  const y0 = await page.evaluate(() => scrollY);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y0 + 50);
+  expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+  await page.evaluate(y => scrollTo({ top: y, behavior: "instant" }), y0);
+  // Once the visitor has clicked in the drawer, the list scrolls to its end, then the page.
+  await moment(page, "drawer").locator(".tdd-field input").click();
+  const now = await list.boundingBox();
+  await page.mouse.move(now.x + now.width / 2, now.y + now.height / 2);
   const listAtEnd = () => list.evaluate(el => el.scrollTop + el.clientHeight >= el.scrollHeight - 2);
   await expect.poll(async () => { await page.mouse.wheel(0, 100); return listAtEnd(); }, { intervals: [150] }).toBe(true);
   const y = await page.evaluate(() => scrollY);
   await expect.poll(async () => { await page.mouse.wheel(0, 100); return page.evaluate(() => scrollY); }, { intervals: [150] })
     .toBeGreaterThan(y + 50);
+});
+
+test("@site @mobile @motion a thumb swiping over the drawer's list scrolls the page", async ({ page }) => {
+  const s = await motionPage(page, 390, 844);
+  await scrub(page, at(s, 5, 0.6), 3000);
+  const list = moment(page, "drawer").locator(".tdd-list");
+  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
+  const box = await list.boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  const y = await page.evaluate(() => scrollY);
+  await cdp.send("Input.synthesizeScrollGesture", { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), yDistance: -150, speed: 600, gestureSourceType: "touch", repeatCount: 0, preventFling: true });
+  await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y + 60);
+  expect(await list.evaluate(el => el.scrollTop)).toBe(0);
+});
+
+test("@site @motion a field or button in the panel before, still in view, holds the story where it is", async ({ page }) => {
+  const s = await motionPage(page);
+  await scrub(page, at(s, 0, 0.95), 1500);
+  const voice = moment(page, "voice");
+  await expect(voice.locator(".frame.live")).toBeVisible();
+  await scrub(page, beat(s, 1, "type") + (beat(s, 1, "type", 1) - beat(s, 1, "type")) * 0.5, 800);
+  const text = await page.locator("#cTxt").textContent(), y = await page.evaluate(() => scrollY);
+  expect(text.length).toBeGreaterThan(0);
+  // Keyboard focus on the voice panel's Play button: the panel is in view, so nothing moves.
+  await voice.frameLocator("iframe").locator("#v-playBtn").focus();
+  await frames(page, 4);
+  expect(await page.evaluate(() => scrollY)).toBe(y);
+  expect(await page.locator("#cTxt").textContent()).toBe(text);
+  // A click into its script editor: the story holds, without going back to the voice chapter.
+  await voice.frameLocator("iframe").locator("#v-reader").click();
+  await frames(page, 6);
+  const now = await story(page);
+  expect(Math.abs(now.ph - now.pos)).toBeLessThanOrEqual(1);
+  expect(await page.locator("#cTxt").textContent()).toBe(text);
+  expect(now.rail.P).toBe(1);
+});
+
+test("@site @mobile @motion on a phone a pip tap keeps at most three live panels, and a tool opened from the drawer comes back", async ({ page }) => {
+  test.setTimeout(120_000);
+  await countFrames(page);
+  const s = await motionPage(page, 390, 844);
+  const pips = page.locator("#pips");
+  for (const name of ["Cutout", "Transcribe", "Photo Upscaler", "Text to Speech"]) {
+    await pips.getByRole("link", { name }).tap();
+    await expect.poll(async () => (await story(page)).settled).toBe(true);
+    await page.waitForTimeout(400);
+    expect((await story(page)).frames, name).toBeLessThanOrEqual(3);
+  }
+  expect(await page.evaluate(() => window.maxFrames)).toBeLessThanOrEqual(3);
+  // A tool opened from the drawer is parked when the visitor goes back up the story, and is
+  // live again when they come back to it.
+  await scrub(page, at(s, 5, 0.8), 4000);
+  await expect(moment(page, "drawer").locator(".td-drawer")).toBeVisible();
+  await page.evaluate(() => window.tdStory.openTool({ id: "redact", name: "Redact" }));
+  const opened = page.locator('#thread .moment.opened[data-tool="redact"]');
+  await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
+  const room = (await story(page)).moments.find(m => m.tool === "redact");
+  await scrub(page, at(s, 2, 0.6), 3000);
+  await page.waitForTimeout(800);
+  await scrub(page, room.c + room.len * 0.3, 3000);
+  await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
+  await expect(opened.locator("iframe")).toHaveCount(1);
+  expect((await story(page)).frames).toBeLessThanOrEqual(3);
 });
 
 test("@site the homepage panel endpoint opens any real tool and refuses everything else", async ({ request }) => {

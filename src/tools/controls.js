@@ -6,6 +6,22 @@ export function el(tag, className, text) {
   if (text != null) node.textContent = text;
   return node;
 }
+// A thumb that lands on a slider and then scrolls the page has not changed it. Some phones move
+// a slider to the finger as it lands, so the value goes back when the browser takes the touch
+// for a scroll (pointercancel). The slider's own input handler sees the restored value.
+export function scrollSafe(field) {
+  let landed = null;
+  field.addEventListener("pointerdown", (e) => { landed = e.pointerType === "touch" ? field.value : null; });
+  field.addEventListener("pointerup", () => { landed = null; });
+  field.addEventListener("pointercancel", () => {
+    if (landed != null && field.value !== landed) {
+      field.value = landed;
+      field.dispatchEvent(new Event("input"));
+    }
+    landed = null;
+  });
+  return field;
+}
 export function button(label, fn, primary = false) {
   const node = el("button", primary ? "studio-btn primary" : "studio-btn", label);
   node.type = "button";

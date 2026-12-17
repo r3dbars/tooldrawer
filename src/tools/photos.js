@@ -1,4 +1,4 @@
-import { el, button, line, save } from "./controls.js";
+import { el, button, line, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import { infer } from "./inference.js";
 
@@ -17,6 +17,7 @@ function range(label, min, max, value, oninput) {
   const field = el("input");
   field.type = "range";
   Object.assign(field, { min, max, value, oninput });
+  scrollSafe(field);
   wrap.append(field);
   return { wrap, field };
 }
