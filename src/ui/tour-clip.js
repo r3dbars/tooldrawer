@@ -1,5 +1,6 @@
 import { encodeWav } from "../tools/encode-wav.js";
 import { editSample, sampleRate as rate, join, repeatDuration } from "../tools/edit-sample.js";
+import { control, reportError } from "./metrics.js";
 
 export function syncBars(bars, prev, pct) {
   const n = bars.length;
@@ -33,9 +34,11 @@ export function initTourClip(panel) {
   async function prepare() {
     if (loading || tracks) return;
     loading = true;
+    let stage = "network";
     try {
       const response = await fetch("/examples/heart.mp3");
-      if (!response.ok) throw Error();
+      if (!response.ok) throw Object.assign(new Error("Sample request failed"), { status: response.status });
+      stage = "input_decode";
       tracks = (await editSample(await response.arrayBuffer())).map(pcm => {
         const step = Math.floor(pcm.length / bars.length);
         const peaks = new Array(bars.length);
@@ -52,7 +55,8 @@ export function initTourClip(panel) {
         return {url: URL.createObjectURL(encodeWav([pcm], rate)), peaks, duration: pcm.length / rate};
       });
       update();
-    } catch {
+    } catch (error) {
+      reportError(stage, error, { tool: "home" });
       status.hidden = false;
       status.textContent = "Tap play to retry";
       play.disabled = false;
@@ -103,27 +107,39 @@ export function initTourClip(panel) {
     save.setAttribute("aria-disabled", String(!cut));
     progress();
   }
-  phrase.onclick = () => {
+  // Undo presses the phrase from script (not trusted), so only the visitor's own press counts here.
+  phrase.onclick = event => {
     cut = !cut;
+    if (event?.isTrusted) control("home.clip_cut", { tool: "home", on: cut });
     update();
     prepare();
   };
   undo.onclick = () => {
+    control("home.clip_undo", { tool: "home" });
     phrase.click();
     phrase.focus({ preventScroll: true });
   };
   play.onclick = async () => {
+    control("home.clip_play", { tool: "home", on: audio.paused });
     if (!tracks) await prepare();
     if (!tracks) return;
     if (!audio.paused) return audio.pause();
     try { await audio.play(); }
     catch (error) {
       if (error.name !== "AbortError") {
+        reportError("playback", error, { tool: "home" });
         status.hidden = false;
         status.textContent = "Playback unavailable";
       }
     }
   };
+  save.addEventListener("click", () => {
+    if (save.hasAttribute("href")) control("home.clip_save", { tool: "home" });
+  });
+  // A sample that will not decode or load in this browser (the play() rejection may not say why).
+  audio.addEventListener("error", () => {
+    if (audio.getAttribute("src")) reportError("playback", audio.error || new Error("Sample audio failed"), { tool: "home" });
+  });
   for (const event of ["play", "pause", "ended", "timeupdate"]) audio.addEventListener(event, progress);
   const visibility = new IntersectionObserver(([entry]) => {
     if (entry.isIntersecting) prepare();

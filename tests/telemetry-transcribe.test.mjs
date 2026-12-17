@@ -69,10 +69,23 @@ test("telemetry calls in Speech to Text never pass transcript text or names", ()
   }
 });
 
-test("the speech model timer uses the shipped model id", () => {
-  assert.match(source, /modelTimer\("moonshine", \{ backend: "wasm" \}\)/);
-  for (const stage of ["start", "fetch_start", "session_created", "first_infer", "cancelled", "fallback"])
-    assert.ok(source.includes(`mark("${stage}"`), stage);
-  assert.match(source, /loading\.done\(/);
-  assert.match(source, /loading\.fail\(error, loadFailureStage\(error\)/);
+test("an engine-tagged stage wins so duplicate reports match", () => {
+  assert.equal(loadFailureStage(named("Error", "Failed to fetch", { stage: "model_verify" })), "model_verify");
+  assert.equal(loadFailureStage(named("Error", "Can't create a session", { stage: "worker" })), "worker");
+  // An unknown tag falls back to the error's own code.
+  assert.equal(loadFailureStage(named("TypeError", "Failed to fetch", { stage: "made_up" })), "model_fetch");
+});
+
+test("the engine alone times the speech model load", () => {
+  // One model_load timeline per load: createEngine("transcribe") times it.
+  assert.doesNotMatch(source, /modelTimer/);
+  assert.match(source, /createEngine\("transcribe"\)/);
+  const engine = readFileSync(new URL("../src/tools/engine.js", import.meta.url), "utf8");
+  assert.match(engine, /kind === "transcribe" \? "moonshine"/);
+  for (const stage of ["start", "first_infer", "cancelled", "fallback"]) assert.ok(engine.includes(`mark("${stage}"`), stage);
+});
+
+test("a YouTube caption lookup failure goes through the shared helper", () => {
+  assert.match(source, /import \{[^}]*reportCaptionLookup[^}]*\} from "\.\/youtube\.js"/);
+  assert.doesNotMatch(source, /reportError\("network", err, \{ tool: "youtube"/);
 });

@@ -6,7 +6,7 @@ import { CONTROL_SET, INVALID_CONTROLS } from "../src/telemetry/controls/index.j
 import { gesture } from "../src/ui/story.js";
 
 const read = f => fs.readFileSync(new URL("../src/ui/" + f, import.meta.url), "utf8");
-const sources = { "home.js": read("home.js"), "story.js": read("story.js") };
+const sources = { "home.js": read("home.js"), "story.js": read("story.js"), "tour-clip.js": read("tour-clip.js") };
 
 test("home control IDs are valid, sorted, unique and merged", () => {
   assert.deepEqual(INVALID_CONTROLS.filter(x => x.startsWith("home:")), []);

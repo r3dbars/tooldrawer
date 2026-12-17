@@ -1,7 +1,7 @@
 // Keep first: it must run before any module builds a zod schema.
 import "./zod-jitless.js";
 import { localWorker, dataAudio, nativeQueue, hintVoice } from "./grok-voice.js";
-import { connectHost } from "./host-input.js";
+import { connectHost, reportHostError } from "./host-input.js";
 import { App } from "@modelcontextprotocol/ext-apps";
 import { boot } from "./app.js";
 
@@ -13,7 +13,9 @@ import { canCompile } from "../tools/capabilities.js";
 
 const app = new App({ name: "tooldrawer", version: "0.4.1" }, {});
 // Before boot, so mount, handshake and teardown are timed from the start.
-watchPanel(app, { panelEvent, reportError, onDiagnostic, diagnosticSummary, hostApp, canCompile });
+// watchPanel is the only source of td_panel mount, mode and handshake events
+// and of the handshake error report in every panel build.
+watchPanel(app, { panelEvent, reportError, reportHostError, onDiagnostic, diagnosticSummary, hostApp, canCompile });
 if (self !== top) installHostDownloads(app);
 // Capture needs a top-level browser tab. Pass only the validated video ID.
 async function mountTabAudio({ importer, browserLink }) {

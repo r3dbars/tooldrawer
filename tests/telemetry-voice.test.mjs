@@ -10,6 +10,7 @@ import { voiceFailStage } from "../src/tools/voice.js";
 import { modelError } from "../src/tools/engine.js";
 
 const source = readFileSync(new URL("../src/tools/voice.js", import.meta.url), "utf8");
+const deviceSource = readFileSync(new URL("../src/tools/device-speech.js", import.meta.url), "utf8");
 const base = () => ({ tool: "voice", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID() });
 
 // Every label the voice tool can emit: press("name") plus both arms of a ternary.
@@ -19,6 +20,10 @@ function emittedLabels() {
     for (const s of m[1].matchAll(/"([a-z0-9_]+)"/g)) names.add("voice." + s[1]);
   }
   for (const m of source.matchAll(/seekPress\("([a-z0-9_]+)"/g)) names.add("voice." + m[1]);
+  // The device-voice fallback tags its buttons with data-td-control.
+  for (const m of deviceSource.matchAll(/tdControl \|{0,2}= ([^;]+);/g)) {
+    for (const s of m[1].matchAll(/"(voice\.[a-z0-9_]+)"/g)) names.add(s[1]);
+  }
   return names;
 }
 
@@ -75,6 +80,23 @@ test("the original error is reported before modelError() rewrites it", () => {
   const report = source.indexOf("failed(voiceFailStage(err");
   const message = source.indexOf("showError(modelError(err))");
   assert.ok(report > 0 && message > report);
+  // No other path words an engine error before reporting it.
+  assert.equal(source.match(/modelError\(\w/g).length, 1);
+  assert.ok(!/Could not download/.test(source));
+});
+
+test("an error reported once is not reported again by the tool", () => {
+  const body = source.slice(source.indexOf("function failed(stage, err, extra)"));
+  const fn = body.slice(0, body.indexOf("\n  }\n") + 4);
+  assert.match(fn, /if \(err\?\.\[REPORTED\]\) return;/);
+  assert.ok(fn.indexOf("[REPORTED]) return") < fn.indexOf("reportError("));
+  assert.ok(fn.indexOf("reportError(") < fn.indexOf("err[REPORTED] = true"));
+  assert.match(source, /const REPORTED = Symbol\.for\("td\.reported"\)/);
+});
+
+test("voice does not emit the panel mode event (panel-app.js owns it)", () => {
+  assert.ok(!/panelEvent\(/.test(source));
+  assert.ok(!/metric\(\s*"panel"/.test(source));
 });
 
 test("voiceFailStage keeps the real cause behind the generic download message", () => {

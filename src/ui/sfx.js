@@ -1,3 +1,4 @@
+import { control } from "./metrics.js";
 let ac = null;
 const EFFECT_GAIN = 10 ** (-2 / 20);
 const cache = new Map();
@@ -133,10 +134,12 @@ export function setupSound({ defaultOn = false, storageKey = "td-sound", volume 
     if (saved !== null) enabled = saved === "on";
   } catch {}
   apply(enabled);
-  button.addEventListener("click", () => {
+  button.addEventListener("click", (event) => {
     enabled = !enabled;
     if (!enabled) powerChime(false);
     apply(enabled);
+    // The only source for this press, so the new state rides along.
+    if (event?.isTrusted) control("extras.sound", { on: enabled });
     try { localStorage.setItem(storageKey, enabled ? "on" : "off"); } catch {}
     if (enabled) powerChime(true);
   });

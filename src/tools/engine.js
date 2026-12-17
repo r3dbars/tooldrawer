@@ -25,6 +25,9 @@ const CONNECTION = new Set(["fetch_failed", "offline", "timeout", "stalled", "co
   "tls_failed", "http_408", "http_429", "http_500", "http_502", "http_503", "http_504", "http_5xx"]);
 const BLOCKED = new Set(["cors_blocked", "csp_blocked", "blocked_by_client", "redirect_blocked", "sandbox_blocked", "security_error"]);
 const FRAME_ERRORS = new Set(["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"]);
+// Callers skip an error the engine already reported (voice.js, transcribe.js, studio.js).
+const REPORTED = Symbol.for("td.reported");
+const markReported = e => safe(() => { if (e && typeof e === "object") e[REPORTED] = true; });
 // Where a failure happened, from its fixed code. The first match wins.
 const STAGE_BY_CODE = [
   [/^(quota_exceeded|cache_unavailable|opfs_unavailable|idb_failed|storage_blocked)$/, "model_cache"],
@@ -153,11 +156,14 @@ export function preferSmallVoice(saved) {
 // hung imports, downloads or synchronous ONNX work. Late replies are ignored.
 //
 // Telemetry options: `modelId` names the model in reports (default by kind).
+// `tool` labels the engine's reports (default "voice" for the voice kind).
 // `timing: false` leaves model_load timing to the caller. A frame that runs
 // this engine for an outer page passes `relay(note)`: reports then travel as
 // {type:"td"} notes to the outer engine, which forwards them to metrics.
-export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60000, inferenceMs = 90000, modelId, timing = true, relay } = {}) {
+export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60000, inferenceMs = 90000, modelId, timing = true, relay, tool } = {}) {
   const voice = kind === "voice";
+  const toolName = typeof tool === "string" ? tool : voice ? "voice" : undefined;
+  const withTool = fields => toolName ? { tool: toolName, ...fields } : fields;
   const err = m => new Error(m);
   let worker, direct, pending, useGPU, runtimeModule, compact;
   let directQueue = Promise.resolve();
@@ -186,11 +192,15 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       ? note({ type: "td", kind: "error", stage, fields, err: {
         name: typeof error?.name === "string" ? error.name.slice(0, 40) : undefined,
         code: failureCode(error), status: errorStatus(error), msg: scrubMessage(error?.message) } })
-      : reportError(stage, error, fields));
+      : reportError(stage, error, withTool(fields)));
   }
   function timer(model_id, backend, attempt) {
-    if (!relay) return modelTimer(model_id, { backend, attempt });
-    const base = { model_id, backend, attempt };
+    if (!relay) {
+      const t = modelTimer(model_id, { backend, attempt });
+      return { mark: (stage, extra) => t.mark(stage, withTool(extra)), done: extra => t.done(withTool(extra)),
+        fail: (error, stage, extra) => t.fail(error, stage, withTool(extra)) };
+    }
+    const base = withTool({ model_id, backend, attempt });
     const mark = (stage, extra) => note({ type: "td", kind: "model_load", stage, fields: { ...base, ...extra } });
     return { mark, done: extra => mark("ready", extra), fail: (error, stage, extra) => report(stage, error, { ...base, ...extra }) };
   }
@@ -219,7 +229,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   }
   // Fixed code first, then a worker's hint, then how far the load got.
   function stageFor(error, code) {
-    if (FRAME_ERRORS.has(error?.name)) return "panel";
+    // A frame failure keeps the stage its source gave it (voice-frame.js: worker).
+    if (FRAME_ERRORS.has(error?.name)) return ERROR_STAGES.includes(error?.stage) ? error.stage : "panel";
     for (const [re, stage] of STAGE_BY_CODE) if (re.test(code)) return stage;
     if (ERROR_STAGES.includes(error?.stage)) return error.stage;
     return ready ? "model_infer" : phase;
@@ -233,7 +244,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     return safe(() => {
       if (typeof data.model_id === "string") {
         load = null;
-        forwardTd(data, { attempt: attemptNo });
+        forwardTd(data, { attempt: attemptNo, tool: toolName });
         return data.kind === "error" || !!data.err;
       }
       const f = data.fields && typeof data.fields === "object" ? data.fields : {};
@@ -274,6 +285,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         load = null;
         return;
       }
+      markReported(error);
+      markReported(original);
       if (forwarded) return;
       const fields = { model_id: modelOf(input), backend: backendOf(gpu, input), attempt: attemptNo };
       // A GPU failure that the CPU retry may still rescue.
@@ -316,7 +329,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       function arm(ms, connecting = false) {
         clear(timer);
         timer = later(() => finish(connecting
-          ? Object.assign(err("Voice frame did not respond"), { name: "VoiceFrameTimeout" })
+          // The frame's engine never started: a worker-side failure.
+          ? Object.assign(err("Voice frame did not respond"), { name: "VoiceFrameTimeout", stage: "worker" })
           : err(ready
             ? "Processing stalled. Try again with a shorter clip or passage."
             : connMsg("Model loading stalled."))), ms);

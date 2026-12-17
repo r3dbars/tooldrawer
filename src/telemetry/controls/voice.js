@@ -4,6 +4,11 @@ export default [
   "voice.audition",
   "voice.cancel",
   "voice.copy",
+  // Tagged with data-td-control in device-speech.js (the device-voice fallback).
+  "voice.device_copy_text",
+  "voice.device_listen",
+  "voice.device_open_article",
+  "voice.device_open_draft",
   "voice.edit",
   "voice.edit_done",
   "voice.generate",

@@ -1,4 +1,4 @@
-import { metric, connected, bindCall, acceptPanelTicket, reportError, control, panelEvent } from "./metrics.js";
+import { metric, connected, bindCall, acceptPanelTicket, reportError, control } from "./metrics.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./recent-tools.js";
 import { resolveTool, toolById, loadTool } from "../tools/registry.js";
@@ -312,14 +312,9 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     earlyGlobals = null;
   };
   // A slow handshake can still succeed. Keep the frame embedded throughout.
-  const handshakeStart = performance.now();
-  const handshakeMs = () => Math.round(performance.now() - handshakeStart);
-  let handshakeDone = false;
-  panelEvent("handshake_start");
-  let timer = setTimeout(() => {
-    if (!handshakeDone && timer !== null) panelEvent("handshake_timeout", { handshake_ms: handshakeMs() });
-    fallback();
-  }, 2500);
+  // Handshake timing and its error report come from watchPanel
+  // (src/ui/panel-app.js), which wraps app.connect() in every panel build.
+  let timer = setTimeout(fallback, 2500);
   window.addEventListener("openai:set_globals", onGlobals);
   let closed = false;
   const cancel = () => {
@@ -348,8 +343,6 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     return {};
   };
   app.connect().then(() => {
-    handshakeDone = true;
-    panelEvent("handshake_ok", { handshake_ms: handshakeMs() });
     if (closed) return;
     applyHostContext(app.getHostContext());
     if (!lastPrefill && !state.chosePanel) fallback();
@@ -357,11 +350,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     state.connected = true;
     connected(app.getHostVersion?.()?.name, app.getHostCapabilities?.());
     for (const tool of state.mountedTools.values()) tool.onHostConnected?.();
-  }, err => {
-    handshakeDone = true;
+  }, () => {
     metric("host","failed");
-    panelEvent("handshake_failed", { handshake_ms: handshakeMs() });
-    reportHostError(err);
     fallback();
   });
 }

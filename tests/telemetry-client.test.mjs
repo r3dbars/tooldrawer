@@ -308,3 +308,80 @@ test("the diagnostics view formats entries as plain text", () => {
     "    1.5s local error ui err_code=unknown");
   assert.equal(formatSummary({ reporting: "off", visit: undefined, debug: false }), "reporting: off\ndebug: false");
 });
+
+test("modelTimer keeps a caller-timed stage, and asset and transfer reach load and error events", async t => {
+  const clock = { now: 0 };
+  const { m, events } = await page(t, { consent: true, clock });
+  const timer = m.modelTimer("kokoro", { backend: "webgl" });
+  clock.now = 10; timer.mark("fetch_start", { asset: "weights", transfer: "stream" });
+  clock.now = 20; timer.mark("fetch_done", { ms: 1830.4, asset: "weights", transfer: "smuggled" });
+  clock.now = 30; timer.mark("decode_done", { ms: 412 });
+  clock.now = 40; timer.fail(new TypeError("Load failed"), "model_fetch", { asset: "lexicon", transfer: "gzip", bytes_mb: 3.2 });
+  const sent = events();
+  assert.ok(sent.every(validEvent), JSON.stringify(sent.filter(e => !validEvent(e))));
+  const by = Object.fromEntries(sent.filter(e => e.event === "model_load").map(e => [e.action, e]));
+  assert.equal(by.fetch_start.asset, "weights");
+  assert.equal(by.fetch_start.transfer, "stream");
+  assert.equal(by.fetch_done.ms, 1830, "the Worker's own time, not the page delta");
+  assert.equal(by.fetch_done.fetch_ms, 1830);
+  assert.equal(by.fetch_done.transfer, undefined, "an unknown transfer label is dropped");
+  assert.equal(by.decode_done.ms, 412);
+  assert.equal(by.failed.decode_ms, 412);
+  assert.equal(by.failed.backend, "webgl");
+  const error = sent.find(e => e.event === "error");
+  assert.deepEqual([error.asset, error.transfer, error.bytes_mb, error.backend], ["lexicon", "gzip", 3, "webgl"]);
+});
+
+test("reportError keeps format and size; panelEvent keeps on; setBackend knows webgl", async t => {
+  const { m, events } = await page(t, { consent: true });
+  m.setBackend("WebGL2");
+  m.reportError("export", new RangeError("Invalid array length"), { format: "audio", bytes_mb: 48.6, name: "Avery.wav" });
+  m.reportError("output", new Error("x"), { format: "spreadsheet" });
+  m.panelEvent("ticket", { on: false });
+  const sent = events();
+  assert.ok(sent.every(validEvent), JSON.stringify(sent.filter(e => !validEvent(e))));
+  const exp = sent.find(e => e.event === "error" && e.action === "export");
+  assert.deepEqual([exp.format, exp.bytes_mb, exp.backend, exp.name], ["audio", 49, "webgl", undefined]);
+  assert.equal(sent.find(e => e.action === "output").format, undefined, "an unknown format is dropped");
+  assert.equal(sent.find(e => e.event === "panel").on, false);
+});
+
+test("detailed events carry elapsed_ms, and eight of them still fit one 8 KiB batch", async t => {
+  const clock = { now: 0 };
+  const { m, events } = await page(t, { consent: true, clock });
+  clock.now = 4321;
+  const long = "Fetch failed while loading the local model in a worker after several tries ".repeat(3);
+  for (let i = 0; i < 8; i++) {
+    clock.now += 2001;
+    m.reportError("model_fetch", Object.assign(new Error(long + i), { status: 503 }), { model_id: "kokoro", backend: "webgpu",
+      attempt: 2, fallback: true, asset: "weights", transfer: "stream", format: "audio", bytes_mb: 92, ms: 1000 });
+  }
+  const sent = events();
+  const errors = sent.filter(e => e.event === "error");
+  assert.equal(errors.length, 8);
+  assert.ok(sent.every(e => Number.isInteger(e.elapsed_ms) && validEvent(e)));
+  assert.equal(errors[0].elapsed_ms, 4321 + 2001);
+  assert.ok(errors.every(e => e.err_msg && e.err_msg.length > 100));
+  assert.ok(JSON.stringify(errors).length < 8192, "eight full detailed errors fit in 8 KiB");
+});
+
+test("basic card diagnostics keep asset, transfer and on, and clearDiagnostics empties the local log", async t => {
+  const { m, events } = await page(t, { embedded: true, ua: UA.iosWebview, origin: CLAUDE_ORIGIN });
+  m.connected("Claude", {});
+  m.acceptPanelTicket(TICKET);
+  m.modelTimer("kokoro").mark("fetch_start", { asset: "voice", transfer: "native" });
+  m.reportError("model_fetch", new TypeError("Load failed"), { model_id: "kokoro", asset: "voice", transfer: "native" });
+  m.panelEvent("ticket", { on: true });
+  const sent = events();
+  assert.ok(sent.every(e => e.basic === true && validEvent(e)), JSON.stringify(sent.filter(e => !validEvent(e))));
+  const load = sent.find(e => e.event === "model_load");
+  assert.deepEqual([load.asset, load.transfer], ["voice", "native"]);
+  const error = sent.find(e => e.event === "error");
+  assert.deepEqual([error.asset, error.transfer, error.err_msg], ["voice", "native", undefined]);
+  assert.equal(sent.find(e => e.event === "panel").on, true);
+  assert.ok(m.diagnosticLog().length > 0);
+  m.clearDiagnostics();
+  assert.deepEqual(m.diagnosticLog(), []);
+  m.panelEvent("theme");
+  assert.equal(m.diagnosticLog().length, 1, "the log keeps recording after a clear");
+});

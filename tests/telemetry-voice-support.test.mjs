@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { diagnosticLog } from "../src/ui/metrics.js";
 import { localPreview, synthesisError } from "../src/tools/device-speech.js";
 import { voiceFrame } from "../src/tools/voice-frame.js";
+import { createEngine } from "../src/tools/engine.js";
 import { SpeechQueue } from "../src/tools/voice-stream.mjs";
 import { recordedSpeech } from "../src/tools/voice-samples.js";
 import { errorFields } from "../src/telemetry/vocab.js";
@@ -99,20 +100,55 @@ function fakeFrameDom(t) {
   return { listeners, frames };
 }
 
-test("voice frame reports each handshake failure once with a fixed reason", t => {
-  const { listeners, frames } = fakeFrameDom(t);
+// One frame failure is one error event: the frame passes a fixed code to the
+// engine, which reports it with the model and attempt; the frame reports nothing.
+async function frameFailure(t, fail) {
+  const dom = fakeFrameDom(t);
+  const n = mark();
+  const engine = createEngine("voice", { frame: () => voiceFrame() });
+  const run = engine.run({ text: SECRET });
+  for (let i = 0; i < 20 && !dom.listeners.size; i++) await new Promise(r => setTimeout(r, 0));
+  fail(dom);
+  const error = await run.then(() => null, e => e);
+  // The WebGPU probe is a separate, once-per-page note.
+  const errors = errorsSince(n).filter(e => e.fields.err_code !== "webgpu_unavailable" && e.fields.err_code !== "webgpu_no_adapter");
+  return { error, errors };
+}
+
+test("a blocked voice frame is one error event with its specific code", async t => {
+  const { error, errors } = await frameFailure(t, ({ listeners }) => {
+    listeners.get("securitypolicyviolation")({ effectiveDirective: "frame-src", blockedURI: "https://tooldrawer.app/voice-engine.html" });
+  });
+  assert.equal(error.name, "FrameDenied");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].fields.err_code, "csp_blocked");
+  assert.equal(errors[0].fields.err_name, "FrameDenied");
+  assert.equal(errors[0].fields.model_id, "kokoro");
+  assert.ok(!JSON.stringify(diagnosticLog()).includes("Marigold"));
+  assert.ok(!JSON.stringify(errors).includes("tooldrawer.app"));
+});
+
+test("a voice frame that fails to load names the cause, not just the handshake", async t => {
+  const { error, errors } = await frameFailure(t, ({ frames }) => {
+    frames[0].onerror();
+  });
+  assert.equal(error.name, "VoiceHandshakeError");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].fields.err_code, "fetch_failed");
+  assert.equal(errors[0].fields.err_name, "VoiceHandshakeError");
+});
+
+test("the frame message keeps its shape; the code rides along unenumerated", t => {
+  const { listeners } = fakeFrameDom(t);
   const n = mark();
   const channel = voiceFrame();
   const seen = [];
-  channel.onmessage = ({ data }) => seen.push(data.errorName);
+  channel.onmessage = ({ data }) => seen.push(data);
   listeners.get("securitypolicyviolation")({ effectiveDirective: "frame-src", blockedURI: "https://tooldrawer.app/voice-engine.html" });
-  frames[0].onerror();
-  assert.deepEqual(seen, ["FrameDenied", "VoiceHandshakeError"]);
-  const errors = errorsSince(n);
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0].action, "worker");
-  assert.equal(errors[0].fields.err_code, "csp_blocked");
-  assert.ok(!JSON.stringify(errors).includes("tooldrawer.app"));
+  assert.deepEqual(seen[0], { error: "Voice frame unavailable", errorName: "FrameDenied" });
+  assert.equal(seen[0].errorCode, "csp_blocked");
+  assert.equal(seen[0].errorStage, "worker");
+  assert.equal(errorsSince(n).length, 0);
   channel.terminate();
 });
 

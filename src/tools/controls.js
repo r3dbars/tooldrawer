@@ -1,4 +1,4 @@
-import { outcome, reportError } from "../ui/metrics.js";
+import { outcome, reportError, control } from "../ui/metrics.js";
 import { directoryBuild } from "../edition.js";
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -102,9 +102,19 @@ export function save(blob, name) {
   report("requested", info);
   const a = el("a");
   a.download = name;
-  a.href = URL.createObjectURL(blob);
-  document.body.append(a);
-  a.click();
+  try {
+    a.href = URL.createObjectURL(blob);
+    document.body.append(a);
+    a.click();
+  } catch (err) {
+    // A sandboxed frame can refuse the download outright.
+    const framed = (() => { try { return self !== top; } catch { return false; } })();
+    reportError("export", framed && err?.name === "SecurityError"
+      ? { name: err.name, message: err.message, code: "download_blocked" } : err, info);
+    a.remove();
+    if (a.href) URL.revokeObjectURL(a.href);
+    throw err;
+  }
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   report("browser_started", { ms: Math.min(86400000, Math.max(0, Math.round(performance.now() - start))) });
@@ -176,6 +186,7 @@ export function actions(ctx, area, name) {
   );
   const send = button("Send to chat", async () => {
     if (send.ariaBusy === "true") return;
+    control("host.send_context", { tool: ctx.tool?.id });
     send.ariaBusy = "true";
     send.textContent = "Sending…";
     const text = area.value;
@@ -197,9 +208,12 @@ export function browserLink(app, id) {
   link.href = "https://" + link.textContent;
   link.target = "_blank";
   link.rel = "noopener noreferrer";
+  const toolUrl = link.href;
   link.onclick = async event => {
     if (!app?.getHostCapabilities()?.openLinks) return;
     event.preventDefault();
+    // Callers that reuse this link for another address or tag it count the press themselves.
+    if (link.href === toolUrl && !link.dataset?.tdControl) control("host.open_link", { tool: id });
     try {
       const result = await app.openLink({ url: link.href }, { timeout: 8000 });
       if (!result.isError) return;

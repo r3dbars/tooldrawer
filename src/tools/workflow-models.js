@@ -1,8 +1,7 @@
 import { modelTimer, setBackend } from "../ui/metrics.js";
 
-// Model labels for telemetry. MODEL_IDS has no translation or speaker label
-// yet, so those load as "other".
-export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "other", "speaker-turns": "other" };
+// Model labels for telemetry (MODEL_IDS values). Unlisted types load as "other".
+export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "translate", "speaker-turns": "diarize" };
 const REPORTED = Symbol.for("td.reported");
 
 // Page side. Time one infer() job of a worker model from the status messages

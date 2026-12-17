@@ -134,7 +134,10 @@ test("visualWorker prepares only from cached weights and keeps the compiled mode
     await warm.self.onmessage({ data: { id: "attention", source: sources.attention, image: image() } });
   assert.deepEqual(warm.fetched, []);
   assert.equal(compiled, 1);
-  assert.deepEqual(warm.posted.map((m) => [...m.result]), [[1], [1]]);
+  // Load-progress messages ride alongside results; prepare still only reads the cache.
+  assert.ok(warm.posted.some((m) => m.load === "cache_hit"));
+  assert.ok(!warm.posted.some((m) => m.load === "fetch_start" || "fail" in m || "error" in m));
+  assert.deepEqual(warm.posted.filter((m) => "result" in m).map((m) => [...m.result]), [[1], [1]]);
 });
 
 test("workflowModels blocks model downloads while preparing and reuses the pipeline", async () => {

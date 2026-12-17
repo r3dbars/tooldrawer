@@ -1,14 +1,15 @@
-import { reportError } from "../ui/metrics.js";
-
-// Fixed reasons for each handshake failure. The engine only sees errorName,
-// so report the specific cause here, once per frame.
+// A fixed code for each handshake failure. errorName drives what the person
+// sees; the code tells telemetry which of the causes it was. The engine reads
+// errorCode and errorStage from the message (workerError) and reports the
+// failure once, with the model and attempt. Nothing is reported here, so one
+// failure is one error event.
 const FAILURES = {
-  denied: ["Voice frame blocked by frame-src", "csp_blocked"],
-  proof: ["Voice frame proof did not match", "sandbox_blocked"],
-  compile: ["Voice frame could not compile WebAssembly", "wasm_compile", "CompileError"],
-  start: ["Voice frame did not start", "worker_failed"],
-  message: ["Voice frame message could not be read", "worker_failed", "DataCloneError"],
-  load: ["Voice frame failed to load", "fetch_failed"],
+  denied: "csp_blocked",
+  proof: "sandbox_blocked",
+  compile: "wasm_compile",
+  start: "worker_failed",
+  message: "worker_failed",
+  load: "fetch_failed",
 };
 
 // Sandboxed chats can give the child an opaque origin, even when its HTTPS
@@ -24,7 +25,7 @@ export function voiceFrame() {
   const nonce = opaque ? crypto.getRandomValues(new Uint32Array(4)).join("-") : "";
   frame.src = origin + "/voice-engine.html" + (opaque ? "#" + nonce : "");
   const { port1, port2 } = new MessageChannel();
-  let connected = false, reported = false;
+  let connected = false;
   const channel = {
     postMessage(message) {
       if (!connected) throw new Error("Voice frame did not confirm the connection");
@@ -38,14 +39,13 @@ export function voiceFrame() {
     },
   };
   function blocked(errorName, reason) {
-    if (!reported && reason) {
-      reported = true;
-      try {
-        const [message, code, name] = FAILURES[reason];
-        reportError("worker", Object.assign(new Error(message), { code }, name ? { name } : {}), { tool: "voice" });
-      } catch {}
-    }
-    channel.onmessage?.({ data: { error: "Voice frame unavailable", errorName } });
+    const data = { error: "Voice frame unavailable", errorName };
+    // Not enumerable: the frame protocol's message shape stays the same.
+    Object.defineProperties(data, {
+      errorCode: { value: FAILURES[reason] },
+      errorStage: { value: "worker" },
+    });
+    channel.onmessage?.({ data });
   }
   function violation(event) {
     if (event.effectiveDirective === "frame-src" && event.blockedURI.startsWith(origin)) blocked("FrameDenied", "denied");

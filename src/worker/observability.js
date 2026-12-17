@@ -4,7 +4,7 @@ import { intentCategories } from "../tools/intent-category.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
-  HOST_APPS, GPU_VENDORS, VOICE_IDS, isScrubbedMessage, errorName, classifyError,
+  HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, isScrubbedMessage, errorName, classifyError,
 } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 
@@ -439,7 +439,7 @@ const options = {
   requested: ["auto", "fast", "small", "quick", "recording"],
   execution: ["main", "worker", "bridge", "unknown"],
   player: ["device", "media", "stream", "web_audio"],
-  backend: ["javascript", "webgpu", "wasm", "other"],
+  backend: BACKENDS,
   stage: ["load", "read", "decode", "infer", "output", "work"],
   problem: ["compile", "abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
   format: ["audio", "video", "image", "text", "application", "other"],
@@ -450,6 +450,9 @@ const options = {
   host_app: HOST_APPS,
   gpu_vendor: GPU_VENDORS,
   voice_id: VOICE_IDS,
+  // Which model file and how it arrived (model_load and error events).
+  asset: ASSET_KINDS,
+  transfer: TRANSFER_KINDS,
 };
 const binary = new Set([
   "basic",

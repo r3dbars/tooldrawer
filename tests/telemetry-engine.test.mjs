@@ -253,3 +253,36 @@ test("cachedModel notes a miss, a damaged entry and a failed write without chang
   assert.deepEqual(notes.map(n => n.kind + ":" + n.stage + ":" + (n.err?.code ?? "")),
     ["error:model_verify:hash_mismatch", "model_load:cache_miss:", "error:model_cache:quota_exceeded"]);
 });
+
+test("a frame failure keeps its worker stage, carries the tool and is marked reported", async t => {
+  const log = capture(t);
+  harness(t, () => {}, { gpu: null });
+  const frame = async () => {
+    const port = { postMessage() {}, terminate() {} };
+    const data = { error: "Voice frame unavailable", errorName: "FrameDenied" };
+    Object.defineProperties(data, { errorCode: { value: "csp_blocked" }, errorStage: { value: "worker" } });
+    setTimeout(() => port.onmessage({ data }), 0);
+    return port;
+  };
+  await assert.rejects(createEngine("voice", { frame }).run(voice), error => {
+    assert.equal(error.stage, "worker");
+    assert.equal(error[Symbol.for("td.reported")], true);
+    return true;
+  });
+  const errors = log.errors();
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].action, "worker");
+  assert.equal(errors[0].fields.err_code, "csp_blocked");
+  assert.equal(errors[0].fields.tool, "voice");
+});
+
+test("a tool option labels the engine's load timeline and errors", async t => {
+  const log = capture(t);
+  harness(t, w => w.reply({ error: "Model download failed with HTTP 403", errorStatus: 403, errorStage: "model_fetch" }), { gpu: null });
+  await assert.rejects(createEngine("transcribe", { tool: "youtube" }).run(new Float32Array(4)));
+  for (const e of log.entries.filter(e => e.event === "model_load" || e.event === "error")) assert.equal(e.fields.tool, "youtube", e.event + ":" + e.action);
+  // Without the option a transcribe engine sends no tool.
+  const before = log.entries.length;
+  await assert.rejects(createEngine("transcribe").run(new Float32Array(4)));
+  for (const e of log.entries.slice(before)) assert.equal(e.fields.tool, undefined);
+});

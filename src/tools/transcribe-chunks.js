@@ -1,4 +1,4 @@
-import { classifyError } from "../telemetry/vocab.js";
+import { classifyError, ERROR_STAGES } from "../telemetry/vocab.js";
 
 // Cut near pauses so the recognizer rarely gets half a word. Keep at least
 // two seconds for the final segment and prefer the latest equally quiet gap.
@@ -34,7 +34,10 @@ const FETCH_CODES = new Set(["fetch_failed", "offline", "cors_blocked", "csp_blo
   "dns_failed", "tls_failed", "stalled", "timeout", "blocked_by_client", "module_load_failed", "decompress_failed"]);
 
 // Where a speech model load failed: storage, integrity, download or session.
+// The engine tags its errors with the exact stage; that wins, so a second
+// report of the same error matches the engine's and is deduplicated.
 export function loadFailureStage(err) {
+  if (ERROR_STAGES.includes(err?.stage)) return err.stage;
   const code = classifyError(err);
   if (CACHE_CODES.has(code)) return "model_cache";
   if (VERIFY_CODES.has(code)) return "model_verify";

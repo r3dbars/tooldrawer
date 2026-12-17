@@ -4,6 +4,10 @@
 // setup hosts, copy, install links, tour start/skip/replay/complete, search)
 // are not repeated here.
 export default [
+  "home.clip_cut",
+  "home.clip_play",
+  "home.clip_save",
+  "home.clip_undo",
   "home.demo_amount",
   "home.demo_connect",
   "home.demo_csv",

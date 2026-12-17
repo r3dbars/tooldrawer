@@ -278,13 +278,28 @@ test("the page forwards records through metrics, drops unknown fields and scrubs
   ], { tool: "voice", attempt: 2 });
   const added = diagnosticLog().slice(before);
   assert.deepEqual(added.map(e => [e.event, e.action]), [["model_load", "fetch_done"], ["model_load", "failed"], ["error", "model_fetch"]]);
-  assert.deepEqual(added[0].fields, { tool: "voice", attempt: 2, ms: 813, fetch_ms: 812, bytes_mb: 92.4, cache: false, backend: "javascript", model_id: "kokoro" });
+  assert.deepEqual(added[0].fields, { tool: "voice", attempt: 2, ms: 813, fetch_ms: 812, bytes_mb: 92.4, cache: false, backend: "javascript", asset: "weights", model_id: "kokoro" });
   assert.equal(added[1].fields.err_code, "http_403");
   assert.equal(added[1].fields.status, 403);
   const error = added[2].fields;
   assert.equal(error.err_code, "fetch_failed");
   assert.equal(error.fallback, true);
   assert.equal(error.model_id, "kokoro");
+  assert.equal(error.asset, "weights");
   assert.ok(!/example|avery/i.test(error.err_msg), "the message is scrubbed before it is kept");
   assert.doesNotThrow(() => forwardTd(undefined));
+});
+
+test("forwarded records keep asset, transfer and the webgl backend as fixed labels", () => {
+  const before = diagnosticLog().length;
+  forwardTd([
+    { type: "td", kind: "model_load", model_id: "kokoro", stage: "fallback", ms: 4,
+      fields: { backend: "webgl", fallback: true, asset: "runtime", transfer: "native" }, err: { name: "Error", code: "webgl_context_lost" } },
+    // A different stage than the earlier test, so the 2 s error dedupe does not drop it.
+    { type: "td", kind: "error", model_id: "kokoro", stage: "model_cache",
+      fields: { asset: "avery-notes.txt", transfer: "gzip", bytes_mb: 12.3 }, err: { name: "TypeError", msg: "Load failed" } },
+  ], { tool: "voice" });
+  const [load, error] = diagnosticLog().slice(before);
+  assert.deepEqual([load.fields.backend, load.fields.asset, load.fields.transfer, load.fields.err_code], ["webgl", "runtime", "native", "webgl_context_lost"]);
+  assert.deepEqual([error.fields.asset, error.fields.transfer, error.fields.bytes_mb], ["other", "gzip", 12]);
 });

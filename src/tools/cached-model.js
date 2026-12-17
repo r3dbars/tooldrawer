@@ -4,9 +4,14 @@
 // `note` (optional) receives bounded {type:"td"} notes in the shape engine.js
 // forwards: a cache_hit or cache_miss mark and storage errors this function
 // swallows. No imports, so a worker can pass `m => self.postMessage(m)`.
+// Cache hit or miss: exactly one model_load note per call has stage
+// "cache_hit" or "cache_miss" and `fields.cache` true or false, so a caller
+// learns it with `n => n.kind === "model_load" && "cache" in n.fields && (hit = n.fields.cache)`.
+// A miss is also noted when the Cache API is unavailable. The return value is
+// always the model bytes.
 export async function cachedModel(key, integrity, size, signal, load, bucket = "tooldrawer-compact-v1", note) {
   signal?.throwIfAborted();
-  const tell = stage => { try { note?.({ type: "td", kind: "model_load", stage, fields: {} }); } catch {} };
+  const tell = hit => { try { note?.({ type: "td", kind: "model_load", stage: hit ? "cache_hit" : "cache_miss", fields: { cache: hit } }); } catch {} };
   const failed = (stage, error, code) => {
     try {
       note?.({ type: "td", kind: "error", stage, fields: {}, err: {
@@ -26,7 +31,10 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
     if (bytes.length !== size) throw Error("Model download incomplete");
     return bytes;
   }
-  if (!cache) return download();
+  if (!cache) {
+    tell(false);
+    return download();
+  }
 
   async function read() {
     try {
@@ -54,7 +62,7 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
 
   const hit = await read();
   signal?.throwIfAborted();
-  tell(hit ? "cache_hit" : "cache_miss");
+  tell(!!hit);
   if (hit) return hit;
   // Two cards opening concurrently should download once. A denied lock
   // falls back to an ordinary load, never retry an error from the loader.

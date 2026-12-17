@@ -8,5 +8,6 @@ export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch
       </span>
     </button>`;
 
-export const soundSwitch = `<button type="button" id="sound" data-td-control="extras.sound" aria-pressed="false" aria-label="Sound effects"><span>Sound effects</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
+// setupSound in sfx.js counts presses as "extras.sound" with the new state, so this button has no tag.
+export const soundSwitch = `<button type="button" id="sound" aria-pressed="false" aria-label="Sound effects"><span>Sound effects</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
 <path class="waves" d="M15 9q3 3 0 6m3-9q6 6 0 12"/><path class="mute" d="m16 10 5 5m0-5-5 5"/></svg></button>`;

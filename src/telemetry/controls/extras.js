@@ -17,6 +17,7 @@ export default [
   "extras.add_open_claude",
   "extras.drawer_play",
   "extras.home_mark",
+  // Sound effects toggle; sfx.js setupSound emits it with on.
   "extras.sound",
   "extras.tab_choose",
   "extras.tab_discard",

@@ -4,16 +4,17 @@
 // passes each one through the same bounded metrics calls as its own events.
 // Anything unexpected is dropped. This never throws into the caller.
 import { metric, reportError, setBackend } from "../../ui/metrics.js";
-import { MODEL_STAGES, ERROR_STAGES, MODEL_IDS, errorFields } from "../../telemetry/vocab.js";
+import { MODEL_STAGES, ERROR_STAGES, MODEL_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, errorFields } from "../../telemetry/vocab.js";
 
 const INTS = {
   ms: 86400000, fetch_ms: 86400000, verify_ms: 86400000, decode_ms: 86400000, session_ms: 86400000,
   first_infer_ms: 86400000, load_ms: 86400000, attempt: 10, bytes_mb: 1024,
 };
 const FLAGS = ["cache", "fallback"];
-const BACKENDS = ["javascript", "webgpu", "wasm"];
 const TOOL = /^[a-z][a-z0-9_]{0,31}$/;
-// Worker records skip modelTimer, so keep a budget of their own per page.
+// Worker records already carry worker-timed stages and totals, so they skip
+// modelTimer (which would re-time totals on the page clock) and keep a budget
+// of their own per page.
 let budget = 120;
 
 // Rebuild an error the classifiers can read: name, reason, status, message.
@@ -35,7 +36,10 @@ function bounded(fields, context) {
     if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(INTS[k], Math.max(0, k === "bytes_mb" ? Math.round(v * 10) / 10 : Math.round(v)));
   }
   for (const k of FLAGS) if (typeof f[k] === "boolean") out[k] = f[k];
-  if (BACKENDS.includes(f.backend)) out.backend = f.backend;
+  if (BACKENDS.includes(f.backend) && f.backend !== "other") out.backend = f.backend;
+  // Which file and how it arrived: fixed labels, anything else is "other".
+  if (typeof f.asset === "string") out.asset = ASSET_KINDS.includes(f.asset) ? f.asset : "other";
+  if (typeof f.transfer === "string") out.transfer = TRANSFER_KINDS.includes(f.transfer) ? f.transfer : "other";
   return out;
 }
 
@@ -53,8 +57,8 @@ function forwardOne(r, context) {
     if (r.stage === "ready" && fields.backend) setBackend(fields.backend);
   } else if (r.kind === "error" && ERROR_STAGES.includes(r.stage)) {
     budget--;
-    const { tool, attempt, backend, fallback } = bounded(r.fields, context);
-    reportError(r.stage, rebuild(r.err), { tool, attempt, backend, fallback, model_id });
+    const { tool, attempt, backend, fallback, asset, transfer, bytes_mb } = bounded(r.fields, context);
+    reportError(r.stage, rebuild(r.err), { tool, attempt, backend, fallback, model_id, asset, transfer, bytes_mb });
   }
 }
 

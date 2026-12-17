@@ -14,7 +14,6 @@ export default [
   "app.library",
   "app.page_drop",
   "app.page_paste",
-  "app.switcher",
   "app.switcher_key",
   "app.voice_mode",
 ];

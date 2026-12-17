@@ -154,3 +154,27 @@ test("the workflow worker sends the real error name and the stage that failed", 
   await prep.self.onmessage({ data: { type: "handwriting", prepare: true } });
   assert.deepEqual(prep.posted, []);
 });
+
+test("cachedModel tells a caller whether the model came from the cache, without changing the bytes", async (t) => {
+  const { cachedModel } = await import("../src/tools/cached-model.js");
+  const bytes = new Uint8Array([4, 5, 6]);
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const integrity = "sha256-" + btoa(String.fromCharCode(...hash));
+  const store = new Map();
+  const cache = { match: async (k) => store.get(k)?.clone(), delete: async (k) => store.delete(k), put: async (k, r) => void store.set(k, r) };
+  const old = Object.getOwnPropertyDescriptor(globalThis, "caches");
+  t.after(() => (old ? Object.defineProperty(globalThis, "caches", old) : delete globalThis.caches));
+  const learn = async () => {
+    let cached;
+    const note = (n) => n.kind === "model_load" && "cache" in n.fields && (cached = n.fields.cache);
+    const out = await cachedModel("k", integrity, 3, undefined, async () => bytes, "test", note);
+    assert.deepEqual([...out], [4, 5, 6]);
+    return cached;
+  };
+  Object.defineProperty(globalThis, "caches", { configurable: true, value: { open: async () => cache } });
+  assert.equal(await learn(), false);
+  assert.equal(await learn(), true);
+  // No Cache API: the bytes still load and count as a miss.
+  Object.defineProperty(globalThis, "caches", { configurable: true, value: undefined });
+  assert.equal(await learn(), false);
+});

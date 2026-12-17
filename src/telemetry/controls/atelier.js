@@ -2,7 +2,7 @@
 // Owned by one instrumentation slice. Keep sorted. Max 63 chars, [a-z0-9_.].
 // Covers the homepage shell (src/ui/atelier/in-chat.html, home.html), the search
 // dialog (chat-search.js, home.client.js), the ?atelier=1 samples (home.client.js,
-// walk.js), the tool page Actions menu (craft/commands.js) and /tools keyboard
+// walk.js), the story page script (public/in-chat/page.js), the tool page Actions menu (craft/commands.js) and /tools keyboard
 // travel (craft/directory.js). See docs/telemetry.md for the fields each sends.
 export default [
   "atelier.actions_choose",
@@ -13,7 +13,11 @@ export default [
   "atelier.add_hero",
   "atelier.all_tools",
   "atelier.back_to_top",
+  "atelier.chapter_link",
   "atelier.chat_demo",
+  "atelier.composer_edit",
+  "atelier.composer_file",
+  "atelier.composer_send",
   "atelier.device_info",
   "atelier.directory_search_clear",
   "atelier.directory_search_shortcut",
@@ -26,13 +30,17 @@ export default [
   "atelier.footer_support",
   "atelier.footer_terms",
   "atelier.footer_tools",
+  "atelier.footer_wave",
   "atelier.frame_open_tool",
+  "atelier.menu",
   "atelier.nav_docs",
   "atelier.nav_email",
   "atelier.nav_privacy",
   "atelier.nav_tools",
   "atelier.nav_tour",
+  "atelier.pip",
   "atelier.rail_open_tool",
+  "atelier.rail_stop",
   "atelier.replay_opening",
   "atelier.sample_choose",
   "atelier.sample_clean",

@@ -184,6 +184,39 @@ test("unreadable and undecodable files report the browser's error and keep the r
   assert.equal(find(entries, "error", "input_decode")[0].fields.err_name, "Error");
 });
 
+test("decode failures are marked reported so the drawer does not report the replacement again", async () => {
+  const REPORTED = Symbol.for("td.reported");
+  // A different browser error than the test above, so the 2 s dedupe does not hide it.
+  decodeAs(null, new DOMException("The codec is not supported", "NotSupportedError"));
+  const entries = await logged(async () => {
+    const error = await mono(new File([new Uint8Array(4)], "fictional.m4a"), 48000).then(() => null, (e) => e);
+    assert.equal(error.name, "EncodingError");
+    assert.match(error.message, /No readable audio track/);
+    assert.equal(error[REPORTED], true);
+  });
+  const errors = find(entries, "error");
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].fields.err_name, "NotSupportedError");
+
+  globalThis.OfflineAudioContext = class {
+    decodeAudioData() { return Promise.resolve({ numberOfChannels: 0, length: 0, getChannelData() {} }); }
+  };
+  const empty = await mono(new File([], "fictional-empty.wav"), 48000).then(() => null, (e) => e);
+  assert.equal(empty[REPORTED], true);
+});
+
+test("a blocked play in sound.js uses the shared player classification", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../src/tools/sound.js", import.meta.url), "utf8");
+  const body = source.slice(source.indexOf("function play(media)"), source.indexOf("const CLEAN"));
+  assert.match(body, /playFailed\(e\)/);
+  assert.doesNotMatch(body, /reportError\(/);
+  const { playFailed } = await import("../src/tools/transport.js");
+  const sent = [];
+  playFailed(new DOMException("play() blocked", "NotAllowedError"), (stage, err) => sent.push([stage, err.code]));
+  assert.deepEqual(sent, [["playback", "autoplay_blocked"]]);
+});
+
 test("a denoiser crash mid-file reports model_infer; stopping the run reports nothing", async () => {
   globalThis.__loadNoise = () => noiseModel();
   globalThis.__failFrame = 3;

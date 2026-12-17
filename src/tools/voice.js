@@ -90,6 +90,9 @@ function noise(i, s) {
 // Telemetry stage for a failed load or run. The original error decides it,
 // before modelError() turns it into a sentence for the person.
 const FRAME_ERRORS = ["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"];
+// An error someone already reported (the convention studio.js uses). One
+// failure is one error event, even when it reaches several catch blocks.
+const REPORTED = Symbol.for("td.reported");
 export function voiceFailStage(err, phase) {
   try {
     if (ERROR_STAGES.includes(err?.stage)) return err.stage;
@@ -248,7 +251,9 @@ export function createVoiceTool({
       ...(playT !== from ? { direction: playT > from ? "forward" : "backward" } : {}) });
   }
   function failed(stage, err, extra) {
+    if (err?.[REPORTED]) return;
     reportError(stage, err, { tool: "voice", model_id: modelId(), backend: knownBackend, ...extra });
+    try { if (err && typeof err === "object") err[REPORTED] = true; } catch {}
   }
   function drained() {
     if (!stream) return;

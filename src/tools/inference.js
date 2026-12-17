@@ -4,19 +4,23 @@ import { installDelivery } from "./delivery.js";
 import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
 import { reportError } from "../ui/metrics.js";
-import { ERROR_STAGES } from "../telemetry/vocab.js";
+import { ERROR_CODES, ERROR_STAGES } from "../telemetry/vocab.js";
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
 const MODEL_OF = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
   upscale: "upscale", trace: "vision", erase: "vision", handwriting: "ocr" };
 const modelOf = type => MODEL_OF[type] || "other";
 const report = (stage, error, data) => { try { reportError(stage, error, data); } catch {} };
-// A worker's error with the fixed fields it sent. The message is unchanged.
-function workerError(data) {
+// A worker's error with the fixed fields it sent (name, stage, status, code).
+// Workers spell them errorStage/errorStatus/errorCode or stage/status/code.
+// The message is unchanged.
+export function workerError(data) {
   const error = Object.assign(new Error(data.error), { name: data.errorName || "Error" });
   try {
-    if (ERROR_STAGES.includes(data.errorStage)) error.stage = data.errorStage;
-    if (Number.isInteger(data.errorStatus)) error.status = data.errorStatus;
+    const stage = data.errorStage ?? data.stage, status = data.errorStatus ?? data.status, code = data.errorCode ?? data.code;
+    if (ERROR_STAGES.includes(stage)) error.stage = stage;
+    if (Number.isInteger(status)) error.status = status;
+    if (ERROR_CODES.includes(code)) error.code = code;
   } catch {}
   return error;
 }
@@ -48,8 +52,10 @@ export function joinWindow(words, windowWords, boundary) {
 }
 
 function inference(model) {
-  let loading;
+  let loading, ready = false;
   self.onmessage = async ({ data: { type, input, first, length, cached } }) => {
+    // The fixed stage a failure happened in: loading the pipeline, or running it.
+    let stage = ready ? "model_infer" : "model_fetch";
     try {
       // A helper worker only reads weights that another worker already saved.
       if (cached) self.onlyCachedModels = true;
@@ -83,6 +89,8 @@ function inference(model) {
           },
         );
       })());
+      ready = true;
+      stage = "model_infer";
       if (photo) {
         self.postMessage({ status: "Separating subject…" });
         const [image] = await pipe([input]);
@@ -105,7 +113,7 @@ function inference(model) {
         self.postMessage({ result: windowWords });
       }
     } catch (e) {
-      self.postMessage({ errorName: e.name, error: e.message || "The local model stopped." });
+      self.postMessage({ errorName: e.name, errorStage: stage, error: e.message || "The local model stopped." });
     }
   };
 }

@@ -1,13 +1,13 @@
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult } from "./controls.js";
-import { begin, metric, outcome, reportError, modelTimer, control as tdControl } from "../ui/metrics.js";
+import { begin, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { speechCuts, loadFailureStage, decodeFailure } from "./transcribe-chunks.js";
+import { speechCuts, decodeFailure } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./asset-base.js";
 import { resetPicker, save } from "./controls.js";
@@ -75,7 +75,7 @@ export function createTranscribeTool({
   let lastFilename = "";
   let recorder = null;
   let recStream = null;
-  const engine = createEngine("transcribe");
+  const engine = createEngine("transcribe", { tool: "transcribe" });
   let helpers = [];
   let job, micTimer, failedTake;
   let micRevision = 0;
@@ -631,9 +631,9 @@ export function createTranscribeTool({
     const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,...extra});
     const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
-    // Speech model load stages for this run, and whether a failure was already
-    // reported where it happened.
-    let loading = null, fetching = false, loaded = false, firstInfer = false, reported = false;
+    // Whether a failure was already reported where it happened. The engine
+    // times the speech model load and reports its own failures.
+    let reported = false;
     const fromSample = !source;
     const take = kind ? { blob: source, name: filename, kind } : null;
     const current = job = new AbortController(), mine = helpers = [];
@@ -727,7 +727,7 @@ export function createTranscribeTool({
       let assist = () => {
         assist = () => {};
         for (let n = helperCount(queue.length - 1); n--;) {
-          const helper = createEngine("transcribe");
+          const helper = createEngine("transcribe", { tool: "transcribe" });
           mine.push(helper);
           helper.warm(true).then(() => helper.ready && job === current && work(helper))
             .catch(err => reportError("run", err, { ...speech, fallback: true }));
@@ -751,27 +751,8 @@ export function createTranscribeTool({
           const seconds = slice.length / TARGET_SR;
           let began = performance.now(), res;
           stats.stage = engine.ready ? "infer" : "load";
-          // Time each stage of a cold speech model load on the main engine.
-          if (main && !engine.ready && !loading) {
-            loading = modelTimer("moonshine", { backend: "wasm" });
-            loading.mark("start", { tool: toolId });
-          }
           try {
             res = await eng.run(slice, main ? event => {
-              if (loading && !firstInfer) {
-                if (event.phase === "download" && event.mb && !fetching) {
-                  fetching = true;
-                  loading.mark("fetch_start", { tool: toolId });
-                } else if (event.phase === "fallback") loading.mark("fallback", { tool: toolId, backend: "wasm", fallback: true });
-                else if (event.phase === "ready" && !loaded) {
-                  loaded = true;
-                  // The worker reports ready once the session exists. Bytes
-                  // over the network mean the weights were not cached.
-                  const mb = Math.round(event.mb || stats.mb || 0);
-                  loading.mark("session_created", { tool: toolId, ...(mb && { bytes_mb: mb }) });
-                  loading.done({ tool: toolId, ...(event.transfer_kb > 0 && { cache: false }) });
-                }
-              }
               if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
               if(event.phase === "ready") {
                 stats.stage = "infer";
@@ -791,25 +772,19 @@ export function createTranscribeTool({
               }
             } : undefined);
           } catch (error) {
-            if (job !== current) loading?.mark("cancelled", { tool: toolId });
-            else if (main && loading && !loaded) {
-              loading.fail(error, loadFailureStage(error), { tool: toolId });
+            // The engine already reported this failure (model_load failed
+            // with its stage during a cold load, else the error itself) and
+            // marks a cancel. Main and helper engines both report.
+            if (main) {
               reported = true;
-            } else {
-              reportError("model_infer", error, { ...speech, ...(!main && { fallback: true }) });
-              reported = main;
+              throw error;
             }
-            if (main) throw error;
             // A failed helper returns its chunk to the main engine.
             return queue.unshift(i);
           } finally {
             if (!main) wake?.();
           }
           if (job !== current) return;
-          if (main && loaded && !firstInfer) {
-            firstInfer = true;
-            loading.mark("first_infer", { tool: toolId });
-          }
           stats.execution = engine.execution;
           compute += performance.now()-began;
           processed += seconds;

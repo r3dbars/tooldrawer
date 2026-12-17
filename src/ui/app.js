@@ -1,6 +1,6 @@
 import { transcribe as transcriptIcon } from "./atelier/icons.json";
 import { browseTools } from "./browse-tools.js";
-import { opened, startMetrics, metric, outcome, reporting, reportError, control, panelEvent } from "./metrics.js";
+import { opened, startMetrics, metric, outcome, reporting, reportError, control } from "./metrics.js";
 import { classifyError } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { assetBase } from "../tools/asset-base.js";
@@ -80,6 +80,20 @@ const toolIcon = id => {
 // rejects while restoring a handoff or clearing storage is a storage failure.
 const loadStage = (err, other = "ui") => classifyError(err) === "module_load_failed" ? "network" : other;
 const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
+// handoff.js reports its own storage failures, so only a chunk that failed to load is reported here.
+const chunkFailed = (err) => { if (classifyError(err) === "module_load_failed") reportError("network", err); };
+// Same classification as reportHostError in host-input.js, which only the panel loads.
+function hostFailed(err, data) {
+  try {
+    const message = typeof err?.message === "string" ? err.message : "";
+    const code = err == null ? "host_refused"
+      : err.code === -32001 || /timed? ?out/i.test(message) ? "host_timeout"
+      : err.code === -32601 || /method not found|not supported|unsupported/i.test(message) ? "host_unsupported"
+      : undefined;
+    reportError("host", !code ? err : err ? { name: err.name, message, status: err.status, code }
+      : { name: "Error", message: "Host refused the request", code }, data);
+  } catch {}
+}
 
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -148,10 +162,11 @@ async function sendSilentContext({ summary, structured }) {
       ...(formats.text && { content: [{ type: "text", text: summary }] }),
       ...(formats.structuredContent && { structuredContent: structured }),
     }, { timeout: 15000 });
+    if (result.isError) hostFailed(null, { tool: state.activeTab });
     report(result.isError ? "context_failed" : "context_sent");
     return !result.isError;
   } catch (err) {
-    reportError("host", err, { tool: state.activeTab });
+    hostFailed(err, { tool: state.activeTab });
     report("context_failed");
     return false;
   }
@@ -332,6 +347,7 @@ function ensureTool(id) {
       },
       openLocal(id, payload) {
         metric("action_taken","handoff",{tool:id});
+        control("host.handoff_tool", { tool: id });
         const finish = () => {
           setActiveTab(id, true);
           const target = state.mountedTools.get(id);
@@ -342,17 +358,18 @@ function ensureTool(id) {
           }
           else target.applyInput(payload);
         };
-        if (!toolById(id)?.mount && !state.mountedTools.has(id)) loadTool(id).then(finish, lazyFailed(id));
+        if (!toolById(id)?.mount && !state.mountedTools.has(id)) loadTool(id).then(finish, lazyFailed(id, "panel"));
         else finish();
       },
       onOpenInVoice: !toolById("voice") ? null : (text) => {
         metric("action_taken","handoff",{tool:"voice"});
+        control("host.handoff_voice");
         const finish = () => {
           setActiveTab("voice", false);
           state.mountedTools.get("voice")?.applyInput?.({ text });
           document.getElementById("v-playBtn")?.focus();
         };
-        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice"));
+        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice", "panel"));
         else finish();
       },
       isConnected: canSendContext,
@@ -730,7 +747,7 @@ async function clearDownloads(button) {
     for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
     await Promise.all([
       deletion,
-      import("./handoff.js").then(m => m.takeAudio(null, true)).catch(lazyFailed(null, "storage")),
+      import("./handoff.js").then(m => m.takeAudio(null, true)).catch(chunkFailed),
       import("./clear-ocr.js").then(m => m.clearOCR()).catch(err => { denied = true; lazyFailed(null, "storage")(err); }),
     ]);
     await refreshCacheInfo();
@@ -818,8 +835,8 @@ function setupDrawer() {
 
   drawerBrowse.addEventListener("click", () => control("app.drawer_browse"));
 
+  // The header tags this button as extras.tool_switch; don't count the press twice.
   switchBtn.addEventListener("click", () => {
-    control("app.switcher", { on: !state.drawerOpen });
     if (state.drawerOpen) closeDrawer();
     else openDrawer(switchBtn);
   });
@@ -1067,11 +1084,11 @@ function setupStandalone(installAddDialog) {
     const tool = state.mountedTools.get("transcribe");
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
     import("./handoff.js").then(m => m.pickupAudioHandoff(token, state, tool)).catch(err => {
-      lazyFailed("transcribe", "storage")(err);
+      lazyFailed("transcribe", "panel")(err);
       tool?.handoffFailed();
     });
   } else {
-    const sweep = () => void import("./handoff.js").then(m => m.takeAudio()).catch(lazyFailed(null, "storage"));
+    const sweep = () => void import("./handoff.js").then(m => m.takeAudio()).catch(chunkFailed);
     if (typeof requestIdleCallback === "function") requestIdleCallback(sweep, { timeout: 2500 });
     else setTimeout(sweep, 1500);
   }
@@ -1130,9 +1147,6 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
     reportError(loadStage(err, "network"), err, { tool: route.id });
     throw err;
   }
-  // A panel bundle opened as its own document (not framed by a host) runs the
-  // web shell. Restricted vs full is decided by the host handshake elsewhere.
-  if (typeof __SITE_BUILD__ === "undefined" && app && !embedded) panelEvent("mode", { mode: "standalone" });
   setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
   state.activeTab = route.id;
   setActiveTab(route.id, false, { updateUrl: false });

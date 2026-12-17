@@ -4,7 +4,8 @@ import { directoryBuild } from "../edition.js";
 
 import { watchPressure } from "./pressure.js";
 import { returnBand } from "./return-band.js";
-import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS } from "../telemetry/vocab.js";
+import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 
@@ -226,22 +227,24 @@ function send(event, action, data) {
   if (!visit) return false;
   try {
     if (context.backend || context.gpu_vendor) data = { ...context, ...data };
+    // Every event carries its offset into the view, so a timeline needs no batch time.
+    const elapsed_ms = Math.min(86400000, Math.max(0, Math.round(performance.now() - viewStart)));
     // An independent allowlist keeps new fields and interaction events opt-in.
     if (typeof __SITE_BUILD__ === "undefined" && basic) {
       if (!["run_started","run_finished","voice_load","playback","issue","lifecycle","export","error","model_load","panel"].includes(event) &&
           !(event === "host" && ["connected","failed","launch_failed"].includes(action))) return false;
-      const fields = {basic:true, elapsed_ms:Math.min(86400000,Math.max(0,Math.round(performance.now()-viewStart))), platform:device.platform, app_build:device.app_build,
+      const fields = {basic:true, elapsed_ms, platform:device.platform, app_build:device.app_build,
         device_class:device.device_class, gpu:device.gpu, worker:device.worker,
         cores:device.cores || undefined, ram:device.ram || undefined, host_app:device.host_app, os_major:device.os_major};
       for (const k of ["tool","run","stage","problem","backend","execution","player","ms","load_ms","load_pct","stall_ms","fallback","warm","cache",
         "first_ms","generation_pct","compute_ms","download_ms","init_ms","decode_ms","encode_ms","stalls","rate_pct","audio_s",
         "position_s","direction","jump_s","blocked_ms","long_tasks","heap_pct","hidden","format","reused",
         "err_name","err_code","status","model_id","attempt","online","fetch_ms","verify_ms","session_ms","first_infer_ms",
-        "mode","handshake_ms","gpu_vendor"])
+        "mode","handshake_ms","gpu_vendor","asset","transfer","on"])
         if (data[k] !== undefined) fields[k] = data[k];
       if (event === "voice_load") fields.mb = data.mb;
       data = fields;
-    }
+    } else data = { ...data, elapsed_ms };
     queue.push({
       tool,
       client,
@@ -283,6 +286,11 @@ function record(event, action, data, sent) {
 }
 
 export const diagnosticLog = () => log.slice();
+
+// Empty the local log. Reporting and budgets are unchanged.
+export function clearDiagnostics() {
+  log.length = 0;
+}
 
 export function onDiagnostic(fn) {
   if (typeof fn === "function") listeners.add(fn);
@@ -329,6 +337,8 @@ const enums = {
   direction: ["forward", "backward"], mode: PANEL_MODES, host_app: HOST_APPS, gpu_vendor: GPU_VENDORS, model_id: MODEL_IDS,
   requested: ["auto", "fast", "small", "quick", "recording"],
   model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
+  asset: ASSET_KINDS, transfer: TRANSFER_KINDS,
+  format: ["audio", "video", "image", "text", "application", "other"],
 };
 
 // Keep only allowlisted keys with the expected shape. Drops anything else.
@@ -352,7 +362,7 @@ function clean(data, keys) {
 function backendLabel(v) {
   if (typeof v !== "string" || !v) return undefined;
   v = v.toLowerCase();
-  return v === "webgpu" || v === "wasm" || v === "javascript" ? v : v === "js" ? "javascript" : "other";
+  return v === "js" ? "javascript" : v === "webgl2" ? "webgl" : BACKENDS.includes(v) ? v : "other";
 }
 
 export function setBackend(backend, gpu_vendor) {
@@ -363,7 +373,7 @@ export function setBackend(backend, gpu_vendor) {
   } catch {}
 }
 
-const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms"];
+const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms", "asset", "transfer", "format", "bytes_mb"];
 
 export function reportError(stage, err, data = {}) {
   try {
@@ -385,7 +395,7 @@ export function reportError(stage, err, data = {}) {
   } catch {}
 }
 
-const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback"];
+const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer"];
 const CUMULATIVE = { verify_done: "verify_ms", decode_done: "decode_ms", session_created: "session_ms", first_infer: "first_infer_ms" };
 
 export function modelTimer(model_id, { backend, attempt } = {}) {
@@ -395,9 +405,11 @@ export function modelTimer(model_id, { backend, attempt } = {}) {
   const emit = (stage, extra, more) => {
     const t = now();
     Object.assign(base, clean(extra, ["backend", "attempt"]));
-    const fields = { ...clean(extra, LOAD_KEYS), ...base, ms: Math.min(86400000, Math.round(t - last)) };
+    // A stage the caller timed itself (for example in a Worker) keeps that time.
+    const own = typeof extra?.ms === "number" && Number.isFinite(extra.ms) && extra.ms >= 0;
+    const fields = { ...clean(extra, LOAD_KEYS), ...base, ms: Math.min(86400000, Math.round(own ? extra.ms : t - last)) };
     if (stage === "fetch_start") fetchStart = t;
-    if (stage === "fetch_done") totals.fetch_ms = Math.round(t - (fetchStart ?? start));
+    if (stage === "fetch_done") totals.fetch_ms = own ? fields.ms : Math.round(t - (fetchStart ?? start));
     else if (CUMULATIVE[stage]) totals[CUMULATIVE[stage]] = fields.ms;
     if (stage === "cache_hit" || stage === "cache_miss") totals.cache = stage === "cache_hit";
     if (["ready", "failed", "cancelled"].includes(stage)) totals.load_ms = Math.round(t - start);
@@ -424,7 +436,7 @@ export function modelTimer(model_id, { backend, attempt } = {}) {
         state = "closed";
         const { err_name, err_code, status } = errorFields(err);
         emit("failed", extra, { err_name, err_code, ...(status ? { status } : {}) });
-        reportError(errorStage, err, { ...clean(extra, ["tool", "run"]), ...base });
+        reportError(errorStage, err, { ...clean(extra, ["tool", "run", "asset", "transfer", "bytes_mb"]), ...base });
       } catch {}
     },
     done(extra) { mark("ready", extra); },
@@ -446,7 +458,7 @@ export function control(id, data) {
 export function panelEvent(action, data) {
   try {
     if (!PANEL_ACTIONS.includes(action)) return;
-    const fields = clean(data, ["mode", "host_app", "handshake_ms", "backend", "gpu_vendor", "ms"]);
+    const fields = clean(data, ["mode", "host_app", "handshake_ms", "backend", "gpu_vendor", "ms", "on"]);
     if (fields.backend) context.backend = fields.backend;
     if (fields.gpu_vendor) context.gpu_vendor = fields.gpu_vendor;
     if (!fields.host_app) fields.host_app = currentHostApp();
@@ -520,7 +532,7 @@ function diagnosticsDisclosure(parent) {
   } catch {}
 }
 
-const panelDisclosure = " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure, error types and error messages with links, paths and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.";
+const panelDisclosure = " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure, error types and error messages with links, paths, emails, numbers and quoted text removed with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.";
 
 function syncPanelControls() {
   for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();

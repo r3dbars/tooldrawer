@@ -10,6 +10,8 @@ const js = Object.fromEntries(
   ["atelier/chat-search.js", "atelier/home.client.js", "atelier/walk.js", "craft/commands.js", "craft/directory.js"]
     .map(f => [f, read(f)]),
 );
+// The story page script (bundled with chat-search.js) also sends atelier labels.
+const page = fs.readFileSync(new URL("../public/in-chat/page.js", import.meta.url), "utf8");
 const tagged = src => [...src.matchAll(/data-td-control="([^"]+)"|dataset\.tdControl = "([^"]+)"/g)].map(m => m[1] || m[2]);
 const called = src => [...src.matchAll(/"(atelier\.[a-z0-9_.]+)"/g)].map(m => m[1]);
 
@@ -24,6 +26,7 @@ test("every atelier label in the pages and scripts is listed, and every listed l
   const used = new Set();
   for (const src of Object.values(html)) for (const id of tagged(src)) used.add(id);
   for (const src of Object.values(js)) for (const id of called(src)) used.add(id);
+  for (const id of [...tagged(page), ...called(page)]) used.add(id);
   for (const id of used) assert.ok(atelier.includes(id), "unlisted " + id);
   for (const id of atelier) assert.ok(used.has(id), "never used " + id);
 });

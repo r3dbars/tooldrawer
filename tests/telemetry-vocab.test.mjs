@@ -218,3 +218,38 @@ test("editShape reports sizes only", () => {
   assert.deepEqual(editShape(undefined, "abc"), { chars: 3, chars_added: 3, chars_removed: 0 });
   assert.deepEqual(editShape("", "x".repeat(2000000)), { chars: 1000000, chars_added: 1000000, chars_removed: 0 });
 });
+
+test("phase 3 additions: names, codes, models, backends, asset and transfer labels", async () => {
+  const v = await import("../src/telemetry/vocab.js");
+  const scrub = await import("../src/telemetry/scrub.js");
+  assert.equal(v.scrubMessage, scrub.scrubMessage, "vocab re-exports the dependency-free scrubber");
+  assert.equal(v.isScrubbedMessage, scrub.isScrubbedMessage);
+  assert.equal(v.MAX_MSG, scrub.MAX_MSG);
+  assert.doesNotMatch(await readFile(new URL("../src/telemetry/scrub.js", import.meta.url), "utf8"), /^\s*import\b/m);
+  for (const name of ["FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError"]) assert.ok(ERROR_NAMES.includes(name), name);
+  assert.deepEqual(ERROR_CODES.slice(-5), ["webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable"]);
+  for (const id of ["yamnet", "ner", "translate", "diarize", "handwriting", "face"]) assert.ok(MODEL_IDS.includes(id), id);
+  assert.equal(MODEL_IDS.at(-1), "other");
+  assert.ok(v.BACKENDS.includes("webgl"));
+  for (const [name, list] of Object.entries({ BACKENDS: v.BACKENDS, ASSET_KINDS: v.ASSET_KINDS, TRANSFER_KINDS: v.TRANSFER_KINDS })) {
+    assert.equal(new Set(list).size, list.length, name);
+    assert.ok(list.includes("other"), name);
+    for (const x of list) assert.match(x, /^[a-z0-9_]{1,24}$/);
+  }
+});
+
+test("phase 3 classification rules", () => {
+  const cases = [
+    [new Error("Skipped uncached model download"), "cancelled"],
+    [new Error("Invalid voice output"), "inference_failed"],
+    [new Error("WebGL context lost"), "webgl_context_lost"],
+    [new Error("WebGL 2 is not available"), "webgl_unavailable"],
+    [new Error("Could not create a WebGL2 context"), "webgl_unavailable"],
+    [Object.assign(new Error("Voice frame unavailable"), { name: "FrameDenied" }), "csp_blocked"],
+    [Object.assign(new Error("Could not run Kokoro in this chat."), { name: "VoiceSynthesisError" }), "inference_failed"],
+    [Object.assign(new Error("Voice frame unavailable"), { name: "VoiceHandshakeError" }), "unknown"],
+    [new Error("Failed to download the model"), "fetch_failed"],
+  ];
+  for (const [err, want] of cases) assert.equal(classifyError(err), want, err.message);
+  assert.equal(errorName(Object.assign(new Error("x"), { name: "VoiceHandshakeError" })), "VoiceHandshakeError");
+});

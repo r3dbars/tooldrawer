@@ -8,7 +8,7 @@ import { diagnosticLog } from "../src/ui/metrics.js";
 const files = [
   "src/ui/tab-audio.js", "src/ui/feedback.js", "src/ui/setup-copy.js", "src/ui/add-modal.js",
   "src/ui/add-modal.html", "src/ui/drawer-play.js", "src/ui/minimal.js", "src/ui/app-extras-lazy.js",
-  "src/ui/components/header.js", "src/ui/showcase.js",
+  "src/ui/components/header.js", "src/ui/showcase.js", "src/ui/sfx.js",
 ];
 const source = files.map((p) => readFileSync(new URL("../" + p, import.meta.url), "utf8")).join("\n");
 

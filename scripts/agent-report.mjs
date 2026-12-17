@@ -17,8 +17,11 @@ import { performanceReport } from "./analytics/performance.mjs";
 import { quality } from "./analytics/quality.mjs";
 import { navigation } from "./analytics/navigation.mjs";
 import { eventSchema } from "../src/worker/observability.js";
+import { isDiagnostic } from "./analytics/diagnostic-events.mjs";
 
-const allowed = new Set(["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(k => "td_" + k)]);
+// Diagnostic events (errors, model loading, panel, controls) are not run steps, so they never
+// count as accepted rows here.
+const allowed = new Set(["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(k => "td_" + k).filter(e => !isDiagnostic(e))]);
 const RELEASE_RE = /^[a-f0-9]{7,40}$/;
 // No export value equals this, so a missing release is always checked.
 const NO_RELEASE = Symbol("no release");

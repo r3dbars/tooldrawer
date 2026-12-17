@@ -1,5 +1,5 @@
 import { mixMono } from "./mono.js";
-import { transport, waveform } from "./transport.js";
+import { transport, waveform, playFailed } from "./transport.js";
 import { createEngine } from "./engine.js";
 import { encodeWav } from "./encode-wav.js";
 import { splitSentences } from "./voice-sentences.js";
@@ -37,8 +37,15 @@ function play(media) {
   media.play().catch((e) => {
     if (e.name === "AbortError") return;
     media.controls = true;
-    reportError("playback", e);
+    // Same classification as the shared player: a blocked play is autoplay_blocked.
+    playFailed(e);
   });
+}
+// An error this file already reported. studio.js skips it instead of reporting it again.
+const REPORTED = Symbol.for("td.reported");
+function reported(error) {
+  try { if (error && typeof error === "object") error[REPORTED] = true; } catch {}
+  return error;
 }
 const CLEAN = "clean-audio";
 const since = (start) => Math.round(performance.now() - start);
@@ -122,13 +129,13 @@ export async function mono(file, rate) {
   } catch (error) {
     // Report the browser's own error before replacing it with the readable one.
     reportError(data ? "input_decode" : "input_read", error);
-    throw new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError");
+    throw reported(new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError"));
   }
   try {
     return mixMono(buffer);
   } catch (error) {
     reportError("input_decode", error);
-    throw error;
+    throw reported(error);
   }
 }
 let noiseModel, firstDenoise = false;
@@ -198,7 +205,7 @@ async function denoise(ctx, pcm, model) {
       }
     }
   } catch (error) {
-    if (!ctx.signal.aborted) reportError("model_infer", error, { tool: CLEAN, model_id: "denoise", backend: "wasm" });
+    if (!ctx.signal.aborted) reportError("model_infer", reported(error), { tool: CLEAN, model_id: "denoise", backend: "wasm" });
     throw error;
   } finally {
     state.destroy();
@@ -217,7 +224,7 @@ async function denoise(ctx, pcm, model) {
           file = new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" });
         } catch (error) {
           reportError("output", error, { tool: CLEAN });
-          throw error;
+          throw reported(error);
         }
         encodeMs = since(start);
         return file;
@@ -302,7 +309,7 @@ async function denoise(ctx, pcm, model) {
         edited = shortenPauses(out, 48000);
       } catch (error) {
         reportError("output", error, { tool: CLEAN });
-        throw error;
+        throw reported(error);
       }
       const { audio, cuts, removedSeconds } = edited;
       report("shorten", { count: cuts, ms: since(start) });
@@ -677,7 +684,7 @@ export function narrate(ctx, text) {
     voice = select("Narrator", Object.fromEntries(KOKORO_VOICES.map(v => [v.id, v.name])));
   const output = el("div", "chapters"),
     count = el("div", "note");
-  const engine = createEngine("voice");
+  const engine = createEngine("voice", { tool: "audiobook" });
   engine.setSmallModel(true);
   ctx.cleanup(() => engine.clear());
   let chapters;

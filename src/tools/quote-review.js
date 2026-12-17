@@ -7,6 +7,8 @@ import { editShape } from "../telemetry/vocab.js";
 // the committed change, with lengths only, never the text.
 export function editSession(root, id, data) {
   const before = new WeakMap();
+  // Test stubs and detached nodes may not take listeners; edits then go unreported.
+  if (typeof root?.addEventListener !== "function") return root;
   try {
     root.addEventListener("focusin", (e) => {
       try { if (typeof e.target.value === "string") before.set(e.target, e.target.value); } catch {}

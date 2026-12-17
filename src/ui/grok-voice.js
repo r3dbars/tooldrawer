@@ -49,7 +49,9 @@ async function inCard(signal) {
       signal.throwIfAborted();
       if (!script.createVoice) {
         const err = Error("Voice download failed");
-        reportError("model_verify", Object.assign(err, { code: "bad_format" }), VOICE);
+        // Same stage as engine.js gives bad_format, so its own report of this
+        // rejection is the same event and is dropped as a duplicate.
+        reportError("model_decode", Object.assign(err, { code: "bad_format" }), VOICE);
         throw err;
       }
       factory = script.createVoice;
@@ -59,14 +61,34 @@ async function inCard(signal) {
   // lifetime for the shared model so cancellation can also interrupt a graph.
   const lifetime = new AbortController();
   const post = data => { if (!lifetime.signal.aborted) port.onmessage?.({data}); };
-  const run = factory(progress => post({progress}), lifetime.signal);
+  // The engine's bounded {type:"td"} records (fetch, verify, decode, session,
+  // first inference, failures with the original error) go to engine.js the
+  // same way a worker's do. Its forward() passes them to forwardTd
+  // (src/tools/kokoro-js/forward.js) and then skips its own report of the
+  // worded failure that follows, so each failure is reported once.
+  let recorded = 0;
+  const report = record => {
+    if (record?.kind === "error" || record?.err) recorded++;
+    post(record);
+  };
+  const run = factory(progress => post({progress}), lifetime.signal, report);
   const port = {
     async postMessage({input}) {
+      const before = recorded;
       try { post({result:await run(input)}); }
       catch (e) {
-        // Keep the original error before it becomes a fixed message.
         const download = /download|fetch|load failed/i.test(e?.message);
-        if (!lifetime.signal.aborted) reportError(download ? "model_fetch" : "model_infer", e, VOICE);
+        // Keep the original error before it becomes a fixed message, unless
+        // the engine already recorded it.
+        if (!lifetime.signal.aborted && recorded === before) post({
+          type: "td", kind: "error", model_id: "kokoro", stage: download ? "model_fetch" : "model_infer", fields: {},
+          err: {
+            name: String(e?.name || "Error").slice(0, 40),
+            ...(typeof e?.code === "string" ? {code: e.code} : {}),
+            ...(Number.isInteger(e?.status) ? {status: e.status} : {}),
+            msg: String(e?.message ?? "").slice(0, 300),
+          },
+        });
         post({error:download ? "Download failed" : "Speech failed"});
       }
     },

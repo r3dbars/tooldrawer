@@ -122,3 +122,18 @@ test("rows without a release are skipped even before the first valid release", a
   const arrays = report({columns:projected, results:flat.map(row => projected.map(k => row[k] ?? null))});
   assert.deepEqual([arrays.coverage.accepted, arrays.coverage.skipped], [data.length - 2, 2]);
 });
+
+test("diagnostic events never count as accepted run rows", () => {
+  const data = example();
+  const base = data[0];
+  const diagnostics = [
+    ["td_error", { action: "model_fetch", err_name: "TypeError" }],
+    ["td_model_load", { action: "cache_hit", model_id: "kokoro" }],
+    ["td_panel", { action: "mount" }],
+    ["td_control", { action: "voice.play" }],
+  ].map(([event, props]) => ({ ...structuredClone(base), uuid: randomUUID(), event,
+    properties: { ...structuredClone(base.properties), ...props } }));
+  const plain = report(data), mixed = report([...data, ...diagnostics]);
+  assert.equal(mixed.coverage.accepted, plain.coverage.accepted);
+  assert.equal(mixed.coverage.accepted + mixed.coverage.skipped, data.length + diagnostics.length);
+});

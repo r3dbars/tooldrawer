@@ -111,20 +111,23 @@ test("lifecycle before consent is kept in memory and replayed once per reporting
   assert.equal(ok.data.host_app, "claude_ios");
   assert.equal(ok.data.mode, "restricted");
   assert.deepEqual(metrics.sent, [], "nothing leaves before reporting starts");
+  const early = ["mount", "mode", "handshake_start", "handshake_ok", "ticket"];
+  assert.deepEqual(actions(metrics.logged), early);
+  assert.equal(metrics.logged[4].data.on, false, "no ticket had arrived when the handshake finished");
 
   metrics.start("aaaaaaaa");
-  assert.deepEqual(actions(metrics.sent), ["mount", "mode", "handshake_start", "handshake_ok"]);
+  assert.deepEqual(actions(metrics.sent), early);
   assert.equal(metrics.sent[3].data.handshake_ms, 240, "replay keeps the original timings");
   assert.equal(metrics.sent[3].data.host_app, undefined, "replay lets metrics fill in the current host label");
 
   // A second page_viewed in the same view does not replay again.
   metrics.start("aaaaaaaa");
-  assert.equal(metrics.sent.length, 4);
+  assert.equal(metrics.sent.length, 5);
 
   // Off then on again mints a new view, which gets its own copy.
   metrics.stop();
   metrics.start("bbbbbbbb");
-  assert.deepEqual(actions(metrics.sent.filter(e => e.visit === "bbbbbbbb")), ["mount", "mode", "handshake_start", "handshake_ok"]);
+  assert.deepEqual(actions(metrics.sent.filter(e => e.visit === "bbbbbbbb")), early);
 });
 
 test("mode follows the restricted rule: top level is standalone, a frame that compiles is full", () => {
@@ -202,7 +205,13 @@ test("ticket arrival is recorded once from a tool result, legacy globals or the 
     assert.ok(!actions(metrics.logged).includes("ticket"), "an error result does not count");
     app.dispatch("toolresult", { _meta: { "tooldrawer/report": TICKET } });
     app.dispatch("toolresult", { _meta: { "tooldrawer/report": TICKET } });
-    assert.equal(actions(metrics.logged).filter(a => a === "ticket").length, 1);
+    assert.deepEqual(metrics.logged.filter(e => e.action === "ticket").map(e => e.data.on), [true]);
+    // A handshake after the ticket arrived does not call it missing.
+    const connecting = app.connect();
+    app.resolve();
+    await connecting;
+    await Promise.resolve();
+    assert.deepEqual(metrics.logged.filter(e => e.action === "ticket").map(e => e.data.on), [true]);
     assert.equal(JSON.stringify(metrics.logged).includes(TICKET), false, "the ticket itself is never a field");
   }
   {
@@ -222,7 +231,35 @@ test("ticket arrival is recorded once from a tool result, legacy globals or the 
     await connecting;
     await Promise.resolve();
     assert.deepEqual(actions(metrics.logged).slice(-2), ["handshake_ok", "ticket"]);
+    assert.equal(metrics.logged.at(-1).data.on, true);
   }
+  {
+    // Missing at the handshake, then arriving with the first tool result: each once.
+    const env = frame(), app = new FakeApp(), metrics = fakeMetrics();
+    watchPanel(app, metrics.api, env);
+    const connecting = app.connect();
+    app.resolve();
+    await connecting;
+    await Promise.resolve();
+    app.dispatch("toolresult", { _meta: { "tooldrawer/report": TICKET } });
+    app.dispatch("toolresult", { _meta: { "tooldrawer/report": TICKET } });
+    assert.deepEqual(metrics.logged.filter(e => e.action === "ticket").map(e => e.data.on), [false, true]);
+  }
+});
+
+test("a handshake error goes to the host reporter when one is given, once", async () => {
+  const env = frame(), app = new FakeApp(), metrics = fakeMetrics(), host = [];
+  watchPanel(app, { ...metrics.api, reportHostError: (err, data) => host.push({ err, data }) }, env);
+  const connecting = app.connect();
+  env.advance(30);
+  const err = Object.assign(new Error("Method not found"), { code: -32601 });
+  app.reject(err);
+  await connecting.catch(() => {});
+  await Promise.resolve();
+  assert.equal(host.length, 1);
+  assert.equal(host[0].err, err);
+  assert.equal(host[0].data.ms, 30);
+  assert.equal(metrics.errors.length, 0, "not also reported as a plain error");
 });
 
 test("resize and theme changes are coalesced to one event per 5 seconds", async () => {
@@ -361,7 +398,9 @@ test("with real metrics, early lifecycle is sent once basic card diagnostics sta
   window.dispatchEvent(new Event("pagehide"));
 
   const panel = posts.filter(e => e.event === "panel");
-  assert.deepEqual(actions(panel), ["mount", "mode", "handshake_start", "handshake_ok", "ticket", "teardown"]);
+  // ticket twice: missing at the handshake, then arrived with the tool result.
+  assert.deepEqual(actions(panel), ["mount", "mode", "handshake_start", "handshake_ok", "ticket", "ticket", "teardown"]);
+  assert.deepEqual(panel.filter(e => e.action === "ticket").map(e => e.on), [false, true]);
   assert.ok(panel.every(validEvent), JSON.stringify(panel.filter(e => !validEvent(e))));
   assert.ok(panel.every(e => e.basic === true && e.mode === "restricted" && e.host_app === "claude_ios"));
   assert.equal(typeof panel[3].handshake_ms, "number");

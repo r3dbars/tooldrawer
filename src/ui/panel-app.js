@@ -156,6 +156,9 @@ const isTimeout = err => err?.code === "REQUEST_TIMEOUT" || err?.code === -32001
 
 export function watchPanel(app, api = {}, env = globalThis) {
   const { panelEvent, reportError, onDiagnostic, diagnosticSummary, hostApp, canCompile } = api;
+  // embedded.js passes host-input.js reportHostError, which adds the host
+  // reason (host_timeout, host_unsupported) to the original error.
+  const reportHost = api.reportHostError ?? ((err, data) => reportError?.("host", err, data));
   const safe = fn => (...args) => { try { return fn(...args); } catch {} };
   const clock = () => { try { return env.performance?.now?.() ?? 0; } catch { return 0; } };
   // Milliseconds since navigation start, which is how long the panel has been alive.
@@ -213,12 +216,18 @@ export function watchPanel(app, api = {}, env = globalThis) {
   };
 
   // A signed reporting ticket can arrive in the resource, in a tool result or in
-  // legacy widget globals. Record only that one arrived, once.
-  let ticket = false;
+  // legacy widget globals. Record only that one arrived, once ({on:true}), and
+  // that none had arrived when the handshake finished ({on:false}), once.
+  let ticket = false, missing = false;
   const sawTicket = safe(value => {
     if (ticket || typeof value !== "string" || !value) return;
     ticket = true;
-    emit("ticket");
+    emit("ticket", { on: true });
+  });
+  const ticketMissing = safe(() => {
+    if (ticket || missing) return;
+    missing = true;
+    emit("ticket", { on: false });
   });
   const globalsTicket = globals => globals?.toolOutput?._meta?.["tooldrawer/report"] ?? globals?.toolResponseMetadata?.["tooldrawer/report"];
   const metaTicket = () => env.document?.querySelector?.('meta[name="td-panel-ticket"]')?.content;
@@ -298,7 +307,7 @@ export function watchPanel(app, api = {}, env = globalThis) {
         env.clearTimeout?.(soft);
         const action = isTimeout(err) ? "handshake_timeout" : "handshake_failed";
         if (!(late && action === "handshake_timeout")) emit(action, { handshake_ms: took() });
-        reportError?.("host", err, { ms: took() });
+        reportHost(err, { ms: took() });
       });
       const succeeded = safe(() => {
         settled = true;
@@ -308,6 +317,7 @@ export function watchPanel(app, api = {}, env = globalThis) {
         display = typeof ctx?.displayMode === "string" ? ctx.displayMode : display;
         emit("handshake_ok", { handshake_ms: took(), host_app: host() });
         sawTicket(metaTicket() ?? globalsTicket(env.openai));
+        ticketMissing();
       });
       let promise;
       try {

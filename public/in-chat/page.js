@@ -9,6 +9,10 @@
 // wheel or touch.
 import { mountToolDrawer, prefetchPanel } from './bridge.js';
 import { sampleFile, giveFile, toolForFile, watch, catchDrops } from './driver.js';
+// Bundled with src/ui/atelier/chat-search.js (scripts/site-assets.mjs), which starts metrics.
+// Only fixed labels, positions and lengths are sent; never what the visitor types.
+import { control, reportError } from '../../src/ui/metrics.js';
+import { editShape } from '../../src/telemetry/vocab.js';
 
 /* ------------------------------------------------------------------ */
 /* Every number of the story, in one place. Scroll in viewport heights */
@@ -840,7 +844,7 @@ function mount(e, { spare = false } = {}) {
   e.frame.prepend(iframe);
   e.iframe = iframe;
   if (e.story && e.kind && e.kind !== 'text' && !e.sampleP) {
-    e.sampleP = sampleFile(e.tool).then((f) => { drawWave($('canvas.wv', e.chip), f); return f; }).catch(() => null);
+    e.sampleP = sampleFile(e.tool).then((f) => { drawWave($('canvas.wv', e.chip), f); return f; }).catch((err) => { reportError('network', err, { tool: e.tool }); return null; });
   }
   e.mounting = (async () => {
     if (e.k !== 0 || !e.story) await Promise.race([heroGateP, demo[0].readyP]);
@@ -869,6 +873,7 @@ function mount(e, { spare = false } = {}) {
       if (!e.ready) throw Error('Panel did not initialize');
     } catch (err) {
       if (e.iframe !== iframe) return null;
+      reportError('panel', err, { tool: e.tool });
       console.warn('ToolDrawer panel did not load:', e.tool, err && err.message);
       failed(e);
       return null;
@@ -892,7 +897,7 @@ function wire(e) {
   if (e.kind && e.kind !== 'text' && !e.gave) { findChoose(e); setTimeout(() => findChoose(e), 400); }
   if (e.parked) {
     e.parked = false;
-    if (e.lastFile) { mark('give', { tool: e.tool, k: e.k, again: true }); give(e, e.lastFile).catch(() => false); }
+    if (e.lastFile) { mark('give', { tool: e.tool, k: e.k, again: true }); give(e, e.lastFile).catch(gaveUp(e)); }
   }
 }
 function failed(e) {
@@ -962,6 +967,8 @@ function lifecycle(t) {
 }
 // Every file that goes into a panel goes through here: from then on the panel is taller than the
 // one the story framed (see anchorsOf), and its handoff flies to its edge (drawHandoff).
+// The panel would not take the file: report why, then the caller says so in the chat.
+const gaveUp = (e) => (err) => { reportError('panel', err, { tool: e.tool }); return false; };
 function give(e, file) {
   if (e.fh0 == null) e.fh0 = parseFloat(e.frame.style.getPropertyValue('--fh')) || e.frame.offsetHeight;
   e.filed = true;
@@ -971,12 +978,12 @@ async function giveOnce(e) {
   e.gave = true;
   // In a task of its own, so the panel's work on the file never lengthens a scroll frame.
   await sleep(0);
-  const file = await (e.sampleP || sampleFile(e.tool).catch(() => null));
+  const file = await (e.sampleP || sampleFile(e.tool).catch((err) => { reportError('network', err, { tool: e.tool }); return null; }));
   if (!file || !e.app) { e.gave = false; return; }
   if (gated()) { offerRun(e, file); return; }
   say(e, 'handoff', 'You choose it in the panel');
   mark('give', { tool: e.tool, k: e.k });
-  const ok = await give(e, file).catch(() => false);
+  const ok = await give(e, file).catch(gaveUp(e));
   if (ok) e.lastFile = file;
   else say(e, 'error', e.name + ' could not open ' + file.name);
   offerSample(e);
@@ -1573,7 +1580,7 @@ function offerRun(e, file) {
   b.title = 'Runs in your browser. The first run downloads the model.';
   b.addEventListener('click', async () => {
     say(e, 'handoff', 'You choose it in the panel');
-    const ok = await give(e, file).catch(() => false);
+    const ok = await give(e, file).catch(gaveUp(e));
     if (ok) e.lastFile = file; else say(e, 'error', e.name + ' could not open ' + file.name);
   }, { once: true });
   e.status.removeAttribute('aria-hidden');
@@ -1603,9 +1610,10 @@ function offerSample(e) {
       e.visitor = false;
       say(e, 'handoff', 'You choose it in the panel');
       await flyChip(e, button);
-      const ok = await give(e, file).catch(() => false);
+      const ok = await give(e, file).catch(gaveUp(e));
       if (ok) e.lastFile = file; else say(e, 'error', e.name + ' could not open ' + file.name);
-    } catch {
+    } catch (err) {
+      reportError('network', err, { tool: e.tool });
       say(e, 'error', 'Sample unavailable. Try again or choose your own file.');
     } finally {
       button.disabled = false;
@@ -1636,6 +1644,7 @@ function loadDrawer() {
       document.head.append(link);
     }
     drawerP = import(/* @vite-ignore */ DRAWER_SRC).catch((err) => {
+      reportError('network', err);
       console.warn('The tool drawer did not load:', err && err.message);
       return null;
     });
@@ -1670,6 +1679,7 @@ function mountDrawer() {
       kick();
       return drawerUi;
     } catch (err) {
+      reportError('ui', err);
       console.warn('The tool drawer did not start:', err && err.message);
       drawerFailed();
       return null;
@@ -1688,15 +1698,25 @@ function drawerFailed() {
 /* ------------------------------------------------------------------ */
 /* the composer at the end: real asks open real tools                  */
 /* ------------------------------------------------------------------ */
+// One editing session (focus until blur or send) is one atelier.composer_edit, with lengths only.
+let compEdit = null;
+function endCompEdit() {
+  if (!compEdit) return;
+  const { before } = compEdit;
+  compEdit = null;
+  if (cIn.value !== before) control("atelier.composer_edit", editShape(before, cIn.value));
+}
 cIn.addEventListener('focus', () => {
   composer.stopIdle();
   compEl.classList.add('own');
   // A phone's keyboard scrolls the page to the field; the composer stays open under the hand.
   if (COMP.mode === 'open') PH.hold = { lo: drawerEx.c + drawerEx.len * drawerEx.beats.open, hi: Infinity };
   if (!cIn.value && composer.shown) { cIn.value = composer.shown; cIn.select(); }
+  compEdit = { before: cIn.value };
   kick();
 });
 cIn.addEventListener('blur', () => {
+  endCompEdit();
   if (PH.hold && !PH.hold.e) letGo();
   if (cIn.value.trim()) return;
   compEl.classList.remove('own');
@@ -1708,6 +1728,7 @@ cIn.addEventListener('blur', () => {
 compEl.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if (!compEl.classList.contains('open')) return;
+  endCompEdit();
   const text = (compEl.classList.contains('own') ? cIn.value : composer.shown || '').trim();
   if (text) ask(text);
 });
@@ -1717,7 +1738,9 @@ async function ask(text) {
   let hit = null;
   const preset = composer.asks?.find((a) => a.text === text);
   if (preset) hit = { id: preset.tool, name: await nameFor(preset.tool) };
-  else if (mod?.bestMatch) hit = await Promise.resolve(mod.bestMatch(text)).catch(() => null);
+  else if (mod?.bestMatch) hit = await Promise.resolve(mod.bestMatch(text)).catch((err) => { reportError('ui', err); return null; });
+  // on: a tool matched (tool: which). Only the length of the ask, never its words.
+  control("atelier.composer_send", { on: !!hit?.id, chars: text.length, ...(hit?.id ? { tool: hit.id } : {}) });
   if (!hit?.id) {
     composerNote('No tool matched that. <a href="/tools">See all tools</a>');
     return;
@@ -1843,7 +1866,7 @@ async function giveTo(e, file, { quiet = false } = {}) {
   }
   e.frame.classList.add('took');
   setTimeout(() => e.frame.classList.remove('took'), 900);
-  const ok = await give(e, file).catch(() => false);
+  const ok = await give(e, file).catch(gaveUp(e));
   if (ok) e.lastFile = file;
   else say(e, 'error', e.name + ' could not open that file');
   return ok;
@@ -1878,6 +1901,7 @@ addEventListener('dragend', () => dragging(false));
 cFile.addEventListener('change', () => {
   const file = cFile.files[0];
   cFile.value = '';
+  if (file) control("atelier.composer_file");
   if (file) useFile(file);
 });
 
@@ -2011,6 +2035,9 @@ function linkTo(ev) {
   const k = +(a.dataset.chapter ?? a.dataset.k ?? a.closest('[data-k]')?.dataset.k);
   if (!demo[k]) return;
   ev.preventDefault();
+  // index: the moment (0-5). The rail and the window's pips are separate controls; any other
+  // a[data-chapter] is the hero's "All tools" link.
+  control(a.closest('#rail') ? "atelier.rail_stop" : a.closest('#pips') ? "atelier.pip" : "atelier.chapter_link", { index: k });
   jumpTo(k);
 }
 railEl?.addEventListener('click', (ev) => { if (ev.target.closest('a.st')) linkTo(ev); });
@@ -2177,7 +2204,7 @@ window.tdStory = story;
 const top = $('.top');
 new IntersectionObserver(([e]) => top.classList.toggle('scrolled', !e.isIntersecting)).observe($('#topSentinel'));
 const menuBtn = $('.menu-btn'), nav = $('#nav');
-menuBtn.addEventListener('click', () => { const open = !nav.classList.contains('open'); nav.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); });
+menuBtn.addEventListener('click', () => { const open = !nav.classList.contains('open'); control("atelier.menu", { on: open }); nav.classList.toggle('open', open); menuBtn.setAttribute('aria-expanded', open ? 'true' : 'false'); });
 function closeMenu() {
   nav.classList.remove('open');
   menuBtn.setAttribute('aria-expanded', 'false');
@@ -2185,6 +2212,7 @@ function closeMenu() {
 nav.addEventListener('click', (e) => { if (e.target.closest('a,button')) closeMenu(); });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && nav.classList.contains('open')) {
+    control("atelier.menu", { on: false });
     closeMenu();
     menuBtn.focus();
   }
@@ -2195,7 +2223,7 @@ let addModuleP;
 function loadAddToAi() {
   if (!addModuleP) {
     const src = addSection?.dataset.addSrc;
-    addModuleP = src ? import(src).catch(() => { addModuleP = null; }) : Promise.resolve();
+    addModuleP = src ? import(src).catch((err) => { reportError('network', err); addModuleP = null; }) : Promise.resolve();
   }
   return addModuleP;
 }
@@ -2424,13 +2452,14 @@ addFromHash();
     if (e.pointerType !== 'touch' && !RM) { hover = point(e); wake(); }
   });
   el.addEventListener('pointerleave', () => { hover = null; wake(); });
-  el.addEventListener('click', e => ripple(e.detail ? point(e) : undefined));
+  // index: 0 the dots themselves, 1 the "Send a wave" button.
+  el.addEventListener('click', e => { if (e.isTrusted) control("atelier.footer_wave", { index: 0 }); ripple(e.detail ? point(e) : undefined); });
   el.addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
     e.preventDefault();
-    if (!e.repeat) ripple();
+    if (!e.repeat) { control("atelier.footer_wave", { index: 0 }); ripple(); }
   });
-  hint.addEventListener('click', () => ripple({ x: width * 0.94, y: height * 0.65 }));
+  hint.addEventListener('click', () => { control("atelier.footer_wave", { index: 1 }); ripple({ x: width * 0.94, y: height * 0.65 }); });
   new ResizeObserver(layout).observe(canvas);
   const nearIO = new IntersectionObserver(([entry]) => {
     if (!entry.isIntersecting) return;

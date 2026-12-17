@@ -5,6 +5,7 @@ import { timestamp, phrases } from "./formats.js";
 import { mono, wav } from "./sound.js";
 import { audioStrip } from "./transport.js";
 import { infer } from "./inference.js";
+import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, reportError } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 const rate = 16000;
@@ -90,10 +91,13 @@ export function exportCues(cues, vtt) {
 export async function subtitlesWorkflow(ctx, file) {
   const cues = parseCues(await file.text());
   if (cues.some((c) => c.text.length > 500)) throw coded("Split long captions into cues under 500 characters.", "too_large");
-  const english = await infer(
-    ctx,
-    "translate-subtitles",
-    cues.map((c) => c.text),
+  // Load timing and model-stage failures: model_load / error with the translation model label.
+  const english = await timeModel(ctx, "translate-subtitles", (c) =>
+    infer(
+      c,
+      "translate-subtitles",
+      cues.map((cue) => cue.text),
+    ),
   );
   ctx.measure?.(
     "subtitle_cue_translations",
@@ -531,7 +535,7 @@ function clips(ctx, pcm, events, sound, words = events) {
   filter();
 }
 async function speakers(ctx, pcm, words) {
-  const turns = await infer(ctx, "speaker-turns", pcm);
+  const turns = await timeModel(ctx, "speaker-turns", (c) => infer(c, "speaker-turns", pcm));
   const list = el("div", "wf-list"),
     out = el("div");
   const names = [field("Speaker A", "Speaker A"), field("Speaker B", "Speaker B")];
