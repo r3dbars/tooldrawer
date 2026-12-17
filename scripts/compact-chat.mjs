@@ -46,6 +46,16 @@ export function compactChat(source, options = {}) {
         (node.init?.type === "FunctionExpression" || node.init?.type === "ArrowFunctionExpression")) {
       names.add(node.id.name);
       return;
+    } else if (options.dataKeys && type === "Property" && parent.type === "ObjectExpression" &&
+        node.kind === "init" && !node.method && !node.shorthand && !node.computed &&
+        node.key.type === "Identifier" && node.key.name !== "__proto__" && node.key.name.length > 4) {
+      // Only plain data keys. Methods, destructuring and the special prototype
+      // setter keep their original semantics and spelling.
+      const value = node.key.name;
+      let spans = candidates.get(value);
+      if (!spans) candidates.set(value, spans = []);
+      members.add(node.key.start);
+      spans.push(node.key.start, node.key.end);
     } else if (type === "MemberExpression" && !node.optional && !node.computed &&
         node.property.type === "Identifier" &&
         source[node.property.start - 1] === ".") {

@@ -37,7 +37,7 @@ test("the compressed model pins the decoded bytes and retries the original once 
   let fault;
   t.mock.method(globalThis,"fetch",async (url,opts)=>{
     seen.push(url);
-    assert.deepEqual(opts,{...spec.options,referrerPolicy:"no-referrer",signal:controller.signal});
+    assert.deepEqual(opts,{...spec.options,cache:url.endsWith(".gz")?"force-cache":"no-store",referrerPolicy:"no-referrer",signal:controller.signal});
     if (fault === "cancel") controller.abort();
     if (fault === "cancel" || fault === "corrupt") throw TypeError("integrity failure");
     return new Response(fault === "short" && url.endsWith(".gz") ? data.slice(1) : data);

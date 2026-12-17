@@ -11,7 +11,7 @@ function fixture(data, fetch, stats, gzip) {
     parts.push(sha(data.subarray(i, i + 4194304)).toString("base64"));
   }
   const weights = { bytes: data.length, gzip, parts, sha256: sha(data).toString("hex") };
-  const scope = { fetch };
+  const scope = { fetch, caches: { open: async () => ({}) } };
   scope.start = installDelivery({ test: { revision: "pinned", files: { weights } } }, scope, stats);
   return scope;
 }
@@ -218,4 +218,16 @@ test("missing or corrupt gzip falls back to the original R2 object, then pinned 
     assert.equal(await (await scope.fetch(url)).text(), "voice");
     assert.deepEqual(calls, [object + ".gz", object, ...(original ? [] : [url.replace("/main/", "/pinned/")])]);
   }
+});
+
+test("denied storage permits immutable HTTP reuse only on the first mirror attempt", async () => {
+  const bytes = Buffer.from("voice");
+  const modes = [];
+  const scope = fixture(bytes, (url, opts) => {
+    modes.push(opts.cache);
+    return url.endsWith(".gz") ? new Response("", {status:503}) : new Response(bytes);
+  }, {}, 3);
+  Object.defineProperty(scope, "caches", { get() { throw new Error("blocked"); } });
+  for (let i = 0; i < 2; i++) assert.equal(await (await scope.fetch(url)).text(), "voice");
+  assert.deepEqual(modes, ["force-cache", "no-store", "no-store", "no-store"]);
 });

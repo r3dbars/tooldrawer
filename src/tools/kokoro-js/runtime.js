@@ -1,3 +1,4 @@
+import { cachedModel } from "../cached-model.js";
 import { parseModel } from "./model.js";
 import { phonemes, groups } from "./english.js";
 import { packVoice } from "../voice-pcm.js";
@@ -72,7 +73,10 @@ export async function compressedModel(spec, signal, progress) {
   const read = async url => {
     if (progress && signal && globalThis.crypto?.subtle) return downloadModel({...spec, url}, signal, progress);
     progress?.({phase:"buffered-download", compressed:url !== spec.url});
-    return verifiedAsset({...spec, url}, signal);
+    // The opaque card may have only the browser HTTP cache. The gzip URL
+    // includes its digest and native SRI still verifies the decoded model.
+    const cache = url !== spec.url ? "force-cache" : "no-store";
+    return verifiedAsset({...spec, url, options:{...spec.options, cache}}, signal);
   };
   try {
     return await read(spec.url + ".gz");
@@ -84,6 +88,13 @@ export async function compressedModel(spec, signal, progress) {
 
 async function asset(name, signal, progress) {
   const spec = assetSpec(name);
+  const key = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + name;
+  return cachedModel(key, spec.options.integrity, spec.bytes, signal,
+    () => loadAsset(name, spec, signal, progress),
+    name.startsWith("voices/") ? "kokoro-voices" : "transformers-cache");
+}
+
+async function loadAsset(name, spec, signal, progress) {
   if (files[name].gzip) return compressedModel(spec, signal, progress);
   if (progress) {
     if (signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, progress);
@@ -102,17 +113,20 @@ async function verifiedAsset(spec, signal) {
 
 // CMUdict data via cmu-pronouncing-dictionary (ISC). Read only the JSON object.
 async function lexicon(signal) {
-  for (const host of LEXICON_HOSTS) {
-    try {
-      const res = await fetch("https://" + host + LEXICON_PATH, signal ? {...LEXICON_OPTIONS, signal} : LEXICON_OPTIONS);
-      if (res.ok) {
-        const body = await res.text();
-        const pos = body.indexOf(LEXICON_PREFIX);
-        if (pos !== -1) return JSON.parse(body.slice(pos + LEXICON_PREFIX.length));
-      }
-    } catch { signal?.throwIfAborted(); }
-  }
-  throw Error("Dictionary download failed");
+  const key = "https://" + LEXICON_HOSTS[0] + LEXICON_PATH;
+  const data = await cachedModel(key, LEXICON_OPTIONS.integrity, 4699401, signal, async () => {
+    for (const host of LEXICON_HOSTS) {
+      try {
+        const res = await fetch("https://" + host + LEXICON_PATH, { ...LEXICON_OPTIONS, signal, referrerPolicy:"no-referrer" });
+        if (res.ok) return new Uint8Array(await res.arrayBuffer());
+      } catch { signal?.throwIfAborted(); }
+    }
+    throw Error("Dictionary download failed");
+  });
+  const body = utf8.decode(data);
+  const pos = body.indexOf(LEXICON_PREFIX);
+  if (pos === -1) throw Error("Dictionary download failed");
+  return JSON.parse(body.slice(pos + LEXICON_PREFIX.length));
 }
 
 export function createVoiceRuntime(synthesize, progress, signal) {

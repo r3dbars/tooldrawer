@@ -3,6 +3,7 @@
 // Optional stats accumulate download_ms (network wait), verify_ms, transfer_kb
 // and mirror_fallback across downloads.
 export function installDelivery(lock, scope, stats) {
+  let storage;
   const send = scope.fetch.bind(scope);
   const add = (key, value) => { if (stats) stats[key] = (stats[key] || 0) + value; };
   const inactivityMs = 12000;
@@ -155,11 +156,20 @@ export function installDelivery(lock, scope, stats) {
     };
   };
 
+  async function canStore() {
+    try { return !!await scope.caches.open("transformers-cache"); }
+    catch { return false; }
+  }
+
   async function download(file) {
     // Only switch hosts before handing the response to the model loader.
     // A failed or truncated stream must never be saved as a successful model.
     const targets = [file.object, file.source];
     if (file.gzip) targets.unshift(file.object + ".gz");
+    // In restricted cards let the browser reuse the immutable mirror URL
+    // within its own partition. Never use the HTTP cache for retries.
+    const reuse = !file.tried && !await (storage ??= canStore());
+    file.tried = true;
     for (const target of targets) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), inactivityMs);
@@ -169,7 +179,7 @@ export function installDelivery(lock, scope, stats) {
         // The model loader still stores verified weights in Cache Storage.
         const response = await Promise.resolve(send(target, {
           credentials: "omit",
-          cache: "no-store",
+          cache: reuse && target === targets[0] ? "force-cache" : "no-store",
           signal: controller.signal,
         }))
           .finally(() => add("download_ms", performance.now() - start));

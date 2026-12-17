@@ -174,3 +174,17 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     assert.ok(!page.includes("<!--TOOL_GUIDE-->"));
   }
 });
+
+test("chat data key interning preserves literal semantics and standalone workers", () => {
+  const source = [
+    'const frequentProperty = 42;',
+    'function worker() { return {frequentProperty: 5}; }',
+    'const items = [' + Array(15).fill('{frequentProperty: 1}').join(",") + '];',
+    'const obj = {__proto__: null, frequentProperty, get getterProperty(){return 1}, methodProperty(){return 2}};',
+    'const { frequentProperty: value } = obj;',
+    'JSON.stringify([value, Object.getPrototypeOf(obj), obj.getterProperty, obj.methodProperty(), items, worker.toString()]);',
+  ].join("\n");
+  const packed = compactChat(source, { dataKeys: true });
+  assert.ok(packed.length < source.length);
+  assert.equal(runInNewContext(packed), runInNewContext(source));
+});

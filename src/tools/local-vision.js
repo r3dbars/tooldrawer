@@ -165,7 +165,9 @@ export async function scanFiles(ctx, files, visit) {
         return new Promise((resolve, reject) => {
           ocr.createWorker("eng", 1, {
             langPath,
-            cacheMethod: "none",
+            // Scope the library's IndexedDB entry to the pinned language.
+            cachePath: "tooldrawer-ocr-" + file.sha256,
+            cacheMethod: "write",
             errorHandler: reject,
             logger: (e) => {
               if (!ctx.signal.aborted && e.status === "recognizing text")

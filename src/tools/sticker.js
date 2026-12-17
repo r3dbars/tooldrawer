@@ -1,3 +1,4 @@
+import { modelBytes } from "./cached-model.js";
 import { el, button, line, save } from "./controls.js";
 import { raster } from "./local-vision.js";
 
@@ -78,7 +79,8 @@ async function expressions(ctx, file) {
   const modelAssetPath =
     "https://huggingface.co/litert-community/MediaPipe-FaceLandmarker/resolve/cfb66f449dc5cb9f8dada3d52174d4cdae1c9ef1/face_landmarker.task";
   const face = await FaceLandmarker.createFromOptions(wasm, {
-    baseOptions: { modelAssetPath },
+    baseOptions: { modelAssetBuffer: await modelBytes(modelAssetPath,
+      "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff", 3758596, ctx.signal) },
     outputFaceBlendshapes: true,
     numFaces: 1,
   });

@@ -48,6 +48,11 @@ Run `npm run models -- --cache` once to verify the public weights and keep them 
 
 Leave the flag unset to test actual model delivery. The standalone audio benchmark always uses real requests and an isolated browser profile. Its playback measurement begins at the click and ends when the generated recording’s playback clock advances. It excludes the silent unlock clip.
 
+To check persistent model reuse, start `npm run dev` and run `node tests/model-cache-bench.mjs http://127.0.0.1:8787 --opaque` against that build. This uses a disposable Chrome profile and real network requests. It runs CPU Voice on the web, loads the JavaScript voice runtime in a same-origin frame, then repeats in a new frame and a new Chrome process. The first frame may request the pronunciation dictionary. Later frames must produce speech without fetching any model or dictionary. The optional `--opaque` step opens two scripts-only frames without Web Crypto and reports their actual model requests. These may each download another full model. This simulates browser restrictions and cannot establish what a specific signed-in app retains.
+
+ToolDrawer stores public model files in the current browser storage partition. Verified Kokoro files share the web loader's keys, and the dictionary and MediaPipe models use the compact model cache. Tesseract stores its English language data under a digest-specific IndexedDB key. Clear cache removes those entries. Host storage policies, eviction and private browsing can cause fresh downloads. An installed model still needs its runtime scripts. Run `npm run qa -- tests/qa/stress/cache.spec.mjs tests/qa/stress/storage.spec.mjs` to check clearing and denied storage.
+
+
 ## Check an interruption or a mobile complaint
 
 Run `npm run qa -- tests/qa/field/` for the expanded cases. These tests use the same local server and reports as the other browser tests. Add `--grep` and one of the patterns below to narrow a run.

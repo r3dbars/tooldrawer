@@ -706,7 +706,11 @@ async function clearDownloads(control) {
       await Promise.all(names.map(name => caches.delete(name)));
     })().catch(() => { denied = true; });
     for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
-    await Promise.all([deletion, import("./handoff.js").then(m => m.takeAudio(null, true)).catch(() => {})]);
+    await Promise.all([
+      deletion,
+      import("./handoff.js").then(m => m.takeAudio(null, true)).catch(() => {}),
+      import("./clear-ocr.js").then(m => m.clearOCR()).catch(() => { denied = true; }),
+    ]);
     await refreshCacheInfo();
     metric("action_taken", denied ? "cache_failed" : "cache_clear");
     return denied ? "Cache unavailable here." : "Cleared. Models download again when needed.";

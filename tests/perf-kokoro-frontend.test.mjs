@@ -324,7 +324,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
   const modelUrl = "https://models.tooldrawer.app/v1/" + files["onnx/model_quantized.onnx"].sha256 + ".bin.gz";
   const tokUrl = "https://models.tooldrawer.app/v1/" + files["tokenizer.json"].sha256 + ".bin";
   const voiceUrl = "https://models.tooldrawer.app/v1/" + files["voices/af_heart.bin"].sha256 + ".bin.gz";
-  const dictJs = 'export const dictionary = {"red":"R EH1 D","kite":"K AY1 T"}';
+  const dictJs = 'export const dictionary = {"red":"R EH1 D","kite":"K AY1 T"}'.padEnd(4699401);
 
   const origSelf = globalThis.self;
   const origFetch = globalThis.fetch;
@@ -361,7 +361,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
         return { ok: true, arrayBuffer: async () => voiceBytes.buffer.slice(0) };
       }
       if (url.startsWith("https://cdn.jsdelivr.net/")) return { ok: false, status: 503 };
-      if (url.startsWith("https://fastly.jsdelivr.net/")) return { ok: true, text: async () => dictJs };
+      if (url.startsWith("https://fastly.jsdelivr.net/")) return { ok: true, arrayBuffer: async () => new TextEncoder().encode(dictJs).buffer };
       throw Error("Unexpected URL: " + url);
     };
 
@@ -371,6 +371,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
     await globalThis.self.onmessage({ data: { input: { text: "The red kite.", voice: "af_heart" } } });
     assert.equal(voiceStartedBeforeModelResolved, true, "voice fetch should start in parallel with model fetch");
     assert.deepEqual(seenOptions.get(modelUrl), {
+      cache: "force-cache",
       integrity: expectedSri(files["onnx/model_quantized.onnx"].sha256),
       credentials: "omit",
     });
@@ -379,6 +380,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
       credentials: "omit",
     });
     assert.deepEqual(seenOptions.get(voiceUrl), {
+      cache: "force-cache",
       integrity: expectedSri(files["voices/af_heart.bin"].sha256),
       credentials: "omit",
     });
@@ -421,7 +423,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
         if (voiceAttempts.length <= 2) return { ok: false, status: 500 };
         return { ok: true, arrayBuffer: async () => voiceBytes.buffer.slice(0) };
       }
-      if (url.includes("cmu-pronouncing-dictionary")) return { ok: true, text: async () => dictJs };
+      if (url.includes("cmu-pronouncing-dictionary")) return { ok: true, arrayBuffer: async () => new TextEncoder().encode(dictJs).buffer };
       throw Error("Unexpected URL: " + url);
     };
 
@@ -444,7 +446,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
       prepUrls.push(url);
       if (url === modelUrl) return { ok: true, arrayBuffer: async () => modelBytes.buffer.slice(0) };
       if (url === tokUrl) return { ok: true, arrayBuffer: async () => tokBytes.buffer.slice(0) };
-      if (url.includes("cmu-pronouncing-dictionary")) return { ok: true, text: async () => dictJs };
+      if (url.includes("cmu-pronouncing-dictionary")) return { ok: true, arrayBuffer: async () => new TextEncoder().encode(dictJs).buffer };
       throw Error("Unexpected URL: " + url);
     };
     await import(`../src/tools/kokoro-js/worker.js?case=prepare_${Date.now()}`);

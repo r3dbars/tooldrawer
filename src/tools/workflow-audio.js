@@ -1,3 +1,4 @@
+import { modelBytes } from "./cached-model.js";
 import { button, editor, el, followWords, line, playFile, save, select } from "./controls.js";
 import { field, note, report } from "./workflow-kit.js";
 import { timestamp, phrases } from "./formats.js";
@@ -315,8 +316,9 @@ async function sounds(ctx, pcm) {
   const { AudioClassifier, FilesetResolver } = await import(cdn + "audio_bundle.mjs");
   const model = await AudioClassifier.createFromOptions(await FilesetResolver.forAudioTasks(cdn + "wasm"), {
     baseOptions: {
-      modelAssetPath:
+      modelAssetBuffer: await modelBytes(
         "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite",
+        "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf", 4126810, ctx.signal),
     },
     maxResults: 4,
   });

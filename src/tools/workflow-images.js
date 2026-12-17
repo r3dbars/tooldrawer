@@ -1,3 +1,4 @@
+import { modelBytes } from "./cached-model.js";
 import { el, button, line, save, select } from "./controls.js";
 import { report, check, ordered, field, note, downloadBatch, pdfLib } from "./workflow-kit.js";
 import { infer } from "./inference.js";
@@ -307,8 +308,9 @@ export async function images(ctx, files) {
     const { FilesetResolver, FaceDetector } = await import(cdn + "vision_bundle.mjs");
     model = await FaceDetector.createFromOptions(await FilesetResolver.forVisionTasks(cdn + "wasm"), {
       baseOptions: {
-        modelAssetPath:
+        modelAssetBuffer: await modelBytes(
           "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+          "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f", 229746, ctx.signal),
       },
       minDetectionConfidence: 0.45,
     });
