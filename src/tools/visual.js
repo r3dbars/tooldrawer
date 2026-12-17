@@ -1,4 +1,4 @@
-import { el, line, button, save, select } from "./controls.js";
+import { el, line, button, save, select, scrollSafe } from "./controls.js";
 import { raster, png, readPDF } from "./local-vision.js";
 import { recordCaptions } from "./video.js";
 import { visualWorker, sources } from "./visual-model.js";
@@ -100,6 +100,7 @@ function attention(ctx, photo, values) {
   opacity.type = "range";
   opacity.value = 65;
   opacity.setAttribute("aria-label", "Heatmap strength");
+  scrollSafe(opacity);
   const level = note("");
   opacity.oninput = () => {
     level.textContent = "Overlay · " + opacity.value + "%";

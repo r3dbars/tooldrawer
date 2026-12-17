@@ -798,6 +798,39 @@ test("@site @motion a field or button in the panel before, still in view, holds 
   expect(now.rail.P).toBe(1);
 });
 
+test("@site @motion Tab from the rail goes through every moment's panel in order, then on to the composer", async ({ page }) => {
+  test.setTimeout(90_000);
+  await motionPage(page);
+  const focused = () => page.evaluate(() => {
+    const a = document.activeElement;
+    return { k: a.closest(".moment")?.dataset.k ?? null, tag: a.tagName, id: a.id, inThread: !!a.closest("#thread") };
+  });
+  // Through the rail: its last stop takes the page to the end of the story, every panel ready.
+  const last = page.locator('#rail .stop[data-k="5"] .more a');
+  await expect.poll(async () => {
+    await page.keyboard.press("Tab");
+    return last.evaluate(a => a === document.activeElement);
+  }, { timeout: 20_000, intervals: [0] }).toBe(true);
+  await expect(page.locator("#thread .frame.live")).toHaveCount(6, { timeout: 30_000 });
+  await page.keyboard.press("Tab");
+  let now = await focused();
+  expect(now.k).toBe("0");
+  // Each moment is finished and ready to use as Tab reaches it, so none is skipped.
+  const seen = ["0"], frames = new Set();
+  for (let i = 0; i < 200 && now.inThread; i++) {
+    if (now.tag === "IFRAME") frames.add(now.k);
+    await page.keyboard.press("Tab");
+    now = await focused();
+    if (now.k !== null && now.k !== seen.at(-1)) seen.push(now.k);
+  }
+  expect(seen).toEqual(["0", "1", "2", "3", "4", "5"]);
+  expect([...frames].sort()).toEqual(["0", "1", "2", "3", "4"]);
+  expect(now.id).toBe("cFile");
+  // Shift+Tab still goes back into the drawer.
+  await page.keyboard.press("Shift+Tab");
+  expect((await focused()).k).toBe("5");
+});
+
 test("@site @mobile @motion on a phone a pip tap keeps at most three live panels, and a tool opened from the drawer comes back", async ({ page }) => {
   test.setTimeout(120_000);
   await countFrames(page);

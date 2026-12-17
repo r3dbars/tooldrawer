@@ -1,5 +1,5 @@
 import { modelBytes } from "./cached-model.js";
-import { el, button, line, save, select } from "./controls.js";
+import { el, button, line, save, select, scrollSafe } from "./controls.js";
 import { report, check, ordered, field, note, downloadBatch, pdfLib } from "./workflow-kit.js";
 import { infer } from "./inference.js";
 import { raster, png, scanFiles } from "./local-vision.js";
@@ -149,7 +149,7 @@ function crop(ctx, canvas) {
     range.setAttribute("aria-label", name);
     range.oninput = draw;
     range.style.width = "100%";
-    return range;
+    return scrollSafe(range);
   });
   const result = report(ctx, "");
   const go = button(

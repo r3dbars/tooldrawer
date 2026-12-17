@@ -124,6 +124,16 @@ async function loadNoiseModel() {
   const { Rnnoise } = await import(url);
   return Rnnoise.load();
 }
+// Let the page draw and take input, then carry on at once. A chained setTimeout(0) waits at least
+// 4 ms after a few rounds (far longer in a hidden tab), which made long files take half as long
+// again. scheduler.yield() runs ahead of the page's frames in Chrome, so it would stall the page.
+function nextTask() {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(null);
+  });
+}
 async function denoise(ctx, pcm, model) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
@@ -146,7 +156,7 @@ async function denoise(ctx, pcm, model) {
       const progress = i % (size * 300) === 0;
       if (progress) ctx.status("Quieting background noise…", Math.min(1, i / pcm.length));
       if (progress || performance.now() - slice > 8) {
-        await new Promise((r) => setTimeout(r, 0));
+        await nextTask();
         ctx.signal.throwIfAborted();
         slice = performance.now();
       }

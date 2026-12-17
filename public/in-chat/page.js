@@ -1951,10 +1951,12 @@ function watchPanel(e, iframe) {
   doc.addEventListener('pointerdown', (ev) => { if (!ev.isTrusted) return; before = e.touchedAt; e.touchedAt = now(); }, true);
   doc.addEventListener('pointercancel', () => { e.touchedAt = before; }, true);
   for (const type of ['pointerup', 'keydown', 'input', 'focusout']) doc.addEventListener(type, (ev) => { if (!ev.isTrusted) return; e.touchedAt = now(); kick(); }, true);
+  doc.addEventListener('keydown', noteTab, true);
   // Focus that arrives from the keyboard brings this exchange into the window. While focus is in
   // a shown story panel, the playhead keeps it shown (see PH.hold) until a real scroll, without
   // moving from where it is now: a field in the panel before, still in view, holds the story too.
   doc.addEventListener('focusin', (ev) => {
+    focusedIn = iframe;   // the page itself does not see focus go into a frame
     if (now() - e.touchedAt > 300) bringToView(e);
     if (e.story && e.panelIn >= 1 && inField(ev.target)) {
       const p = pos();
@@ -2036,6 +2038,34 @@ function bringToView(e) {
   if (e.story) { if (e.t > 0) jumpTo(e.k, { instant: true }); }
   else { scrollTo({ top: Math.round(G.pinStart + e.c + 2), behavior: 'auto' }); PH.cur = pos(); PH.snap = true; }
   frame(now());
+}
+// Tab reads on through the story. The moments past the playhead are inert, so Tab from the last
+// control of a moment would leave the thread for the composer; instead it finishes that moment, or
+// goes on to the next one, ready to use. Only the visitor's own Tab counts: focus put back by a
+// script (the driver does) or a click below the chat is not them moving on.
+const TAB = { at: -1e9, back: false };
+function noteTab(ev) { if (ev.isTrusted && ev.key === 'Tab') { TAB.at = now(); TAB.back = ev.shiftKey; } }
+document.addEventListener('keydown', noteTab, true);
+let focusedIn = null;   // the element in the thread that had focus last
+document.addEventListener('focusin', (ev) => {
+  const from = focusedIn;
+  focusedIn = threadEl.contains(ev.target) ? ev.target : null;
+  if (focusedIn || !from || TAB.back || now() - TAB.at > 250) return;
+  if (threadEl.compareDocumentPosition(ev.target) & Node.DOCUMENT_POSITION_FOLLOWING) tabOn(from);
+}, true);
+const TABBABLE = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, iframe, [tabindex]:not([tabindex="-1"])';
+function tabOn(from) {
+  const m = demo.find((x) => x.el.contains(from));
+  if (!m) return;
+  for (const e of [m, demo[m.k + 1]]) {
+    if (!e) return;
+    if (e !== m || e.t < e.beats.done) { jumpTo(e.k, { instant: true }); frame(now()); }
+    const next = [...e.el.querySelectorAll(TABBABLE)].find((n) => (e !== m || from.compareDocumentPosition(n) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && n.tabIndex >= 0 && !n.closest('[inert]') && n.getClientRects().length);
+    if (next) { next.focus(); return; }
+    // Its panel is not ready yet: the moment itself takes focus, and the next Tab goes on from it.
+    if (e !== m) { e.el.tabIndex = -1; e.el.focus(); return; }
+  }
 }
 const MOMENT_HASH = /^#(m-[a-z-]+|drawer)$/;
 function fromHash() {

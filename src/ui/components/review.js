@@ -1,4 +1,5 @@
 import { glyph as icon } from "./controls.js";
+import { scrollSafe } from "../../tools/controls.js";
 
 export function formatTime(sec) {
   sec = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
@@ -20,7 +21,7 @@ export function reviewPlayer(prefix) {
 // canvas keeps just the peaks, so the decoder can release its sample buffer.
 export function bindReviewPlayer(listen, showError, elapsedTime = true) {
   const audio = listen.querySelector("audio");
-  const play = listen.querySelector("button"), seek = listen.querySelector("input");
+  const play = listen.querySelector("button"), seek = scrollSafe(listen.querySelector("input"));
   const clock = listen.querySelector("span");
   const canvas = listen.querySelector("canvas");
   const unplayed = elapsedTime ? "#89898f" : "#eee5ff";
