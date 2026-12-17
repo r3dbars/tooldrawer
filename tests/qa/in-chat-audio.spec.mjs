@@ -11,11 +11,15 @@ test("@site @transcribe @voice switching homepage players pauses the previous pa
   const recording = transcript.getByRole("button", { name: /^(Play|Pause) recording$/ });
   await recording.click();
   await expect(recording).toHaveAccessibleName("Pause recording");
+  // A rail stop scrolls the page to its chapter; click in the panel once the window shows it.
+  const shows = k => expect.poll(() => page.evaluate(() => window.tdStory.state().shown)).toBe(k);
   await rail.getByRole("link", { name: "Text to Speech" }).click();
+  await shows(0);
   await voice.click();
   await expect(voice).toHaveAccessibleName("Pause");
   await expect(recording).toHaveAccessibleName("Play recording", { timeout: 1500 });
   await rail.getByRole("link", { name: "Transcribe" }).click();
+  await shows(1);
   await recording.click();
   await expect(recording).toHaveAccessibleName("Pause recording");
   await expect(voice).toHaveAccessibleName("Play", { timeout: 1500 });

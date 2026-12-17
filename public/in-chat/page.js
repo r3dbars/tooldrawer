@@ -8,7 +8,7 @@ import { mountToolDrawer, prefetchPanel } from './bridge.js';
 import { sampleFile, giveFile, toolForFile, watch, catchDrops } from './driver.js';
 
 /* ------------------------------------------------------------------ */
-/* Every timing of the story, in one place. Times in ms; scroll room   */
+/* Every number of the story, in one place. Times in ms; scroll room   */
 /* in viewport heights.                                                */
 /* ------------------------------------------------------------------ */
 export const PACE = {
@@ -16,8 +16,8 @@ export const PACE = {
   // while the composer can be seen. The drag and typing wait for the composer to be in view:
   // on a wide screen for up to seeMs, on a phone (where it starts below the hero) until it is.
   idleStartMs: 6000, intentPx: 4, seeMs: 2600,
-  // 1-2. the file is carried in from outside the window and settles in the composer's tray
-  dragMs: 1350, dropLightAt: 0.42, trayOpenAt: 0.5, settleMs: 300,
+  // 1-2. the file is carried in from outside the window and lands in the composer's tray
+  dragMs: 1350, dropLightAt: 0.42, trayOpenAt: 0.5, trayMs: 300,
   // 3-4. a short pause, then the question types at a human pace (jitter is a fraction of typeMs)
   afterDropMs: 500, noFileMs: 420, typeMs: 56, typeJitter: 0.18, spaceExtra: 0.45,
   // 5. a beat, then send
@@ -36,25 +36,21 @@ export const PACE = {
   // visitor is using a panel it stays put (unless they scroll) for holdStillMs, but a panel
   // whose foot was in view keeps it in view as it grows
   followMs: 120, holdStillMs: 1200,
-  // The hold. After a panel appears, the next moment waits for all of these:
-  //  - the visitor has scrolled room.hold past where it appeared (plus room for a result or a tall panel);
-  //  - it has been in view minHoldMs, resultHoldMs since its result, tailHoldMs since a tall
-  //    panel's foot came into view, and it is not playing or (for up to busyMaxMs) working;
-  //  - then the visitor scrolls room.after more. Scroll made before the time is up does not
-  //    count, so a fling cannot use the hold up, and nothing moves on without a scroll.
-  minHoldMs: 7500, resultHoldMs: 5000, tailHoldMs: 3000, busyMaxMs: 15000,
-  // With reduced motion each moment appears complete as its chapter is reached; the hold's
-  // time part is this, after the panel appears and after its result.
-  rmHoldMs: 2500,
-  // passing two or more chapters within this window completes the moments in between
-  jumpWindowMs: 1000,
-  // scroll room in viewport heights. A chapter: lead, then the sequence, then the hold.
-  // A panel taller than the window adds panDelay + its overflow × panRatio + panTail.
-  // A panel whose result arrives during the hold keeps it for afterResult more. A tool opened
-  // from the drawer holds openHold, with no time part: the visitor asked for it.
-  room: { lead: 0.22, seq: 1.4, hold: 2, after: 0.4, busy: 0.6, afterResult: 1, panDelay: 0.3, panRatio: 1.25, panTail: 0.6, tail: 0.4, open: 0.35, openHold: 1.25, rmSeq: 0, rmHold: 1 },
-  // extra room per chapter for panels known to grow when their result arrives
-  pan: { voice: 0, transcribe: 0.2, 'clean-audio': 0.3, cutout: 0.8, upscale: 0.8, drawer: 0.4 },
+  // The scroll is the story's clock. Each moment owns a fixed stretch of scroll, its chapter,
+  // and its dot on the rail marks where that starts. Nothing waits on time: the lengths depend
+  // only on the window's height. A moment starts once the scroll has stayed in its chapter for
+  // settleMs, so a fling plays only the moment it lands in and the ones it passed complete at
+  // once. One still playing when the next starts finishes at once. With reduced motion each
+  // moment appears complete, on the same scroll.
+  settleMs: 180,
+  // A chapter is room.chapter long, plus pan[tool] for a panel that grows taller than the
+  // window when its result arrives, plus room.tail after the last. Every tool opened from the
+  // drawer starts room.open after the one before and keeps room.openHold for itself.
+  room: { chapter: 1.1, tail: 0.4, open: 0.35, openHold: 1.25 },
+  pan: { voice: 0, transcribe: 0.1, 'clean-audio': 0.15, cutout: 0.45, upscale: 0.45, drawer: 0 },
+  // A settled panel taller than the window pans from its top to its foot between these
+  // fractions of its chapter, so its result and Save are in view before the next dot.
+  panFrom: 0.1, panTo: 0.75,
 };
 
 const root = document.documentElement;
@@ -68,7 +64,7 @@ const TAU = Math.PI * 2;
 const INK = '#eeeef0', GOLD = '#efc95e';
 const motionQuery = matchMedia('(prefers-reduced-motion: reduce)');
 let RM = motionQuery.matches;
-motionQuery.addEventListener('change', (e) => { RM = e.matches; layoutChapters(); kickView(); });
+motionQuery.addEventListener('change', (e) => { RM = e.matches; kickView(); });
 const now = () => performance.now();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmtDur = (s) => { s = Math.round(s); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -113,7 +109,7 @@ function setupExchange(el, k, extra = {}) {
     aiHead: $('.ai-head', ex), aiLine: $('.ai-line', ex), call: $('.call', ex),
     status, stL: $('.st-l', status), stP: $('.st-p', status), stSr: $('.sr', status),
     frame: $('.frame', ex), mountEl: $('.drawer-mount', ex),
-    state: 'idle', anchor: null, startPos: 0, revealPos: 0, revealedAt: 0, touchedAt: 0, c: 0, len: 0,
+    state: 'idle', anchor: null, touchedAt: 0, c: 0, len: 0,
     iframe: null, app: null, mounting: null, failed: false, revealed: false, formed: false,
     gave: false, lastFile: null, visitor: false, lastState: 'idle', g: null,
     ...extra,
@@ -178,7 +174,8 @@ class Run {
 const G = { vh: innerHeight, pinTop: 0, pinStart: 0, trackAt: 0, V: 600, story: 0, openEnd: 0, dirty: true };
 const PAD_B = 14, PAD_T = 12;
 const pos = () => scrollY - G.pinStart;
-const leadPx = (e) => (e.k && !e.opened ? PACE.room.lead * G.vh : 0);
+// Links, rail stops and keyboard focus land just inside an exchange's chapter.
+const landAt = (e) => e.c + 2;
 
 function measure() {
   const oldVh = G.vh;
@@ -189,10 +186,10 @@ function measure() {
   G.pinStart = natural - G.pinTop;
   G.trackAt = natural + chatEl.offsetHeight;
   G.V = viewEl.clientHeight || G.V;
-  // Keep each started moment at the same place in its chapter when the window changes size.
+  // Tools opened from the drawer keep their place in their room when the window changes size.
   if (oldVh && oldVh !== G.vh) {
     const s = G.vh / oldVh;
-    for (const e of exchanges) { e.startPos *= s; e.revealPos *= s; e.c *= s; }
+    for (const e of exchanges) if (e.opened) e.c *= s;
     G.openEnd *= s;
   }
   G.dirty = true;
@@ -234,81 +231,45 @@ function panSpan(e) {
   return { first, last, span: Math.max(0, last - first) };
 }
 const BUSY = /loading-model|working|handoff/;
-const tall = (e) => e.state === 'done' && e.el.classList.contains('on') && panSpan(e).span > 2;
-// When the time part of `e`'s hold is over (page clock, ms): Infinity while its panel plays,
-// or while a tall panel's foot has not been in view yet.
-function holdUntil(e) {
-  let at = e.revealedAt + (RM ? PACE.rmHoldMs : PACE.minHoldMs);
-  if (e.resultAt) at = Math.max(at, e.resultAt + (RM ? PACE.rmHoldMs : PACE.resultHoldMs));
-  if (BUSY.test(e.lastState)) at = Math.max(at, e.busySince + PACE.busyMaxMs);
-  if (tall(e) && !RM) at = Math.max(at, e.footSeenAt ? e.footSeenAt + PACE.tailHoldMs : Infinity);
-  if (isPlaying(e)) at = Infinity;
-  return at;
-}
-// Where the visitor was when the time part ended; null until then. The hold's last stretch of
-// scroll counts from here. It closes again while the visitor plays or reruns the panel.
-function holdOpen(e) {
-  if (now() < holdUntil(e)) { e.openPos = null; return null; }
-  if (e.openPos == null) {
-    e.openPos = Math.max(pos(), e.revealPos);
-    mark('hold-open', { k: e.k, tool: e.tool, pos: Math.round(e.openPos) });
-  }
-  return e.openPos;
-}
-// Where the next moment may start after `e`: a stretch of scroll after its panel appeared, and
-// after its result arrived, plus the room to pan a tall panel top to bottom. For the story's
-// moments, also room.after past where the visitor was once the hold's time was up.
-function holdEnd(e) {
-  const r = PACE.room, vh = G.vh;
-  let end = e.revealPos + (RM ? r.rmHold : e.opened ? r.openHold : r.hold) * vh;
-  if (e.resultPos != null) end = Math.max(end, e.resultPos + r.afterResult * vh);
-  if (tall(e)) end = Math.max(end, panStart(e) + panSpan(e).span * r.panRatio + r.panTail * vh);
-  if (BUSY.test(e.lastState)) end += r.busy * vh;
-  if (e.story) {
-    const open = holdOpen(e);
-    if (open != null) end = Math.max(end, open + r.after * vh);
-  }
-  return end;
-}
-const panStart = (e) => Math.max(e.revealPos, e.resultPos ?? -Infinity) + PACE.room.panDelay * G.vh;
-function roomFor(e) {
-  const r = PACE.room;
-  return G.vh * ((e.k ? r.lead : 0) + (RM ? r.rmSeq : r.seq) + (RM ? r.rmHold : r.hold) + (PACE.pan[e.tool] || 0) + (e.k === LAST ? r.tail : 0));
-}
-// Chapters that have not started yet follow the holds before them, so a moment always starts
-// near the beginning of its chapter, whatever pace the visitor scrolls at.
+// Each story moment owns a fixed stretch of scroll, its chapter: [c, c + len). The lengths
+// depend only on the window's height, never on time, results, playback or where the visitor
+// was, so the rail's dots can stand for them.
 function layoutChapters() {
+  const r = PACE.room;
+  let c = 0;
   for (const e of demo) {
-    e.len = roomFor(e);
-    if (e.state !== 'idle') continue;
-    const prev = demo[e.k - 1];
-    let c = prev ? prev.c + prev.len : 0;
-    if (prev && prev.state === 'done') c = Math.max(c, holdEnd(prev) - leadPx(e));
-    else if (prev && prev.state === 'seq') c = Math.max(c, prev.startPos + prev.len - leadPx(prev));
     e.c = c;
+    e.len = G.vh * (r.chapter + (PACE.pan[e.tool] || 0) + (e.k === LAST ? r.tail : 0));
+    c += e.len;
   }
-  const lastOpen = exchanges[exchanges.length - 1];
-  if (lastOpen.opened && lastOpen.state === 'done') G.openEnd = Math.max(G.openEnd, holdEnd(lastOpen) + PACE.room.tail * G.vh);
-  const story = Math.round(Math.max(drawerEx.c + drawerEx.len, G.openEnd));
+  for (const e of exchanges) if (e.opened) e.len = G.vh * r.openHold;
+  const story = Math.round(Math.max(c, G.openEnd));
   if (story !== G.story) {
     G.story = story;
     trackEl.style.height = story + 'px';
   }
   for (const a of anchors) {
     const e = demo[+a.dataset.k];
-    if (!e) continue;
-    const at = e.state === 'idle' ? e.c + leadPx(e) + 2 : e.state === 'done' ? e.revealPos : e.startPos;
-    a.style.top = Math.round(G.pinStart + at - G.trackAt) + 'px';
+    if (e) a.style.top = Math.round(G.pinStart + landAt(e) - G.trackAt) + 'px';
   }
+}
+// How far the scroll is through an exchange's room, 0 to 1. A tool opened from the drawer
+// shares its room with the next one opened.
+function fracIn(e, p) {
+  const next = exchanges[exchanges.indexOf(e) + 1];
+  const len = next && next.state !== 'idle' ? Math.min(e.len, next.c - e.c) : e.len;
+  return clamp((p - e.c) / Math.max(1, len));
 }
 
 /* ------------------------------------------------------------------ */
 /* the view: page scroll moves the thread inside the window            */
 /* ------------------------------------------------------------------ */
 const VIEW = { off: 0, raf: 0, last: 0, snap: false, cur: null };
+// The window shows the latest started exchange whose chapter the scroll has reached. While the
+// next moment waits to start, the one before it stays, at its foot.
 function shownAt(p) {
   let cur = null;
-  for (const e of exchanges) if (e.state !== 'idle' && e.startPos <= p + 1) cur = e;
+  for (const e of exchanges) if (e.state !== 'idle' && e.c <= p + 1) cur = e;
   if (!cur) cur = exchanges.find((e) => e.state !== 'idle') || null;
   return cur;
 }
@@ -322,18 +283,15 @@ function followTarget(e) {
   const cap = (e.anchor === 'line' || e.anchor === 'frame' ? g.callTop : g.youTop) - PAD_T;
   return Math.min(at + PAD_B - G.V, cap);
 }
-function holdTarget(e, p) {
+// A settled panel taller than the window pans from its top to its foot as the scroll goes
+// through its chapter. Scrolling back into a chapter shows that panel where its own scroll is.
+function panTarget(e, p) {
   const { first, last, span } = panSpan(e);
   if (span < 2) return last;
-  const r = PACE.room, start = panStart(e);
-  const next = exchanges[exchanges.indexOf(e) + 1];
-  const avail = next && next.state !== 'idle' ? next.startPos - start - 0.15 * G.vh : Infinity;
-  const range = Math.max(40, Math.min(span * r.panRatio, avail));
-  return first + span * clamp((p - start) / range);
+  return first + span * clamp((fracIn(e, p) - PACE.panFrom) / (PACE.panTo - PACE.panFrom));
 }
 let scrolledAt = 0;
-function viewTarget() {
-  const p = pos();
+function viewTarget(p) {
   const cur = shownAt(p);
   VIEW.cur = cur;
   if (!cur) return 0;
@@ -353,37 +311,26 @@ function viewTarget() {
     return VIEW.footIn ? Math.max(VIEW.off, last) : VIEW.off;
   }
   VIEW.stillFor = null;
-  return cur.state === 'seq' ? followTarget(cur) : holdTarget(cur, p);
+  return cur.state === 'seq' ? followTarget(cur) : panTarget(cur, p);
 }
 function kickView() { if (!VIEW.raf) VIEW.raf = requestAnimationFrame(stepView); }
 function stepView(t = now()) {
   if (VIEW.raf) { cancelAnimationFrame(VIEW.raf); VIEW.raf = 0; }
+  // Read the scroll and the thread before this frame writes anything, so nothing here forces
+  // a second layout.
+  const p = pos();
   refreshGeometry();
-  const target = viewTarget();
+  const target = viewTarget(p);
   const dt = VIEW.last ? Math.min(64, t - VIEW.last) : 16;
   VIEW.last = t;
   if (VIEW.snap || RM) { VIEW.off = target; VIEW.snap = false; }
   else VIEW.off += (target - VIEW.off) * (1 - Math.exp(-dt / PACE.followMs));
   if (Math.abs(target - VIEW.off) < 0.4) VIEW.off = target;
   threadEl.style.transform = 'translate3d(0,' + (-VIEW.off).toFixed(2) + 'px,0)';
-  if (VIEW.cur?.story && VIEW.cur.state === 'done') noteFoot(VIEW.cur);
-  updateRail();
   tendPanels();
+  updateRail(p);
   if (VIEW.off !== target) VIEW.raf = requestAnimationFrame(stepView);
   else VIEW.last = 0;
-}
-// When a tall panel's foot (its result and Save) first came into the window. It counts again
-// after the panel grows.
-function noteFoot(e) {
-  const { last, span } = panSpan(e);
-  if (span <= 2) return;
-  const bottom = geo(e).bottom;
-  if (e.footBottom == null || Math.abs(bottom - e.footBottom) > 8) { e.footBottom = bottom; e.footSeenAt = 0; }
-  if (!e.footSeenAt && VIEW.off >= last - 4) {
-    e.footSeenAt = now();
-    mark('foot', { k: e.k, tool: e.tool });
-    scheduleEvaluate();
-  }
 }
 // Whether an exchange's panel can be seen in the window right now.
 function onScreen(e, margin = 0) {
@@ -396,24 +343,63 @@ function distance(e) {
   return g.bottom < VIEW.off ? VIEW.off - g.bottom : g.top > VIEW.off + G.V ? g.top - VIEW.off - G.V : 0;
 }
 
-new ResizeObserver(() => { G.dirty = true; kickView(); scheduleEvaluate(); }).observe(threadEl);
+new ResizeObserver(() => { G.dirty = true; kickView(); }).observe(threadEl);
 new ResizeObserver(() => { G.dirty = true; measure(); kickView(); }).observe(viewEl);
 addEventListener('resize', () => { measure(); kickView(); }, { passive: true });
 
 /* ------------------------------------------------------------------ */
-/* the rail: where you are in the chat                                 */
+/* the rail: the story's progress, driven by the scroll                */
 /* ------------------------------------------------------------------ */
-let railOn = -2;
-function updateRail() {
-  const cur = VIEW.cur;
-  const on = !cur ? -1 : cur.opened ? LAST : cur.k;
-  stops.forEach((li, i) => li.classList.toggle('seen', demo[i].state === 'done'));
-  if (on === railOn) return;
-  railOn = on;
-  stops.forEach((li, i) => {
-    li.classList.toggle('on', i === on);
-    $('.st', li).setAttribute('aria-current', i === on ? 'step' : 'false');
-  });
+// P is the chapter the scroll is in (-1 until the story starts) and frac how far through it.
+// Stops before P are past, P is on, and a gold dotted line runs from the first pip to a point
+// between P's pip and the next, at frac. It moves with every scroll frame, with no easing, so
+// it feels attached to the scroll. Past the drawer's dot, tools opened from it keep the rail
+// on All tools with every dot gold.
+const stopsEl = railEl ? $('.stops', railEl) : null;
+const RAIL = { P: -2, frac: 0, pipY: [], top: 0, fill: -1 };
+function railAt(p) {
+  if (!started) return { P: -1, frac: 0 };
+  const P = chapterAt(p);
+  return { P, frac: clamp((p - demo[P].c) / demo[P].len) };
+}
+function updateRail(p) {
+  const { P, frac } = railAt(p);
+  RAIL.frac = frac;
+  if (P !== RAIL.P) {
+    RAIL.P = P;
+    stops.forEach((li, i) => {
+      li.classList.toggle('past', i < P);
+      li.classList.toggle('on', i === P);
+      $('.st', li).setAttribute('aria-current', i === P ? 'step' : 'false');
+    });
+  }
+  paintFill();
+}
+// Only writes: the pip centres come from measureRail.
+function paintFill() {
+  const { P, frac, pipY } = RAIL;
+  if (!stopsEl || !pipY.length) return;
+  const end = P < 0 ? RAIL.top : P + 1 < pipY.length ? lerp(pipY[P], pipY[P + 1], frac) : pipY[P];
+  const fill = Math.round(Math.max(0, end - RAIL.top) * 10) / 10;
+  if (fill === RAIL.fill) return;
+  RAIL.fill = fill;
+  stopsEl.style.setProperty('--fill', fill + 'px');
+}
+// The current stop's details open and close over half a second, which moves the pips below
+// it, so the pips are measured again whenever a stop changes size: after layout, never in the
+// scroll frame. A hidden rail (narrow screens) measures nothing.
+function measureRail() {
+  const box = stopsEl.getBoundingClientRect();
+  if (!box.height) { RAIL.pipY = []; return; }
+  RAIL.pipY = stops.map((li) => { const r = $('.pip', li).getBoundingClientRect(); return r.top + r.height / 2 - box.top; });
+  RAIL.top = parseFloat(getComputedStyle(stopsEl, '::after').top) || 0;
+  stopsEl.style.setProperty('--tail', (box.height - RAIL.pipY[RAIL.pipY.length - 1]).toFixed(1) + 'px');
+  paintFill();
+}
+if (stopsEl) {
+  const ro = new ResizeObserver(measureRail);
+  ro.observe(stopsEl);
+  stops.forEach((li) => ro.observe(li));
 }
 
 /* ------------------------------------------------------------------ */
@@ -551,14 +537,6 @@ const SPOKEN = { 'loading-model': 'downloading the model', working: 'working', d
 function say(e, state, label, progress) {
   if (e.status.dataset.state !== state) e.stSr.textContent = state === 'idle' ? '' : e.name + ': ' + (state === 'error' ? label : SPOKEN[state] || label);
   if (BUSY.test(state) || state === 'playing') e.saved = null;
-  if (BUSY.test(state) && !BUSY.test(e.lastState)) e.busySince = now();
-  // A result that arrives while the story is on this exchange gets its own bit of scroll.
-  if (!BUSY.test(state) && BUSY.test(e.lastState) && e.state === 'done' && e.resultPos == null) {
-    e.resultPos = Math.max(e.revealPos, pos());
-    e.resultAt = now();
-    mark('result', { k: exchanges.indexOf(e), tool: e.tool, state, pos: Math.round(e.resultPos) });
-    scheduleEvaluate();
-  }
   e.lastState = state;
   if (!label && state === 'idle') { e.status.classList.remove('on'); e.status.dataset.state = 'idle'; return; }
   e.status.dataset.state = state;
@@ -585,7 +563,6 @@ function narrate(e) {
     else if (s.state === 'working' && !label) label = 'Working…';
     else if (s.state === 'loading-model' && !label) label = 'Downloading the model…';
     say(e, s.state, label, s.state === 'loading-model' || s.state === 'working' ? p : null);
-    layoutChapters();
   });
 }
 
@@ -757,6 +734,8 @@ const composer = {
     card.hidden = false;
     const sx = wide() ? ch.left - T0.width - 40 : root.clientWidth + 12;
     const sy = wide() ? -300 : -240;
+    // A moment fast-forwarded mid-drag finishes after the next one has picked the card up.
+    card.run = run;
     const t0 = now();
     let lit = false, open = false;
     mark('drag-start', { k: run.k });
@@ -780,12 +759,12 @@ const composer = {
       requestAnimationFrame(tick);
     });
     mark('drag-end', { k: run.k });
-    card.hidden = true;
+    if (card.run === run) card.hidden = true;
     if (run.ff) return;
     compEl.classList.add('has-file');
     trayChip.classList.add('on');
-    run.anim(trayChip, [{ transform: 'translateY(-5px) scale(1.03)' }, { transform: 'translateY(1px) scale(.995)', offset: 0.6 }, { transform: 'none' }], { duration: PACE.settleMs, easing: 'cubic-bezier(.2,.7,.2,1)' });
-    await run.wait(PACE.settleMs);
+    run.anim(trayChip, [{ transform: 'translateY(-5px) scale(1.03)' }, { transform: 'translateY(1px) scale(.995)', offset: 0.6 }, { transform: 'none' }], { duration: PACE.trayMs, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    await run.wait(PACE.trayMs);
     if (!run.ff) compEl.classList.remove('drop');
   },
   async type(text, run, ms) {
@@ -1207,11 +1186,10 @@ function stage(e, cls, anchor) {
 function play(e, opts = {}) {
   if (e.state !== 'idle') return e.playing;
   e.state = 'seq';
-  e.startPos = opts.startPos ?? Math.max(0, pos());
   const run = new Run();
   run.k = exchanges.indexOf(e);
   e.run = run;
-  if (opts.instant || RM) { run.fastForward(); e.instant = true; }
+  if (opts.instant || RM) run.fastForward();
   // The "scroll to start" cue stays until the chat really starts: on a phone the first moment
   // waits for its composer to come into view.
   if (run.ff || opts.typed || opts.file) chatEl.classList.add('started');
@@ -1220,8 +1198,7 @@ function play(e, opts = {}) {
   // loads when it comes near the view.
   if (!run.ff || e.opened || opts.file) mount(e);
   if (!run.ff && e.story && demo[e.k + 1]) mount(demo[e.k + 1]);
-  mark('start', { k: run.k, tool: e.tool, instant: run.ff, pos: Math.round(e.startPos) });
-  layoutChapters();
+  mark('start', { k: run.k, tool: e.tool, instant: run.ff, pos: Math.round(opts.startPos ?? pos()) });
   kickView();
   e.playing = (async () => {
     if (opts.file) { e.visitor = true; swapChip(e, opts.file); }
@@ -1264,23 +1241,20 @@ function settle(e) {
   e.ex.classList.add('s1', 's2', 's3', 's4');
   e.anchor = 'frame';
   form(e);
-  e.revealPos = e.instant ? e.startPos : Math.max(e.startPos, pos());
-  e.revealedAt = now();
   if (composer.owner === e.run) { composer.owner = null; composer.reset(); }
-  mark('settle', { k: exchanges.indexOf(e), tool: e.tool, pos: Math.round(e.revealPos) });
+  mark('settle', { k: exchanges.indexOf(e), tool: e.tool, pos: Math.round(pos()) });
   if (e.k === 0 && e.story) heroGate();
   if (e.isDrawer) openComposer();
   G.dirty = true;
-  layoutChapters();
   kickView();
-  scheduleEvaluate();
 }
 
 /* ------------------------------------------------------------------ */
-/* the story: page scroll moves it forward one moment at a time        */
+/* the story: reaching a dot on the rail starts its moment             */
 /* ------------------------------------------------------------------ */
-let started = false, evalQueued = false, jumping = null, holdT = 0;
-const hist = [];
+let started = false, evalQueued = false, jumping = null;
+// The chapter the scroll is waiting in, since when, and the timer that looks again.
+const rest = { k: -1, at: 0, t: 0 };
 function scheduleEvaluate() {
   if (evalQueued) return;
   evalQueued = true;
@@ -1288,51 +1262,32 @@ function scheduleEvaluate() {
 }
 function chapterAt(p) { let k = 0; for (const e of demo) if (p >= e.c) k = e.k; return k; }
 function latestStarted() { let k = -1; for (const e of demo) if (e.state !== 'idle') k = e.k; return k; }
+// A moment starts once the scroll has stayed in its chapter for settleMs. A fling passes the
+// dots in between too quickly, so their moments complete at once with the one it lands in;
+// scrolling back up never restarts anything.
 function evaluate() {
   if (!started || jumping) return;
-  layoutChapters();
-  const p = pos(), t = now();
-  const idx = chapterAt(p);
-  hist.push([t, idx]);
-  while (hist.length > 1 && t - hist[0][0] > PACE.jumpWindowMs) hist.shift();
-  const latest = latestStarted();
+  const p = pos();
+  clearTimeout(rest.t);
   // Leaving the story below (a link to Add to your AI, say) leaves a complete thread behind.
   if (p > G.story + 40 && drawerEx.state !== 'done') { completeTo(LAST + 1, p); return; }
-  const from = Math.min(...hist.map((h) => h[1]));
-  if (idx >= latest + 2 && idx - from >= 2) { jumpTo(idx, p); return; }
-  const next = demo[latest + 1];
-  if (!next) return;
-  const prev = demo[latest];
-  clearTimeout(holdT);
-  // Scrolling into the next chapter while this one still plays its sequence queues the next:
-  // settle() looks again when it finishes.
-  if (prev && prev.state !== 'done') return;
-  // The hold's time is not up: nothing starts, however far the visitor has scrolled. Look
-  // again when it should be (and now and then while the panel plays or waits for its foot).
-  if (prev && holdOpen(prev) == null) {
-    holdT = setTimeout(scheduleEvaluate, clamp(holdUntil(prev) - t + 20, 50, 1000));
-    return;
-  }
-  if (p >= next.c + leadPx(next)) play(next, { startPos: p });
+  const k = chapterAt(p), latest = latestStarted();
+  if (k <= latest) { rest.k = -1; return; }
+  if (rest.k !== k) { rest.k = k; rest.at = now(); }
+  const wait = rest.at + PACE.settleMs - now();
+  if (wait > 0) { rest.t = setTimeout(scheduleEvaluate, wait + 4); return; }
+  rest.k = -1;
+  if (k > latest + 1) mark('jump', { to: k });
+  completeTo(k, p);
 }
-// The moments before `idx` complete at once, spread over their own chapters; `idx` plays.
+// The moments before `idx` complete at once (one still playing finishes now); `idx` plays.
 function completeTo(idx, p, animateTarget = true) {
-  let base = -Infinity;
-  for (const e of demo) if (e.state !== 'idle' && e.k < idx) base = Math.max(base, e.startPos);
   for (let k = 0; k < Math.min(idx, demo.length); k++) {
     const e = demo[k];
-    if (e.state === 'seq') { e.run.fastForward(); e.instant = true; continue; }
-    if (e.state === 'done') continue;
-    const sp = Math.min(Math.max(e.c + leadPx(e), base + 0.3 * G.vh), p - (idx - k) * 2);
-    base = sp;
-    play(e, { instant: true, startPos: sp });
+    if (e.state === 'seq') e.run.fastForward();
+    else if (e.state === 'idle') play(e, { instant: true, startPos: landAt(e) });
   }
   if (animateTarget && demo[idx] && demo[idx].state === 'idle') play(demo[idx], { startPos: p });
-}
-function jumpTo(idx, p) {
-  mark('jump', { to: idx });
-  completeTo(idx, p);
-  hist.length = 0;
 }
 function scrollToPos(p, smooth = true) {
   const top = Math.max(0, Math.round(G.pinStart + p));
@@ -1340,8 +1295,6 @@ function scrollToPos(p, smooth = true) {
     if (!jumping || jumping.top !== top) return;
     jumping = null;
     removeEventListener('scrollend', end);
-    hist.length = 0;
-    hist.push([now(), chapterAt(pos())]);
     scheduleEvaluate();
   };
   if (jumping) removeEventListener('scrollend', jumping.end);
@@ -1350,22 +1303,17 @@ function scrollToPos(p, smooth = true) {
   setTimeout(end, smooth && !RM ? 1600 : 200);
   scrollTo({ top, behavior: smooth && !RM ? 'smooth' : 'auto' });
 }
-// A rail stop, the All tools button or a link: go to that moment's chapter. Earlier moments
-// complete at once; the moment itself plays unless `instant` (keyboard focus).
+// A rail stop, the All tools button or a link: go just inside that moment's chapter. Earlier
+// moments complete at once; the moment itself plays unless `instant` (keyboard focus), with
+// the visitor's file if there is one.
 function goTo(k, { instant = false, smooth = true, file = null } = {}) {
-  // Going to the first moment plays it from here, with the visitor's file if there is one.
-  startStory('jump', k === 0);
+  startStory('jump', true);
   const e = demo[k];
   if (!e) return;
-  if (e.state === 'idle') {
-    const target = Math.max(e.c + leadPx(e) + 2, 0);
-    completeTo(k, target, false);
-    play(e, { startPos: target, instant, file });
-    scrollToPos(target, smooth);
-  } else {
-    completeTo(k, e.startPos, false);
-    scrollToPos(e.state === 'done' ? e.revealPos : e.startPos, smooth);
-  }
+  const target = landAt(e);
+  completeTo(k, target, false);
+  if (e.state === 'idle') play(e, { startPos: target, instant, file });
+  scrollToPos(target, smooth);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1380,10 +1328,10 @@ function startStory(why, noPlay = false) {
   log.intent = { t: Math.round(now()), why };
   mark('intent', { why });
   measure();
-  hist.length = 0;
-  hist.push([now(), 0]);
-  if (demo[0].state === 'idle' && !noPlay) play(demo[0], { startPos: 0, instant: RM });
+  // A page opened further down completes the moments above it as its scroll settles instead.
+  if (demo[0].state === 'idle' && !noPlay && chapterAt(pos()) === 0) play(demo[0], { startPos: 0, instant: RM });
   scheduleEvaluate();
+  kickView();
 }
 function intent(why) { if (!started) startStory(why); }
 // With no scroll, the story starts by itself idleStartMs after the opening, counted only while
@@ -1412,8 +1360,9 @@ addEventListener('keydown', (ev) => {
 addEventListener('scroll', () => {
   scrolledAt = now();
   if (!started && Math.abs(scrollY - startY) > PACE.intentPx) intent('scroll');
-  kickView();
+  // The story looks at the scroll before the view and the rail write to the page this frame.
   scheduleEvaluate();
+  kickView();
 }, { passive: true });
 
 /* ------------------------------------------------------------------ */
@@ -1556,10 +1505,10 @@ function makeExchange({ id, name, say }) {
   return e;
 }
 async function completeStory() {
-  startStory('open');
+  startStory('open', true);
   if (drawerEx.state === 'done') return;
-  completeTo(LAST, Math.max(pos(), drawerEx.c + leadPx(drawerEx)), false);
-  if (drawerEx.state === 'idle') play(drawerEx, { instant: true, startPos: Math.max(pos(), drawerEx.c + leadPx(drawerEx)) });
+  completeTo(LAST, landAt(drawerEx), false);
+  if (drawerEx.state === 'idle') play(drawerEx, { instant: true, startPos: landAt(drawerEx) });
   else drawerEx.run?.fastForward();
   await drawerEx.playing;
 }
@@ -1581,13 +1530,15 @@ async function doOpen({ id, name, say, typed } = {}) {
   const before = exchanges[exchanges.length - 1];
   const e = makeExchange({ id, name, say });
   const p = Math.max(0, pos());
-  const sp = Math.max(p, before.startPos + PACE.room.open * G.vh);
-  G.openEnd = Math.max(G.openEnd, sp + (PACE.room.openHold + PACE.room.tail + PACE.room.open) * G.vh);
+  // Its room starts room.open after the one before, or where the visitor is, and the track
+  // grows to hold it: openHold of room, then the tail.
+  e.c = Math.max(p, before.c + PACE.room.open * G.vh);
+  G.openEnd = Math.max(G.openEnd, e.c + (PACE.room.openHold + PACE.room.tail) * G.vh);
   layoutChapters();
   // Asking from further up the thread: the page brings the new exchange into view, as a chat does.
-  if (sp > p + 2) scrollToPos(sp, true);
+  if (e.c > p + 2) scrollToPos(e.c, true);
   mark('open-tool', { id });
-  await play(e, { startPos: sp, typed, typeMs: PACE.openTypeMs });
+  await play(e, { startPos: e.c, typed, typeMs: PACE.openTypeMs });
   return { id, name, el: e.el };
 }
 
@@ -1600,7 +1551,7 @@ async function useFile(file) {
   const e = byTool[tool];
   if (e.failed) { dropNote(file.name + ' was not opened. ' + e.name + ' could not load here.'); return; }
   if (e.state === 'idle') { goTo(e.k, { file }); return; }
-  if (VIEW.cur !== e) scrollToPos(e.state === 'done' ? e.revealPos : e.startPos, true);
+  if (VIEW.cur !== e) scrollToPos(landAt(e), true);
   await e.playing;
   await giveTo(e, file);
 }
@@ -1715,7 +1666,7 @@ function watchPanel(e, iframe) {
   new MutationObserver((records) => {
     if (records.some(({ target }) => target.matches('#v-playBtn[aria-label="Pause"]'))) pauseOtherPanels(iframe);
   }).observe(doc, { subtree: true, attributes: true, attributeFilter: ['aria-label'] });
-  // The visitor is using this panel: the story waits for a scroll before it moves on.
+  // The visitor is using this panel: the window holds still under their hand (holdStillMs).
   for (const type of ['pointerdown', 'pointerup', 'keydown', 'input', 'focusout']) doc.addEventListener(type, () => { e.touchedAt = now(); }, true);
   // Focus that arrives from the keyboard brings this exchange into the window.
   doc.addEventListener('focusin', () => { if (now() - e.touchedAt > 300) bringToView(e); }, true);
@@ -1765,7 +1716,7 @@ document.addEventListener('click', (ev) => {
 threadEl.addEventListener('focusin', (ev) => bringToView(exchanges.find((x) => x.el.contains(ev.target))));
 function bringToView(e) {
   if (!e || e.state === 'idle' || (VIEW.cur === e && onScreen(e))) return;
-  scrollToPos(e.state === 'done' ? e.revealPos : e.startPos, false);
+  scrollToPos(landAt(e), false);
   VIEW.snap = true;
   G.dirty = true;
   stepView();
@@ -1816,7 +1767,9 @@ const story = {
   state: () => ({
     pos: Math.round(pos()), story: G.story, vh: G.vh, V: G.V, view: Math.round(VIEW.off), shown: VIEW.cur ? exchanges.indexOf(VIEW.cur) : -1,
     frames: liveFrames().length,
-    moments: exchanges.map((e) => ({ k: exchanges.indexOf(e), tool: e.tool, state: e.state, c: Math.round(e.c), startPos: Math.round(e.startPos), revealPos: Math.round(e.revealPos), openPos: e.openPos == null ? null : Math.round(e.openPos), mounted: !!e.iframe, revealed: e.revealed, panel: e.lastState })),
+    // The rail as the scroll stands now: the chapter it is in and how far through it.
+    rail: railAt(pos()),
+    moments: exchanges.map((e) => ({ k: exchanges.indexOf(e), tool: e.tool, state: e.state, c: Math.round(e.c), len: Math.round(e.len), mounted: !!e.iframe, revealed: e.revealed, panel: e.lastState })),
   }),
 };
 window.tdStory = story;

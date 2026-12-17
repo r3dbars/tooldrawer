@@ -53,16 +53,20 @@ h1 .soft{display:block;color:#85858d}
 .lede-copy{font-size:17px;line-height:1.55;color:var(--mid);max-width:450px;margin-bottom:30px}
 .cta{display:flex;gap:10px;flex-wrap:wrap}
 
-/* the rail names each moment and follows the story */
+/* the rail names each moment and shows how far the scroll has come: the dotted line fills
+   with gold from dot to dot (--fill, set by page.js on every scroll frame, never eased) and
+   ends at the last dot even while its details are open (--tail) */
 .rail{position:sticky;top:calc(var(--T) + max(24px,(100svh - var(--T) - 500px) / 2));max-width:400px;padding:0 0 48px}
 .rail-h{font-size:13.5px;color:var(--dim);margin:0 0 10px 30px}
 .stops{list-style:none;margin:0;padding:0;position:relative}
-.stops::before{content:"";position:absolute;left:5px;top:22px;bottom:22px;width:2px;background:radial-gradient(circle at 1px 1px,rgba(255,255,255,.2) .85px,transparent 1.15px) 0 0/2px 6px repeat-y}
+.stops::before,.stops::after{content:"";position:absolute;left:5px;top:22px;width:2px;background:radial-gradient(circle at 1px 1px,rgba(255,255,255,.2) .85px,transparent 1.15px) 0 0/2px 6px repeat-y}
+.stops::before{bottom:var(--tail,22px)}
+.stops::after{height:var(--fill,0px);background-image:radial-gradient(circle at 1px 1px,var(--gold) .85px,transparent 1.15px)}
 .st{display:flex;align-items:center;gap:18px;min-height:44px;color:var(--dim);font-size:15.5px;font-weight:520;letter-spacing:-.02em;transition:color .3s}
 .st:hover{color:var(--text)}
-.pip{position:relative;width:12px;height:12px;flex:none;display:grid;place-items:center}
+.pip{position:relative;z-index:1;width:12px;height:12px;flex:none;display:grid;place-items:center}
 .pip::before{content:"";width:6px;height:6px;border-radius:50%;background:#3b3b42;box-shadow:0 0 0 5px var(--bg);transition:width .35s var(--ease),height .35s var(--ease),background-color .35s}
-.stop.seen .pip::before{background:#8e8e96}
+.stop.past .pip::before{background:var(--gold)}
 .stop.on .pip::before{width:10px;height:10px;background:var(--gold);box-shadow:0 0 0 5px var(--bg),0 0 0 6px rgba(239,201,94,.28)}
 .stop.on .st{color:var(--text)}
 .stop .more{display:grid;grid-template-rows:0fr;transition:grid-template-rows .5s var(--ease)}

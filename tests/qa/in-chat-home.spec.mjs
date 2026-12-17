@@ -235,62 +235,133 @@ async function firstPanel(page) {
   await expect.poll(async () => (await events(page)).some(e => e.type === "reveal" && e.k === 0), { timeout: 30_000 }).toBe(true);
   return (await events(page)).find(e => e.type === "reveal" && e.k === 0).t;
 }
-const nextFile = async page => (await events(page)).find(e => e.type === "drag-start" && e.k === 1);
 
-test("@site @motion a brisk reader keeps each panel for over seven seconds before the next file", async ({ page }) => {
+// The rail as drawn: the story's P and frac, each pip's centre and the gold line's end (both
+// from the top of the list of stops), and which stops are past, on and current.
+const railNow = page => page.evaluate(() => {
+  const { rail, pos, moments } = window.tdStory.state();
+  const list = document.querySelector("#rail .stops"), top = list.getBoundingClientRect().top;
+  const stops = [...list.querySelectorAll(".stop")];
+  const line = getComputedStyle(list, "::after");
+  return {
+    ...rail, pos, moments: moments.slice(0, 6),
+    pips: stops.map(li => { const r = li.querySelector(".pip").getBoundingClientRect(); return r.top + r.height / 2 - top; }),
+    end: parseFloat(line.top) + parseFloat(line.height),
+    past: stops.map(li => li.classList.contains("past")),
+    on: stops.map(li => li.classList.contains("on")),
+    current: stops.map(li => li.querySelector(".st").getAttribute("aria-current")),
+  };
+});
+// Where the gold line should end: between pip P and the next one, at frac; on the last stop, at its pip.
+const fillEnd = ({ P, frac, pips }) => P + 1 < pips.length ? pips[P] + (pips[P + 1] - pips[P]) * frac : pips[P];
+const scrollToY = (page, y) => page.evaluate(top => scrollTo({ top, behavior: "instant" }), Math.round(y));
+const frames = (page, n = 2) => page.evaluate(n => new Promise(done => {
+  const step = () => (n-- > 0 ? requestAnimationFrame(step) : done());
+  step();
+}), n);
+
+test("@site @motion the rail's dots and gold line follow the scroll, down and back up", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
   await page.goto("/");
-  const shown = await firstPanel(page);
-  // Eight wheel notches a second without a pause, for a while: the speech panel keeps the
-  // window, fully in view, however far that scrolls.
-  const until = Date.now() + 5500;
-  while (Date.now() < until) {
-    await page.mouse.wheel(0, 100);
-    await page.waitForTimeout(125);
+  // Before the story starts nothing is lit.
+  let rail = await railNow(page);
+  expect(rail.P).toBe(-1);
+  expect(rail.end - rail.pips[0]).toBeLessThanOrEqual(0.5);
+  expect(rail.on.concat(rail.past)).not.toContain(true);
+  await page.mouse.move(1000, 500);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(async () => (await railNow(page)).P).toBe(0);
+  const { moments } = await railNow(page);
+  for (const [k, f] of [[0, 0.5], [1, 0.3], [2, 0.8], [3, 0.15], [4, 0.6], [5, 0.5], [3, 0.7], [1, 0.9], [0, 0.2]]) {
+    const at = moments[k].c + moments[k].len * f;
+    await scrollToY(page, at);
+    // Once the current stop's details have opened, which moves the pips below it.
+    await page.waitForTimeout(700);
+    rail = await railNow(page);
+    const where = `chapter ${k} at ${f}`;
+    expect(rail.P, where).toBe(k);
+    expect(rail.frac, where).toBeCloseTo(f, 2);
+    expect(Math.abs(rail.end - fillEnd(rail)), where).toBeLessThanOrEqual(3);
+    expect(rail.past, where).toEqual(rail.pips.map((_, i) => i < k));
+    expect(rail.on, where).toEqual(rail.pips.map((_, i) => i === k));
+    expect(rail.current[k], where).toBe("step");
+    // The line has no lag: a frame after a scroll within the chapter it is already there.
+    const g = f > 0.5 ? f - 0.25 : f + 0.25;
+    await scrollToY(page, moments[k].c + moments[k].len * g);
+    await frames(page);
+    rail = await railNow(page);
+    expect(rail.frac, where + " then " + g).toBeCloseTo(g, 2);
+    expect(Math.abs(rail.end - fillEnd(rail)), where + " then " + g).toBeLessThanOrEqual(3);
   }
-  expect(await nextFile(page)).toBeUndefined();
-  await expect(moment(page, "voice").locator(".frame")).toBeInViewport({ ratio: 1 });
-  expect((await story(page)).shown).toBe(0);
-  // Keep scrolling at the same pace: the next moment starts once the hold is over.
-  await expect.poll(async () => {
-    if (await nextFile(page)) return true;
-    await page.mouse.wheel(0, 100);
-    return false;
-  }, { timeout: 20_000, intervals: [125] }).toBe(true);
-  const { t } = await nextFile(page);
-  const { minHoldMs, room } = await page.evaluate(() => window.tdStory.PACE);
-  expect(t - shown).toBeGreaterThanOrEqual(Math.max(7000, minHoldMs));
-  const { vh, moments: [voice, transcribe] } = await story(page);
-  // At least a full screen of scroll, too.
-  expect(transcribe.startPos - voice.revealPos).toBeGreaterThanOrEqual(room.hold * vh);
-  await expect(moment(page, "transcribe").locator(".bubble")).toHaveText("What did they say?");
 });
 
-test("@site @motion a fling cannot use up the hold, and only a scroll moves the story on", async ({ page }) => {
+test("@site @motion resting on the next dot starts its moment at once, with no time gate", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
   await page.goto("/");
   const shown = await firstPanel(page);
-  // A trackpad fling of about 3000 px right after the panel appears, then the visitor stops to look.
-  for (let i = 0; i < 30; i++) await page.mouse.wheel(0, 100);
-  const { minHoldMs } = await page.evaluate(() => window.tdStory.PACE);
-  await expect.poll(() => page.evaluate(() => performance.now()), { timeout: 20_000 }).toBeGreaterThan(shown + minHoldMs + 2500);
-  expect(await nextFile(page)).toBeUndefined();
-  expect((await story(page)).moments[1].state).toBe("idle");
-  await expect(moment(page, "voice").locator(".frame")).toBeInViewport({ ratio: 1 });
-  // A little more scrolling starts it.
-  await expect.poll(async () => {
-    if ((await story(page)).moments[1].state !== "idle") return true;
-    await page.mouse.wheel(0, 100);
-    return false;
-  }, { timeout: 10_000, intervals: [150] }).toBe(true);
-  const { openPos } = (await story(page)).moments[0];
+  await expect.poll(() => page.evaluate(() => performance.now())).toBeGreaterThan(shown + 1000);
+  const { pos, moments } = await story(page);
+  expect(moments[1].state).toBe("idle");
+  // One wheel movement to just past the second dot, then the visitor rests there.
+  const sent = await page.evaluate(() => performance.now());
+  await page.mouse.wheel(0, moments[1].c + 30 - pos);
+  await expect.poll(async () => (await events(page)).some(e => e.type === "start" && e.k === 1), { timeout: 5000 }).toBe(true);
   const start = (await events(page)).find(e => e.type === "start" && e.k === 1);
-  expect(start.pos).toBeGreaterThan(openPos);
+  expect(start.instant).toBe(false);
+  expect(start.t - sent).toBeLessThan(500);
   await expect(moment(page, "transcribe").locator(".bubble")).toHaveText("What did they say?");
+  await expect(page.locator('#rail .stop[data-k="1"] .st')).toHaveAttribute("aria-current", "step");
+});
+
+test("@site @motion a fling plays only the moment it lands in and completes the ones it passed", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/");
+  await firstPanel(page);
+  const { pos, moments } = await story(page);
+  // A trackpad fling from the first chapter to the fourth: big wheel deltas with no pause.
+  const target = moments[3].c + 0.25 * moments[3].len;
+  for (let at = pos; at < target; at += 600) await page.mouse.wheel(0, Math.min(600, target - at));
+  await expect.poll(async () => (await story(page)).moments[3].state, { timeout: 5000 }).not.toBe("idle");
+  // Cutout plays its drag and typing; Transcribe and Clean Audio were there at once.
+  await expect.poll(async () => (await events(page)).some(e => e.type === "drag-start" && e.k === 3), { timeout: 10_000 }).toBe(true);
+  const log = await events(page);
+  const start = k => log.find(e => e.type === "start" && e.k === k);
+  expect(start(1).instant).toBe(true);
+  expect(start(2).instant).toBe(true);
+  expect(start(3).instant).toBe(false);
+  expect(log.some(e => (e.type === "drag-start" || e.type === "type-start") && (e.k === 1 || e.k === 2))).toBe(false);
+  await expect(moment(page, "cutout").locator(".bubble")).toHaveText("Can you remove the background?");
+  for (const tool of ["transcribe", "clean-audio"]) await expect(moment(page, tool).locator(".ex")).toHaveClass(/\bs4\b/);
+  expect((await story(page)).shown).toBe(3);
+});
+
+test("@site @desktop the story fits in eight and a half screens and links land on their dots", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const { story: length, vh, moments } = await story(page);
+  const { room, pan } = await page.evaluate(() => window.tdStory.PACE);
+  expect(length).toBeLessThanOrEqual(8.5 * vh);
+  // Each moment's chapter follows the last, with a fixed length from the window's height.
+  let c = 0;
+  for (const m of moments.slice(0, 6)) {
+    expect(Math.abs(m.c - c), m.tool).toBeLessThanOrEqual(1);
+    const len = vh * (room.chapter + (pan[m.tool] || 0) + (m.tool === "drawer" ? room.tail : 0));
+    expect(Math.abs(m.len - len), m.tool).toBeLessThanOrEqual(1);
+    c += len;
+  }
+  expect(Math.abs(length - c)).toBeLessThanOrEqual(1);
+  // A link to a moment lands just inside its chapter, with its dot lit.
+  await page.goto("/#m-cutout");
+  await expect.poll(async () => (await story(page)).rail.P).toBe(3);
+  expect(Math.abs((await story(page)).pos - (moments[3].c + 2))).toBeLessThanOrEqual(1);
+  await expect(page.locator('#rail .stop[data-k="3"] .st')).toHaveAttribute("aria-current", "step");
+  await expect(page.locator("#rail .stop.past")).toHaveCount(3);
 });
 
 test("@site the drawer lists the real catalog and opens any tool as its real panel", async ({ page }) => {
