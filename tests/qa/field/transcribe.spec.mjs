@@ -24,13 +24,18 @@ test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the t
   await expect(output.or(page.locator("#tx-err")).filter({ visible: true })).toBeVisible({ timeout: 120_000 });
   await expect(page.locator("#tx-err")).toBeHidden();
   await expect(page.locator("#tx-meta")).toContainText("story.mp4");
+  const original = await page.locator("#tx-original").evaluate(async el => {
+    const bytes = await (await fetch(el.src)).arrayBuffer();
+    return new Uint8Array(bytes).toBase64();
+  });
+  expect(original).toBe(story);
   const transcript = await output.innerText();
   expect(transcript).toMatch(/red kite flew across the sky\b.*hear the ocean\b/is);
   const txt = await download(page, page.locator("#tx-txtBtn"), /^story-transcript\.txt$/);
   expect(txt.toString("utf8")).toBe(transcript + "\n");
 });
 
-test("@transcribe web transcript offers only Copy and Download TXT", async ({ page }) => {
+test("@transcribe replay and seek alongside Copy and Download TXT", async ({ page }) => {
   await page.goto("/transcribe");
   const record = page.locator("#tx-recBtn");
   await page.evaluate(() => document.fonts.ready);
@@ -39,9 +44,32 @@ test("@transcribe web transcript offers only Copy and Download TXT", async ({ pa
   await expect(page.locator("#tx-output")).toContainText(/my fellow Americans.*what you can do for your country/i, { timeout: 120_000 });
   expect(await record.boundingBox()).toEqual(original);
   const result = page.locator("#tx-result");
-  await expect(result.getByRole("button")).toHaveText(["Copy", "Download TXT"], { useInnerText: true });
+  const audio = result.locator("#tx-original");
+  const play = result.locator("#tx-play");
+  const seek = result.getByRole("slider", { name: "Recording position" });
+  await expect(audio).toHaveJSProperty("paused", true);
+  await expect(play).toHaveAccessibleName("Play recording");
+  await expect(result.locator(".tx-deck-acts button")).toHaveText(["Copy", "Download TXT"], { useInnerText: true });
   await expect(result.getByRole("textbox")).toHaveCount(0);
-  await expect(result.locator("details, .tx-next, #tx-listen:visible")).toHaveCount(0);
+  await expect(result.locator("details, .tx-next")).toHaveCount(0);
+  await play.tap();
+  await expect(play).toHaveAccessibleName("Pause recording");
+  const time = () => audio.evaluate(el => el.currentTime);
+  await expect.poll(time).toBeGreaterThan(.1);
+  await play.tap();
+  await expect(audio).toHaveJSProperty("paused", true);
+  await seek.tap();
+  await expect.poll(time).toBeGreaterThan(4);
+  await expect(seek).toHaveAttribute("aria-valuetext", /0:0[56] of 0:11/);
+  await seek.press("ArrowLeft");
+  expect(await time()).toBeLessThan(2);
+  await audio.evaluate(el => { el.currentTime = el.duration - .25; });
+  await play.press("Enter");
+  await expect(audio).toHaveJSProperty("ended", true);
+  await expect(play).toHaveAccessibleName("Play recording");
+  await play.press("Enter");
+  await expect.poll(time).toBeLessThan(2);
+  await play.tap();
   const text = await page.locator("#tx-output").innerText();
   await page.locator("#tx-copyBtn").tap();
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(text);

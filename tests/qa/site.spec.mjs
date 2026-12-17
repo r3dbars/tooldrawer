@@ -163,6 +163,15 @@ test("@transcribe @mic denied permission then simulated recording and stop", asy
   await record.click();
   await expect(record).toHaveAccessibleName("Start recording");
   await expect(page.locator("#tx-result")).toBeVisible({ timeout: 90_000 });
+  const take = page.locator("#tx-original");
+  await expect(take).toHaveJSProperty("paused", true);
+  await page.getByRole("button", { name: "Play recording" }).tap();
+  await expect.poll(() => take.evaluate(el => el.currentTime)).toBeGreaterThan(.1);
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await expect(take).toHaveJSProperty("paused", true);
+  await page.locator("#tx-cancel").click();
+  await expect(page.locator("#tx-play")).toBeVisible();
 });
 
 test("@mcp @voice real embedded resource, host input, context and tool result", async ({ page, request }) => {

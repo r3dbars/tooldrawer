@@ -121,6 +121,47 @@ body.standalone:has(main[data-panel="transcribe"]:not([hidden])) {
     box-shadow: none;
     overflow: visible;
   }
+  #tx-listen {
+    background: none;
+    padding: 0;
+    gap: 10px;
+    margin: 0 0 10px -5px;
+  }
+  #tx-play {
+    flex: none;
+    padding: 0;
+    border: 5px solid transparent;
+    background-clip: padding-box;
+  }
+  #tx-play:hover { --face: var(--action-hover) }
+  #tx-play:active svg { transform: scale(.9) }
+  #tx-play svg { width: 16px }
+  #tx-listen span {
+    color: var(--td-quiet);
+    font: 500 12px var(--sans);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  #tx-listen .tx-seek canvas {
+    height: 26px;
+    filter: none;
+    color: var(--gold);
+  }
+  .tx-seek input {
+    inset: -9px 0;
+    touch-action: pan-y;
+    border-radius: 6px;
+    outline-offset: -2px;
+  }
+  .tx-seek input::-webkit-slider-thumb { width: 2px; height: 32px }
+  .tx-seek input::-moz-range-thumb { width: 2px; height: 32px }
+  @media (min-width: 600px) and (max-height: 510px) {
+    .tx { gap: 8px; padding-bottom: 12px }
+    #tx-result { padding: 8px 0 0 }
+    #tx-listen { margin-bottom: 4px }
+    #tx-result .tx-deck-bar { margin-bottom: 0 }
+    #tx-result .tx-deck-acts { margin-top: 8px }
+  }
   #tx-copyBtn { color: var(--td-paper); background: var(--td-ink); border-color: transparent }
   #tx-copyBtn:hover { background: var(--action-hover) }
   #tx-txtBtn { background: none }

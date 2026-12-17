@@ -202,11 +202,15 @@ export function createTranscribeTool({
   const audio = $("#tx-original");
   const listen = $("#tx-listen"), play = $("#tx-play"), seek = $(".tx-seek input");
   const clock = $("#tx-listen span");
+  const canvas = $(".tx-seek canvas");
+  const unplayed = simple ? "#89898f" : "#eee5ff";
+  let ctx, frame, painted;
   function waveform(pcm) {
-    const ctx = $(".tx-seek canvas").getContext("2d");
+    ctx = canvas.getContext("2d");
     if (!ctx) return;
+    painted = 0;
     ctx.clearRect(0, 0, 700, 88);
-    ctx.fillStyle = "#eee5ff";
+    ctx.fillStyle = unplayed;
     const step = pcm.length / 70;
     const stride = Math.max(1, Math.floor(step / 400));
     for (let i = 0; i < 70; i++) {
@@ -217,24 +221,60 @@ export function createTranscribeTool({
       ctx.fillRect(i * 10, 44 - h, 5, 2 * h);
     }
   }
+  // Tint the cached waveform without retaining the decoded audio.
+  function position() {
+    seek.value = audio.currentTime;
+    if (!simple || !ctx) return;
+    const x = Math.round(canvas.width * seek.valueAsNumber / +seek.max);
+    if (x === painted) return;
+    ctx.globalCompositeOperation = "source-atop";
+    if (x < painted) {
+      ctx.fillStyle = unplayed;
+      ctx.fillRect(x, 0, painted - x, canvas.height);
+    }
+    ctx.fillStyle = getComputedStyle(canvas).color;
+    ctx.fillRect(0, 0, x, canvas.height);
+    ctx.globalCompositeOperation = "source-over";
+    painted = x;
+  }
+  function animate() {
+    position();
+    if (!audio.paused) frame = requestAnimationFrame(animate);
+  }
   play.onclick = () => {
     if (audio.paused) audio.play().catch(e => {
       if (e.name !== "AbortError") showError("Could not play this recording.");
     });
     else audio.pause();
   };
-  audio.onplay = audio.onpause = () => {
+  function syncPlayback() {
     play.classList.toggle("playing", !audio.paused);
     play.setAttribute("aria-label", audio.paused ? "Play recording" : "Pause recording");
+    cancelAnimationFrame(frame);
+    if (simple && !audio.paused) animate();
+  }
+  audio.onplay = audio.onpause = syncPlayback;
+  function updateTime() {
+    position();
+    const elapsed = fmt(audio.currentTime), total = fmt(+seek.max);
+    clock.textContent = simple ? elapsed + " / " + total : fmt(+seek.max - audio.currentTime);
+    seek.setAttribute("aria-valuetext", elapsed + " of " + total);
+  }
+  audio.ontimeupdate = updateTime;
+  function seekRecording() {
+    audio.currentTime = seek.valueAsNumber;
+    updateTime();
+  }
+  seek.oninput = seekRecording;
+  if (simple) seek.onkeydown = event => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    seek.valueAsNumber += event.key === "ArrowRight" ? 5 : -5;
+    seekRecording();
   };
-  audio.ontimeupdate = () => {
-    seek.value = audio.currentTime;
-    clock.textContent = fmt(+seek.max - audio.currentTime);
-    seek.setAttribute("aria-valuetext", fmt(audio.currentTime) + " of " + fmt(+seek.max));
-  };
-  seek.oninput = () => { audio.currentTime = +seek.value; };
   function clearAudio() {
     audio.pause();
+    syncPlayback();
     if (audio.hasAttribute("src")) {
       URL.revokeObjectURL(audio.src);
       audio.removeAttribute("src");
@@ -724,7 +764,7 @@ export function createTranscribeTool({
       if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(() => {});
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
-      if (!simple) waveform(pcm);
+      waveform(pcm);
       stats.audio_s = Math.round(durationSec);
       stats.stage = "load";
       const cuts = speechCuts(pcm, TARGET_SR);
@@ -836,10 +876,11 @@ export function createTranscribeTool({
         showError("No sound captured. Share tab audio and play the video.");
         return;
       }
-      if (!simple && source instanceof Blob) {
+      if (source instanceof Blob) {
         audio.src = URL.createObjectURL(source);
+        // MediaRecorder files can lack a finite duration in their metadata.
         seek.max = durationSec;
-        audio.ontimeupdate();
+        updateTime();
         listen.hidden = false;
       }
       hasTranscript = true;
@@ -1172,7 +1213,7 @@ export function createTranscribeTool({
       }
       syncHostButton();
     },
-    dispose() { tabAudio?.cancel?.(); cancelJob(); keepTake(null); engine.clear(); },
+    dispose() { tabAudio?.cancel?.(); cancelJob(); clearAudio(); keepTake(null); engine.clear(); },
     get isRecording() { return !!recorder || (busy && !job); },
     clearCache() {
       cancelJob();
