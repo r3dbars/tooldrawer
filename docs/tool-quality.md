@@ -2,6 +2,8 @@
 
 A tool passes only when automation and a person both pass it. Record them separately.
 
+Start with the [ToolDrawer design philosophy](app-design.md) and [component guide](component-guide.md) when designing or changing a tool.
+
 ## Shared website controls
 
 The home page, directory, help pages and standalone apps use the styles and interaction helpers in [craft](../src/ui/craft/). [The site build](../scripts/site-assets.mjs) chooses which groups each page gets. The embedded MCP resource has its own size limit and stays separate.

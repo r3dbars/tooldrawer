@@ -163,6 +163,8 @@ The app downloads only the selected model and voice. Inference workers retain ex
 
 ## Development
 
+Start with [how we build](AGENTS.md#how-we-build). The [ToolDrawer design philosophy](docs/app-design.md) explains how we decide what belongs in a tool.
+
 ```bash
 git switch dev
 npm ci
