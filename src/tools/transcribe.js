@@ -1,7 +1,7 @@
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult } from "./controls.js";
-import { begin, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
+import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
@@ -86,6 +86,8 @@ export function createTranscribeTool({
   const youtube = container.dataset.panel === "youtube";
   // Telemetry labels. The speech model is Moonshine Tiny on the CPU.
   const toolId = youtube ? "youtube" : "transcribe";
+  // The video a chat request filled in, to tell a prefilled lookup from a typed one.
+  let prefilledVideo;
   const speech = { tool: toolId, model_id: "moonshine", backend: "wasm" };
   const site = typeof __SITE_BUILD__ !== "undefined";
   const simple = site && !youtube;
@@ -501,6 +503,7 @@ export function createTranscribeTool({
     resultWrap.hidden = false;
     syncHostButton();
     announce("Transcript ready");
+    firstValue(toolId, "captions_ready");
     onResult?.({ tool: container.dataset.panel });
   }
 
@@ -534,6 +537,7 @@ export function createTranscribeTool({
       link.focus();
       return;
     }
+    inputGiven("youtube", "paste");
     const finish = begin("youtube", "paste");
     const cues = pastedCaptions(pasted.value);
     if (!cues.length) {
@@ -559,6 +563,7 @@ export function createTranscribeTool({
       link.focus();
       return;
     }
+    inputGiven("youtube", id === prefilledVideo ? "prefill" : "link");
     link.value = videoUrl(id);
     syncLink();
     const current = job = new AbortController();
@@ -616,8 +621,13 @@ export function createTranscribeTool({
     }
   };
 
-  async function transcribe(source, filename, kind, extra) {
+  // via: how a file arrived when the caller knows (drop, other). Never sent as text.
+  async function transcribe(source, filename, kind, extra, via) {
     if (busy || recorder || !canTranscribeHere()) return;
+    // Time to first value: a retry keeps the clock of a take with no words yet.
+    inputGiven(toolId, kind === "mic" || kind === "tab" ? kind : !source ? "sample" : via || "file", { keep: !!extra?.retry });
+    const warmStart = engine.ready;
+    const firstWords = () => firstValue(toolId, "first_words", { warm: warmStart, model_id: "moonshine", backend: "wasm" });
     showError("");
     hasTranscript = false;
     lastTranscript = "";
@@ -718,6 +728,7 @@ export function createTranscribeTool({
           if (segments.length) {
             draft.hidden = false;
             draft.textContent = segments.join("\n\n");
+            firstWords();
           }
           if (engine.ready) processing();
         }
@@ -824,6 +835,7 @@ export function createTranscribeTool({
       if (simple) $(".tx-deck-acts").hidden = !words;
       edit.hidden = simple || !words;
       outputEl.textContent = lastTranscript || "No speech detected. Try another recording.";
+      if (words) firstWords();
       review.hidden = !words;
       review.refresh();
       resultWrap.hidden = false;
@@ -863,7 +875,7 @@ export function createTranscribeTool({
     }
   }
 
-  function handleFile(file) {
+  function handleFile(file, via) {
     if (!file) return;
     if (busy || recorder) {
       showError("Finish the current recording or transcription first.");
@@ -874,7 +886,7 @@ export function createTranscribeTool({
       showError("Choose an audio file such as MP3, WAV, M4A or WebM.");
       return;
     }
-    return transcribe(file, file.name);
+    return transcribe(file, file.name, undefined, undefined, via);
   }
 
   // ---------- Live Mic Recording ----------
@@ -1062,7 +1074,7 @@ export function createTranscribeTool({
     e.preventDefault();
     dropEl.classList.remove("drag");
     const file = e.dataTransfer?.files?.[0];
-    if (file) handleFile(file);
+    if (file) handleFile(file, "drop");
   });
 
   const sampleName = () => typeof __SITE_BUILD__ !== "undefined" && location.hash === "#example" ? "podcast-sample.mp3" : "jfk-sample.wav";
@@ -1173,6 +1185,7 @@ export function createTranscribeTool({
       if (youtube && text && youtubeId(text)) {
         if (busy || recorder) return false;
         pauseReplay();
+        prefilledVideo = youtubeId(text);
         link.value = text;
         syncLink();
       }
@@ -1188,8 +1201,8 @@ export function createTranscribeTool({
     handoffFailed() {
       if (!busy && !recorder) showError("Could not open the dropped audio. Choose the file again here.");
     },
-    transcribeFile(file) {
-      return handleFile(file);
+    transcribeFile(file, via) {
+      return handleFile(file, via);
     },
   };
 }

@@ -107,5 +107,28 @@ const insights = [
   ]),
   tile("Panel mode", "Restricted, full or standalone, as each panel reports it.", "panel", "mode", [filter("action", "mode")]),
   tile("Controls used", "Opted-in detailed reports only. A drag or editing session counts once.", "control", "action"),
+  // Time to first value (basic, on by default) and Text to Speech start and continuity.
+  ...ttfvTiles(),
 ];
+function ttfvTiles() {
+  const baseline = "Baseline before td_ttfv (7 days, Text to Speech first sound): ChatGPT desktop p50 0.37 s; " +
+    "Claude iPhone p50 3.6 s, p90 8.9 s; Grok iPhone on the CPU path 8.7 to 16 s.";
+  const ttfv = "One report per input, from the file, text, sample or prefilled request to the first useful result. ";
+  const out = [];
+  for (const [math, label] of [["median", "p50"], ["p90", "p90"]])
+    for (const [property, by] of [["tool", "tool"], ["host_app", "client"], ["device_class", "device class"]])
+      out.push(tile(`Time to first value ${label} by ${by}`, ttfv + "Milliseconds. " + baseline, "ttfv", property, [],
+        { math, math_property: "ttfv_ms" }));
+  for (const [math, label] of [["median", "p50"], ["p90", "p90"]]) {
+    out.push(tile(`Text to Speech first sound ${label} by client`, "Playback started, milliseconds from Generate. " + baseline,
+      "playback", "host_app", [filter("tool", "voice"), filter("action", "started")], { math, math_property: "ms" }));
+    out.push(tile(`Text to Speech first words ready ${label} by client`, "first_ms on ready runs: the first sentence's audio exists. " + baseline,
+      "run_finished", "host_app", [filter("tool", "voice"), filter("action", "ready")], { math, math_property: "first_ms" }));
+  }
+  out.push(tile("Text to Speech gaps per streamed run", "Streamed runs only, broken down by gap count. A gap is a buffering stall or a late phrase join.",
+    "run_finished", "gaps", [filter("tool", "voice"), filter("gaps", "is_set", "is_set")]));
+  out.push(tile("Text to Speech longest gap p90 by client", "Streamed runs only. Longest single gap, milliseconds.",
+    "run_finished", "host_app", [filter("tool", "voice"), filter("gaps", "is_set", "is_set")], { math: "p90", math_property: "gap_max_ms" }));
+  return out;
+}
 console.log(JSON.stringify({ dashboard, insights }, null, 2));

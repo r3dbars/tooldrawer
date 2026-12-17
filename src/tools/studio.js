@@ -1,4 +1,4 @@
-import { begin, control, metric, outcome, reportError, reporting } from "../ui/metrics.js";
+import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { release } from "./warm.js";
@@ -126,6 +126,7 @@ export function mountDrawer(tool, options) {
     disposers = [],
     edited = false,
     paste,
+    prefilled,
     mode;
   const view = () => {
     const busy = !!job;
@@ -235,6 +236,8 @@ export function mountDrawer(tool, options) {
         signal.throwIfAborted();
         face.hidden = true;
         body.replaceChildren(...nodes);
+        // The first rendered result after the person's input.
+        valueShown(ctx);
       },
     };
     if (!reporting()) ctx.measure = undefined;
@@ -243,6 +246,7 @@ export function mountDrawer(tool, options) {
     try {
       await work(ctx);
       signal.throwIfAborted();
+      valueShown(ctx);
       retry.onclick = null;
       notice.textContent = "";
       finish("step_complete", {warm:ctx.warm});
@@ -287,7 +291,10 @@ export function mountDrawer(tool, options) {
       }
     }
   }
-  const acceptFiles = (files, sample = false, pasted = false, again = false) => {
+  // Time to first value: a drawer's first rendered result. Never throws.
+  const valueShown = (ctx) => firstValue(tool.id, "first_result", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
+  // via: how the files arrived when the caller knows (drop, paste, prefill, other).
+  const acceptFiles = (files, sample = false, pasted = false, again = false, via) => {
     if (job || !canOpen()) return;
     if (face.hidden) return warn("Choose Start over before opening another file.");
     retry.onclick = null;
@@ -296,8 +303,10 @@ export function mountDrawer(tool, options) {
     if ([...files].some((f) => !f?.size)) return warn("Empty file. Choose another copy.");
     retry.onclick = () => {
       if (face.hidden) reset(true);
-      acceptFiles(files, sample, pasted, true);
+      acceptFiles(files, sample, pasted, true, via);
     };
+    // A retry keeps the clock of an input that has not shown a result yet.
+    inputGiven(tool.id, sample ? "sample" : via || (pasted ? "paste" : "file"), { keep: again });
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
       if (tool.workflow) {
@@ -373,7 +382,8 @@ export function mountDrawer(tool, options) {
       () => {
         if (!paste.value.trim()) return;
         ctl("studio.paste_continue", { chars: paste.value.length });
-        acceptFiles([new File([paste.value], "Pasted text.txt", { type: "text/plain" })], false, true);
+        acceptFiles([new File([paste.value], "Pasted text.txt", { type: "text/plain" })], false, true, false,
+          prefilled && paste.value === prefilled ? "prefill" : "paste");
       },
       true,
     );
@@ -432,6 +442,7 @@ export function mountDrawer(tool, options) {
       if (!paste || typeof text !== "string" || !text) return false;
       const replace = () => {
         paste.value = text;
+        prefilled = host ? text : undefined;
         paste.oninput();
       };
       if (!edited && !job && !face.hidden) {

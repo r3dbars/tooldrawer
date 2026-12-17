@@ -19,7 +19,7 @@ const KEY = randomUUID();
 // Pin the contract so a change to it is a visible, reviewed change.
 test("the basic contract is exactly this list", () => {
   assert.deepEqual([...BASIC_EVENTS].sort(), ["error", "export", "host", "issue", "lifecycle", "model_load", "page_viewed",
-    "panel", "playback", "run_finished", "run_started", "tool_opened", "voice_load"]);
+    "panel", "playback", "run_finished", "run_started", "tool_opened", "ttfv", "voice_load"]);
   assert.deepEqual([...BASIC_HOST_ACTIONS], ["connected", "failed", "launch_failed"]);
   for (const banned of ["err_msg", "call_id", "voice_id", "chars", "chars_added", "chars_removed", "intent", "matches",
     "return_band", "workflow", "retry_of", "check", "items", "issues", "target", "experiment", "variant", "index", "count",
@@ -196,6 +196,12 @@ for (const surface of ["card", "web"]) {
     timer.fail(new Error(CANARY), "model_fetch", data);
     if (CONTROLS[0]) m.control(CONTROLS[0], data);
     m.panelEvent("mount", data);
+    // Time to first value and speech continuity: content in the kind, stage or extras never leaves.
+    m.inputGiven("redact", CANARY);
+    m.firstValue("redact", CANARY, data);
+    m.inputGiven("redact", "paste");
+    m.firstValue("redact", "first_result", { ...data, warm: true });
+    m.metric("run_finished", "ready", { ...data, tool: "voice", gaps: 2, gap_ms: 900, gap_max_ms: 600 });
     m.outcome("export", "redact")("browser_started", data);
     const finish = m.begin("redact", "paste", data);
     finish("failed", data, Object.assign(new Error(CANARY), { name: "QuotaExceededError" }));
@@ -203,6 +209,11 @@ for (const surface of ["card", "web"]) {
     const sent = events();
     const queued = JSON.stringify(sent);
     assert.ok(sent.length > 10, "the basic events still go out");
+    const values = sent.filter(e => e.event === "ttfv");
+    assert.ok(values.length >= 2, "ttfv events go out");
+    assert.ok(values.some(e => e.action === "other" && e.input_kind === "other" && Number.isInteger(e.ttfv_ms)));
+    assert.ok(values.some(e => e.action === "first_result" && e.input_kind === "paste" && e.warm === true));
+    assert.ok(sent.some(e => e.event === "run_finished" && e.gaps === 2 && e.gap_ms === 900 && e.gap_max_ms === 600));
     assert.doesNotMatch(queued, CANARY_RE);
     for (const e of sent) {
       assert.ok(isBasic(e), JSON.stringify(e));

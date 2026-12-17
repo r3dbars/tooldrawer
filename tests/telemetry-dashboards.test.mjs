@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { health, diagnostics, MODEL_FUNNEL, MCP_ARG_KEYS } from "../scripts/app-health.mjs";
+import { health, diagnostics, ttfv, MODEL_FUNNEL, MCP_ARG_KEYS } from "../scripts/app-health.mjs";
 import { QA_WINDOWS, outsideQa } from "../scripts/voice-dashboard.mjs";
 import { example, report } from "../scripts/agent-report.mjs";
 import { exportQuery } from "../scripts/analytics/export.mjs";
@@ -34,8 +34,8 @@ test("diagnostic insights are bounded HogQL tables that exclude local, audit and
     // Aggregates only: never messages, URLs, people or raw arguments.
     assert.doesNotMatch(q, /err_msg|\$current_url|\bperson\b|SELECT \*|\$mcp_input_keys|arg_[a-z_]+_type/);
   }
-  // The CLI prints the existing tiles followed by the diagnostics.
-  assert.deepEqual(json("scripts/app-health.mjs").map(t => t.name), names);
+  // The CLI prints the existing tiles, the diagnostics, then time to first value.
+  assert.deepEqual(json("scripts/app-health.mjs").map(t => t.name), [...names, ...ttfv.map(t => t.name)]);
 });
 
 test("errors are broken down by stage, reason and host app over the last 7 days", () => {

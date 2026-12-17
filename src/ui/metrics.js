@@ -5,7 +5,7 @@ import { directoryBuild } from "../edition.js";
 import { watchPressure } from "./pressure.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS } from "../telemetry/vocab.js";
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, TTFV_STAGES, INPUT_KINDS } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
@@ -427,6 +427,7 @@ export function modelTimer(model_id, { backend, attempt } = {}) {
     if (["ready", "failed", "cancelled"].includes(stage)) totals.load_ms = Math.round(t - start);
     last = t;
     const out = { ...fields, ...clean(totals, Object.keys(totals)), ...more };
+    noteLoad(stage, out);
     const sent = !!visit && spend("model_load", 80) && send("model_load", stage, out);
     record("model_load", stage, out, sent);
   };
@@ -476,6 +477,66 @@ export function panelEvent(action, data) {
     if (!fields.host_app) fields.host_app = currentHostApp();
     const sent = !!visit && spend("panel", 60) && send("panel", action, fields);
     record("panel", action, fields, sent);
+  } catch {}
+}
+
+// ---- Time to first value. One per input: the first useful result after a
+// person gives input. A new input re-arms it. Arming is local and survives
+// consent changes, so a card whose diagnostics start after its prefill still
+// reports. Only fixed labels and timings leave the page.
+
+const armed = new Map(), readyModels = new Set();
+const TTFV_KEYS = ["model_id", "backend", "cache", "transfer", "run"];
+// A model load seen while an input waits for its first value: that input
+// was not warm, and the load says whether the bytes came from cache.
+function noteLoad(stage, out) {
+  try {
+    if (stage === "ready") readyModels.add(out.model_id);
+    if (!armed.size || !["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "session_created", "ready"].includes(stage)) return;
+    for (const entry of armed.values()) {
+      entry.cold = true;
+      entry.model_id ??= out.model_id;
+      if (typeof out.cache === "boolean") entry.cache = out.cache;
+      if (out.transfer) entry.transfer = out.transfer;
+    }
+  } catch {}
+}
+
+const toolLabel = id => typeof id === "string" && label.test(id) ? id : tool;
+
+// The person gave input to `id` (kind: INPUT_KINDS). keep: a retry of the
+// same input keeps a clock that has not produced a value yet.
+export function inputGiven(id, kind, { keep = false } = {}) {
+  try {
+    id = toolLabel(id);
+    if (keep && armed.has(id)) return;
+    armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0 });
+  } catch {}
+}
+
+// Is an input still waiting for its first value?
+export const awaitingValue = id => armed.has(toolLabel(id));
+
+// The first useful result is visible or audible. Emits one `ttfv` event for
+// the armed input, then disarms. extra: warm, model_id, backend, cache,
+// transfer, run. Without an explicit `warm`, a model load seen since the
+// input means cold; no load but a model ready earlier in this page means warm.
+export function firstValue(id, stage, extra = {}) {
+  try {
+    id = toolLabel(id);
+    const entry = armed.get(id);
+    if (!entry) return;
+    armed.delete(id);
+    if (!TTFV_STAGES.includes(stage)) stage = "other";
+    const fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
+    const warm = typeof extra?.warm === "boolean" ? extra.warm : entry.cold ? false : entry.warmBefore ? true : undefined;
+    if (warm !== undefined) fields.warm = warm;
+    if (warm) delete fields.cache;
+    fields.run ??= activeRuns.get(id)?.run ?? runs.get(id);
+    if (!fields.run) delete fields.run;
+    Object.assign(fields, { ttfv_ms: Math.min(86400000, Math.max(0, Math.round(now() - entry.t))), ttfv_stage: stage, input_kind: entry.kind });
+    const sent = !!visit && spend("ttfv", 100) && send("ttfv", stage, fields);
+    record("ttfv", stage, fields, sent);
   } catch {}
 }
 

@@ -1,4 +1,4 @@
-import { outcome, reportError, control } from "../ui/metrics.js";
+import { outcome, reportError, control, firstValue } from "../ui/metrics.js";
 import { directoryBuild } from "../edition.js";
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -91,6 +91,8 @@ function showSave(ok) {
   return ok;
 }
 export function save(blob, name) {
+  // Time to first value, when a saved file is the first result after an input.
+  firstValue(undefined, "export_ready");
   const report = outcome("export");
   const kind = blob.type.split("/")[0];
   const info = {

@@ -4,7 +4,7 @@ import { intentCategories } from "../tools/intent-category.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
-  HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, isScrubbedMessage, errorName, classifyError,
+  HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
 } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
@@ -408,6 +408,8 @@ const actions = {
   panel: PANEL_ACTIONS,
   // Detailed-only gestures named by fixed per-area IDs in src/telemetry/controls.
   control: CONTROLS,
+  // Time to first value: input to the first useful result, one per input.
+  ttfv: TTFV_STAGES,
 };
 const options = {
   intent: intentCategories,
@@ -454,6 +456,8 @@ const options = {
   // Which model file and how it arrived (model_load and error events).
   asset: ASSET_KINDS,
   transfer: TRANSFER_KINDS,
+  ttfv_stage: TTFV_STAGES,
+  input_kind: INPUT_KINDS,
 };
 const binary = new Set([
   "basic",
@@ -500,6 +504,7 @@ const numeric = {
   fetch_ms: 86400000, session_ms: 86400000, first_infer_ms: 86400000, handshake_ms: 86400000, drag_ms: 86400000,
   attempt: 10, os_major: 99, index: 100000, count: 1000000,
   chars: 1000000, chars_added: 1000000, chars_removed: 1000000,
+  ttfv_ms: 86400000, gaps: 100000, gap_ms: 86400000, gap_max_ms: 86400000,
 };
 const sentryUserRe = /^[a-f0-9]{16,64}$/;
 const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;

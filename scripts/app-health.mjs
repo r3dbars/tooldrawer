@@ -137,4 +137,64 @@ export const diagnostics = [
     FROM events WHERE ${within(30)} AND event='$mcp_tool_call'
     GROUP BY 1 ORDER BY calls DESC`),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify([...health, ...diagnostics]));
+// Time to first value (td_ttfv, basic) and Text to Speech start and continuity.
+// Baseline from the last 7 days before td_ttfv existed (playback started ms, tool voice):
+// first sound p50 0.37 s in ChatGPT desktop; p50 3.6 s, p90 8.9 s in the Claude iPhone app;
+// 8.7 to 16 s in the Grok iPhone app on the CPU path.
+export const TTFV_BASELINE = "Baseline before td_ttfv (7 days, Text to Speech first sound): ChatGPT desktop p50 0.37 s; Claude iPhone p50 3.6 s, p90 8.9 s; Grok iPhone on the CPU path 8.7 to 16 s.";
+const ttfvColumns = `count() AS inputs, count(DISTINCT properties.tool) AS tools,
+      round(quantile(0.5)(toFloat(properties.ttfv_ms))) AS p50_ms,
+      round(quantile(0.9)(toFloat(properties.ttfv_ms))) AS p90_ms,
+      round(quantileIf(0.5)(toFloat(properties.ttfv_ms), ${isTrue("warm")})) AS warm_p50_ms,
+      round(quantileIf(0.5)(toFloat(properties.ttfv_ms), ${isFalse("warm")})) AS cold_p50_ms,
+      round(quantileIf(0.9)(toFloat(properties.ttfv_ms), ${isFalse("warm")})) AS cold_p90_ms,
+      countIf(${isFalse("warm")}) AS cold, countIf(${isFalse("warm")} AND ${isTrue("cache")}) AS cold_from_cache`;
+// Bands for the count of gaps and the longest gap of one streamed run.
+export const GAP_COUNT_BANDS = ["0", "1", "2-3", "4-10", ">10"];
+export const GAP_MS_BANDS = ["0", "1-99", "100-499", "500-1999", "2000-9999", ">=10000"];
+const gapCount = `multiIf(toFloat(properties.gaps)=0,'0',toFloat(properties.gaps)=1,'1',toFloat(properties.gaps)<=3,'2-3',toFloat(properties.gaps)<=10,'4-10','>10')`;
+const gapMs = `multiIf(toFloat(properties.gap_max_ms)=0,'0',toFloat(properties.gap_max_ms)<100,'1-99',toFloat(properties.gap_max_ms)<500,'100-499',toFloat(properties.gap_max_ms)<2000,'500-1999',toFloat(properties.gap_max_ms)<10000,'2000-9999','>=10000')`;
+const streamedVoice = `event='td_run_finished' AND properties.tool='voice' AND properties.gaps IS NOT NULL`;
+export const ttfv = [
+  insight(outcomes,"Time to first value · By tool and stage",30,"Basic diagnostics, on by default. One report per input: from the file, text, sample or prefilled request to the first useful result (first words, first audio, preview, result, captions or saved file). Warm means the model was already loaded in the page; cold_from_cache counts cold starts whose model bytes came from the browser cache. "+TTFV_BASELINE,
+    `SELECT properties.tool AS app_tool, properties.action AS stage, ${ttfvColumns}
+    FROM events WHERE ${within(30)} AND event='td_ttfv'
+    GROUP BY 1,2 ORDER BY inputs DESC LIMIT 500`),
+  insight(outcomes,"Time to first value · By client",30,"Host app is derived from the page's origin and user agent; browser means the website. Input kind separates prefilled chat requests from files, samples and typed text. "+TTFV_BASELINE,
+    `SELECT ifNull(properties.host_app,'unknown') AS host, ifNull(properties.input_kind,'other') AS input, ${ttfvColumns}
+    FROM events WHERE ${within(30)} AND event='td_ttfv'
+    GROUP BY 1,2 ORDER BY inputs DESC LIMIT 500`),
+  insight(outcomes,"Time to first value · By device class",30,"Device class and platform come from the user agent. Compare cold starts across devices; warm starts show the device's own speed. "+TTFV_BASELINE,
+    `SELECT ifNull(properties.device_class,'other') AS device, ifNull(properties.platform,'other') AS os, ifNull(properties.backend,'unknown') AS engine, ${ttfvColumns}
+    FROM events WHERE ${within(30)} AND event='td_ttfv'
+    GROUP BY 1,2,3 ORDER BY inputs DESC LIMIT 500`),
+  insight(outcomes,"Text to Speech · Time to first words by client",30,"first_ms is when the first sentence's audio exists (run_finished, ready runs). started_ms is when playback actually started (playback started). ttfv_ms is the same moment measured from Generate, prefill or sample. "+TTFV_BASELINE,
+    `SELECT ifNull(properties.host_app,'unknown') AS host,
+      countIf(event='td_run_finished') AS ready_runs,
+      round(quantileIf(0.5)(toFloat(properties.first_ms), event='td_run_finished')) AS first_p50_ms,
+      round(quantileIf(0.9)(toFloat(properties.first_ms), event='td_run_finished')) AS first_p90_ms,
+      countIf(event='td_playback') AS starts,
+      round(quantileIf(0.5)(toFloat(properties.ms), event='td_playback')) AS started_p50_ms,
+      round(quantileIf(0.9)(toFloat(properties.ms), event='td_playback')) AS started_p90_ms,
+      countIf(event='td_ttfv') AS first_audio,
+      round(quantileIf(0.5)(toFloat(properties.ttfv_ms), event='td_ttfv')) AS ttfv_p50_ms,
+      round(quantileIf(0.9)(toFloat(properties.ttfv_ms), event='td_ttfv')) AS ttfv_p90_ms
+    FROM events WHERE ${within(30)} AND properties.tool='voice' AND (
+      (event='td_run_finished' AND properties.action='ready') OR
+      (event='td_playback' AND properties.action='started') OR
+      (event='td_ttfv' AND properties.action='first_audio'))
+    GROUP BY 1 ORDER BY starts DESC LIMIT 200`),
+  insight(outcomes,"Text to Speech · Gaps while streaming",30,"Streamed runs only. A gap is a buffering stall or a phrase that arrived after the previous one ended. Bands of gaps per run, with the longest gap's median and p90.",
+    `SELECT ifNull(properties.host_app,'unknown') AS host, ${gapCount} AS gap_count, count() AS runs,
+      round(quantile(0.5)(toFloat(properties.gap_max_ms))) AS longest_p50_ms,
+      round(quantile(0.9)(toFloat(properties.gap_max_ms))) AS longest_p90_ms,
+      round(quantile(0.5)(toFloat(properties.gap_ms))) AS total_p50_ms
+    FROM events WHERE ${within(30)} AND ${streamedVoice}
+    GROUP BY 1,2 ORDER BY host, indexOf(['${GAP_COUNT_BANDS.join("','")}'], gap_count)`),
+  insight(outcomes,"Text to Speech · Longest gap distribution",30,"Streamed runs only, banded by the longest single gap in milliseconds. 0 means continuous playback.",
+    `SELECT ifNull(properties.host_app,'unknown') AS host, ${gapMs} AS longest_gap, count() AS runs,
+      round(avg(toFloat(properties.gaps)),2) AS mean_gaps
+    FROM events WHERE ${within(30)} AND ${streamedVoice}
+    GROUP BY 1,2 ORDER BY host, indexOf(['${GAP_MS_BANDS.join("','")}'], longest_gap)`),
+];
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify([...health, ...diagnostics, ...ttfv]));

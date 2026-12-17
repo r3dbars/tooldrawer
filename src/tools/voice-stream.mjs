@@ -112,6 +112,21 @@ export class SpeechQueue {
     this.sources=new Set();
     this.offset=0;
     this.playing=false;
+    this.resetGaps();
+  }
+  // Playback continuity for telemetry only: silences between phrases that
+  // the listener hears. Counting reads the clock; it never moves a source.
+  resetGaps(){
+    this.gaps={gaps:0,gap_ms:0,gap_max_ms:0};
+  }
+  noteGap(ms){
+    try{
+      if(!(ms>0))return;
+      const g=this.gaps;
+      g.gaps=Math.min(100000,g.gaps+1);
+      g.gap_ms=Math.min(86400000,g.gap_ms+Math.round(ms));
+      g.gap_max_ms=Math.min(86400000,Math.max(g.gap_max_ms,Math.round(ms)));
+    }catch{}
   }
   unlock(){
     let creating=!this.ctx;
@@ -149,6 +164,7 @@ export class SpeechQueue {
       this.origin=this.ctx.currentTime+.045;
       this.cursor=this.origin;
       this.playing=true;
+      this.joined=0;
       for(const part of parts)this.schedule(part);
     }catch(error){
       report(error);
@@ -186,6 +202,8 @@ export class SpeechQueue {
     // A late chunk can arrive before the previous source's ended callback.
     // Shift the clock by the gap so the next phrase cannot overlap it.
     const late=Math.max(0,ctx.currentTime-this.cursor);
+    // After the first phrase of a start, a late phrase is an audible gap.
+    if(this.joined++ && late>0)this.noteGap(late*1000);
     this.origin+=late;
     this.cursor+=late;
     node.start(this.cursor,skip);

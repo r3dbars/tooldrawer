@@ -5,7 +5,7 @@ export { KOKORO_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
-import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall, control, reportError, setBackend } from "../ui/metrics.js";
+import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
 import { ERROR_STAGES, classifyError, editShape } from "../telemetry/vocab.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
@@ -249,6 +249,12 @@ export function createVoiceTool({
     if (repeat || !activeTake) return;
     press(name, { position_s: seconds(playT), jump_s: seconds(playT - from),
       ...(playT !== from ? { direction: playT > from ? "forward" : "backward" } : {}) });
+  }
+  // Time to first value: speech is audible (the audio clock moved past the
+  // start). Warm means the engine was ready when the person asked.
+  let askedWarm;
+  function heard() {
+    firstValue("voice", "first_audio", { warm: askedWarm, model_id: modelId(), backend: knownBackend });
   }
   function failed(stage, err, extra) {
     if (err?.[REPORTED]) return;
@@ -1138,11 +1144,13 @@ export function createVoiceTool({
         mediaStart = null;
         played.add(take);
         report(action, {...playbackStats(), player:"media", ms: start == null ? undefined : Math.round(performance.now() - start)});
+        heard();
       }
       if (stream?.report && playT > queue.offset) {
         if (activeTake) played?.add(activeTake);
         stream.report(stream.action, { ...playbackStats(), player: stream.player, ms: stream.start == null ? undefined : Math.round(performance.now() - stream.start) });
         stream.report = null;
+        heard();
       }
       // Leave control states and keyboard order alone while the playhead moves.
       updateReader();
@@ -1412,9 +1420,27 @@ export function createVoiceTool({
     trialEligible = false;
     trialSpent = true;
     changes++;
+    // One time-to-first-value clock per Generate. Text the chat supplied and nobody edited counts as prefill.
+    askedWarm = !!engine.ready;
+    inputGiven("voice", script ? "sample" : chatDraft !== undefined && raw === chatDraft ? "prefill" : "text");
     const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,...assignment});
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
+    // Playback continuity while this run streams: buffering stalls plus late
+    // phrase joins the stream player measured. Telemetry only.
+    let streamed = false;
+    const stallGaps = {gaps:0,gap_ms:0,gap_max_ms:0};
+    const stallGap = ms => {
+      stallGaps.gaps++;
+      stallGaps.gap_ms += ms;
+      stallGaps.gap_max_ms = Math.max(stallGaps.gap_max_ms, ms);
+    };
+    const continuity = () => {
+      if (!streamed) return {};
+      const q = queue.gaps || {gaps:0,gap_ms:0,gap_max_ms:0};
+      return {gaps:Math.min(100000,stallGaps.gaps+q.gaps), gap_ms:Math.min(86400000,stallGaps.gap_ms+q.gap_ms),
+        gap_max_ms:Math.min(86400000,Math.max(stallGaps.gap_max_ms,q.gap_max_ms))};
+    };
     const loadReport = outcome("voice_load", "voice");
     let loading = false, milestone = 0;
     function loadEvent(action, pct) {
@@ -1619,6 +1645,7 @@ export function createVoiceTool({
                 plan.canResume(cursorSec - queue.offset, playSpeed, stats.stalls)) {
               const stall_ms = Math.round(performance.now() - stream.stalled);
               stats.stall_ms += stall_ms;
+              stallGap(stall_ms);
               reportControl("recovered", {stall_ms});
               stream.stalled = false;
               queue.start(parts, playSpeed);
@@ -1628,6 +1655,8 @@ export function createVoiceTool({
           } else if (i < sentences.length - 1 && (native || queue.ctx.state === "running") && plan.canStart(cursorSec,playSpeed,0)) {
             for (let n = 0; n < i; n++) Object.assign(curSegs[n], buildRealSegment(segMeta[n]));
             queue.offset = 0;
+            queue.resetGaps?.();
+            streamed = true;
             queue.start(parts,playSpeed);
             stream = {parts, stats, start, report:outcome("playback","voice"), player:"stream", action:"started"};
             playBtn.classList.remove("is-loading");
@@ -1694,8 +1723,12 @@ export function createVoiceTool({
       if (stream && !stream.report) played.add(take);
       applyTake(finalKey, take, true);
       showVoiceStatus();
-      if (stream?.stalled) stats.stall_ms += Math.round(performance.now() - stream.stalled);
-      finish("ready",{...stats,model:clips ? "recording" : voice.quick ? "quick" : model,
+      if (stream?.stalled) {
+        const stall_ms = Math.round(performance.now() - stream.stalled);
+        stats.stall_ms += stall_ms;
+        stallGap(stall_ms);
+      }
+      finish("ready",{...stats,...continuity(),model:clips ? "recording" : voice.quick ? "quick" : model,
         backend:!compute ? "other" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
         execution:compute ? engine.execution : "unknown",
         // Percent of real time. Only fresh, uninterrupted synthesis has a comparable denominator.
@@ -1741,7 +1774,7 @@ export function createVoiceTool({
       return null;
     } finally {
       if (loading) loadEvent("cancelled");
-      finish("cancelled",stats);
+      finish("cancelled",{...stats,...continuity()});
     }
   }
 

@@ -106,6 +106,12 @@ export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other"];
 export const ASSET_KINDS = ["weights", "tokenizer", "lexicon", "voice", "runtime", "other"];
 export const TRANSFER_KINDS = ["stream", "native", "gzip", "cache", "other"];
 
+// Time to first value: the first useful result after a person's input.
+// `ttfv` event action and `ttfv_stage` field.
+export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "captions_ready", "other"];
+// How that input arrived (`input_kind`).
+export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"];
+
 export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm", "imagination", "google", "microsoft", "other", "none"];
 
 // Scrubbing lives in a dependency-free module; re-exported here unchanged.

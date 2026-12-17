@@ -74,7 +74,7 @@ export async function pickupAudioHandoff(token, state, tool) {
       return fail({ name: "NotFoundError", message: "Audio handoff missing or expired", code: "empty_input" });
     const file = record.file instanceof File ? record.file :
       new File([record.file], record.name || "audio", { type: record.type || "audio/mpeg" });
-    tool?.transcribeFile(file);
+    tool?.transcribeFile(file, "other");
   } catch (error) {
     if (!expired) fail(error);
   } finally {

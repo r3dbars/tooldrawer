@@ -9,7 +9,7 @@ import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
 import { shortenPauses } from "./pauses.js";
-import { outcome, reportError, modelTimer } from "../ui/metrics.js";
+import { firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
 import { actionKey } from "../ui/components/controls.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
@@ -346,6 +346,8 @@ async function denoise(ctx, pcm, model) {
       ctx.openLocal("transcribe", file);
     })),
   );
+  // Time to first value: the cleaned preview is ready to play.
+  firstValue(ctx.tool.id, "first_preview", { model_id: "denoise", backend: "wasm" });
   ctx.show(compare, deck, keys, more);
 }
 export async function soundTool(ctx, file) {
@@ -671,6 +673,7 @@ function captions(ctx, file, rows, duration) {
   } else if (video)
     result.append(el("p", "note", "Video rendering is unavailable here. Use Chrome or save the subtitles."));
   player.onplay = () => result.querySelector("video")?.pause();
+  firstValue(ctx.tool.id, "captions_ready", typeof ctx.warm === "boolean" ? { warm: ctx.warm } : {});
   ctx.show(
     player,
     el("div", "note", "Tap a time to listen. Edit each caption before export."),

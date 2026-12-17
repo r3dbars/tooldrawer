@@ -9,7 +9,7 @@
 // Event names allowed with basic: true. `host` only with BASIC_HOST_ACTIONS.
 export const BASIC_EVENTS = Object.freeze([
   "page_viewed", "tool_opened", "run_started", "run_finished", "voice_load", "model_load",
-  "playback", "export", "error", "issue", "lifecycle", "panel", "host",
+  "playback", "export", "error", "issue", "lifecycle", "panel", "host", "ttfv",
 ]);
 export const BASIC_HOST_ACTIONS = Object.freeze(["connected", "failed", "launch_failed"]);
 
@@ -27,7 +27,8 @@ export const BASIC_DEVICE = Object.freeze([
 ]);
 
 // Per-event facts: run outcomes and stage timings, model loading, playback
-// state, saves, errors (name, code and status only), pressure and panel steps.
+// state, saves, errors (name, code and status only), pressure, panel steps and
+// time to first value.
 export const BASIC_DATA = Object.freeze([
   "run", "stage", "problem", "backend", "gpu_vendor", "execution", "player",
   "ms", "load_ms", "load_pct", "first_ms", "compute_ms", "download_ms", "init_ms", "read_ms", "import_ms",
@@ -37,6 +38,8 @@ export const BASIC_DATA = Object.freeze([
   "blocked_ms", "long_tasks", "heap_pct", "hidden", "format", "reused",
   "err_name", "err_code", "status", "online",
   "mode", "handshake_ms", "on",
+  // Time to first value (fixed stage and input labels) and speech continuity counts.
+  "ttfv_ms", "ttfv_stage", "input_kind", "gaps", "gap_ms", "gap_max_ms",
 ]);
 
 export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA]);

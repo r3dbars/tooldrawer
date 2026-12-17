@@ -353,8 +353,8 @@ function ensureTool(id) {
           const target = state.mountedTools.get(id);
           if (!target) return;
           if (payload instanceof File) {
-            if (target.transcribeFile) target.transcribeFile(payload);
-            else target.acceptFiles?.([payload]);
+            if (target.transcribeFile) target.transcribeFile(payload, "other");
+            else target.acceptFiles?.([payload], false, false, false, "other");
           }
           else target.applyInput(payload);
         };
@@ -1021,10 +1021,10 @@ function setupPageDrop() {
     if (!file) return;
     const active = state.mountedTools.get(state.activeTab);
     control("app.page_drop", { tool: active?.acceptFiles ? state.activeTab : "transcribe", count: e.dataTransfer.files.length });
-    if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files]);
+    if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files], false, false, false, "drop");
     const finish = () => {
       if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
-      state.mountedTools.get("transcribe")?.transcribeFile?.(file);
+      state.mountedTools.get("transcribe")?.transcribeFile?.(file, "drop");
     };
     if (!toolById("transcribe")?.mount && !state.mountedTools.has("transcribe")) loadTool("transcribe").then(finish, lazyFailed("transcribe"));
     else finish();
@@ -1160,7 +1160,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
     if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
     event.preventDefault();
     control("app.page_paste", { tool: state.activeTab, count: files.length });
-    state.mountedTools.get(state.activeTab)?.acceptFiles(files);
+    state.mountedTools.get(state.activeTab)?.acceptFiles(files, false, false, false, "paste");
   });
   setupDrawer();
   setupResizeObservers();
