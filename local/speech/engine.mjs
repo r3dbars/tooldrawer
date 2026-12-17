@@ -20,10 +20,19 @@ async function asset(name) {
   let data=await readFile(path).catch(e=>{if(e.code!=="ENOENT") throw e});
   if(valid(data))return data;
   // Request only pinned model asset IDs. No script or recording leaves this process.
-  const response=await fetch("https://models.tooldrawer.app/v1/"+file.sha256+".bin",{signal:AbortSignal.timeout(90000)});
-  if(!response.ok) throw Error("Voice download failed. Check your connection and retry.");
-  data=Buffer.from(await response.arrayBuffer());
-  if(!valid(data))throw Error("Voice download incomplete. Try again.");
+  const url="https://models.tooldrawer.app/v1/"+file.sha256+".bin";
+  const signal=AbortSignal.timeout(90000);
+  for(const target of file.gzip ? [url+".gz",url] : [url]){
+    try {
+      const response=await fetch(target,{signal});
+      if(!response.ok) throw Error("Voice download failed. Check your connection and retry.");
+      data=Buffer.from(await response.arrayBuffer());
+      if(!valid(data))throw Error("Voice download incomplete. Try again.");
+      break;
+    } catch(error) {
+      if(signal.aborted || target===url) throw error;
+    }
+  }
   await mkdir(cache,{recursive:true});
   const tmp=path+"."+randomUUID();
   try {

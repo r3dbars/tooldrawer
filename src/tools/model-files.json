@@ -91,7 +91,8 @@
           "MBYVcK6OYlEPd0pcWCAW8RhLz9sAhgHVX9N9Jzq0Byo=",
           "l3ppnCYy0Ydsb3MKLTUEftjhDaidiLohhbVNrONBt90="
         ],
-        "sha256": "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb"
+        "sha256": "8fbea51ea711f2af382e88c833d9e288c6dc82ce5e98421ea61c058ce21a34cb",
+        "gzip": 301263805
       },
       "onnx/model_quantized.onnx": {
         "bytes": 92361116,
@@ -120,7 +121,8 @@
           "VEEE+8ASTTdlhboRNgfg+O/pm7qfKbiRN/S501avvcY=",
           "KXVQ3aNGyqlM5iXdxCcsC02u9486tJeno3KFdHVd2lU="
         ],
-        "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478"
+        "sha256": "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        "gzip": 61534734
       },
       "tokenizer.json": {
         "bytes": 3497,
@@ -141,56 +143,64 @@
         "parts": [
           "9p2DYgm3jrjGbnXjzaSR4m6oOKNnQlfp1OVwPLr1XIs="
         ],
-        "sha256": "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b"
+        "sha256": "f69d836209b78eb8c66e75e3cda491e26ea838a3674257e9d4e5703cbaf55c8b",
+        "gzip": 480914
       },
       "voices/af_heart.bin": {
         "bytes": 522240,
         "parts": [
           "1YPM/zzcovf65TXLmYrAfp/LkPCXN7mkH6JzTsRKjws="
         ],
-        "sha256": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b"
+        "sha256": "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
+        "gzip": 480455
       },
       "voices/af_nova.bin": {
         "bytes": 522240,
         "parts": [
           "GHeCcsqg0O666iUcNf1jXwOENPnu5eaR0CoXS9MoQU8="
         ],
-        "sha256": "18778272caa0d0eebaea251c35fd635f038434f9eee5e691d02a174bd328414f"
+        "sha256": "18778272caa0d0eebaea251c35fd635f038434f9eee5e691d02a174bd328414f",
+        "gzip": 480317
       },
       "voices/af_sky.bin": {
         "bytes": 522240,
         "parts": [
           "RDUlXJdE8/MWWeDXFKt2ib9l2ed+wczgYPCDkSYU8Lk="
         ],
-        "sha256": "4435255c9744f3f31659e0d714ab7689bf65d9e77ec1cce060f083912614f0b9"
+        "sha256": "4435255c9744f3f31659e0d714ab7689bf65d9e77ec1cce060f083912614f0b9",
+        "gzip": 480120
       },
       "voices/am_adam.bin": {
         "bytes": 522240,
         "parts": [
           "FisDXtkc/Ei2BGmCGExkX3LtzdG4KEM0f2Bde/exVxY="
         ],
-        "sha256": "162b035ed91cfc48b6046982184c645f72edcdd1b82843347f605d7bf7b15716"
+        "sha256": "162b035ed91cfc48b6046982184c645f72edcdd1b82843347f605d7bf7b15716",
+        "gzip": 480361
       },
       "voices/am_michael.bin": {
         "bytes": 522240,
         "parts": [
           "HR8h3Y2jnDBwXNTHXQOdJl6bxKKpPtCbyeGxIl65W6E="
         ],
-        "sha256": "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1"
+        "sha256": "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1",
+        "gzip": 479228
       },
       "voices/bf_emma.bin": {
         "bytes": 522240,
         "parts": [
           "Zp/gZH+d0E/KuS8UOaQO60yLSrH4LkmW/j2RjOSmO3M="
         ],
-        "sha256": "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73"
+        "sha256": "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73",
+        "gzip": 480741
       },
       "voices/bm_george.bin": {
         "bytes": 522240,
         "parts": [
           "xLI1pMHyzTuTn+0IuJnOk4Vji3Y/e3OllhbE/JvWybw="
         ],
-        "sha256": "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc"
+        "sha256": "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc",
+        "gzip": 481252
       }
     }
   },
@@ -220,7 +230,8 @@
           "zj2qgILb2acuGKDk1j8XjGMUGy0s/hD/paM15NuYpx4=",
           "kHP4JyOGiDYKLDNeuIC31xHciMaP4EoAvTPRxHSrPpo="
         ],
-        "sha256": "eed87831c3a6103534aae7d47a5d485025c659a1323901513961c39fe8a1a367"
+        "sha256": "eed87831c3a6103534aae7d47a5d485025c659a1323901513961c39fe8a1a367",
+        "gzip": 14927989
       },
       "onnx/encoder_model_quantized.onnx": {
         "bytes": 7937661,
@@ -228,7 +239,8 @@
           "I0y6TJCqR4C7OtkWVP13piMYnvzjyWEFpFojGl3sS6w=",
           "6GgVaXoiZ87Vs1chCEbe7S3sce5MkiE104g584+cCpA="
         ],
-        "sha256": "c6fc4b7bc5af75c0591fd157a1f3829b533d18e9769a888fd95a62e470dd4f4a"
+        "sha256": "c6fc4b7bc5af75c0591fd157a1f3829b533d18e9769a888fd95a62e470dd4f4a",
+        "gzip": 5490766
       },
       "preprocessor_config.json": {
         "bytes": 128,
@@ -242,14 +254,16 @@
         "parts": [
           "e5E0BL3QOa9HVngyGK9EQLwH+31tgljWd+NPlbPsQW8="
         ],
-        "sha256": "7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f"
+        "sha256": "7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f",
+        "gzip": 533542
       },
       "tokenizer_config.json": {
         "bytes": 135735,
         "parts": [
           "7a7jlFZdQo6pimY65yCc3P7vxVhcQtelcP98mG3yzRU="
         ],
-        "sha256": "edaee394565d428ea98a663ae7209cdcfeefc5585c42d7a570ff7c986df2cd15"
+        "sha256": "edaee394565d428ea98a663ae7209cdcfeefc5585c42d7a570ff7c986df2cd15",
+        "gzip": 4833
       }
     }
   },
@@ -285,7 +299,8 @@
           "/NE2aAwhylao6kSeorFzz0oeG7W7UHi+okiTyLMx1Io=",
           "4uaB5MoS7Y5euttBer2UFyluvsV/dYdLW6JJmbHtfWA="
         ],
-        "sha256": "ffbcae62a7b675d616e64cb392ee028786c4cf74f83596590fba13733ef00171"
+        "sha256": "ffbcae62a7b675d616e64cb392ee028786c4cf74f83596590fba13733ef00171",
+        "gzip": 30200774
       }
     }
   },
@@ -319,7 +334,8 @@
         "parts": [
           "xu6PCJIgpbEYj2QmRWdyVyZxxhQa4Afuy4PGqDSfXes="
         ],
-        "sha256": "c6ee8f089220a5b1188f6426456772572671c6141ae007eecb83c6a8349f5deb"
+        "sha256": "c6ee8f089220a5b1188f6426456772572671c6141ae007eecb83c6a8349f5deb",
+        "gzip": 585142
       },
       "tokenizer_config.json": {
         "bytes": 835,
@@ -340,7 +356,8 @@
           "1LBfoOaO5JWPL+lVTYnpoxoGrc+M1kyZ0vKATFu/3Oo=",
           "+cok0lH33Z+PHAuqLqjMw88u4+km9jwTq/LBPyxjSNA="
         ],
-        "sha256": "dbb2e063b7fbc41d9803b9698f93ecb035c50cbb3fb87b56cb131e4a5eb99059"
+        "sha256": "dbb2e063b7fbc41d9803b9698f93ecb035c50cbb3fb87b56cb131e4a5eb99059",
+        "gzip": 17772793
       },
       "onnx/encoder_model_quantized.onnx": {
         "bytes": 10124913,
@@ -349,7 +366,8 @@
           "UNr2H4xb00FqdVecWeaNmQfZ7erYYMr0EM5QHFjRKUg=",
           "hktUWqBzCOpcLWzjUz5frOqNJ80BDWIBGNzaeybNgG8="
         ],
-        "sha256": "8cc3c6f8563d1b3fbd2c5af9f64c2bed8b020bc593c402d1ef53b9f08fbf1b90"
+        "sha256": "8cc3c6f8563d1b3fbd2c5af9f64c2bed8b020bc593c402d1ef53b9f08fbf1b90",
+        "gzip": 6443494
       }
     }
   },

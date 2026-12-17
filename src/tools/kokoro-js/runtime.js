@@ -70,21 +70,21 @@ export async function downloadModel(spec, signal, progress) {
 // to the same original ONNX bytes, even in cards without Web Crypto.
 export async function compressedModel(spec, signal, progress) {
   const read = async url => {
-    if (globalThis.crypto?.subtle) return downloadModel({...spec, url}, signal, progress);
-    progress({phase:"buffered-download", compressed:url !== spec.url});
+    if (progress && signal && globalThis.crypto?.subtle) return downloadModel({...spec, url}, signal, progress);
+    progress?.({phase:"buffered-download", compressed:url !== spec.url});
     return verifiedAsset({...spec, url}, signal);
   };
   try {
     return await read(spec.url + ".gz");
   } catch {
-    signal.throwIfAborted();
+    signal?.throwIfAborted();
     return read(spec.url);
   }
 }
 
 async function asset(name, signal, progress) {
   const spec = assetSpec(name);
-  if (progress && signal && files[name].gzip) return compressedModel(spec, signal, progress);
+  if (files[name].gzip) return compressedModel(spec, signal, progress);
   if (progress) {
     if (signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, progress);
     progress({phase:"buffered-download"});

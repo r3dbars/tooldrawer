@@ -18,9 +18,9 @@ export function installDelivery(lock, scope, stats) {
     }
   }
 
-  // R2 stores one object per file. Validate the old 4 MiB checksums as bytes
+  // HTTP decoding precedes these checks. Validate the original 4 MiB checksums as bytes
   // arrive, bounding memory and preserving progress on large, slow downloads.
-  function checkedBody(response, file) {
+  function checkedBody(response, file, compressed) {
     const stride = 4 * 1024 * 1024;
     if (file.parts.length !== Math.ceil(file.bytes / stride)) throw new Error("Incomplete model download");
     const reader = response.body.getReader();
@@ -38,7 +38,9 @@ export function installDelivery(lock, scope, stats) {
             timeout = setTimeout(() => reject(new Error("Model download timed out")), inactivityMs);
           }),
         ]);
-        if (result.value) add("transfer_kb", result.value.length / 1024);
+        // A fetch body counts decoded bytes. Use the known wire size on
+        // compressed responses, prorated until all verified bytes arrive.
+        if (result.value) add("transfer_kb", result.value.length / 1024 * (compressed ? file.gzip / file.bytes : 1));
         return result;
       } finally {
         add("download_ms", performance.now() - start);
@@ -156,7 +158,9 @@ export function installDelivery(lock, scope, stats) {
   async function download(file) {
     // Only switch hosts before handing the response to the model loader.
     // A failed or truncated stream must never be saved as a successful model.
-    for (const target of [file.object, file.source]) {
+    const targets = [file.object, file.source];
+    if (file.gzip) targets.unshift(file.object + ".gz");
+    for (const target of targets) {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), inactivityMs);
       const start = performance.now();
@@ -175,7 +179,7 @@ export function installDelivery(lock, scope, stats) {
         clearTimeout(timeout);
         // Kokoro's voice loader can cache even a bad response. Verify small
         // files before returning them so a bad mirror can use the backup.
-        return await checkedBody(response, file);
+        return await checkedBody(response, file, target === file.object + ".gz");
       } catch (error) {
         controller.abort();
         if (target === file.source) throw error;

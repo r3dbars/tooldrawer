@@ -31,7 +31,7 @@ async function first([task, id, mode]) {
       const digest = new URL(url).pathname
         .split("/")
         .at(-1)
-        .replace(/\.bin$/, "");
+        .replace(/\.bin(?:\.gz)?$/, "");
       return native("/" + digest + (mode === "gzip" ? ".gz" : ""), opts);
     }
     if (url.startsWith("https://huggingface.co/")) throw Error("Mirror bypass");

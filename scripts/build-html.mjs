@@ -298,9 +298,10 @@ export const compactMarkup = text => text.replace(/\n[ \t]+(?=<)/g, "\n");
 // once and verify the expanded manifest against every field at build time.
 function expandManifest(manifest) {
   for (const {files} of Object.values(manifest)) {
-    for (const [name, [bytes, parts, digest]] of Object.entries(files)) {
+    for (const [name, [bytes, parts, digest, gzip]] of Object.entries(files)) {
       const sha256 = Array.from(atob(digest || parts[0]), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
       files[name] = {bytes, parts, sha256};
+      if (gzip) files[name].gzip = gzip;
     }
   }
   return manifest;
@@ -340,8 +341,6 @@ async function runBuild() {
     if (/\.(?:m?js|html|css|json|svg)$/.test(file))
       digest.update(file).update("\0").update(fs.readFileSync(path.join(root, file))).update("\0");
   }
-  const gzipVoice = process.env.QA_VOICE_GZIP === "1";
-  if (gzipVoice) digest.update("gzip-voice");
   const appBuild = digest.digest("hex").slice(0, 12);
 
   // Spawn worker threads immediately so terser/acorn imports overlap with Bun.build and CSS/HTML prep.
@@ -356,9 +355,10 @@ async function runBuild() {
       if (packedManifestCache.has(key)) return packedManifestCache.get(key);
       const packed = structuredClone(subset);
       for (const {files} of Object.values(packed)) {
-        for (const [name, {bytes, parts, sha256}] of Object.entries(files)) {
+        for (const [name, {bytes, parts, sha256, gzip}] of Object.entries(files)) {
           files[name] = [bytes, parts];
           if (parts.length !== 1) files[name].push(Buffer.from(sha256, "hex").toString("base64"));
+          if (gzip) files[name][3] = gzip;
         }
       }
       deepStrictEqual(expandManifest(structuredClone(packed)), subset);
@@ -386,7 +386,7 @@ async function runBuild() {
     const compactManifest = manifestPlugin(modelFilesRaw, "all");
     const kokoroOnlyModels = { "Kokoro-82M-v1.0-ONNX": modelFilesRaw["Kokoro-82M-v1.0-ONNX"] };
     const kokoroManifest = manifestPlugin(kokoroOnlyModels, "kokoro", { stripExamplePrompt: false });
-    // kokoro-js/worker.js only reads Kokoro file byte lengths and sha256 digests.
+    // The standalone JS runtime needs whole-file hashes and the available encodings.
     const kokoroLocalFiles = Object.fromEntries(
       Object.entries(modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files)
         .map(([name, { bytes, sha256 }]) => [name, { bytes, sha256 }])
@@ -396,8 +396,8 @@ async function runBuild() {
         bytes: modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[name].bytes,
         sha256: modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[name].sha256,
       });
+      if (modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[name].gzip) entry.gzip = true;
     }
-    if (gzipVoice) kokoroLocalFiles["onnx/model_quantized.onnx"].gzip = true;
     const kokoroLocalManifest = manifestPlugin(null, "kokoro-local", {
       stripExamplePrompt: false,
       customContents: `export default ${JSON.stringify({ "Kokoro-82M-v1.0-ONNX": { files: kokoroLocalFiles } })}`,

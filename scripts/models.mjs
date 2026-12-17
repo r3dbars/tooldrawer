@@ -9,19 +9,29 @@ const quick = process.argv.includes("--verify");
 const cache = !quick && process.argv.includes("--cache");
 if (cache) await mkdir("dist/qa-models", { recursive: true });
 const files = Object.values(models).flatMap(m => Object.entries(m.files));
-const queue = [...files];
+// Check both immutable representations before every release. Full downloads
+// exercise the preferred URL and verify the original decoded blocks and hash.
+const queue = files.flatMap(([name, file]) => {
+  const preferred = { name, ...file };
+  return quick && file.gzip ? [preferred, { ...preferred, gzip: undefined }] : [preferred];
+});
+const count = queue.length;
 async function verify() {
   while (queue.length) {
-    const [name, { bytes, sha256, parts }] = queue.shift();
+    const { name, bytes, sha256, parts, gzip } = queue.shift();
     assert.match(sha256, /^[a-f0-9]{64}$/);
-    const key = sha256 + (name.endsWith(".gz") ? "/" + name : ".bin");
+    const key = sha256 + (name.endsWith(".gz") ? "/" + name : gzip ? ".bin.gz" : ".bin");
     const response = await fetch("https://models.tooldrawer.app/v1/" + key, {
       method: quick ? "HEAD" : "GET",
-      headers: { Origin: "https://tooldrawer.app" },
+      headers: { Origin: "https://tooldrawer.app", "Accept-Encoding": "gzip" },
       signal: AbortSignal.timeout(quick ? 20000 : 300000),
     });
     assert.equal(response.status, 200, "Missing R2 file " + name);
-    assert.equal(Number(response.headers.get("content-length")), bytes, "Wrong size " + name);
+    assert.equal(Number(response.headers.get("content-length")), gzip || bytes, "Wrong size " + key);
+    if (gzip) {
+      assert.equal(response.headers.get("content-encoding"), "gzip", "Missing gzip encoding " + key);
+      assert.match(response.headers.get("cache-control") || "", /no-transform/);
+    }
     assert.equal(response.headers.get("access-control-allow-origin"), "*", "Missing CORS " + name);
     assert.match(response.headers.get("cache-control") || "", /immutable/);
     if (quick) continue;
@@ -60,4 +70,4 @@ async function verify() {
   }
 }
 await Promise.all(Array.from({ length: 3 }, verify));
-console.log("Checked", files.length, "R2 objects", quick ? "(metadata)" : "(SHA-256)");
+console.log("Checked", count, "R2 objects", quick ? "(metadata)" : "(SHA-256)");

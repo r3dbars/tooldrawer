@@ -151,9 +151,9 @@ For a local test of the compressed model, populate the QA cache first with `npm 
 
 ```sh
 node scripts/pack-voice.mjs
-QA_MODEL_CACHE=1 QA_VOICE_GZIP=1 npm run qa -- --grep 'Grok Bot iPhone reads custom'
+QA_MODEL_CACHE=1 npm run qa -- --grep 'Grok Bot iPhone reads custom'
 ```
 
 The packer verifies the original SHA-256 and the decompressed result before writing under `dist/voice-model/`. The QA server serves the gzip representation with `Content-Encoding: gzip`. Native fetch integrity checks the decoded bytes against the original model. A `compressed` load milestone followed by `buffered` indicates a retry on the original URL. The ready size is the decoded model size.
 
-The gzip switch is for local testing. A public rollout needs the corresponding immutable `v1/<original-sha256>.bin.gz` object on the existing model mirror with gzip encoding and the same CORS policy. Verify the decoded digest from the mirror before enabling that URL in normal builds. Keep the original object available for older cards and fallback. For the real phone check, follow [device QA](device-qa.md).
+Gzip is enabled by the model manifest. The local mirror replays decoded files for assets without a packed fixture. Leave `QA_MODEL_CACHE` unset to exercise public gzip delivery. For the real phone check, follow [device QA](device-qa.md).

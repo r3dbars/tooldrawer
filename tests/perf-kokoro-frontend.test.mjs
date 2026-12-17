@@ -321,9 +321,9 @@ test("worker fetches requested voice in parallel on cold start while preserving 
   const voiceBytes = new Uint8Array(files["voices/af_heart.bin"].bytes);
   new Float32Array(voiceBytes.buffer).fill(0.15);
 
-  const modelUrl = "https://models.tooldrawer.app/v1/" + files["onnx/model_quantized.onnx"].sha256 + ".bin";
+  const modelUrl = "https://models.tooldrawer.app/v1/" + files["onnx/model_quantized.onnx"].sha256 + ".bin.gz";
   const tokUrl = "https://models.tooldrawer.app/v1/" + files["tokenizer.json"].sha256 + ".bin";
-  const voiceUrl = "https://models.tooldrawer.app/v1/" + files["voices/af_heart.bin"].sha256 + ".bin";
+  const voiceUrl = "https://models.tooldrawer.app/v1/" + files["voices/af_heart.bin"].sha256 + ".bin.gz";
   const dictJs = 'export const dictionary = {"red":"R EH1 D","kite":"K AY1 T"}';
 
   const origSelf = globalThis.self;
@@ -382,7 +382,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
       integrity: expectedSri(files["voices/af_heart.bin"].sha256),
       credentials: "omit",
     });
-    assert.deepEqual(events[1], { progress: { phase: "buffered-download" } });
+    assert.deepEqual(events[1], { progress: { phase: "buffered-download", compressed: true } });
     const ready = events[2].progress;
     assert.equal(ready.phase, "ready");
     assert.equal(ready.mb, modelTarget / 1e6);
@@ -402,7 +402,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
 
     // Scenario 2: Cold-start voice failure still emits ready and preserves graph for retry
     const failEvents = [];
-    let failVoiceOnce = true;
+    const voiceAttempts = [];
     globalThis.self = {
       postMessage(msg) {
         failEvents.push(msg);
@@ -416,11 +416,9 @@ test("worker fetches requested voice in parallel on cold start while preserving 
         return { ok: true, arrayBuffer: async () => modelBytes.buffer.slice(0) };
       }
       if (url === tokUrl) return { ok: true, arrayBuffer: async () => tokBytes.buffer.slice(0) };
-      if (url === voiceUrl) {
-        if (failVoiceOnce) {
-          failVoiceOnce = false;
-          return { ok: false, status: 500 };
-        }
+      if (url === voiceUrl || url === voiceUrl.slice(0, -3)) {
+        voiceAttempts.push(url);
+        if (voiceAttempts.length <= 2) return { ok: false, status: 500 };
         return { ok: true, arrayBuffer: async () => voiceBytes.buffer.slice(0) };
       }
       if (url.includes("cmu-pronouncing-dictionary")) return { ok: true, text: async () => dictJs };
@@ -435,6 +433,7 @@ test("worker fetches requested voice in parallel on cold start while preserving 
     // Retry reuses already-loaded graph without re-fetching model
     failEvents.length = 0;
     await globalThis.self.onmessage({ data: { input: { text: "The red kite.", voice: "af_heart" } } });
+    assert.deepEqual(voiceAttempts, [voiceUrl, voiceUrl.slice(0, -3), voiceUrl]);
     assert.equal(modelFetchCount, 1);
     assert.equal(failEvents.at(-1).result.audio.length, 512);
 

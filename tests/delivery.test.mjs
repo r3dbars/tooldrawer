@@ -5,12 +5,12 @@ import { installDelivery } from "../src/tools/delivery.js";
 
 const url = "https://huggingface.co/onnx-community/test/resolve/main/weights";
 const sha = data => createHash("sha256").update(data).digest();
-function fixture(data, fetch, stats) {
+function fixture(data, fetch, stats, gzip) {
   const parts = [];
   for (let i = 0; i < data.length; i += 4194304) {
     parts.push(sha(data.subarray(i, i + 4194304)).toString("base64"));
   }
-  const weights = { bytes: data.length, parts, sha256: sha(data).toString("hex") };
+  const weights = { bytes: data.length, gzip, parts, sha256: sha(data).toString("hex") };
   const scope = { fetch };
   scope.start = installDelivery({ test: { revision: "pinned", files: { weights } } }, scope, stats);
   return scope;
@@ -188,4 +188,34 @@ test("optional stats record network wait, verification, size and mirror fallback
   assert.equal(await (await direct.fetch(url)).text(), "voice");
   assert.equal(clean.mirror_fallback, undefined);
   assert.equal(clean.transfer_kb, 5 / 1024);
+});
+
+test("gzip delivery preserves decoded length, validates blocks and counts wire bytes", async () => {
+  const data = Buffer.alloc(4194304 + 37, 42);
+  const stats = {}, calls = [];
+  const scope = fixture(data, path => {
+    calls.push(path);
+    // Fetch has decoded the body by the time the delivery layer reads it.
+    return new Response(data);
+  }, stats, 4096);
+  const response = await scope.fetch(url);
+  assert.equal(Number(response.headers.get("content-length")), data.length);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), data);
+  assert.deepEqual(calls, ["https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin.gz"]);
+  assert.equal(stats.transfer_kb, 4);
+});
+
+test("missing or corrupt gzip falls back to the original R2 object, then pinned upstream", async () => {
+  const data = Buffer.from("voice"), object = "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin";
+  for (const original of [true, false]) {
+    const calls = [];
+    const scope = fixture(data, path => {
+      calls.push(path);
+      if (path.endsWith(".gz")) return original ? new Response("wrong") : new Response(null, { status: 404 });
+      if (path === object && !original) throw Error("Offline");
+      return new Response(data);
+    }, {}, 3);
+    assert.equal(await (await scope.fetch(url)).text(), "voice");
+    assert.deepEqual(calls, [object + ".gz", object, ...(original ? [] : [url.replace("/main/", "/pinned/")])]);
+  }
 });

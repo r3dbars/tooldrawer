@@ -1,3 +1,4 @@
+import models from "../../src/tools/model-files.json" with { type: "json" };
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { capture, intercepted } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
@@ -777,7 +778,7 @@ for (const article of [false, true]) test("@voice @mcp @connectors Grok Bot play
   const domains = "https://tooldrawer.app https://models.tooldrawer.app https://cdn.jsdelivr.net https://fastly.jsdelivr.net";
   // This host disallows the local model-cache redirect. Keep its policy intact
   // and fetch these weights from the permitted origin even in cached QA runs.
-  await page.context().route("https://models.tooldrawer.app/v1/*.bin", route => route.continue());
+  await page.context().route("https://models.tooldrawer.app/v1/*.bin*", route => route.continue());
   await page.context().route("https://tooldrawer.app/kokoro-local-*.js", async route => {
     const url = new URL(route.request().url());
     expect(url.search).toBe("");
@@ -1633,11 +1634,13 @@ test("@connectors @voice Grok Bot iPhone reads custom text with the selected voi
   expect(await frame.locator("body").evaluate(()=>window.sound.playbackRate)).toBe(1.5);
   const reports = name => worker.rows.filter(row=>row.event===name).map(row=>row.properties);
   await expect.poll(()=>reports("td_voice_load")).toContainEqual(expect.objectContaining({action:"ready",mb:92}));
-  if (process.env.QA_VOICE_GZIP === "1") {
-    expect(weights.filter(url=>url.endsWith(".gz"))).toHaveLength(1);
-    expect(reports("td_voice_load").map(e=>e.action)).toContain("compressed");
-    expect(reports("td_voice_load").map(e=>e.action)).not.toContain("buffered");
+  const files = models["Kokoro-82M-v1.0-ONNX"].files;
+  for (const name of ["onnx/model_quantized.onnx", "voices/am_michael.bin"]) {
+    const requests = weights.filter(url => url.includes(files[name].sha256));
+    expect(requests).toEqual(["https://models.tooldrawer.app/v1/" + files[name].sha256 + ".bin.gz"]);
   }
+  expect(reports("td_voice_load").map(e=>e.action)).toContain("compressed");
+  expect(reports("td_voice_load").map(e=>e.action)).not.toContain("buffered");
   expect(reports("td_run_finished")).toContainEqual(expect.objectContaining({
     action:"ready",backend:"javascript",download_ms:expect.any(Number),init_ms:expect.any(Number)}));
   await expect.poll(()=>frame.locator("body").evaluate(()=>window.sound.ended),{timeout:40000}).toBe(true);

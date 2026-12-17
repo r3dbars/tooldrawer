@@ -48,9 +48,10 @@ export async function serveWorker(worker) {
 // Streams verified local weights (dist/qa-models) so Chrome never pulls them through the debugger.
 export async function serveModels() {
   const server = createServer((req, res) => {
-    const path = ROOT + "dist/qa-models" + req.url;
-    if (!/^\/[0-9a-f]{64}\.bin$/.test(req.url) || !existsSync(path)) return res.writeHead(404).end();
-    res.writeHead(200, { "content-length": statSync(path).size, "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" });
+    if (!/^\/[0-9a-f]{64}\.bin(?:\.gz)?$/.test(req.url)) return res.writeHead(404).end();
+    const path = ROOT + (req.url.endsWith(".gz") ? "dist/voice-model" : "dist/qa-models") + req.url;
+    if (!existsSync(path)) return res.writeHead(404).end();
+    res.writeHead(200, { ...(req.url.endsWith(".gz") ? { "content-encoding": "gzip" } : {}), "content-length": statSync(path).size, "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin" });
     const stream = createReadStream(path);
     res.on("close", () => stream.destroy());
     stream.on("error", () => res.destroy()).pipe(res);
@@ -61,9 +62,12 @@ export async function serveModels() {
 }
 
 export function routeModels(context, modelOrigin) {
-  return context.route(/^https:\/\/models\.tooldrawer\.app\/v1\/[0-9a-f]{64}\.bin$/, route => {
-    const path = new URL(route.request().url()).pathname.slice(3);
-    if (route.request().method() !== "GET" || !existsSync(ROOT + "dist/qa-models" + path)) return route.fallback();
+  return context.route(/^https:\/\/models\.tooldrawer\.app\/v1\/[0-9a-f]{64}\.bin(?:\.gz)?$/, route => {
+    let path = new URL(route.request().url()).pathname.slice(3);
+    if (route.request().method() !== "GET") return route.fallback();
+    // Use a packed fixture when present. Otherwise replay the decoded QA bytes.
+    if (path.endsWith(".gz") && !existsSync(ROOT + "dist/voice-model" + path)) path = path.slice(0, -3);
+    if (!path.endsWith(".gz") && !existsSync(ROOT + "dist/qa-models" + path)) return route.fallback();
     return route.fulfill({ status: 302, headers: { "access-control-allow-origin": "*", location: modelOrigin + path } });
   });
 }
