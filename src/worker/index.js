@@ -115,7 +115,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "caption",
-    "Open the English subtitle editor for synchronized on-screen captions. Call with {} before the user picks audio or video. Export SRT, WebVTT or plain TXT. For written transcripts, even with time markers, use transcribe_audio."
+    "Use only for subtitles or on-screen captions synchronized to playback, including SRT and WebVTT files. Call with {} to open the English subtitle editor before the user selects media."
   ),
   drawerTool(
     "audiobook",
@@ -177,7 +177,7 @@ const TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio",
     description:
-      "Open Speech to Text for a written transcript, dictation or a quote. Call with {} before the user selects a local recording or microphone. For YouTube links use youtube_transcript. Sharing with chat is optional. In the panel, Check a quote compares wording with the transcript only. For timed subtitles use caption. For noise removal use clean_audio.",
+      "Turn speech into a written document. Choose this for transcripts with or without timestamps, meeting notes, dictation or finding a quote by time. Call with {} before the user picks a recording or microphone. Sharing is optional. Check a quote compares wording with the transcript only. For YouTube links use youtube_transcript.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -422,7 +422,7 @@ const INITIALIZE_TAIL_BYTES = new Map(
           },
           serverInfo: SERVER_INFO,
           instructions:
-            "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. For written words, even a transcript with timestamps, call transcribe_audio with {}. Use caption for synchronized subtitles. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
+            "When the user asks to do a supported task, open the matching ToolDrawer panel with one tool call. Files are chosen privately in the panel. Do not ask for an upload or invent missing content. Omit optional arguments unless supplied. Choose by the requested output. A readable document with occasional time references is a transcript: call transcribe_audio with {}. Reserve caption for text that plays in sync with media or a subtitle file. For read_aloud pass only the words to speak. If the script is missing, open the empty voice panel with open_tool when available.",
         }) +
         "}"
     ),
