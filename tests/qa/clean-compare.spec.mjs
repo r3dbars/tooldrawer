@@ -1,3 +1,4 @@
+import { previewDigest } from "./clean-preview.mjs";
 import { test, expect, download, wav } from "./fixture.mjs";
 
 // Clean Audio is a comparison. Someone stops at a moment, switches between
@@ -85,20 +86,15 @@ function studioOf(page) {
     a.currentSrc === a.src && a.readyState >= 2 && !a.seeking,
   )).toBe(true);
   const time = () => audio.evaluate(a => a.currentTime);
-  // The 20 ms the person hears at a moment, read from the track now loaded.
-  const heard = at => audio.evaluate(async (a, [at, rate]) => {
+  const heard = (at, channel) => audio.evaluate(async (a, [at, rate, channel]) => {
     const view = new DataView(await (await fetch(a.currentSrc)).arrayBuffer());
-    const count = (view.byteLength - 44) / 2;
+    const count = (view.byteLength - 44) / 4;
     const start = Math.min(Math.round(at * rate), count - rate / 50);
     const window = [];
-    for (let i = 0; i < rate / 50; i++) window.push(view.getInt16(44 + 2 * (start + i), true));
+    for (let i = 0; i < rate / 50; i++) window.push(view.getInt16(44 + 4 * (start + i) + 2 * channel, true));
     return { src: a.currentSrc, paused: a.paused, window };
-  }, [at, RATE]);
-  const playing = () => audio.evaluate(async a => {
-    const bytes = new Uint8Array(await (await fetch(a.currentSrc)).arrayBuffer());
-    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)));
-  });
-  return { studio, get, audio, settled, time, heard, playing };
+  }, [at, RATE, channel]);
+  return { studio, get, audio, settled, time, heard };
 }
 
 // Cleaned must be the original at half level on the same sample clock.
@@ -119,7 +115,7 @@ async function digest(bytes) {
 test("@clean-audio switching Original and Cleaned keeps the heard moment and each save holds the selected samples", async ({ page }) => {
   await standInModel(page);
   await page.goto("/clean-audio");
-  const { studio, get, audio, settled, time, heard, playing } = studioOf(page);
+  const { studio, get, audio, settled, time, heard } = studioOf(page);
   const source = recording(8, 0x5eed);
   await studio.locator('input[type="file"]').setInputFiles({ name: "kitchen-interview.wav", mimeType: "audio/wav", buffer: source.buffer });
   await expect(get("Cleaned")).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
@@ -134,7 +130,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await settled();
   const moment = await time();
   expect(moment).toBeCloseTo(8 * 0.307, 2);
-  const cleaned = await heard(moment);
+  const cleaned = await heard(moment, 0);
   expect(cleaned.paused).toBe(true);
 
   // Paused: a click, the arrow keys and a quick double switch all keep the moment.
@@ -144,8 +140,8 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await expect(get("Save original WAV")).toBeVisible();
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
-  const original = await heard(moment);
-  expect(original.src).not.toBe(cleaned.src);
+  const original = await heard(moment, 1);
+  expect(original.src).toBe(cleaned.src);
   expect(original.paused).toBe(true);
   sameMoment(cleaned.window, original.window);
 
@@ -155,13 +151,13 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await expect(get("Save clean WAV")).toBeVisible();
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
-  expect((await heard(moment)).src).toBe(cleaned.src);
+  expect(await audio.evaluate(a => a.currentSrc)).toBe(cleaned.src);
   await page.keyboard.press("ArrowLeft");
   await expect(get("Original")).toBeFocused();
   await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
-  expect((await heard(moment)).src).toBe(original.src);
+  expect(await audio.evaluate(a => a.currentSrc)).toBe(original.src);
 
   await get("Cleaned").click();
   await get("Original").click();
@@ -169,7 +165,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await expect(get("Cleaned")).toHaveAttribute("aria-pressed", "true");
   await settled();
   expect(await time()).toBeCloseTo(moment, 2);
-  expect((await heard(moment)).src).toBe(cleaned.src);
+  expect(await audio.evaluate(a => a.currentSrc)).toBe(cleaned.src);
 
   // Playing: the switch continues from where the listener was, not from the start
   // and not ahead of the clock, and the samples there are the same moment.
@@ -184,17 +180,9 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
     const after = await time();
     expect(after).toBeGreaterThanOrEqual(before - 0.05);
     expect(after - before).toBeLessThan((Date.now() - start) / 1000 + 0.1);
-    const now = await heard(after);
-    expect(now.paused).toBe(false);
-    expect(now.src).toBe(name === "Original" ? original.src : cleaned.src);
-    const other = await audio.evaluate(async (a, [src, at, rate]) => {
-      const view = new DataView(await (await fetch(src)).arrayBuffer());
-      const start = Math.round(at * rate), window = [];
-      for (let i = 0; i < rate / 50; i++) window.push(view.getInt16(44 + 2 * (start + i), true));
-      return window;
-    }, [name === "Original" ? cleaned.src : original.src, after, RATE]);
-    if (name === "Original") sameMoment(other, now.window);
-    else sameMoment(now.window, other);
+    expect(await audio.evaluate(a => a.paused)).toBe(false);
+    expect(await audio.evaluate(a => a.currentSrc)).toBe(cleaned.src);
+    sameMoment((await heard(after, 0)).window, (await heard(after, 1)).window);
     await expect.poll(time).toBeGreaterThan(after + 0.1);
   }
   await get("Pause").click();
@@ -205,7 +193,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await settled();
   const originalBytes = await download(page, get("Save original WAV"), /^original\.wav$/);
   expect(wav(originalBytes)).toBeCloseTo(8, 3);
-  expect(await digest(originalBytes)).toEqual(await playing());
+  expect(await digest(originalBytes.subarray(44))).toEqual(await previewDigest(audio, "original"));
   const originalSamples = pcm(originalBytes);
   expect(worst(originalSamples, Array.from(source.samples, s => exported(s, 1)))).toBeLessThanOrEqual(1);
 
@@ -214,7 +202,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await settled();
   const cleanBytes = await download(page, get("Save clean WAV"), /^clean\.wav$/);
   expect(wav(cleanBytes)).toBeCloseTo(8, 3);
-  expect(await digest(cleanBytes)).toEqual(await playing());
+  expect(await digest(cleanBytes.subarray(44))).toEqual(await previewDigest(audio, "clean"));
   const cleanSamples = pcm(cleanBytes);
   expect(worst(cleanSamples, Array.from(source.samples, s => exported(s, 0.5)))).toBeLessThanOrEqual(1);
   expect(await time(), "saving keeps the listener's place").toBeGreaterThan(moment);
@@ -223,7 +211,7 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
 test("@clean-audio a sample result survives a stray file, and Start over cleans the new file from the beginning", async ({ page }) => {
   await standInModel(page);
   await page.goto("/clean-audio");
-  const { studio, get, settled, time, playing } = studioOf(page);
+  const { studio, get, settled, time, audio } = studioOf(page);
   const fetched = page.waitForResponse(r => new URL(r.url()).pathname === "/examples/street.m4a");
   await get("Try a sample").click();
   expect((await fetched).status()).toBe(200);
@@ -251,7 +239,7 @@ test("@clean-audio a sample result survives a stray file, and Start over cleans 
   await expect(studio.getByRole("status").filter({ hasText: "Start over" })).toBeVisible();
   await expect(get("Original")).toHaveAttribute("aria-pressed", "true");
   await expect(get("Save original WAV")).toBeVisible();
-  expect(await digest(originalBytes)).toEqual(await playing());
+  expect(await digest(originalBytes.subarray(44))).toEqual(await previewDigest(audio, "original"));
 
   // After Start over, the new file opens on Cleaned at 0:00 and saves only its own samples.
   await get("Start over").click();
@@ -284,4 +272,87 @@ test("@clean-audio a silent result warns before export and the warning clears on
   await get("Start over").click();
   await expect(warning).toBeHidden();
   await expect(get("Choose file")).toBeFocused();
+});
+
+test("@clean-audio rapid comparisons change the audible mix without interrupting the clock", async ({ page }) => {
+  await standInModel(page);
+  // Tap the two gain outputs without changing the graph that reaches the speakers.
+  await page.addInitScript(() => {
+    const split = AudioContext.prototype.createChannelSplitter;
+    AudioContext.prototype.createChannelSplitter = function (...args) {
+      const splitter = split.apply(this, args);
+      const meter = window.previewMeter = this.createAnalyser();
+      const connect = splitter.connect.bind(splitter);
+      splitter.connect = (node, ...ports) => {
+        node.connect(meter);
+        return connect(node, ...ports);
+      };
+      return splitter;
+    };
+  });
+  await page.goto("/clean-audio");
+  const { studio, get, audio } = studioOf(page);
+  const { buffer } = recording(12, 42);
+  await studio.locator("input[type=file]").setInputFiles({ name: "rapid.wav", mimeType: "audio/wav", buffer });
+  await get("Play").click();
+  const level = () => page.evaluate(() => {
+    const data = new Float32Array(window.previewMeter.fftSize);
+    window.previewMeter.getFloatTimeDomainData(data);
+    return Math.sqrt(data.reduce((sum, value) => sum + value ** 2, 0) / data.length);
+  });
+  // The fixture is a steady tone. The test cleaner halves its amplitude.
+  await expect.poll(level).toBeCloseTo(0.107, 2);
+  await audio.evaluate(a => {
+    window.breaks = [];
+    for (const e of ["loadstart", "emptied", "waiting", "pause", "seeking", "stalled"])
+      a.addEventListener(e, () => window.breaks.push(e));
+  });
+  await get("Original").click();
+  await expect.poll(level).toBeCloseTo(0.214, 2);
+  await get("Cleaned").click();
+  await expect.poll(level).toBeCloseTo(0.107, 2);
+  const result = await audio.evaluate(async a => {
+    const buttons = a.closest(".studio").querySelectorAll('[aria-label="Compare recordings"] button');
+    const start = a.currentTime, wall = performance.now();
+    let previous = start;
+    for (let i = 0; i < 12; i++) {
+      buttons[i % 2].click();
+      await new Promise(resolve => setTimeout(resolve, 70));
+      if (a.currentTime < previous) window.breaks.push("backwards");
+      previous = a.currentTime;
+    }
+    return { breaks: window.breaks, played: a.currentTime - start, elapsed: (performance.now() - wall) / 1000 };
+  });
+  expect(result.breaks).toEqual([]);
+  expect(Math.abs(result.played - result.elapsed)).toBeLessThan(0.12);
+  await expect.poll(level).toBeCloseTo(0.107, 2);
+  await get("Pause").click();
+  const state = () => page.evaluate(() => window.previewMeter.context.state);
+  await expect.poll(state).toBe("suspended");
+  await get("Original").click();
+  await get("Play").click();
+  await expect.poll(level).toBeCloseTo(0.214, 2);
+  await get("Start over").click();
+  await expect.poll(state).toBe("closed");
+});
+
+test("@clean-audio a native-only host can still compare and save both versions", async ({ page }) => {
+  await standInModel(page);
+  await page.addInitScript(() => { window.AudioContext = undefined; });
+  await page.goto("/clean-audio");
+  const { studio, get, audio, settled, time } = studioOf(page);
+  const { buffer } = recording(4, 9);
+  await studio.locator("input[type=file]").setInputFiles({ name: "native.wav", mimeType: "audio/wav", buffer });
+  await get("Play").click();
+  await expect.poll(time).toBeGreaterThan(0.3);
+  await get("Pause").click();
+  const at = await time();
+  for (const version of ["original", "clean"]) {
+    await get(version === "clean" ? "Cleaned" : "Original").click();
+    await settled();
+    expect(await time()).toBeCloseTo(at, 2);
+    const bytes = await download(page, get("Save " + version + " WAV"), /\.wav$/);
+    expect(await digest(bytes)).toEqual(await audio.evaluate(async a =>
+      [...new Uint8Array(await crypto.subtle.digest("SHA-256", await (await fetch(a.src)).arrayBuffer()))]));
+  }
 });

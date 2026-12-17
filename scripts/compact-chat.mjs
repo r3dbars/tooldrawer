@@ -103,8 +103,8 @@ export function compactChat(source, options = {}) {
   if (!ranked.length) return source;
   ranked.sort((a, b) => b.estNet - a.estNet);
 
-  // The three ID ranges overlap ("$v" is both k = 31 and k = 679), so track
-  // what was handed out.
+  // Keep large embedded apps on two-character IDs longer. An uppercase
+  // first letter avoids keywords. Skip all existing names, including globals.
   let idIndex = 0;
   const used = new Set();
   function nextId() {
@@ -113,7 +113,10 @@ export function compactChat(source, options = {}) {
       let id;
       if (k < 128) id = (k < 64 ? "$" : "_") + ID_CHARS[k & 63];
       else if (k < 648) id = ID_ALPHA[(k - 128) / 10 | 0] + ((k - 128) % 10);
-      else id = "$" + (k - 648).toString(36);
+      else if (k < 648 + 26 * 52) {
+        const n = k - 648;
+        id = ID_ALPHA[26 + Math.floor(n / 52)] + ID_ALPHA[n % 52];
+      } else id = "$" + (k - 648 - 26 * 52).toString(36);
       if (!names.has(id) && !used.has(id)) {
         used.add(id);
         return id;

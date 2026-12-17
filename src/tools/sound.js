@@ -48,10 +48,65 @@ function clearMedia(output) {
   }
   output.replaceChildren();
 }
+function quantize(sample) {
+  return Math.round(Math.max(-1, Math.min(1, sample)) * 32767);
+}
 export function wav(samples, rate) {
   const out = new Int16Array(samples.length);
-  for (let i = 0; i < samples.length; i++) out[i] = Math.round(Math.max(-1, Math.min(1, samples[i])) * 32767);
+  for (let i = 0; i < samples.length; i++) out[i] = quantize(samples[i]);
   return encodeWav([out], rate);
+}
+
+// Both versions travel through the same decoder and clock. Split the preview
+// into two mono signals so a comparison changes only the mix, even mid-word.
+function comparison(ctx, player, clean, original) {
+  let audio;
+  try {
+    audio = new AudioContext();
+    const splitter = audio.createChannelSplitter(2);
+    const levels = [1, 0].map((value, channel) => {
+      const node = audio.createGain();
+      node.gain.value = value;
+      splitter.connect(node, channel);
+      node.connect(audio.destination);
+      return node.gain;
+    });
+    const pair = new Int16Array(clean.length * 2);
+    for (let i = 0; i < clean.length; i++) {
+      pair[2 * i] = quantize(clean[i]);
+      pair[2 * i + 1] = quantize(original[i]);
+    }
+    const src = ctx.url(encodeWav([pair], 48000, 2));
+    audio.createMediaElementSource(player).connect(splitter);
+    // Release the audio device while idle, including when leaving the tool.
+    const idle = () => {
+      if (player.paused && audio.state !== "closed") audio.suspend().catch(() => {});
+    };
+    const resume = () => audio.resume().catch(() => {});
+    idle();
+    player.addEventListener("pause", idle);
+    player.addEventListener("play", resume);
+    ctx.cleanup(() => {
+      player.removeEventListener("pause", idle);
+      player.removeEventListener("play", resume);
+      audio.close();
+    });
+    return {
+      src, resume,
+      select(channel) {
+        // Complementary gains avoid a volume bump on correlated speech.
+        const now = audio.currentTime;
+        levels.forEach((gain, i) => {
+          const target = Number(channel === i);
+          if (player.paused) gain.setValueAtTime(target, now);
+          else gain.setTargetAtTime(target, now, 0.003);
+        });
+      },
+    };
+  } catch {
+    // Some chat hosts allow native playback only.
+    audio?.close();
+  }
 }
 export async function mono(file, rate) {
   const decoder = new OfflineAudioContext(1, 1, rate);
@@ -98,14 +153,19 @@ async function denoise(ctx, pcm, model) {
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
   function version(samples, name) {
-    const file = new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" });
-    return { file, name, plot: waveform(samples), label: "Save " + name + " WAV" };
+    let file;
+    return {
+      name, plot: waveform(samples), label: "Save " + name + " WAV",
+      get file() { return file ??= new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" }); },
+    };
   }
-  const clean = version(out, "clean"),
-    player = playFile(ctx, clean.file),
-    display = line(clean.plot);
-  clean.src = player.src;
-  let original, shortened, selected = clean;
+  const clean = version(out, "clean"), original = version(pcm, "original");
+  const player = el("audio"), display = line(clean.plot);
+  player.playsInline = true;
+  const mix = comparison(ctx, player, out, pcm);
+  if (mix) original.src = mix.src;
+  player.src = clean.src = mix?.src ?? ctx.url(clean.file);
+  let shortened, selected = clean;
   // While a new source loads, the element can report 0 s and paused.
   // Keep the listener's moment until the new source has its metadata.
   let pending = null;
@@ -113,39 +173,40 @@ async function denoise(ctx, pcm, model) {
   player.addEventListener("play", () => pending && (pending.playing = true));
   player.addEventListener("pause", () => pending && player.paused && (pending.playing = false));
   const download = actionKey(clean.label, { primary: true });
-  download.title = clean.file.name;
+  download.title = "clean.wav";
   download.addEventListener("click", () => {
     report("save_" + selected.name);
     save(selected.file, selected.file.name);
   });
   const keys = el("div", "transport td-keys");
   keys.append(download);
-  const before = button("Original", () => choose(() => (original ??= version(pcm, "original")))),
-    after = button("Cleaned", () => choose(() => clean)),
-    shorter = button("Shortened", () => choose(() => shortened));
+  const before = button("Original", () => choose(original)),
+    after = button("Cleaned", () => choose(clean)),
+    shorter = button("Shortened", () => choose(shortened));
   before.ariaPressed = "false";
   after.ariaPressed = "true";
   const compare = line(before, after);
   compare.setAttribute("role", "group");
   compare.setAttribute("aria-label", "Compare recordings");
   arrows(compare, "ArrowLeft", "ArrowRight");
-  // Read the moment before building a version, so a slow first encode
-  // still resumes where the listener tapped.
-  function choose(make) {
-    const from = pending ?? { time: player.currentTime, playing: !player.paused },
-      next = make();
+  function choose(next) {
     if (selected === next) return;
     report("compare_" + next.name);
-    // Only the original and cleaned tracks share a timeline.
-    const time = selected === shortened || next === shortened ? 0 : from.time;
-    player.src = next.src ??= ctx.url(next.file);
-    pending = { time, playing: from.playing };
-    seekTo(player, time);
-    if (from.playing) play(player);
+    // Only the shortened edit has a different timeline. Native-only players
+    // also need to change files, so preserve their last known position.
+    if (next.src !== selected.src) {
+      const from = pending ?? { time: player.currentTime, playing: !player.paused };
+      const time = selected === shortened || next === shortened ? 0 : from.time;
+      player.src = next.src ??= ctx.url(next.file);
+      pending = { time, playing: from.playing };
+      if (time) seekTo(player, time);
+      if (from.playing) play(player);
+    }
+    mix?.select(next === original ? 1 : 0);
     selected = next;
     display.replaceChildren(next.plot);
     download.firstChild.textContent = next.label;
-    download.title = next.file.name;
+    download.title = next.name + ".wav";
     before.ariaPressed = String(next === original);
     after.ariaPressed = String(next === clean);
     shorter.ariaPressed = String(next === shortened);
@@ -156,7 +217,7 @@ async function denoise(ctx, pcm, model) {
   const edit = button("Shorten pauses", () => {
     if (shorter.parentNode) {
       report("undo_shorten");
-      choose(() => clean);
+      choose(clean);
       shorter.remove();
       edit.textContent = "Shorten pauses";
       result.textContent = hint;
@@ -174,13 +235,19 @@ async function denoise(ctx, pcm, model) {
       shortened.summary = removedSeconds.toFixed(1) + " s saved";
     }
     compare.append(shorter);
-    choose(() => shortened);
+    choose(shortened);
     edit.textContent = "Undo";
     result.textContent = shortened.summary;
   });
   const plot = el("div", "plot");
   plot.append(display);
-  const deck = transport(player, plot, { onControl: report });
+  const deck = transport(player, plot, {
+    onControl(action) {
+      // Safari needs resume inside the tap, before the asynchronous play event.
+      if (action === "play") mix?.resume();
+      report(action);
+    },
+  });
   deck.append(result);
   const more = el("details", "more");
   more.ontoggle = () => { if (more.open) report("more_opened"); };

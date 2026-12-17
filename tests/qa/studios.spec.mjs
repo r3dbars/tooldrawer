@@ -118,7 +118,7 @@ for (const { id, path } of DRAWERS) {
       if (id === "clean-audio") {
         const cleaned = await audio.evaluate(a => a.src);
         await click("Original");
-        expect(await audio.evaluate(a => a.src)).not.toBe(cleaned);
+        expect(await audio.evaluate(a => a.src)).toBe(cleaned);
         await click("Cleaned");
         expect(await audio.evaluate(a => a.src)).toBe(cleaned);
       } else {

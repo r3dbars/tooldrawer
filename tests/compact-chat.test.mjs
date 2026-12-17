@@ -62,7 +62,7 @@ test("any repeated member name is shared without changing receivers, private fie
 });
 
 test("a large constant pool never hands out the same name twice", () => {
-  const values = Array.from({ length: 900 }, (_, i) => "shared constant " + i);
+  const values = Array.from({ length: 2300 }, (_, i) => "shared constant " + i);
   const src = "JSON.stringify([" + values.map(v => JSON.stringify(v) + "," + JSON.stringify(v)).join(",") + "])";
   const out = compactChat(src);
   assert.ok(out.length < src.length);
