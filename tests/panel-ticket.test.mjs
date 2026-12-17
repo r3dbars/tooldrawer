@@ -13,7 +13,7 @@ test("panel tickets expire and cannot move between keys", async () => {
   assert.equal(await validTicket(key,ticket.replace(/^./,"9"),now),false);
 });
 
-test("only signed Grok panel batches reach the separate collector", async () => {
+test("only signed panel batches reach the separate collector", async () => {
   const key = randomUUID(), ticket = await issueTicket(key);
   const event = {id:randomUUID(),visit:randomUUID(),surface:"panel",edition:"full",client:"grok",
     event:"playback",action:"started",tool:"voice"};
@@ -30,7 +30,13 @@ test("only signed Grok panel batches reach the separate collector", async () => 
   assert.equal(await submit({card:false}),403);
   assert.equal(await submit({token:""}),403);
   assert.equal(await submit({token:await issueTicket(randomUUID())}),403);
-  for (const change of [{surface:"web"}, {client:"claude"}, {text:"private"}])
+  env.PANEL_ORIGINS = "https://panel.example";
+  for (const client of ["claude","openai","t3","other"]) {
+    const events = [{...event,client,basic:true}];
+    assert.equal(await submit({events}),202);
+    assert.equal(await submit({origin:env.PANEL_ORIGINS,events}),202);
+  }
+  for (const change of [{surface:"web"}, {client:"unknown-name"}, {text:"private"}])
     assert.equal(await submit({events:[{...event,...change}]}),400);
   env.EVENT_LIMIT={limit:async()=>({success:false})};
   assert.equal(await submit(),429);

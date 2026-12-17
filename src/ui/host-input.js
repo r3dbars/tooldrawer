@@ -236,6 +236,7 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     const { toolOutput, toolInput } = globals;
     const { call, replay } = legacyCall(globals);
     if (toolOutput?.isError) return launchFailed();
+    if (toolOutput) acceptPanelTicket(toolOutput._meta?.["tooldrawer/report"] ?? globals.toolResponseMetadata?.["tooldrawer/report"]);
     if (replay) {
       if (!applyToolPayload(toolOutput)) readResult(toolOutput);
       return;

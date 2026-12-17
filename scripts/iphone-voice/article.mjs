@@ -158,7 +158,8 @@ function card(kind){
     if (!html.includes("https://tooldrawer.app/api/panel-events")) throw Error("Rebuild the player");
     return html.replaceAll("https://tooldrawer.app/api/panel-events",root+"reports")
       .replaceAll("https://tooldrawer.app/api/events",root+"legacy")
-      .replace("Playback diagnostics","River test · Playback diagnostics")
+      .replace("Card diagnostics","River test · Card diagnostics")
+      .replace(/ This card shares tool,[^"]*?privacy settings\./, " Playback and error reports go to this test Mac only. No text or audio.")
       .replace("<head>", `<head><script>
         // Keep the test button in view even when the host clips the card.
         const ready = new MutationObserver(() => {

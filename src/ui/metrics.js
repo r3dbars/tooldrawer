@@ -1,5 +1,5 @@
-// Optional, first-party events. No DOM text, filenames, raw exceptions, URLs,
-// tool arguments, media or user identifiers. A panel opts in for this view only.
+// First-party events. No DOM text, filenames, raw exceptions, URLs,
+// tool arguments, media or user identifiers. Detailed reports require opt-in.
 import { directoryBuild } from "../edition.js";
 
 import { watchPressure } from "./pressure.js";
@@ -23,14 +23,14 @@ let binding, epoch, lost = 0, held, consented;
 const callLifetime = 30 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const consentCurrent = () => panel || (localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch);
-export const reporting = id => !!visit && (!id || runs.has(id));
+export const reporting = id => !!visit && !basic && (!id || runs.has(id));
 
 export function bindCall(id, call, accepted) {
-  binding = visit && panel && id && call ? { id, call } : undefined;
+  binding = reporting() && panel && id && call ? { id, call } : undefined;
   // Before the panel's first opt-in, keep only an accepted Voice result's random
   // call ID, in memory. Nothing is reported unless consent follows; then begin()
   // links the first Voice run to it.
-  held = !visit && panel && !consented && accepted === true && id === "voice" && tool === id &&
+  held = !reporting() && panel && !consented && accepted === true && id === "voice" && tool === id &&
     typeof call === "string" && uuid.test(call) ? { call, time: Date.now() } : undefined;
 }
 
@@ -61,7 +61,9 @@ function newId() {
   return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join("-");
 }
 
-let panelTicket, diagnosticButton, diagnosticStatus;
+let panelTicket, diagnosticButton, diagnosticStatus, diagnosticSummary;
+let basic = false;
+
 export function acceptPanelTicket(value) {
   if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.[A-Za-z0-9+/]{43}=$/.test(value)) return;
   panelTicket = value;
@@ -77,7 +79,7 @@ function flush() {
   try {
     if (!consentCurrent()) return;
     // Only fixed ASCII labels, UUIDs and numbers reach this queue.
-    const ticket = typeof __SITE_BUILD__ === "undefined" && panel && client === "grok" && panelTicket;
+    const ticket = typeof __SITE_BUILD__ === "undefined" && panel && panelTicket;
     while (events.length) {
       const batch = events.splice(0, 8);
       while (batch.length > 1 && JSON.stringify(batch).length > (ticket ? 8064 : 8192)) events.unshift(batch.pop());
@@ -120,7 +122,7 @@ function enable(on) {
   queue = [];
   binding = undefined;
   if (!on) held = undefined;
-  consented ||= on;
+  consented ||= on && !basic;
   for (const stop of observers) stop.cancel();
   observers.clear();
   failed.clear();
@@ -191,10 +193,19 @@ function enable(on) {
 export function metric(event, action, data = {}) {
   if (!visit) return;
   try {
+    // An independent allowlist keeps new fields and interaction events opt-in.
+    if (typeof __SITE_BUILD__ === "undefined" && basic) {
+      if (!["run_started","run_finished","voice_load","playback","issue","lifecycle","export"].includes(event) &&
+          !(event === "host" && ["connected","failed","launch_failed"].includes(action))) return;
+      const fields = {basic:true};
+      for (const k of ["tool","run","stage","problem","backend","execution","player","ms","load_ms","load_pct","stall_ms","fallback","warm","cache"])
+        if (data[k] !== undefined) fields[k] = data[k];
+      data = fields;
+    }
     queue.push({
       tool,
       client,
-      ...device,
+      ...(typeof __SITE_BUILD__ === "undefined" && basic ? {platform:device.platform,app_build:device.app_build} : device),
       ...data,
       missing_events: lost ? Math.min(10000, lost) : undefined,
       view_id: viewId, seq: ++seq,
@@ -251,14 +262,17 @@ export function startMetrics(page, embedded = false) {
 const panelDisclosure = " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.";
 
 function syncPanelControls() {
-  for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = !!visit;
+  for (const input of globalThis.document?.querySelectorAll?.(".td-panel-metrics") ?? []) input.checked = reporting();
   if (diagnosticButton) {
+    diagnosticSummary.textContent = "Card diagnostics · " + (visit ? "on" : "off");
     diagnosticButton.textContent = visit ? "Turn off diagnostics" : "Turn on diagnostics";
     diagnosticStatus.textContent = visit ? "Diagnostics on" : "Diagnostics off";
   }
 }
 
-function setPanelReporting(on) {
+function setPanelReporting(on, limited = false) {
+  basic = on && limited;
+  consented ||= !on;
   enable(on);
   syncPanelControls();
   if (on && !visit && diagnosticStatus) diagnosticStatus.textContent = "Couldn’t start diagnostics in this card.";
@@ -267,22 +281,25 @@ function setPanelReporting(on) {
 }
 
 function showDiagnostics() {
-  if (!panel || client !== "grok" || !panelTicket || document.getElementById("td-panel-diagnostics")) return;
+  if (!panel || !panelTicket || document.getElementById("td-panel-diagnostics")) return;
   const details = document.createElement("details");
   details.id = "td-panel-diagnostics";
   const summary = document.createElement("summary");
-  summary.textContent = "Playback diagnostics";
+  diagnosticSummary = summary;
   details.append(summary);
   diagnosticButton = document.createElement("button");
   diagnosticButton.type = "button";
-  diagnosticButton.onclick = () => setPanelReporting(!visit);
+  diagnosticButton.onclick = () => setPanelReporting(!visit, true);
   diagnosticStatus = document.createElement("div");
   diagnosticStatus.setAttribute("role","status");
-  details.append(panelDisclosure, diagnosticButton, diagnosticStatus);
+  details.append(" This card shares tool, platform, playback, save status, performance and errors with ToolDrawer, PostHog and Sentry using temporary IDs. No text or files. Detailed usage is optional in privacy settings.", diagnosticButton, diagnosticStatus);
   syncPanelControls();
   const panels = document.getElementById("tool-panels");
   if (panels) panels.before(details);
   else document.body.prepend(details);
+  // Decide once per card. Neither a second result nor a reconnect overrides Off.
+  if (!visit && !consented && navigator.globalPrivacyControl !== true && navigator.doNotTrack !== "1")
+    setPanelReporting(true, true);
 }
 
 export function offerPanelMetrics(settings) {
@@ -291,7 +308,7 @@ export function offerPanelMetrics(settings) {
   const box = document.createElement("input");
   box.type = "checkbox";
   box.className = "td-panel-metrics";
-  box.checked = !!visit;
+  box.checked = reporting();
   box.onchange = () => setPanelReporting(box.checked);
   label.append(box, panelDisclosure);
   settings.append(label);
@@ -323,18 +340,20 @@ export function connected(name, caps) {
     ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
     (/chatgpt/i.test(name) ? "openai" : "other");
   capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
-  // A host may omit tool-result metadata. A resource ticket stays in this
-  // document and never creates a call binding or enables reporting.
-  if (panel && client === "grok" && !panelTicket)
-    acceptPanelTicket(document.querySelector('meta[name="td-panel-ticket"]')?.content);
-  showDiagnostics();
+  // Report an existing visit before accepting a resource ticket. A new
+  // diagnostics visit reports its own connection when it starts.
   metric("host", "connected", capabilities);
+  // A host may omit tool-result metadata. A resource ticket stays in this
+  // document and never creates a call binding.
+  if (panel && !panelTicket)
+    acceptPanelTicket(document.querySelector?.('meta[name="td-panel-ticket"]')?.content);
+  showDiagnostics();
 }
 
 export function begin(id, action, data = {}) {
   // Any run spends a held result, so a run before opt-in never links later.
   const age = held && Date.now() - held.time;
-  const late = held && !binding && id === "voice" && tool === id && age >= 0 && age < callLifetime && held.call;
+  const late = !basic && held && !binding && id === "voice" && tool === id && age >= 0 && age < callLifetime && held.call;
   held = undefined;
   if (!visit) return () => {};
   const active = visit;
@@ -344,7 +363,7 @@ export function begin(id, action, data = {}) {
   } catch {
     return () => {};
   }
-  const stop = watchPressure();
+  const stop = basic ? () => ({}) : watchPressure();
   observers.add(stop);
   const retry_of = data.retry ? failed.get(id) : undefined;
   failed.delete(id);

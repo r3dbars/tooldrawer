@@ -39,7 +39,7 @@ async function openVoiceLibrary(frame) {
   await frame.getByRole("button", { name: "Open ToolDrawer home library" }).click();
 }
 
-async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false, resourceTicket) {
+async function connect(page, request, models = false, host = "Claude", earlyOutput, policy = "", opaque = false, resourceTicket, onReports) {
   const headers = { "User-Agent": host + "-local-QA" };
   const { resources } = await rpc(request, "resources/list", {}, headers);
   const { uri } = resources[0];
@@ -52,6 +52,7 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
   await page.goto("/health");
   // The embedded bundle is self-contained. Serve its artwork locally and block model downloads.
   await page.route("**/*", route => localMedia(route, { examples: true }) ?? (models ? route.fallback() : route.abort()));
+  if (onReports) await page.route("**/api/panel-events", onReports);
   await page.setContent(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>body{margin:0}iframe{display:block;width:100%;height:100vh;border:0}</style><iframe ${["Grok Bot", "Links only"].includes(host) ? 'sandbox="allow-scripts"' : opaque ? 'sandbox="allow-scripts allow-forms"' : ""}></iframe>`);
   await page.evaluate(({ html, host, earlyOutput }) => {
@@ -1163,7 +1164,7 @@ async function playAfterConsent(page, request) {
   await frame.getByText("Device & privacy").click();
   const consent = frame.getByRole("checkbox",{name:/Share tool use/});
   await expect(consent).not.toBeChecked();
-  expect(events, "nothing is reported before opt-in").toEqual([]);
+  expect(events.every(e=>e.basic && !e.call_id)).toBe(true);
   await consent.check();
   await frame.getByRole("button",{name:/Make a voiceover from a script/}).click();
   await expect(frame.locator("#v-voiceMeta")).toContainText("Nova");
@@ -1247,7 +1248,9 @@ test("@voice @mcp @telemetry ChatGPT late consent links the Worker offer to one 
   expect(props("td_host","context_sent")).toEqual([expect.objectContaining({tool:"voice",run})]);
   const {report} = await import("../../scripts/agent-report.mjs");
   expect(report(rows).handoffs).toMatchObject({offered:1,result:1,linked:1,run_started:1,ended:1,exported:1,context:1});
-  expect(new Set(rows.filter(r=>r.event.startsWith("td_")).map(r=>r.distinct_id)).size).toBe(1);
+  const detailed = new Set(rows.filter(r=>r.event.startsWith("td_") && !r.properties.basic).map(r=>r.distinct_id));
+  expect(detailed.size).toBe(1);
+  for (const r of rows.filter(r=>r.properties.basic)) expect(detailed.has(r.distinct_id)).toBe(false);
   expect(JSON.stringify(rows)).not.toMatch(/windowsill|tiny radio/i);
 });
 
@@ -1297,7 +1300,7 @@ for (const after of [true, false]) test("@voice @mcp @telemetry ChatGPT late con
 
   await openVoiceLibrary(frame);
   await frame.getByText("Device & privacy").click();
-  expect(events).toEqual([]);
+  expect(events.every(e=>e.basic && !e.call_id)).toBe(true);
   await frame.getByRole("checkbox",{name:/Share tool use/}).check();
   await frame.getByRole("button",{name:/Make a voiceover from a script/}).click();
   await expect(reader).toHaveText(draft);
@@ -1629,7 +1632,7 @@ for (const size of [220,221]) test("@connectors @voice T3 opaque frame receives 
   await frame.locator("#v-cancel").click();
 });
 
-for (const stripped of [false, true]) test("@telemetry Grok Bot signed reports from an opaque iPhone card " +
+for (const [host,client,stripped] of [["Grok Bot","grok",false],["Grok Bot","grok",true],["Claude","claude",false],["ChatGPT","openai",false],["T3 Code","t3",false]]) test("@telemetry "+host+" signed reports from an opaque iPhone card " +
   (stripped ? "without result metadata" : "with result metadata"), async ({page,request}) => {
   const worker = await memoryWorker();
   await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {value:"iPhone"}));
@@ -1637,12 +1640,12 @@ for (const stripped of [false, true]) test("@telemetry Grok Bot signed reports f
   const result = await worker.offer(radio);
   const ticket = result._meta["tooldrawer/report"];
   if (stripped) delete result._meta;
-  await connect(page,request,false,"Grok Bot",null,"",false,stripped ? ticket : undefined);
+
   const frame = page.frameLocator("iframe");
   expect(ticket).toBeTruthy();
   expect(JSON.stringify(result.structuredContent)).not.toContain(ticket);
   const statuses = [];
-  await page.route("**/api/panel-events", async route => {
+  await connect(page,request,false,host,null,"",true,stripped ? ticket : undefined, async route => {
     const req = route.request();
     intercepted.add(req);
     const headers = req.headers();
@@ -1659,23 +1662,53 @@ for (const stripped of [false, true]) test("@telemetry Grok Bot signed reports f
   await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
     jsonrpc:"2.0",method:"ui/notifications/tool-result",params
   },"*"),result);
-  const summary = frame.getByText("Playback diagnostics",{exact:true});
+  const summary = frame.getByText("Card diagnostics · on",{exact:true});
   await expect(summary).toBeInViewport();
   expect((await summary.boundingBox()).y).toBeLessThan((await frame.locator("#v-reader").boundingBox()).y);
   await summary.click();
-  const consent = frame.getByRole("button",{name:"Turn on diagnostics"});
-  await expect(consent).toBeInViewport();
-  expect(statuses).toEqual([]);
-  await consent.tap();
   await expect(frame.getByText("Diagnostics on",{exact:true})).toBeVisible();
   await frame.locator("#v-playBtn").click();
   await expect.poll(()=>worker.rows.some(r=>r.event==="td_playback" && r.properties.action==="started")).toBe(true);
+  const play = frame.locator("#v-playBtn");
+  await expect(play).toHaveAccessibleName("Pause");
+  await play.click();
+  await play.click();
+  await expect.poll(()=>worker.rows.filter(r=>r.event==="td_playback").map(r=>r.properties.action))
+    .toEqual(expect.arrayContaining(["paused","resumed"]));
   await frame.getByRole("button",{name:"Turn off diagnostics"}).tap();
   await expect(frame.getByText("Diagnostics off",{exact:true})).toBeVisible();
+  const before = statuses.length;
+  result._meta = (await worker.offer(radio))._meta;
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  await frame.locator("#v-playBtn").click();
+  await page.waitForTimeout(600);
+  await expect(frame.getByText("Card diagnostics · off",{exact:true})).toBeVisible();
+  expect(statuses).toHaveLength(before);
   const rows = worker.rows.filter(r=>r.event.startsWith("td_"));
+  expect(rows.filter(r=>r.event==="td_host" && r.properties.action==="connected")).toHaveLength(1);
+  expect(rows.some(r=>r.event==="td_interaction")).toBe(false);
   expect(rows.length).toBeGreaterThan(2);
-  expect(rows.every(r=>r.properties.client==="grok" && r.properties.surface==="panel" && r.properties.platform==="ios")).toBe(true);
+  expect(rows.every(r=>r.properties.client===client && r.properties.basic === true && !r.properties.call_id && !r.properties.browser && r.properties.surface==="panel" && r.properties.platform==="ios")).toBe(true);
   expect(JSON.stringify(rows)).not.toContain(ticket);
   expect(JSON.stringify(rows)).not.toContain("windowsill");
   expect(statuses.every(n=>n===202)).toBe(true);
+});
+
+for (const signal of ["globalPrivacyControl","doNotTrack"]) test("@telemetry signed card respects " + signal, async ({page,request}) => {
+  await page.addInitScript(key=>Object.defineProperty(navigator,key,{value:key==="doNotTrack" ? "1" : true}),signal);
+  const worker = await memoryWorker();
+  const result = await worker.offer(radio);
+  await connect(page,request,false,"Grok Bot");
+  const events = await capture(page);
+  await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params
+  },"*"),result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.getByText("Card diagnostics · off",{exact:true})).toBeVisible();
+  await frame.locator("#v-playBtn").click();
+  await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Pause");
+  await page.waitForTimeout(600);
+  expect(events).toEqual([]);
 });

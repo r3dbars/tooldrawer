@@ -3,13 +3,14 @@ import { expect } from "@playwright/test";
 export async function capture(page) {
   const events = [];
   // Fulfil both browser and panel requests locally. No vendor or real collector.
-  await page.route("**/api/events", async (route) => {
+  await page.route(/\/api\/(panel-)?events$/, async (route) => {
     const req = route.request();
     if (req.method() === "POST") {
       expect(req.headers().referer).toBeUndefined();
       expect(req.headers().cookie).toBeUndefined();
       intercepted.add(req);
-      events.push(...req.postDataJSON());
+      const body = JSON.parse(req.postData());
+      events.push(...(body.events ?? body));
     }
     return route.fulfill({
       status: 202,

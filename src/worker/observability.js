@@ -415,6 +415,7 @@ const options = {
   format: ["audio", "video", "image", "text", "application", "other"],
 };
 const binary = new Set([
+  "basic",
   "save_only", "hidden", "edited", "regenerated", "retry", "silent", "mirror_fallback",
   "gpu",
   "fallback",
@@ -1104,6 +1105,7 @@ export async function collect(request, env, ctx, card = false) {
   if (env?.APP_METRICS !== "on") return new Response(null, { status: 404, headers: NO_STORE_HEADERS });
   const origin = request.headers.get("origin");
   if (card && (request.method !== "POST" ||
+      !(origin?.startsWith("https://") && isAllowedPanelOrigin(env.PANEL_ORIGINS, origin)) &&
       !["null", "https://grok.com"].includes(origin) && !/^sand-mcp-app:\/\/[a-z0-9.-]*$/i.test(origin)))
     return new Response(null, {status:403, headers:NO_STORE_HEADERS});
   if (!card && (!origin || origin === "null")) return new Response(null, { status: 403, headers: NO_STORE_HEADERS });
@@ -1182,7 +1184,7 @@ export async function collect(request, env, ctx, card = false) {
     const accepted = [];
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
-      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || e.client === "grok") && validEvent(e)) {
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) && validEvent(e)) {
         accepted.push(e);
       }
     }

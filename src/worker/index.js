@@ -1486,7 +1486,7 @@ const worker = {
           let response;
           try {
             const ref = callId && {id:callId};
-            if (ref && message?.method === "tools/call" && env.APP_METRICS === "on" && !focused) {
+            if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
               try { ref.ticket = await issueTicket(env.MCP_SESSION_KEY); }
               catch { /* Reporting must never prevent a launch. */ }
             }

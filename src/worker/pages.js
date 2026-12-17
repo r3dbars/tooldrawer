@@ -659,11 +659,14 @@ export const renderPrivacyPage = makeOriginPageRenderer({
     <h2>1. Accounts and tracking</h2>
     <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
 
+    <h3>Chat card diagnostics</h3>
+    <p>Cards that receive a reporting ticket start with basic diagnostics on unless your browser signals Global Privacy Control or Do Not Track. Open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
+    <p>Cloudflare forwards tool and platform categories, app build, connection and visibility changes, run outcomes, playback controls, loading, timings, errors and save status to PostHog and error categories to Sentry. Random IDs group events within this card. Basic diagnostics exclude chat request IDs, text, filenames, audio and file contents.</p>
     <h3 id="usage">Optional usage and error reports</h3>
     <p>When enabled, ToolDrawer sends page and tool visits, tab visibility, connection changes, button actions, file selections, drops, paste and edit activity, feedback, coarse device, browser and return-day buckets, app build, model settings, experiment variant, audio duration, playback controls, timings, delivery gaps, device pressure, local quality counts (never inputs), error categories and save outcomes through Cloudflare to PostHog and Sentry. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share usage and error reports in this browser</label>
     <p id="usage-state" role="status"></p>
-    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. A random visit ID in tab storage groups activity. Turn this off to stop future reports and clear that local day. Embedded panels have a separate, temporary choice in Device &amp; privacy. Some hosts prevent reporting.</p>
+    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. A random visit ID in tab storage groups activity. Turn this off to stop future reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy. Some hosts prevent reporting.</p>
     <script>
       (() => {
         const box = document.getElementById("usage-choice"), key = "td-metrics-v1";
