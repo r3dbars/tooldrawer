@@ -370,7 +370,7 @@ New codes are appended to the list. Keep the existing order.
 
 ### Scrubbing and limits
 
-`err_msg` exists to tell two failures with the same code apart. `scrubMessage()` runs on the page, and the collector runs it again.
+`err_msg` exists to tell two failures with the same code apart. `scrubMessage()` runs on the page, and the collector runs it again. Errors at the `host` stage never send a message, because a chat host can echo a filename or draft text in its own error. Scrubbing removes known patterns only: an unquoted name or sentence inside a message would survive, so keep user text out of thrown messages.
 
 * Links become `<url>`, including `blob:`, `data:`, `file:`, `www.` and bare common domains.
 * Emails become `<email>`.
@@ -525,7 +525,7 @@ Every page keeps the last 300 telemetry entries in memory. That includes events 
 
 The view shows the build, host app, platform, browser, backend and GPU vendor, the reporting level, and 8-character visit and view prefixes. Below that come errors (newest first, with scrubbed messages), model loads grouped per load with each stage's ms, and the last 100 events. **Copy report** puts a plain-text report on the clipboard. If the host blocks the clipboard, the report appears selected in a text box. The report passes every value through the scrubber again and shortens run IDs. It includes the page-open time in UTC, to line up with server events. **Clear** hides entries up to now in that view only. Both buttons send a `td_control` when detailed reporting is on.
 
-The debug flag is website only. It sets `localStorage["td-debug"] = "1"` and adds `debug: true` to every event from that browser. It never turns reporting on. Panels never read it.
+The debug flag is website only. It sets `localStorage["td-debug"] = "1"` and adds `debug: true` to every event from that browser. It never turns reporting on. Panels never read it. Turning basic diagnostics off at `/privacy#usage` also clears it.
 
 ### `npm run analytics:sessions`
 

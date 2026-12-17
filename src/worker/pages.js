@@ -696,7 +696,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
             if (basic.checked) localStorage.removeItem(off);
             else {
               localStorage.setItem(off, "off");
-              localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day");
+              localStorage.removeItem(key); localStorage.removeItem(key+"-epoch"); localStorage.removeItem("td-report-day"); localStorage.removeItem("td-debug");
               sessionStorage.removeItem(key);
             }
             show();

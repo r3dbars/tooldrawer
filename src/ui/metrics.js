@@ -407,7 +407,7 @@ export function reportError(stage, err, data = {}) {
     const online = globalThis.navigator?.onLine;
     if (typeof online === "boolean") fields.online = online;
     const { err_msg, ...bounded } = local;
-    const out = { ...fields, ...bounded, ...(reporting() && err_msg ? { err_msg } : {}) };
+    const out = { ...fields, ...bounded, ...(reporting() && err_msg && stage !== "host" ? { err_msg } : {}) };
     const sent = !!visit && spend("error", 25) && send("error", stage, out);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
   } catch {}

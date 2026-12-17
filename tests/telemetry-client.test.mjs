@@ -389,3 +389,21 @@ test("basic card diagnostics keep asset, transfer and on, and clearDiagnostics e
   m.panelEvent("theme");
   assert.equal(m.diagnosticLog().length, 1, "the log keeps recording after a clear");
 });
+
+test("review fixes: escaped quotes are scrubbed, host errors never send a message", async t => {
+  const { scrubMessage, isScrubbedMessage } = await import("../src/telemetry/vocab.js");
+  const leaky = "Unknown message type: " + JSON.stringify({ text: 'He said "call Avery Quill at home" twice' });
+  const scrubbed = scrubMessage(leaky);
+  assert.doesNotMatch(scrubbed, /Avery|Quill|call/);
+  assert.ok(isScrubbedMessage(scrubbed));
+
+  const { m, events } = await page(t, { consent: true });
+  m.reportError("host", new Error("Download refused for Avery budget plan"));
+  m.reportError("export", new Error("Encoder stopped"));
+  const sent = events().filter(e => e.event === "error");
+  const host = sent.find(e => e.action === "host"), exp = sent.find(e => e.action === "export");
+  assert.ok(host && exp);
+  assert.equal(host.err_msg, undefined, "host-stage errors can echo host text, so no message is sent");
+  assert.equal(exp.err_msg, "Encoder stopped");
+  assert.doesNotMatch(JSON.stringify(sent), /Avery/);
+});

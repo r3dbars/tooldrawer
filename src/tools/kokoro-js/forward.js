@@ -33,7 +33,7 @@ function bounded(fields, context) {
   const f = fields && typeof fields === "object" ? fields : {};
   for (const k in INTS) {
     const v = k === "attempt" && out.attempt !== undefined ? undefined : f[k];
-    if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(INTS[k], Math.max(0, k === "bytes_mb" ? Math.round(v * 10) / 10 : Math.round(v)));
+    if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(INTS[k], Math.max(0, Math.round(v)));
   }
   for (const k of FLAGS) if (typeof f[k] === "boolean") out[k] = f[k];
   if (BACKENDS.includes(f.backend) && f.backend !== "other") out.backend = f.backend;
