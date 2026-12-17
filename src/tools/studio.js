@@ -202,13 +202,13 @@ export function mountDrawer(tool, options) {
       signal.throwIfAborted();
       retry.onclick = null;
       notice.textContent = "";
-      finish("step_complete");
+      finish("step_complete", {warm:ctx.warm});
       options.onResult?.();
       options.onCacheChanged?.();
     } catch (e) {
       if (!signal.aborted) {
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
-        finish(executionBlocked(e) ? "blocked" : timedOut ? "timeout" : "failed", {stage: face.hidden ? "work" : "load"}, e);
+        finish(executionBlocked(e) ? "blocked" : timedOut ? "timeout" : "failed", {stage: face.hidden ? "work" : "load", warm:ctx.warm}, e);
         local.abort();
         recordBlock(tool.id, executionBlocked(e) ? "runtime-blocked" : "processing");
         if (executionBlocked(e)) unavailable("Local processing blocked. Open ");

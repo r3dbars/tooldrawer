@@ -78,7 +78,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
     },
   });
   const action = (pattern) => filter("action", pattern, pattern.startsWith("^") ? "regex" : "exact");
-  const controls = action("^(paused|resumed|replayed|seek|speed|ended)$");
+  const controls = action("^(paused|resumed|replayed|seek|speed|ended|interrupted|stalled|recovered)$");
 
   // Order matters: a start after the last block is the recovery clue used by scripts/analytics/voice.mjs.
   const recovery = [

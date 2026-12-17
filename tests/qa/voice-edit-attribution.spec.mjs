@@ -35,7 +35,7 @@ test("@voice @telemetry editing a local sample draft without regenerating detach
   const sampleText = await page.evaluate(() => window.copied);
   expect(sampleText).toContain(sampleWords[0]);
   await expect.poll(() => copies().length).toBe(1);
-  expect(copies()[0]).toMatchObject({ tool: "voice", target: "result", run: started.run, workflow: started.workflow });
+  expect(copies()[0]).toMatchObject({ tool: "voice", target: "script", run: started.run, workflow: started.workflow });
 
   // Edit the draft and leave edit mode without pressing Play.
   await editBtn.click();
@@ -50,7 +50,7 @@ test("@voice @telemetry editing a local sample draft without regenerating detach
   expect(await page.evaluate(() => window.copied)).toBe(draft);
   await expect.poll(() => copies().length).toBe(2);
   const edited = copies()[1];
-  expect(edited).toMatchObject({ tool: "voice", target: "result" });
+  expect(edited).toMatchObject({ tool: "voice", target: "script" });
   expect(edited.run).toBeUndefined();
   expect(edited.workflow).toBeUndefined();
 

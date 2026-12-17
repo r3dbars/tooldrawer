@@ -17,6 +17,8 @@ const played = n => seconds.slice(0, n).reduce((a, b) => a + b, 0);
 
 async function openHeldArticle(page) {
   await page.addInitScript(({ seconds, held }) => {
+    // Hold preparation until Play so transfer milestones belong to this run.
+    Object.defineProperty(navigator,"connection",{value:{saveData:true}});
     localStorage.setItem("td-sound", "off");
     localStorage.setItem("td-metrics-v1", "on");
     localStorage.setItem("tooldrawer:voice-model", "small");
@@ -54,7 +56,11 @@ async function openHeldArticle(page) {
       postMessage({started:true});
       onmessage=({data})=>{
         if(data.release)return reply(waiting.shift());
-        if(data.input?.prepare)return postMessage({result:{}});
+        if(data.input?.prepare){
+          for (const mb of [1,24,26,49,70,92]) postMessage({progress:{phase:"download",mb,gpu:false}});
+          postMessage({progress:{phase:"ready",gpu:false}});
+          return postMessage({result:{}});
+        }
         const k=next++;
         if(held.includes(k))waiting.push(k);
         else setTimeout(()=>reply(k),20);
@@ -168,6 +174,11 @@ test("@voice full underrun while synthesizing resumes from the queue before gene
   const run = events.find(e => e.event === "run_started").run;
   expect(events.find(e => e.event === "run_finished")).toMatchObject({ action: "ready", chunks: seconds.length });
   const ready = events.find(e => e.event === "run_finished");
+  const loads = events.filter(e => e.event === "voice_load" && e.run === run);
+  expect(loads.filter(e => e.action === "progress").map(e => e.load_pct)).toEqual([25,50,75]);
+  expect(loads.at(-1)).toMatchObject({action:"ready",load_pct:100,mb:92});
+  expect(events.filter(e => e.event === "playback" && ["stalled","recovered"].includes(e.action)).map(e => e.action))
+    .toEqual(["stalled","recovered","stalled","recovered"]);
   expect(ready.stalls).toBe(2);
   expect(ready.stall_ms).toBeGreaterThanOrEqual(550);
   expect(ready.app_build).toMatch(/^[a-f0-9]{12}$/);

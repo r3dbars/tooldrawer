@@ -27,7 +27,7 @@ The release tests use `X-ToolDrawer-Probe: smoke` to suppress MCP and discovery 
 
 Open [MCP Analytics](https://us.posthog.com/project/817129/mcp-analytics), [MCP activity](https://us.posthog.com/project/817129/dashboard/2505016) or [usage and reliability](https://us.posthog.com/project/817129/dashboard/2504998). The dashboards exclude local releases. Native views can include development probes. Filter out `release = local` before reporting adoption.
 
-[The Worker adapter](../src/worker/mcp-analytics.js) emits the [PostHog MCP event format](https://posthog.com/docs/mcp-analytics/events) directly for the custom JSON-RPC handler. It sends a maximum of 50 eligible events per HTTP request. Attach only one producer to avoid duplicates.
+[The Worker adapter](../src/worker/mcp-analytics.js) emits the [PostHog MCP event format](https://posthog.com/docs/mcp-analytics/events) directly for the custom JSON-RPC handler. It sends eligible calls in groups of up to 50 events per PostHog request, including subsequent groups in a large MCP batch. Attach only one producer to avoid duplicates.
 
 | Event | Evidence |
 | --- | --- |
@@ -143,3 +143,14 @@ require consent and an accepted origin. A temporary iPhone test connector and
 the local Mac speech adapter run outside the production Worker. Keep those
 diagnostics local. Use a signed-in test to verify each supported host before
 claiming playback coverage. A playback start only confirms player activity.
+
+## Reading the 30-day health tables
+
+The six [app queries](../scripts/app-health.mjs) and five [voice queries](../scripts/voice-health.mjs) exclude local releases, audit events and known QA windows. Run either module with Node to print the definitions offline. Check the saved insights after changing a query or the catalog. The catalog table embeds the live IDs when generated.
+
+* [Usage and reliability](https://us.posthog.com/project/817129/dashboard/2504998) lists every live tool, the reported actions and gaps in the client sequence. Zero means no observation. A fresh random `view_id` and increasing `seq` belong to one consent period on one page. Count gaps across the whole view even when a host identifies itself late. Missing final batches and wholly silent views cannot be measured this way.
+* [MCP activity](https://us.posthog.com/project/817129/dashboard/2505016) separates protocol calls from optional panel reports. The server groups eligible requests in batches of up to 50. Notifications without IDs have no response to measure. A host can report its underlying provider. Only an explicit T3 name earns the T3 label. Opaque origins and origins outside the configured list cannot send panel reports.
+* [Outcomes and quality](https://us.posthog.com/project/817129/dashboard/2505563) groups starts by release, tool and surface. The failure rate excludes samples, workflow steps and starts less than an hour old. A missing ending is unknown. Closing a page or withdrawing consent can cause one.
+* [Voice playback](https://us.posthog.com/project/817129/dashboard/2506327) separates model progress, generation, fallback speech, player starts, interruptions, buffering, recovery and export. Transfer percentages are approximate milestones during a run. Warm starts may skip them. Device speech uses the speech API callbacks. A browser download click gives no confirmation that a file was written.
+
+After opt-in, `td_interaction` records fixed categories such as editing, picking files and changing options. It never records field contents, filenames or button text. `td_lifecycle` tracks visibility, connectivity, restores and exits. `td_demo` records homepage demo states separately from tool runs. No session replay is enabled. To verify delivery, compare unique synthetic event IDs in PostHog after ingestion. HTTP 202 only establishes collector acceptance.

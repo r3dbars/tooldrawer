@@ -133,6 +133,7 @@ export function prepareModel(type) {
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   let main = claim(type), models = null;
+  ctx.warm ??= !!main;
   if (!main) {
     models = type === "speech" || type === "cutout"
       ? (await import("./model-manifest.js")).models : null;

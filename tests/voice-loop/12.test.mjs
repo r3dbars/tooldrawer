@@ -47,7 +47,7 @@ test("many untimed replays after one timed start keep that start as the run's on
     assert.equal(only.start.n, 2);
     assert.equal(only.start.p50, 450);
     assert.equal(only.start.max, 610);
-    assert.deepEqual(only.start.players, { media: 0, stream: 0, web_audio: 2 });
+    assert.deepEqual(only.start.players, { device: 0, media: 0, stream: 0, web_audio: 2 });
     assert.equal(only.generation.n, 2);
     assert.deepEqual(r.excluded, { invalid: 0, duplicate_events: 0, unbound: 0 });
     assert.deepEqual(r.data_quality,
@@ -66,7 +66,7 @@ test("a replay-only run has no start and does not dilute a timed run in its coho
   assert.equal(r.rows[0].start.n, 0);
   assert.equal(r.rows[0].start.p50, null);
   assert.equal(r.rows[0].start.tails.p90, "no_data");
-  assert.deepEqual(r.rows[0].start.players, { media: 0, stream: 0, web_audio: 0 });
+  assert.deepEqual(r.rows[0].start.players, { device: 0, media: 0, stream: 0, web_audio: 0 });
   assert.equal(r.rows[0].generation.n, 1);
 
   r = voiceLatency([...replayOnly, ...run([["started", 2, { ms: 300, player: "web_audio" }], ...replays(5, 3)])]);
@@ -76,5 +76,5 @@ test("a replay-only run has no start and does not dilute a timed run in its coho
     { raw_starts: 1, runs_with_start: 1, untimed_starts: 0, repeated_playback_starts: 0, blocked_without_start: 0 });
   assert.equal(r.rows[0].start.n, 1);
   assert.equal(r.rows[0].start.p50, 300);
-  assert.deepEqual(r.rows[0].start.players, { media: 0, stream: 0, web_audio: 1 });
+  assert.deepEqual(r.rows[0].start.players, { device: 0, media: 0, stream: 0, web_audio: 1 });
 });

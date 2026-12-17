@@ -332,6 +332,18 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
     ',"$process_person_profile":false,"$geoip_disable":true}}';
 
   const events = [];
+  function flush() {
+    if (!events.length) return;
+    if (env.PROBE === "smoke") { events.length = 0; return; }
+    try {
+      const body = getBatchHead(env.POSTHOG_PROJECT_TOKEN) + events.join(",") + "]}";
+      ctx.waitUntil(deliverPostHogRaw(env, body));
+    } catch {
+      // Closing request. Telemetry must not change the tool reply.
+    } finally {
+      events.length = 0;
+    }
+  }
   let toolIndex = null;
 
   return {
@@ -339,7 +351,8 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
       try {
         const method = msg?.method;
         const eventName = names.get(method);
-        if (!eventName || msg.id == null || events.length >= 50) return;
+        if (!eventName || msg.id == null) return;
+        if (events.length === 50) flush();
 
         const idJson = id !== undefined ? JSON.stringify(id) : null;
         const head =
@@ -488,16 +501,7 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint) {
         /* Never affect the reply. */
       }
     },
-    flush() {
-      if (events.length && env.PROBE !== "smoke")
-        try {
-          const body =
-            getBatchHead(env.POSTHOG_PROJECT_TOKEN) + (events.length === 1 ? events[0] : events.join(",")) + "]}";
-          ctx.waitUntil(deliverPostHogRaw(env, body));
-        } catch {
-          /* Closing request. */
-        }
-    },
+    flush,
   };
 }
 

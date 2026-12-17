@@ -15,6 +15,8 @@ let queue = [],
   timer,
   errors = 0,
   capabilities;
+let seq = 0, viewId, interactions;
+const activeRuns = new Map();
 const runs = new Map(), workflows = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
 let binding, epoch, lost = 0, held, consented;
@@ -72,7 +74,7 @@ function flush() {
       });
       // Retry explicit pre-ingest refusals once. An ambiguous network failure
       // might already have reached the Worker, so never replay that batch.
-      const failed = () => { if (active === visit) lost += batch.length; };
+      const failed = () => { if (active === visit) lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0); };
       send().then(async response => {
         if ([429,503].includes(response.status)) {
           await new Promise(resolve => setTimeout(resolve, 1500));
@@ -94,7 +96,8 @@ function flush() {
 function enable(on) {
   clearTimeout(timer);
   timer = visit = null;
-  lost = 0;
+  lost = errors = seq = 0;
+  activeRuns.clear();
   queue = [];
   binding = undefined;
   if (!on) held = undefined;
@@ -110,6 +113,10 @@ function enable(on) {
     return;
   }
   try {
+    if (globalThis.document?.addEventListener)
+      interactions ??= import("./interaction.js").then(m => m.install({ metric, reporting, flush }))
+        .catch(() => { interactions = undefined; });
+    viewId = crypto.randomUUID();
     visit = crypto.randomUUID();
     if (!panel) {
       let prior;
@@ -171,6 +178,7 @@ export function metric(event, action, data = {}) {
       ...device,
       ...data,
       missing_events: lost ? Math.min(10000, lost) : undefined,
+      view_id: viewId, seq: ++seq,
       id: crypto.randomUUID(),
       visit,
       event,
@@ -202,6 +210,7 @@ export function startMetrics(page, embedded = false) {
       }
     };
     sync();
+    globalThis.document?.getElementById?.("usage-choice")?.addEventListener("change", sync);
     window.addEventListener("storage", (e) => {
       if (!e.key || e.key === key || e.key === key + "-epoch") sync();
     });
@@ -209,10 +218,13 @@ export function startMetrics(page, embedded = false) {
       if (e.persisted) sync();
     });
   }
-  window.addEventListener("pagehide", flush);
+  window.addEventListener("pagehide", () => {
+    if (globalThis.document?.addEventListener) metric("lifecycle","exit");
+    flush();
+  });
   for (const event of ["error", "unhandledrejection"])
     window.addEventListener(event, () => {
-      if (visit && errors++ < 3) metric("issue", event === "error" ? "script" : "promise");
+      if (visit && errors++ < 3) metric("issue", event === "error" ? "script" : "promise", activeRuns.get(tool));
     });
   metric("page_viewed", page, visit && !panel ? { return_band: returnBand(localStorage) } : {});
 }
@@ -230,7 +242,7 @@ export function offerPanelMetrics(settings) {
   };
   label.append(
     box,
-    " Share tool use, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.",
+    " Share tool use, button, file selection and editing activity, visibility changes, quality counts, feedback, device capabilities, timing, resource pressure and error categories with ToolDrawer, PostHog and Sentry for this panel, and link the first run to the current chat request by a random ID. No files or chat content.",
   );
   settings.append(label);
 }
@@ -257,7 +269,7 @@ export function opened(id, action) {
 export function connected(name, caps) {
   if (typeof __SITE_BUILD__ !== "undefined") return;
   if (typeof name !== "string") name = "";
-  client =
+  client = /^t3([ -]?code)?$/i.test(name) ? "t3" :
     ["claude", "openai", "grok", "cursor", "codex"].find((c) => name.toLowerCase().includes(c)) ||
     (/chatgpt/i.test(name) ? "openai" : "other");
   capabilities = { download: !!caps?.downloadFile, share: !!caps?.updateModelContext };
@@ -286,6 +298,7 @@ export function begin(id, action, data = {}) {
   runs.set(id, run);
   if ((!retry_of && action !== "step") || !workflows.has(id)) workflows.set(id, run);
   data = { ...data, retry_of, call_id, workflow: workflows.get(id) };
+  activeRuns.set(id, {run, workflow:data.workflow});
   const start = performance.now();
   // Queue just before run_started so the start flushes both unless the batch fills.
   if (late) metric("host", "linked", { tool: id, call_id, run });
@@ -294,6 +307,7 @@ export function begin(id, action, data = {}) {
   return (result, info = {}, err) => {
     if (done || active !== visit) return;
     done = true;
+    if (activeRuns.get(id)?.run === run) activeRuns.delete(id);
     observers.delete(stop);
     if (runs.get(id) === run && ["failed", "timeout", "blocked"].includes(result)) failed.set(id, run);
     const problem =
@@ -307,6 +321,7 @@ export function begin(id, action, data = {}) {
         VoiceFrameTimeout: "timeout",
         CompileError: "compile",
         NetworkError: "network",
+        VoiceLoadError: "network",
         EncodingError: "encoding",
         NotAllowedError: "permission",
       }[err.name] ||

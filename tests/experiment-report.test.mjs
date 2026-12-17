@@ -202,7 +202,7 @@ test("separates observed clock starts, blocks and missing playback from ready ru
     repeated_starts: 0,
     started_without_ready: 1,
     startup_unknown: 0,
-    players: { media: 0, stream: 1, web_audio: 1, unknown: 0 },
+    players: { device: 0, media: 0, stream: 1, web_audio: 1, unknown: 0 },
     ready: { started: 1, blocked: 1, missing: 1 },
     startup_ms: { count: 2, p50: 600, p95: 1900 },
   });
@@ -229,7 +229,7 @@ test("separates observed clock starts, blocks and missing playback from ready ru
     repeated_starts: 1,
     started_without_ready: 1,
     startup_unknown: 1,
-    players: { media: 1, stream: 1, web_audio: 1, unknown: 0 },
+    players: { device: 0, media: 1, stream: 1, web_audio: 1, unknown: 0 },
     ready: { started: 2, blocked: 0, missing: 0 },
     startup_ms: { count: 2, p50: 1100, p95: 2500 },
   });

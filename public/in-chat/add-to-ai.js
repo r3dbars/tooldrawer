@@ -743,6 +743,7 @@ class TdAddToAi extends HTMLElement {
       root.addEventListener("click", e => {
         const host = e.target.closest("[data-host]")?.dataset.host;
         const btn = e.target.closest("button[data-for]");
+        if (host) this.dispatchEvent(new CustomEvent("install-open", {detail:e.target.closest("[data-scene]")?.dataset.scene}));
         if (host) this.dispatchEvent(new CustomEvent("tabchange", {detail:{tab:host}}));
         if (btn || host === "chatgpt") this.copy(btn || root.querySelector(".url button"), !btn);
       });
@@ -783,6 +784,7 @@ class TdAddToAi extends HTMLElement {
     let ok = false;
     try { await navigator.clipboard.writeText(text); ok = true; } catch {}
     if (!ok) ok = legacyCopy(text,btn);
+    this.dispatchEvent(new CustomEvent("setup-copy", {detail:{target:btn.dataset.for, ok}}));
     if (!ok) selectText(target);
     const status = this.shadowRoot.querySelector("[role=status]");
     status.textContent = ok ? (chatgpt ? "URL copied. Paste it in ChatGPT." : "") : "Text selected. Copy it manually.";

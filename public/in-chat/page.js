@@ -113,6 +113,7 @@ function mount(m) {
     } catch (e) {
       console.warn('ToolDrawer panel did not load:', m.tool, e && e.message);
       m.failed = true;
+      m.el.dispatchEvent(new CustomEvent('demo-state', {bubbles:true, detail:'failed'}));
       m.app?.destroy();
       m.app = null;
       iframe.remove();
@@ -146,6 +147,10 @@ function say(m, state, label, progress) {
 async function narrate(m) {
   if (m.unwatch || !m.app) return;
   m.unwatch = watch(m.app, (s) => {
+    if (m.lastSignal !== s.state) {
+      m.lastSignal = s.state;
+      if (m.played) m.el.dispatchEvent(new CustomEvent('demo-state', {bubbles:true, detail:s.state}));
+    }
     const p = s.progress != null && s.progress > 1 ? s.progress / 100 : s.progress;
     let label = s.label || '';
     if (s.state === 'idle') label = '';
@@ -420,6 +425,7 @@ async function play(m, opts = {}) {
     m.ex.classList.add('s2');
     await wait(run, H ? 220 : 280);
     m.ex.classList.add('s3');
+    m.el.dispatchEvent(new CustomEvent('demo-state', {bubbles:true, detail:'shown'}));
     await wait(run, H ? 40 : 60);
     await poof(m, run);
     if (opts.file && !m.failed) await giveTo(m, opts.file);

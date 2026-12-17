@@ -46,6 +46,10 @@ function render() {
   results.replaceChildren(...list.map(tool => {
     const link = document.createElement("a");
     link.href = tool.path;
+    link.addEventListener("click", () => {
+      report();
+      metric("action_taken","tool_card",{tool:tool.id,rank:[...results.children].indexOf(link)+1});
+    });
     const icon = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     icon.setAttribute("aria-hidden", "true");
     icon.setAttribute("width", "20");
@@ -113,6 +117,25 @@ document.addEventListener("keydown", e => {
 void takeAudio().catch(() => {});
 
 const setup = document.querySelector("td-add-to-ai");
+document.addEventListener("demo-state", e => {
+  const tool = e.target.dataset?.tool;
+  if (["voice","transcribe","clean-audio","cutout","upscale"].includes(tool) &&
+      ["shown","failed","loading-model","working","playing","done","error"].includes(e.detail))
+    metric("demo", e.detail, {tool});
+});
+setup.addEventListener("install-open", ({detail:target}) => {
+  if (["chatgpt","claude","grok","vscode","lmstudio"].includes(target)) metric("action_taken","install_open",{target});
+});
+setup.addEventListener("setup-copy", ({detail}) => {
+  const target = detail?.target === "url" ? "mcp" : detail?.target;
+  if (["mcp","claude-code","codex","gemini"].includes(target)) metric("action_taken",detail.ok ? "copied" : "copy_failed",{target});
+});
+const seen = new IntersectionObserver(entries => {
+  if (!entries.some(x => x.isIntersecting)) return;
+  seen.disconnect();
+  metric("action_taken","setup_seen");
+});
+seen.observe(setup);
 function reportHost(target) {
   metric("action_taken", "setup_host", { target });
 }

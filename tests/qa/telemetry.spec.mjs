@@ -193,5 +193,36 @@ test("@telemetry catalog queries, setup and small Android devices produce bounde
   await chat.click();
   await expect(page).toHaveURL(/#add-chatgpt$/);
   await expect.poll(() => events.some(e => e.action === "setup_host" && e.target === "chatgpt")).toBe(true);
+  await expect.poll(() => events.some(e => e.action === "install_open" && e.target === "chatgpt")).toBe(true);
+  await expect.poll(() => events.some(e => ["copied","copy_failed"].includes(e.action) && e.target === "mcp")).toBe(true);
+  verify(events,"web");
+});
+
+test("@telemetry directory, docs and lifecycle use fixed labels and per-view sequences", async ({page}) => {
+  const events = await capture(page);
+  await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
+  await page.goto("/tools?x="+canary);
+  const search = page.locator('input[aria-controls="tools"]');
+  await search.fill(canary);
+  await search.blur();
+  await expect.poll(()=>events.some(e=>e.action==="search_empty")).toBe(true);
+  await search.fill("transcribe");
+  const link = page.locator("#tools a.tool:visible").first();
+  await link.evaluate(el => el.addEventListener("click", e => e.preventDefault(), {once:true}));
+  await link.click();
+  await expect.poll(() => events.some(e => e.action === "tool_card" && e.rank === 1)).toBe(true);
+  await page.evaluate(()=>window.dispatchEvent(new Event("offline")));
+  await expect.poll(() => events.some(e => e.action === "offline")).toBe(true);
+  await page.goto("/docs");
+  await page.locator(".codebox button").first().click();
+  await expect.poll(()=>events.some(e=>["copied","copy_failed"].includes(e.action))).toBe(true);
+  expect(events.map(e=>e.action)).toEqual(expect.arrayContaining(["tools","edited","offline","docs","button"]));
+  const views = new Set(events.map(e=>e.view_id));
+  expect(views.size).toBe(2);
+  for (const id of views) {
+    expect(id).toBeTruthy();
+    const numbers=events.filter(e=>e.view_id===id).map(e=>e.seq).sort((a,b)=>a-b);
+    expect(numbers).toEqual(numbers.map((_,i)=>i+1));
+  }
   verify(events,"web");
 });

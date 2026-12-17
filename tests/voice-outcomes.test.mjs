@@ -53,7 +53,7 @@ test("a linked script attempt reaches listening, export, context and a vote; a s
   assert.equal(p.playback.played, 1);
   assert.equal(p.playback.starts, 1);
   assert.equal(p.playback.ready_without_playback, 1);
-  assert.deepEqual(p.controls.attempts, { paused: 1, resumed: 1, replayed: 0, seek: 0, speed: 1, ended: 1 });
+  assert.deepEqual(p.controls.attempts, { paused: 1, resumed: 1, replayed: 0, stalled: 0, recovered: 0, interrupted: 0, seek: 0, speed: 1, ended: 1 });
   assert.equal(p.controls.events.speed, 2);
   assert.equal(p.delivery.export.host_confirmed, 1);
   assert.equal(p.delivery.context_sent, 1);

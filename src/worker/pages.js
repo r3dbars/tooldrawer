@@ -764,9 +764,11 @@ export const renderDocsPage = makeOriginPageRenderer({
           button.textContent = label;
           try {
             await navigator.clipboard.writeText(code.textContent);
+            button.dispatchEvent(new CustomEvent("docs-copy",{bubbles:true,detail:true}));
             button.textContent = "Copied";
             timer = setTimeout(() => { button.textContent = label; }, 2400);
           } catch {
+            button.dispatchEvent(new CustomEvent("docs-copy",{bubbles:true,detail:false}));
             status.textContent = "Use the Copy menu, ⌘C or Ctrl+C to copy the selected text.";
             window.getSelection()?.selectAllChildren(code);
           }
@@ -828,7 +830,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
     <p>ToolDrawer requires no account, email address or API key. Cloudflare can collect page performance data such as page paths and load times. ToolDrawer does not use advertising pixels or session recorders.</p>
 
     <h3 id="usage">Optional usage and error reports</h3>
-    <p>When enabled, ToolDrawer sends tool choices and sequences, button actions, feedback, coarse device, browser and return-day buckets, app build, model settings, experiment variant, audio duration, playback controls, timings, delivery gaps, device pressure, local quality counts (never inputs), error categories and save outcomes through Cloudflare to PostHog and Sentry. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
+    <p>When enabled, ToolDrawer sends page and tool visits, tab visibility, connection changes, button actions, file selections, drops, paste and edit activity, feedback, coarse device, browser and return-day buckets, app build, model settings, experiment variant, audio duration, playback controls, timings, delivery gaps, device pressure, local quality counts (never inputs), error categories and save outcomes through Cloudflare to PostHog and Sentry. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share usage and error reports in this browser</label>
     <p id="usage-state" role="status"></p>
     <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. A random visit ID in tab storage groups activity. Turn this off to stop future reports and clear that local day. Embedded panels have a separate, temporary choice in Device &amp; privacy. Some hosts prevent reporting.</p>

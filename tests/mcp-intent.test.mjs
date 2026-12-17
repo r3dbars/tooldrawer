@@ -62,3 +62,24 @@ test("missing capability separates misses, unavailable and unknown tools without
   assert.equal(key.missing_capability, "unknown_input_key");
   assert.ok(!JSON.stringify(key).includes("secret_field_name"));
 });
+
+test("large MCP batches preserve every call once, with no input values", async t => {
+  const sent = [], pending = [];
+  t.mock.method(globalThis, "fetch", async (_, init) => {
+    sent.push(JSON.parse(init.body).batch);
+    return new Response("{}");
+  });
+  const messages = Array.from({length:113}, (_, id) => ({
+    jsonrpc:"2.0", id, method:"tools/call", params:{name:"find_tool",arguments:{query:"PRIVATE_CANARY"}}
+  }));
+  const a = await mcpAnalytics(env, {waitUntil:p=>pending.push(p)}, new Request("https://tooldrawer.test/mcp"),
+    messages, tools, {name:"t", version:"1"});
+  const ids = messages.map(() => crypto.randomUUID());
+  for (const msg of messages) a.record(msg, ok({readyNow:[]}), 5, ids[msg.id]);
+  a.flush();
+  a.flush();
+  await Promise.all(pending);
+  assert.deepEqual(sent.map(batch => batch.length), [50,50,13]);
+  assert.deepEqual(sent.flat().map(row=>row.uuid), ids);
+  assert.ok(!JSON.stringify(sent).includes("PRIVATE_CANARY"));
+});

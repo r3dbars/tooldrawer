@@ -631,7 +631,7 @@ export function createTranscribeTool({
     $(".yt-view")?.remove();
     outputEl.hidden = false;
     keepTake(null);
-    const finish = begin("transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,...extra});
+    const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,...extra});
     const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
     const take = kind ? { blob: source, name: filename, kind } : null;

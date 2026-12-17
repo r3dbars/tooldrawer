@@ -14,11 +14,18 @@ export function initShowcase() {
     try { localStorage.setItem("td-intro-seen", "1"); } catch {}
   }
 
+  let completed = false;
+  function complete() {
+    remember();
+    if (!completed) metric("action_taken", "tour_complete");
+    completed = true;
+  }
   function startTour(target = stage) {
+    completed = false;
     metric("action_taken", demo ? "tour_replay" : "tour_start");
     root.dataset.arrival = "tour";
     window.scrollTo({ top: 0, behavior: "instant" });
-    if (!demo) demo = initStory(remember);
+    if (!demo) demo = initStory(complete);
     else demo.replay();
     if (target !== stage) {
       demo.selectExample(target);
@@ -108,9 +115,10 @@ export function initShowcase() {
   };
   window.addEventListener("hashchange", followLink, { passive: true });
   if (root.dataset.arrival) {
+    metric("action_taken", "tour_start");
     // Assemble the hidden tour up front. A swipe can then uncover it without
     // constructing a chat thread or resetting the native scroll position.
-    demo = initStory(remember);
+    demo = initStory(complete);
     settle = initLogo(demo.start);
   } else if (location.hash) followLink();
   // A reload after the tour can restore a scroll offset longer than the whole catalog.

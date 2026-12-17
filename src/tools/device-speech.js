@@ -3,7 +3,7 @@ import { button } from "./controls.js";
 
 // SpeechSynthesis may list network services. Only offer voices the device
 // explicitly identifies as local. Never substitute a voice on a WAV request.
-export function deviceSpeech(panel, { article = false, draft, splitSentences, copyText, retry, browserLink, narrator, chatDraft, voiceLinkOpener }) {
+export function deviceSpeech(panel, { article = false, track, draft, splitSentences, copyText, retry, browserLink, narrator, chatDraft, voiceLinkOpener }) {
   const note = panel.querySelector(".instructions");
   const browser = panel.querySelector(".browser");
   let revision = 0;
@@ -48,7 +48,7 @@ export function deviceSpeech(panel, { article = false, draft, splitSentences, co
     note.textContent = article ? "The link includes the text from your chat. Tap Play in the browser to hear " + name + "." : "For a WAV, open Text to Speech in your browser with " + name + ". The link includes your chat draft.";
     browser.replaceChildren(open);
   }
-  const player = localPreview(panel, draft, handoff, undefined, splitSentences);
+  const player = localPreview(panel, draft, handoff, undefined, splitSentences, track);
   panel.querySelector(".retry").onclick = () => {
     player.stop();
     retry();
@@ -56,10 +56,10 @@ export function deviceSpeech(panel, { article = false, draft, splitSentences, co
   return player;
 }
 
-export function localPreview(panel, draft, handoff, finished, split = text => [text]) {
+export function localPreview(panel, draft, handoff, finished, split = text => [text], track) {
   const preview = panel.querySelector(".preview");
   const note = panel.querySelector(".instructions");
-  let synth, current, timer, interrupted;
+  let synth, current, timer, interrupted, session;
   try { synth = window.speechSynthesis; } catch {}
   function localVoice() {
     try {
@@ -81,6 +81,8 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
     clearTimeout(timer);
     if (!current) return;
     current = null;
+    session?.finish("cancelled");
+    session = null;
     try { synth.cancel(); } catch {}
     finished?.();
     refresh();
@@ -99,6 +101,8 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
     // emit end events, so only the current one can advance the article.
     const text = draft();
     const parts = split(text);
+    session = track?.();
+    let began = false;
     let index = interrupted?.text === text ? interrupted.index : 0;
     interrupted = null;
     if (!finished) handoff?.();
@@ -112,6 +116,8 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
       say.onstart = () => {
         if (current !== say) return;
         clearTimeout(timer);
+        if (!began) session?.play("started");
+        began = true;
         // A call or audio interruption can leave an utterance without an end event.
         timer = setTimeout(() => { if (current === say) failed(); }, 10000 + say.text.length * 160);
       };
@@ -124,12 +130,20 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
           try { next(); } catch { failed(); }
           return;
         }
+        if (text === draft()) {
+          session?.play("ended");
+          session?.finish("ready");
+        } else session?.finish("cancelled");
+        session = null;
         finished?.();
         refresh();
       };
       synth.speak(say);
     }
     function failed() {
+      session?.play(began ? "interrupted" : "blocked");
+      session?.finish("failed");
+      session = null;
       if (!finished && text === draft()) interrupted = { text, index: Math.max(0, index - 1) };
       stop();
       refresh();

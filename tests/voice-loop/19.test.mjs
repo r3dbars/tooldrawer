@@ -71,7 +71,7 @@ test("an original start that ties its own restore is never timed as either play"
     const first = rowFor(voiceLatency(events), "none");
     assert.equal(first.start.n, 0);
     assert.equal(first.start.max, null);
-    assert.deepEqual(first.start.players, { web_audio: 0, media: 0, stream: 0 });
+    assert.deepEqual(first.start.players, { device: 0, web_audio: 0, media: 0, stream: 0 });
   }
 });
 

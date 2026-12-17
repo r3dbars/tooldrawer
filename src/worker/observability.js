@@ -19,10 +19,11 @@ const methods = new Set([
   "notifications/initialized",
   "parse_error",
 ]);
-const clients = ["claude", "openai", "grok", "cursor", "codex", "other"];
+const clients = ["claude", "openai", "grok", "cursor", "codex", "t3", "other"];
 export function clientFamily(name) {
   if (typeof name !== "string") return "other";
   const n = name.toLowerCase();
+  if (/^t3([ -]?code)?$/i.test(n)) return "t3";
   if (n.indexOf("claude") !== -1) return "claude";
   if (n.indexOf("openai") !== -1) return "openai";
   if (n.indexOf("grok") !== -1) return "grok";
@@ -316,8 +317,13 @@ const actions = {
   quality: ["checked"],
   feedback: ["helpful", "unhelpful"],
   artifact: ["restored"],
-  page_viewed: ["home", "app", "panel"],
+  page_viewed: ["home", "app", "panel", "tools", "docs", "support", "terms", "privacy", "pro", "compare-apps"],
+  demo: ["shown", "failed", "loading-model", "working", "playing", "done", "error"],
+  voice_load: ["loading", "buffered", "progress", "ready", "load_failed", "cancelled"],
+  interaction: ["file_picked", "file_dropped", "paste", "edited", "option_changed", "button", "link", "expanded", "collapsed"],
+  lifecycle: ["hidden", "visible", "offline", "online", "exit", "restored"],
   action_taken: [
+    "tour_complete", "moment_shown", "setup_seen", "handoff", "commands_open",
     "tour_skip",
     "tool_card",
     "setup",
@@ -360,7 +366,7 @@ const actions = {
     "timeout",
     "unsupported",
   ],
-  playback: ["started", "blocked", "paused", "resumed", "replayed", "seek", "speed", "ended"],
+  playback: ["started", "blocked", "paused", "resumed", "replayed", "seek", "speed", "ended", "stalled", "recovered", "interrupted"],
   issue: [
     "script",
     "promise",
@@ -392,17 +398,17 @@ const options = {
   variant: ["control", "treatment"],
   return_band: ["first", "same_day", "week", "month", "later", "unknown"],
   layout: ["receipts", "table"],
-  target: ["claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
+  target: ["script", "grok", "claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
   browser: ["chrome", "safari", "firefox", "edge", "other"],
   platform: ["mac", "windows", "ios", "android", "linux", "other"],
   surface: ["web", "panel"],
   edition: ["full", "focused"],
   client: clients,
-  model: ["auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
+  model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
   requested: ["auto", "fast", "small", "quick", "recording"],
   execution: ["main", "worker", "bridge", "unknown"],
-  player: ["media", "stream", "web_audio"],
-  backend: ["webgpu", "wasm", "other"],
+  player: ["device", "media", "stream", "web_audio"],
+  backend: ["javascript", "webgpu", "wasm", "other"],
   stage: ["load", "read", "decode", "infer", "output", "work"],
   problem: ["compile", "abort", "quota", "security", "timeout", "network", "unknown", "encoding", "permission"],
   format: ["audio", "video", "image", "text", "application", "other"],
@@ -444,6 +450,7 @@ const numeric = {
   processed_ms: 86400000,
   rate_pct: 200,
   mount_ms: 86400000, ttfb_ms: 86400000,
+  load_pct: 100, seq: 1000000000,
   missing_events: 10000, stalls: 10000, stall_ms: 86400000,
 };
 const sentryUserRe = /^[a-f0-9]{16,64}$/;
@@ -526,7 +533,7 @@ const NO_STORE_HEADERS = new Headers({ "Cache-Control": "no-store", Vary: "Origi
 const utf8Decoder = new TextDecoder();
 
 const actionSets = new Map();
-const runRequiredEvents = new Set(["feedback", "quality", "artifact"]);
+const runRequiredEvents = new Set(["voice_load", "feedback", "quality", "artifact"]);
 let schemaStringsSafe = true;
 for (const id of ids) {
   if (typeof id !== "string" || !safeSchemaStrRe.test(id)) schemaStringsSafe = false;
@@ -567,6 +574,7 @@ for (const key of binary) {
   keyJsonPrefix.set(key, '"' + key + '":');
 }
 fieldRules.set("app_build", RULE_APP_BUILD);
+fieldRules.set("view_id", RULE_UUID);
 fieldRules.set("run", RULE_UUID);
 fieldRules.set("workflow", RULE_UUID);
 fieldRules.set("retry_of", RULE_UUID);
@@ -580,7 +588,7 @@ fieldRules.set("edition", RULE_SKIP);
 fieldRules.set("visit", RULE_SKIP);
 fieldRules.set("id", RULE_SKIP);
 
-for (const key of ["app_build", "run", "workflow", "retry_of", "call_id", "action", "tool", "surface", "edition"]) {
+for (const key of ["app_build", "view_id", "run", "workflow", "retry_of", "call_id", "action", "tool", "surface", "edition"]) {
   keyJsonPrefix.set(key, '"' + key + '":');
 }
 
@@ -606,6 +614,7 @@ export function validEvent(e) {
     !ids.has(e.tool) ||
     (e.surface !== "web" && e.surface !== "panel") ||
     (e.edition !== "full" && e.edition !== "focused") ||
+    (ev === "voice_load" && e.tool !== "voice") ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.

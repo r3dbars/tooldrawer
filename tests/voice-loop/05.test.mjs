@@ -108,8 +108,8 @@ test("a streamed first start with redelivered events scores as expected in time 
       p.playback.stall_ms, p.playback.blocked_before_start, p.playback.blocked_after_start,
       p.playback.recovered, p.playback.unrecovered, p.playback.ready_without_playback],
     [3, 3, 0, 1, 2, 340, 1, 0, 1, 0, 0]);
-  assert.deepEqual(p.controls.attempts, { paused: 1, resumed: 1, replayed: 0, seek: 0, speed: 1, ended: 2 });
-  assert.deepEqual(p.controls.events, { paused: 1, resumed: 1, replayed: 0, seek: 0, speed: 1, ended: 2 });
+  assert.deepEqual(p.controls.attempts, { paused: 1, resumed: 1, replayed: 0, stalled: 0, recovered: 0, interrupted: 0, seek: 0, speed: 1, ended: 2 });
+  assert.deepEqual(p.controls.events, { paused: 1, resumed: 1, replayed: 0, stalled: 0, recovered: 0, interrupted: 0, seek: 0, speed: 1, ended: 2 });
   assert.deepEqual([p.delivery.export.requested, p.delivery.export.host_confirmed, p.delivery.context_sent, p.delivery.copied],
     [1, 1, 1, 1]);
   assert.deepEqual([p.failures.attempts, p.failures.timeout, p.failures.problem.timeout], [1, 1, 1]);

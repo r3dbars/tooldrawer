@@ -34,3 +34,24 @@ export async function takeAudio(token, purge = false) {
     };
   });
 }
+
+export async function pickupAudioHandoff(token, state, tool) {
+  let expired = false;
+  const fail = () => {
+    expired = true;
+    tool?.handoffFailed();
+  };
+  const timer = setTimeout(fail, 15000);
+  try {
+    const record = await takeAudio(token);
+    if (expired || state.activeTab !== "transcribe") return;
+    if (!record?.file || Date.now() - record.savedAt > 120000) return fail();
+    const file = record.file instanceof File ? record.file :
+      new File([record.file], record.name || "audio", { type: record.type || "audio/mpeg" });
+    tool?.transcribeFile(file);
+  } catch {
+    if (!expired) fail();
+  } finally {
+    clearTimeout(timer);
+  }
+}

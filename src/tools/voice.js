@@ -260,6 +260,7 @@ export function createVoiceTool({
     if (isSynth) {
       stream.stalled = performance.now();
       stream.stats.stalls++;
+      reportControl("stalled");
       setPlayingVisual(false);
       playBtn.disabled = true;
       setAttr(playBtn, "aria-label", "Buffering");
@@ -533,6 +534,12 @@ export function createVoiceTool({
       }
       device ??= deviceSpeech(alternate, {
         article: phone,
+        track() {
+          const start = performance.now();
+          const finish = begin("voice", "script", {fallback:true, model:"device"});
+          const report = outcome("playback", "voice");
+          return {finish, play:action => report(action, {player:"device", ms:Math.round(performance.now()-start)})};
+        },
         draft: () => curText,
         splitSentences, copyText,
         chatDraft: () => chatDraft,
@@ -1399,6 +1406,11 @@ export function createVoiceTool({
     const finish = begin("voice",script ? "sample" : "script",{warm:engine.ready,save_only:!autoPlay,...assignment});
     const start = performance.now();
     const stats = {stage:"load",stalls:0,stall_ms:0,reused:0,mb:0,fallback:false,cache:false};
+    const loadReport = outcome("voice_load", "voice");
+    let loading = false, milestone = 0;
+    function loadEvent(action, pct) {
+      loadReport(action, {ms:Math.round(performance.now()-start), mb:stats.mb, load_pct:pct, backend:stats.backend});
+    }
     let compute = 0;
     const key = takeKeyFor(curVoice.id, raw);
     const cached = takeCache.get(key);
@@ -1435,6 +1447,7 @@ export function createVoiceTool({
     if (native && queue instanceof SpeechQueue) {
       queue = grokVoice.nativeQueue(audio, encodeWav, drained, () => {
         if (!stream) return;
+        reportControl("interrupted");
         stream.paused = true;
         playBtn.disabled = false;
         setPlayingVisual(false);
@@ -1482,14 +1495,28 @@ export function createVoiceTool({
         };
         let resumed;
         const report = event => {
-          if (typeof event.gpu === "boolean") stats.backend = event.gpu ? "webgpu" : "wasm";
+          if (job !== revision) return;
+          if (grok()) stats.backend = "javascript";
+          else if (typeof event.gpu === "boolean" && (!restricted || event.phase === "ready" || event.mb))
+            stats.backend = event.gpu ? "webgpu" : "wasm";
+          if (!loading && (event.phase === "loading" || event.phase === "buffered-download" || event.mb)) {
+            loading = true;
+            loadEvent("loading");
+          }
+          if (event.phase === "buffered-download") loadEvent("buffered");
           if (event.phase === "fallback") {
             stats.fallback = true;
             before = compute = 0;
             for (const key of TIMING_KEYS) delete stats[key];
           }
-          if (event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
+          if (event.mb) {
+            stats.mb = Math.max(stats.mb,Math.round(event.mb));
+            const pct = Math.min(75, Math.floor(event.mb * 4 / (event.gpu ? 326 : 92)) * 25);
+            if (pct > milestone) loadEvent("progress", milestone = pct);
+          }
           if (event.phase === "ready") {
+            if (loading) loadEvent("ready", 100);
+            loading = false;
             resumed = performance.now();
             for (const k of TIMING_KEYS) if (event[k] != null) stats[k] = event[k];
           }
@@ -1580,6 +1607,7 @@ export function createVoiceTool({
             if (stream.stalled && !stream.paused && (native || queue.ctx.state === "running") &&
                 plan.canResume(cursorSec - queue.offset, playSpeed, stats.stalls)) {
               stats.stall_ms += Math.round(performance.now() - stream.stalled);
+              reportControl("recovered");
               stream.stalled = false;
               queue.start(parts, playSpeed);
               playBtn.disabled = false;
@@ -1655,7 +1683,7 @@ export function createVoiceTool({
       showVoiceStatus();
       if (stream?.stalled) stats.stall_ms += Math.round(performance.now() - stream.stalled);
       finish("ready",{...stats,model:clips ? "recording" : voice.quick ? "quick" : model,
-        backend:!compute || restricted ? "other" : engine.backend.toLowerCase(),
+        backend:!compute ? "other" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
         execution:compute ? engine.execution : "unknown",
         compute_ms:Math.round(compute),audio_s:Math.round(total),chunks:sentences.length});
       onResult?.({ tool: "voice" });
@@ -1680,6 +1708,8 @@ export function createVoiceTool({
     } catch (err) {
       if (job !== revision) return null;
       stopStream();
+      if (loading) loadEvent("load_failed");
+      loading = false;
       finish("failed",stats,err);
       setSynthesizingVisual(false);
       setProgress(null);
@@ -1691,6 +1721,7 @@ export function createVoiceTool({
       } else showError(modelError(err));
       return null;
     } finally {
+      if (loading) loadEvent("cancelled");
       finish("cancelled",stats);
     }
   }
@@ -2081,7 +2112,7 @@ export function createVoiceTool({
     if (!raw) return;
     const revision = sendRevision;
     try {
-      await copyResult(raw);
+      await copyResult(raw, "script");
       if (revision === sendRevision) flashDone(copyBtn);
     } catch {
       if (revision !== sendRevision) return;

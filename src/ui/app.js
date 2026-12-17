@@ -7,7 +7,6 @@ import { diagnostics } from "../tools/capabilities.js";
 import { websiteApps, websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import { workflowIntent } from "../tools/workflow-intent.js";
-import { takeAudio } from "./handoff.js";
 import { intentFor, fallbackTools } from "../tools/intent.js";
 import {
   TOOL_REGISTRY,
@@ -304,6 +303,7 @@ function ensureTool(id) {
         offerFeedback(panel, id);
       },
       openLocal(id, payload) {
+        metric("action_taken","handoff",{tool:id});
         setActiveTab(id, true);
         const target = state.mountedTools.get(id);
         if (!target) return;
@@ -314,6 +314,7 @@ function ensureTool(id) {
         else target.applyInput(payload);
       },
       onOpenInVoice: !toolById("voice") ? null : (text) => {
+        metric("action_taken","handoff",{tool:"voice"});
         setActiveTab("voice", false);
         state.mountedTools.get("voice")?.applyInput?.({ text });
         document.getElementById("v-playBtn")?.focus();
@@ -663,7 +664,7 @@ async function clearDownloads(control) {
       await Promise.all(names.map(name => caches.delete(name)));
     })().catch(() => { denied = true; });
     for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
-    await Promise.all([deletion, takeAudio(null, true).catch(() => {})]);
+    await Promise.all([deletion, import("./handoff.js").then(m => m.takeAudio(null, true)).catch(() => {})]);
     await refreshCacheInfo();
     metric("action_taken", denied ? "cache_failed" : "cache_clear");
     return denied ? "Cache unavailable here." : "Cleared. Models download again when needed.";
@@ -749,7 +750,7 @@ function setupDrawer() {
 
   drawerSearch.addEventListener("change", () => {
     if (!drawerSearch.value.trim()) return;
-    const matches = drawerList.querySelectorAll("button.dr-item").length;
+    const matches = state.suggestions.length ? 0 : drawerList.querySelectorAll("button.dr-item").length;
     metric("action_taken", matches ? "search_hit" : "search_empty", {
       matches, intent: classifyIntent(drawerSearch.value), fallback: !!state.suggestions.length,
     });
@@ -956,33 +957,13 @@ function setupStandalone(installAddDialog) {
   if (toolByPath(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
     syncTitle(state.activeTab);
   }
-  async function pickupAudioHandoff(token) {
-    const tool = state.mountedTools.get("transcribe");
-    window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    let expired = false;
-    const fail = () => {
-      expired = true;
-      tool?.handoffFailed();
-    };
-    const timer = setTimeout(fail, 15000);
-    try {
-      const record = await takeAudio(token);
-      if (expired || state.activeTab !== "transcribe") return;
-      if (!record?.file || Date.now() - record.savedAt > 120000) return fail();
-      const file = record.file instanceof File ? record.file :
-        new File([record.file], record.name || "audio", { type: record.type || "audio/mpeg" });
-      tool?.transcribeFile(file);
-    } catch {
-      if (!expired) fail();
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
   const token = new URLSearchParams(window.location.hash.slice(1)).get("handoff");
-  if (token !== null && state.activeTab === "transcribe") void pickupAudioHandoff(token);
-  else void takeAudio().catch(() => {});
+  if (token !== null && state.activeTab === "transcribe") {
+    const tool = state.mountedTools.get("transcribe");
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    import("./handoff.js").then(m => m.pickupAudioHandoff(token, state, tool)).catch(() => tool?.handoffFailed());
+  } else void import("./handoff.js").then(m => m.takeAudio()).catch(() => {});
   window.addEventListener("hashchange", () => {
     state.mountedTools.get(state.activeTab)?.onHashChange?.();
     const fields = new URLSearchParams(location.hash.slice(1));

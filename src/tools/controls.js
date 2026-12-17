@@ -120,13 +120,13 @@ export function appendShare(ctx, bar, send) {
   bar.append(send);
 }
 
-export async function copyResult(text) {
+export async function copyResult(text, target = "result") {
   const report = outcome("action_taken");
   try {
     await navigator.clipboard.writeText(text);
-    report("copied", {target:"result"});
+    report("copied", {target});
   } catch (err) {
-    report("copy_failed", {target:"result"});
+    report("copy_failed", {target});
     throw err;
   }
 }
