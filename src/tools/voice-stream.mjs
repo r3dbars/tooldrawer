@@ -1,3 +1,13 @@
+import { reportError } from "../ui/metrics.js";
+
+// Best effort. Never throws into the audio path.
+function report(error,code,name){
+  try{
+    if(code&&!(error instanceof Error))error=Object.assign(new Error(error),{code},name?{name}:{});
+    reportError("playback",error,{tool:"voice"});
+  }catch{}
+}
+
 // Seconds. At every future boundary the next phrase must already be available.
 // The latest of those deadlines determines how much to buffer before starting.
 export function leadTime(available,rate,future,elapsed=0){
@@ -104,12 +114,25 @@ export class SpeechQueue {
     this.playing=false;
   }
   unlock(){
+    let creating=!this.ctx;
     try{
       this.ctx??=new AudioContext({sampleRate:24000});
-      if(this.ctx.state!=="running")return Promise.race([
-        this.ctx.resume().catch(()=>{}), new Promise(resolve=>setTimeout(resolve,1000))
-      ]);
-    }catch{}
+      creating=false;
+      if(this.ctx.state!=="running"){
+        const ctx=this.ctx;
+        return Promise.race([
+          ctx.resume().catch(error=>report(error)),
+          new Promise(resolve=>setTimeout(()=>{
+            // Still suspended after a second: usually no user gesture reached it.
+            if(ctx.state==="suspended")report("AudioContext resume blocked","autoplay_blocked","NotAllowedError");
+            resolve();
+          },1000))
+        ]);
+      }
+    }catch(error){
+      if(creating)report(Object.assign(new Error("AudioContext could not be created"),{code:"audio_context_failed",name:error?.name}));
+      else report(error);
+    }
   }
   get time(){
     return this.playing ? Math.min(this.end, this.offset+Math.max(0,this.ctx.currentTime-this.origin)*this.rate) : this.offset;
@@ -121,13 +144,26 @@ export class SpeechQueue {
     this.sources.clear();
   }
   start(parts,rate){
-    this.rate=rate;
-    this.origin=this.ctx.currentTime+.045;
-    this.cursor=this.origin;
-    this.playing=true;
-    for(const part of parts)this.append(part);
+    try{
+      this.rate=rate;
+      this.origin=this.ctx.currentTime+.045;
+      this.cursor=this.origin;
+      this.playing=true;
+      for(const part of parts)this.schedule(part);
+    }catch(error){
+      report(error);
+      throw error;
+    }
   }
   append(part){
+    try{
+      this.schedule(part);
+    }catch(error){
+      report(error);
+      throw error;
+    }
+  }
+  schedule(part){
     if(!this.playing || part.end<=this.offset)return;
     const ctx=this.ctx;
     const pcm=Float32Array.from(new Int16Array(part.bytes.buffer,part.bytes.byteOffset,part.bytes.byteLength/2),x=>x/32768);

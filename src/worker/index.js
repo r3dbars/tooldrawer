@@ -3,7 +3,7 @@ import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
-import { collect, observeDiscovery, observeRpc, tagReply } from "./observability.js";
+import { collect, observeDiscovery, observeRpc, observeServerError, serverRoute, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeResponse } from "./youtube.js";
@@ -1437,7 +1437,29 @@ async function getHealthJsonBytes(origin, release) {
 }
 
 const worker = {
+  // Record a bounded category for an exception on a non-MCP route, then let it
+  // propagate exactly as before. MCP failures are recorded by mcp-analytics.
   async fetch(request, env, ctx) {
+    try {
+      return await route(request, env, ctx);
+    } catch (err) {
+      try {
+        const kind = serverRoute(new URL(request.url).pathname);
+        if (kind !== "mcp") {
+          const probe = request.headers.get("X-ToolDrawer-Probe");
+          const scoped = probe === "smoke" || probe === "audit"
+            ? Object.assign(Object.create(env || null), { PROBE: probe }) : env;
+          observeServerError(scoped, ctx, kind, err, 500);
+        }
+      } catch {
+        /* Reporting must never replace the original failure. */
+      }
+      throw err;
+    }
+  },
+};
+
+async function route(request, env, ctx) {
     const url = new URL(request.url);
     if (url.hostname === "www.tooldrawer.app") {
       url.hostname = "tooldrawer.app";
@@ -1544,7 +1566,8 @@ const worker = {
 
     if (pathname.startsWith("/api/youtube/")) {
       if (method !== "GET") return new Response(null, METHOD_NOT_ALLOWED_GET_INIT);
-      return youtubeResponse(pathname.slice(13), fetch, env);
+      return youtubeResponse(pathname.slice(13), fetch, env,
+        (err) => observeServerError(env, ctx, "youtube", err, 503));
     }
 
     if (method === "GET" || method === "HEAD") {
@@ -1685,7 +1708,6 @@ const worker = {
     }
 
     return new Response("Not Found", CORS_404_INIT);
-  },
-};
+}
 
 export default worker;

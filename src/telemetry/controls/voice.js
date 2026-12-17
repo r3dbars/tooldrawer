@@ -1,3 +1,30 @@
 // Control IDs for the voice area. Fixed developer labels only, each "voice.<name>".
 // Owned by one instrumentation slice. Keep sorted. Max 63 chars, [a-z0-9_.].
-export default [];
+export default [
+  "voice.audition",
+  "voice.cancel",
+  "voice.copy",
+  "voice.edit",
+  "voice.edit_done",
+  "voice.generate",
+  "voice.model",
+  "voice.options",
+  "voice.pause",
+  "voice.play",
+  "voice.regenerate",
+  "voice.replay",
+  "voice.retry",
+  "voice.sample",
+  "voice.sample_undo",
+  "voice.samples",
+  "voice.save",
+  "voice.scrub_drag",
+  "voice.seek",
+  "voice.seek_key",
+  "voice.send",
+  "voice.sentence_jump",
+  "voice.speed",
+  "voice.text_edit",
+  "voice.voice",
+  "voice.voices",
+];

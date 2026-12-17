@@ -1,12 +1,31 @@
+import { reportError } from "../ui/metrics.js";
+
+// Telemetry stand-in for a failure without an Error object of its own. The
+// name, fixed code and developer message are constants; never the source URL.
+const failure = (name, code, message) => ({ name, code, message });
+// HTMLMediaElement error codes: aborted, network, decode, source not supported.
+const MEDIA_CODES = { 1: "aborted", 2: "fetch_failed", 3: "decode_failed", 4: "unsupported_format" };
+export function mediaFailure(error) {
+  return failure("MediaError", MEDIA_CODES[error?.code] || "decode_failed", typeof error?.message === "string" && error.message ? error.message : "Video element error");
+}
+
 // Render in real time so the original audio clock and burned captions agree.
 export async function recordCaptions(ctx, src, rows, range) {
   const { signal } = ctx;
   signal.throwIfAborted();
   const video = document.createElement("video");
   let audio, destination, recorder, frame, stream, timer, fail;
+  // Telemetry only: where the export is, and the first real failure seen.
+  let phase = "load", reason;
+  const stageOf = () => (phase === "record" ? "export" : "input_decode");
   const interrupted = new Promise((_, reject) => {
-    fail = () => reject(new Error("Video export interrupted."));
+    fail = (err, stage) => {
+      if (err && !reason) reason = { stage: stage || stageOf(), err };
+      reject(new Error("Video export interrupted."));
+    };
   });
+  const cancel = () => fail();
+  const hidden = () => fail(failure("AbortError", "aborted", "Tab hidden during video export"), "export");
   try {
     const mimeType = [
       "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
@@ -14,7 +33,10 @@ export async function recordCaptions(ctx, src, rows, range) {
       "video/mp4",
     ].find((m) => MediaRecorder.isTypeSupported(m));
     const canvas = document.createElement("canvas");
-    if (!mimeType || !canvas.captureStream) throw new Error("Video recording unavailable.");
+    if (!mimeType || !canvas.captureStream) {
+      phase = "record";
+      throw Object.assign(new Error("Video recording unavailable."), { code: "not_supported" });
+    }
     audio = new AudioContext();
     // For short takes, schedule just the selected audio against the recording
     // clock. MediaElementSource may add a long silent lead-in on WebKit.
@@ -23,20 +45,24 @@ export async function recordCaptions(ctx, src, rows, range) {
         ? range.file
             .arrayBuffer()
             .then((bytes) => audio.decodeAudioData(bytes))
-            .catch(() => null)
+            .catch((err) => {
+              // The take still records through the video element.
+              reportError("input_decode", err, { ...tool(ctx), fallback: true });
+              return null;
+            })
         : null;
     destination = audio.createMediaStreamDestination();
-    signal.addEventListener("abort", fail);
+    signal.addEventListener("abort", cancel);
     // Bound startup, stalled playback and finalization without limiting clip length.
     let renderedTime = 0,
       lastTime = 0;
     timer = setInterval(() => {
-      if (renderedTime === lastTime) fail();
+      if (renderedTime === lastTime) fail(failure("Error", "stalled", "Video " + phase + " stalled"));
       lastTime = renderedTime;
     }, 15000);
     video.playsInline = true;
     video.preload = "auto";
-    video.onerror = fail;
+    video.onerror = () => fail(mediaFailure(video.error));
     const loaded = new Promise((resolve) => {
       video.onloadeddata = resolve;
       video.src = src;
@@ -53,10 +79,11 @@ export async function recordCaptions(ctx, src, rows, range) {
     }
     source.connect(destination);
     signal.throwIfAborted();
-    if (!video.videoWidth) throw new Error("No video track found.");
+    if (!video.videoWidth) throw Object.assign(new Error("No video track found."), { code: "unsupported_format" });
     let clipped = false;
-    if (range) document.addEventListener("visibilitychange", fail);
+    if (range) document.addEventListener("visibilitychange", hidden);
     if (range?.start) {
+      phase = "seek";
       await Promise.race([
         interrupted,
         new Promise((resolve) => {
@@ -125,12 +152,13 @@ export async function recordCaptions(ctx, src, rows, range) {
         }
         paint();
         frame = requestAnimationFrame(draw);
-      } catch {
-        fail();
+      } catch (err) {
+        fail(err, "export");
       }
     }
     // WebKit may spend a second or more starting the decoder. Recording that
     // delay adds silence and a frozen frame to the front of a short take.
+    phase = "start";
     if (range) {
       paint();
       // A resolved play() can still precede the first decoded frame.
@@ -147,6 +175,7 @@ export async function recordCaptions(ctx, src, rows, range) {
       ]);
       signal.throwIfAborted();
     }
+    phase = "record";
     stream = canvas.captureStream(30);
     stream.addTrack(destination.stream.getAudioTracks()[0]);
     recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 5000000 });
@@ -155,25 +184,30 @@ export async function recordCaptions(ctx, src, rows, range) {
       recorder.ondataavailable = (e) => {
         if (e.data.size) parts.push(e.data);
       };
-      recorder.onerror = fail;
-      recorder.onstop = () => ((clipped || video.ended) && parts.length ? resolve() : fail());
+      recorder.onerror = (event) => fail(event?.error || failure("ErrorEvent", "encode_failed", "MediaRecorder error"));
+      recorder.onstop = () =>
+        (clipped || video.ended) && parts.length
+          ? resolve()
+          : fail(failure("Error", parts.length ? "truncated" : "encode_failed", parts.length ? "Recording stopped early" : "Recording produced no data"));
       video.onended = () => {
         try {
           recorder.stop();
-        } catch {
-          fail();
+        } catch (err) {
+          fail(err);
         }
       };
     });
     recorder.start(1000);
     if (buffer) source.start(0, range.start, range.end - range.start);
     draw();
-    if (!range) video.play().catch(fail);
+    if (!range) video.play().catch((err) => fail(err));
     await Promise.race([interrupted, stopped]);
     signal.throwIfAborted();
     return new Blob(parts, { type: mimeType.split(";")[0] });
   } catch (cause) {
     signal.throwIfAborted();
+    // Report the original failure before it becomes a general message.
+    reportError(reason?.stage ?? stageOf(), reason?.err ?? cause, tool(ctx));
     throw new Error(
       range
         ? "Video export unavailable here. Save your timings or try a different browser."
@@ -181,8 +215,8 @@ export async function recordCaptions(ctx, src, rows, range) {
       { cause },
     );
   } finally {
-    signal.removeEventListener("abort", fail);
-    if (range) document.removeEventListener("visibilitychange", fail);
+    signal.removeEventListener("abort", cancel);
+    if (range) document.removeEventListener("visibilitychange", hidden);
     clearInterval(timer);
     if (frame != null) cancelAnimationFrame(frame);
     if (recorder) {
@@ -201,4 +235,9 @@ export async function recordCaptions(ctx, src, rows, range) {
     video.removeAttribute("src");
     video.load();
   }
+}
+
+function tool(ctx) {
+  const id = ctx?.tool?.id;
+  return typeof id === "string" ? { tool: id } : {};
 }

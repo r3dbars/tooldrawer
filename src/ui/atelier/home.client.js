@@ -7,7 +7,7 @@ import { browseTools } from "../browse-tools.js";
 import { copySetupText } from "../setup-copy.js";
 import { selectForCopy } from "../../connectors.js";
 import { takeAudio } from "../handoff.js";
-import { startMetrics, metric } from "../metrics.js";
+import { startMetrics, metric, control, reportError } from "../metrics.js";
 import { classifyIntent } from "../../tools/intent-category.js";
 import { rank } from "./rank.client.js";
 import { audioArt, compareArt } from "./visuals.client.js";
@@ -19,7 +19,7 @@ installSkip();
 installSeek();
 const cue = installFeedback(document.querySelector("header nav"));
 startMetrics("home");
-void takeAudio().catch(() => {});
+void takeAudio().catch((err) => reportError("storage", err));
 document.addEventListener("click", (event) => {
   const link = event.target.closest("a");
   if (!link) return;
@@ -106,17 +106,26 @@ function mountChooser() {
     .join("");
   $("#chooser").addEventListener("click", (e) => {
     const button = e.target.closest("button");
-    if (button) select(+button.dataset.index);
+    if (!button) return;
+    const n = +button.dataset.index;
+    if (n !== index) control("atelier.sample_choose", { tool: demos[n]?.id, index: n + 1 });
+    select(n);
   });
   $("#chooser").addEventListener("keydown", (e) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
     const next =
       e.key === "Home" ? 0 : e.key === "End" ? demos.length - 1 : index + (e.key === "ArrowRight" ? 1 : -1);
+    const n = (next + demos.length) % demos.length;
+    if (n !== index) control("atelier.sample_choose", { tool: demos[n].id, index: n + 1 });
     select(next);
     $("#chooser [aria-pressed=true]").focus({ preventScroll: true });
   });
-  for (const button of $$("[data-step]")) button.onclick = () => select(index + Number(button.dataset.step));
+  for (const button of $$("[data-step]"))
+    button.onclick = () => {
+      control("atelier.sample_step", { direction: Number(button.dataset.step) > 0 ? "forward" : "backward" });
+      select(index + Number(button.dataset.step));
+    };
 
   // Leave horizontal drags on the comparison and waveform to their range inputs.
   let swipe;
@@ -135,7 +144,10 @@ function mountChooser() {
         dx = finger.clientX - swipe.clientX,
         dy = finger.clientY - swipe.clientY;
       swipe = null;
-      if (Math.abs(dx) > 40 && Math.abs(dx) > 2 * Math.abs(dy)) select(index + Math.sign(-dx));
+      if (Math.abs(dx) > 40 && Math.abs(dx) > 2 * Math.abs(dy)) {
+        control("atelier.sample_swipe", { direction: dx < 0 ? "forward" : "backward" });
+        select(index + Math.sign(-dx));
+      }
     },
     { passive: true },
   );
@@ -204,7 +216,14 @@ function comparison(d, root) {
     range.setAttribute("aria-valuetext", range.value + "% original");
   };
   // A native range jumps on touch-down, even at the start of a vertical scroll.
-  let pointer;
+  let pointer, pointerEnd = -Infinity;
+  // One event per gesture: a pointer drag or tap on the picture, or a keyboard change.
+  // index is where the divider ended, in percent of the width.
+  const compared = (drag, ms) =>
+    control("atelier.sample_compare_drag", { tool: d.id, drag, ...(drag ? { drag_ms: ms } : {}), index: +range.value });
+  range.addEventListener("change", (e) => {
+    if (e.isTrusted && performance.now() - pointerEnd > 400) compared(false);
+  });
   const follow = (x) => {
     const r = box.getBoundingClientRect();
     range.value = Math.round((x - r.left) * 100 / r.width);
@@ -213,7 +232,7 @@ function comparison(d, root) {
   box.onpointerdown = (e) => {
     if (!e.isPrimary || e.button !== 0) return;
     const dragging = e.pointerType === "mouse";
-    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, dragging };
+    pointer = { id: e.pointerId, x: e.clientX, y: e.clientY, dragging, at: performance.now() };
     box.setPointerCapture(e.pointerId);
     if (dragging) {
       range.focus({preventScroll: true});
@@ -232,12 +251,17 @@ function comparison(d, root) {
     follow(e.clientX);
   };
   box.onpointerup = (e) => {
-    if (e.pointerId === pointer?.id) follow(e.clientX);
+    if (e.pointerId === pointer?.id) {
+      follow(e.clientX);
+      pointerEnd = performance.now();
+      compared(pointer.dragging, pointerEnd - pointer.at);
+    }
     pointer = null;
   };
   box.onlostpointercapture = box.onpointercancel = () => (pointer = null);
   zoom.onclick = () => {
     const on = box.classList.toggle("enlarged");
+    control("atelier.sample_zoom", { tool: d.id, on });
     zoom.setAttribute("aria-pressed", on);
     zoom.textContent = on ? "Zoom out" : "Close-up";
   };
@@ -365,6 +389,7 @@ function audioDemo(d, root) {
     const active = audio;
     active.play().catch((error) => {
       if (active !== audio || disposed || error.name === "AbortError") return;
+      reportError("playback", error, { tool: d.id });
       clear();
       paint();
       notify("Couldn’t play that sample. Try again.");
@@ -372,13 +397,28 @@ function audioDemo(d, root) {
     paint();
   }
   button.onclick = () => {
+    control("atelier.sample_play", { tool: d.id, on: !audio || audio.paused });
     if (!audio || audio.paused) start();
     else {
       audio.pause();
       paint();
     }
   };
+  // One seek event per gesture: the first input marks where it started, change ends it.
+  let seekFrom;
+  seek.addEventListener("change", () => {
+    if (!seekFrom) return;
+    const { at, from, inputs } = seekFrom;
+    seekFrom = null;
+    const to = (duration * seek.value) / 1000;
+    control("atelier.sample_seek", {
+      tool: d.id, position_s: to, jump_s: Math.abs(to - from), direction: to >= from ? "forward" : "backward",
+      drag: inputs > 1, ...(inputs > 1 ? { drag_ms: performance.now() - at } : {}),
+    });
+  });
   seek.oninput = () => {
+    if (seekFrom) seekFrom.inputs++;
+    else seekFrom = { at: performance.now(), from: elapsed, inputs: 1 };
     if (result) result.hidden = true;
     elapsed = (duration * seek.value) / 1000;
     if (elapsed >= duration && !audio) elapsed = duration - 0.01;
@@ -389,6 +429,7 @@ function audioDemo(d, root) {
     (choice, i) =>
       (choice.onclick = () => {
         if (cleaned === !!i) return;
+        control("atelier.sample_clean", { tool: d.id, on: !!i });
         if (result) result.hidden = true;
         const resume = audio && !audio.paused;
         clear();
@@ -487,6 +528,7 @@ input.onkeydown = (e) => {
   if (e.isComposing) return;
   if (e.key === "Escape") {
     e.preventDefault();
+    if (find.open) control("atelier.search_close");
     find.close();
     return;
   }
@@ -496,13 +538,15 @@ input.onkeydown = (e) => {
     highlight(current + (e.key === "ArrowDown" ? 1 : -1), true);
   }
 };
-function showFind() {
+// how: the control label for what opened search, when a person asked for it.
+function showFind(how) {
+  if (typeof how === "string" && !find.open) control(how);
   input.value = "";
   find.showModal();
   displayResults();
   input.focus();
 }
-$("[data-search]").onclick = showFind;
+$("[data-search]").onclick = () => showFind("atelier.search_open");
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) $(".td-ask kbd").textContent = "Ctrl K";
 document.addEventListener("keydown", (e) => {
   if (e.isComposing || $("dialog[open]") || e.target.matches("input,textarea,[contenteditable]")) return;
@@ -513,18 +557,24 @@ document.addEventListener("keydown", (e) => {
     && !("popover" in HTMLElement.prototype && $("#device").matches(":popover-open"));
   if (commandK || slash) {
     e.preventDefault();
-    showFind();
+    showFind("atelier.search_shortcut");
   }
 });
 for (const dialog of $$("dialog")) {
-  dialog.querySelector("[data-close]").onclick = () => dialog.close();
+  // Search closes are counted; the setup dialog keeps its existing setup metrics.
+  const close = () => {
+    if (dialog === find && find.open) control("atelier.search_close");
+    dialog.close();
+  };
+  dialog.querySelector("[data-close]").onclick = close;
   dialog.onclick = (e) => {
     if (e.target !== dialog) return;
     const r = dialog.getBoundingClientRect();
     if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
-      dialog.close();
+      close();
   };
 }
+find.addEventListener("cancel", () => control("atelier.search_close"));
 
 const tabs = $$("[data-host]");
 function choose(host) {
@@ -591,7 +641,8 @@ for (const b of $$("[data-copy],[data-copy-on-open],[data-copy-prompt],[data-sni
         label.textContent = old;
         delete label.dataset.busy;
       }, 1400);
-    } catch {
+    } catch (err) {
+      reportError("output", err);
       metric("action_taken", "copy_failed", {target});
       if (!modal.open) return;
       let field;
@@ -637,7 +688,7 @@ function navigate() {
   if (hash === "find") {
     history.replaceState(history.state, "", location.pathname + location.search);
     $("[data-search]").focus();
-    showFind();
+    showFind("atelier.search_link");
     return;
   }
   if (hash === "drawer") {
@@ -758,7 +809,8 @@ window.addEventListener("drop", async (e) => {
   if (!file) return notify("Drop an audio or video file to transcribe.");
   try {
     location.href = "/transcribe#handoff=" + (await stash(file));
-  } catch {
+  } catch (err) {
+    reportError("storage", err, { tool: "transcribe" });
     notify("Open Speech to Text and choose your file directly.");
   }
 });

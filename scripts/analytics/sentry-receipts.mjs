@@ -1,9 +1,12 @@
 // Reconcile opt-in failure reports in PostHog with Sentry receipts. Offline, counts only.
-// Mirrors forward() in src/worker/observability.js: every accepted td_issue event, and every
-// td_* event whose action is failed, timeout or blocked, is sent to Sentry under event_id =
+// Mirrors sentryWorthy() in src/worker/observability.js: every accepted td_issue and td_error event,
+// and every other td_* event whose action is failed, timeout or blocked, is sent to Sentry under
+// event_id =
 // the PostHog uuid without dashes, release = RELEASE_SHA and environment "production".
 // $mcp_tool_call rows never reach Sentry. A failure is verified only by exactly one row with
 // its event id, release and environment. Everything else fails closed and is only counted.
+// td_model_load, td_panel and td_control never reach Sentry: a failed model load is reported once,
+// by the td_error the client sends with it.
 
 import { eventSchema } from "../../src/worker/observability.js";
 
@@ -16,10 +19,14 @@ const ACTION_BY_EVENT = new Map(
   Object.entries(eventSchema.actions).map(([k, list]) => ["td_" + k, new Set(list)]),
 );
 export const ENVIRONMENT = "production";
+// Always sent, whatever the action (td_error's action is the failing stage).
+const ALWAYS = new Set(["td_issue", "td_error"]);
+// Never sent, even when the action reads "failed".
+const NEVER = new Set(["td_model_load", "td_panel", "td_control"]);
 
 export function sentryExpected(event, action) {
-  return typeof event === "string" && event.startsWith("td_") &&
-    (event === "td_issue" || FAILURE_ACTION_SET.has(action));
+  return typeof event === "string" && event.startsWith("td_") && !NEVER.has(event) &&
+    (ALWAYS.has(event) || FAILURE_ACTION_SET.has(action));
 }
 
 export function reconcileSentry(events, sentryRows, {environment = ENVIRONMENT} = {}) {
@@ -69,7 +76,7 @@ export function reconcileSentry(events, sentryRows, {environment = ENVIRONMENT} 
       out.skipped_events++;
       continue;
     }
-    if (ev === "td_issue" || (ev !== "$mcp_tool_call" && FAILURE_ACTION_SET.has(p.action))) {
+    if (sentryExpected(ev, p.action)) {
       const id = rawId.slice(0, 8) + rawId.slice(9, 13) + rawId.slice(14, 18) + rawId.slice(19, 23) + rawId.slice(24);
       failures.set(id, { expected: build, rawId });
     }

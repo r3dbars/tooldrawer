@@ -7,6 +7,12 @@ export function installDelivery(lock, scope, stats) {
   const send = scope.fetch.bind(scope);
   const add = (key, value) => { if (stats) stats[key] = (stats[key] || 0) + value; };
   const inactivityMs = 12000;
+  // This function is serialized into workers, so it cannot import telemetry.
+  // Each failure carries a fixed reason in `code` (an ERROR_CODES value). When
+  // only the message crosses the worker boundary, classifyError still reads the
+  // reason from its wording. Keep "download" in each message: engine.js shows
+  // its connection advice for those. Messages never include URLs or file names.
+  const fault = (message, code, status) => Object.assign(new Error(message), status ? { code, status } : { code });
   const files = new Map();
   for (const [model, { files: entries, revision, repo, base }] of Object.entries(lock)) {
     if (base) continue; // Tesseract manages its own language files.
@@ -23,7 +29,7 @@ export function installDelivery(lock, scope, stats) {
   // arrive, bounding memory and preserving progress on large, slow downloads.
   function checkedBody(response, file, compressed) {
     const stride = 4 * 1024 * 1024;
-    if (file.parts.length !== Math.ceil(file.bytes / stride)) throw new Error("Incomplete model download");
+    if (file.parts.length !== Math.ceil(file.bytes / stride)) throw fault("Incomplete model download", "truncated");
     const reader = response.body.getReader();
     let chunk, remaining = file.bytes, index = 0;
 
@@ -36,7 +42,7 @@ export function installDelivery(lock, scope, stats) {
         const result = await Promise.race([
           reader.read(),
           new Promise((_, reject) => {
-            timeout = setTimeout(() => reject(new Error("Model download timed out")), inactivityMs);
+            timeout = setTimeout(() => reject(fault("Model download timed out", "timeout")), inactivityMs);
           }),
         ]);
         // A fetch body counts decoded bytes. Use the known wire size on
@@ -55,8 +61,8 @@ export function installDelivery(lock, scope, stats) {
       while (used < block.length) {
         if (!chunk) {
           const { done, value } = await readChunk();
-          if (done) throw new Error("Incomplete model download");
-          if (value.length > remaining) throw new Error("Unexpected model download size");
+          if (done) throw fault("Incomplete model download", "truncated");
+          if (value.length > remaining) throw fault("Unexpected model download size: size mismatch", "size_mismatch");
           chunk = value;
         }
         // Most network chunks fit completely. Only split views at block boundaries.
@@ -76,7 +82,7 @@ export function installDelivery(lock, scope, stats) {
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", block));
         add("verify_ms", performance.now() - start);
         if (btoa(String.fromCharCode(...hash)) !== file.parts[index++]) {
-          throw new Error("Corrupt model download");
+          throw fault("Corrupt model download: checksum mismatch", "hash_mismatch");
         }
       }
       if (!remaining) {
@@ -84,7 +90,7 @@ export function installDelivery(lock, scope, stats) {
         for (;;) {
           const { done, value } = await readChunk();
           if (done) break;
-          if (value.length) throw new Error("Unexpected model download size");
+          if (value.length) throw fault("Unexpected model download size: size mismatch", "size_mismatch");
         }
       }
       return block;
@@ -119,7 +125,7 @@ export function installDelivery(lock, scope, stats) {
       return new Response(null, { headers: { "content-length": String(file.bytes) } });
     }
     if (!headers.keys().next().done) return send(input, options);
-    if (scope.onlyCachedModels) throw new Error("Skipped uncached model download");
+    if (scope.onlyCachedModels) throw fault("Skipped uncached model download", "cancelled");
 
     // Consume an early transfer once. If its cache probe is still pending,
     // the normal request wins and prevents it from starting another GET.
@@ -184,7 +190,7 @@ export function installDelivery(lock, scope, stats) {
         }))
           .finally(() => add("download_ms", performance.now() - start));
         if (response.status !== 200 || !response.body) {
-          throw new Error("Model download failed with HTTP " + response.status);
+          throw fault("Model download failed with HTTP " + response.status, "fetch_failed", response.status);
         }
         clearTimeout(timeout);
         // Kokoro's voice loader can cache even a bad response. Verify small

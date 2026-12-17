@@ -2,6 +2,33 @@ import { el, button, line, select, save } from "./controls.js";
 import { note, field } from "./workflow-kit.js";
 import { csv, receipt } from "./formats.js";
 import { scanFiles } from "./local-vision.js";
+import { control, reportError } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
+
+// Telemetry carries a fixed reason with each table error. The message stays
+// the same for people; err.code only labels it for diagnostics.
+const coded = (message, code) => Object.assign(Error(message), { code });
+// Shared with studio.js, which skips errors already reported here.
+const REPORTED = Symbol.for("td.reported");
+function fail(ctx, stage, err) {
+  try {
+    if (!err || typeof err !== "object" || err[REPORTED] || ctx?.signal?.aborted) return;
+    Object.defineProperty(err, REPORTED, { value: true });
+    reportError(stage, err, { tool: ctx?.tool?.id });
+  } catch {}
+}
+// Report the original error once with only the tool and stage, then rethrow so
+// the drawer shows the same message as before.
+async function reading(ctx, stage, work) {
+  try {
+    return await work();
+  } catch (e) {
+    fail(ctx, stage, e);
+    throw e;
+  }
+}
+// Counts only: rows, columns and positions, never cell text.
+const tap = (ctx, id, data) => control("table_tools." + id, { tool: ctx?.tool?.id, ...data });
 
 export function parseCSV(input, sourceRows) {
   const rows = [];
@@ -32,8 +59,8 @@ export function parseCSV(input, sourceRows) {
     } else cell += c;
   }
   if (quoted || rows.length < 2 || rows.some((r) => r.length !== rows[0].length))
-    throw Error("Use a comma-separated CSV with headings and equal columns.");
-  if (rows.length > 2001) throw Error("Use up to 2,000 rows at a time.");
+    throw coded("Use a comma-separated CSV with headings and equal columns.", "bad_format");
+  if (rows.length > 2001) throw coded("Use up to 2,000 rows at a time.", "too_large");
   return rows;
 }
 const download = (name, rows) => save(new Blob([csv(rows)], { type: "text/csv" }), name + ".csv");
@@ -60,7 +87,8 @@ export function duplicate(rows, name, email, skipped = new Map()) {
     }
 }
 export async function contacts(ctx, file) {
-  const [headers, ...rows] = parseCSV(await file.text());
+  const text = await reading(ctx, "input_read", () => file.text());
+  const [headers, ...rows] = await reading(ctx, "input_decode", () => parseCSV(text));
   // A shared first name alone is a poor reason to suggest a merge.
   const first = headers.findIndex((h) => /first.?name|given.?name/i.test(h));
   const last = headers.findIndex((h) => /last.?name|surname|family.?name/i.test(h));
@@ -69,7 +97,11 @@ export async function contacts(ctx, file) {
       ? [first, last]
       : headers.findIndex((h) => /^(full.?name|name|company|organization)$/i.test(h.trim()));
   const email = headers.findIndex((h) => /e.?mail/i.test(h));
-  if (!Array.isArray(name) && name < 0 && email < 0) throw Error("Include a Name, Company or Email heading.");
+  if (!Array.isArray(name) && name < 0 && email < 0) {
+    const e = coded("Include a Name, Company or Email heading.", "bad_format");
+    fail(ctx, "input_decode", e);
+    throw e;
+  }
   const log = [["Decision", ...headers]],
     skipped = new Map();
   let firstReview = true;
@@ -79,8 +111,14 @@ export async function contacts(ctx, file) {
     firstReview = false;
     const panel = el("div", "wf-list");
     const exportButtons = line(
-      button("Save CSV", () => download("contacts", [headers, ...rows]), !pair),
-      button("Save changes", () => download("decisions", log)),
+      button("Save CSV", () => {
+        tap(ctx, "contacts_save_csv", { count: rows.length });
+        download("contacts", [headers, ...rows]);
+      }, !pair),
+      button("Save changes", () => {
+        tap(ctx, "contacts_save_decisions", { count: log.length - 1 });
+        download("decisions", log);
+      }),
     );
     exportButtons.lastChild.disabled = log.length === 1;
     ctx.show(
@@ -96,9 +134,26 @@ export async function contacts(ctx, file) {
       const a = rows[i][k],
         b = rows[j][k];
       const input = field(h, a || b);
+      // One edit event per field editing session, with lengths only.
+      let before = input.value;
+      input.addEventListener("focus", () => (before = input.value));
+      input.addEventListener("change", () => {
+        tap(ctx, "contacts_edit_field", { index: k, ...editShape(before, input.value) });
+        before = input.value;
+      });
       const card = el("section", "wf-card");
       card.append(el("strong", "", h), input);
-      if (a !== b) card.append(line(...[a, b].map((v) => button(v || "Blank", () => (input.value = v)))));
+      if (a !== b)
+        card.append(
+          line(
+            ...[a, b].map((v) =>
+              button(v || "Blank", () => {
+                tap(ctx, "contacts_pick_value", { index: k });
+                input.value = v;
+              }),
+            ),
+          ),
+        );
       panel.append(card);
       return input;
     });
@@ -109,6 +164,7 @@ export async function contacts(ctx, file) {
     panel.append(
       line(
         button("Keep separate", () => {
+          tap(ctx, "contacts_keep_separate", { count: rows.length });
           // Declining a pair must not hide a later duplicate of either row.
           if (!skipped.has(rows[i])) skipped.set(rows[i], new Set());
           skipped.get(rows[i]).add(rows[j]);
@@ -118,6 +174,8 @@ export async function contacts(ctx, file) {
         button(
           "Merge pair",
           () => {
+            // How many fields differ from the suggested value, not what they say.
+            tap(ctx, "contacts_merge", { count: picks.filter((p, k) => p.value !== (rows[i][k] || rows[j][k])).length });
             log.push(["Original", ...rows[i]], ["Original", ...rows[j]]);
             rows[i] = picks.map((p) => p.value);
             rows.splice(j, 1);
@@ -146,7 +204,7 @@ export function reconcile(headers, rows, receipts) {
   const [di, mi, ai, ci] = [/date/i, /merchant|description|vendor/i, /amount|total/i, /currency/i].map((re) =>
     headers.findIndex((h) => re.test(h)),
   );
-  if (Math.min(di, mi, ai) < 0) throw Error("The CSV needs Date, Merchant and Amount columns.");
+  if (Math.min(di, mi, ai) < 0) throw coded("The CSV needs Date, Merchant and Amount columns.", "bad_format");
   const amounts = receipts.map((r) => amount(r[3])),
     uses = new Map();
   const matches = rows.map((row) => {
@@ -172,21 +230,30 @@ export function reconcile(headers, rows, receipts) {
 }
 export async function receipts(ctx, files) {
   const statements = files.filter((f) => /\.csv$/i.test(f.name));
-  if (statements.length !== 1 || files.length < 2) throw Error("Choose one CSV and the receipt files together.");
-  const [headers, ...rows] = parseCSV(await statements[0].text());
+  if (statements.length !== 1 || files.length < 2) {
+    const e = coded("Choose one CSV and the receipt files together.", "empty_input");
+    fail(ctx, "input_read", e);
+    throw e;
+  }
+  const text = await reading(ctx, "input_read", () => statements[0].text());
+  const [headers, ...rows] = await reading(ctx, "input_decode", () => parseCSV(text));
   const slips = [];
   await scanFiles(
     ctx,
     files.filter((f) => f !== statements[0]),
     (p) => slips.push([...receipt(p), currency(p.text)]),
   );
-  const result = reconcile(headers, rows, slips),
+  const result = await reading(ctx, "input_decode", () => reconcile(headers, rows, slips)),
     list = el("div", "wf-list");
   ctx.measure?.("receipts_unmatched_rows", result.length, result.filter((r) => r[0] !== "Matched").length);
-  for (const row of result) {
+  for (const [index, row] of result.entries()) {
     const status = select("Match status", { Missing: "Missing", Matched: "Matched", Review: "Review" });
     status.value = row[0];
-    status.onchange = () => (row[0] = status.value);
+    status.onchange = () => {
+      row[0] = status.value;
+      // Row position and whether it is now matched; never statement text.
+      tap(ctx, "receipts_status", { index, on: status.value === "Matched" });
+    };
     list.append(line(note(row.slice(1).join(" · ")), status));
   }
   const head = ["Status", ...headers, "Possible receipts"];
@@ -197,10 +264,17 @@ export async function receipts(ctx, files) {
     line(
       button(
         "Save exceptions",
-        () => download("exceptions", [head, ...result.filter((r) => r[0] !== "Matched")]),
+        () => {
+          const exceptions = result.filter((r) => r[0] !== "Matched");
+          tap(ctx, "receipts_save_exceptions", { count: exceptions.length });
+          download("exceptions", [head, ...exceptions]);
+        },
         true,
       ),
-      button("Save all", () => download("matches", [head, ...result])),
+      button("Save all", () => {
+        tap(ctx, "receipts_save_all", { count: result.length });
+        download("matches", [head, ...result]);
+      }),
     ),
   );
 }

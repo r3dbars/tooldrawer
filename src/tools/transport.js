@@ -1,4 +1,85 @@
 import { el, line, button, scrollSafe } from "./controls.js";
+import { control, reportError } from "../ui/metrics.js";
+
+// Telemetry for the shared scrubber. Only positions, distances and timings,
+// never the media itself. One drag is one event, never one per pointermove.
+const SEEK_KEYS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
+const travel = (from, to) => ({
+  position_s: Math.round(to),
+  jump_s: Math.round(Math.abs(to - from)),
+  ...(to !== from ? { direction: to > from ? "forward" : "backward" } : {}),
+});
+export function trackScrub(seek, media, emit = control, quiet = 800) {
+  let gesture = null, keys = null, timer;
+  const at = () => {
+    const d = media.duration, t = media.currentTime;
+    if (Number.isFinite(d) && d > 0 && Number.isFinite(seek.valueAsNumber)) return (d * seek.valueAsNumber) / 1000;
+    return Number.isFinite(t) ? t : 0;
+  };
+  const send = (id, data) => { try { emit(id, data); } catch { /* Best effort. */ } };
+  const finish = () => {
+    const g = gesture;
+    gesture = null;
+    if (!g?.inputs) return;
+    const drag = g.moved || g.inputs > 1;
+    send(drag ? "player.scrub_drag" : "player.seek", {
+      ...travel(g.from, at()), drag, ...(drag ? { drag_ms: performance.now() - g.t } : {}),
+    });
+  };
+  const flush = () => {
+    const k = keys;
+    keys = null;
+    if (k?.count) send("player.seek_key", { ...travel(k.from, at()), count: k.count });
+  };
+  const burst = () => {
+    keys ??= { from: at(), count: 0 };
+    clearTimeout(timer);
+    timer = setTimeout(flush, quiet);
+  };
+  seek.addEventListener("pointerdown", e => {
+    gesture = { from: at(), t: performance.now(), x: e.clientX || 0, moved: false, inputs: 0 };
+  });
+  seek.addEventListener("pointermove", e => {
+    if (gesture && !gesture.moved && Math.abs((e.clientX || 0) - gesture.x) > 6) gesture.moved = true;
+  });
+  seek.addEventListener("keydown", e => { if (!gesture && SEEK_KEYS.has(e.key)) burst(); });
+  seek.addEventListener("input", () => {
+    if (gesture) gesture.inputs++;
+    else {
+      burst();
+      keys.count++;
+    }
+  });
+  // A mouse released outside the slider skips pointerup there; change still commits.
+  seek.addEventListener("pointerup", finish);
+  seek.addEventListener("change", () => { if (gesture) finish(); });
+  // The page took the touch for a scroll and scrollSafe restored the value.
+  seek.addEventListener("pointercancel", () => { gesture = null; });
+}
+
+// A media element error as a fixed message and code. Browser messages can
+// carry codec and source details, so they stay out.
+const MEDIA_ERRORS = {
+  1: ["Media playback aborted", "aborted"],
+  2: ["Media network error", "fetch_failed"],
+  3: ["Media decode error", "decode_failed"],
+  4: ["Media source not supported", "unsupported_format"],
+};
+export function mediaError(error) {
+  const [message, code] = MEDIA_ERRORS[error?.code] || ["Media playback error", "unknown"];
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+// play() rejections. AbortError means a pause or new source interrupted it.
+// NotSupportedError is reported by the element's own error event.
+export function playFailed(err, report = reportError) {
+  try {
+    if (err?.name === "AbortError" || err?.name === "NotSupportedError") return;
+    if (err?.name === "NotAllowedError") err = { name: err.name, message: err.message, code: "autoplay_blocked" };
+    report("playback", err);
+  } catch { /* Best effort. */ }
+}
 
 function clock(seconds) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
@@ -47,11 +128,14 @@ export function transport(media, plot = el("div", "plot"), { speed = false, acti
   const play = button(
     "",
     async () => {
-      onControl?.(media.paused ? "play" : "pause");
+      // Callers with onControl already record play and pause themselves.
+      if (onControl) onControl(media.paused ? "play" : "pause");
+      else control(media.paused ? "player.play" : "player.pause");
       if (!media.paused) return media.pause();
       try {
         await media.play();
-      } catch {
+      } catch (err) {
+        playFailed(err);
         media.controls = true;
       }
     },
@@ -66,6 +150,11 @@ export function transport(media, plot = el("div", "plot"), { speed = false, acti
   seek.value = 0;
   seek.setAttribute("aria-label", "Seek playback");
   scrollSafe(seek);
+  trackScrub(seek, media);
+  media.addEventListener("error", () => {
+    // Clearing the source on teardown, or a detached player, is not a failure anyone saw.
+    if (media.error && media.isConnected && media.getAttribute("src")) reportError("playback", mediaError(media.error));
+  });
   let lastFraction, lastSecond, lastDuration;
   const time = () => {
     const at = media.currentTime,
@@ -129,6 +218,7 @@ export function transport(media, plot = el("div", "plot"), { speed = false, acti
     const rate = button("1×", () => {
       media.playbackRate = speeds[(speeds.indexOf(media.playbackRate) + 1) % speeds.length];
       rate.textContent = media.playbackRate + "×";
+      control("player.speed", { rate_pct: media.playbackRate * 100 });
     });
     rate.title = "Playback speed";
     bar.append(rate);

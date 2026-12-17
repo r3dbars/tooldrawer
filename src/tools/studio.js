@@ -1,4 +1,5 @@
-import { begin, metric, outcome, reporting } from "../ui/metrics.js";
+import { begin, control, metric, outcome, reportError, reporting } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
 import { release } from "./warm.js";
 
@@ -9,6 +10,9 @@ function deferWarm(c = navigator.connection) {
 import { el, button, line, editor, select, resetPicker } from "./controls.js";
 import { actionKey } from "../ui/components/controls.js";
 const TEXT_SAMPLE_IDS = new Set(["cluster", "compare", "client-check", "fit-thread"]);
+// A workflow that already reported its error at a more specific stage marks it
+// so the drawer does not report the same failure twice.
+const REPORTED = Symbol.for("td.reported");
 export function downloadHint(tool) {
   if (tool.id === "clean-contacts") return "CSV · no model download";
   if (tool.size) return "Model · " + tool.size;
@@ -33,6 +37,12 @@ export function mountDrawer(tool, options) {
   let pick = el("input"), pickerTimer, warmTimer;
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
   const clean = tool.id === "clean-audio";
+  // Telemetry: fixed control labels and counts only, never text. Never throws.
+  const ctl = (id, data) => {
+    try {
+      control(id, { tool: tool.id, ...data });
+    } catch {}
+  };
   function choose() {
     if (!canOpen()) return;
     // Some chat hosts silently ignore the native chooser.
@@ -45,7 +55,8 @@ export function mountDrawer(tool, options) {
           if (!job && !container.hidden && !face.hidden && !notice.textContent) unavailable();
         }, 1000);
       }
-    } catch {
+    } catch (err) {
+      reportError("ui", err, { tool: tool.id });
       unavailable();
     }
   }
@@ -55,17 +66,28 @@ export function mountDrawer(tool, options) {
     body = el("div", "output"),
     notice = el("div", "note"),
     progress = el("progress"),
-    cancel = button("Cancel", stop),
+    cancel = button("Cancel", () => {
+      ctl("studio.cancel");
+      stop();
+    }),
     retry = button("Retry", null),
     clear = button("Start over", clean ? () => {
       outcome("audio_control", tool.id)("start_over");
       reset();
       hero.focus();
-    } : reset);
+    } : () => {
+      ctl("studio.start_over");
+      reset();
+    });
   pick.type = "file";
   pick.accept = tool.accept;
   pick.multiple = !!tool.multiple || tool.id === "spreadsheet";
   pick.hidden = true;
+  // Retry's onclick changes with each failure; count the press here. Clean
+  // Audio already records its file choice as audio_control pick_file, and a
+  // programmatic hero.click() (Retry after a decoding error) is not a press.
+  retry.addEventListener("click", () => ctl("studio.retry"));
+  if (!clean) hero.addEventListener("click", (event) => event.isTrusted && ctl("studio.pick"));
   // Tests and the command palette find every drawer's file control by .pick.
   hero.className = "pick";
   hero.setAttribute("aria-describedby", tool.id + "-formats");
@@ -231,7 +253,20 @@ export function mountDrawer(tool, options) {
     } catch (e) {
       if (!signal.aborted) {
         const timedOut = e?.name === "TimeoutError" || e?.name === "VoiceFrameTimeout";
-        const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), () => false);
+        const blocked = await import("./inference.js").then((m) => m.executionBlocked(e), (err) => {
+          reportError("network", err, { tool: tool.id });
+          return false;
+        });
+        try {
+          if (!e?.[REPORTED]) {
+            const stage = blocked ? "run"
+              : e?.name === "EncodingError" ? "input_decode"
+              : !face.hidden && /^(NotReadable|NotFound|NotAllowed|Security)Error$/.test(e?.name) ? "input_read"
+              : /dynamically imported module|Importing a module script failed/i.test(e?.message) ? "network"
+              : "run";
+            reportError(stage, e, { tool: tool.id });
+          }
+        } catch {}
         finish(blocked ? "blocked" : timedOut ? "timeout" : "failed", {stage: face.hidden ? "work" : "load", warm:ctx.warm}, e);
         local.abort();
         recordBlock(tool.id, blocked ? "runtime-blocked" : "processing");
@@ -336,8 +371,9 @@ export function mountDrawer(tool, options) {
     const use = button(
       action,
       () => {
-        if (paste.value.trim())
-          acceptFiles([new File([paste.value], "Pasted text.txt", { type: "text/plain" })], false, true);
+        if (!paste.value.trim()) return;
+        ctl("studio.paste_continue", { chars: paste.value.length });
+        acceptFiles([new File([paste.value], "Pasted text.txt", { type: "text/plain" })], false, true);
       },
       true,
     );
@@ -350,10 +386,18 @@ export function mountDrawer(tool, options) {
       use.disabled = !paste.value.trim();
     };
     paste.oninput();
+    // One edit session per focus: lengths only. Programmatic fills fire no change.
+    let pasteBefore = "";
+    paste.addEventListener("focus", () => (pasteBefore = paste.value));
+    paste.addEventListener("change", () => {
+      ctl("studio.paste_edit", editShape(pasteBefore, paste.value));
+      pasteBefore = paste.value;
+    });
     face.append(paste, line(use));
   }
   if (tool.id === "spreadsheet") {
     mode = select("Layout", { receipts: "Receipts & invoices", table: "Photographed table" });
+    mode.addEventListener("change", () => ctl("studio.layout", { index: mode.selectedIndex }));
     face.prepend(line(el("span", "note", "Layout"), mode));
   }
   // Homepage demo links arrive with #example; name the sample they promised.
@@ -362,7 +406,10 @@ export function mountDrawer(tool, options) {
     upscale: "Upscale the butterfly sample",
     "clean-audio": "Clean the noisy clip sample",
   }[tool.id];
-  const sample = button("Try a sample", () => acceptFiles([], true));
+  const sample = button("Try a sample", () => {
+    ctl("studio.sample");
+    acceptFiles([], true);
+  });
   const syncSample = () => {
     sample.textContent = promised && location.hash === "#example" ? promised : "Try a sample";
   };
@@ -397,8 +444,12 @@ export function mountDrawer(tool, options) {
       const dialog = el("dialog", "host-save");
       dialog.setAttribute("aria-label", "Replace current document?");
       const content = el("div", "studio");
-      const keep = button("Keep current", () => dialog.close());
+      const keep = button("Keep current", () => {
+        ctl("studio.replace_keep");
+        dialog.close();
+      });
       const accept = button("Replace document", () => {
+        ctl("studio.replace_accept");
         reset();
         replace();
         dialog.close("replaced");
@@ -423,8 +474,8 @@ export function mountDrawer(tool, options) {
       if (key) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
         if (key.startsWith("visual:"))
-          import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), () => {});
-        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), () => {});
+          import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), (err) => reportError("network", err, { tool: tool.id }));
+        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), (err) => reportError("network", err, { tool: tool.id }));
       }, 250);
     },
     onHostConnected() {

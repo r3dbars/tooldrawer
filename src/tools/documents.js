@@ -1,7 +1,22 @@
 import { appendShare, el, button, line, actions, editor, save } from "./controls.js";
 import { maskedLines, mask, csv, receipt, tableRows } from "./formats.js";
 import { scanFiles, png } from "./local-vision.js";
-import { quoteReview } from "./quote-review.js";
+import { quoteReview, editSession, trackToggle } from "./quote-review.js";
+import { control, reportError } from "../ui/metrics.js";
+
+// A fixed reason the collector can group by. The message stays the person's guidance.
+const failure = (message, code) => Object.assign(new Error(message), { code });
+// Report once at the precise stage. The drawer's run handler skips errors marked here.
+const REPORTED = Symbol.for("td.reported");
+function reported(stage, err, tool) {
+  if (err && typeof err === "object") {
+    if (err[REPORTED]) return;
+    try { Object.defineProperty(err, REPORTED, { value: true }); } catch {}
+  }
+  reportError(stage, err, { tool });
+}
+// Mark a button for the shared click listener. It sends only this fixed label.
+const tagged = (node, id) => ((node.dataset.tdControl = id), node);
 
 function liveNote(tag = "div") {
   const note = el(tag, "note");
@@ -43,14 +58,14 @@ function textReview(ctx, text) {
   // Reapply the complete phrase on every input, never the partial keystrokes.
   let reviewed;
   const hint = liveNote();
-  const reset = button("Reset manual edits", () => {
+  const reset = tagged(button("Reset manual edits", () => {
     reviewed = undefined;
     source.readOnly = false;
     reset.hidden = true;
     announce(hint, "Separate names with commas.");
     update();
     result.focus();
-  });
+  }), "documents.redact_text_reset");
   reset.hidden = true;
   announce(hint, "Separate names with commas.");
   result.addEventListener("input", () => {
@@ -71,6 +86,9 @@ function textReview(ctx, text) {
     result.oninput();
   };
   custom.oninput = source.oninput = update;
+  editSession(source, "documents.redact_source_edit");
+  editSession(custom, "documents.redact_phrase_edit");
+  editSession(result, "documents.redact_text_edit");
   custom.enterKeyHint = "next";
   custom.onkeydown = (e) => {
     if (e.key === "Enter" && !e.isComposing) result.focus();
@@ -109,13 +127,18 @@ function redact(ctx, pages) {
       pages.length > 1 && unmasked.length ? "Pages without masks: " + unmasked.join(", ") + ". Check these before saving." :
       "Tap a word or mask to toggle it. Drag to cover anything missed.";
   };
-  review.onchange = updateExport;
+  review.onchange = (e) => {
+    if (e?.isTrusted) control("documents.redact_reviewed", { on: review.checked, count: pages.length });
+    updateExport();
+  };
   const prev = button("Previous", () => {
       page--;
+      control("documents.redact_page_prev", { index: page + 1, count: pages.length });
       draw();
     }),
     next = button("Next", () => {
       page++;
+      control("documents.redact_page_next", { index: page + 1, count: pages.length });
       draw();
     });
   // Every change saves the prior boxes, so Undo also restores a removed mask.
@@ -134,13 +157,13 @@ function redact(ctx, pages) {
       if (b) boxes.push(padded(b));
     }
   });
-  const undo = button("Undo mask", () => {
+  const undo = tagged(button("Undo mask", () => {
     const p = pages[page], prior = p.history?.pop();
     review.checked = false;
     if (prior) p.boxes.splice(0, p.boxes.length, ...prior);
     else p.boxes.pop();
     draw();
-  });
+  }), "documents.redact_undo");
   // Keyboard path: one select for detected words and one movable box, so a
   // dense page never becomes thousands of tab stops. The outline is a DOM
   // overlay, so export pixels never include it.
@@ -184,9 +207,13 @@ function redact(ctx, pages) {
     cover.hidden = !cover.textContent;
     if (!kb) show([pick, masked].includes(document.activeElement) && s.r);
   };
-  pick.onchange = syncWord;
-  masked.onchange = () => {
+  pick.onchange = (e) => {
+    if (e?.isTrusted) control("documents.redact_word_pick", { index: pick.selectedIndex + 1, count: words.length });
+    syncWord();
+  };
+  masked.onchange = (e) => {
     const s = wordState();
+    if (e?.isTrusted) control("documents.redact_word_mask", { on: s.exact < 0, index: page + 1 });
     if (s.exact >= 0) edit((boxes) => boxes.splice(s.exact, 1));
     else if (s.r && !s.full) edit((boxes) => boxes.push(s.r));
     draw();
@@ -194,6 +221,7 @@ function redact(ctx, pages) {
   const help = el("div", "note", "Arrow keys move the box. Shift with arrows resizes it. Enter adds the mask. Escape cancels."),
     where = liveNote("span"),
     stop = (place) => {
+      control(place ? "documents.redact_box_place" : "documents.redact_box_cancel", { index: page + 1 });
       if (place) edit((boxes) => boxes.push(kb.map(Math.round)));
       kb = null;
       boxBar.hidden = true;
@@ -202,7 +230,7 @@ function redact(ctx, pages) {
       addBox.focus();
     },
     cancel = button("Cancel box", () => stop()),
-    addBox = button("Add box", () => {
+    addBox = tagged(button("Add box", () => {
       const { width: W, height: H } = pages[page].canvas;
       kb ??= [W * 0.35, H * 0.45, W * 0.3, H * 0.06];
       boxBar.hidden = false;
@@ -211,7 +239,7 @@ function redact(ctx, pages) {
       canvas.setAttribute("aria-label", "Mask box. " + help.textContent);
       draw();
       canvas.focus();
-    }),
+    }), "documents.redact_box_add"),
     boxBar = el("div");
   boxBar.append(help, where, " ", cancel);
   boxBar.hidden = true;
@@ -320,7 +348,7 @@ function redact(ctx, pages) {
     }
     if (drag || kb || e.button !== 0 || e.isPrimary === false) return;
     canvas.setPointerCapture(e.pointerId);
-    drag = { pointerId: e.pointerId, start: point(e), moved: false,
+    drag = { pointerId: e.pointerId, start: point(e), moved: false, t: performance.now(),
       exceedsSlop: (p) => Math.hypot(p.clientX - e.clientX, p.clientY - e.clientY) > (e.pointerType === "touch" ? 6 : 3) };
     draw();
     magnify(e);
@@ -360,10 +388,18 @@ function redact(ctx, pages) {
   canvas.onpointerup = (e) => {
     if (drag?.pointerId !== e.pointerId) return;
     review.checked = false;
+    const before = pages[page].boxes.length;
     if (drag.exceedsSlop(e)) {
       const box = rectangle(e);
-      if (box[2] && box[3]) edit((boxes) => boxes.push(box));
-    } else if (!drag.moved) toggle(...drag.start);
+      if (box[2] && box[3]) {
+        edit((boxes) => boxes.push(box));
+        control("documents.redact_drag", { drag: true, drag_ms: performance.now() - drag.t, index: page + 1 });
+      }
+    } else if (!drag.moved) {
+      toggle(...drag.start);
+      const after = pages[page].boxes.length;
+      if (after !== before) control("documents.redact_tap", { on: after > before, index: page + 1 });
+    }
     drag = null;
     lens.hidden = true;
     draw();
@@ -371,32 +407,40 @@ function redact(ctx, pages) {
   const nav = pages.length > 1 ? line(prev, index, next) : line(index);
   const exportBtn = button(
     pages.length === 1 ? "Save flattened PNG" : "Save flattened PDF",
-    () =>
+    () => {
+      control("documents.redact_export", { count: pages.length });
       ctx.run(async (job) => {
-        const all = pages.flatMap((p) => p.boxes),
-          auto = pages.flatMap((p) => p.auto);
-        job.measure?.("redact_export_fixes", all.length,
-          all.filter((b) => !auto.includes(b)).length + auto.filter((b) => !all.includes(b)).length);
-        if (pages.length === 1) {
-          const blob = await png(canvas);
+        try {
+          const all = pages.flatMap((p) => p.boxes),
+            auto = pages.flatMap((p) => p.auto);
+          job.measure?.("redact_export_fixes", all.length,
+            all.filter((b) => !auto.includes(b)).length + auto.filter((b) => !all.includes(b)).length);
+          if (pages.length === 1) {
+            const blob = await png(canvas);
+            job.signal.throwIfAborted();
+            save(blob, "redacted.png");
+            return;
+          }
+          const url = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.esm.min.js";
+          const { PDFDocument } = await import(url);
+          const pdf = await PDFDocument.create(),
+            raster = el("canvas");
+          for (const p of pages) {
+            job.status("Flattening pages…");
+            paint(raster, p);
+            const img = await pdf.embedPng(await (await png(raster)).arrayBuffer());
+            pdf.addPage([img.width, img.height]).drawImage(img);
+          }
+          const bytes = await pdf.save();
           job.signal.throwIfAborted();
-          save(blob, "redacted.png");
-          return;
+          save(new Blob([bytes], { type: "application/pdf" }), "redacted.pdf");
+        } catch (err) {
+          // The PDF library import, page encoding and save fail here with their own error.
+          if (!job.signal.aborted) reported("export", err, ctx.tool.id);
+          throw err;
         }
-        const url = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.esm.min.js";
-        const { PDFDocument } = await import(url);
-        const pdf = await PDFDocument.create(),
-          raster = el("canvas");
-        for (const p of pages) {
-          job.status("Flattening pages…");
-          paint(raster, p);
-          const img = await pdf.embedPng(await (await png(raster)).arrayBuffer());
-          pdf.addPage([img.width, img.height]).drawImage(img);
-        }
-        const bytes = await pdf.save();
-        job.signal.throwIfAborted();
-        save(new Blob([bytes], { type: "application/pdf" }), "redacted.pdf");
-      }),
+      });
+    },
     true,
   );
   const guidance = liveNote("div");
@@ -480,38 +524,42 @@ function spreadsheet(ctx, pages) {
   }
   const focusCell = (i, j = 0) => (table.rows[i]?.cells[j + 1].lastChild || addRow).focus();
   // Adding a row or column only appends cells, so keep the rest of the table.
-  const addRow = button("+ Row", () => {
+  const addRow = tagged(button("+ Row", () => {
     rows.push([]);
     refresh(restore, rows.length - 1);
     focusCell(rows.length - 1);
-  });
-  const addColumn = button("+ Column", () => {
+  }), "documents.sheet_add_row");
+  const addColumn = tagged(button("+ Column", () => {
     width++;
     // Going from one column to two adds a remove button to the first cell.
     refresh(restore, 0, width > 2 ? width - 1 : 0);
     focusCell(0, width - 1);
-  });
+  }), "documents.sheet_add_column");
   const download = button(
     "Save CSV",
     () => {
+      control("documents.sheet_save_csv", { count: rows.length, index: width });
       measureFixes();
       save(new Blob(["\ufeff", csv(rows)], { type: "text/csv;charset=utf-8" }), "spreadsheet.csv");
     },
     true,
   );
   let restore;
-  const undo = button("Undo delete", () => restore?.());
+  const undo = tagged(button("Undo delete", () => restore?.()), "documents.sheet_undo_delete");
   const bar = line(addRow, addColumn, undo, download);
   let sending = false;
   const send = button("Send to chat", async () => {
     const text = csv(rows);
+    control("documents.sheet_send", { count: rows.length, chars: text.length });
     measureFixes();
     sending = true;
     update(" · Sending…");
     let ok = false;
     try {
       ok = await ctx.onSendToHost({ summary: text, structured: { csv: text } });
-    } catch {}
+    } catch (err) {
+      reported("host", err, ctx.tool.id);
+    }
     sending = false;
     update(text !== csv(rows) ? "" : ok ? " · Sent" : " · Chat unavailable. Use Save CSV.");
   });
@@ -532,7 +580,7 @@ function spreadsheet(ctx, pages) {
       if (i < from) return;
       const tr = column ? table.rows[i] : table.insertRow();
       if (!column) {
-        const remove = button("−", () => {
+        const remove = tagged(button("−", () => {
           rows.splice(i, 1);
           refresh(() => {
             rows.splice(i, 0, row);
@@ -540,7 +588,7 @@ function spreadsheet(ctx, pages) {
             focusCell(i);
           });
           focusCell(Math.min(i, rows.length - 1));
-        });
+        }), "documents.sheet_remove_row");
         remove.setAttribute("aria-label", "Remove row " + (i + 1));
         tr.insertCell().append(remove);
       }
@@ -565,7 +613,7 @@ function spreadsheet(ctx, pages) {
         };
         const cell = tr.insertCell();
         if (i === 0 && width > 1) {
-          const drop = button("−", () => {
+          const drop = tagged(button("−", () => {
             const values = rows.map(r => r.splice(j, 1)[0]);
             width--;
             refresh(() => {
@@ -575,7 +623,7 @@ function spreadsheet(ctx, pages) {
               focusCell(0, j);
             });
             focusCell(0, Math.min(j, width - 1));
-          });
+          }), "documents.sheet_remove_column");
           drop.title = "Remove column " + (j + 1);
           drop.setAttribute("aria-label", drop.title);
           cell.style.cssText = "position:relative;padding-right:44px";
@@ -588,7 +636,9 @@ function spreadsheet(ctx, pages) {
   };
   refresh();
   fits();
+  editSession(table, "documents.sheet_cell_edit");
   const source = el("details");
+  trackToggle(source, "documents.sheet_source_toggle");
   source.append(
     el("summary", "", "Check scanned text"),
     el("pre", "", pages.map((p) => p.name + "\n" + p.text).join("\n\n")),
@@ -612,21 +662,22 @@ export async function documentTool(ctx, files) {
     if (ctx.tool.id === "redact" && canvas) {
       pixels += canvas.width * canvas.height;
       if (pixels > 40000000)
-        throw new Error("This document is too large for review. Split it into smaller PDFs.");
+        throw failure("This document is too large for review. Split it into smaller PDFs.", "too_large");
       p.canvas = canvas;
       p.boxes = maskedLines(lines).map((l) => padded(l.bbox));
       p.auto = p.boxes.slice();
     }
     pages.push(p);
   });
-  if (!pages.length) throw new Error("No pages found.");
+  if (!pages.length) throw failure("No pages found.", "empty_input");
   if (ctx.tool.id === "redact") return pages[0].canvas ? redact(ctx, pages) : textReview(ctx, pages[0].text);
-  if (!pages.some((p) => p.text)) throw new Error("No text found. Try a sharper image of printed English.");
+  if (!pages.some((p) => p.text)) throw failure("No text found. Try a sharper image of printed English.", "empty_input");
   if (ctx.tool.id === "spreadsheet") return spreadsheet(ctx, pages);
   ctx.measure?.("extract_pages", pages.length, pages.filter((p) => !p.text?.trim()).length);
   const area = editor(pages.map((p) => p.text).join("\n\n"), "Extracted text");
   const review = quoteReview(() => area.value);
   area.addEventListener("input", () => review.refresh());
+  editSession(area, "documents.extract_text_edit", { count: pages.length });
   ctx.show(
     ...reviewActions(
       ctx,
@@ -634,8 +685,8 @@ export async function documentTool(ctx, files) {
       "extracted",
       null,
       pages.length + " page" + (pages.length === 1 ? "" : "s") + " · Review the extracted text",
-      ...(ctx.onOpenInVoice ? [button("Text to Speech", () => ctx.onOpenInVoice(area.value))] : []),
-      button("Redact", () => ctx.openLocal("redact", { text: area.value })),
+      ...(ctx.onOpenInVoice ? [tagged(button("Text to Speech", () => ctx.onOpenInVoice(area.value)), "documents.extract_to_voice")] : []),
+      tagged(button("Redact", () => ctx.openLocal("redact", { text: area.value })), "documents.extract_to_redact"),
     ),
     review,
   );
@@ -644,6 +695,6 @@ export async function bookInput(ctx, file, narrate) {
   const pages = [];
   await scanFiles(ctx, [file], (p) => pages.push(p.text));
   const text = pages.join("\n\n").trim();
-  if (!text) throw new Error("No readable text found.");
+  if (!text) throw failure("No readable text found.", "empty_input");
   narrate(ctx, text);
 }

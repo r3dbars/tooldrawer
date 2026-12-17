@@ -1,4 +1,9 @@
-import { metric } from "./metrics.js";
+import { control, metric, reportError } from "./metrics.js";
+
+function timeoutError(message) {
+  try { return new DOMException(message, "TimeoutError"); }
+  catch { return Object.assign(new Error(message), { name: "TimeoutError" }); }
+}
 
 // Standalone only. The chat iframe never asks for screen capture.
 // getDisplayMedia always requires video. Only a browser tab with audio is
@@ -9,17 +14,17 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
   box.innerHTML = `
     <details class="tab-guide">
       <summary>Record tab audio instead</summary>
-      <small><a target="_blank" rel="noopener noreferrer">Open video on YouTube ↗</a>
+      <small><a data-td-control="extras.tab_open_video" target="_blank" rel="noopener noreferrer">Open video on YouTube ↗</a>
       Choose the video tab and turn on <b>Share tab audio</b>. Play the part you want, then stop sharing.</small>
-      <button type="button" class="hw-btn" id="yt-share">Choose tab</button>
+      <button type="button" class="hw-btn" id="yt-share" data-td-control="extras.tab_choose">Choose tab</button>
       <small>Only tab audio is recorded. It stays on this device. English, up to 30 minutes. First use downloads a 50 MB model.</small>
     </details>
     <div class="tab-live" hidden>
       <strong role="status"></strong>
       <span role="timer"></span>
       <small>Play the video in the shared tab. Only what plays while recording will be transcribed.</small>
-      <button type="button" class="hw-btn" id="yt-finish">Stop &amp; transcribe</button>
-      <button type="button" class="ghost" id="yt-discard">Discard</button>
+      <button type="button" class="hw-btn" id="yt-finish" data-td-control="extras.tab_finish">Stop &amp; transcribe</button>
+      <button type="button" class="ghost" id="yt-discard" data-td-control="extras.tab_discard">Discard</button>
     </div>
     <small role="alert" hidden></small>`;
   importer.after(box);
@@ -29,6 +34,9 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
   const guide = $(".tab-guide"), live = $(".tab-live"), open = $("a");
   const heading = $('[role="status"]');
   let active;
+  // A summary is not a button, so record the person's own toggle here. The
+  // click fires before the details element changes state.
+  $("summary").onclick = () => control("extras.tab_guide", { on: !guide.open });
 
   function release(take) {
     clearInterval(take.timer);
@@ -61,7 +69,10 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
     finish.disabled = true;
     if (take.recorder.state === "recording") take.recorder.stop();
     release(take);
-    take.timeout = setTimeout(() => reset(take, "Couldn’t finish the recording. Please try again.", "tab_failed"), 10000);
+    take.timeout = setTimeout(() => {
+      if (active === take) reportError("record", timeoutError("Tab recording did not finish"));
+      reset(take, "Couldn’t finish the recording. Please try again.", "tab_failed");
+    }, 10000);
   }
 
   discard.onclick = () => {
@@ -105,7 +116,10 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
       recorder.ondataavailable = event => {
         if (active === take && event.data.size) chunks.push(event.data);
       };
-      recorder.onerror = () => reset(take, "Couldn’t record this tab. Try another tab or paste a transcript.", "tab_failed");
+      recorder.onerror = event => {
+        if (active === take) reportError("record", event?.error ?? event);
+        reset(take, "Couldn’t record this tab. Try another tab or paste a transcript.", "tab_failed");
+      };
       recorder.onstop = () => {
         if (active !== take) return;
         if (!chunks.length) return reset(take, "No audio recorded. Play the video and try again.", "tab_failed");
@@ -127,6 +141,9 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
       take.timer = setInterval(tick, 1000);
       tick();
     } catch (err) {
+      // Keep the real name (NotAllowedError, NotFoundError, NotReadableError,
+      // NotSupportedError, TypeError) before it becomes one of two messages.
+      if (active === take) reportError("record", err);
       const denied = err?.name === "NotAllowedError";
       reset(
         take,

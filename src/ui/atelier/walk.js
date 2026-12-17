@@ -1,4 +1,5 @@
 import { copySetupText } from "../setup-copy.js";
+import { control, reportError } from "../metrics.js";
 
 const outcomes = {
   voice: ["Text to Speech", "Use your text"],
@@ -65,10 +66,12 @@ function sampleResult(article, d) {
     let timer;
     copy.onclick = async () => {
       clearTimeout(timer);
+      control("atelier.sample_copy_quote", { tool: d.id });
       try {
         await copySetupText(quote.textContent, result);
         copy.textContent = "Copied";
-      } catch {
+      } catch (err) {
+        reportError("output", err, { tool: d.id });
         const range = document.createRange();
         range.selectNodeContents(quote);
         const selection = window.getSelection();
@@ -83,6 +86,7 @@ function sampleResult(article, d) {
     const save = document.createElement("a");
     save.href = "/examples/" + (d.id === "voice" ? d.clip : "clean") + ".mp3";
     save.download = d.id === "voice" ? "tiny-radio.mp3" : "cleaned-sample.mp3";
+    save.dataset.tdControl = "atelier.sample_save";
     save.textContent = d.id === "voice" ? "Save voiceover ↓" : "Save clean audio ↓";
     result.append(save);
   }

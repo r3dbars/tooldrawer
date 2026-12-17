@@ -1,9 +1,10 @@
 import { el, line, button, save, select, scrollSafe } from "./controls.js";
-import { raster, png, readPDF } from "./local-vision.js";
+import { raster, png, readPDF, reportOnce, fault, watchSlider, tag } from "./local-vision.js";
 import { recordCaptions } from "./video.js";
 import { visualWorker, sources } from "./visual-model.js";
-import { corners, rectify } from "./board.js";
+import { corners, rectify, watchCorners, watchFinish, boardFailed } from "./board.js";
 import { claim, keep, prepare } from "./warm.js";
+import { control, modelTimer, setBackend } from "../ui/metrics.js";
 
 const note = (text) => el("span", "note", text);
 const clamp = (v) => Math.max(0, Math.min(1, v));
@@ -13,12 +14,66 @@ function surface(w, h) {
   c.height = h;
   return c;
 }
+// Model family per tool, from the fixed MODEL_IDS list. Every one runs on WebAssembly.
+export const MODEL_OF = { grab: "segment", charts: "detect", whiteboard: "detect", attention: "vision", takes: "vision" };
+const BACKEND = "wasm";
+const loads = new WeakMap();
+// Turn the worker's { load } and { fail } messages into model_load and error
+// events. A listener, so it keeps working while warm.js parks the worker.
+export function watchLoad(worker, id) {
+  const model_id = MODEL_OF[id] || "other";
+  let timer, attempt = 0, last, ready = false;
+  const state = {
+    // Loading that has not finished when the job gives up.
+    cancel() {
+      if (!ready) timer?.mark("cancelled", { tool: id });
+    },
+    // The worker crashed or never answered: name the stage it was in.
+    lost(err) {
+      try {
+        const stage = ready ? "model_infer" : !last || ["start", "cache_miss", "fetch_start"].includes(last) ? "model_fetch"
+          : last === "fetch_done" ? "model_verify" : "model_session";
+        if (timer && !ready) timer.fail(err, stage, { tool: id });
+        else reportOnce(ready ? "model_infer" : "worker", err, { tool: id, model_id, backend: BACKEND });
+        ready = true;
+      } catch {}
+    },
+  };
+  try {
+    worker.addEventListener("message", ({ data }) => {
+      try {
+        if (data?.load) {
+          if (data.load === "start") {
+            timer = modelTimer(model_id, { backend: BACKEND, attempt: Math.min(10, ++attempt) });
+            ready = false;
+          }
+          if (data.load === "session_created") setBackend(BACKEND);
+          if (data.load === "ready") ready = true;
+          last = data.load;
+          timer?.mark(data.load, { tool: id, bytes_mb: data.bytes_mb });
+        } else if (data?.fail) {
+          const { stage, ...err } = data.fail;
+          if (timer && !ready && stage !== "model_infer") timer.fail(err, stage, { tool: id });
+          else reportOnce(stage === "model_infer" ? "model_infer" : stage, err, { tool: id, model_id, backend: BACKEND, attempt });
+          if (!ready) timer = undefined;
+        }
+      } catch {}
+    });
+    loads.set(worker, state);
+  } catch {}
+  return state;
+}
 function spawn(id) {
   const url = URL.createObjectURL(
     new Blob(["(" + visualWorker.toString() + ")()"], { type: "text/javascript" }),
   );
   try {
-    return new Worker(url, { type: id === "attention" || id === "whiteboard" ? "classic" : "module" });
+    const worker = new Worker(url, { type: id === "attention" || id === "whiteboard" ? "classic" : "module" });
+    watchLoad(worker, id);
+    return worker;
+  } catch (error) {
+    reportOnce("worker", error, { tool: id, model_id: MODEL_OF[id], backend: BACKEND });
+    throw error;
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -42,7 +97,10 @@ async function session(ctx, work) {
     }
     const result = await work(async (canvas, strokes) => {
       signal.throwIfAborted();
-      const image = await createImageBitmap(canvas);
+      const image = await createImageBitmap(canvas).catch((error) => {
+        reportOnce("input_decode", error, { tool: id });
+        throw error;
+      });
       if (signal.aborted) {
         image.close();
         signal.throwIfAborted();
@@ -50,13 +108,20 @@ async function session(ctx, work) {
       let timeout, abort;
       try {
         return await new Promise((resolve, reject) => {
-          const fail = () =>
+          const fail = (cause) => {
+            // The original crash event or a timeout, before the generic message.
+            loads.get(w)?.lost(cause?.type === "error" ? cause : fault("timeout", "TimeoutError"));
             reject(Error("Local model unavailable. Check your connection or try a different browser."));
+          };
           abort = () => reject(signal.reason);
           timeout = setTimeout(fail, 90000);
           signal.addEventListener("abort", abort, { once: true });
           w.onerror = fail;
-          w.onmessage = ({ data }) => (data.error ? reject(Error(data.error)) : resolve(data.result));
+          w.onmessage = ({ data }) => {
+            // Load stages and failure details are telemetry for watchLoad, not results.
+            if (data.load || data.fail) return;
+            data.error ? reject(Error(data.error)) : resolve(data.result);
+          };
           w.postMessage({ image, id, source: sources[id], strokes }, [image]);
         });
       } finally {
@@ -67,19 +132,25 @@ async function session(ctx, work) {
     kept = !signal.aborted && keep("visual:" + id, w);
     return result;
   } finally {
-    if (!kept) w?.terminate();
+    if (!kept) {
+      if (w) loads.get(w)?.cancel();
+      w?.terminate();
+    }
   }
 }
-function saveImage(ctx, c, name = "Save PNG") {
-  return button(
-    name,
-    () =>
-      ctx.run(async (job) => {
-        const blob = await png(c);
-        job.signal.throwIfAborted();
-        save(blob, ctx.tool.id + ".png");
-      }),
-    true,
+function saveImage(ctx, c, id, name = "Save PNG") {
+  return tag(
+    button(
+      name,
+      () =>
+        ctx.run(async (job) => {
+          const blob = await png(c);
+          job.signal.throwIfAborted();
+          save(blob, ctx.tool.id + ".png");
+        }),
+      true,
+    ),
+    id,
   );
 }
 function attention(ctx, photo, values) {
@@ -101,6 +172,7 @@ function attention(ctx, photo, values) {
   opacity.value = 65;
   opacity.setAttribute("aria-label", "Heatmap strength");
   scrollSafe(opacity);
+  watchSlider(opacity, "vision.attention_strength", "attention");
   const level = note("");
   opacity.oninput = () => {
     level.textContent = "Overlay · " + opacity.value + "%";
@@ -126,7 +198,7 @@ function attention(ctx, photo, values) {
     el("strong", "", "Predicted focus · " + place),
     note("Yellow marks the strongest predicted focus. Actual viewing patterns may differ."),
     line(level, opacity),
-    line(saveImage(ctx, result)),
+    line(saveImage(ctx, result, "vision.attention_save")),
   );
 }
 function point(canvas, event) {
@@ -155,14 +227,20 @@ function grab(ctx, photo) {
     g.strokeStyle = "#ff7737";
     g.stroke();
   }
-  const download = saveImage(ctx, output, "Save transparent PNG"),
-    again = button("Choose another", () => show(false));
+  const download = saveImage(ctx, output, "vision.grab_save", "Save transparent PNG"),
+    again = tag(button("Choose another", () => show(false)), "vision.grab_again");
+  // Arrow-key moves coalesce into one event per focus visit. Never the point itself.
+  let nudges = 0;
+  pick.addEventListener("blur", () => {
+    if (nudges) control("vision.grab_nudge", { tool: "grab", count: nudges });
+    nudges = 0;
+  });
   function show(done) {
     output.classList.add("visual-grid");
     ctx.show(
       done ? output : pick,
       done ? note("Check the outline before saving.") : hint,
-      done ? line(again, download) : line(button("Select here", choose, true)),
+      done ? line(again, download) : line(tag(button("Select here", choose, true), "vision.grab_select")),
     );
     if (!done) draw();
   }
@@ -196,15 +274,18 @@ function grab(ctx, photo) {
   }
   pick.onclick = (e) => {
     [x, y] = point(pick, e);
+    if (e.isTrusted) control("vision.grab_tap", { tool: "grab" });
     choose();
   };
   pick.onkeydown = (e) => {
     if (e.key === "Enter") {
       e.preventDefault();
+      control("vision.grab_select", { tool: "grab" });
       choose();
       return;
     }
     if (!e.key.startsWith("Arrow")) return;
+    nudges++;
     e.preventDefault();
     x = clamp(x + (e.key === "ArrowLeft" ? -0.02 : e.key === "ArrowRight" ? 0.02 : 0));
     y = clamp(y + (e.key === "ArrowUp" ? -0.02 : e.key === "ArrowDown" ? 0.02 : 0));
@@ -240,6 +321,7 @@ function board(ctx, photo, values) {
     frame.append(h);
     return h;
   });
+  watchCorners(handles);
   function draw() {
     g.drawImage(photo, 0, 0);
     g.beginPath();
@@ -262,18 +344,33 @@ function board(ctx, photo, values) {
       frame,
       note("Drag the numbered corners to the board edges. Arrow keys fine-tune each corner."),
       line(
-        button(
-          "Straighten",
-          () =>
-            ctx.run(async (job) => {
-              const result = surface(1, 1);
-              const tone = select("Whiteboard finish", { clean: "Soften shadows", raw: "Original color" });
-              const render = () => rectify(photo, pts, result, tone.value === "clean");
-              render();
-              tone.onchange = render;
-              job.show(result, line(tone, button("Edit corners", adjust)), line(saveImage(ctx, result)));
-            }),
-          true,
+        tag(
+          button(
+            "Straighten",
+            () =>
+              ctx.run(async (job) => {
+                const result = surface(1, 1);
+                const tone = select("Whiteboard finish", { clean: "Soften shadows", raw: "Original color" });
+                watchFinish(tone);
+                const render = () => rectify(photo, pts, result, tone.value === "clean");
+                render();
+                tone.onchange = () => {
+                  try {
+                    render();
+                  } catch (error) {
+                    boardFailed(error);
+                    throw error;
+                  }
+                };
+                job.show(
+                  result,
+                  line(tone, tag(button("Edit corners", adjust), "board.edit_corners")),
+                  line(saveImage(ctx, result, "board.save_png")),
+                );
+              }),
+            true,
+          ),
+          "board.straighten",
         ),
       ),
     );
@@ -332,7 +429,7 @@ async function charts(ctx, file) {
             img,
             line(
               note(kind + " · Page " + num),
-              button("Save PNG", () => save(blob, name), true),
+              tag(button("Save PNG", () => save(blob, name), true), "vision.charts_save_png"),
             ),
           );
           cards.push(card);
@@ -347,7 +444,10 @@ async function charts(ctx, file) {
   if (!cards.length) throw Error("No figures found. Try a PDF with larger charts or tables.");
   const all = button("Save all as ZIP", () =>
     ctx.run(async (job) => {
-      const { zipSync } = await import("https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js");
+      const { zipSync } = await import("https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js").catch((error) => {
+        reportOnce("export", error, { tool: "charts" });
+        throw error;
+      });
       const contents = {};
       for (const [key, blob] of Object.entries(files)) {
         job.signal.throwIfAborted();
@@ -357,19 +457,28 @@ async function charts(ctx, file) {
       save(new Blob([zipSync(contents, { level: 0 })], { type: "application/zip" }), "figures.zip");
     }),
   );
+  tag(all, "vision.charts_save_zip");
   ctx.show(line(note(cards.length + " found · Check each crop"), all), ...cards);
+}
+// MediaError codes: 1 aborted, 2 network, 3 decode, 4 source not supported.
+function mediaFault(error) {
+  const code = ["unknown", "aborted", "fetch_failed", "decode_failed", "unsupported_format"][error?.code] || "unknown";
+  return { name: "MediaError", code, message: typeof error?.message === "string" ? error.message : "" };
 }
 function waitVideo(video, event, signal, action) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(fail, 12000);
+    const timer = setTimeout(() => fail("timeout"), 12000);
     function done() {
       clearTimeout(timer);
       video["on" + event] = video.onerror = null;
       signal.removeEventListener("abort", fail);
     }
-    function fail() {
+    function fail(cause) {
       done();
-      reject(Error("Video unavailable. Try a shorter MP4."));
+      const e = Error("Video unavailable. Try a shorter MP4.");
+      // The media element's own error, or a stall. Not reported when cancelled.
+      if (!signal.aborted) reportOnce("input_decode", cause === "timeout" ? fault("timeout", "TimeoutError") : mediaFault(video.error), { tool: "takes" }, e);
+      reject(e);
     }
     video["on" + event] = () => {
       done();
@@ -435,6 +544,10 @@ async function takes(ctx, file) {
     return label;
   });
   const [start, end] = fields.map((l) => l.lastChild);
+  // One event per committed edit of a range field: which field, never its value.
+  [start, end].forEach((input, index) =>
+    input.addEventListener("change", () => control("vision.takes_range", { tool: "takes", index })),
+  );
   const range = () => {
     const a = start.valueAsNumber,
       b = end.valueAsNumber;
@@ -462,6 +575,8 @@ async function takes(ctx, file) {
     video.currentTime = a;
   };
   options.onchange();
+  // Only a person's pick fires "change"; the call above does not.
+  options.addEventListener("change", () => control("vision.takes_pick", { tool: "takes", index: Number(options.value) || 0, count: ranges.length }));
   const preview = button("Preview", () =>
     ctx.run(async (job) => {
       const r = range();
@@ -470,7 +585,10 @@ async function takes(ctx, file) {
       const cancel = () => video.pause();
       job.signal.addEventListener("abort", cancel, { once: true });
       try {
-        await video.play();
+        await video.play().catch((error) => {
+          if (!job.signal.aborted) reportOnce("playback", error, { tool: "takes" });
+          throw error;
+        });
       } finally {
         job.signal.removeEventListener("abort", cancel);
       }
@@ -496,6 +614,9 @@ async function takes(ctx, file) {
       }),
     true,
   );
+  tag(preview, "vision.takes_preview");
+  tag(txt, "vision.takes_save_txt");
+  tag(exportVideo, "vision.takes_save_video");
   const trim = el("div", "visual-trim");
   trim.append(...fields);
   ctx.show(

@@ -1,3 +1,5 @@
+import { classifyError } from "../telemetry/vocab.js";
+
 // Cut near pauses so the recognizer rarely gets half a word. Keep at least
 // two seconds for the final segment and prefer the latest equally quiet gap.
 export function speechCuts(pcm, rate) {
@@ -22,4 +24,33 @@ export function speechCuts(pcm, rate) {
   }
   if (pcm.length) cuts.push(pcm.length);
   return cuts;
+}
+
+// Telemetry helpers. They only map an error to fixed labels; nothing here
+// reads audio, text or file names.
+const CACHE_CODES = new Set(["quota_exceeded", "cache_unavailable", "opfs_unavailable", "idb_failed", "storage_blocked"]);
+const VERIFY_CODES = new Set(["hash_mismatch", "size_mismatch", "truncated"]);
+const FETCH_CODES = new Set(["fetch_failed", "offline", "cors_blocked", "csp_blocked", "redirect_blocked", "connection_reset",
+  "dns_failed", "tls_failed", "stalled", "timeout", "blocked_by_client", "module_load_failed", "decompress_failed"]);
+
+// Where a speech model load failed: storage, integrity, download or session.
+export function loadFailureStage(err) {
+  const code = classifyError(err);
+  if (CACHE_CODES.has(code)) return "model_cache";
+  if (VERIFY_CODES.has(code)) return "model_verify";
+  if (FETCH_CODES.has(code) || code.startsWith("http_")) return "model_fetch";
+  return "model_session";
+}
+
+// A browser that cannot decode the audio says so in many ways. Keep the
+// original name, status and message, and settle the reason on one of the two
+// input codes so every unreadable file groups together.
+export function decodeFailure(err) {
+  const code = classifyError(err);
+  return {
+    name: err?.name,
+    message: typeof err === "string" ? err : err?.message,
+    status: err?.status,
+    code: code === "unsupported_format" || code === "not_supported" ? "unsupported_format" : "decode_failed",
+  };
 }

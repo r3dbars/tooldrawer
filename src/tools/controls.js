@@ -1,4 +1,4 @@
-import { outcome } from "../ui/metrics.js";
+import { outcome, reportError } from "../ui/metrics.js";
 import { directoryBuild } from "../edition.js";
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -143,6 +143,7 @@ export async function copyResult(text, target = "result") {
     report("copied", {target});
   } catch (err) {
     report("copy_failed", {target});
+    reportError("output", err);
     throw err;
   }
 }
@@ -202,7 +203,11 @@ export function browserLink(app, id) {
     try {
       const result = await app.openLink({ url: link.href }, { timeout: 8000 });
       if (!result.isError) return;
-    } catch { /* Sandboxes can deny navigation. Leave a selectable URL. */ }
+      reportError("host", { name: "Error", message: "open link refused", code: "host_refused" });
+    } catch (err) {
+      // Sandboxes can deny navigation. Leave a selectable URL.
+      reportError("host", err);
+    }
     const address = el("span", "note", "Copy this address into your browser. " + link.href);
     address.setAttribute("role", "status");
     address.style.userSelect = "text";

@@ -1,4 +1,4 @@
-import { metric } from "./metrics.js";
+import { control, metric, reportError } from "./metrics.js";
 import { initLogo } from "./minimal.js";
 import { initStory } from "./story.js";
 import { setupSound } from "./sfx.js";
@@ -11,7 +11,7 @@ export function initShowcase() {
   setupSound();
 
   function remember() {
-    try { localStorage.setItem("td-intro-seen", "1"); } catch {}
+    try { localStorage.setItem("td-intro-seen", "1"); } catch (err) { reportError("storage", err); }
   }
 
   let completed = false;
@@ -77,7 +77,10 @@ export function initShowcase() {
     return false;
   }
   for (const link of document.querySelectorAll('.skip, .home-mark, #story a[href="#drawer"]')) {
+    // The home mark is recorded once by its own listener below.
+    const label = link.matches(".skip") ? "extras.tour_skip" : link.matches(".home-mark") ? "" : "extras.tour_to_drawer";
     link.onclick = event => {
+      if (label) control(label);
       if (!root.dataset.arrival || event.ctrlKey || event.metaKey || event.shiftKey) return;
       event.preventDefault();
       finishTour(true, link.matches(".home-mark") ? "" : "drawer");
@@ -85,7 +88,10 @@ export function initShowcase() {
   }
   document.addEventListener("keydown", event => {
     if (!root.dataset.arrival || event.defaultPrevented || event.target.matches("input,select")) return;
-    if (event.key === "Escape" && !document.querySelector("dialog[open], #addModal.is-open")) finishTour();
+    if (event.key === "Escape" && !document.querySelector("dialog[open], #addModal.is-open")) {
+      control("extras.tour_escape");
+      finishTour();
+    }
   });
 
   function followLink() {
@@ -102,6 +108,7 @@ export function initShowcase() {
     }
   }
   document.querySelector(".home-mark").addEventListener("click", event => {
+    control("extras.home_mark");
     if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     if (location.hash) history.replaceState(null, "", location.pathname + location.search);
@@ -109,6 +116,7 @@ export function initShowcase() {
   });
   // The same Tour link also appears when the visitor scrolls into the catalog.
   document.querySelector(".tour").onclick = event => {
+    control("extras.tour_link");
     if (location.hash !== "#story" || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     followLink();

@@ -3,6 +3,7 @@ import { glyph } from "./glyph.js";
 import { shortcutsFor } from "./shortcuts.js";
 import { installFeedback } from "./feedback.js";
 import { installSkip } from "./skip.js";
+import { control } from "../metrics.js";
 export { layoutGuide } from "./guide.js";
 
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
@@ -39,6 +40,13 @@ export function install() {
   const tips = dialog.querySelector("details");
   const switcher = document.getElementById("toolSwitch");
   let items, filtered, current, source;
+  // Which tool's menu, by its fixed panel id. Never the action names or the filter text.
+  const tool = () => source?.dataset.panel;
+  const close = () => {
+    if (!dialog.open) return;
+    control("atelier.actions_close", { tool: tool() });
+    dialog.close();
+  };
 
   function select(i) {
     list.children[current]?.setAttribute("aria-selected", "false");
@@ -53,6 +61,7 @@ export function install() {
   function choose(i) {
     const action = filtered?.[i];
     if (!action || !dialog.open) return;
+    control("atelier.actions_choose", { tool: tool(), index: i + 1, count: filtered.length });
     dialog.close();
     // State can change during a download. Only run an action still available now.
     if (!source || source !== panel()) return;
@@ -138,11 +147,15 @@ export function install() {
     filter();
     input.focus();
   }
-  trigger.onclick = open;
-  dialog.querySelector("button").onclick = () => dialog.close();
+  trigger.onclick = () => {
+    open();
+    if (dialog.open) control("atelier.actions_open", { tool: tool() });
+  };
+  dialog.querySelector("button").onclick = close;
   dialog.addEventListener("click", (e) => {
-    if (e.target === dialog) dialog.close();
+    if (e.target === dialog) close();
   });
+  dialog.addEventListener("cancel", () => control("atelier.actions_close", { tool: tool() }));
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
     input.value = "";
@@ -155,7 +168,7 @@ export function install() {
     e.preventDefault();
     if (e.key === "Escape") {
       cue("close");
-      dialog.close();
+      close();
     } else if (e.key === "Enter") choose(current);
     else select(current + (e.key === "ArrowUp" ? -1 : 1));
   };
@@ -175,7 +188,10 @@ export function install() {
         return;
       e.preventDefault();
       open();
-      if (dialog.open) cue("open");
+      if (dialog.open) {
+        cue("open");
+        control("atelier.actions_shortcut", { tool: tool() });
+      }
     },
     true,
   );

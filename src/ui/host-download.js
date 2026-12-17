@@ -1,6 +1,25 @@
 // Only installed in the MCP frame. A host save shares file contents, even
 // when it posts no chat message. Never retry it without another confirmation.
 import { el, button, line, setHostSave, browserLink } from "../tools/controls.js";
+import { reportError } from "./metrics.js";
+
+// A failure with no thrown error (host refusal, missing capability) still
+// reports a fixed reason. The message is a developer constant, never a name.
+const reason = (code, message) => Object.assign(new Error(message), { code });
+// Keep the original error name and message, but name the reason when the
+// wording alone cannot tell it apart. Copy fields: DOMException getters throw
+// on a derived object.
+function because(error, code) {
+  const copy = reason(code, String(error?.message ?? error ?? ""));
+  if (typeof error?.name === "string") copy.name = error.name;
+  if (Number.isInteger(error?.status)) copy.status = error.status;
+  return copy;
+}
+// Before the host request only reading or encoding the file can fail.
+const ENCODE_CODES = { NotReadableError: "encode_failed", RangeError: "out_of_memory" };
+function failed(error) {
+  try { reportError("export", error); } catch {}
+}
 
 const elapsed = start => Math.min(86400000, Math.max(0, Math.round(performance.now() - start)));
 
@@ -76,7 +95,12 @@ export function installHostDownloads(app) {
         const area = el("textarea", "paper");
         area.setAttribute("aria-label", "Result to copy");
         area.readOnly = true;
-        area.value = await blob.text();
+        try {
+          area.value = await blob.text();
+        } catch (error) {
+          failed(error);
+          throw error;
+        }
         if (!dialog.open) return;
         content.insertBefore(area, actions);
       } else {
@@ -85,6 +109,7 @@ export function installHostDownloads(app) {
         const link = browserLink(app, id);
         link.className = "studio-btn primary";
         link.textContent = "Open tool";
+        link.setAttribute("data-td-control", "delivery.open_in_browser");
         actions.prepend(link);
         if (!app.getHostCapabilities()?.openLinks) {
           message.append(" ", link.href);
@@ -101,6 +126,7 @@ export function installHostDownloads(app) {
       close.focus();
       message.textContent = "Waiting for the chat app. The file may still save if you stop waiting.";
       const encodeStart = performance.now();
+      let sent = false;
       try {
         const resource = { uri: "file:///" + encodeURIComponent(name), mimeType: blob.type.split(";")[0] || "application/octet-stream" };
         // Preserve the CSV byte order mark for spreadsheets opened in Excel.
@@ -109,14 +135,22 @@ export function installHostDownloads(app) {
         if (!dialog.open) return;
         encode_ms = elapsed(encodeStart);
         finish("host_requested");
+        sent = true;
         const result = await app.downloadFile({ contents: [{ type: "resource", resource }] }, { signal, timeout: 60000 });
         if (!dialog.open) return;
         if (!result.isError) return dialog.close("saved");
+        // The host's own error text may quote the file name. Report a reason only.
+        failed(reason("host_refused", "Host refused the download"));
       } catch (error) {
         if (!dialog.open) return;
         if (error?.code === -32001 || /timed? ?out/i.test(error?.message)) {
+          failed(because(error, "host_timeout"));
           return fallback("timeout", "The chat app did not confirm the save. Check Downloads before retrying.");
         }
+        // Before the request, encoding failed (memory, FileReader). After it,
+        // the host rejected the call: keep its original name and message.
+        const code = !sent && ENCODE_CODES[error?.name];
+        failed(code ? because(error, code) : error);
       }
       await fallback("failed", "Download did not finish. You can try again.");
     }
@@ -132,11 +166,14 @@ export function installHostDownloads(app) {
         // before allocating that copy and offer a low-memory alternative.
         if (!isText && blob.size >= 32 * 1024 * 1024) {
           message.append(" This " + Math.ceil(blob.size / 1048576) + " MiB file needs extra memory. To save outside chat, rerun in ");
-          message.append(browserLink(app, document.querySelector("main:not([hidden])").dataset.panel), ".");
+          const large = browserLink(app, document.querySelector("main:not([hidden])").dataset.panel);
+          large.setAttribute("data-td-control", "delivery.large_file_browser");
+          message.append(large, ".");
         }
         actions.append(button("Save via chat app", download, true));
         finish("dialog_opened");
       } else {
+        failed(reason("host_unsupported", "Host cannot download files"));
         await fallback("unsupported", "This chat cannot save files.");
       }
       await closed;

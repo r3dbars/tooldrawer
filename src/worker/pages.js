@@ -650,7 +650,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
     `
     <p class="eyebrow">Privacy Policy</p>
     <h1>What stays on your device?</h1>
-    <p class="lead">Effective December 11, 2026. ToolDrawer processes files you choose inside a tool on your device. Chat messages and remote tool calls travel over the network.</p>
+    <p class="lead">Effective December 17, 2026. ToolDrawer processes files you choose inside a tool on your device. Chat messages and remote tool calls travel over the network.</p>
 
     <div class="callout">
       <p><strong>For sensitive material,</strong> open a tool directly in your browser and paste text or choose a file there. Anything you attach or type in chat already goes to your chat provider.</p>
@@ -661,12 +661,13 @@ export const renderPrivacyPage = makeOriginPageRenderer({
 
     <h3>Chat card diagnostics</h3>
     <p>Cards that receive a reporting ticket start with basic diagnostics on unless your browser signals Global Privacy Control or Do Not Track. Open Card diagnostics at the top of the card to turn reporting off for that card. A new card starts separately.</p>
-    <p>Cloudflare forwards tool and device categories, approximate memory and processor capacity where available, GPU API availability, app build, connection and visibility changes, run outcomes, playback position, speed and controls, audio duration, model loading, performance, errors and save status to PostHog and error categories to Sentry. Random IDs group events within this card. Basic diagnostics exclude chat request IDs, text, filenames, audio and file contents.</p>
+    <p>Cloudflare forwards tool and device categories, the host app and OS major version, approximate memory and processor capacity where available, GPU API availability, app build, connection and visibility changes, card start-up and connection steps, run outcomes, playback position, speed and controls, audio duration, model loading stages and timings, performance, error types with a fixed error code and save status to PostHog and error categories to Sentry. Random IDs group events within this card. Basic diagnostics exclude error messages, button names, chat request IDs, text, filenames, audio and file contents.</p>
     <h3 id="usage">Optional usage and error reports</h3>
-    <p>When enabled, ToolDrawer sends page and tool visits, tab visibility, connection changes, button actions, file selections, drops, paste and edit activity, feedback, coarse device, browser and return-day buckets, app build, model settings, experiment variant, audio duration, playback controls, timings, delivery gaps, device pressure, local quality counts (never inputs), error categories and save outcomes through Cloudflare to PostHog and Sentry. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
+    <p>When enabled, ToolDrawer sends page and tool visits, tab visibility, connection changes, which buttons and controls you use, file selections, drops, paste and edit activity, feedback, coarse device, browser, OS major version, host app and return-day buckets, app build, model settings, model loading stages and timings, experiment variant, audio duration, playback controls, timings, delivery gaps, device pressure, local quality counts (never inputs) and save outcomes through Cloudflare to PostHog and Sentry. Controls are named by fixed labels, never by their text. Edits are sent as character counts only. Errors include the error type, a fixed error code and the error message with links, paths, emails, numbers and quoted text removed. An opt-in version stored in this browser prevents reports from an earlier consent period from resuming. Reports exclude inputs, file contents, names, drafts, chat arguments and full URLs. No advertising or session recording.</p>
     <label><input id="usage-choice" type="checkbox"> Share usage and error reports in this browser</label>
     <p id="usage-state" role="status"></p>
-    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. A random visit ID in tab storage groups activity. Turn this off to stop future reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy. Some hosts prevent reporting.</p>
+    <p>Your choice stays on this browser, with only the last active UTC day stored locally for return-day buckets. A random visit ID in tab storage groups activity. Turn this off to stop future reports and clear that local day. Detailed card reports require a separate opt-in under Device &amp; privacy and include the same details for that card. Some hosts prevent reporting.</p>
+    <p id="diagnostics-log">The Diagnostics log under Device &amp; privacy in a card lists recent events and errors from this page. It stays on your device and is never sent. Copy log puts it on your clipboard, so you decide whether to share it with support. On the website, add <code>?td_debug=1</code> to a page address to show the same log and mark this browser’s reports as debug reports. It does not turn reports on. <code>?td_debug=0</code> turns it off.</p>
     <script>
       (() => {
         const box = document.getElementById("usage-choice"), key = "td-metrics-v1";
@@ -711,7 +712,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
 
     <h2>8. Infrastructure</h2>
     <p>The static web shell and stateless MCP endpoint (<code>`,
-    `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database.</p>
+    `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report or caption lookup fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, and counts rejected reports by reason. These records never include the address, query, request content or error message.</p>
 
     <h2>9. Contact</h2>
     <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>

@@ -1,6 +1,7 @@
 import { transcribe as transcriptIcon } from "./atelier/icons.json";
 import { browseTools } from "./browse-tools.js";
-import { opened, startMetrics, metric, outcome, reporting } from "./metrics.js";
+import { opened, startMetrics, metric, outcome, reporting, reportError, control, panelEvent } from "./metrics.js";
+import { classifyError } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { assetBase } from "../tools/asset-base.js";
 import { remember } from "./recent-tools.js";
@@ -74,6 +75,12 @@ const toolIcon = id => {
   return `<img alt="" width="64" height="64" loading="lazy" decoding="async" src="${src}">`;
 };
 
+// Telemetry for the shell. Fixed labels only; reportError and control never throw.
+// A lazy chunk that fails to import is a network failure; anything else that
+// rejects while restoring a handoff or clearing storage is a storage failure.
+const loadStage = (err, other = "ui") => classifyError(err) === "module_load_failed" ? "network" : other;
+const lazyFailed = (tool, other = "network") => (err) => reportError(loadStage(err, other), err, tool ? { tool } : {});
+
 const escapeHtml = (s) =>
   String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -86,11 +93,13 @@ function setBusy(on) {
 }
 
 async function copyText(text) {
+  let clipboardError;
   try {
     await navigator.clipboard.writeText(text);
     return true;
-  } catch {
+  } catch (err) {
     // Fall through to the legacy path (non-secure contexts, some iframes).
+    clipboardError = err;
   }
   try {
     const ta = document.createElement("textarea");
@@ -101,8 +110,10 @@ async function copyText(text) {
     ta.select();
     const ok = document.execCommand("copy");
     ta.remove();
+    if (!ok) reportError("ui", clipboardError, { tool: state.activeTab });
     return ok;
-  } catch {
+  } catch (err) {
+    reportError("ui", clipboardError || err, { tool: state.activeTab });
     return false;
   }
 }
@@ -114,7 +125,8 @@ async function refreshCacheInfo() {
     const mb = (est.usage || 0) / 1e6;
     cacheInfoEl.textContent =
       mb < 1 ? "Local cache: empty" : mb >= 1000 ? `Local cache: ${(mb / 1000).toFixed(1)} GB` : `Local cache: ${mb.toFixed(0)} MB`;
-  } catch {
+  } catch (err) {
+    reportError("storage", err);
     cacheInfoEl.textContent = "Local cache";
   }
 }
@@ -138,7 +150,8 @@ async function sendSilentContext({ summary, structured }) {
     }, { timeout: 15000 });
     report(result.isError ? "context_failed" : "context_sent");
     return !result.isError;
-  } catch {
+  } catch (err) {
+    reportError("host", err, { tool: state.activeTab });
     report("context_failed");
     return false;
   }
@@ -169,7 +182,8 @@ function syncUrl(tabId) {
     const next = (directoryBuild ? "/claude" : "") + def.path + (qs ? `?${qs}` : "") + hash;
     const cur = window.location.pathname + window.location.search + window.location.hash;
     if (next !== cur) history.pushState(null, "", next);
-  } catch {
+  } catch (err) {
+    reportError("ui", err, { tool: tabId });
     // Sandboxed contexts can refuse history writes. Routing still works in memory.
   }
 }
@@ -204,7 +218,7 @@ function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
         state.pendingTab = null;
         setActiveTab(tabId, playSound, { updateUrl });
       }
-    }).catch(() => {});
+    }).catch(lazyFailed(tabId, "ui"));
     return;
   }
   state.pendingTab = null;
@@ -328,7 +342,7 @@ function ensureTool(id) {
           }
           else target.applyInput(payload);
         };
-        if (!toolById(id)?.mount && !state.mountedTools.has(id)) loadTool(id).then(finish, () => {});
+        if (!toolById(id)?.mount && !state.mountedTools.has(id)) loadTool(id).then(finish, lazyFailed(id));
         else finish();
       },
       onOpenInVoice: !toolById("voice") ? null : (text) => {
@@ -338,7 +352,7 @@ function ensureTool(id) {
           state.mountedTools.get("voice")?.applyInput?.({ text });
           document.getElementById("v-playBtn")?.focus();
         };
-        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, () => {});
+        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice"));
         else finish();
       },
       isConnected: canSendContext,
@@ -349,6 +363,7 @@ function ensureTool(id) {
     state.mountedTools.set(id, instance);
     return instance;
   } catch (error) {
+    reportError("ui", error, { tool: id });
     panel.remove();
     throw error;
   }
@@ -391,12 +406,12 @@ function applyQueryPrefill(route) {
       setActiveTab("voice", false, { updateUrl: false });
       ensureTool("voice")?.applyInput?.(args);
     };
-    if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, () => {});
+    if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice"));
     else finish();
     return;
   }
   const applyVoice = () => ensureTool("voice")?.applyInput?.(args);
-  if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(applyVoice, () => {});
+  if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(applyVoice, lazyFailed("voice"));
   else applyVoice();
 }
 
@@ -410,6 +425,7 @@ const hasVoiceModes = drawerTool("voice") && drawerTool("audiobook");
 for (const button of voiceModes.children) {
   button.onclick = (event) => {
     if (button.dataset.voiceMode === state.activeTab) return;
+    control("app.voice_mode", { tool: button.dataset.voiceMode });
     state.chosePanel = true;
     state.panelRevision = (state.panelRevision || 0) + 1;
     setActiveTab(button.dataset.voiceMode, false);
@@ -467,7 +483,7 @@ function loadSearch() {
   if (typeof __SITE_BUILD__ === "undefined" || !state.loadSiteSearch || searchSite || searchPending) return;
   searchPending = state.loadSiteSearch().then(({ findTools }) => {
     searchSite = findTools;
-  }).catch(() => { /* Offline: use registry search. */ }).then(() => {
+  }).catch(err => { /* Offline: use registry search. */ reportError("network", err); }).then(() => {
     searchPending = null;
     if (state.drawerOpen && state.drawerQuery.trim()) {
       state.drawerKb = 0;
@@ -621,7 +637,7 @@ function openDrawer(opener = document.activeElement) {
         syncDrawerCats();
         renderDrawerList();
       }
-    }).catch(() => {});
+    }).catch(lazyFailed());
   }
   state.drawerLastFocus = opener;
   state.drawerQuery = "";
@@ -692,31 +708,37 @@ function closeDrawer({ restoreFocus = true, focusSwitcher = false } = {}) {
 
 const ownedCaches = new Set(["kokoro-voices", "transformers-cache", "tooldrawer-sample-v1", "tooldrawer-compact-v1"]);
 
-async function clearDownloads(control) {
+// Shared by the web header button and the library's Device & privacy button,
+// so the app.clear_cache control is counted here once for either.
+async function clearDownloads(button) {
   if (state.mountedTools.get("voice")?.hasAudioWork() &&
-      !window.confirm("Clear downloaded models and discard Text to Speech audio? Save any WAV you want to keep first. Models will download again when needed.")) return;
+      !window.confirm("Clear downloaded models and discard Text to Speech audio? Save any WAV you want to keep first. Models will download again when needed.")) {
+    control("app.clear_cache_cancel");
+    return;
+  }
+  control("app.clear_cache");
   tick(true);
-  const label = control.textContent;
-  control.disabled = true;
-  control.textContent = "Clearing…";
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Clearing…";
   try {
     let denied = false;
     const deletion = (async () => {
       const names = (await caches.keys()).filter(name => ownedCaches.has(name));
       await Promise.all(names.map(name => caches.delete(name)));
-    })().catch(() => { denied = true; });
+    })().catch(err => { denied = true; reportError("storage", err); });
     for (const tool of state.mountedTools.values()) tool.clearCache?.(deletion);
     await Promise.all([
       deletion,
-      import("./handoff.js").then(m => m.takeAudio(null, true)).catch(() => {}),
-      import("./clear-ocr.js").then(m => m.clearOCR()).catch(() => { denied = true; }),
+      import("./handoff.js").then(m => m.takeAudio(null, true)).catch(lazyFailed(null, "storage")),
+      import("./clear-ocr.js").then(m => m.clearOCR()).catch(err => { denied = true; lazyFailed(null, "storage")(err); }),
     ]);
     await refreshCacheInfo();
     metric("action_taken", denied ? "cache_failed" : "cache_clear");
     return denied ? "Cache unavailable here." : "Cleared. Models download again when needed.";
   } finally {
-    control.textContent = label;
-    control.disabled = false;
+    button.textContent = label;
+    button.disabled = false;
   }
 }
 
@@ -734,7 +756,7 @@ function showLibrary() {
   if (!home) {
     const lib = getLibrary();
     if (!lib) {
-      loadLibrary().then(() => showLibrary()).catch(() => {});
+      loadLibrary().then(() => showLibrary()).catch(lazyFailed("home"));
       return;
     }
     const panel = document.createElement("main");
@@ -794,7 +816,10 @@ function setupDrawer() {
   drawerSheet.tabIndex = -1;
   renderDrawerCats();
 
+  drawerBrowse.addEventListener("click", () => control("app.drawer_browse"));
+
   switchBtn.addEventListener("click", () => {
+    control("app.switcher", { on: !state.drawerOpen });
     if (state.drawerOpen) closeDrawer();
     else openDrawer(switchBtn);
   });
@@ -818,7 +843,7 @@ function setupDrawer() {
           syncDrawerCats();
           renderDrawerList();
         }
-      }).catch(() => {});
+      }).catch(lazyFailed());
     }
     state.drawerKb = 0;
     syncDrawerCats();
@@ -827,17 +852,22 @@ function setupDrawer() {
 
   drawerEl.addEventListener("click", (e) => {
     if (e.target === drawerEl || e.target.closest("[data-close-drawer]")) {
+      control("app.drawer_close");
       closeDrawer();
       return;
     }
     const item = e.target.closest("button.dr-item[data-tool]");
     if (item) {
+      // Row position and list size only. Enter in search reaches here too.
+      control("app.drawer_tool", { tool: item.dataset.tool, index: Number(item.dataset.i),
+        count: drawerList.querySelectorAll("button.dr-item[data-tool]").length });
       chooseTool(item.dataset.tool);
       return;
     }
     const cat = e.target.closest("button[data-cat]");
     if (cat) {
       if (cat.dataset.cat !== state.drawerCat) {
+        control("app.drawer_category", { index: [...drawerCats.querySelectorAll("button[data-cat]")].indexOf(cat) });
         tick(true);
         state.drawerCat = cat.dataset.cat;
         state.drawerKb = 0;
@@ -847,6 +877,7 @@ function setupDrawer() {
       return;
     }
     if (e.target.closest("[data-drawer-reset]")) {
+      control("app.drawer_show_all");
       tick(true);
       state.showAll = true;
       resetDrawerFilters();
@@ -881,6 +912,7 @@ function setupDrawer() {
         if (e.key === "Escape" || isK) {
           e.preventDefault();
           e.stopPropagation();
+          control("app.drawer_close");
           closeDrawer();
           return;
         }
@@ -925,6 +957,7 @@ function setupDrawer() {
       if (isTextEntry(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
+      control("app.switcher_key", { on: true });
       openDrawer();
     },
     true
@@ -970,12 +1003,13 @@ function setupPageDrop() {
     const file = e.dataTransfer?.files?.[0];
     if (!file) return;
     const active = state.mountedTools.get(state.activeTab);
+    control("app.page_drop", { tool: active?.acceptFiles ? state.activeTab : "transcribe", count: e.dataTransfer.files.length });
     if (active?.acceptFiles) return active.acceptFiles([...e.dataTransfer.files]);
     const finish = () => {
       if (state.activeTab !== "transcribe") setActiveTab("transcribe", true);
       state.mountedTools.get("transcribe")?.transcribeFile?.(file);
     };
-    if (!toolById("transcribe")?.mount && !state.mountedTools.has("transcribe")) loadTool("transcribe").then(finish, () => {});
+    if (!toolById("transcribe")?.mount && !state.mountedTools.has("transcribe")) loadTool("transcribe").then(finish, lazyFailed("transcribe"));
     else finish();
   });
   window.addEventListener("blur", hide);
@@ -997,7 +1031,10 @@ function setupStandalone(installAddDialog) {
     // A detached MCP resource opened as its own document uses the web setup.
     for (const button of document.querySelectorAll("[data-open-add]")) {
       button.removeAttribute("aria-haspopup");
-      button.onclick = () => location.assign(FALLBACK_ORIGIN + "/#add");
+      button.onclick = () => {
+        control("app.add_open");
+        location.assign(FALLBACK_ORIGIN + "/#add");
+      };
     }
   }
   setupPageDrop();
@@ -1008,6 +1045,7 @@ function setupStandalone(installAddDialog) {
     const tool = link?.origin === location.origin && toolByPath(link.pathname);
     if (!tool) return;
     event.preventDefault();
+    control("app.guide_link", { tool: tool.id });
     setActiveTab(tool.id);
     window.scrollTo(0, 0);
     switchBtn.focus({ preventScroll: true });
@@ -1028,9 +1066,12 @@ function setupStandalone(installAddDialog) {
   if (token !== null && state.activeTab === "transcribe") {
     const tool = state.mountedTools.get("transcribe");
     window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    import("./handoff.js").then(m => m.pickupAudioHandoff(token, state, tool)).catch(() => tool?.handoffFailed());
+    import("./handoff.js").then(m => m.pickupAudioHandoff(token, state, tool)).catch(err => {
+      lazyFailed("transcribe", "storage")(err);
+      tool?.handoffFailed();
+    });
   } else {
-    const sweep = () => void import("./handoff.js").then(m => m.takeAudio()).catch(() => {});
+    const sweep = () => void import("./handoff.js").then(m => m.takeAudio()).catch(lazyFailed(null, "storage"));
     if (typeof requestIdleCallback === "function") requestIdleCallback(sweep, { timeout: 2500 });
     else setTimeout(sweep, 1500);
   }
@@ -1083,7 +1124,15 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   const tabHint = embedded && (new URLSearchParams(location.search).get("tab") || (typeof globalThis.__TD_TAB__ === "string" && globalThis.__TD_TAB__));
   const hinted = tabHint && toolById(tabHint);
   const route = embedded ? { id: hinted ? hinted.id : TOOL_REGISTRY[0].id } : initialTab();
-  await loadTool(route.id);
+  try {
+    await loadTool(route.id);
+  } catch (err) {
+    reportError(loadStage(err, "network"), err, { tool: route.id });
+    throw err;
+  }
+  // A panel bundle opened as its own document (not framed by a host) runs the
+  // web shell. Restricted vs full is decided by the host handshake elsewhere.
+  if (typeof __SITE_BUILD__ === "undefined" && app && !embedded) panelEvent("mode", { mode: "standalone" });
   setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
   state.activeTab = route.id;
   setActiveTab(route.id, false, { updateUrl: false });
@@ -1096,6 +1145,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
     if (event.target.closest?.('input,textarea,[contenteditable]')) return;
     if (state.modalOpen || state.drawerOpen || document.querySelector("dialog[open]") || !files.length || !toolById(state.activeTab)?.accept?.includes("image/")) return;
     event.preventDefault();
+    control("app.page_paste", { tool: state.activeTab, count: files.length });
     state.mountedTools.get(state.activeTab)?.acceptFiles(files);
   });
   setupDrawer();
@@ -1106,6 +1156,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
     home.className = "brand";
     home.type = "button";
     home.setAttribute("aria-label", "Open ToolDrawer home");
+    home.dataset.tdControl = "app.home";
     home.title = "All tools, favorites and recent tools";
     home.append(...brand.childNodes);
     brand.replaceWith(home);
@@ -1123,6 +1174,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
       libraryBtn.className = "dr-library";
       libraryBtn.textContent = "Library";
       libraryBtn.setAttribute("aria-label", "Open ToolDrawer home library");
+      libraryBtn.dataset.tdControl = "app.library";
       libraryBtn.onclick = home.onclick;
       drawerSearchBox.after(libraryBtn);
     }

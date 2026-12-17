@@ -32,6 +32,8 @@ async function renderDocument(content) {
   content.slice(1).forEach((text, i) => g.fillText(text, 56, 220 + i * 76));
   return png(canvas, true);
 }
+// Keep the HTTP status on the error so a failed sample is classified (http_404, http_5xx).
+const unavailable = (res) => Object.assign(new Error("Sample unavailable. Choose a file instead."), { status: res.status });
 export async function examples(id, ctx) {
   if (id === "audiobook") return [new File([story], "The dunes.txt", { type: "text/plain" })];
   if (id === "redact")
@@ -83,7 +85,7 @@ export async function examples(id, ctx) {
     { "clean-audio": "original.mp3", cutout: "daisy.png", upscale: "butterfly.png" }[id];
   if (showcase) {
     const res = await fetch("/examples/" + showcase, { signal: ctx.signal });
-    if (!res.ok) throw new Error("Sample unavailable. Choose a file instead.");
+    if (!res.ok) throw unavailable(res);
     const blob = await res.blob();
     return [new File([blob], showcase, { type: blob.type })];
   }
@@ -94,7 +96,7 @@ export async function examples(id, ctx) {
     id === "charts" ? "examples/report.pdf" : id === "whiteboard" ? "examples/board.webp" :
     id === "cutout" ? "art/drawer.webp" : id === "clean-audio" ? "examples/street.m4a" : "examples/story.mp4";
   const res = await fetch(assetBase + "/" + path, { signal: ctx.signal });
-  if (!res.ok) throw new Error("Sample unavailable. Choose a file instead.");
+  if (!res.ok) throw unavailable(res);
   let blob = await res.blob();
   if (id === "cutout") {
     const pic = await createImageBitmap(blob);

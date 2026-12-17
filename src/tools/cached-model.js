@@ -1,11 +1,24 @@
 // Only public, pinned model assets. Use the same keys as the model libraries
 // so the web and embedded loaders can share a copy within a storage partition.
-export async function cachedModel(key, integrity, size, signal, load, bucket = "tooldrawer-compact-v1") {
+//
+// `note` (optional) receives bounded {type:"td"} notes in the shape engine.js
+// forwards: a cache_hit or cache_miss mark and storage errors this function
+// swallows. No imports, so a worker can pass `m => self.postMessage(m)`.
+export async function cachedModel(key, integrity, size, signal, load, bucket = "tooldrawer-compact-v1", note) {
   signal?.throwIfAborted();
+  const tell = stage => { try { note?.({ type: "td", kind: "model_load", stage, fields: {} }); } catch {} };
+  const failed = (stage, error, code) => {
+    try {
+      note?.({ type: "td", kind: "error", stage, fields: {}, err: {
+        name: typeof error?.name === "string" ? error.name.slice(0, 40) : "Error",
+        code: error?.name === "QuotaExceededError" ? "quota_exceeded" : code,
+        msg: String(error?.message ?? "").slice(0, 200) } });
+    } catch {}
+  };
   let cache;
   try {
     if (globalThis.crypto?.subtle) cache = await globalThis.caches?.open(bucket);
-  } catch { /* Sandboxed cards may deny even the getter. */ }
+  } catch (error) { failed("model_cache", error, "cache_unavailable"); /* Sandboxed cards may deny even the getter. */ }
   async function download() {
     signal?.throwIfAborted();
     const bytes = await load();
@@ -23,9 +36,10 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
       if (hit.ok && bytes.length === size) {
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
         if ("sha256-" + btoa(String.fromCharCode(...hash)) === integrity) return bytes;
-      }
+        failed("model_verify", { message: "Cached model failed its checksum" }, "hash_mismatch");
+      } else failed("model_verify", { message: "Cached model has an unexpected size" }, "size_mismatch");
       await cache.delete(key);
-    } catch { /* A broken entry must not prevent a fresh load. */ }
+    } catch (error) { failed("model_cache", error, "cache_unavailable"); /* A broken entry must not prevent a fresh load. */ }
   }
 
   // The loader verifies downloaded bytes via native fetch integrity or a
@@ -34,12 +48,13 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
     const bytes = await download();
     try {
       await cache.put(key, new Response(bytes, { headers: { "Content-Length": String(size) } }));
-    } catch { /* A full disk must not block inference. */ }
+    } catch (error) { failed("model_cache", error, "cache_unavailable"); /* A full disk must not block inference. */ }
     return bytes;
   }
 
   const hit = await read();
   signal?.throwIfAborted();
+  tell(hit ? "cache_hit" : "cache_miss");
   if (hit) return hit;
   // Two cards opening concurrently should download once. A denied lock
   // falls back to an ordinary load, never retry an error from the loader.
@@ -62,13 +77,14 @@ export async function cachedModel(key, integrity, size, signal, load, bucket = "
   return fill();
 }
 
-export function modelBytes(url, sha, size, signal) {
+export function modelBytes(url, sha, size, signal, note) {
   const integrity = "sha256-" + btoa(String.fromCharCode(...sha.match(/../g).map(x => parseInt(x, 16))));
   return cachedModel(url, integrity, size, signal, async () => {
     const response = await fetch(url, {
       integrity, credentials: "omit", referrerPolicy: "no-referrer", signal,
     });
-    if (!response.ok) throw Error("Model download failed");
+    // The status tells a refused download from a lost connection.
+    if (!response.ok) throw Object.assign(Error("Model download failed"), { status: response.status });
     return new Uint8Array(await response.arrayBuffer());
-  });
+  }, undefined, note);
 }

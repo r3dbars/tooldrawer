@@ -1,6 +1,11 @@
 import { el, button, line, editor, actions, select } from "./controls.js";
 import { scanFiles } from "./local-vision.js";
 import { infer } from "./inference.js";
+import { editSession } from "./quote-review.js";
+import { control } from "../ui/metrics.js";
+
+// A fixed reason the collector can group by. The message stays the person's guidance.
+const failure = (message, code) => Object.assign(new Error(message), { code });
 
 export const samples = {
   cluster: [[
@@ -35,7 +40,7 @@ const dot = (a, b) => {
   return s;
 };
 export function passages(text) {
-  if (text.length > 60000) throw Error("Choose an excerpt under 60,000 characters.");
+  if (text.length > 60000) throw failure("Choose an excerpt under 60,000 characters.", "too_large");
   const rows = [];
   let section = "";
   for (const [index, line] of text.split(/\r?\n/).entries()) {
@@ -49,7 +54,8 @@ export function passages(text) {
       section = value;
     rows.push({ n: index + 1, value, section });
   }
-  if (!rows.length || rows.length > 300) throw Error("Use 1 to 300 nonempty lines at a time.");
+  if (!rows.length || rows.length > 300)
+    throw failure("Use 1 to 300 nonempty lines at a time.", rows.length ? "too_large" : "empty_input");
   return rows;
 }
 
@@ -124,10 +130,10 @@ export function rankedLines(rows, vectors, limit) {
 
 async function read(ctx, file) {
   const pages = [];
-  if (file.size > 32e6) throw Error("Choose a file under 32 MB.");
+  if (file.size > 32e6) throw failure("Choose a file under 32 MB.", "too_large");
   await scanFiles(ctx, [file], ({ text }) => pages.push(text));
   const value = pages.join("\n\n");
-  if (!value.trim()) throw Error("No readable text. Paste your text instead.");
+  if (!value.trim()) throw failure("No readable text. Paste your text instead.", "empty_input");
   return value;
 }
 function field(label, value) {
@@ -157,14 +163,23 @@ export async function openReview(ctx, file, example) {
   const result = el("section", "review-result");
   const go = button(
     compare ? "Compare versions" : thread ? "Find excerpts" : "Check names",
-    () => ctx.run(analyze),
+    () => {
+      control("documents.review_run", { count: first.value.length && first.value.split("\n").length });
+      ctx.run(analyze);
+    },
     true,
   );
   function reset() {
     result.replaceChildren();
     go.disabled = !second.value.trim() || !first.value.trim();
   }
-  first.oninput = second.oninput = budget.onchange = reset;
+  first.oninput = second.oninput = reset;
+  budget.onchange = (e) => {
+    if (e?.isTrusted) control("documents.review_budget", { count: Number(budget.value) });
+    reset();
+  };
+  editSession(first, "documents.review_source_edit");
+  editSession(second, "documents.review_second_edit");
   reset();
   const nodes = [el("strong", "", compare ? "Original" : "Source text"), first];
   if (compare) {
@@ -183,10 +198,9 @@ export async function openReview(ctx, file, example) {
           reset();
         });
     };
-    nodes.push(
-      pick,
-      button("Choose a revision", () => pick.click()),
-    );
+    const choose = button("Choose a revision", () => pick.click());
+    choose.dataset.tdControl = "documents.review_pick_revision";
+    nodes.push(pick, choose);
   }
   nodes.push(el("strong", "", prompt), second);
   if (thread) nodes.push(budget);
@@ -214,7 +228,10 @@ export async function openReview(ctx, file, example) {
         const box = el("input");
         box.type = "checkbox";
         box.checked = selected.has(i);
-        box.onchange = refresh;
+        box.onchange = (e) => {
+          if (e?.isTrusted) control("documents.review_line_toggle", { on: box.checked, index: i + 1, count: a.length });
+          refresh();
+        };
         label.append(box, el("span", "", "L" + n + " · " + value));
         details.append(label);
         return box;

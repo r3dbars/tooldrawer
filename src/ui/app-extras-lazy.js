@@ -1,3 +1,7 @@
+import { reportError } from "./metrics.js";
+
+// Report a failed chunk load with its real error, then reject as before.
+const failed = err => { reportError("network", err); throw err; };
 let intentMod = null;
 let intentP = null;
 let libFn = null;
@@ -13,10 +17,10 @@ export function loadIntentHelpers() {
     intentFor: a.intentFor,
     fallbackTools: a.fallbackTools,
     workflowIntent: b.workflowIntent,
-  })));
+  }), failed));
 }
 export function getLibrary() { return libFn; }
 export function loadLibrary() {
   if (libFn) return Promise.resolve(libFn);
-  return (libP ??= import("./library.js").then(m => (libFn = m.library)));
+  return (libP ??= import("./library.js").then(m => (libFn = m.library), failed));
 }

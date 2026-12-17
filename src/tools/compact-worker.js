@@ -5,6 +5,8 @@ export function compactWorker() {
   let loaded;
   self.onmessage = async ({ data: { type, input, prepare } }) => {
     const tell = (status, fraction) => self.postMessage({ status, fraction });
+    // Where a failure happened, for telemetry. ERROR_STAGES values only.
+    let stage = "model_fetch";
     try {
       const cdn = "https://cdn.jsdelivr.net/npm/";
       const [repo, revision, path] = {
@@ -50,7 +52,7 @@ export function compactWorker() {
         } catch {}
         if (prepare) throw Error("Not cached");
         const response = await fetch(url, { credentials: "omit" });
-        if (!response.ok) throw Error("Download unavailable. Check your connection and try again.");
+        if (!response.ok) throw Object.assign(Error("Download unavailable. Check your connection and try again."), { status: response.status });
         const bytes = await response.arrayBuffer();
         if (cache)
           try {
@@ -88,6 +90,7 @@ export function compactWorker() {
         });
       }
       if (prepare) return;
+      stage = "model_infer";
       const { ort, session, tokenizer, labels } = model;
       if (type === "upscale") {
         // The graph fixes the input at 224 square. Replicate the outer edge
@@ -208,7 +211,10 @@ export function compactWorker() {
       }
       self.postMessage({ result });
     } catch (e) {
-      if (!prepare) self.postMessage({ error: e.message || "The model could not start on this device." });
+      if (!prepare) self.postMessage({
+        error: e.message || "The model could not start on this device.",
+        errorStage: stage, errorStatus: Number.isInteger(e?.status) ? e.status : undefined,
+      });
     }
   };
 }

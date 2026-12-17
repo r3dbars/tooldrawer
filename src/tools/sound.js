@@ -9,7 +9,7 @@ import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
 import { shortenPauses } from "./pauses.js";
-import { outcome } from "../ui/metrics.js";
+import { outcome, reportError, modelTimer } from "../ui/metrics.js";
 import { actionKey } from "../ui/components/controls.js";
 
 function arrows(group, back = "ArrowUp", forward = "ArrowDown") {
@@ -35,9 +35,13 @@ function seekTo(media, time) {
 }
 function play(media) {
   media.play().catch((e) => {
-    if (e.name !== "AbortError") media.controls = true;
+    if (e.name === "AbortError") return;
+    media.controls = true;
+    reportError("playback", e);
   });
 }
+const CLEAN = "clean-audio";
+const since = (start) => Math.round(performance.now() - start);
 function clearMedia(output) {
   for (const media of output.querySelectorAll("audio,video")) {
     media.onended = null;
@@ -103,26 +107,51 @@ function comparison(ctx, player, clean, original) {
         });
       },
     };
-  } catch {
+  } catch (error) {
     // Some chat hosts allow native playback only.
+    reportError("playback", error, { tool: CLEAN, fallback: true });
     audio?.close();
   }
 }
 export async function mono(file, rate) {
   const decoder = new OfflineAudioContext(1, 1, rate);
-  let buffer;
+  let buffer, data;
   try {
-    buffer = await decoder.decodeAudioData(await file.arrayBuffer());
-  } catch {
+    data = await file.arrayBuffer();
+    buffer = await decoder.decodeAudioData(data);
+  } catch (error) {
+    // Report the browser's own error before replacing it with the readable one.
+    reportError(data ? "input_decode" : "input_read", error);
     throw new DOMException("No readable audio track. Try WAV, MP3 or a video with AAC audio.", "EncodingError");
   }
-  return mixMono(buffer);
+  try {
+    return mixMono(buffer);
+  } catch (error) {
+    reportError("input_decode", error);
+    throw error;
+  }
 }
-let noiseModel;
+let noiseModel, firstDenoise = false;
+// The module fetch is the download; Rnnoise.load() compiles and starts the bundled Wasm.
 async function loadNoiseModel() {
   const url = "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js";
-  const { Rnnoise } = await import(url);
-  return Rnnoise.load();
+  const timer = modelTimer("denoise", { backend: "wasm" });
+  let stage = "model_fetch";
+  try {
+    timer.mark("start", { tool: CLEAN });
+    timer.mark("fetch_start");
+    const { Rnnoise } = await import(url);
+    timer.mark("fetch_done");
+    stage = "model_session";
+    const model = await Rnnoise.load();
+    timer.mark("session_created");
+    timer.done();
+    firstDenoise = true;
+    return model;
+  } catch (error) {
+    timer.fail(error, stage, { tool: CLEAN });
+    throw error;
+  }
 }
 // Let the page draw and take input, then carry on at once. A chained setTimeout(0) waits at least
 // 4 ms after a few rounds (far longer in a hidden tab), which made long files take half as long
@@ -142,6 +171,9 @@ async function denoise(ctx, pcm, model) {
   // Work in slices of a few milliseconds and let the page run between them: the panel shares its
   // thread with the page around it (a scroll, a story), which must not stall while it works.
   let slice = performance.now();
+  // Time the first frame after a fresh load on its own, apart from decoding the file.
+  let first = firstDenoise ? modelTimer("denoise", { backend: "wasm" }) : null;
+  firstDenoise = false;
   try {
     // Pinned Shiguredo 2025.1.5 delays speech by 960 samples at 48 kHz.
     // Process two padded frames so the final syllable survives at EOF.
@@ -152,6 +184,10 @@ async function denoise(ctx, pcm, model) {
       for (let j = 0; j < read; j++) frame[j] = (pcm[i + j] || 0) * 32768;
       if (read < size) frame.fill(0, Math.max(0, read));
       state.processFrame(frame);
+      if (first) {
+        first.mark("first_infer", { tool: CLEAN });
+        first = null;
+      }
       if (i >= delay) for (let j = 0; j < size && i + j - delay < out.length; j++) out[i + j - delay] = frame[j] / 32768;
       const progress = i % (size * 300) === 0;
       if (progress) ctx.status("Quieting background noise…", Math.min(1, i / pcm.length));
@@ -161,6 +197,9 @@ async function denoise(ctx, pcm, model) {
         slice = performance.now();
       }
     }
+  } catch (error) {
+    if (!ctx.signal.aborted) reportError("model_infer", error, { tool: CLEAN, model_id: "denoise", backend: "wasm" });
+    throw error;
   } finally {
     state.destroy();
   }
@@ -168,10 +207,27 @@ async function denoise(ctx, pcm, model) {
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
   function version(samples, name) {
-    let file;
+    let file, encodeMs;
     return {
       name, plot: waveform(samples), label: "Save " + name + " WAV",
-      get file() { return file ??= new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" }); },
+      get file() {
+        if (file) return file;
+        const start = performance.now();
+        try {
+          file = new File([wav(samples, 48000)], name + ".wav", { type: "audio/wav" });
+        } catch (error) {
+          reportError("output", error, { tool: CLEAN });
+          throw error;
+        }
+        encodeMs = since(start);
+        return file;
+      },
+      // The WAV encode time, once, on the first save or transcribe after it.
+      timing() {
+        const ms = encodeMs;
+        encodeMs = undefined;
+        return ms === undefined ? undefined : { encode_ms: ms };
+      },
     };
   }
   const clean = version(out, "clean"), original = version(pcm, "original");
@@ -190,8 +246,9 @@ async function denoise(ctx, pcm, model) {
   const download = actionKey(clean.label, { primary: true });
   download.title = "clean.wav";
   download.addEventListener("click", () => {
-    report("save_" + selected.name);
-    save(selected.file, selected.file.name);
+    const file = selected.file;
+    report("save_" + selected.name, selected.timing());
+    save(file, file.name);
   });
   const keys = el("div", "transport td-keys");
   keys.append(download);
@@ -238,9 +295,17 @@ async function denoise(ctx, pcm, model) {
       result.textContent = hint;
       return;
     }
-    report("shorten");
     if (!shortened) {
-      const { audio, cuts, removedSeconds } = shortenPauses(out, 48000);
+      const start = performance.now();
+      let edited;
+      try {
+        edited = shortenPauses(out, 48000);
+      } catch (error) {
+        reportError("output", error, { tool: CLEAN });
+        throw error;
+      }
+      const { audio, cuts, removedSeconds } = edited;
+      report("shorten", { count: cuts, ms: since(start) });
       if (!cuts) {
         result.textContent = "No long pauses found.";
         edit.disabled = true;
@@ -248,7 +313,7 @@ async function denoise(ctx, pcm, model) {
       }
       shortened = version(audio, "shortened");
       shortened.summary = removedSeconds.toFixed(1) + " s saved";
-    }
+    } else report("shorten");
     compare.append(shorter);
     choose(shortened);
     edit.textContent = "Undo";
@@ -269,8 +334,9 @@ async function denoise(ctx, pcm, model) {
   more.append(
     el("summary", "", "More options"),
     line(edit, button("Transcribe", () => {
-      report("transcribe_" + selected.name);
-      ctx.openLocal("transcribe", selected.file);
+      const file = selected.file;
+      report("transcribe_" + selected.name, selected.timing());
+      ctx.openLocal("transcribe", file);
     })),
   );
   ctx.show(compare, deck, keys, more);

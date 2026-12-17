@@ -57,4 +57,84 @@ export const health = [
       GROUP BY 1,2,4)
     GROUP BY 1,2,3 ORDER BY gaps DESC`),
 ];
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify(health));
+
+// Diagnostic insights for the td_error, td_model_load, td_panel and td_control events and the
+// $mcp_tool_call error fields. Definitions only: replay them with the PostHog connector.
+const within = days => `timestamp >= now() - INTERVAL ${days} DAY AND properties.release != 'local'
+  AND properties.audit_release IS NULL AND ${outsideQa(QA_WINDOWS)}`;
+function insight(dashboard,name,days,description,query) {
+  return {dashboards:[dashboard],name,description:`Last ${days} days. `+description,
+    query:{kind:"DataVisualizationNode",source:{kind:"HogQLQuery",query}}};
+}
+// The order a model normally loads in. A cached model reports cache_hit and can skip fetch_done.
+export const MODEL_FUNNEL = ["start","fetch_done","verify_done","decode_done","session_created","first_infer","ready"];
+const stageColumns = MODEL_FUNNEL.map(s => `countIf(properties.action='${s}') AS ${s}_reports,
+      round(quantileIf(0.5)(toFloat(properties.ms), properties.action='${s}')) AS ${s}_p50_ms,
+      round(quantileIf(0.95)(toFloat(properties.ms), properties.action='${s}')) AS ${s}_p95_ms`).join(",\n      ");
+// Declared MCP argument keys (src/worker/index.js inputSchema). A call's band is its largest argument.
+export const MCP_ARG_KEYS = ["text","voice","youtube_url","hint","query","tool_id"];
+const BANDS = ["0","1-100","101-1000","1001-10000",">10000"];
+const bandList = "[" + BANDS.map(b => `'${b}'`).join(",") + "]";
+const bandRank = "arrayMax([" + MCP_ARG_KEYS.map(k => `indexOf(${bandList}, ifNull(properties.arg_${k}_band, ''))`).join(", ") + "])";
+// Booleans can arrive typed or as text. Compare their text form.
+const isTrue = key => `toString(properties.${key}) = 'true'`;
+const isFalse = key => `toString(properties.${key}) = 'false'`;
+export const diagnostics = [
+  insight(outcomes,"Errors · Stage, reason and host app",7,"Every td_error, including basic card diagnostics. Stage is where it failed and reason is the fixed error code. Messages are not shown here.",
+    `SELECT properties.action AS stage, ifNull(properties.err_code,'unknown') AS reason, ifNull(properties.host_app,'unknown') AS host,
+      count() AS errors, count(DISTINCT distinct_id) AS visits, count(DISTINCT properties.tool) AS tools,
+      countIf(${isFalse("online")}) AS offline, argMax(properties.app_build, timestamp) AS latest_build, max(timestamp) AS latest
+    FROM events WHERE ${within(7)} AND event='td_error'
+    GROUP BY 1,2,3 ORDER BY errors DESC LIMIT 1000`),
+  insight(outcomes,"Models · Loading stages by engine and host app",30,"Reports reaching each stage with median and 95th percentile time spent in that stage. Backend is the engine at each report, so a GPU load that fell back counts under both. Cached models can skip fetch_done.",
+    `SELECT ifNull(properties.model_id,'other') AS model, ifNull(properties.backend,'unknown') AS engine, ifNull(properties.host_app,'unknown') AS host,
+      ${stageColumns},
+      round(quantileIf(0.5)(toFloat(properties.load_ms), properties.action='ready')) AS load_p50_ms,
+      round(quantileIf(0.95)(toFloat(properties.load_ms), properties.action='ready')) AS load_p95_ms,
+      countIf(properties.action='cache_hit') AS cache_hit, countIf(properties.action='failed') AS failed,
+      countIf(properties.action='fallback') AS fallback, countIf(properties.action='cancelled') AS cancelled
+    FROM events WHERE ${within(30)} AND event='td_model_load'
+    GROUP BY 1,2,3 ORDER BY start_reports DESC LIMIT 500`),
+  insight(outcomes,"Models · GPU to CPU fallback by GPU vendor and platform",30,"Share of model loads that started on WebGPU and fell back. GPU vendor is unknown until the page picks a backend.",
+    `SELECT ifNull(properties.gpu_vendor,'unknown') AS gpu, ifNull(properties.platform,'unknown') AS os,
+      countIf(properties.action='start' AND properties.backend='webgpu') AS gpu_loads,
+      countIf(properties.action='fallback') AS fallbacks,
+      round(100*countIf(properties.action='fallback')/nullIf(countIf(properties.action='start' AND properties.backend='webgpu'),0),1) AS fallback_pct,
+      countIf(properties.action='ready' AND properties.backend='webgpu') AS gpu_ready,
+      countIf(properties.action='ready' AND properties.backend!='webgpu') AS cpu_ready
+    FROM events WHERE ${within(30)} AND event='td_model_load'
+    GROUP BY 1,2 ORDER BY gpu_loads DESC LIMIT 200`),
+  insight(mcp,"Panels · Host handshake and mode by host app",30,"A handshake that never reports an ending is missing, not failed. Mode counts each reported mode change. Host app is derived from the panel's origin and user agent.",
+    `SELECT ifNull(properties.host_app,'unknown') AS host,
+      countIf(properties.action='mount') AS mounts, countIf(properties.action='handshake_start') AS handshakes,
+      countIf(properties.action='handshake_ok') AS ok, countIf(properties.action='handshake_failed') AS failed,
+      countIf(properties.action='handshake_timeout') AS timed_out,
+      round(100*countIf(properties.action='handshake_ok')/nullIf(countIf(properties.action='handshake_start'),0),1) AS ok_pct,
+      round(quantileIf(0.5)(toFloat(properties.handshake_ms), properties.action='handshake_ok')) AS median_handshake_ms,
+      round(quantileIf(0.95)(toFloat(properties.handshake_ms), properties.action='handshake_ok')) AS p95_handshake_ms,
+      countIf(properties.action='mode' AND properties.mode='restricted') AS restricted_mode,
+      countIf(properties.action='mode' AND properties.mode='full') AS full_mode,
+      countIf(properties.action='mode' AND properties.mode='standalone') AS standalone_mode
+    FROM events WHERE ${within(30)} AND event='td_panel'
+    GROUP BY 1 ORDER BY mounts DESC`),
+  insight(usage,"Controls · Most used per tool",30,"Opted-in detailed reports only. A drag or an editing session counts once. Repeat taps count each time.",
+    `SELECT ifNull(properties.tool,'none') AS app_tool, properties.action AS control, count() AS uses,
+      count(DISTINCT properties.view_id) AS views, count(DISTINCT properties.run) AS runs,
+      ifNull(properties.surface,'unknown') AS app_surface
+    FROM events WHERE ${within(30)} AND event='td_control'
+    GROUP BY 1,2,6 ORDER BY app_tool, uses DESC LIMIT 2000`),
+  insight(mcp,"MCP · Call errors by reason and argument size",30,"Failed calls only. Size is the band of the largest declared argument: string or array length, or object key count. Values are never sent.",
+    `SELECT tool_name, reason, category, if(band_rank=0,'none',arrayElement(${bandList}, band_rank)) AS arg_size, count() AS calls
+    FROM (SELECT properties.$mcp_tool_name AS tool_name, ifNull(properties.err_code,'unknown') AS reason,
+      ifNull(properties.outcome_category,'other') AS category, ${bandRank} AS band_rank
+      FROM events WHERE ${within(30)} AND event='$mcp_tool_call' AND ${isTrue("$mcp_is_error")})
+    GROUP BY 1,2,3,4 ORDER BY calls DESC LIMIT 1000`),
+  insight(mcp,"MCP · Latency and error rate by tool",30,"Server handling time only, which Workers often report as 0 ms. Excludes client network and local model time.",
+    `SELECT properties.$mcp_tool_name AS tool_name, count() AS calls, countIf(${isTrue("$mcp_is_error")}) AS errors,
+      round(100*countIf(${isTrue("$mcp_is_error")})/count(),1) AS error_pct,
+      round(quantile(0.5)(toFloat(properties.$mcp_duration_ms))) AS median_ms,
+      round(quantile(0.95)(toFloat(properties.$mcp_duration_ms))) AS p95_ms
+    FROM events WHERE ${within(30)} AND event='$mcp_tool_call'
+    GROUP BY 1 ORDER BY calls DESC`),
+];
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) console.log(JSON.stringify([...health, ...diagnostics]));

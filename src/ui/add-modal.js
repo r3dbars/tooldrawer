@@ -1,5 +1,6 @@
 // The connection dialog belongs to the website. Chat hosts are already connected.
 import markup from "./add-modal.html" with { type: "text" };
+import { control, reportError } from "./metrics.js";
 import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
 
 const MCP_NAME = "tooldrawer";
@@ -71,7 +72,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     const h = HOSTS[modalHost];
     hostPanel.setAttribute("aria-label", h.name + " setup");
     hostPanel.innerHTML = `
-      <a class="hw-btn primary wide" style="margin-top:12px" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener noreferrer" data-open-host>${escapeHtml(h.action)} ${OUT_ICON}</a>
+      <a class="hw-btn primary wide" style="margin-top:12px" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener noreferrer" data-open-host data-td-control="extras.add_open_${modalHost}">${escapeHtml(h.action)} ${OUT_ICON}</a>
       <p class="step-tx" role="status"></p>
       <p class="step-tx" style="margin-top:12px"><span>${escapeHtml(h.steps)}</span></p>
       <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(firstRun(modalHost, toolById(state.activeTab)))}</span></p>`;
@@ -146,6 +147,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
 
   function openAddModal(host) {
     if (state.modalOpen) return;
+    control("extras.add_open");
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
     state.modalOpen = true;
     lastFocus = document.activeElement === document.body ? document.querySelector(".topbar [data-open-add]") : document.activeElement;
@@ -176,31 +178,39 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     if (/^#add(?:-claude|-chatgpt)?$/.test(window.location.hash) && canWriteUrl()) {
       try {
         history.replaceState(history.state, "", window.location.pathname + window.location.search);
-      } catch {
-        // ignore
+      } catch (err) {
+        reportError("ui", err);
       }
     }
     lastFocus?.focus?.({ preventScroll: true });
   }
 
   function setupModal() {
+    // A summary is not a button. Record the person's toggle before it changes.
+    const advanced = modalEl.querySelector("details.advanced");
+    advanced?.querySelector("summary")?.addEventListener("click", () => control("extras.add_advanced", { on: !advanced.open }));
     hostSeg.addEventListener("keydown", e => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
       e.preventDefault();
-      setHost(e.key === "Home" ? "claude" : e.key === "End" ? "chatgpt" :
-        modalHost === "claude" ? "chatgpt" : "claude");
+      const next = e.key === "Home" ? "claude" : e.key === "End" ? "chatgpt" :
+        modalHost === "claude" ? "chatgpt" : "claude";
+      if (next !== modalHost) control("extras.add_host_" + next);
+      setHost(next);
       hostSeg.querySelector('[aria-selected="true"]').focus();
     });
 
     hostSeg.addEventListener("click", (e) => {
       const b = e.target.closest("button[data-host]");
       if (!b || b.dataset.host === modalHost) return;
+      if (HOSTS[b.dataset.host]) control("extras.add_host_" + b.dataset.host);
       tick(true);
       setHost(b.dataset.host);
     });
 
     modalEl.addEventListener("click", async (e) => {
       if (e.target === modalEl || e.target.closest("[data-close-add]")) {
+        // The close button carries its own label. A backdrop tap does not.
+        if (e.target === modalEl) control("extras.add_dismiss");
         closeAddModal();
         return;
       }
@@ -210,10 +220,14 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
         const url = HOSTED_MCP_URL;
         const text = id === "mcp" ? url : CLI_COMMANDS.find((c) => c.id === id)?.cmd;
         if (!text) return;
+        // Slot 0 is the URL, 1 and up are the command-line rows in order.
+        const slot = { index: id === "mcp" ? 0 : 1 + CLI_COMMANDS.findIndex((c) => c.id === id) };
+        control(id === "mcp" ? "extras.add_copy_url" : "extras.add_copy_cli", slot);
         if (await copyText(text)) {
           flashCopied(copyBtn);
           if (hostStatusEl) hostStatusEl.textContent = "";
         } else {
+          control("extras.add_copy_blocked", slot);
           if (id === "mcp" && !modalEl.hidden) selectForCopy(mcpUrlText);
           if (hostStatusEl) hostStatusEl.textContent = "Copy blocked. Select the text above to copy it manually.";
         }
@@ -229,6 +243,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
+          control("extras.add_dismiss");
           closeAddModal();
           return;
         }

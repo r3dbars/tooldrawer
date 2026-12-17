@@ -1,6 +1,10 @@
 import { el, button, line, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
+import * as vision from "./local-vision.js";
 import { infer } from "./inference.js";
+import { control, reportError } from "../ui/metrics.js";
+
+const REPORTED = Symbol.for("td.reported");
 
 const LE = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 const GRAY32 = new Uint32Array(256);
@@ -12,12 +16,53 @@ function canvas(w, h) {
   c.height = h;
   return c;
 }
-function range(label, min, max, value, oninput) {
+// Telemetry is best effort: fixed control IDs and error shapes only, never
+// file names, pixels or sizes a person chose beyond plain dimensions.
+const toolId = (ctx) => ctx?.tool?.id;
+function tap(ctx, id, data) {
+  try {
+    control(id, { tool: toolId(ctx), ...data });
+  } catch {}
+}
+// Report the original error once at the stage it failed, unless the person
+// cancelled. The caller rethrows so the visible message stays the same.
+function failed(ctx, stage, err) {
+  try {
+    if (ctx?.signal?.aborted || err?.name === "AbortError") return;
+    // Skip what decoding or encoding already reported, and mark the error so
+    // the run handler in studio.js does not report it again as "run".
+    const known = !!err && typeof err === "object" && (err[REPORTED] || vision.alreadyReported?.(err));
+    try {
+      if (err && typeof err === "object" && !err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true });
+    } catch {}
+    if (!known) reportError(stage, err, { tool: toolId(ctx) });
+  } catch {}
+}
+// Name a plain button for the shared click listener (src/ui/interaction.js).
+function tag(node, id) {
+  try {
+    node.setAttribute("data-td-control", id);
+  } catch {}
+  return node;
+}
+// One control event per committed slider change; a pointer gesture carries
+// drag and its duration.
+function range(label, min, max, value, oninput, ctx, id) {
   const wrap = el("label", "photo-range", label);
   const field = el("input");
   field.type = "range";
   Object.assign(field, { min, max, value, oninput });
   scrollSafe(field);
+  if (id) {
+    let down = 0;
+    field.addEventListener("pointerdown", () => (down = performance.now()));
+    field.addEventListener("change", () => {
+      const data = { index: Number(field.value) };
+      if (down) Object.assign(data, { drag: true, drag_ms: performance.now() - down });
+      down = 0;
+      tap(ctx, id, data);
+    });
+  }
   wrap.append(field);
   return { wrap, field };
 }
@@ -31,24 +76,42 @@ function fit(original, max, multiple = 1) {
   photo.getContext("2d", { willReadFrequently: true }).drawImage(original, 0, 0, photo.width, photo.height);
   return photo;
 }
-function download(ctx, c, name) {
-  return button(
+function download(ctx, c, name, id) {
+  const node = button(
     "Save PNG",
     () =>
       ctx.run(async (job) => {
-        const file = await png(c);
-        job.signal.throwIfAborted();
-        await save(file, name + ".png");
+        try {
+          const file = await png(c);
+          job.signal.throwIfAborted();
+          await save(file, name + ".png");
+        } catch (err) {
+          failed(job, "export", err);
+          throw err;
+        }
       }),
     true,
   );
+  tag(node, id);
+  return node;
 }
 export async function trace(ctx, file) {
+  let stage = "input_decode";
+  try {
+    await traceSheet(ctx, file, (next) => (stage = next));
+  } catch (err) {
+    failed(ctx, stage, err);
+    throw err;
+  }
+}
+async function traceSheet(ctx, file, step) {
   const original = await raster(file, true);
   const photo = fit(original, 512, 8);
   original.width = 0;
   const { width, height } = photo;
+  step("model_infer");
   const edges = await infer(ctx, "trace", { width, height, rgb: pixels(photo).data });
+  step("output");
   const n = edges.length;
   let hasEdge = false;
   for (let i = 0; i < n; i++) {
@@ -108,8 +171,8 @@ export async function trace(ctx, file) {
     for (let p = 3; p < data.length; p += 4) data[p] = 255;
   }
   let dirtyFull = false;
-  const detail = range("Detail", 1, 95, 55, draw),
-    ink = range("Ink", 20, 100, 90, draw);
+  const detail = range("Detail", 1, 95, 55, draw, ctx, "photos.trace_detail"),
+    ink = range("Ink", 20, 100, 90, draw, ctx, "photos.trace_ink");
   function draw() {
     const threshold = 0.86 - Number(detail.field.value) * 0.006;
     const inkVal = Number(ink.field.value);
@@ -197,29 +260,35 @@ export async function trace(ctx, file) {
   draw();
   const pdf = button("Save PDF", () =>
     ctx.run(async (job) => {
-      job.status("Preparing a print copy…");
-      const url = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.esm.min.js";
-      const { PDFDocument } = await import(url);
-      const doc = await PDFDocument.create(),
-        page = doc.addPage([612, 792]);
-      for (const [c, maxW, maxH, y] of [
-        [photo, 120, 90, 666],
-        [outline, 540, 600, 38],
-      ]) {
-        const image = await doc.embedPng(await (await png(c)).arrayBuffer());
-        const { width: w, height: h } = image.scaleToFit(maxW, maxH);
-        page.drawImage(image, { x: (612 - w) / 2, y: y + (maxH - h) / 2, width: w, height: h });
+      try {
+        job.status("Preparing a print copy…");
+        const url = "https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.esm.min.js";
+        const { PDFDocument } = await import(url);
+        const doc = await PDFDocument.create(),
+          page = doc.addPage([612, 792]);
+        for (const [c, maxW, maxH, y] of [
+          [photo, 120, 90, 666],
+          [outline, 540, 600, 38],
+        ]) {
+          const image = await doc.embedPng(await (await png(c)).arrayBuffer());
+          const { width: w, height: h } = image.scaleToFit(maxW, maxH);
+          page.drawImage(image, { x: (612 - w) / 2, y: y + (maxH - h) / 2, width: w, height: h });
+        }
+        const bytes = await doc.save();
+        job.signal.throwIfAborted();
+        await save(new Blob([bytes], { type: "application/pdf" }), "tracing-sheet.pdf");
+      } catch (err) {
+        failed(job, "export", err);
+        throw err;
       }
-      const bytes = await doc.save();
-      job.signal.throwIfAborted();
-      await save(new Blob([bytes], { type: "application/pdf" }), "tracing-sheet.pdf");
     }),
   );
+  tag(pdf, "photos.trace_save_pdf");
   ctx.show(
     outline,
     detail.wrap,
     ink.wrap,
-    line(download(ctx, outline, "outline"), pdf),
+    line(download(ctx, outline, "outline", "photos.trace_save_png"), pdf),
     el("small", "note", "The PDF includes a small color reference above the tracing sheet."),
   );
 }
@@ -278,7 +347,13 @@ export function composite(data, output, mask, measure) {
   }
 }
 export async function erase(ctx, file) {
-  const source = await raster(file, true);
+  let source;
+  try {
+    source = await raster(file, true);
+  } catch (err) {
+    failed(ctx, "input_decode", err);
+    throw err;
+  }
   const photo = fit(source, 1600);
   source.width = 0;
   const { width, height } = photo;
@@ -290,17 +365,23 @@ export async function erase(ctx, file) {
     m = mask.getContext("2d", { willReadFrequently: true });
   const strokes = [];
   let pointer,
+    strokeStart = 0,
     finished = false;
-  const size = range("Brush", 1, 80, 20);
+  const size = range("Brush", 1, 80, 20, undefined, ctx, "photos.erase_brush_size");
   const undo = button("Undo", () => {
     strokes.pop();
     draw();
   });
+  tag(undo, "photos.erase_undo");
   const clear = button("Clear", () => {
     strokes.length = 0;
     draw();
   });
-  const go = button("Erase", () => ctx.run(apply), true);
+  tag(clear, "photos.erase_clear");
+  const go = button("Erase", () => {
+    tap(ctx, "photos.erase_apply", { count: strokes.length });
+    return ctx.run(apply);
+  }, true);
   function draw(extra = 0) {
     m.clearRect(0, 0, width, height);
     m.strokeStyle = "#ff582f";
@@ -322,6 +403,7 @@ export async function erase(ctx, file) {
   preview.onpointerdown = (e) => {
     if (finished || pointer != null || e.button !== 0) return;
     preview.setPointerCapture((pointer = e.pointerId));
+    strokeStart = performance.now();
     const rect = preview.getBoundingClientRect();
     const path = new Path2D(),
       [x, y] = pos(e, rect);
@@ -337,13 +419,18 @@ export async function erase(ctx, file) {
   };
   preview.onlostpointercapture = () => {
     pointer = null;
+    // One event per brush stroke, with how many marks are now on the photo.
+    if (strokeStart) tap(ctx, "photos.erase_stroke", { drag: true, drag_ms: performance.now() - strokeStart, count: strokes.length });
+    strokeStart = 0;
   };
   const compare = button("Show original", () => {
     const original = compare.textContent === "Show original";
+    tap(ctx, "photos.erase_compare", { on: original });
     g.drawImage(original ? photo : mask, 0, 0);
     compare.textContent = original ? "Show result" : "Show original";
   });
   const edit = button("Edit marks", editing);
+  tag(edit, "photos.erase_edit_marks");
   function editing() {
     finished = false;
     preview.classList.add("brush");
@@ -370,29 +457,52 @@ export async function erase(ctx, file) {
       for (let i = 0, p = 3; i < n; i++, p += 4) if (expanded[p]) keep[i] = 0;
     }
     draw();
-    const result = await infer(job, "erase", { width, height, rgb: original.data, mask: keep });
+    let result;
+    try {
+      result = await infer(job, "erase", { width, height, rgb: original.data, mask: keep });
+    } catch (err) {
+      failed(job, "model_infer", err);
+      throw err;
+    }
     job.signal.throwIfAborted();
-    composite(original.data, result, selection.data, job.measure);
+    try {
+      composite(original.data, result, selection.data, job.measure);
+    } catch (err) {
+      failed(job, "output", err);
+      throw err;
+    }
     m.putImageData(original, 0, 0);
     g.drawImage(mask, 0, 0);
     compare.textContent = "Show original";
     finished = true;
     preview.classList.remove("brush");
-    job.show(preview, line(compare, edit), line(download(job, mask, "retouched")));
+    job.show(preview, line(compare, edit), line(download(job, mask, "retouched", "photos.erase_save_png")));
   }
   editing();
 }
 
 export async function upscale(ctx, file) {
+  let stage = "input_read";
+  try {
+    await enlarge(ctx, file, (next) => (stage = next));
+  } catch (err) {
+    failed(ctx, stage, err);
+    throw err;
+  }
+}
+async function enlarge(ctx, file, step) {
   if (file.size > 12e6) throw Error("Choose a small image under 12 MB.");
+  step("input_decode");
   const source = await raster(file, false, (width, height) => {
     if (Math.max(width, height) > 1024 || width * height > 600000)
       throw Error("Try a smaller crop. Use up to 1,024 pixels per side and 600,000 pixels total.");
   }, true);
   const { width, height } = source;
   try {
+    step("model_infer");
     const luma = await infer(ctx, "upscale", { width, height, rgb: pixels(source).data });
     ctx.signal.throwIfAborted();
+    step("output");
     ctx.measure?.("upscale_invalid_detail", 1, luma.length === width * height * 9 ? 0 : 1);
     const photo = canvas(width * 3, height * 3);
     photo.className = "";
@@ -408,11 +518,14 @@ export async function upscale(ctx, file) {
     viewport.append(photo);
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
-    const detail = range("Detail", 0, 100, 50, draw);
+    const detail = range("Detail", 0, 100, 50, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
+    tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
+    tag(after, "photos.upscale_show_enhanced");
     const zoom = button("View at 100%", () => {
       const full = viewport.classList.toggle("zoom");
+      tap(ctx, "photos.upscale_zoom", { on: full });
       zoom.textContent = full ? "Fit image" : "View at 100%";
       viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2;
       viewport.scrollTop = (viewport.scrollHeight - viewport.clientHeight) / 2;
@@ -427,19 +540,30 @@ export async function upscale(ctx, file) {
     dimensions.append(widthField, heightLabel);
     const outputHeight = () => Math.max(1, Math.round(widthField.valueAsNumber * photo.height / photo.width));
     const saveButton = button("Save PNG", () => ctx.run(async job => {
-      const w = widthField.valueAsNumber;
-      let file;
-      if (w === photo.width) file = await png(photo);
-      else {
-        const resized = canvas(w, outputHeight());
-        const context = resized.getContext("2d");
-        context.imageSmoothingQuality = "high";
-        context.drawImage(photo, 0, 0, w, resized.height);
-        file = await png(resized, true);
+      try {
+        const w = widthField.valueAsNumber;
+        let file;
+        if (w === photo.width) file = await png(photo);
+        else {
+          const resized = canvas(w, outputHeight());
+          const context = resized.getContext("2d");
+          context.imageSmoothingQuality = "high";
+          context.drawImage(photo, 0, 0, w, resized.height);
+          file = await png(resized, true);
+        }
+        job.signal.throwIfAborted();
+        await save(file, w === photo.width ? "enlarged-3x.png" : "resized.png");
+      } catch (err) {
+        failed(job, "export", err);
+        throw err;
       }
-      job.signal.throwIfAborted();
-      await save(file, w === photo.width ? "enlarged-3x.png" : "resized.png");
     }), true);
+    tag(saveButton, "photos.upscale_save_png");
+    // One event per committed width, with full size or not as on.
+    widthField.addEventListener("change", () => {
+      if (widthField.validity.valid)
+        tap(ctx, "photos.upscale_export_width", { index: widthField.valueAsNumber, on: widthField.valueAsNumber === photo.width });
+    });
     widthField.oninput = () => {
       saveButton.disabled = widthField.disabled || !widthField.validity.valid;
       heightLabel.textContent = widthField.validity.valid ? "× " + outputHeight() + " px" : "1–" + photo.width + " px";

@@ -1,4 +1,4 @@
-import { metric, offerPanelMetrics } from "../ui/metrics.js";
+import { metric, offerPanelMetrics, control, reportError } from "../ui/metrics.js";
 import { canCompile } from "../tools/capabilities.js";
 import { downloadHint } from "../tools/studio.js";
 import { TOOL_REGISTRY, toolById, toolMatchesQuery } from "../tools/registry.js";
@@ -38,10 +38,12 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   const status = el("span", "sr-only");
   status.setAttribute("role", "status");
   let filter = "All";
+  let iconReported = false;
   for (const label of ["All", "Favorites", "Recent"]) {
     const tab = button(label, () => {
       if (filter !== label) search.value = "";
       metric("action_taken", "library_filter", {target:label.toLowerCase()});
+      control("library.filter_" + label.toLowerCase());
       filter = label;
       draw();
     });
@@ -73,6 +75,9 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
             if (Number.isInteger(rank) && rank > 0 && rank <= 1000) metric("action_taken", "tool_card", {tool:tool.id, rank});
             pickRank = false;
           }
+          // Position among listed rows and how many were listed. Never the query.
+          const rows = [...results.querySelectorAll(".lib-open")];
+          control("library.open_tool", {tool:tool.id, index:rows.indexOf(open) + 1, count:rows.length});
           choose(tool.id);
         });
         open.className = "lib-open";
@@ -82,7 +87,13 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         image.decoding = "async";
         // Same flat icon set as the website; chat hosts load it from the site origin.
         image.src = assetBase + websiteIcon(tool.id);
-        image.onerror = () => image.hidden = true;
+        image.onerror = () => {
+          image.hidden = true;
+          // An event carries no error object. One report per library: a blocked
+          // asset origin fails every icon at once.
+          if (!iconReported) reportError("network", new Error("Tool icon failed to load"), {tool:tool.id});
+          iconReported = true;
+        };
         const label = el("span");
         const [task, output] = featured[tool.id] || [tool.blurb];
         label.append(el("strong", "", task), el("small", "", [tool.label, output].filter(Boolean).join(" · ")));
@@ -92,6 +103,7 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
         const star = button("★", () => {
           const ids = list("favorites");
           metric("action_taken", ids.includes(tool.id) ? "unfavorite" : "favorite", {tool:tool.id});
+          control("library.favorite", {tool:tool.id, on:!ids.includes(tool.id)});
           write("favorites", ids.includes(tool.id) ? ids.filter(id => id !== tool.id) : [...ids, tool.id]);
           const y = results.scrollTop;
           draw();
@@ -119,7 +131,10 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   search.oninput = () => { pickRank = true; draw(); };
   search.onchange = () => {
     const matches = parseInt(status.textContent, 10);
-    if (search.value.trim()) metric("action_taken", matches ? "search_hit" : "search_empty", {matches, intent: classifyIntent(search.value)});
+    if (!search.value.trim()) return;
+    metric("action_taken", matches ? "search_hit" : "search_empty", {matches, intent: classifyIntent(search.value)});
+    // Length and result count only, never the words.
+    control("library.search", {chars:search.value.trim().length, count:Number.isFinite(matches) ? matches : 0});
   };
   search.onkeydown = e => {
     if (e.key === "Enter" && !e.isComposing) results.querySelector(".lib-open")?.click();
@@ -127,12 +142,15 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
   const settings = el("details");
   const details = el("pre");
   const report = button("Copy diagnostics", async () => {
-    report.textContent = await copy(details.textContent) ? "Copied" : "Select the text above to copy";
+    const copied = !!await copy(details.textContent);
+    control("library.copy_diagnostics", {on:copied});
+    report.textContent = copied ? "Copied" : "Select the text above to copy";
   });
-  const clear = button("Clear recent tools", () => { write("recent", []); metric("action_taken", "recent_clear"); draw(); });
+  const clear = button("Clear recent tools", () => { write("recent", []); metric("action_taken", "recent_clear"); control("library.recent_clear"); draw(); });
   const storage = el("div");
   storage.setAttribute("role", "status");
   const remove = button("Clear downloads", async () => {
+    control("library.clear_downloads");
     const message = await clearDownloads(remove);
     if (message) storage.textContent = message;
     draw();
@@ -143,12 +161,13 @@ export function library(panel, choose, copy, capabilities, clearDownloads, model
     storage, remove);
   offerPanelMetrics(settings);
   settings.ontoggle = () => {
+    control("library.settings", {on:settings.open});
     if (settings.open) {
       details.textContent = capabilities();
       storage.textContent = "";
       navigator.storage?.estimate?.().then(({ usage }) => {
         if (!storage.textContent && Number.isFinite(usage)) storage.textContent = "Site storage · " + (usage / 1e6).toFixed(1) + " MB";
-      }).catch(() => {});
+      }).catch(err => reportError("storage", err));
       report.textContent = "Copy diagnostics";
     }
   };

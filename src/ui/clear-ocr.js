@@ -1,6 +1,18 @@
+import { reportError } from "./metrics.js";
+
 // Tesseract 6 uses idb-keyval's default database. Never clear the store
 // itself: other libraries may own keys alongside the public English model.
 export async function clearOCR() {
+  try {
+    await clearStore();
+  } catch (err) {
+    // The caller only shows that clearing was denied. Keep the real reason.
+    reportError("storage", err, { model_id: "ocr" });
+    throw err;
+  }
+}
+
+async function clearStore() {
   const name = "keyval-store";
   if (indexedDB.databases && !(await indexedDB.databases()).some(db => db.name === name)) return;
   await new Promise((resolve, reject) => {
@@ -11,7 +23,7 @@ export async function clearOCR() {
       resolve();
     };
     req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error("Storage blocked"));
+    req.onblocked = () => reject(Object.assign(new Error("Storage blocked"), { code: "storage_blocked" }));
     req.onsuccess = () => {
       const db = req.result;
       try {

@@ -1,7 +1,7 @@
 import { takeAudio } from "../handoff.js";
 import { rank } from "./rank.client.js";
 import { browseTools } from "../browse-tools.js";
-import { metric, startMetrics } from "../metrics.js";
+import { metric, startMetrics, control, reportError } from "../metrics.js";
 import { classifyIntent } from "../../tools/intent-category.js";
 
 const dialog = document.getElementById("find");
@@ -30,7 +30,8 @@ function ensureSearchData() {
         tools = loaded || [];
         return tools;
       })
-      .catch(() => {
+      .catch(err => {
+        reportError("network", err);
         searchDataP = null;
         return [];
       });
@@ -100,7 +101,8 @@ function render() {
   else status.textContent = results.textContent = "No matching tools. Try “audio” or “image”.";
 }
 
-async function openSearch() {
+// how: the control label for what opened search (button, keyboard shortcut or a #find link).
+async function openSearch(how) {
   if (!tools) await ensureSearchData();
   if (dialog.open) return;
   input.value = "";
@@ -108,19 +110,27 @@ async function openSearch() {
   render();
   dialog.showModal();
   input.focus();
+  if (how) control(how);
+}
+function closeSearch() {
+  if (!dialog.open) return;
+  dialog.close();
+  control("atelier.search_close");
 }
 
 trigger.addEventListener("pointerenter", ensureSearchData, { once: true, passive: true });
 trigger.addEventListener("focus", ensureSearchData, { once: true });
-trigger.addEventListener("click", openSearch);
-dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
+trigger.addEventListener("click", () => openSearch("atelier.search_open"));
+dialog.querySelector("[data-close]").addEventListener("click", closeSearch);
 dialog.querySelector(".browse").addEventListener("click", e => browseTools(e, input.value));
 dialog.addEventListener("click", e => {
   if (e.target !== dialog) return;
   const rect = dialog.getBoundingClientRect();
   if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom)
-    dialog.close();
+    closeSearch();
 });
+// Escape with focus outside the field (the field handles its own Escape and prevents this).
+dialog.addEventListener("cancel", () => control("atelier.search_close"));
 input.addEventListener("blur", report);
 input.addEventListener("input", () => {
   pending = true;
@@ -137,7 +147,7 @@ input.addEventListener("keydown", e => {
     if (tools) go(); else ensureSearchData().then(() => { render(); go(); });
   } else if (e.key === "Escape") {
     e.preventDefault();
-    dialog.close();
+    closeSearch();
   }
 });
 document.addEventListener("keydown", e => {
@@ -147,11 +157,11 @@ document.addEventListener("keydown", e => {
   const command = e.ctrlKey || e.metaKey;
   if (command ? e.key.toLowerCase() === "k" : e.key === "/") {
     e.preventDefault();
-    openSearch();
+    openSearch("atelier.search_shortcut");
   }
 });
 
-const sweepAudio = () => { void takeAudio().catch(() => {}); };
+const sweepAudio = () => { void takeAudio().catch(err => reportError("storage", err)); };
 if ("requestIdleCallback" in window) requestIdleCallback(sweepAudio, { timeout: 2500 });
 else setTimeout(sweepAudio, 1500);
 
@@ -209,7 +219,16 @@ function checkHash() {
   if (location.hash !== "#find") return;
   history.replaceState(history.state, "", location.pathname + location.search);
   trigger.focus();
-  openSearch();
+  openSearch("atelier.search_link");
 }
 window.addEventListener("hashchange", checkHash);
 checkHash();
+
+// Featured tool shortcuts below the chat: which card, never the link itself.
+document.querySelector(".tool-shortcuts")?.addEventListener("click", e => {
+  if (!e.isTrusted) return;
+  const card = e.target.closest?.("a[data-tool-card]");
+  if (!card) return;
+  const cards = [...e.currentTarget.querySelectorAll("a[data-tool-card]")];
+  control("atelier.featured_tool", { tool: card.dataset.tool, index: cards.indexOf(card) + 1 });
+});

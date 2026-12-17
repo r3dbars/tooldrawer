@@ -2,6 +2,7 @@
 import { connectorRows, normalizeProperties } from "./export.mjs";
 import { handoffs, LINK_SKEW_MS } from "./handoffs.mjs";
 import { eventTime } from "./journeys.mjs";
+import { isDiagnostic } from "./diagnostic-events.mjs";
 import { pathToFileURL } from "node:url";
 import { readFileSync } from "node:fs";
 
@@ -109,7 +110,7 @@ function groupRuns(events) {
   for (let idx = 0; idx < events.length; idx++) {
     const row = events[idx];
     const p = row.properties;
-    if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai") continue;
+    if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai" || isDiagnostic(row.event)) continue;
     const event = row.event;
     // A post-consent link names its run but is evidence about the call, not a
     // step of the run. It can arrive just before the start it accompanies.
@@ -383,7 +384,7 @@ export function panelVersions(events, build) {
   for (let i = 0; i < events.length; i++) {
     const row = events[i];
     const p = row.properties;
-    if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai") continue;
+    if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai" || isDiagnostic(row.event)) continue;
     const runId = p.run;
     const rel = p.release === undefined ? null : p.release;
     const did = row.distinct_id;
@@ -437,7 +438,7 @@ export function voiceSummary(events) {
   for (let i = 0; i < events.length; i++) {
     const row = events[i];
     const p = row.properties;
-    if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai") continue;
+    if (p.tool !== "voice" || p.surface !== "panel" || p.client !== "openai" || isDiagnostic(row.event)) continue;
     const ev = row.event;
     if (ev === "td_host" && p.action === "linked") continue;
     const did = row.distinct_id;

@@ -1,6 +1,8 @@
 // Optional WebGL 2 integer matrix product. Rows are stored along k (4 uint8 per
 // RGBA8UI texel) for zero-copy upload whenever k % 4 === 0, computed in 4x4
 // int32 blocks, interleaved into a single attachment, and read back via PBO.
+import { emitRecord, errInfo } from "./telemetry.js";
+
 const MIN_OPS = 4000000;
 const POOL_SLOTS = 8;
 const MAX_POOL_BYTES = 96 * 1024 * 1024;
@@ -108,7 +110,10 @@ function setup() {
 
   const prog4 = compile(gl, fragment4x4);
   const progPack = compile(gl, fragmentPack);
-  if (!prog4 || !progPack) return null;
+  if (!prog4 || !progPack) {
+    failure = "shader_compile";
+    return null;
+  }
 
   gl.useProgram(prog4);
   gl.uniform1i(gl.getUniformLocation(prog4, "rows"), 0);
@@ -356,7 +361,10 @@ function setup() {
     const kw = (k + 3) >> 2;
     const paddedM = height << 2;
     if (Math.max(paddedM, k, width) > max) return -1;
-    if (gl.isContextLost()) return 0;
+    if (gl.isContextLost()) {
+      failure = "invalid_state";
+      return 0;
+    }
 
     const cols = getCols();
     let needErrorCheck = false;
@@ -439,7 +447,10 @@ function setup() {
 
     // 3. Acquire pooled FBO.
     const fboRes = acquireFbo(width, height, paddedM);
-    if (!fboRes) return 0;
+    if (!fboRes) {
+      failure = "not_supported";
+      return 0;
+    }
     const { slot } = fboRes;
     if (fboRes.allocated) needErrorCheck = true;
 
@@ -498,8 +509,14 @@ function setup() {
       gl.readPixels(0, 0, width, m, gl.RGBA_INTEGER, gl.INT, out);
     }
 
-    if (gl.isContextLost()) return 0;
-    if (needErrorCheck && gl.getError() !== gl.NO_ERROR) return 0;
+    if (gl.isContextLost()) {
+      failure = "invalid_state";
+      return 0;
+    }
+    if (needErrorCheck && gl.getError() !== gl.NO_ERROR) {
+      failure = "inference_failed";
+      return 0;
+    }
 
     // 6. Linear unpack to y.
     const stride = width * 4;
@@ -514,11 +531,32 @@ function setup() {
   };
 }
 
+// Why the WebGL 2 path stopped, as an ERROR_CODES reason. Set only on a
+// failure path, then reported once when the engine moves to the CPU.
+let failure;
+
+// One telemetry record each time the engine moves from WebGL 2 to the CPU.
+// The math result is the same either way. WebGL exposes no GPU vendor
+// without a debug extension, which this engine does not query.
+function fellBack(code, error) {
+  emitRecord({
+    type: "td", kind: "model_load", model_id: "kokoro", stage: "fallback",
+    fields: { backend: "javascript", fallback: true },
+    err: { ...(error ? errInfo(error) : { name: "Error" }), code },
+  });
+}
+
 let run;
 export function accelerated(rows, cols, rowZero, colZero, y, m, k, n, cacheable = 0) {
   if (m * k * n < MIN_OPS) return false;
+  let error;
   try {
-    if (run === undefined) run = typeof OffscreenCanvas === "undefined" ? null : setup();
+    if (run === undefined) {
+      failure = undefined;
+      run = typeof OffscreenCanvas === "undefined" ? null : setup();
+      // A browser without WebGL 2 is ordinary, so only a broken setup counts.
+      if (!run && failure) fellBack(failure);
+    }
     if (!run) return false;
     const status = run(rows, cols, rowZero, colZero, y, m, k, n, cacheable);
     if (status === 1) return true;
@@ -526,8 +564,12 @@ export function accelerated(rows, cols, rowZero, colZero, y, m, k, n, cacheable 
       y.fill(0);
       return false;
     }
-  } catch {}
+  } catch (caught) {
+    error = caught;
+  }
   y.fill(0);
+  // `run` is undefined here when setup itself threw.
+  if (run !== null) fellBack(error ? (error.name === "RangeError" ? "out_of_memory" : "inference_failed") : failure || "inference_failed", error);
   run = null;
   return false;
 }

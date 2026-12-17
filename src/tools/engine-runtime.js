@@ -56,8 +56,15 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       return written;
     };
   }
-  async function load(kind, gpu, progress, began) {
+  // Telemetry notes use the {type:"td"} message shape that engine.js forwards
+  // to modelTimer. Fixed stage names and counts only, never file names or URLs.
+  // `stage` also tags a thrown error with where it happened.
+  let stage;
+  const mark = (note, name, fields) => { try { note({ type: "td", kind: "model_load", stage: name, fields }); } catch {} };
+  async function load(kind, gpu, progress, began, note) {
     const voice = kind === "voice";
+    stage = "model_fetch";
+    mark(note, "fetch_start");
     const cdn = "https://cdn.jsdelivr.net/";
     const fastly = "https://fastly.jsdelivr.net/";
     const url = cdn + (voice
@@ -105,8 +112,17 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       if (!voice) for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
     }
 
-    const sizes = new Map();
-    let totalBytes = 0, lastUpdate = -Infinity, dirty = false;
+    const sizes = new Map(), weights = new Set();
+    let totalBytes = 0, lastUpdate = -Infinity, dirty = false, fetched = false;
+    // Weights are fetched (or read from Cache Storage) before the ONNX session
+    // starts. Network bytes counted by the delivery hook mean a cache miss.
+    function fetchDone() {
+      if (fetched) return;
+      fetched = true;
+      stage = "model_session";
+      mark(note, "fetch_done", { bytes_mb: Math.round(totalBytes / 1e6) });
+      if (startTransfer) mark(note, stats.transfer_kb > 0 ? "cache_miss" : "cache_hit");
+    }
     function flush(t) {
       if (!dirty) return;
       dirty = false;
@@ -118,6 +134,10 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       // Both fp16 variants generated NaNs and unintelligible audio on Metal.
       dtype: gpu ? "fp32" : "q8",
       progress_callback(p) {
+        if (/\.onnx(_data)?$/.test(p.file)) {
+          if (p.status === "initiate") weights.add(p.file);
+          else if (p.status === "done" && weights.delete(p.file) && !weights.size) fetchDone();
+        }
         if (p.status !== "progress" || !p.file || !p.loaded) return;
         const prev = sizes.get(p.file) || 0;
         if (prev >= p.loaded) return;
@@ -132,17 +152,20 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     model = voice
       ? await lib.KokoroTTS.from_pretrained(org + kokoroId, options)
       : await lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options);
+    fetchDone();
+    mark(note, "session_created");
+    stage = "model_infer";
     await settle?.();
     stats.init_ms = now() - initStart;
     flush();
     progress({ phase: "ready", gpu, ...timing(began, gpu ? 0 : wasm?.numThreads) });
   }
 
-  return async ({ kind, gpu, input }, progress, current = () => true) => {
+  async function run({ kind, gpu, input }, progress, current, note) {
     if (kind === "voice" && input?.quick) {
       if (!model) {
         const began = now();
-        model = await compact(true).kitten(input.quick === "kitten08");
+        model = await compact(true, note).kitten(input.quick === "kitten08");
         progress({ phase: "ready", gpu: false, load_ms: Math.round(now() - began) });
       }
       if (input.prepare || !current()) return {};
@@ -155,7 +178,7 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       const release = kind === "voice" && input?.prepare && startTransfer
         ? startTransfer(kokoroUrl + "onnx/" + (gpu ? "model.onnx" : "model_quantized.onnx"))
         : null;
-      try { await load(kind, gpu, progress, began); }
+      try { await load(kind, gpu, progress, began, note); }
       finally { release?.(); }
     }
     if (!current()) return;
@@ -168,6 +191,15 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     if (!current()) return;
     const result = await model.generate(input.text, { voice: input.voice });
     return pack(result.audio, result.sampling_rate);
+  }
+  return async (request, progress, current = () => true, note = () => {}) => {
+    stage = model ? "model_infer" : "model_fetch";
+    try {
+      return await run(request, progress, current, note);
+    } catch (error) {
+      try { if (error && typeof error === "object" && !error.stage) error.stage = stage; } catch {}
+      throw error;
+    }
   };
 }
 
@@ -175,10 +207,16 @@ function serve(run) {
   self.onmessage = async ({ data }) => {
     try {
       self.onlyCachedModels = data.input === null;
-      const result = await run(data, progress => self.postMessage({ progress }));
+      const result = await run(data, progress => self.postMessage({ progress }), undefined, note => self.postMessage(note));
       self.postMessage({ result }, result.audio ? [result.audio.buffer, result.peaks.buffer] : []);
     } catch (err) {
-      self.postMessage({ errorName: err?.name, error: String(err?.message || err) });
+      // Fixed fields only. engine.js reports them before it words a message.
+      self.postMessage({
+        errorName: err?.name, error: String(err?.message || err),
+        errorStage: typeof err?.stage === "string" ? err.stage : undefined,
+        errorCode: typeof err?.code === "string" ? err.code : undefined,
+        errorStatus: Number.isInteger(err?.status) ? err.status : undefined,
+      });
     }
   };
   self.postMessage({ started: true });
@@ -207,8 +245,9 @@ export function makeWorker(compact) {
 // Sandboxed hosts can block blob workers. Install the same verified download
 // path once per document, even when a cancelled job recreates the runtime.
 let directTransfer;
+const directStats = {};
 
 export function directRuntime(compact) {
-  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self);
-  return createRuntime(modelFiles, directTransfer, packVoice, compact);
+  if (self.crypto?.subtle) directTransfer ??= installDelivery(modelFiles, self, directStats);
+  return createRuntime(modelFiles, directTransfer, packVoice, compact, directStats);
 }

@@ -19,7 +19,7 @@ function padOnes(s, n) {
 
 function allocF32(shape, len, pool) {
   if (!Number.isSafeInteger(len) || len < 0 || len > 32000000)
-    throw Error("Invalid Kokoro tensor " + shape + " length undefined");
+    throw Object.assign(Error("Invalid Kokoro tensor " + shape + " length undefined"), { code: "inference_failed" });
   if (pool !== null && len > 0) {
     const bucket = pool.f32.get(len);
     if (bucket !== undefined && bucket.length > 0) return { s: shape, d: bucket.pop() };
@@ -29,7 +29,7 @@ function allocF32(shape, len, pool) {
 
 function allocU8(shape, len, pool) {
   if (!Number.isSafeInteger(len) || len < 0 || len > 32000000)
-    throw Error("Invalid Kokoro tensor " + shape + " length undefined");
+    throw Object.assign(Error("Invalid Kokoro tensor " + shape + " length undefined"), { code: "inference_failed" });
   if (pool !== null && len > 0) {
     const bucket = pool.u8.get(len);
     if (bucket !== undefined && bucket.length > 0) return { s: shape, d: bucket.pop() };
@@ -2253,7 +2253,7 @@ function runCode(code, op, a, b, c, d, args, attr, pool) {
     case 55: return opNonZero(a, pool);
     case 56: return opScatterND(a, b, c, pool);
     default:
-      throw Error("Unknown Kokoro operation " + op);
+      throw Object.assign(Error("Unknown Kokoro operation " + op), { code: "not_supported" });
   }
 }
 
@@ -2488,9 +2488,13 @@ function* evaluateGraph(graph, ids, style, inspect, cooperative) {
         args = new Array(inLen);
         for (let k = 0; k < inLen; k++) args[k] = slots[inSlots[k]];
       }
-      throw Error(
+      // Keep the kernel error as the cause, and its telemetry reason if it has one.
+      const wrapped = Error(
         "Kokoro node " + i + " " + node.op + " " + args.map((x) => x?.s.join("x")) + ": " + error.message,
+        { cause: error },
       );
+      if (typeof error?.code === "string") wrapped.code = error.code;
+      throw wrapped;
     }
   }
   const waveform = slots[plan.waveformSlot].d;

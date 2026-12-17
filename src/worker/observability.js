@@ -4,7 +4,7 @@ import { intentCategories } from "../tools/intent-category.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
-  HOST_APPS, GPU_VENDORS, VOICE_IDS, isScrubbedMessage,
+  HOST_APPS, GPU_VENDORS, VOICE_IDS, isScrubbedMessage, errorName, classifyError,
 } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 
@@ -1216,17 +1216,202 @@ function isAllowedPanelOrigin(raw, origin) {
   return cachedPanelOriginsSet.has(origin);
 }
 
+// ---------------------------------------------------------------------------
+// Server-side failures and collector rejections. Fixed labels only: never a
+// URL, path, query string, header value, request body or error message.
+
+// Where a Worker exception happened. MCP routes report through mcp-analytics.
+export const SERVER_ROUTES = [
+  "home", "page", "tool_page", "directory", "asset", "sample", "health", "discovery",
+  "events", "panel_events", "youtube", "live_panel", "compare", "mcp", "other",
+];
+const SERVER_ROUTE_SET = new Set(SERVER_ROUTES);
+const toolPaths = new Set(live.map((t) => t.path).filter((p) => typeof p === "string"));
+const sitePages = new Set(["/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/voice-engine.html"]);
+
+// A bounded route category from a pathname. The pathname itself is never kept.
+export function serverRoute(pathname) {
+  if (typeof pathname !== "string") return "other";
+  if (pathname === "/") return "home";
+  if (pathname === "/api/events") return "events";
+  if (pathname === "/api/panel-events") return "panel_events";
+  if (pathname.startsWith("/api/youtube/")) return "youtube";
+  if (pathname === "/mcp" || pathname === "/mcp/claude") return "mcp";
+  if (pathname === "/live-api/panel") return "live_panel";
+  if (pathname === "/compare-apps") return "compare";
+  if (pathname === "/health") return "health";
+  if (pathname.startsWith("/examples/")) return "sample";
+  if (discoveryRoutes.has(pathname) || pathname.startsWith("/.well-known/") || pathname.endsWith(".md")) return "discovery";
+  if (sitePages.has(pathname)) return "page";
+  if (toolPaths.has(pathname)) return "tool_page";
+  if (pathname === "/claude" || pathname.startsWith("/claude/")) return "directory";
+  if (/\.[a-z0-9]{1,8}$/i.test(pathname)) return "asset";
+  return "other";
+}
+
+const SERVER_EVENT_WINDOW_MS = 60000;
+const SERVER_EVENT_MAX_PER_WINDOW = 20;
+const serverErrorKeys = new Map();
+let serverWindowStart = 0;
+let serverWindowSent = 0;
+
+function phRelease(env) {
+  const isAudit = env.PROBE === "audit";
+  const props = { release: isAudit ? "local" : env.RELEASE_SHA || "local" };
+  if (isAudit && env.RELEASE_SHA !== undefined) props.audit_release = env.RELEASE_SHA;
+  return props;
+}
+
+function serverPostHogBody(env, event, props) {
+  return JSON.stringify({
+    api_key: env.POSTHOG_PROJECT_TOKEN,
+    batch: [{
+      event,
+      uuid: crypto.randomUUID(),
+      properties: {
+        ...props,
+        ...phRelease(env),
+        schema: 1,
+        distinct_id: "tooldrawer-worker",
+        $process_person_profile: false,
+        $geoip_disable: true,
+      },
+    }],
+  });
+}
+
+function serverPostHogOn(env) {
+  return (env.APP_METRICS === "on" || env.MCP_POSTHOG === "on") &&
+    Boolean(env.POSTHOG_PROJECT_TOKEN) && (env.POSTHOG_REGION === "us" || env.POSTHOG_REGION === "eu");
+}
+
+function keep(ctx, job) {
+  try {
+    if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(job);
+  } catch {
+    /* Delivery is best effort. */
+  }
+}
+
+// Record one Worker exception on a non-MCP route. Cloudflare Analytics Engine
+// gets every occurrence (sampled by Cloudflare); PostHog gets at most one per
+// route, name, code and status per minute per isolate, carrying how many
+// repeats were folded in, and at most 20 events per minute per isolate.
+export function observeServerError(env, ctx, route, err, status = 500) {
+  if (!env || env.PROBE === "smoke") return;
+  try {
+    const r = SERVER_ROUTE_SET.has(route) ? route : "other";
+    const err_name = errorName(err);
+    const err_code = classifyError(err);
+    const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
+    const usage = env.MCP_USAGE;
+    if (env.MCP_METRICS === "on" && usage) {
+      const rel = env.RELEASE_SHA || "local";
+      usage.writeDataPoint({
+        indexes: ["server"],
+        blobs: ["server_error", r, "none", err_code, err_name, "none", "none", "none",
+          env.PROBE === "audit" ? "audit-" + rel : rel, "error"],
+        doubles: [0, 0, s],
+      });
+    }
+    if (!serverPostHogOn(env)) return;
+    const now = Date.now();
+    if (now - serverWindowStart >= SERVER_EVENT_WINDOW_MS) {
+      serverWindowStart = now;
+      serverWindowSent = 0;
+    }
+    const key = (env.PROBE === "audit" ? "a|" : "p|") + r + "|" + err_name + "|" + err_code + "|" + s;
+    let slot = serverErrorKeys.get(key);
+    if (slot && now - slot.last < SERVER_EVENT_WINDOW_MS) {
+      slot.repeats = Math.min(slot.repeats + 1, 1000000);
+      return;
+    }
+    if (serverWindowSent >= SERVER_EVENT_MAX_PER_WINDOW) {
+      if (slot) slot.repeats = Math.min(slot.repeats + 1, 1000000);
+      return;
+    }
+    if (!slot) {
+      if (serverErrorKeys.size >= 64) serverErrorKeys.clear();
+      slot = { last: 0, repeats: 0 };
+      serverErrorKeys.set(key, slot);
+    }
+    const repeats = slot.repeats;
+    slot.last = now;
+    slot.repeats = 0;
+    serverWindowSent++;
+    keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
+      route: r, err_name, err_code, status: s, repeats,
+    })));
+  } catch {
+    /* Failure reporting must never change the response. */
+  }
+}
+
+// Why the collector refused a request or an event. Counted per isolate and
+// summarised at most once a minute as `td_collector_rejects`.
+export const REJECT_REASONS = ["schema", "rate", "origin", "size", "ticket", "method", "type", "config"];
+const REJECT_REASON_SET = new Set(REJECT_REASONS);
+const rejectCounts = new Map();
+let rejectWindowStart = 0;
+
+function countReject(env, card, reason) {
+  if (env.PROBE) return;
+  const key = (card ? "panel_" : "web_") + (REJECT_REASON_SET.has(reason) ? reason : "schema");
+  if (!rejectCounts.size) rejectWindowStart = Date.now();
+  rejectCounts.set(key, Math.min((rejectCounts.get(key) || 0) + 1, 1000000));
+}
+
+function countDropped(env, key, n) {
+  if (env.PROBE || !n) return;
+  if (!rejectCounts.size) rejectWindowStart = Date.now();
+  rejectCounts.set(key, Math.min((rejectCounts.get(key) || 0) + n, 1000000));
+}
+
+// A snapshot of the counts not yet summarised, for tests and debugging.
+export function collectorRejectStats() {
+  return Object.fromEntries(rejectCounts);
+}
+
+// Send the summary once at least a minute has passed since the first count in
+// the window. An idle isolate keeps its counts until the next report arrives.
+function flushRejects(env, ctx) {
+  if (!rejectCounts.size || env.PROBE) return;
+  const now = Date.now();
+  const elapsed = now - rejectWindowStart;
+  if (elapsed < SERVER_EVENT_WINDOW_MS) return;
+  const props = Object.fromEntries(rejectCounts);
+  props.window_s = Math.min(Math.round(elapsed / 1000), 86400);
+  rejectCounts.clear();
+  if (!serverPostHogOn(env)) return;
+  try {
+    keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_collector_rejects", props)));
+  } catch {
+    /* Never block a report. */
+  }
+}
+
+function reject(env, ctx, card, reason, status, headers) {
+  try {
+    countReject(env, card, reason);
+    flushRejects(env, ctx);
+  } catch {
+    /* Counting never changes the reply. */
+  }
+  return new Response(null, { status, headers });
+}
+
 export async function collect(request, env, ctx, card = false) {
   if (env?.APP_METRICS !== "on") return new Response(null, { status: 404, headers: NO_STORE_HEADERS });
   const origin = request.headers.get("origin");
-  if (card && (request.method !== "POST" ||
+  if (card && request.method !== "POST") return reject(env, ctx, card, "method", 403, NO_STORE_HEADERS);
+  if (card && (
       !(origin?.startsWith("https://") && isAllowedPanelOrigin(env.PANEL_ORIGINS, origin)) &&
       !["null", "https://grok.com"].includes(origin) && !/^sand-mcp-app:\/\/[a-z0-9.-]*$/i.test(origin)))
-    return new Response(null, {status:403, headers:NO_STORE_HEADERS});
-  if (!card && (!origin || origin === "null")) return new Response(null, { status: 403, headers: NO_STORE_HEADERS });
+    return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
+  if (!card && (!origin || origin === "null")) return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
   const panel = card || !sameOrigin(request.url, origin);
   if (!card && panel && (!origin.startsWith("https://") || !isAllowedPanelOrigin(env.PANEL_ORIGINS, origin))) {
-    return new Response(null, { status: 403, headers: NO_STORE_HEADERS });
+    return reject(env, ctx, card, "origin", 403, NO_STORE_HEADERS);
   }
   const method = request.method;
   if (method === "OPTIONS") {
@@ -1243,26 +1428,26 @@ export async function collect(request, env, ctx, card = false) {
     });
   }
   const headers = { "Cache-Control": "no-store", Vary: "Origin", "Access-Control-Allow-Origin": origin };
-  if (method !== "POST") return new Response(null, { status: 405, headers });
+  if (method !== "POST") return reject(env, ctx, card, "method", 405, headers);
   const type = request.headers.get("content-type");
   if (card ? !/^text\/plain(?:;\s*charset=utf-8)?$/i.test(type) : type !== "application/json")
-    return new Response(null, { status: 415, headers });
-  if (!env.EVENT_LIMIT && env.RELEASE_SHA) return new Response(null, { status: 503, headers });
+    return reject(env, ctx, card, "type", 415, headers);
+  if (!env.EVENT_LIMIT && env.RELEASE_SHA) return reject(env, ctx, card, "config", 503, headers);
   if (
     env.EVENT_LIMIT &&
     !(await env.EVENT_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") || "local" })).success
   )
-    return new Response(null, { status: 429, headers });
-  if (!request.body) return new Response(null, { status: 400, headers });
+    return reject(env, ctx, card, "rate", 429, headers);
+  if (!request.body) return reject(env, ctx, card, "schema", 400, headers);
   const reader = request.body.getReader();
   try {
     const first = await reader.read();
-    if (first.done) return new Response(null, { status: 400, headers });
+    if (first.done) return reject(env, ctx, card, "schema", 400, headers);
     const firstVal = first.value;
     let bytes = firstVal.length;
     if (bytes > 8192) {
       void reader.cancel();
-      return new Response(null, { status: 413, headers });
+      return reject(env, ctx, card, "size", 413, headers);
     }
     let text;
     const second = await reader.read();
@@ -1272,7 +1457,7 @@ export async function collect(request, env, ctx, card = false) {
       const secondVal = second.value;
       if (bytes + secondVal.length > 8192) {
         void reader.cancel();
-        return new Response(null, { status: 413, headers });
+        return reject(env, ctx, card, "size", 413, headers);
       }
       const buf = new Uint8Array(8192);
       buf.set(firstVal, 0);
@@ -1284,7 +1469,7 @@ export async function collect(request, env, ctx, card = false) {
         const len = value.length;
         if (bytes + len > 8192) {
           void reader.cancel();
-          return new Response(null, { status: 413, headers });
+          return reject(env, ctx, card, "size", 413, headers);
         }
         buf.set(value, bytes);
         bytes += len;
@@ -1293,24 +1478,41 @@ export async function collect(request, env, ctx, card = false) {
     }
     const payload = JSON.parse(text);
     const ticket = card && await verifyTicket(env.MCP_SESSION_KEY, payload?.ticket);
-    if (card && !ticket) return new Response(null, {status:403, headers});
+    if (card && !ticket) return reject(env, ctx, card, "ticket", 403, headers);
     const events = card ? payload.events : payload;
-    if (!Array.isArray(events) || !events.length || events.length > 8) return new Response(null, { status: 400, headers });
+    if (!Array.isArray(events) || !events.length || events.length > 8) return reject(env, ctx, card, "schema", 400, headers);
     const accepted = [];
+    let stripped = 0;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
-      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) && validEvent(stripUnsafeFields(e))) {
-        // Collector-only field. Never trust a family supplied by the panel.
-        if (ticket?.family) e.mcp_family = ticket.family;
-        accepted.push(e);
+      if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client))) {
+        const hadMsg = Object.hasOwn(e, "err_msg");
+        stripUnsafeFields(e);
+        if (hadMsg && !Object.hasOwn(e, "err_msg")) stripped++;
+        if (validEvent(e)) {
+          // Collector-only field. Never trust a family supplied by the panel.
+          if (ticket?.family) e.mcp_family = ticket.family;
+          accepted.push(e);
+        }
       }
     }
-    if (!accepted.length) return new Response(null, { status: 400, headers });
+    try {
+      countDropped(env, "dropped_events", events.length - accepted.length);
+      countDropped(env, "msg_stripped", stripped);
+    } catch {
+      /* Counting never changes the reply. */
+    }
+    if (!accepted.length) return reject(env, ctx, card, "schema", 400, headers);
     headers["Access-Control-Expose-Headers"] = "X-Accepted-Events";
     headers["X-Accepted-Events"] = String(accepted.length);
     ctx.waitUntil(schemaStringsSafe ? forwardTrusted(env, accepted) : forward(env, accepted));
+    try {
+      flushRejects(env, ctx);
+    } catch {
+      /* Never block a report. */
+    }
     return new Response(null, { status: 202, headers });
   } catch {
-    return new Response(null, { status: 400, headers });
+    return reject(env, ctx, card, "schema", 400, headers);
   }
 }

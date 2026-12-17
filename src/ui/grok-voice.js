@@ -1,6 +1,9 @@
 // Grok Bot permits local JavaScript workers and data: audio, but the
 // desktop card cannot navigate a nested player or compile WebAssembly.
+import { reportError } from "./metrics.js";
+
 const src = "https://tooldrawer.app__KOKORO_JS_PATH__";
+const VOICE = { tool: "voice", model_id: "kokoro" };
 const integrity = "sha256-__KOKORO_JS_HASH__";
 
 // For a visible chat draft or an edit, get the small pinned script into the browser's
@@ -34,12 +37,21 @@ async function inCard(signal) {
       await new Promise((resolve, reject) => {
         const abort = () => reject(signal.reason);
         script.onload = resolve;
-        script.onerror = () => reject(new Error("Voice download failed"));
+        // A script error event has no reason. Report the fixed failure here.
+        script.onerror = () => {
+          const err = new Error("Voice download failed");
+          reportError("model_fetch", Object.assign(err, { code: "fetch_failed" }), VOICE);
+          reject(err);
+        };
         signal.addEventListener("abort", abort, {once:true});
         document.head.append(script);
       });
       signal.throwIfAborted();
-      if (!script.createVoice) throw Error("Voice download failed");
+      if (!script.createVoice) {
+        const err = Error("Voice download failed");
+        reportError("model_verify", Object.assign(err, { code: "bad_format" }), VOICE);
+        throw err;
+      }
       factory = script.createVoice;
     } finally { script.remove(); }
   }
@@ -51,7 +63,12 @@ async function inCard(signal) {
   const port = {
     async postMessage({input}) {
       try { post({result:await run(input)}); }
-      catch (e) { post({error:/download|fetch|load failed/i.test(e.message) ? "Download failed" : "Speech failed"}); }
+      catch (e) {
+        // Keep the original error before it becomes a fixed message.
+        const download = /download|fetch|load failed/i.test(e?.message);
+        if (!lifetime.signal.aborted) reportError(download ? "model_fetch" : "model_infer", e, VOICE);
+        post({error:download ? "Download failed" : "Speech failed"});
+      }
     },
     terminate() { lifetime.abort(); },
   };
@@ -63,8 +80,15 @@ export async function localWorker(signal, phone) {
   if (phone) return inCard(signal);
   const response = await fetch(src, {
     integrity, credentials: "omit", signal,
+  }).catch(err => {
+    if (!signal.aborted) reportError("model_fetch", err, VOICE);
+    throw err;
   });
-  if (!response.ok) throw Error("Worker download failed");
+  if (!response.ok) {
+    const err = Object.assign(Error("Worker download failed"), { status: response.status });
+    reportError("model_fetch", err, VOICE);
+    throw err;
+  }
   const script = await response.blob();
   signal.throwIfAborted();
   const url = URL.createObjectURL(script);
@@ -96,7 +120,10 @@ export function nativeQueue(audio, encode, drain, interrupted) {
       if (end - at >= 20) break;
     }
     if (!bytes.length) return null;
-    return {start, end, url:dataAudio(encode(bytes,24000)).catch(() => null)};
+    return {start, end, url:dataAudio(encode(bytes,24000)).catch(err => {
+      reportError("output", err, { tool: "voice" });
+      return null;
+    })};
   }
   const queue = {
     playing:false, offset:0,
@@ -143,7 +170,12 @@ export function nativeQueue(audio, encode, drain, interrupted) {
     audio.defaultPlaybackRate = audio.playbackRate = rate;
     audio.currentTime = queue.offset - start;
     try { await audio.play(); }
-    catch { if (revision === token) suspend(); }
+    catch (err) {
+      if (revision !== token) return;
+      // An interrupted play() is ordinary. Report a refusal, such as autoplay.
+      if (err?.name !== "AbortError") reportError("playback", err, { tool: "voice" });
+      suspend();
+    }
   }
   audio.addEventListener("ended", () => {
     if (!queue.playing || start == null || !audio.ended) return;

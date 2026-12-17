@@ -2,6 +2,8 @@
 // model's SHA-256 first. This is not a loader for user-supplied ONNX files.
 const utf8 = new TextDecoder();
 const ASCII = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
+// A stable telemetry reason (ERROR_CODES) for a file this reader cannot read.
+const formatError = message => Object.assign(Error(message), { code: "bad_format" });
 
 let nextPos = 0;
 function readVarintSlow(bytes, i, b0) {
@@ -188,7 +190,7 @@ function parseTensor(bytes, buf, baseOffset, dv, start, end, initial) {
       if (num === 4) (f4 ??= []).push(dv.getFloat32(i, true));
       i += 4;
     } else {
-      throw Error("Unexpected Kokoro graph field");
+      throw formatError("Unexpected Kokoro graph field");
     }
   }
 
@@ -211,7 +213,7 @@ function parseTensor(bytes, buf, baseOffset, dv, start, end, initial) {
   } else if (kind === 7) {
     d = readInt64AsFloat32(buf, baseOffset, dv, rawStart, rawEnd);
   } else {
-    throw Error("Unknown weight type");
+    throw formatError("Unknown weight type");
   }
 
   const tensor = { s, d };
@@ -280,7 +282,7 @@ function parseAttr(bytes, buf, baseOffset, dv, start, end, attrs) {
       if (num === 2 && f === undefined) f = dv.getFloat32(i, true);
       i += 4;
     } else {
-      throw Error("Unexpected Kokoro graph field");
+      throw formatError("Unexpected Kokoro graph field");
     }
   }
 
@@ -339,7 +341,7 @@ function parseNode(bytes, buf, baseOffset, dv, start, end, index, last) {
     } else if (wire === 5) {
       i += 4;
     } else {
-      throw Error("Unexpected Kokoro graph field");
+      throw formatError("Unexpected Kokoro graph field");
     }
   }
 
@@ -380,11 +382,11 @@ export function parseModel(bytes) {
     } else if (wire === 5) {
       i += 4;
     } else {
-      throw Error("Unexpected Kokoro graph field");
+      throw formatError("Unexpected Kokoro graph field");
     }
   }
 
-  if (graphStart === -1) throw TypeError("Missing Kokoro graph");
+  if (graphStart === -1) throw Object.assign(TypeError("Missing Kokoro graph"), { code: "bad_format" });
 
   // 2. Parse GraphProto initializers (field 5) and nodes (field 1)
   const initial = new Map(),
@@ -417,7 +419,7 @@ export function parseModel(bytes) {
     } else if (wire === 5) {
       i += 4;
     } else {
-      throw Error("Unexpected Kokoro graph field");
+      throw formatError("Unexpected Kokoro graph field");
     }
   }
   return { initial, nodes, last };

@@ -1,18 +1,29 @@
 import { createVoiceRuntime } from "./runtime.js";
 import { synthesize, synthesizeInPage } from "./graph.js";
+import { recordError, wasRecorded } from "./telemetry.js";
 
 // The same pinned script can run on a worker or inside a workerless iPhone
 // card. Keep the factory on its requesting script, never on the global object.
+// A card that forwards telemetry passes `report` (see forward.js).
 if (typeof document !== "undefined") {
-  document.currentScript.createVoice = (progress, signal) =>
-    createVoiceRuntime((...args) => synthesizeInPage(...args, signal), progress, signal);
+  document.currentScript.createVoice = (progress, signal, report) =>
+    createVoiceRuntime((...args) => synthesizeInPage(...args, signal), progress, signal, report);
 } else {
-  const run = createVoiceRuntime(synthesize, progress => self.postMessage({ progress }));
+  // A page that forwards telemetry sends `td: 1` with its request. Then each
+  // record (see telemetry.js) arrives as its own {type:"td", ...} message, the
+  // same shape engine-runtime.js uses, also when the worker later stalls or
+  // crashes. Other pages see no change.
+  let live = false;
+  const report = record => { if (live) self.postMessage(record); };
+  const run = createVoiceRuntime(synthesize, progress => self.postMessage({ progress }), undefined, report);
   self.onmessage = async ({ data }) => {
+    if (data?.td === 1) live = true;
     try {
       const result = await run(data.input);
       self.postMessage({ result }, result.audio ? [result.audio.buffer, result.peaks.buffer] : []);
     } catch (error) {
+      // The page only sees a fixed message. Keep the original first.
+      if (!wasRecorded(error)) recordError("worker", error);
       self.postMessage({error: /download|fetch|load failed/i.test(error.message) ? "Download failed" : "Speech failed"});
     }
   };

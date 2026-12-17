@@ -8,7 +8,7 @@ export function product(s) {
 export function tensor(s, d) {
   const n = product(s);
   if (!Number.isSafeInteger(n) || n < 0 || n > 32000000 || (d && d.length !== n))
-    throw Error("Invalid Kokoro tensor " + s + " length " + d?.length);
+    throw Object.assign(Error("Invalid Kokoro tensor " + s + " length " + d?.length), { code: "inference_failed" });
   return { s, d: d || new Float32Array(n) };
 }
 

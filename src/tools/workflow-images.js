@@ -1,8 +1,25 @@
 import { modelBytes } from "./cached-model.js";
 import { el, button, line, save, select, scrollSafe } from "./controls.js";
-import { report, check, ordered, field, note, downloadBatch, pdfLib } from "./workflow-kit.js";
+import { report, check, ordered, field, note, downloadBatch, pdfLib, markStage } from "./workflow-kit.js";
 import { infer } from "./inference.js";
 import { raster, png, scanFiles } from "./local-vision.js";
+import { timeModel } from "./workflow-models.js";
+import { control, modelTimer, setBackend } from "../ui/metrics.js";
+
+// Telemetry: fixed image_tools.* labels, counts and positions only. Never a
+// file name, field name, answer or pixel. Calls never throw.
+const ctl = (ctx, id, data) => {
+  try {
+    control(id, { tool: ctx?.tool?.id, ...data });
+  } catch {}
+};
+// A person-facing message stays the same; stage and code classify it.
+const fail = (message, stage, code) => markStage(Object.assign(Error(message), { code }), stage);
+// Tag where a thrown error started, then rethrow it unchanged.
+const staged = (stage) => (e) => {
+  throw markStage(e, stage);
+};
+const REPORTED = Symbol.for("td.reported");
 
 export async function formSample() {
   const { PDFDocument } = await pdfLib();
@@ -13,15 +30,15 @@ export async function formSample() {
   return new File([await pdf.save()], "Guest.pdf", { type: "application/pdf" });
 }
 export async function forms(ctx, files) {
-  const { PDFDocument, PDFTextField, PDFSignature } = await pdfLib();
+  const { PDFDocument, PDFTextField, PDFSignature } = await pdfLib().catch(staged("network"));
   const items = [],
     fields = new Map();
   for (const file of files) {
-    const bytes = await file.arrayBuffer();
-    const pdf = await PDFDocument.load(bytes);
+    const bytes = await file.arrayBuffer().catch(staged("input_read"));
+    const pdf = await PDFDocument.load(bytes).catch(staged("input_decode"));
     const form = pdf.getForm();
     if (form.getFields().some((f) => f instanceof PDFSignature && f.acroField.getValue()))
-      throw Error("Choose an unsigned copy. Editing would invalidate an existing signature.");
+      throw fail("Choose an unsigned copy. Editing would invalidate an existing signature.", "input_read", "invalid_state");
     const refs = [];
     for (const f of form.getFields()) {
       if (!(f instanceof PDFTextField) || f.isReadOnly() || f.isPassword()) continue;
@@ -34,11 +51,14 @@ export async function forms(ctx, files) {
       ref.box = check(
         file.name + " · " + name + (f.getText() ? " (replace existing answer)" : ""),
         (v) => (ref.selected = v),
+        false,
+        "image_tools.forms_destination",
       );
       group.targets.push(ref.box);
       refs.push(ref);
     }
-    if (!refs.length) throw Error(file.name + " has no editable text fields. Choose a fillable PDF.");
+    if (!refs.length)
+      throw fail(file.name + " has no editable text fields. Choose a fillable PDF.", "input_read", "not_supported");
     items.push({ bytes, refs });
   }
   const cards = el("div", "wf-list");
@@ -49,18 +69,26 @@ export async function forms(ctx, files) {
   }
   const go = button(
     "Save filled forms",
-    () =>
-      ctx.run(async (job) => {
+    () => {
+      ctl(ctx, "image_tools.forms_save", {
+        count: items.reduce((n, i) => n + i.refs.filter((r) => r.selected).length, 0),
+      });
+      return ctx.run(async (job) => {
         const results = [];
-        for (const { bytes, refs } of items) {
-          const pdf = await PDFDocument.load(bytes);
-          for (const r of refs) if (r.selected) pdf.getForm().getTextField(r.name).setText(r.group.input.value);
-          results.push(new Blob([await pdf.save()], { type: "application/pdf" }));
+        try {
+          for (const { bytes, refs } of items) {
+            const pdf = await PDFDocument.load(bytes);
+            for (const r of refs) if (r.selected) pdf.getForm().getTextField(r.name).setText(r.group.input.value);
+            results.push(new Blob([await pdf.save()], { type: "application/pdf" }));
+          }
+        } catch (e) {
+          throw markStage(e, "output");
         }
         const selected = items.flatMap(i => i.refs).filter(r => r.selected);
         job.measure?.("form_destinations", selected.length, selected.filter(r => !r.group.input.value.trim()).length);
         await downloadBatch(job, results, "filled");
-      }),
+      });
+    },
     true,
   );
   go.disabled = true;
@@ -75,24 +103,25 @@ export async function forms(ctx, files) {
 }
 
 export async function searchable(ctx, files) {
-  const { PDFDocument, degrees } = await pdfLib();
+  const { PDFDocument, degrees } = await pdfLib().catch(staged("network"));
   const pages = [];
   await scanFiles(ctx, files, async ({ canvas, name, lines }) => {
-    if (!canvas) throw Error("Select an image or scanned PDF.");
+    if (!canvas) throw fail("Select an image or scanned PDF.", "input_read", "unsupported_format");
     const { width, height } = canvas;
-    if (pages.length === 40) throw Error("Use up to 40 pages per searchable PDF.");
-    const blob = await png(canvas, true);
+    if (pages.length === 40) throw fail("Use up to 40 pages per searchable PDF.", "input_read", "too_large");
+    const blob = await png(canvas, true).catch(staged("input_decode"));
     pages.push({ name, width, height, blob, words: lines.flatMap((l) => l.words), rotation: 0 });
   });
   ctx.measure?.("ocr_pages_without_words", pages.length, pages.filter((p) => !p.words.length).length);
-  if (!pages.some((p) => p.words.length)) throw Error("No words found. Choose a clearer scan.");
-  const list = ordered(pages, (p) => {
+  if (!pages.some((p) => p.words.length)) throw fail("No words found. Choose a clearer scan.", "output", "empty_input");
+  const list = ordered(pages, (p, i) => {
     const img = el("img", "wf-preview");
     img.src = p.url ??= ctx.url(p.blob);
     img.alt = p.name;
     const angle = note("");
     const rotate = button("Rotate", () => {
       p.rotation = (p.rotation + 90) % 360;
+      ctl(ctx, "image_tools.page_rotate", { index: i, count: p.rotation / 90 });
       update();
     });
     function update() {
@@ -109,33 +138,62 @@ export async function searchable(ctx, files) {
   });
   const go = button(
     "Save PDF",
-    () =>
-      ctx.run(async (job) => {
-        const pdf = await PDFDocument.create();
-        const font = await pdf.embedFont("Helvetica");
-        const supported = new Set(font.getCharacterSet());
-        for (const { width, height, blob, words, rotation } of pages) {
-          job.signal.throwIfAborted();
-          const page = pdf.addPage([width, height]);
-          page.setRotation(degrees(rotation));
-          page.drawImage(await pdf.embedPng(await blob.arrayBuffer()), { x: 0, y: 0, width, height });
-          for (const { text, bbox: b } of words) {
-            const clean = Array.from(text)
-              .filter((c) => supported.has(c.codePointAt(0)))
-              .join("")
-              .trim();
-            if (!clean) continue;
-            const size = Math.min(b.y1 - b.y0, (b.x1 - b.x0) / font.widthOfTextAtSize(clean, 1));
-            if (size > 0) page.drawText(clean, { x: b.x0, y: height - b.y1, font, size, opacity: 0 });
+    () => {
+      ctl(ctx, "image_tools.pdf_save", { count: pages.length });
+      return ctx.run(async (job) => {
+        let result;
+        try {
+          const pdf = await PDFDocument.create();
+          const font = await pdf.embedFont("Helvetica");
+          const supported = new Set(font.getCharacterSet());
+          for (const { width, height, blob, words, rotation } of pages) {
+            job.signal.throwIfAborted();
+            const page = pdf.addPage([width, height]);
+            page.setRotation(degrees(rotation));
+            page.drawImage(await pdf.embedPng(await blob.arrayBuffer()), { x: 0, y: 0, width, height });
+            for (const { text, bbox: b } of words) {
+              const clean = Array.from(text)
+                .filter((c) => supported.has(c.codePointAt(0)))
+                .join("")
+                .trim();
+              if (!clean) continue;
+              const size = Math.min(b.y1 - b.y0, (b.x1 - b.x0) / font.widthOfTextAtSize(clean, 1));
+              if (size > 0) page.drawText(clean, { x: b.x0, y: height - b.y1, font, size, opacity: 0 });
+            }
           }
+          result = new Blob([await pdf.save()], { type: "application/pdf" });
+        } catch (e) {
+          throw markStage(e, "output");
         }
-        const result = new Blob([await pdf.save()], { type: "application/pdf" });
         job.signal.throwIfAborted();
-        await save(result, "searchable.pdf");
-      }),
+        await save(result, "searchable.pdf").catch(staged("export"));
+      });
+    },
     true,
   );
   ctx.show(note("Check page order and orientation. This copy retains all visible content."), list, line(go));
+}
+// One control event per committed slider change: one per drag, one per key.
+function trackRange(ctx, range, id) {
+  let from = Number(range.value),
+    down = null;
+  range.addEventListener("pointerdown", () => (down = performance.now()));
+  range.addEventListener("focus", () => (from = Number(range.value)));
+  range.addEventListener("change", () => {
+    try {
+      const to = Number(range.value);
+      ctl(ctx, id, {
+        index: to,
+        direction: to < from ? "backward" : "forward",
+        drag: down != null,
+        ...(down != null ? { drag_ms: performance.now() - down } : {}),
+      });
+      from = to;
+    } catch {}
+    down = null;
+  });
+  range.addEventListener("pointercancel", () => (down = null));
+  return range;
 }
 function crop(ctx, canvas) {
   const preview = el("canvas", "wf-preview");
@@ -149,21 +207,24 @@ function crop(ctx, canvas) {
     range.setAttribute("aria-label", name);
     range.oninput = draw;
     range.style.width = "100%";
-    return scrollSafe(range);
+    return trackRange(ctx, scrollSafe(range), i ? "image_tools.crop_bottom" : "image_tools.crop_top");
   });
   const result = report(ctx, "");
   const go = button(
     "Read line",
-    () =>
-      ctx.run(async (job) => {
-        const value = await infer(job, "handwriting", job.url(await png(preview)));
+    () => {
+      ctl(ctx, "image_tools.read_line", { index: preview.height });
+      return ctx.run(async (job) => {
+        const shot = job.url(await png(preview).catch(staged("input_decode")));
+        const value = await timeModel(job, "handwriting", (j) => infer(j, "handwriting", shot));
         job.signal.throwIfAborted();
         job.measure?.("handwriting_lines", 1, value.trim() ? 0 : 1);
-        if (!value.trim()) throw Error("Try a tighter crop around one line.");
+        if (!value.trim()) throw fail("Try a tighter crop around one line.", "output", "empty_input");
         const area = result.querySelector("textarea");
         area.value = [area.value, value.trim()].filter(Boolean).join("\n");
         area.oninput();
-      }),
+      });
+    },
     true,
   );
   function draw() {
@@ -183,7 +244,8 @@ function crop(ctx, canvas) {
   );
 }
 async function product(ctx, file) {
-  const pic = await raster(await infer(ctx, "cutout", ctx.url(file)));
+  const cut = await timeModel(ctx, "cutout", (c) => infer(c, "cutout", c.url(file)));
+  const pic = await raster(cut).catch(staged("output"));
   const { width: w, height: h } = pic;
   const data = pic.getContext("2d").getImageData(0, 0, w, h).data;
   let l = w,
@@ -199,7 +261,7 @@ async function product(ctx, file) {
         b = Math.max(y, b);
       }
   ctx.measure?.("product_regions", 1, r <= l || b <= t ? 1 : 0);
-  if (r <= l || b <= t) throw Error("No product found. Try a clearer photo.");
+  if (r <= l || b <= t) throw fail("No product found. Try a clearer photo.", "output", "empty_input");
   const scale = 1056 / Math.max(r - l, b - t);
   const canvas = el("canvas", "wf-preview");
   canvas.width = canvas.height = 1200;
@@ -210,7 +272,7 @@ async function product(ctx, file) {
   pic.width = 0;
   return canvas;
 }
-function maskEditor(original, boxes) {
+function maskEditor(ctx, original, boxes, index) {
   const canvas = el("canvas", "wf-preview wf-mask"),
     g = canvas.getContext("2d");
   canvas.width = original.width;
@@ -234,7 +296,10 @@ function maskEditor(original, boxes) {
     }
     count.textContent = boxes.length + (boxes.length === 1 ? " mask" : " masks");
   }
-  style.onchange = draw;
+  style.onchange = () => {
+    ctl(ctx, "image_tools.mask_style", { index: style.selectedIndex });
+    draw();
+  };
   const point = (e) => {
     const rect = canvas.getBoundingClientRect();
     return [
@@ -242,7 +307,7 @@ function maskEditor(original, boxes) {
       ((e.clientY - rect.top) * canvas.height) / rect.height,
     ];
   };
-  let start, moved;
+  let start, moved, down;
   canvas.onpointerdown = (e) => {
     if (!e.isPrimary) {
       start = null;
@@ -250,6 +315,7 @@ function maskEditor(original, boxes) {
       return;
     }
     moved = false;
+    down = performance.now();
     canvas.setPointerCapture(e.pointerId);
     start = point(e);
   };
@@ -279,8 +345,14 @@ function maskEditor(original, boxes) {
     if (Math.max(w, h) < canvas.width * 0.018) {
       if (moved) return draw();
       const i = boxes.findLastIndex(([l, t, w, h]) => l <= x && l + w >= x && t <= y && t + h >= y);
-      if (i >= 0) boxes.splice(i, 1);
-    } else if (w && h) boxes.push([Math.min(x, a), Math.min(y, b), w, h]);
+      if (i >= 0) {
+        boxes.splice(i, 1);
+        ctl(ctx, "image_tools.mask_remove", { index, count: boxes.length });
+      }
+    } else if (w && h) {
+      boxes.push([Math.min(x, a), Math.min(y, b), w, h]);
+      ctl(ctx, "image_tools.mask_add", { index, count: boxes.length, drag: true, drag_ms: performance.now() - down });
+    }
     draw();
   };
   draw();
@@ -291,28 +363,60 @@ function maskEditor(original, boxes) {
       style,
       button("Undo last mask", () => {
         boxes.pop();
+        ctl(ctx, "image_tools.mask_undo", { index, count: boxes.length });
         draw();
       }),
     ),
   };
 }
 export async function images(ctx, files) {
-  if (ctx.tool.id === "handwriting") return crop(ctx, await raster(files[0], true));
+  if (ctx.tool.id === "handwriting") return crop(ctx, await raster(files[0], true).catch(staged("input_decode")));
   const faces = ctx.tool.id === "blur-faces";
   const list = el("div", "wf-list"),
     results = [],
     masks = [];
-  let model;
+  let model, timer, step = "model_fetch", inferred = false;
+  // The face detector loads here, on the main thread, with MediaPipe's CPU (Wasm) runtime.
+  const t = (f) => {
+    try {
+      f();
+    } catch {}
+  };
   if (faces) {
-    const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/";
-    const { FilesetResolver, FaceDetector } = await import(cdn + "vision_bundle.mjs");
-    model = await FaceDetector.createFromOptions(await FilesetResolver.forVisionTasks(cdn + "wasm"), {
-      baseOptions: {
-        modelAssetBuffer: await modelBytes(
-          "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
-          "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f", 229746, ctx.signal),
-      },
-      minDetectionConfidence: 0.45,
+    try {
+      t(() => {
+        setBackend("wasm");
+        timer = modelTimer("detect", { backend: "wasm" });
+        timer.mark("start", { tool: ctx.tool.id });
+        timer.mark("fetch_start", { tool: ctx.tool.id });
+      });
+      const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/";
+      const { FilesetResolver, FaceDetector } = await import(cdn + "vision_bundle.mjs");
+      const fileset = await FilesetResolver.forVisionTasks(cdn + "wasm");
+      const modelAssetBuffer = await modelBytes(
+        "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
+        "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f", 229746, ctx.signal);
+      t(() => timer.mark("fetch_done", { tool: ctx.tool.id }));
+      step = "model_session";
+      model = await FaceDetector.createFromOptions(fileset, {
+        baseOptions: { modelAssetBuffer },
+        minDetectionConfidence: 0.45,
+      });
+      t(() => {
+        timer.mark("session_created", { tool: ctx.tool.id });
+        timer.done({ tool: ctx.tool.id });
+      });
+    } catch (e) {
+      modelFailed(e);
+      throw e;
+    }
+  }
+  // Report a detector failure once with its stage; the drawer still shows the same message.
+  function modelFailed(e) {
+    t(() => {
+      if (ctx.signal.aborted) return timer.mark("cancelled", { tool: ctx.tool.id });
+      timer.fail(e, step, { tool: ctx.tool.id });
+      if (e && typeof e === "object" && !e[REPORTED]) Object.defineProperty(e, REPORTED, { value: true });
     });
   }
   try {
@@ -321,18 +425,27 @@ export async function images(ctx, files) {
       ctx.status("Preparing " + file.name);
       const card = el("section", "wf-card");
       if (faces) {
-        const original = await raster(file, true);
+        const original = await raster(file, true).catch(staged("input_decode"));
         pixels += original.width * original.height;
-        if (pixels > 25000000) throw Error("Choose a smaller batch of photos.");
-        const boxes = model
-          .detect(original)
+        if (pixels > 25000000) throw fail("Choose a smaller batch of photos.", "input_read", "too_large");
+        step = "model_infer";
+        let found;
+        try {
+          found = model.detect(original);
+        } catch (e) {
+          modelFailed(e);
+          throw e;
+        }
+        if (!inferred) t(() => timer.mark("first_infer", { tool: ctx.tool.id }));
+        inferred = true;
+        const boxes = found
           .detections.map(({ boundingBox: b }) => [
             b.originX - b.width * 0.15,
             b.originY - b.height * 0.2,
             b.width * 1.3,
             b.height * 1.4,
           ]);
-        const { canvas, tools } = maskEditor(original, boxes);
+        const { canvas, tools } = maskEditor(ctx, original, boxes, masks.length);
         masks.push({ boxes, detected: boxes.slice() });
         results.push(canvas);
         card.append(canvas, tools);
@@ -349,8 +462,9 @@ export async function images(ctx, files) {
   if (faces) ctx.measure?.("face_photos_without_detection", masks.length, masks.filter((m) => !m.detected.length).length);
   const go = button(
     results.length > 1 ? "Save ZIP" : "Save PNG",
-    () =>
-      ctx.run(async (job) => {
+    () => {
+      ctl(ctx, "image_tools.photos_save", { count: results.length });
+      return ctx.run(async (job) => {
         if (faces) {
           job.measure?.("face_photos_export_unmasked", masks.length, masks.filter((m) => !m.boxes.length).length);
           job.measure?.(
@@ -362,13 +476,14 @@ export async function images(ctx, files) {
         const blobs = [];
         for (const c of results) {
           job.signal.throwIfAborted();
-          blobs.push(await png(c));
+          blobs.push(await png(c).catch(staged("output")));
         }
         await downloadBatch(job, blobs, faces ? "masked" : "product");
-      }),
+      });
+    },
     true,
   );
-  const review = check("I checked every photo", (v) => (go.disabled = !v));
+  const review = check("I checked every photo", (v) => (go.disabled = !v), false, "image_tools.photos_review");
   if (faces) {
     go.disabled = true;
     list.onpointerdown =

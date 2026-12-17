@@ -3,6 +3,7 @@
 import { outsideQa, QA_WINDOWS } from "../voice-dashboard.mjs";
 import { MAX_EVENTS } from "./handoffs.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
+import { isDiagnostic } from "./diagnostic-events.mjs";
 
 const keys = [
   "release", "audit_release", "app_build", "rate_pct", "save_only", "stalls", "missing_events", "surface", "client", "player", "reused", "chunks", "tool", "action", "run", "workflow", "call_id", "retry_of",
@@ -15,7 +16,10 @@ const keys = [
 ];
 
 export function exportQuery(previous = false) {
-  const events = ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)];
+  // Diagnostic events (td_error, td_model_load, td_panel, td_control) feed no report module and
+  // td_control is high volume, so they would only use up the bounded export.
+  const events = ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)]
+    .filter(name => !isDiagnostic(name));
   return [
     "SELECT uuid, timestamp, distinct_id, event,",
     keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),

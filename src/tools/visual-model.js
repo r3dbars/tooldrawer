@@ -24,26 +24,42 @@ export const sources = {
 // Runs in a disposable worker. A session can handle multiple PDF pages,
 // segmentation prompts or video frames without rebuilding the model.
 // A prepare message builds the model only from weights already cached.
+// Telemetry: the worker posts { load: <model stage> } as loading progresses and
+// { fail: { stage, name, message, status, code } } before an error, so the page
+// can time each stage and report the original error. A prepare that finds no
+// cached weights posts nothing.
 export function visualWorker() {
-  let run, loading;
+  let run, loading, step, ran = false;
   const cdn = "https://cdn.jsdelivr.net/npm/";
+  const mark = (stage, extra) => self.postMessage({ load: stage, ...extra });
   async function init(id, [url, sha], cachedOnly) {
     let cache;
+    step = "model_cache";
     try {
       cache = await caches.open("tooldrawer-compact-v1");
     } catch {}
     let response = await cache?.match(url).catch(() => null);
     const hit = !!response;
     if (!hit && cachedOnly) throw Error("Not cached");
-    if (!hit) response = await fetch(url, { credentials: "omit" });
-    if (!response.ok) throw Error("Model unavailable. Check your connection and retry.");
+    mark("start");
+    mark(hit ? "cache_hit" : "cache_miss");
+    step = "model_fetch";
+    if (!hit) {
+      mark("fetch_start");
+      response = await fetch(url, { credentials: "omit" });
+    }
+    if (!response.ok) throw Object.assign(Error("Model unavailable. Check your connection and retry."), { status: response.status });
     const bytes = new Uint8Array(await response.arrayBuffer());
+    mark("fetch_done", { bytes_mb: Math.ceil(bytes.byteLength / 1e6) });
+    step = "model_verify";
     const digest = await crypto.subtle.digest("SHA-256", bytes);
     if (Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("") !== sha) {
       await cache?.delete(url).catch(() => {});
-      throw Error("Incomplete model download. Try again.");
+      throw Object.assign(Error("Incomplete model download. Try again."), { code: "hash_mismatch" });
     }
+    mark("verify_done");
     if (!hit && cache) await cache.put(url, new Response(bytes)).catch(() => {});
+    step = "model_session";
     if (id === "grab" || id === "takes") {
       const base = cdn + "@mediapipe/tasks-vision@1.4.0/";
       const mp = await import(base + "vision_bundle.mjs");
@@ -125,16 +141,32 @@ export function visualWorker() {
       }
     };
   }
+  // Mark session creation and readiness once per successful load.
+  async function build(id, source, cachedOnly) {
+    const ready = await init(id, source, cachedOnly);
+    mark("session_created");
+    mark("ready");
+    return ready;
+  }
   self.onmessage = async ({ data }) => {
     try {
       // Wait for a preparation in progress. If it found no cached weights, load normally.
-      run ||= (loading && (await loading.catch(() => null))) || await (loading = init(data.id, data.source, data.prepare)).catch((e) => {
+      run ||= (loading && (await loading.catch(() => null))) || await (loading = build(data.id, data.source, data.prepare)).catch((e) => {
         loading = null;
         throw e;
       });
       if (data.prepare) return;
-      self.postMessage({ result: await run(data) });
+      step = "model_infer";
+      const result = await run(data);
+      if (!ran) mark("first_infer");
+      ran = true;
+      self.postMessage({ result });
     } catch (e) {
+      if (!(data.prepare && e?.message === "Not cached")) {
+        const status = Number.isInteger(e?.status) ? e.status : undefined;
+        const code = typeof e?.code === "string" ? e.code : undefined;
+        self.postMessage({ fail: { stage: step || "model_fetch", name: String(e?.name || "Error"), message: String(e?.message ?? e).slice(0, 500), status, code } });
+      }
       if (!data.prepare) self.postMessage({ error: e.message || "Cannot run this model here." });
     } finally {
       data.image?.close();

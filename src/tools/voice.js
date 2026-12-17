@@ -5,7 +5,8 @@ export { KOKORO_VOICES, splitSentences };
 import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
-import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall } from "../ui/metrics.js";
+import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall, control, reportError, setBackend } from "../ui/metrics.js";
+import { ERROR_STAGES, classifyError, editShape } from "../telemetry/vocab.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
@@ -84,6 +85,26 @@ function wordLen(w) {
 function noise(i, s) {
   const x = Math.sin(i * 12.9898 + s * 78.233) * 43758.5453;
   return x - Math.floor(x);
+}
+
+// Telemetry stage for a failed load or run. The original error decides it,
+// before modelError() turns it into a sentence for the person.
+const FRAME_ERRORS = ["FrameDenied", "VoiceFrameTimeout", "VoiceHandshakeError"];
+export function voiceFailStage(err, phase) {
+  try {
+    if (ERROR_STAGES.includes(err?.stage)) return err.stage;
+    if (FRAME_ERRORS.includes(err?.name)) return "panel";
+    if (phase === "output") return "output";
+    if (phase === "infer") return "model_infer";
+    if (phase === "run") return "run";
+    const code = classifyError(err);
+    if (/^(fetch_failed|offline|http_|cors_blocked|csp_blocked|redirect_blocked|connection_reset|dns_failed|tls_failed|stalled|timeout)/.test(code)) return "model_fetch";
+    if (/^(hash_mismatch|size_mismatch|truncated)$/.test(code)) return "model_verify";
+    if (/^(quota_exceeded|cache_unavailable|opfs_unavailable|idb_failed|storage_blocked)$/.test(code)) return "model_cache";
+    if (/^(bad_format|decompress_failed|parse_failed)$/.test(code)) return "model_decode";
+    if (code === "module_load_failed" || code === "blocked_by_client") return "model_fetch";
+  } catch {}
+  return "model_session";
 }
 
 function computePcmPeaks(pcm, barCount) {
@@ -185,7 +206,7 @@ export function createVoiceTool({
     pcm = null;
     return (pcmReady = take.blob.slice(44).arrayBuffer().then(bytes => {
       if (activeTake === take) pcm = new Int16Array(bytes);
-    }).catch(() => {}));
+    }).catch(err => failed("playback", err)));
   }
   const audio = new Audio();
   // ChatGPT disallows blob: and data: media. Keep its finished takes on
@@ -194,7 +215,7 @@ export function createVoiceTool({
   // A transport action can reschedule a Web Audio source without starting a new take.
   const played = new WeakSet();
   let mediaStart;
-  let dragFrom;
+  let dragFrom, dragStarted;
   const seconds = value => Math.min(86400, Math.round(Math.abs(value)));
   function playbackStats() {
     return { rate_pct: Math.round(playSpeed * 100), position_s:seconds(playT) };
@@ -209,6 +230,25 @@ export function createVoiceTool({
   function reportChoice(action) {
     if (stream || activeTake || isSynth) outcome("audio_control", "voice")(action);
     else metric("audio_control", action, { tool: "voice" });
+  }
+  // One `control` event per press, with fixed labels and counts only.
+  // Never text, file names or system voice names.
+  const press = (name, data) => control("voice." + name, { tool: "voice", ...data });
+  const modelId = () => curVoice.quick ? "kitten" : "kokoro";
+  let knownBackend;
+  function noteBackend(backend) {
+    if (!backend || backend === knownBackend) return;
+    knownBackend = backend;
+    setBackend(backend);
+  }
+  // A seek by tap or key. A held key counts once, on its first press.
+  function seekPress(name, from, repeat) {
+    if (repeat || !activeTake) return;
+    press(name, { position_s: seconds(playT), jump_s: seconds(playT - from),
+      ...(playT !== from ? { direction: playT > from ? "forward" : "backward" } : {}) });
+  }
+  function failed(stage, err, extra) {
+    reportError(stage, err, { tool: "voice", model_id: modelId(), backend: knownBackend, ...extra });
   }
   function drained() {
     if (!stream) return;
@@ -329,6 +369,7 @@ export function createVoiceTool({
     modelSelect.hidden = !modelSelect.hidden;
     setAttr(options, "aria-expanded", String(!modelSelect.hidden));
     if (!modelSelect.hidden) reportChoice("options_opened");
+    press("options", { on: !modelSelect.hidden });
   };
   let choice, clearing, preferenceRevision = 0, trialEligible = false, trialSpent = false;
   async function prepareChoice(override) {
@@ -360,6 +401,7 @@ export function createVoiceTool({
   }
   function showVoiceStatus() {
     container.dataset.backend = engine.ready ? (restricted && grok() ? "JavaScript" : engine.backend) : "";
+    if (engine.ready) noteBackend(container.dataset.backend);
     onStatusHtml?.(engine.ready ? "Ready on this device" : deferVoiceDownload() ? "Play to download" : "On this device");
   }
   bind(modelSelect, "change", () => {
@@ -370,7 +412,9 @@ export function createVoiceTool({
       else localStorage.setItem("tooldrawer:voice-model", mode);
     } catch {}
     cancelSynthesis();
-    choice = prepareChoice(mode);
+    const selection = choice = prepareChoice(mode);
+    // Record what the person asked for and what this device resolved it to.
+    selection.then(() => press("model", { requested: mode, model: modelSelect.value }), () => {});
     invalidateTake();
     prepareOnOpen();
   });
@@ -382,6 +426,9 @@ export function createVoiceTool({
   const speed = $("#v-speed");
   const wavBtn = $("#v-wavBtn"), rateNote = $("#v-rate");
   const sendBtn = $("#v-sendBtn");
+  // These shared keys report their own `voice.*` control below. An empty label
+  // keeps a tag added to the shared template from counting the same press twice.
+  for (const el of [playBtn, speed, wavBtn]) setAttr(el, "data-td-control", "");
   let sending = false, sendRevision = 0;
   let edited = false, takes = 0, typed = false;
   let locallyEdited = false, narratorChosen = false, receivedHostInput = false;
@@ -443,6 +490,7 @@ export function createVoiceTool({
     chips.hidden = !chips.hidden;
     setAttr(examples, "aria-expanded", String(!chips.hidden));
     if (!chips.hidden) reportChoice("samples_opened");
+    press("samples", { on: !chips.hidden });
   };
   const chipPairs = Array.from(container.querySelectorAll(".chip[data-sample]"), c => [c, SAMPLES.find(x => x.id === c.dataset.sample), "false"]);
 
@@ -493,6 +541,7 @@ export function createVoiceTool({
         voiceLinkOpener,
         browserLink,
         retry() {
+          press("retry");
           alternatePlayback(false);
           playBtn.focus();
           togglePlay();
@@ -826,7 +875,7 @@ export function createVoiceTool({
       if (typeof __SITE_BUILD__ === "undefined" && player === "web_audio") {
         await Promise.all([queue.unlock(), ensurePcm(take)]);
         if (attempt !== playRevision || take !== activeTake) return;
-        if (queue.ctx?.state !== "running" || !pcm?.length || take.sampleRate !== 24000) throw Error();
+        if (queue.ctx?.state !== "running" || !pcm?.length || take.sampleRate !== 24000) throw Object.assign(Error("audio context not running"), { code: "audio_context_failed" });
 
         queue.offset = playT;
         if (queue.offset >= take.total) return;
@@ -843,6 +892,7 @@ export function createVoiceTool({
       }
     } catch (error) {
       if (attempt !== playRevision || take !== activeTake || error.name === "AbortError") return;
+      failed("playback", error);
       stopStream();
       setPlayingVisual(false);
       report("blocked", {player});
@@ -1140,7 +1190,10 @@ export function createVoiceTool({
     }
   }
 
-  bind(cancelBtn, "click", cancelSynthesis);
+  bind(cancelBtn, "click", () => {
+    press("cancel");
+    cancelSynthesis();
+  });
 
   // Keep one script-free model load across quick sample changes. Actual
   // synthesis and explicit cancellation never wait for the next interaction.
@@ -1243,7 +1296,9 @@ export function createVoiceTool({
         recordVoiceSpeed(model, compute, out.audio.byteLength / (2 * out.sampling_rate));
         if (ahead !== entry) return;
       }
-    })().catch(() => {}).finally(() => {
+    })().catch(err => {
+      if (err?.name !== "AbortError") failed(voiceFailStage(err, engine.ready ? "infer" : "load"), err);
+    }).finally(() => {
       if (ahead !== entry) return;
       // Drop a failure. A newer chat request may have arrived meanwhile.
       if (!entry.outs.length) ahead = null;
@@ -1271,6 +1326,7 @@ export function createVoiceTool({
       if (choice !== selection || container.hidden || document.hidden || (isSynth && !scriptId()) ||
           engine.ready || preparation || !alternate.hidden) return;
       prepare(reportLoading, true).catch(error => {
+        if (error?.name !== "AbortError") failed(voiceFailStage(error, "load"), error);
         if (error.name !== "AbortError" && !container.hidden && !isSynth && !preparation)
           onStatusHtml?.("Press Play to retry");
       });
@@ -1422,7 +1478,7 @@ export function createVoiceTool({
       }
       const voice = curVoice;
       clearTimeout(progressTimer);
-      if (!sentences.length) throw new Error("Add some words first.");
+      if (!sentences.length) throw Object.assign(new Error("Add some words first."), { code: "empty_input" });
 
       const chunks = [], waveforms = [], parts = [];
       const segMeta = [];
@@ -1448,6 +1504,7 @@ export function createVoiceTool({
           if (grok()) stats.backend = "javascript";
           else if (typeof event.gpu === "boolean" && (!restricted || event.phase === "ready" || event.mb))
             stats.backend = event.gpu ? "webgpu" : "wasm";
+          noteBackend(stats.backend);
           if (!loading && (event.phase === "loading" || event.phase === "buffered-download" || event.mb)) {
             loading = true;
             loadEvent("loading");
@@ -1661,6 +1718,9 @@ export function createVoiceTool({
       return take;
     } catch (err) {
       if (job !== revision) return null;
+      // Report the original error before it becomes a sentence for the person.
+      failed(voiceFailStage(err, stats.stage === "output" ? "output" : !sentences.length ? "run" :
+        loading || !engine.ready ? "load" : "infer"), err, { fallback: stats.fallback });
       stopStream();
       if (loading) loadEvent("load_failed");
       loading = false;
@@ -1744,7 +1804,9 @@ export function createVoiceTool({
 
   async function togglePlay() {
     stopAudition();
+    const where = () => ({ ...playbackStats(), voice_id: curVoice.id });
     if (stream) {
+      press(queue.playing ? "pause" : "play", where());
       reportControl(queue.playing ? "paused" : "resumed");
       if (!isSynth) return stopStream();
       if (queue.playing) {
@@ -1761,14 +1823,17 @@ export function createVoiceTool({
     if (isEditing) exitEdit();
 
     if (!activeTake) {
+      press(takes ? "regenerate" : "generate", { voice_id: curVoice.id, chars: curText.trim().length });
       await synthesizeCurrent({ autoPlay: true });
       return;
     }
     if (audio.paused || audio.ended) {
+      press(playT >= curTotal - 0.06 ? "replay" : "play", where());
       if (playT >= curTotal - 0.06) seek(0, false, false);
       audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
       await playTake(undefined, played?.has(activeTake) ? (playT ? "resumed" : "replayed") : "started");
     } else {
+      press("pause", where());
       reportControl("paused");
       playRevision++;
       audio.pause();
@@ -1804,8 +1869,9 @@ export function createVoiceTool({
   const pickerSummary = picker.querySelector("summary");
   const voiceTone = voiceMeta.nextElementSibling;
   function stopAudition() { auditions?.stop(); }
-  let voiceChanged = false;
+  let voiceChanged = false, voicePress;
   bind(picker, "toggle", () => {
+    press("voices", { on: picker.open });
     if (!picker.open) return stopAudition();
     voiceChanged = false;
     reportChoice("voices_opened");
@@ -1867,7 +1933,9 @@ export function createVoiceTool({
     hearEls.push(listen);
     listen.onclick = () => {
       if (!auditions) return showError("Voice previews are unavailable. Reload the page.");
-      if (listen.getAttribute("aria-pressed") !== "true") reportChoice("audition");
+      const on = listen.getAttribute("aria-pressed") !== "true";
+      if (on) reportChoice("audition");
+      press("audition", { voice_id: v.id, on });
       auditions.hear(v, listen);
     };
     row.prepend(b);
@@ -1920,6 +1988,8 @@ export function createVoiceTool({
     if (v === curVoice) return;
     // Arrowing through the picker counts as one change per opening.
     if (!voiceChanged) { voiceChanged = true; reportChoice("voice_changed"); }
+    clearTimeout(voicePress);
+    voicePress = setTimeout(() => press("voice", { voice_id: curVoice.id }), 600);
     unlink();
     setVoiceUI(v);
     invalidateTake(true);
@@ -1937,6 +2007,7 @@ export function createVoiceTool({
   bind(undoSample, "click", () => {
     if (!sampleDraft) return;
     reportChoice("sample_undone");
+    press("sample_undo");
     unlink();
     if (isEditing) exitEdit();
     setVoiceUI(sampleDraft.voice);
@@ -1966,9 +2037,13 @@ export function createVoiceTool({
     invalidateTake(true, true);
   }
 
-  for (const [c, s] of chipPairs) {
-    if (s) bind(c, "click", () => { reportChoice("sample_chosen"); trySample(s); });
-  }
+  chipPairs.forEach(([c, s], index) => {
+    if (s) bind(c, "click", () => {
+      reportChoice("sample_chosen");
+      press("sample", { index, voice_id: s.voice });
+      trySample(s);
+    });
+  });
 
   bind(keysEl, "keydown", (e) => {
     if (e.target.matches(".hear")) return;
@@ -2008,6 +2083,7 @@ export function createVoiceTool({
     audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
     reportControl("speed");
     if (!stream && !activeTake) reportChoice("speed");
+    press("speed", { rate_pct: Math.round(playSpeed * 100) });
     if (queue.playing) {
       if (activeTake) { stopStream(); playTake(undefined,null); }
       else { queue.pause(); queue.start(stream.parts, playSpeed); }
@@ -2023,7 +2099,9 @@ export function createVoiceTool({
     if (typeof target !== "number") return;
     e.preventDefault();
     e.stopPropagation();
+    const from = playT;
     seek(target);
+    seekPress("seek_key", from, e.repeat);
   });
 
   // ---------- Transport & Actions ----------
@@ -2031,23 +2109,32 @@ export function createVoiceTool({
 
   bind(wavBtn, "click", async () => {
     let take = activeTake;
+    press("save", { voice_id: curVoice.id });
     if (!take) {
       take = await synthesizeCurrent({ autoPlay: false });
     }
     if (!take) return;
-    if (await save(take.blob, `tooldrawer-${curVoice.id}.wav`) && take === activeTake) flashDone(wavBtn);
+    let saved;
+    try {
+      saved = await save(take.blob, `tooldrawer-${curVoice.id}.wav`);
+    } catch (err) {
+      failed("export", err);
+      throw err;
+    }
+    if (saved && take === activeTake) flashDone(wavBtn);
   });
 
   if (typeof __SITE_BUILD__ === "undefined") bind(sendBtn, "click", async () => {
     const raw = curText.trim();
     if (!raw) return;
     const revision = sendRevision;
+    press("send", { voice_id: curVoice.id, chars: raw.length });
     if (isConnected?.()) {
       showError("");
       clearTimeout(sendBtn._t);
       sendBtn.classList.remove("done");
       sending = sendBtn.disabled = true;
-      const ok = await onSendToHost?.({
+      const ok = await Promise.resolve(onSendToHost?.({
         tool: "read_aloud",
         summary: `ToolDrawer Text to Speech script, voice ${curVoice.name} (${curVoice.id}), ${fmt(curTotal)}:\n\n${raw}`,
         structured: {
@@ -2057,6 +2144,9 @@ export function createVoiceTool({
           durationSec: Math.round(curTotal * 10) / 10,
           text: raw,
         },
+      })).catch(err => {
+        failed("host", err);
+        throw err;
       });
       sending = false;
       updateTime();
@@ -2064,7 +2154,10 @@ export function createVoiceTool({
       if (ok) {
         showError("");
         flashDone(sendBtn);
-      } else showError("Couldn’t send to chat. Try again or copy the script.");
+      } else {
+        failed("host", Object.assign(new Error("send to chat was not accepted"), { code: "host_refused" }));
+        showError("Couldn’t send to chat. Try again or copy the script.");
+      }
     }
   });
 
@@ -2072,10 +2165,12 @@ export function createVoiceTool({
     const raw = curText.trim();
     if (!raw) return;
     const revision = sendRevision;
+    press("copy", { chars: raw.length });
     try {
       await copyResult(raw, "script");
       if (revision === sendRevision) flashDone(copyBtn);
     } catch {
+      // copyResult() reports the clipboard error itself.
       if (revision !== sendRevision) return;
       if (typeof __SITE_BUILD__ === "undefined" && isChatGPT?.()) {
         if (!isEditing) enterEdit();
@@ -2088,7 +2183,7 @@ export function createVoiceTool({
 
   // ---------- Sentence jump ----------
   async function jumpSentence(idx) {
-
+    press("sentence_jump", { index: idx, count: curSegs.length, ...(activeTake ? playbackStats() : {}) });
     if (!activeTake) {
       // A finished take reports this as a seek. Before then, record the jump here.
       reportChoice("sentence_jump");
@@ -2103,6 +2198,7 @@ export function createVoiceTool({
   function editPreview() {
     if (!chat && (activeTake || isSynth)) return false;
     reportChoice("edit_opened");
+    press("edit");
     enterEdit();
     return true;
   }
@@ -2121,6 +2217,7 @@ export function createVoiceTool({
   });
 
   // ---------- Edit mode ----------
+  let editFrom = "", editTo = null;
   function autosize() {
     editor.style.height = "auto";
     editor.style.height = editor.scrollHeight + "px";
@@ -2134,6 +2231,8 @@ export function createVoiceTool({
     const h = reader.offsetHeight;
     isEditing = true;
     typed = false;
+    editFrom = curText;
+    editTo = null;
     editor.value = curText;
     editor.style.minHeight = Math.max(54, h) + "px";
     reader.hidden = true;
@@ -2149,6 +2248,9 @@ export function createVoiceTool({
   function exitEdit() {
     if (!isEditing) return;
     isEditing = false;
+    // One event per editing session: sizes only, never the words.
+    if (editTo !== null) press("text_edit", editShape(editFrom, editTo));
+    editTo = null;
     editor.hidden = true;
     reader.hidden = false;
     editBtn.textContent = "Edit text";
@@ -2158,8 +2260,8 @@ export function createVoiceTool({
   }
 
   bind(editBtn, "click", () => {
-    if (isEditing) exitEdit();
-    else { reportChoice("edit_opened"); enterEdit(); }
+    if (isEditing) { press("edit_done"); exitEdit(); }
+    else { reportChoice("edit_opened"); press("edit"); enterEdit(); }
   });
 
   bind(editor, "input", () => {
@@ -2169,7 +2271,7 @@ export function createVoiceTool({
     unlink();
     clearSampleDraft();
     hasTypedText = true;
-    curText = editor.value;
+    curText = editTo = editor.value;
     invalidateTake(true);
     autosize();
   });
@@ -2207,6 +2309,7 @@ export function createVoiceTool({
 
   function beginDrag(e) {
     dragFrom = playT;
+    dragStarted = performance.now();
     resumeDrag = queue.playing || !audio.paused;
     pausePlayback();
     isDragging = true;
@@ -2258,13 +2361,22 @@ export function createVoiceTool({
     if (!e.isPrimary) return;
     if (pendingTouch) {
       pendingTouch = null;
-      if (e.type === "pointerup" && activeTake) seek(tOf(xOf(e)));
+      if (e.type === "pointerup" && activeTake) {
+        const from = playT;
+        seek(tOf(xOf(e)));
+        seekPress("seek", from);
+      }
     }
     if (!isDragging) return;
     isDragging = false;
     dragLeft = null;
     scrubber?.end();
-    if (activeTake) reportSeek(dragFrom);
+    if (activeTake) {
+      // One event per drag gesture, however many frames it moved.
+      press("scrub_drag", { drag: true, drag_ms: Math.round(performance.now() - dragStarted), position_s: seconds(playT),
+        jump_s: seconds(playT - dragFrom), ...(playT !== dragFrom ? { direction: playT > dragFrom ? "forward" : "backward" } : {}) });
+      reportSeek(dragFrom);
+    }
     if (resumeDrag && activeTake) void playTake(undefined,null);
     if (e.pointerType !== "mouse") {
       hoverX = null;
@@ -2324,10 +2436,14 @@ export function createVoiceTool({
       togglePlay();
     } else if (e.key === "ArrowLeft" && activeTake) {
       e.preventDefault();
+      const from = playT;
       seek(playT - 5);
+      seekPress("seek_key", from, e.repeat);
     } else if (e.key === "ArrowRight" && activeTake) {
       e.preventDefault();
+      const from = playT;
       seek(playT + 5);
+      seekPress("seek_key", from, e.repeat);
     }
   }
   bind(document, "keydown", onKeydown);
@@ -2378,6 +2494,7 @@ export function createVoiceTool({
       if (isEditing) exitEdit();
     },
     dispose() {
+      clearTimeout(voicePress);
       pausePlayback();
       if (raf) { cancelAnimationFrame(raf); raf = 0; }
       queue.ctx?.close();

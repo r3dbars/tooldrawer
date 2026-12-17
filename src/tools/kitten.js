@@ -1,27 +1,74 @@
 // Shared by the benchmark and the serialized inference worker. Only public,
 // digest-verified files are cached. No script text crosses the network.
-export function kittenRuntime(persist = false) {
+// `report` optionally receives bounded load records for the page to forward
+// (src/tools/kokoro-js/forward.js). This function is serialized into a
+// worker, so everything it uses must be defined inside it.
+export function kittenRuntime(persist = false, report) {
   const cdn = "https://cdn.jsdelivr.net/npm/";
   let cachePromise;
   const noop = () => {};
+  // Telemetry: fixed labels, timings and sizes only. The page scrubs the
+  // message before anything leaves the device.
+  const now = () => performance.now();
+  const where = new WeakMap();
+  const coded = (err, code, status) => {
+    try {
+      if (code && err.code === undefined) err.code = code;
+      if (status >= 100 && status <= 599 && err.status === undefined) err.status = status;
+    } catch {}
+    return err;
+  };
+  const tag = (err, stage) => {
+    if (err && typeof err === "object" && !where.has(err)) where.set(err, stage);
+    return err;
+  };
+  const note = (kind, stage, ms, fields, err) => {
+    if (typeof report !== "function") return;
+    try {
+      const record = { type: "td", kind, model_id: "kitten", stage, fields: { backend: "wasm", ...fields } };
+      if (ms !== undefined) record.ms = Math.max(0, Math.round(ms));
+      if (err) {
+        record.err = { name: String(err.name || "Error").slice(0, 40), msg: String(err.message ?? err).slice(0, 300) };
+        if (typeof err.code === "string") record.err.code = err.code;
+        if (Number.isInteger(err.status)) record.err.status = err.status;
+      }
+      report(record);
+    } catch {}
+  };
   const valid = async (bytes, digest) =>
     [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map(b => b.toString(16).padStart(2, "0")).join("") === digest;
-  async function verified(url, digest) {
+  // `marks` records the weights' timeline. The voice archive passes none.
+  async function verified(url, digest, marks) {
     let cache;
+    const began = now();
+    marks?.("fetch_start");
     if (persist) {
       try { cache = await (cachePromise ??= caches.open("tooldrawer-compact-v1")); } catch {}
       const hit = await cache?.match(url).catch(noop);
       if (hit) {
         const data = await hit.arrayBuffer();
-        if (await valid(data, digest)) return data;
+        if (await valid(data, digest)) {
+          marks?.("cache_hit", now() - began);
+          marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: true });
+          return data;
+        }
         await cache.delete(url).catch(noop);
       }
+      if (cache) marks?.("cache_miss", now() - began);
     }
     const path = new URL(url).pathname;
-    const response = await fetch(url, { credentials: "omit" });
-    if (!response.ok) throw Error("Failed to load " + path);
-    const data = await response.arrayBuffer();
-    if (!await valid(data, digest)) throw Error("Digest mismatch for " + path);
+    let response;
+    try {
+      response = await fetch(url, { credentials: "omit" });
+    } catch (error) {
+      throw tag(error, "model_fetch");
+    }
+    if (!response.ok) throw tag(coded(Error("Failed to load " + path), undefined, response.status), "model_fetch");
+    const data = await response.arrayBuffer().catch(error => { throw tag(error, "model_fetch"); });
+    marks?.("fetch_done", now() - began, { bytes_mb: data.byteLength / 1e6, cache: false });
+    const checked = now();
+    if (!await valid(data, digest)) throw tag(coded(Error("Digest mismatch for " + path), "hash_mismatch"), "model_verify");
+    marks?.("verify_done", now() - checked);
     await cache?.put(url, new Response(data)).catch(noop);
     return data;
   }
@@ -40,14 +87,50 @@ export function kittenRuntime(persist = false) {
 
   // Token order and 24 kHz trim from KittenML/KittenTTS 0.1, kittentts/onnx_model.py (Apache-2.0).
   async function kitten(nano08 = false) {
+    const began = now();
+    let open = true;
+    // Stage totals ride on every later record, as in the page's modelTimer.
+    const totals = {}, keys = { fetch_done: "fetch_ms", verify_done: "verify_ms", session_created: "session_ms" };
+    const marks = (stage, ms, fields) => {
+      if (!open) return;
+      if (keys[stage]) totals[keys[stage]] = Math.round(ms);
+      if (fields && typeof fields.cache === "boolean") totals.cache = fields.cache;
+      note("model_load", stage, ms, { ...fields, ...totals });
+    };
+    marks("start", 0);
+    try {
+      return await build(nano08, began, marks);
+    } catch (error) {
+      if (open) {
+        open = false;
+        const stage = where.get(error) || "model_fetch";
+        note("model_load", "failed", now() - began, { ...totals, load_ms: now() - began }, error);
+        note("error", stage, undefined, {}, error);
+      }
+      throw error;
+    } finally {
+      open = false;
+    }
+  }
+
+  async function build(nano08, began, marks) {
+    const script = error => { throw tag(coded(error, "module_load_failed"), "script"); };
     const [ort, { phonemize }, weights, voices] = await Promise.all([
-      import(cdn + "onnxruntime-web@1.22.0/dist/ort.wasm.min.mjs"),
-      import(cdn + "phonemizer@1.2.1/dist/phonemizer.js"),
-      ...kittenAssets(nano08).map(([url, digest]) => verified(url, digest)),
+      import(cdn + "onnxruntime-web@1.22.0/dist/ort.wasm.min.mjs").catch(script),
+      import(cdn + "phonemizer@1.2.1/dist/phonemizer.js").catch(script),
+      ...kittenAssets(nano08).map(([url, digest], i) => verified(url, digest, i ? undefined : marks)),
     ]);
     ort.env.wasm.numThreads = 1;
     const { Tensor } = ort;
-    const session = await ort.InferenceSession.create(weights, { executionProviders: ["wasm"] });
+    const created = now();
+    let session;
+    try {
+      session = await ort.InferenceSession.create(weights, { executionProviders: ["wasm"] });
+    } catch (error) {
+      throw tag(error, "model_session");
+    }
+    marks("session_created", now() - created);
+    marks("ready", now() - began, { load_ms: now() - began });
     // This pinned NPZ stores uncompressed little-endian [1,256] f32 entries with 128-byte NPY headers.
     // Its local headers are ZIP64, so their 32-bit sizes cannot be used to walk
     // from one entry to the next. Find each entry by name instead.
@@ -59,7 +142,7 @@ export function kittenRuntime(persist = false) {
       if (offset !== undefined) return offset;
       const name = names.indexOf("expr-voice-" + voice + ".npy");
       if (name < 30 || zip.getUint32(name - 30, true) !== 0x04034b50 || zip.getUint16(name - 22, true)) {
-        throw Error("Unexpected voice archive");
+        throw coded(Error("Unexpected voice archive"), "bad_format");
       }
       offset = name + zip.getUint16(name - 4, true) + zip.getUint16(name - 2, true) + 128;
       offsets.set(voice, offset);
@@ -93,13 +176,29 @@ export function kittenRuntime(persist = false) {
       }))[outName].data;
       return nano08 ? audio.slice(0, -5000) : audio.slice(5000, -10000);
     };
+    let inferred = false;
     return async (text, voice = "2-f", current = () => true) => {
       const chunks = [];
       let total = 0;
+      const started = now();
       for (const line of text.match(lineRe) || []) {
         if (!current()) return;
         const t = line.trim();
-        if (t) { const c = await infer(t, voice); chunks.push(c); total += c.length; }
+        if (t) {
+          let c;
+          try {
+            c = await infer(t, voice);
+          } catch (error) {
+            note("error", "model_infer", undefined, {}, error);
+            throw error;
+          }
+          chunks.push(c);
+          total += c.length;
+        }
+      }
+      if (!inferred && chunks.length) {
+        inferred = true;
+        note("model_load", "first_infer", now() - started, { first_infer_ms: now() - started });
       }
       if (chunks.length === 1) return chunks[0];
       const pcm = new Float32Array(total);

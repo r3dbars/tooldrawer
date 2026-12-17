@@ -21,14 +21,14 @@
 
 <header class="top">
   <div class="wrap top-in">
-    <button class="brand" type="button" aria-label="Replay the ToolDrawer opening"><!--wordmark--></button>
+    <button class="brand" type="button" data-td-control="atelier.replay_opening" aria-label="Replay the ToolDrawer opening"><!--wordmark--></button>
     <!--motion-->
     <nav class="nav" id="nav" aria-label="Main">
-      <a href="/tools">Tools</a>
-      <a href="/docs">Docs</a>
-      <a href="/privacy">Privacy</a>
+      <a href="/tools" data-td-control="atelier.nav_tools">Tools</a>
+      <a href="/docs" data-td-control="atelier.nav_docs">Docs</a>
+      <a href="/privacy" data-td-control="atelier.nav_privacy">Privacy</a>
     </nav>
-    <a class="btn btn-primary" href="#add">Add to your AI</a>
+    <a class="btn btn-primary" href="#add" data-td-control="atelier.add_header">Add to your AI</a>
     <button class="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="nav"><svg aria-hidden="true"><use href="#i-menu"/></svg></button>
   </div>
 </header>
@@ -41,7 +41,7 @@
         <h1>Free AI tools, <span class="soft">right in your chat.</span></h1>
         <p class="lede-copy">A collection of free AI tools powered by open-weight models and your own compute. Use them here without signing up, or add them to ChatGPT or Claude.</p>
         <div class="cta">
-          <a class="btn btn-primary" href="#add">Add to your AI</a>
+          <a class="btn btn-primary" href="#add" data-td-control="atelier.add_hero">Add to your AI</a>
           <a class="btn btn-ghost" href="#drawer" data-chapter="5">All tools</a>
           <button type="button" data-search aria-label="Search tools" aria-haspopup="dialog" class="search-btn">Search tools</button>
         </div>
@@ -49,12 +49,12 @@
       <nav class="rail" id="rail" aria-label="In this chat">
         <p class="rail-h">In this chat</p>
         <ol class="stops">
-          <li class="stop" data-k="0"><a class="st" href="#m-voice"><span class="pip" aria-hidden="true"></span><span>Text to Speech</span></a><div class="more"><div><p class="ask">Can you read my script aloud?</p><p class="d">Paste text, pick a voice and listen.</p><a href="/voice">Use your text <span aria-hidden="true">→</span></a></div></div></li>
-          <li class="stop" data-k="1"><a class="st" href="#m-transcribe"><span class="pip" aria-hidden="true"></span><span>Transcribe</span></a><div class="more"><div><p class="ask">What did they say?</p><p class="d">Turn a recording into text you can edit.</p><a href="/transcribe">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
-          <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Clean Audio</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
-          <li class="stop" data-k="3"><a class="st" href="#m-cutout"><span class="pip" aria-hidden="true"></span><span>Cutout</span></a><div class="more"><div><p class="ask">Can you remove the background?</p><p class="d">Remove the background and save a transparent PNG.</p><a href="/cutout">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
-          <li class="stop" data-k="4"><a class="st" href="#m-upscale"><span class="pip" aria-hidden="true"></span><span>Photo Upscaler</span></a><div class="more"><div><p class="ask">Can you make this sharper?</p><p class="d">Enlarge a small photo to three times its size.</p><a href="/upscale">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
-          <li class="stop" data-k="5"><a class="st" href="#drawer"><span class="pip" aria-hidden="true"></span><span>All tools</span></a><div class="more"><div><p class="ask">What else is in the drawer?</p><p class="d">{{count}} tools. Search them, or ask for one by name.</p><a href="/tools">See all tools <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="0"><a class="st" href="#m-voice"><span class="pip" aria-hidden="true"></span><span>Text to Speech</span></a><div class="more"><div><p class="ask">Can you read my script aloud?</p><p class="d">Paste text, pick a voice and listen.</p><a data-td-control="atelier.rail_open_tool" href="/voice">Use your text <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="1"><a class="st" href="#m-transcribe"><span class="pip" aria-hidden="true"></span><span>Transcribe</span></a><div class="more"><div><p class="ask">What did they say?</p><p class="d">Turn a recording into text you can edit.</p><a data-td-control="atelier.rail_open_tool" href="/transcribe">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Clean Audio</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a data-td-control="atelier.rail_open_tool" href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="3"><a class="st" href="#m-cutout"><span class="pip" aria-hidden="true"></span><span>Cutout</span></a><div class="more"><div><p class="ask">Can you remove the background?</p><p class="d">Remove the background and save a transparent PNG.</p><a data-td-control="atelier.rail_open_tool" href="/cutout">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="4"><a class="st" href="#m-upscale"><span class="pip" aria-hidden="true"></span><span>Photo Upscaler</span></a><div class="more"><div><p class="ask">Can you make this sharper?</p><p class="d">Enlarge a small photo to three times its size.</p><a data-td-control="atelier.rail_open_tool" href="/upscale">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="5"><a class="st" href="#drawer"><span class="pip" aria-hidden="true"></span><span>All tools</span></a><div class="more"><div><p class="ask">What else is in the drawer?</p><p class="d">{{count}} tools. Search them, or ask for one by name.</p><a data-td-control="atelier.rail_open_tool" href="/tools">See all tools <span aria-hidden="true">→</span></a></div></div></li>
         </ol>
         <p class="rail-note"><i aria-hidden="true"></i><span>Files you open stay on your device. The first run downloads the model, so later runs are faster.</span></p>
       </nav>
@@ -80,7 +80,7 @@
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:342px">
-              <div class="fallback"><span>Text to Speech opens here.</span><a class="btn btn-ghost" href="/voice">Open Text to Speech</a></div>
+              <div class="fallback"><span>Text to Speech opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/voice">Open Text to Speech</a></div>
             </div>
           </div>
         </div>
@@ -99,7 +99,7 @@
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:317px">
-              <div class="fallback"><span>Transcribe opens here.</span><a class="btn btn-ghost" href="/transcribe">Open Transcribe</a></div>
+              <div class="fallback"><span>Transcribe opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/transcribe">Open Transcribe</a></div>
             </div>
           </div>
         </div>
@@ -118,7 +118,7 @@
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
-              <div class="fallback"><span>Clean Audio opens here.</span><a class="btn btn-ghost" href="/clean-audio">Open Clean Audio</a></div>
+              <div class="fallback"><span>Clean Audio opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/clean-audio">Open Clean Audio</a></div>
             </div>
           </div>
         </div>
@@ -137,7 +137,7 @@
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
-              <div class="fallback"><span>Cutout opens here.</span><a class="btn btn-ghost" href="/cutout">Open Cutout</a></div>
+              <div class="fallback"><span>Cutout opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/cutout">Open Cutout</a></div>
             </div>
           </div>
         </div>
@@ -156,7 +156,7 @@
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
-              <div class="fallback"><span>Photo Upscaler opens here.</span><a class="btn btn-ghost" href="/upscale">Open Photo Upscaler</a></div>
+              <div class="fallback"><span>Photo Upscaler opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/upscale">Open Photo Upscaler</a></div>
             </div>
           </div>
         </div>
@@ -175,7 +175,7 @@
             </div>
             <div class="frame drawer-frame">
               <div class="drawer-mount" data-src="<!--drawer-src-->" data-css="<!--drawer-css-->">
-                <div class="fallback"><span>All {{count}} tools are on one page.</span><a class="btn btn-ghost" href="/tools">See all tools</a></div>
+                <div class="fallback"><span>All {{count}} tools are on one page.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/tools">See all tools</a></div>
               </div>
             </div>
           </div>
@@ -245,9 +245,9 @@
   <div class="wrap">
     <div class="foot-row">
       <nav class="foot-links" aria-label="Footer">
-        <a href="/tools">Tools</a><a href="/docs">Docs</a><a href="/privacy">Privacy</a><a href="/compare-apps">Compare chat apps</a><a href="/support">Support</a><a href="/terms">Terms</a><a href="mailto:hello@tooldrawer.app">Contact</a>
+        <a href="/tools" data-td-control="atelier.footer_tools">Tools</a><a href="/docs" data-td-control="atelier.footer_docs">Docs</a><a href="/privacy" data-td-control="atelier.footer_privacy">Privacy</a><a href="/compare-apps" data-td-control="atelier.footer_compare">Compare chat apps</a><a href="/support" data-td-control="atelier.footer_support">Support</a><a href="/terms" data-td-control="atelier.footer_terms">Terms</a><a href="mailto:hello@tooldrawer.app" data-td-control="atelier.footer_contact">Contact</a>
       </nav>
-      <a class="totop" href="#top">Back to top <span aria-hidden="true">↑</span></a>
+      <a class="totop" href="#top" data-td-control="atelier.back_to_top">Back to top <span aria-hidden="true">↑</span></a>
     </div>
     <div class="peg" id="peg" role="button" tabindex="0" aria-label="ToolDrawer. Send a wave across the dots">
       <canvas id="pegCanvas" aria-hidden="true"></canvas>

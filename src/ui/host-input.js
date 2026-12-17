@@ -1,4 +1,4 @@
-import { metric, connected, bindCall, acceptPanelTicket } from "./metrics.js";
+import { metric, connected, bindCall, acceptPanelTicket, reportError, control, panelEvent } from "./metrics.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { remember } from "./recent-tools.js";
 import { resolveTool, toolById, loadTool } from "../tools/registry.js";
@@ -10,14 +10,38 @@ function callRef(meta) {
   return typeof ref === "string" && CALL_REF.test(ref) ? ref : undefined;
 }
 
+// Report a failed host request with its original error. A host can time out,
+// refuse or not support a method; add that fixed reason while keeping the
+// error's own name and message. Pass no error for a refusal (`isError`
+// result), whose content is never read. Never throws.
+export function reportHostError(err, data) {
+  try {
+    const message = typeof err === "string" ? err : typeof err?.message === "string" ? err.message : "";
+    const code = err == null ? "host_refused"
+      : err.code === -32001 || /timed? ?out/i.test(message) ? "host_timeout"
+      : err.code === -32601 || /method not found|not supported|unsupported/i.test(message) ? "host_unsupported"
+      : undefined;
+    // Copy the fields: DOMException getters reject a derived object.
+    const reported = !code ? err
+      : err && typeof err === "object" ? { name: err.name, message, status: err.status, code }
+      : { name: "Error", message: err == null ? "Host refused the request" : String(err), code };
+    reportError("host", reported, data);
+  } catch {}
+}
+
 export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse }) {
   drawerBrowse?.addEventListener("click", (e) => {
     if (!state.connected || !app.getHostCapabilities()?.openLinks) return;
     // Inside a chat host, ask the host to open the site instead of navigating the sandbox.
     e.preventDefault();
+    control("host.open_site");
     const url = drawerBrowse.href;
-    app.openLink({ url }, { timeout: 8000 }).catch(() => ({ isError: true })).then(result => {
-      if (result.isError) {
+    app.openLink({ url }, { timeout: 8000 }).catch(err => {
+      reportHostError(err);
+      return { isError: true, reported: true };
+    }).then(result => {
+      if (result?.isError) {
+        if (!result.reported) reportHostError();
         drawerBrowse.textContent = url;
         drawerBrowse.style.userSelect = "text";
       }
@@ -78,12 +102,13 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       return false;
     }
 
-    if (source) metric("host", source, {tool:id, call_id});
     const acceptsText = ["voice", "redact", "audiobook", "compare", "client-check", "fit-thread", "cluster"].includes(id);
     const raw = acceptsText && typeof payload.text === "string" ? payload.text : "";
     const video = id === "youtube" && youtubeId(payload.youtube_url);
     const text = video ? videoUrl(video) : id === "voice" ? raw.trim() : raw;
     const name = id === "voice" && typeof payload.voice === "string" && payload.voice.trim().toLowerCase();
+    // Only the size of the supplied text, never the text.
+    if (source) metric("host", source, {tool:id, call_id, ...(text ? { chars: text.length } : {})});
     const voice = name ? KOKORO_VOICES.find(v => v.id === name || v.name.toLowerCase() === name)?.id
       : id === "voice" && text ? KOKORO_VOICES[0].id : undefined;
     if (source === "input") {
@@ -129,7 +154,10 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
       loadTool(id).then(() => {
         if (state.panelRevision !== targetRev) return;
         applyToolPayload(payload, fallback, undefined, call_id);
-      }, () => launchFailed());
+      }, err => {
+        reportError("panel", err, { tool: id });
+        launchFailed();
+      });
       return true;
     }
     if (state.activeTab !== id) setActiveTab(id);
@@ -284,7 +312,14 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     earlyGlobals = null;
   };
   // A slow handshake can still succeed. Keep the frame embedded throughout.
-  let timer = setTimeout(fallback, 2500);
+  const handshakeStart = performance.now();
+  const handshakeMs = () => Math.round(performance.now() - handshakeStart);
+  let handshakeDone = false;
+  panelEvent("handshake_start");
+  let timer = setTimeout(() => {
+    if (!handshakeDone && timer !== null) panelEvent("handshake_timeout", { handshake_ms: handshakeMs() });
+    fallback();
+  }, 2500);
   window.addEventListener("openai:set_globals", onGlobals);
   let closed = false;
   const cancel = () => {
@@ -313,6 +348,8 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     return {};
   };
   app.connect().then(() => {
+    handshakeDone = true;
+    panelEvent("handshake_ok", { handshake_ms: handshakeMs() });
     if (closed) return;
     applyHostContext(app.getHostContext());
     if (!lastPrefill && !state.chosePanel) fallback();
@@ -320,5 +357,11 @@ export function connectHost(app, { state, setActiveTab, closeDrawer, stopActiveT
     state.connected = true;
     connected(app.getHostVersion?.()?.name, app.getHostCapabilities?.());
     for (const tool of state.mountedTools.values()) tool.onHostConnected?.();
-  }, () => { metric("host","failed"); fallback(); });
+  }, err => {
+    handshakeDone = true;
+    metric("host","failed");
+    panelEvent("handshake_failed", { handshake_ms: handshakeMs() });
+    reportHostError(err);
+    fallback();
+  });
 }

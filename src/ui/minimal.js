@@ -1,5 +1,6 @@
 import { initialX, wordWidth } from "../brand.js";
 import { createDrawer } from "./intro-drawer.js";
+import { reportError } from "./metrics.js";
 
 // The drawer becomes the first letter, then the title fades in place.
 export function initLogo(startStory) {
@@ -18,7 +19,10 @@ export function initLogo(startStory) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let raf, resume, finished = false;
   // A suspended frame or a drawing failure must never strand the cover.
-  const timeout = setTimeout(settle, 8000);
+  const timeout = setTimeout(() => {
+    if (!finished) reportError("ui", Object.assign(new Error("Intro animation did not finish"), { name: "TimeoutError" }));
+    settle();
+  }, 8000);
   const events = new AbortController();
   const options = { signal: events.signal };
   function settle() {

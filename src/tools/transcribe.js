@@ -1,12 +1,13 @@
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult } from "./controls.js";
-import { begin, metric, outcome } from "../ui/metrics.js";
+import { begin, metric, outcome, reportError, modelTimer, control as tdControl } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
 import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
-import { youtubeForm, captionView } from "./youtube.js";
+import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { speechCuts } from "./transcribe-chunks.js";
+import { speechCuts, loadFailureStage, decodeFailure } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./asset-base.js";
 import { resetPicker, save } from "./controls.js";
@@ -83,6 +84,9 @@ export function createTranscribeTool({
   let recStart = 0;
 
   const youtube = container.dataset.panel === "youtube";
+  // Telemetry labels. The speech model is Moonshine Tiny on the CPU.
+  const toolId = youtube ? "youtube" : "transcribe";
+  const speech = { tool: toolId, model_id: "moonshine", backend: "wasm" };
   const site = typeof __SITE_BUILD__ !== "undefined";
   const simple = site && !youtube;
   const sample = '<button type="button" class="tx-sample" id="tx-sampleBtn"></button>';
@@ -214,6 +218,8 @@ export function createTranscribeTool({
       updateMeta();
       return;
     }
+    // One event per editing session, with sizes only.
+    tdControl("transcribe.edit_save", { tool: toolId, ...editShape(lastTranscript, editor.value) });
     if (editor.value !== lastTranscript) {
       lastTranscript = outputEl.textContent = editor.value;
       for (const btn of exportButtons) btn.classList.remove("done");
@@ -221,7 +227,11 @@ export function createTranscribeTool({
     }
     closeEditor();
   };
-  cancelEdit.onclick = closeEditor;
+  function discardEdits() {
+    tdControl("transcribe.edit_cancel", { tool: toolId, ...editShape(lastTranscript, editor.value) });
+    closeEditor();
+  }
+  cancelEdit.onclick = discardEdits;
   editor.onkeydown = e => {
     if (e.isComposing) return;
     const saveEdits = e.key === "Enter" && (e.metaKey || e.ctrlKey);
@@ -229,7 +239,7 @@ export function createTranscribeTool({
     e.preventDefault();
     e.stopPropagation();
     if (saveEdits) edit.click();
-    else closeEditor();
+    else discardEdits();
   };
   function updateMeta(label = SAMPLES[lastFilename]?.meta || lastFilename) {
     const count = lastTranscript.replace(/\[\d+:\d+\]/g, "").split(/\s+/).filter(Boolean).length;
@@ -245,10 +255,11 @@ export function createTranscribeTool({
   nextTools.className = "tx-next";
   if (!simple) {
     resultWrap.append(nextTools);
-    function addAction(label, action) {
+    function addAction(label, action, id) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "act";
+      button.dataset.tdControl = id;
       button.textContent = label;
       button.onclick = action;
       nextTools.append(button);
@@ -258,11 +269,11 @@ export function createTranscribeTool({
       const read = addAction("Read aloud", () => {
         tick(true);
         onOpenInVoice(lastTranscript.replace(/\[\d{2,}:\d{2}\]\s*/g, ""));
-      });
+      }, "transcribe.open_voice");
       read.id = "tx-readBtn";
     }
-    addAction("Redact", () => openLocal("redact", { text: lastTranscript }));
-    addAction("Sort notes", () => openLocal("cluster", { text: lastTranscript.replace(/([.!?])\s+/g, "$1\n") }));
+    addAction("Redact", () => openLocal("redact", { text: lastTranscript }), "transcribe.open_redact");
+    addAction("Sort notes", () => openLocal("cluster", { text: lastTranscript.replace(/([.!?])\s+/g, "$1\n") }), "transcribe.open_cluster");
   }
   const copyBtn = $("#tx-copyBtn");
   const txtBtn = $("#tx-txtBtn");
@@ -295,7 +306,10 @@ export function createTranscribeTool({
         levels.push(Math.min(1, Math.sqrt(peak * 4)));
         bars.forEach((bar, i) => bar.style.setProperty("--level", levels[i]));
       }, 65);
-    } catch { /* Recording still works without Web Audio. */ }
+    } catch (err) {
+      // Recording still works without Web Audio.
+      reportError("record", err, { tool: toolId });
+    }
   }
 
   function showError(msg) {
@@ -435,7 +449,7 @@ export function createTranscribeTool({
   }).then(control => {
     tabAudio = control;
     syncTab();
-  }).catch(() => {}); // Captions and paste still work without tab sharing.
+  }).catch(err => reportError("ui", err, { tool: toolId })); // Captions and paste still work without tab sharing.
   function syncLink() {
     issue.hidden = true;
     const id = youtubeId(link.value);
@@ -579,7 +593,12 @@ export function createTranscribeTool({
       if (current.signal.aborted) throw Error();
       displayCaptions(id, data);
       finish("ready", {cues:data.cues.length});
-    } catch {
+    } catch (err) {
+      // An empty answer is not a failure. A cancel is the person's choice.
+      if (reason !== "empty") reportCaptionLookup({
+        error: info.error, status: info.status, err: info.status == null ? err : undefined,
+        timedOut: job === current && current.signal.aborted, cancelled: job !== current,
+      });
       finish(job !== current ? "cancelled" : current.signal.aborted ? "timeout" : reason, info);
       if (job === current) {
         issue.textContent = failure;
@@ -612,6 +631,10 @@ export function createTranscribeTool({
     const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,...extra});
     const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
+    // Speech model load stages for this run, and whether a failure was already
+    // reported where it happened.
+    let loading = null, fetching = false, loaded = false, firstInfer = false, reported = false;
+    const fromSample = !source;
     const take = kind ? { blob: source, name: filename, kind } : null;
     const current = job = new AbortController(), mine = helpers = [];
     setBusy(true);
@@ -625,6 +648,8 @@ export function createTranscribeTool({
       "Could not load the sample. Check your connection or choose a file.";
     const timeout = setTimeout(() => {
       if (job !== current) return;
+      reportError(stats.stage === "decode" ? "input_decode" : fromSample ? "network" : "input_read",
+        Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId });
       finish("timeout",stats);
       cancelJob();
       keepTake(take);
@@ -638,11 +663,14 @@ export function createTranscribeTool({
         try {
           sampleCache = await caches.open("tooldrawer-sample-v1");
           source = await sampleCache.match(sampleUrl);
-        } catch { /* Storage is optional. */ }
+        } catch (err) {
+          // Storage is optional.
+          reportError("storage", err, { tool: toolId });
+        }
         if (job !== current) return;
         if (!source) {
           const res = await fetch(sampleUrl, { signal: current.signal });
-          if (!res.ok) throw new Error("Sample unavailable");
+          if (!res.ok) throw Object.assign(new Error("Sample unavailable"), { status: res.status });
           source = res;
           if (sampleCache && res.status === 200) sampleCopy = res.clone();
         }
@@ -660,7 +688,7 @@ export function createTranscribeTool({
       stats.decode_ms = Math.round(performance.now() - mark);
       clearTimeout(timeout);
       if (job !== current) return;
-      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(() => {});
+      if (sampleCopy) sampleCache.put(sampleUrl, sampleCopy).catch(err => reportError("storage", err, { tool: toolId }));
       failure = null;
       const durationSec = pcm.length / TARGET_SR;
       waveform(pcm);
@@ -701,7 +729,8 @@ export function createTranscribeTool({
         for (let n = helperCount(queue.length - 1); n--;) {
           const helper = createEngine("transcribe");
           mine.push(helper);
-          helper.warm(true).then(() => helper.ready && job === current && work(helper)).catch(() => {});
+          helper.warm(true).then(() => helper.ready && job === current && work(helper))
+            .catch(err => reportError("run", err, { ...speech, fallback: true }));
         }
       };
       const work = async eng => {
@@ -722,8 +751,27 @@ export function createTranscribeTool({
           const seconds = slice.length / TARGET_SR;
           let began = performance.now(), res;
           stats.stage = engine.ready ? "infer" : "load";
+          // Time each stage of a cold speech model load on the main engine.
+          if (main && !engine.ready && !loading) {
+            loading = modelTimer("moonshine", { backend: "wasm" });
+            loading.mark("start", { tool: toolId });
+          }
           try {
             res = await eng.run(slice, main ? event => {
+              if (loading && !firstInfer) {
+                if (event.phase === "download" && event.mb && !fetching) {
+                  fetching = true;
+                  loading.mark("fetch_start", { tool: toolId });
+                } else if (event.phase === "fallback") loading.mark("fallback", { tool: toolId, backend: "wasm", fallback: true });
+                else if (event.phase === "ready" && !loaded) {
+                  loaded = true;
+                  // The worker reports ready once the session exists. Bytes
+                  // over the network mean the weights were not cached.
+                  const mb = Math.round(event.mb || stats.mb || 0);
+                  loading.mark("session_created", { tool: toolId, ...(mb && { bytes_mb: mb }) });
+                  loading.done({ tool: toolId, ...(event.transfer_kb > 0 && { cache: false }) });
+                }
+              }
               if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
               if(event.phase === "ready") {
                 stats.stage = "infer";
@@ -743,6 +791,14 @@ export function createTranscribeTool({
               }
             } : undefined);
           } catch (error) {
+            if (job !== current) loading?.mark("cancelled", { tool: toolId });
+            else if (main && loading && !loaded) {
+              loading.fail(error, loadFailureStage(error), { tool: toolId });
+              reported = true;
+            } else {
+              reportError("model_infer", error, { ...speech, ...(!main && { fallback: true }) });
+              reported = main;
+            }
             if (main) throw error;
             // A failed helper returns its chunk to the main engine.
             return queue.unshift(i);
@@ -750,6 +806,10 @@ export function createTranscribeTool({
             if (!main) wake?.();
           }
           if (job !== current) return;
+          if (main && loaded && !firstInfer) {
+            firstInfer = true;
+            loading.mark("first_infer", { tool: toolId });
+          }
           stats.execution = engine.execution;
           compute += performance.now()-began;
           processed += seconds;
@@ -803,6 +863,13 @@ export function createTranscribeTool({
       onResult?.({ tool: container.dataset.panel });
     } catch (err) {
       if (job !== current) return;
+      // Report the original error before it becomes a message. Model and
+      // chunk failures were reported where they happened.
+      if (!reported) {
+        if (stats.stage === "decode") reportError("input_decode", decodeFailure(err), { tool: toolId });
+        else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId });
+        else reportError("run", err, speech);
+      }
       setProgress(null);
       keepTake(take);
       finish("failed",stats,err);
@@ -853,7 +920,8 @@ export function createTranscribeTool({
     if (!finish) recorder = null;
     try {
       if (take && take.state !== "inactive") take.stop();
-    } catch {
+    } catch (err) {
+      reportError("record", err, { tool: toolId });
       recorder = null;
       if (finish) showError("Could not finish recording. Try again or choose a file.");
     }
@@ -882,6 +950,7 @@ export function createTranscribeTool({
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
         policy?.allowsFeature?.("microphone") === false) {
       metric("action_taken", "mic_unavailable");
+      reportError("record", { name: "NotSupportedError", message: "Microphone recording unavailable", code: "mic_unavailable" }, { tool: toolId });
       showError("Microphone recording is unavailable in this host. Choose a file instead.");
       return;
     }
@@ -890,6 +959,7 @@ export function createTranscribeTool({
       if (request !== micRevision) return;
       stopRecording();
       metric("action_taken", "mic_timeout");
+      reportError("record", { name: "TimeoutError", message: "Microphone permission timed out", code: "timeout" }, { tool: toolId });
       showError("Microphone permission timed out. Try again or choose a file.");
     }, 45000);
     setBusy(true);
@@ -906,10 +976,12 @@ export function createTranscribeTool({
       recording.ondataavailable = e => {
         if (e.data?.size) recChunks.push(e.data);
       };
-      const interrupt = () => {
+      const interrupt = event => {
         if (recorder !== recording) return;
         stopRecording();
         metric("issue","recording_interrupted",{tool:"transcribe"});
+        // A recorder error carries the reason. An ended track or early stop does not.
+        reportError("record", event?.error ?? { name: "Error", message: "Recording stopped unexpectedly", code: "mic_unavailable" }, { tool: toolId });
         showError("Recording stopped unexpectedly. Try again or choose a file.");
       };
       recording.onerror = interrupt;
@@ -924,7 +996,10 @@ export function createTranscribeTool({
         // The recorder can stop before the track's ended event. Only Stop submits a take.
         if (recStream === stream) return interrupt();
         stopRecording();
-        if (!recChunks.length) return showError("No audio captured. Try recording a longer clip.");
+        if (!recChunks.length) {
+          reportError("record", { name: "Error", message: "No audio captured", code: "empty_input" }, { tool: toolId });
+          return showError("No audio captured. Try recording a longer clip.");
+        }
         const type = recChunks[0].type || recording.mimeType || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
         void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`, "mic");
@@ -949,6 +1024,8 @@ export function createTranscribeTool({
       if (request !== micRevision) return;
       stopRecording();
       metric("action_taken", err?.name === "NotAllowedError" ? "mic_denied" : "mic_unavailable");
+      reportError("record", err?.name === "NotAllowedError"
+        ? { name: err.name, message: err.message, code: "mic_denied" } : err, { tool: toolId });
       showError(err?.name === "NotAllowedError"
         ? "Microphone access blocked. Allow it in your app or browser, or choose a file."
         : "Microphone unavailable. Try again or choose a file.");
@@ -978,7 +1055,8 @@ export function createTranscribeTool({
       if (!isStandalone()) pickerTimer = setTimeout(() => {
         if (!busy && !recorder && !container.hidden && errEl.hidden) pickerHelp();
       }, 1000);
-    } catch {
+    } catch (err) {
+      reportError("input_read", err, { tool: toolId });
       pickerHelp();
     }
   }
@@ -1031,6 +1109,7 @@ export function createTranscribeTool({
       await copyResult(text);
       if (text === lastTranscript && revision === resultRevision) flashDone(copyBtn);
     } catch {
+      // copyResult reports copy_failed and the reason.
       if (revision !== resultRevision) return;
       if (video) outputEl.hidden = false;
       window.getSelection()?.selectAllChildren(outputEl);
@@ -1045,7 +1124,8 @@ export function createTranscribeTool({
       const blob = new Blob([text + "\n"], { type: "text/plain;charset=utf-8" });
       const revision = resultRevision;
       if (await save(blob, `${safeBase(lastFilename)}-transcript.txt`) && resultRevision === revision && text === lastTranscript) flashDone(txtBtn);
-    } catch {
+    } catch (err) {
+      reportError("export", err, { tool: toolId });
       showError("Download blocked here. Use Copy instead.");
     }
   });
@@ -1066,13 +1146,20 @@ export function createTranscribeTool({
         summary: `${video ? "YouTube captions from " + video : "Local transcript from ToolDrawer"}:\n\n${lastTranscript}`,
         structured: { source: "tooldrawer", tool: youtube ? "youtube_transcript" : "transcribe_audio", transcript: lastTranscript, ...(video && { video }) },
       });
-    } catch { /* Host may reject context updates. */ }
+    } catch (err) {
+      // Host may reject context updates.
+      reportError("host", err, { tool: toolId });
+      ok = null;
+    }
     if (revision !== resultRevision) return;
     sending = false;
     sendBtn.disabled = copyBtn.disabled;
     if (sent !== lastTranscript) return;
     if (ok) flashDone(sendBtn);
-    else showError("Could not send to chat. Use Copy and paste the transcript into chat.");
+    else {
+      if (ok !== null) reportError("host", { name: "Error", message: "Send to chat refused", code: "host_refused" }, { tool: toolId });
+      showError("Could not send to chat. Use Copy and paste the transcript into chat.");
+    }
   });
 
   // Only one input surface per tool. Keep drafts when switching tools,

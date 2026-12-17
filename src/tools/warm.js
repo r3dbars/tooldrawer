@@ -2,12 +2,18 @@
 // prepared on open from weights this device already cached, never downloading
 // any, and later jobs reuse it. Cancelled or failed jobs still destroy their
 // worker, and closing the tool releases the idle one.
+import { reportError } from "../ui/metrics.js";
+
 const idle = new Map();
+const crashed = (event, code) => {
+  try { reportError("worker", { name: "ErrorEvent", message: event?.message || "Worker error", code }); } catch {}
+};
 
 function park(key, worker) {
   worker.onmessage = null;
   worker.onerror = (event) => {
     event.preventDefault();
+    crashed(event, "worker_crashed");
     if (idle.get(key) === worker) idle.set(key, null);
     worker.terminate();
   };
@@ -21,7 +27,9 @@ export function prepare(key, spawn, message) {
     if (idle.get(key) !== null) return worker.terminate();
     park(key, worker);
     worker.postMessage(message);
-  }, () => {
+  }, (error) => {
+    // A blocked worker leaves normal on-demand loading in place.
+    try { reportError("worker", error); } catch {}
     if (idle.get(key) === null) idle.delete(key);
   });
 }

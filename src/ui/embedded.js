@@ -6,8 +6,14 @@ import { App } from "@modelcontextprotocol/ext-apps";
 import { boot } from "./app.js";
 
 import { installHostDownloads } from "./host-download.js";
+import { watchPanel } from "./panel-app.js";
+import { panelEvent, reportError, onDiagnostic, diagnosticSummary } from "./metrics.js";
+import { hostApp } from "../telemetry/host-app.js";
+import { canCompile } from "../tools/capabilities.js";
 
 const app = new App({ name: "tooldrawer", version: "0.4.1" }, {});
+// Before boot, so mount, handshake and teardown are timed from the start.
+watchPanel(app, { panelEvent, reportError, onDiagnostic, diagnosticSummary, hostApp, canCompile });
 if (self !== top) installHostDownloads(app);
 // Capture needs a top-level browser tab. Pass only the validated video ID.
 async function mountTabAudio({ importer, browserLink }) {
@@ -21,6 +27,7 @@ async function mountTabAudio({ importer, browserLink }) {
       const link = browserLink();
       link.href = "https://tooldrawer.app/youtube#youtube=" + id;
       link.textContent = "Transcribe tab audio in desktop Chrome or Edge";
+      link.dataset.tdControl = "panel.tab_audio";
       slot.replaceChildren(link);
     },
   };

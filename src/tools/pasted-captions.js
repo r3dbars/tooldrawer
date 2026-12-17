@@ -1,7 +1,16 @@
+import { reportError } from "../ui/metrics.js";
+
+// An over-limit paste returns no cues, like an empty one. Telemetry keeps the
+// two apart with a fixed code, never the pasted text or its exact size.
+const tooLarge = (message) => {
+  reportError("input_read", { name: "CaptionError", code: "too_large", message }, { tool: "youtube" });
+  return [];
+};
+
 // YouTube copies timestamps either on a separate line or beside the words.
 // Keep untimed text searchable without inventing jump targets.
 export function pastedCaptions(source) {
-  if (source.length > 500000) return [];
+  if (source.length > 500000) return tooLarge("Pasted transcript over character limit");
   const cues = [];
   let lines = [], ms = null;
   function flush() {
@@ -22,7 +31,7 @@ export function pastedCaptions(source) {
       if (words && !words.startsWith("-->")) lines.push(words);
     } else if (ms !== null) lines.push(line);
     else if (!subtitles) cues.push({ ms, text: line });
-    if (cues.length >= 15000) return [];
+    if (cues.length >= 15000) return tooLarge("Pasted transcript over caption limit");
   }
   flush();
   return cues;

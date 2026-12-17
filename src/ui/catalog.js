@@ -1,6 +1,8 @@
 import { initDrawerPlay } from "./drawer-play.js";
 import { pageTimeline } from "./scroll-motion.js";
+import { reportError } from "./metrics.js";
 
+let motionReported = false;
 const clamp = value => Math.max(0, Math.min(1, value));
 
 export function initCatalog() {
@@ -131,7 +133,10 @@ export function initCatalog() {
       for (let i = 0; i < otherLinks.length; i++) bind(otherLinks[i], shiftFrames, from, end);
       bind(tour, tourFrames, from, end);
       layout.timeline = timeline;
-    } catch {
+    } catch (err) {
+      // measure() reruns on every resize; report the first failure only.
+      if (!motionReported) reportError("ui", err);
+      motionReported = true;
       for (const effect of animations.splice(0)) effect.cancel();
     }
   }
@@ -206,8 +211,9 @@ export function initCatalog() {
   }, { passive: true });
   try {
     draw = initDrawerPlay(artwork, reduced, schedule);
-  } catch {
+  } catch (err) {
     // Keep the wordmark and catalog usable if canvas drawing is unavailable.
+    reportError("ui", err);
   }
   reduced.addEventListener("change", measure);
   measure();

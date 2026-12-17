@@ -1,5 +1,6 @@
 import { glyph as icon } from "./controls.js";
 import { scrollSafe } from "../../tools/controls.js";
+import { control, reportError } from "../metrics.js";
 
 export function formatTime(sec) {
   sec = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
@@ -63,8 +64,12 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     if (!audio.paused) frame = requestAnimationFrame(animate);
   }
   play.onclick = () => {
+    control("documents.review_player_play", { on: audio.paused, position_s: audio.currentTime || 0 });
     if (audio.paused) audio.play().catch(e => {
-      if (e.name !== "AbortError") showError("Could not play this recording.");
+      if (e.name !== "AbortError") {
+        reportError("playback", e);
+        showError("Could not play this recording.");
+      }
     });
     else audio.pause();
   };
@@ -86,12 +91,35 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     audio.currentTime = seek.valueAsNumber;
     updateTime();
   }
-  seek.oninput = seekRecording;
+  // One seek event per release or key press, with positions only.
+  let gesture = null, pending = null;
+  seek.oninput = () => {
+    if (!gesture && pending == null) pending = audio.currentTime || 0;
+    seekRecording();
+  };
+  const seeked = (from, drag) => {
+    const to = seek.valueAsNumber || 0;
+    control("documents.review_player_seek", {
+      position_s: to, jump_s: Math.abs(to - from), direction: to >= from ? "forward" : "backward",
+      drag, ...(drag && gesture ? { drag_ms: performance.now() - gesture.t } : {}),
+    });
+    pending = null;
+  };
+  seek.addEventListener("pointerdown", () => { gesture = { from: audio.currentTime || 0, t: performance.now() }; });
+  seek.addEventListener("pointercancel", () => { gesture = pending = null; });
+  seek.addEventListener("keydown", () => { gesture = null; });
+  seek.addEventListener("change", event => {
+    if (!event.isTrusted) return;
+    seeked(gesture ? gesture.from : pending ?? seek.valueAsNumber ?? 0, !!gesture);
+    gesture = null;
+  });
   if (elapsedTime) seek.onkeydown = event => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
+    const from = seek.valueAsNumber || 0;
     seek.valueAsNumber += event.key === "ArrowRight" ? 5 : -5;
     seekRecording();
+    if (!event.repeat) seeked(from, false);
   };
   function clearAudio() {
     audio.pause();
@@ -103,7 +131,11 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     }
     listen.hidden = true;
   }
-  audio.onerror = () => { if (audio.error) clearAudio(); };
+  audio.onerror = () => {
+    if (!audio.error) return;
+    reportError("playback", audio.error);
+    clearAudio();
+  };
 
   function load(source, duration) {
     if (audio.hasAttribute("src")) clearAudio();

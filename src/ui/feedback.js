@@ -1,4 +1,5 @@
 import { getAudioContext } from "./sfx.js";
+import { reportError } from "./metrics.js";
 
 export const buttonVolume=.85;
 const tones={
@@ -95,8 +96,10 @@ export function createAuditions(assetBase, pause, showError) {
     };
     clip.onended = clip.onpause = () => { if (sampleAudio === clip) stopAudition(); };
     try { await clip.play(); }
-    catch {
+    catch (err) {
+      // A newer sample or Stop interrupted this one. That is not a failure.
       if (sampleAudio !== clip) return;
+      reportError("playback", err);
       stopAudition();
       showError("Couldn’t play this sample. Try again.");
     }

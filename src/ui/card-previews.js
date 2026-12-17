@@ -1,3 +1,8 @@
+import { control, reportError } from "./metrics.js";
+
+// The tool ID comes from the card's developer-set data-app; metrics drops anything else.
+const cardTool = node => node?.closest?.(".app-card")?.dataset.app;
+
 // The link opens the tool. A preview plays only the bundled example, on demand.
 export function initPreviews(group, stopDemo, toast) {
   let active, activeFrame;
@@ -16,6 +21,7 @@ export function initPreviews(group, stopDemo, toast) {
   function play(button) {
     const previous = active?.button;
     stop();
+    control("library.preview_play", { tool: cardTool(button), on: previous !== button });
     if (previous === button) return;
     stopDemo();
     const audio = new Audio(button.dataset.clip);
@@ -23,8 +29,10 @@ export function initPreviews(group, stopDemo, toast) {
     active = { audio, label, button };
     button.dataset.playing = "";
     button.setAttribute("aria-label", label.replace(/^Play /, "Stop "));
-    const fail = () => {
+    const fail = err => {
       if (audio !== active?.audio) return;
+      // A media error event has no error object; report the element's MediaError.
+      reportError("playback", err instanceof Error ? err : audio.error || err, { tool: cardTool(button) });
       stop();
       toast("Couldn’t play this example. Try again.");
     };
@@ -52,10 +60,18 @@ export function initPreviews(group, stopDemo, toast) {
     target.parentElement.style.setProperty("--amount", target.value);
     target.setAttribute("aria-valuetext", target.value + "% original");
   }
+  // One comparison drag = one event, sent when the gesture ends.
+  let drag;
   group.addEventListener("input", ({ target }) => {
     if (target.type !== "range") return;
     target.dataset.manual = "";
     updateSplit(target);
+    if (!drag || drag.target !== target) drag = { target, start: performance.now() };
+  });
+  group.addEventListener("change", ({ target }) => {
+    if (target.type !== "range" || !drag || drag.target !== target) return;
+    control("library.preview_compare", { tool: cardTool(target), drag: true, drag_ms: performance.now() - drag.start });
+    drag = null;
   });
   document.addEventListener("click", ({ target }) => {
     const clip = target.closest("[data-clip]");
@@ -69,6 +85,7 @@ export function initPreviews(group, stopDemo, toast) {
     const panel = zoom.parentElement;
     panel.querySelector("input").dataset.manual = "";
     const enlarged = panel.toggleAttribute("data-zoom");
+    control("library.preview_zoom", { tool: cardTool(zoom), on: enlarged });
     zoom.querySelector("b").textContent = enlarged ? "Full photo" : "Close-up";
   });
   // Demonstrate the split once on entry. Never interfere with a manual comparison.
@@ -101,6 +118,7 @@ export function initPreviews(group, stopDemo, toast) {
   for (const image of group.querySelectorAll(".comparison img")) {
     const unavailable = () => {
       const card = image.closest(".app-card");
+      reportError("network", new Error("Preview image failed to load"), { tool: cardTool(image) });
       card.querySelector(".card-preview").hidden = true;
       card.classList.remove("feature");
     };

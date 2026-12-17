@@ -1,3 +1,31 @@
 // Control IDs for the extras area. Fixed developer labels only, each "extras.<name>".
 // Owned by one instrumentation slice. Keep sorted. Max 63 chars, [a-z0-9_.].
-export default [];
+export default [
+  "extras.add_advanced",
+  "extras.add_app_cursor",
+  "extras.add_app_lmstudio",
+  "extras.add_app_vscode",
+  "extras.add_close",
+  "extras.add_copy_blocked",
+  "extras.add_copy_cli",
+  "extras.add_copy_url",
+  "extras.add_dismiss",
+  "extras.add_host_chatgpt",
+  "extras.add_host_claude",
+  "extras.add_open",
+  "extras.add_open_chatgpt",
+  "extras.add_open_claude",
+  "extras.drawer_play",
+  "extras.home_mark",
+  "extras.sound",
+  "extras.tab_choose",
+  "extras.tab_discard",
+  "extras.tab_finish",
+  "extras.tab_guide",
+  "extras.tab_open_video",
+  "extras.tool_switch",
+  "extras.tour_escape",
+  "extras.tour_link",
+  "extras.tour_skip",
+  "extras.tour_to_drawer",
+];

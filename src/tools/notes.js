@@ -1,5 +1,21 @@
 import { actions, button, editor, el, line, select } from "./controls.js";
 import { infer } from "./inference.js";
+import { control } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
+
+const TOOL = "cluster";
+const tag = (node, id) => { try { node.dataset.tdControl = id; } catch {} };
+// One control event per editing visit, with lengths only.
+function watchEdits(area, id) {
+  try {
+    let before = area.value;
+    area.addEventListener("focus", () => { before = area.value; });
+    area.addEventListener("change", () => {
+      control(id, { tool: TOOL, ...editShape(before, area.value) });
+      before = area.value;
+    });
+  } catch {}
+}
 
 export function noteLines(text) {
   if (text.length > 30000) throw Error("Use up to 30,000 characters per list.");
@@ -63,9 +79,17 @@ export async function sortNotes(ctx, file) {
   const source = editor(await file.text(), "Source notes");
   const hint = el("div", "note", "One English note per line. Keep 2 to 120 notes, including repeats.");
   const go = button("Group notes", () => ctx.run(analyze), true);
+  tag(go, "board.notes_group");
+  watchEdits(source, "board.notes_source_edit");
   const result = el("section", "review-result");
   const original = el("details");
-  original.append(el("summary", "", "Source notes"), hint, source, line(go));
+  const summary = el("summary", "", "Source notes");
+  try {
+    summary.addEventListener("click", (e) => {
+      if (e.isTrusted) control("board.notes_source_toggle", { tool: TOOL, on: !original.open });
+    });
+  } catch {}
+  original.append(summary, hint, source, line(go));
   original.open = true;
   source.oninput = () => {
     result.replaceChildren();
@@ -86,7 +110,14 @@ export async function sortNotes(ctx, file) {
       count.add(new Option(labelFor(i), i));
     const output = editor("", "Grouped notes");
     const { bar, resetFeedback } = actions(ctx, output, "grouped-notes");
-    bar.append(button("Redact", () => ctx.openLocal("redact", { text: output.value })));
+    const redact = button("Redact", () => ctx.openLocal("redact", { text: output.value }));
+    tag(redact, "board.notes_redact");
+    bar.append(redact);
+    watchEdits(output, "board.notes_output_edit");
+    try {
+      count.addEventListener("change", () =>
+        control("board.notes_count", { tool: TOOL, count: count.value === "auto" ? 0 : Number(count.value) }));
+    } catch {}
     const drafts = new Map();
     function feedback() {
       resetFeedback();

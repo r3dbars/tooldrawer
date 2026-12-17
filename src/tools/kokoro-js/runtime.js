@@ -3,6 +3,7 @@ import { parseModel } from "./model.js";
 import { phonemes, groups } from "./english.js";
 import { packVoice } from "../voice-pcm.js";
 import lock from "../model-files.json" with { type: "json" };
+import { isAbort, loadRecorder, recordError, setTelemetrySink, tagError, withCode } from "./telemetry.js";
 
 const files = lock["Kokoro-82M-v1.0-ONNX"].files;
 const utf8 = new TextDecoder();
@@ -40,9 +41,11 @@ function assetSpec(name) {
 // No script, voiceover text or audio is sent to the model or dictionary host.
 // Native fetch integrity can buffer the entire response before exposing a
 // reader. Where Web Crypto is available, verify before parsing instead.
-export async function downloadModel(spec, signal, progress) {
+// `load` is an optional loadRecorder for telemetry. It never changes the transfer.
+export async function downloadModel(spec, signal, progress, load) {
   const response = await fetch(spec.url, {credentials:"omit", referrerPolicy:"no-referrer", signal});
-  if (!response.ok || !response.body) throw Error("Model download failed");
+  if (!response.ok || !response.body)
+    throw withCode(Error("Model download failed"), response.ok ? "not_supported" : undefined, response.status);
   const reader = response.body.getReader();
   const bytes = new Uint8Array(spec.bytes);
   let offset = 0, reported = 0;
@@ -51,7 +54,7 @@ export async function downloadModel(spec, signal, progress) {
     if (done) break;
     if (offset + value.length > bytes.length) {
       await reader.cancel();
-      throw Error("Model download too large");
+      throw withCode(Error("Model download too large"), "size_mismatch");
     }
     bytes.set(value, offset);
     offset += value.length;
@@ -60,115 +63,193 @@ export async function downloadModel(spec, signal, progress) {
       reported = offset;
     }
   }
-  if (offset !== bytes.length) throw Error("Model download incomplete");
+  if (offset !== bytes.length) throw withCode(Error("Model download incomplete"), "truncated");
+  load?.mark("fetch_done", {bytes_mb:offset / 1e6, status:response.status, transfer:"stream"});
+  const hashed = performance.now();
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   if ("sha256-" + btoa(String.fromCharCode(...hash)) !== spec.options.integrity)
-    throw Error("Model download integrity mismatch");
+    throw tagError(withCode(Error("Model download integrity mismatch"), "hash_mismatch"), "model_verify");
+  load?.mark("verify_done", {}, performance.now() - hashed);
   return bytes;
 }
 
 // HTTP decoding precedes native integrity verification. Pin both representations
 // to the same original ONNX bytes, even in cards without Web Crypto.
-export async function compressedModel(spec, signal, progress) {
+export async function compressedModel(spec, signal, progress, load) {
   const read = async url => {
-    if (progress && signal && globalThis.crypto?.subtle) return downloadModel({...spec, url}, signal, progress);
+    if (progress && signal && globalThis.crypto?.subtle) return downloadModel({...spec, url}, signal, progress, load);
     progress?.({phase:"buffered-download", compressed:url !== spec.url});
     // The opaque card may have only the browser HTTP cache. The gzip URL
     // includes its digest and native SRI still verifies the decoded model.
     const cache = url !== spec.url ? "force-cache" : "no-store";
-    return verifiedAsset({...spec, url, options:{...spec.options, cache}}, signal);
+    return verifiedAsset({...spec, url, options:{...spec.options, cache}}, signal, load);
   };
   try {
     return await read(spec.url + ".gz");
-  } catch {
+  } catch (error) {
     signal?.throwIfAborted();
+    // The uncompressed copy still loads. Keep why the compressed one did not.
+    recordError("model_fetch", error, "kokoro", {fallback:true, transfer:"gzip"});
     return read(spec.url);
   }
 }
 
-async function asset(name, signal, progress) {
+// Fixed asset labels for telemetry. Voice files are one label, never a name.
+const assetLabel = name => name.startsWith("voices/") ? "voice" : name.startsWith("onnx/") ? "weights" : "tokenizer";
+
+// Only the weights pass `load`: their fetch, cache and verify stages make the
+// load timeline. Every asset tags its own failure with the asset label.
+async function asset(name, signal, progress, load) {
   const spec = assetSpec(name);
   const key = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + name;
-  return cachedModel(key, spec.options.integrity, spec.bytes, signal,
-    () => loadAsset(name, spec, signal, progress),
-    name.startsWith("voices/") ? "kokoro-voices" : "transformers-cache");
+  let missed = false;
+  load?.mark("fetch_start");
+  try {
+    const bytes = await cachedModel(key, spec.options.integrity, spec.bytes, signal,
+      () => {
+        missed = true;
+        load?.mark("cache_miss");
+        return loadAsset(name, spec, signal, progress, load);
+      },
+      name.startsWith("voices/") ? "kokoro-voices" : "transformers-cache");
+    if (!missed) {
+      load?.mark("cache_hit");
+      load?.mark("fetch_done", {bytes_mb:spec.bytes / 1e6, cache:true});
+    }
+    return bytes;
+  } catch (error) {
+    throw tagError(error, "model_fetch", assetLabel(name));
+  }
 }
 
-async function loadAsset(name, spec, signal, progress) {
-  if (files[name].gzip) return compressedModel(spec, signal, progress);
+async function loadAsset(name, spec, signal, progress, load) {
+  if (files[name].gzip) return compressedModel(spec, signal, progress, load);
   if (progress) {
-    if (signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, progress);
+    if (signal && globalThis.crypto?.subtle) return downloadModel(spec, signal, progress, load);
     progress({phase:"buffered-download"});
   }
-  return verifiedAsset(spec, signal);
+  return verifiedAsset(spec, signal, load);
 }
 
-async function verifiedAsset(spec, signal) {
+// Native fetch integrity verifies inside fetch, so there is no separate
+// verify stage here. An integrity failure looks like a network error.
+async function verifiedAsset(spec, signal, load) {
   const response = await fetch(spec.url, signal ? {...spec.options, signal, referrerPolicy:"no-referrer"} : spec.options);
-  if (!response.ok) throw Error("Model download failed");
+  if (!response.ok) throw withCode(Error("Model download failed"), undefined, response.status);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length !== spec.bytes) throw Error("Model download incomplete");
+  if (bytes.length !== spec.bytes) throw withCode(Error("Model download incomplete"), "truncated");
+  load?.mark("fetch_done", {bytes_mb:bytes.length / 1e6, status:response.status, transfer:"native"});
   return bytes;
 }
 
 // CMUdict data via cmu-pronouncing-dictionary (ISC). Read only the JSON object.
 async function lexicon(signal) {
   const key = "https://" + LEXICON_HOSTS[0] + LEXICON_PATH;
+  let status;
   const data = await cachedModel(key, LEXICON_OPTIONS.integrity, 4699401, signal, async () => {
     for (const host of LEXICON_HOSTS) {
       try {
         const res = await fetch("https://" + host + LEXICON_PATH, { ...LEXICON_OPTIONS, signal, referrerPolicy:"no-referrer" });
         if (res.ok) return new Uint8Array(await res.arrayBuffer());
-      } catch { signal?.throwIfAborted(); }
+        status = res.status;
+      } catch (error) {
+        signal?.throwIfAborted();
+        // The next mirror may still work. Keep why this one did not.
+        recordError("model_fetch", error, "kokoro", {asset:"lexicon", fallback:true});
+      }
     }
-    throw Error("Dictionary download failed");
-  });
+    throw withCode(Error("Dictionary download failed"), "fetch_failed", status);
+  }).catch(error => { throw tagError(error, "model_fetch", "lexicon"); });
   const body = utf8.decode(data);
   const pos = body.indexOf(LEXICON_PREFIX);
-  if (pos === -1) throw Error("Dictionary download failed");
-  return JSON.parse(body.slice(pos + LEXICON_PREFIX.length));
+  if (pos === -1) throw tagError(withCode(Error("Dictionary download failed"), "bad_format"), "model_decode", "lexicon");
+  try {
+    return JSON.parse(body.slice(pos + LEXICON_PREFIX.length));
+  } catch (error) {
+    throw tagError(error, "model_decode", "lexicon");
+  }
 }
 
-export function createVoiceRuntime(synthesize, progress, signal) {
-  let graph, vocab, dictionary;
+// `report` is optional. When given, it receives bounded telemetry records
+// (see telemetry.js) for the page to forward. It never changes the result.
+export function createVoiceRuntime(synthesize, progress, signal, report) {
+  let graph, vocab, dictionary, load, inferred = false;
   const voices = new Map();
+  if (report) setTelemetrySink(report);
   return async function run(input) {
     let voiceTask;
     if (!graph) {
       // Start the largest asset first. Parse as soon as its verified bytes
       // arrive, even if the dictionary is still waiting for its fallback CDN.
       const started = performance.now();
-      let download_ms, init_ms;
-      const weights = asset("onnx/model_quantized.onnx", signal, progress).then(bytes => {
+      let download_ms, init_ms, decoded;
+      load = loadRecorder("kokoro", {backend:"javascript"});
+      const timeline = load;
+      const weights = asset("onnx/model_quantized.onnx", signal, progress, timeline).then(bytes => {
         const loaded = performance.now();
         download_ms = Math.round(loaded - started);
-        const parsed = parseModel(bytes);
-        init_ms = Math.round(performance.now() - loaded);
+        let parsed;
+        try {
+          parsed = parseModel(bytes);
+        } catch (error) {
+          throw tagError(error, "model_decode", "weights");
+        }
+        decoded = performance.now();
+        init_ms = Math.round(decoded - loaded);
+        timeline.mark("decode_done", {}, decoded - loaded);
         return parsed;
       });
       if (!input.prepare && input.voice && !voices.has(input.voice)) {
         voiceTask = asset("voices/" + input.voice + ".bin", signal);
         voiceTask.catch(() => {});
       }
-      const [model, tokens, dict] = await Promise.all([
-        weights,
-        asset("tokenizer.json", signal),
-        lexicon(signal),
-      ]);
-      vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
-      dictionary = dict;
-      graph = model;
+      try {
+        const [model, tokens, dict] = await Promise.all([
+          weights,
+          asset("tokenizer.json", signal),
+          lexicon(signal),
+        ]);
+        try {
+          vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
+        } catch (error) {
+          throw tagError(error, "model_decode", "tokenizer");
+        }
+        dictionary = dict;
+        graph = model;
+      } catch (error) {
+        timeline.fail(error, signal);
+        throw error;
+      }
+      // There is no separate session in this engine. This stage is the wait
+      // for the tokenizer and dictionary after the weights were parsed.
+      timeline.mark("session_created", {}, performance.now() - (decoded ?? started));
       progress({ phase: "ready", mb:files["onnx/model_quantized.onnx"].bytes / 1e6,
         download_ms, init_ms, load_ms:Math.round(performance.now() - started) });
+      timeline.mark("ready", {bytes_mb:files["onnx/model_quantized.onnx"].bytes / 1e6});
     }
     if (input.prepare) return {};
     const { text, voice } = input;
+    const began = performance.now();
+    try {
+      return await speak(text, voice, voiceTask, began);
+    } catch (error) {
+      if (!isAbort(error, signal)) recordError("model_infer", error, "kokoro", {backend:"javascript"});
+      throw error;
+    }
+  };
+
+  async function speak(text, voice, voiceTask, began) {
     if (!voices.has(voice)) {
       const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin", signal));
       voices.set(voice, new Float32Array(voiceBytes.buffer));
     }
     const styles = voices.get(voice);
-    const parts = groups(phonemes(text, dictionary, voice[0] === "b"), vocab);
+    let parts;
+    try {
+      parts = groups(phonemes(text, dictionary, voice[0] === "b"), vocab);
+    } catch (error) {
+      throw tagError(error, "run");
+    }
     const partCount = parts.length;
     const nodeCount = graph.nodes.length;
     let samples;
@@ -198,6 +279,10 @@ export function createVoiceRuntime(synthesize, progress, signal) {
         offset += pcm.length;
       }
     }
+    if (!inferred) {
+      inferred = true;
+      load?.mark("first_infer", {}, performance.now() - began);
+    }
     return packVoice(samples, 24000);
-  };
+  }
 }

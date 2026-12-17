@@ -5,7 +5,39 @@ import { timestamp, phrases } from "./formats.js";
 import { mono, wav } from "./sound.js";
 import { audioStrip } from "./transport.js";
 import { infer } from "./inference.js";
+import { control, modelTimer, reportError } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
 const rate = 16000;
+// MODEL_IDS has no sound classifier label yet; modelTimer records "other" until it does.
+const SOUND_MODEL = "yamnet";
+// Marks an error already reported at a specific stage so the drawer skips it.
+const REPORTED = Symbol.for("td.reported");
+function reported(err) {
+  try {
+    if (err && typeof err === "object") err[REPORTED] = true;
+  } catch {}
+  return err;
+}
+// Telemetry: fixed control labels, counts, lengths and positions only, never text. Never throws.
+function ctl(ctx, id, data) {
+  try {
+    control(id, { tool: ctx.tool.id, ...data });
+  } catch {}
+}
+// One event per editing session: change fires once after a person edits a
+// field and leaves it. Programmatic value changes fire nothing.
+export function editSession(input, onEdit) {
+  let before = input.value;
+  input.addEventListener("focus", () => (before = input.value));
+  input.addEventListener("change", () => {
+    try {
+      onEdit(editShape(before, input.value));
+    } catch {}
+    before = input.value;
+  });
+}
+// A fixed reason for a readable validation message, so its error event is not "unknown".
+const coded = (message, code) => Object.assign(Error(message), { code });
 // Count timed items that fall outside the recording or run backwards.
 function badRanges(items, seconds, ordered = true) {
   let issues = 0, last = 0;
@@ -30,10 +62,10 @@ export function parseCues(text) {
       !timing?.match(/^(?:\d+:)?\d\d:\d\d[.,]\d{3}\s+-->\s+(?:\d+:)?\d\d:\d\d[.,]\d{3}/) ||
       !lines.join("").trim()
     )
-      throw Error("Check caption timing and blank lines between cues.");
+      throw coded("Check caption timing and blank lines between cues.", "bad_format");
     cues.push({ id, timing, text: lines.join(" ") });
   }
-  if (!cues.length || cues.length > 150) throw Error("Select 1 to 150 timed Spanish captions.");
+  if (!cues.length || cues.length > 150) throw coded("Select 1 to 150 timed Spanish captions.", cues.length ? "too_large" : "empty_input");
   return cues;
 }
 export function exportCues(cues, vtt) {
@@ -57,7 +89,7 @@ export function exportCues(cues, vtt) {
 }
 export async function subtitlesWorkflow(ctx, file) {
   const cues = parseCues(await file.text());
-  if (cues.some((c) => c.text.length > 500)) throw Error("Split long captions into cues under 500 characters.");
+  if (cues.some((c) => c.text.length > 500)) throw coded("Split long captions into cues under 500 characters.", "too_large");
   const english = await infer(
     ctx,
     "translate-subtitles",
@@ -79,8 +111,14 @@ export async function subtitlesWorkflow(ctx, file) {
     );
   }
   const bar = line(
-    button("Save SRT", () => download(false), true),
-    button("Save VTT", () => download(true)),
+    button("Save SRT", () => {
+      ctl(ctx, "studio.save_srt", { count: cues.length });
+      download(false);
+    }, true),
+    button("Save VTT", () => {
+      ctl(ctx, "studio.save_vtt", { count: cues.length });
+      download(true);
+    }),
   );
   for (const [i, cue] of cues.entries()) {
     const box = editor(english[i], "English cue " + (i + 1));
@@ -91,6 +129,7 @@ export async function subtitlesWorkflow(ctx, file) {
       cue.text = box.value.trim();
       for (const b of bar.children) b.disabled = cues.some((c) => !c.text);
     };
+    editSession(box, (shape) => ctl(ctx, "studio.cue_edit", { ...shape, index: i, count: cues.length }));
     list.append(card);
   }
   ctx.show(list, bar);
@@ -205,6 +244,7 @@ function modify(ctx, pcm, words) {
         const silent = [...marked].filter((w) => !(Math.ceil(w.end * rate) > Math.floor(w.start * rate))).length;
         ctx.measure?.("audio_edit_first_preview", marked.size, silent + (audio.length ? 0 : 1));
       }
+      ctl(ctx, "studio.preview_edit", { count: marked.size });
       if (!audio.length) return out.append(note("Keep some of the recording."));
       const result = wav(audio, rate);
       original.pause();
@@ -214,13 +254,17 @@ function modify(ctx, pcm, words) {
       const detail = cut ? ((pcm.length - audio.length) / rate).toFixed(1) + "s shorter" : "Edited recording";
       out.append(
         audioStrip(player, audio, "Edited recording", follow(cut ? marked : null)),
-        line(note(detail), button("Save WAV", () => save(result, ctx.tool.id + ".wav"), true)),
+        line(note(detail), button("Save WAV", () => {
+          ctl(ctx, "studio.save_wav", { count: marked.size });
+          save(result, ctx.tool.id + ".wav");
+        }, true)),
       );
       const moveFocus = !event.detail || document.activeElement === preview;
       preview.hidden = true;
       if (moveFocus) out.querySelector(".round").focus({ preventScroll: true });
       out.scrollIntoView({ block: "nearest" });
-      player.play().catch(() => {}); // The user can still press Play if the host blocks autoplay.
+      // The user can still press Play if the host blocks autoplay.
+      player.play().catch((err) => reportError("playback", err, { tool: ctx.tool.id }));
     },
     true,
   );
@@ -236,6 +280,7 @@ function modify(ctx, pcm, words) {
   }
   const count = note("");
   const reset = button("Reset", () => {
+    ctl(ctx, "studio.reset_marks", { count: marked.size });
     marked.clear();
     refresh();
   });
@@ -247,10 +292,12 @@ function modify(ctx, pcm, words) {
     reset.disabled = preview.disabled = !marked.size;
   }
   mode.onchange = refresh;
-  for (const w of words) {
+  mode.addEventListener("change", () => ctl(ctx, "studio.replacement", { index: mode.selectedIndex }));
+  for (const [i, w] of words.entries()) {
     const b = button(w.text, () => {
       if (marked.has(w)) marked.delete(w);
       else marked.add(w);
+      ctl(ctx, "studio.word_toggle", { on: marked.has(w), index: i, count: marked.size });
       refresh();
     });
     b.title = timestamp(w.start);
@@ -259,13 +306,15 @@ function modify(ctx, pcm, words) {
   const mark = button("Mark all", () => {
     const q = find.value.trim().split(/\s+/).map(normalizeWord);
     if (!q[0]) return find.focus();
-    let found = false;
+    let found = false, matches = 0;
     words.forEach((_, i) => {
       if (q.every((t, j) => words[i + j] && normalizeWord(words[i + j].text) === t)) {
         found = true;
+        matches++;
         q.forEach((_, j) => marked.add(words[i + j]));
       }
     });
+    ctl(ctx, "studio.mark_phrase", { on: found, count: matches });
     if (!found) {
       count.textContent = "No match. Try a shorter phrase.";
       return;
@@ -279,6 +328,7 @@ function modify(ctx, pcm, words) {
   const suggest = button(cut ? "Suggest fillers" : "Mark numbers", () => {
     const pattern = cut ? /^(uh+|um+|erm+|ah+)\b/i : /\d|\b(one|two|three|four|five|six|seven|eight|nine|zero)\b/i;
     const hits = words.filter(w => pattern.test(w.text));
+    ctl(ctx, cut ? "studio.suggest_fillers" : "studio.mark_numbers", { count: hits.length });
     if (!hits.length) {
       count.textContent = cut ? "No fillers found. Tap any word to cut it." : "No numbers found. Tap words to mask them.";
       return;
@@ -291,12 +341,14 @@ function modify(ctx, pcm, words) {
   shortcuts.classList.add("wf-mark");
   if (repeats.length) {
     shortcuts.prepend(button("Mark repeats", () => {
+      ctl(ctx, "studio.mark_repeats", { count: repeats.length });
       repeats.forEach(w => marked.add(w));
       refresh();
     }));
   }
   const search = el("details", "wf-find");
   search.append(el("summary", "", "Find a word or phrase"), line(find, mark));
+  search.addEventListener("toggle", () => ctl(ctx, "studio.find_open", { on: search.open }));
   const editBar = line(...(cut ? [] : [mode]), preview);
   editBar.classList.add("wf-listen");
   ctx.show(
@@ -313,15 +365,33 @@ function modify(ctx, pcm, words) {
 }
 async function sounds(ctx, pcm) {
   const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/";
-  const { AudioClassifier, FilesetResolver } = await import(cdn + "audio_bundle.mjs");
-  const model = await AudioClassifier.createFromOptions(await FilesetResolver.forAudioTasks(cdn + "wasm"), {
-    baseOptions: {
-      modelAssetBuffer: await modelBytes(
-        "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite",
-        "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf", 4126810, ctx.signal),
-    },
-    maxResults: 4,
-  });
+  const tool = ctx.tool.id,
+    timer = modelTimer(SOUND_MODEL, { backend: "wasm" });
+  let model, stage = "model_fetch";
+  try {
+    timer.mark("start", { tool });
+    timer.mark("fetch_start");
+    const { AudioClassifier, FilesetResolver } = await import(cdn + "audio_bundle.mjs");
+    const fileset = await FilesetResolver.forAudioTasks(cdn + "wasm");
+    const modelAssetBuffer = await modelBytes(
+      "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite",
+      "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf", 4126810, ctx.signal);
+    timer.mark("fetch_done", { bytes_mb: 4 });
+    stage = "model_session";
+    model = await AudioClassifier.createFromOptions(fileset, {
+      baseOptions: { modelAssetBuffer },
+      maxResults: 4,
+    });
+    timer.mark("session_created");
+    timer.done();
+  } catch (err) {
+    if (ctx.signal.aborted) timer.mark("cancelled");
+    else {
+      timer.fail(err, stage, { tool });
+      reported(err);
+    }
+    throw err;
+  }
   const events = [];
   let unlabeled = 0;
   try {
@@ -330,6 +400,7 @@ async function sounds(ctx, pcm) {
       const frame = new Float32Array(rate);
       frame.set(pcm.subarray(i, i + rate));
       const [prediction] = model.classify(frame, rate);
+      if (!i) timer.mark("first_infer");
       const labels = prediction.classifications[0].categories;
       if (!labels.length) unlabeled++;
       events.push({
@@ -339,6 +410,12 @@ async function sounds(ctx, pcm) {
       });
       if (events.length % 5 === 0) await new Promise((r) => setTimeout(r, 0));
     }
+  } catch (err) {
+    if (!ctx.signal.aborted) {
+      reportError("model_infer", err, { tool, model_id: SOUND_MODEL, backend: "wasm" });
+      reported(err);
+    }
+    throw err;
   } finally {
     model.close();
   }
@@ -380,7 +457,10 @@ function clips(ctx, pcm, events, sound, words = events) {
     player.onplay = () => source.pause();
     out.append(
       audioStrip(player, excerpt, "Selected excerpt"),
-      line(button("Save WAV", () => save(blob, "excerpt.wav"), true)),
+      line(button("Save WAV", () => {
+        ctl(ctx, "studio.save_wav", { position_s: a });
+        save(blob, "excerpt.wav");
+      }, true)),
       report(ctx, timestamp(a) + " – " + timestamp(b) + "\n" + quote),
     );
   }
@@ -402,8 +482,9 @@ function clips(ctx, pcm, events, sound, words = events) {
       }
     }
     if (!matches.length) list.append(note("No match. Try a shorter phrase."));
-    for (const e of matches) {
+    for (const [index, e] of matches.entries()) {
       const b = button(timestamp(e.start).slice(0, 8) + " · " + e.text, () => {
+        ctl(ctx, "studio.clip_pick", { index, count: matches.length, position_s: e.start });
         source.pause();
         start.value = Math.max(0, e.start - (sound ? 0 : 2)).toFixed(3);
         end.value = Math.min(pcm.length / rate, e.end + (sound ? 0 : 2)).toFixed(3);
@@ -413,6 +494,11 @@ function clips(ctx, pcm, events, sound, words = events) {
     }
   }
   start.onchange = end.onchange = show;
+  for (const [input, id] of [[start, "studio.clip_start"], [end, "studio.clip_end"]])
+    input.addEventListener("change", () => {
+      const s = Number(input.value.replace(",", "."));
+      ctl(ctx, id, Number.isFinite(s) && s >= 0 ? { position_s: s } : {});
+    });
   start.oninput = end.oninput = () => {
     const audio = out.querySelector("audio");
     if (audio) {
@@ -422,6 +508,7 @@ function clips(ctx, pcm, events, sound, words = events) {
     out.replaceChildren();
   };
   q.oninput = filter;
+  editSession(q, (shape) => ctl(ctx, "studio.clip_search", { ...shape, count: list.querySelectorAll("button").length }));
   list.style.cssText = "max-height:calc(var(--panel-height) * .32);overflow:auto;grid-auto-rows:max-content";
   const from = el("label", "note", "Start (s)");
   const to = el("label", "note", "End (s)");
@@ -478,15 +565,18 @@ async function speakers(ctx, pcm, words) {
       ),
     );
   }
-  for (const b of blocks) {
+  for (const [index, b] of blocks.entries()) {
     b.pick = select("Speaker at " + timestamp(b.start), { 0: "A", 1: "B" });
     b.pick.value = String(b.id % 2);
+    b.pick.addEventListener("change", () => ctl(ctx, "studio.speaker_pick", { index, count: blocks.length }));
     b.area = editor(b.text, "Words at " + timestamp(b.start));
+    editSession(b.area, (shape) => ctl(ctx, "studio.turn_edit", { ...shape, index }));
     list.append(
       line(
         button(timestamp(b.start), () => {
+          ctl(ctx, "studio.turn_play", { index, position_s: b.start });
           player.currentTime = b.start;
-          player.play().catch(() => {});
+          player.play().catch((err) => reportError("playback", err, { tool: ctx.tool.id }));
         }),
         b.pick,
       ),
@@ -494,6 +584,8 @@ async function speakers(ctx, pcm, words) {
     );
   }
   list.oninput = filter.onchange = names[0].oninput = names[1].oninput = refresh;
+  filter.addEventListener("change", () => ctl(ctx, "studio.speaker_filter", { index: filter.selectedIndex }));
+  names.forEach((name, index) => editSession(name, (shape) => ctl(ctx, "studio.speaker_name", { ...shape, index })));
   ctx.show(
     note("Estimated A/B labels can switch. Replay each turn and correct before sharing."),
     audioStrip(player, pcm, "Original recording"),
@@ -508,11 +600,11 @@ export async function audioWorkflow(ctx, file) {
   const pcm = await mono(file, rate),
     id = ctx.tool.id;
   if (!pcm.length || pcm.length > rate * (id === "speaker-turns" ? 120 : 600))
-    throw Error("Choose up to 2 minutes for speakers or 10 minutes for audio edits.");
+    throw coded("Choose up to 2 minutes for speakers or 10 minutes for audio edits.", pcm.length ? "too_large" : "empty_input");
   if (id === "find-sound") return clips(ctx, pcm, await sounds(ctx, pcm), true);
   const words = await infer(ctx, "speech", pcm.slice());
   ctx.measure?.("speech_word_times", words.length, badRanges(words, pcm.length / rate));
-  if (!words.length) throw Error("No clear speech found.");
+  if (!words.length) throw coded("No clear speech found.", "empty_input");
   if (id === "speaker-turns") return speakers(ctx, pcm, words);
   if (id === "clip-proof") {
     const passages = phrases(words);

@@ -10,6 +10,7 @@
 // acknowledged context send or a successful copy. None of these proves attention.
 import { eventSchema } from "../../src/worker/observability.js";
 import { mcpClient } from "./handoffs.mjs";
+import { isDiagnostic } from "./diagnostic-events.mjs";
 import { eventTime, parseIsoTimestamp, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
 
 const TOOL = "voice";
@@ -137,6 +138,8 @@ export function voiceOutcomes(events, { graceMs = VOICE_GRACE_MS, now } = {}) {
     const p = e?.properties;
     if (!p || typeof p !== "object" || p.tool !== TOOL) continue;
     const name = typeof e.event === "string" ? e.event : "";
+    // Diagnostics carry a run but are not run steps: they must not count as accepted or move the clock.
+    if (isDiagnostic(name)) continue;
     const kind = name === "$mcp_tool_call" ? "mcp" : name.startsWith("td_") ? name.slice(3) : "";
     const actionSet = kind !== "mcp" ? ACTION_SETS.get(kind) : null;
     const eid = e.uuid;

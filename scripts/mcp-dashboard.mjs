@@ -65,6 +65,14 @@ const insights = [
     [eq("$mcp_is_error", "true")],
   ),
   trend(
+    "Errors by reason",
+    "Fixed error codes for failed calls. Error messages are never sent from the server.",
+    call,
+    "err_code",
+    [eq("$mcp_is_error", "true")],
+  ),
+  trend("Outcome categories", "Panel offers, searches, rejections, tool errors and exceptions.", call, "outcome_category"),
+  trend(
     "Request grouping",
     "Continued connections support sequences. Other requests cannot be joined across HTTP calls.",
     call,

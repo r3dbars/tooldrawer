@@ -1,3 +1,5 @@
+import { reportError, setBackend } from "../ui/metrics.js";
+
 // A sandbox can expose the WebAssembly API but reject compilation.
 let wasm;
 export function canCompile() {
@@ -5,7 +7,15 @@ export function canCompile() {
     try {
       new WebAssembly.Module(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
       wasm = true;
-    } catch { wasm = false; }
+    } catch (error) {
+      wasm = false;
+      // Local models cannot run here, so tools fall back to plain JavaScript.
+      // Reported once per page with a fixed code; the check runs only once.
+      try {
+        reportError("model_session", error ?? { name: "CompileError", message: "WebAssembly blocked", code: "wasm_compile" }, { backend: "javascript" });
+        setBackend("javascript");
+      } catch {}
+    }
   }
   return wasm;
 }

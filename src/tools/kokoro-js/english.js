@@ -282,7 +282,7 @@ function getVocabLut(vocab) {
 }
 
 export function groups(ipa, vocab) {
-  if (!HAS_ENGLISH_RE.test(ipa)) throw Error("Missing English words");
+  if (!HAS_ENGLISH_RE.test(ipa)) throw Object.assign(Error("Missing English words"), { code: "empty_input" });
   const lut = getVocabLut(vocab);
   const result = [];
   const spaceId = vocab[" "];
@@ -316,7 +316,7 @@ export function groups(ipa, vocab) {
     if (code < LUT_SIZE) {
       const mapped = lut[code];
       if (mapped !== LUT_MISSING) {
-        if (group.length - tokensStart === 200) throw Error("Word too long");
+        if (group.length - tokensStart === 200) throw Object.assign(Error("Word too long"), { code: "too_large" });
         group.push(mapped !== LUT_FALLBACK ? mapped : vocab[ipa[i]]);
       }
       i++;
@@ -335,7 +335,7 @@ export function groups(ipa, vocab) {
       }
       const id = vocab[ch];
       if (Number.isInteger(id)) {
-        if (group.length - tokensStart === 200) throw Error("Word too long");
+        if (group.length - tokensStart === 200) throw Object.assign(Error("Word too long"), { code: "too_large" });
         group.push(id);
       }
     }

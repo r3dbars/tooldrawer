@@ -1,4 +1,5 @@
 import { createDrawer } from "./intro-drawer.js";
+import { control, reportError } from "./metrics.js";
 import { closePose, drawerLayers, openingDuration, placeTargets, restingDrawer } from "./drawer-layers.js";
 
 const clamp = value => Math.max(0, Math.min(1, value));
@@ -76,6 +77,7 @@ export function initDrawerPlay(artwork, reduced, schedule) {
       wake();
     };
     button.onclick = () => {
+      control("extras.drawer_play", { index: i });
       if (reduced.matches) {
         button.animate([{ background: "#ffffff66" }, { background: "transparent" }], 200);
         return;
@@ -124,8 +126,9 @@ export function initDrawerPlay(artwork, reduced, schedule) {
       if (native) {
         try {
           layers = drawerLayers(ctx, width, paint, native);
-        } catch {
+        } catch (err) {
           // Some webviews expose a timeline but reject it on canvas layers.
+          reportError("ui", err);
           paint = createDrawer(ctx, width, { fit: true });
         }
       }

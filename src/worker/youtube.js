@@ -29,6 +29,15 @@ const UTF8_ENCODER = new TextEncoder();
 const INVALID_BODY = UTF8_ENCODER.encode('{"error":"invalid"}');
 const UNAVAILABLE_BODY = UTF8_ENCODER.encode('{"error":"unavailable"}');
 
+// A failure with a fixed reason from src/telemetry/vocab.js ERROR_CODES (and
+// an upstream HTTP status where known). The message never reaches telemetry.
+function fail(message, code, status) {
+  const err = Error(message);
+  if (code) err.code = code;
+  if (status) err.status = status;
+  return err;
+}
+
 class CaptionError extends Error {
   constructor(code, status) {
     super(code);
@@ -50,10 +59,13 @@ async function read(request, url, options, limit, internal = false, scan) {
     if (res.status === 422 && code === "video_unavailable") throw new CaptionError(code, 422);
     if (res.status === 429) throw new CaptionError("busy", 503);
     if (res.status === 503 && code === "lookup_blocked") throw new CaptionError(code, 503);
-    throw Error("Caption server unavailable");
+    throw fail("Caption server unavailable", res.status >= 300 && res.status < 400 ? "redirect_blocked" : undefined, res.status);
   }
   if (res.status === 403 || res.status === 429) throw new CaptionError("lookup_blocked", 503);
-  if (!res.ok || !res.body) throw Error("Unavailable");
+  if (!res.ok || !res.body) {
+    throw fail("Unavailable", res.ok ? "empty_input" : res.status >= 300 && res.status < 400 ? "redirect_blocked" : undefined,
+      res.ok ? undefined : res.status);
+  }
   const reader = res.body.getReader(), decoder = new TextDecoder();
   let body = "";
   try {
@@ -260,7 +272,7 @@ async function lookup(id, request, signal) {
   if (text === undefined) {
     const page = await read(request, videoUrl(id), { signal }, 4000000, false, keyScanner());
     const key = typeof page === "string" ? extractInnertubeKey(page) : page.key;
-    if (!key) throw Error("Unavailable");
+    if (!key) throw fail("Unavailable", "bad_format");
     text = await playerJson(key);
     pageKeys.set(request, { key, until: Date.now() + KEY_TTL_MS });
   }
@@ -292,10 +304,10 @@ async function lookup(id, request, signal) {
   if (!track) throw new CaptionError("no_captions", 404);
   const url = new URL(track.baseUrl);
   if (url.origin !== origin || url.username || url.password || url.pathname !== "/api/timedtext" ||
-      url.searchParams.get("v") !== id || url.searchParams.get("exp") === "xpe") throw Error("Unavailable");
+      url.searchParams.get("v") !== id || url.searchParams.get("exp") === "xpe") throw fail("Unavailable", "bad_format");
   url.searchParams.set("fmt", "json3");
   const cues = parseCaptions(JSON.parse(await read(request, url.href, { signal }, 6000000)));
-  if (!cues.length) throw Error("Empty track");
+  if (!cues.length) throw fail("Empty track", "empty_input");
   return { title: String(player.videoDetails.title || id).slice(0, 200),
     language: track.languageCode, automatic: track.kind === "asr", cues };
 }
@@ -305,13 +317,13 @@ async function lookup(id, request, signal) {
 async function fromOrigin(id, request, signal, env) {
   const captionOrigin = new URL(env.CAPTION_ORIGIN);
   if (captionOrigin.protocol !== "https:" || captionOrigin.origin !== env.CAPTION_ORIGIN ||
-      !CAPTION_TOKEN_RE.test(env.CAPTION_TOKEN || "")) throw Error("Invalid caption configuration");
+      !CAPTION_TOKEN_RE.test(env.CAPTION_TOKEN || "")) throw fail("Invalid caption configuration", "invalid_state");
   const data = JSON.parse(await read(request, captionOrigin.origin + "/captions/" + id, {
     signal, headers: { authorization: "Bearer " + env.CAPTION_TOKEN },
   }, 4000000, true));
   const { title, language, automatic, cues } = data;
   if (typeof title !== "string" || typeof language !== "string" || typeof automatic !== "boolean" ||
-      !Array.isArray(cues) || !cues.length || cues.length > 15000) throw Error("Bad caption data");
+      !Array.isArray(cues) || !cues.length || cues.length > 15000) throw fail("Bad caption data", "bad_format");
   let remaining = 500000;
   const n = cues.length;
   const out = new Array(n);
@@ -320,21 +332,24 @@ async function fromOrigin(id, request, signal, env) {
     const ms = cue.ms;
     const text = cue.text;
     if (!Number.isSafeInteger(ms) || ms < 0 || typeof text !== "string" || text.length === 0) {
-      throw Error("Invalid caption");
+      throw fail("Invalid caption", "bad_format");
     }
     const c0 = text.charCodeAt(0);
-    if ((c0 <= 32 || c0 >= 127) && !text.trim()) throw Error("Invalid caption");
-    if ((remaining -= text.length) < 0) throw Error("Invalid caption");
+    if ((c0 <= 32 || c0 >= 127) && !text.trim()) throw fail("Invalid caption", "bad_format");
+    if ((remaining -= text.length) < 0) throw fail("Invalid caption", "bad_format");
     out[i] = { ms, text };
   }
   return { title: title.slice(0, 200), language: language.slice(0, 32), automatic, cues: out };
 }
 
-export async function youtubeResponse(id, request = fetch, env = {}) {
+// onError receives only unexpected failures (never a CaptionError outcome) so
+// the Worker can record a bounded category. It must not change the reply.
+export async function youtubeResponse(id, request = fetch, env = {}, onError) {
   if (!validVideoId(id)) return new Response(INVALID_BODY, INVALID_INIT);
   const controller = new AbortController();
   const hosted = !!(env.CAPTION_ORIGIN || env.CAPTION_TOKEN);
-  const timer = setTimeout(() => controller.abort(), hosted ? 15000 : 12000);
+  const timer = setTimeout(() => controller.abort(new DOMException("Caption lookup timed out", "TimeoutError")),
+    hosted ? 15000 : 12000);
   try {
     const result = hosted ? await fromOrigin(id, request, controller.signal, env)
       : await lookup(id, request, controller.signal);
@@ -342,6 +357,9 @@ export async function youtubeResponse(id, request = fetch, env = {}) {
   } catch (err) {
     if (err instanceof CaptionError) {
       return new Response(JSON.stringify({ error: err.message }), { status: err.status, headers: YOUTUBE_JSON_HEADERS });
+    }
+    if (typeof onError === "function") {
+      try { onError(err); } catch { /* Reporting never changes the reply. */ }
     }
     return new Response(UNAVAILABLE_BODY, UNAVAILABLE_INIT);
   } finally { clearTimeout(timer); }

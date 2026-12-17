@@ -1,3 +1,5 @@
+import { control } from "../metrics.js";
+
 // Keyboard travel for the /tools directory: "/" or Cmd/Ctrl+K focuses search,
 // Down moves into the visible tool links, arrows travel among them, Escape
 // returns to search and then clears it through the page's own input filter.
@@ -33,10 +35,12 @@ export function installDirectory(doc = document) {
 
     if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
+      control("atelier.directory_search_shortcut");
       return focusSearch();
     }
     if (e.key === "/" && !mod && !e.altKey && !typing(t)) {
       e.preventDefault();
+      control("atelier.directory_search_shortcut");
       return focusSearch();
     }
     if (mod || e.altKey || e.shiftKey) return;
@@ -50,6 +54,7 @@ export function installDirectory(doc = document) {
         }
       } else if (e.key === "Escape" && input.value) {
         e.preventDefault();
+        control("atelier.directory_search_clear");
         clear();
       }
       return;

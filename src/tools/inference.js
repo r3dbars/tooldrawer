@@ -3,6 +3,23 @@ import {compactWorker} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
 import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
+import { reportError } from "../ui/metrics.js";
+import { ERROR_STAGES } from "../telemetry/vocab.js";
+
+// Telemetry model labels (MODEL_IDS) for each worker type.
+const MODEL_OF = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
+  upscale: "upscale", trace: "vision", erase: "vision", handwriting: "ocr" };
+const modelOf = type => MODEL_OF[type] || "other";
+const report = (stage, error, data) => { try { reportError(stage, error, data); } catch {} };
+// A worker's error with the fixed fields it sent. The message is unchanged.
+function workerError(data) {
+  const error = Object.assign(new Error(data.error), { name: data.errorName || "Error" });
+  try {
+    if (ERROR_STAGES.includes(data.errorStage)) error.stage = data.errorStage;
+    if (Number.isInteger(data.errorStatus)) error.status = data.errorStatus;
+  } catch {}
+  return error;
+}
 
 // Keep compute off the UI thread. Destroy the entire model on cancellation.
 export function joinWindow(words, windowWords, boundary) {
@@ -152,11 +169,14 @@ export async function infer(ctx, type, input) {
       );
     };
     ctx.signal.addEventListener("abort", abort, { once: true });
+    const tags = { model_id: modelOf(type), backend: "wasm" };
+    // The worded SecurityError hides the worker's own error. Report that first.
     const blocked = event => {
       event.preventDefault();
-      reject(new DOMException("Local model blocked.", "SecurityError"));
+      report("worker", { name: "ErrorEvent", message: event?.message || "Worker error", code: "worker_failed" }, tags);
+      reject(Object.assign(new DOMException("Local model blocked.", "SecurityError"), { stage: "worker" }));
     };
-    const failed = data => reject(Object.assign(new Error(data.error), { name: data.errorName || "Error" }));
+    const failed = data => reject(workerError(data));
     arm();
     if (type !== "speech") {
       main.onerror = blocked;
@@ -191,9 +211,19 @@ export async function infer(ctx, type, input) {
         w.k = null;
         if (main.k == null) send(main);
       };
-      w.onerror = w == main ? blocked : e => { e.preventDefault(); drop(); };
+      // A helper's failure is absorbed, so report it here.
+      w.onerror = w == main ? blocked : e => {
+        e.preventDefault();
+        report("worker", { name: "ErrorEvent", message: e?.message || "Worker error", code: "worker_crashed" }, { ...tags, fallback: true });
+        drop();
+      };
       w.onmessage = ({ data }) => {
-        if (data.error) return w == main ? failed(data) : drop();
+        if (data.error) {
+          if (w == main) return failed(data);
+          const error = workerError(data);
+          report(error.stage || "model_infer", error, { ...tags, fallback: true });
+          return drop();
+        }
         arm();
         if (data.window) {
           ctx.status(data.status, starts[done] / length);

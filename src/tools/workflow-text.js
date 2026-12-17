@@ -6,6 +6,22 @@ import { readPDF, raster, png } from "./local-vision.js";
 import { infer } from "./inference.js";
 import { groupNotes, groupedText, noteLines } from "./notes.js";
 import { narrate } from "./sound.js";
+import { control, reportError } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
+
+// One control event per editing session: the length change between focus and the
+// committed change (blur). Never the words themselves.
+export function trackEdits(area, id, data) {
+  let before = area.value;
+  area.addEventListener("focus", () => (before = area.value));
+  area.addEventListener("change", () => {
+    try {
+      control(id, { ...data?.(), ...editShape(before, area.value) });
+      before = area.value;
+    } catch {}
+  });
+  return area;
+}
 
 export function substitute(text, names) {
   const map = new Map();
@@ -33,26 +49,39 @@ async function privateCopy(ctx, pages) {
     ctx,
     "private-copy",
     pages.map((p) => p.text),
-  ).catch(() => {
+  ).catch((e) => {
     ctx.signal.throwIfAborted();
+    // The person sees "Name detection unavailable"; keep the original reason.
+    reportError("model_infer", e, { tool: ctx.tool.id });
     return null;
   });
   ctx.measure?.("private_copy_names", new Set(detected?.flat()).size, detected === null ? 1 : 0);
-  const names = editor([...new Set(detected?.flat())].join("\n"), "Names to hide, one per line");
+  const tool = ctx.tool.id;
+  const names = trackEdits(
+    editor([...new Set(detected?.flat())].join("\n"), "Names to hide, one per line"),
+    "text_tools.private_names_edit",
+    () => ({ tool }),
+  );
   const results = el("div", "wf-list");
   names.oninput = () => results.replaceChildren();
   function review() {
     const { copy, changes } = substitute(text, names.value.split("\n"));
-    if (!changes.length) return results.replaceChildren(note("No replacements yet. Add a name above."));
+    if (!changes.length) {
+      results.replaceChildren(note("No replacements yet. Add a name above."));
+      return 0;
+    }
     const key = el("details");
     key.append(el("summary", "", changes.length + (changes.length === 1 ? " replacement" : " replacements") + " · kept here"));
     for (const m of changes) key.append(el("p", "", m.alias + " = " + m.match));
-    const reply = editor("", "Paste the rewritten reply here");
+    const reply = trackEdits(editor("", "Paste the rewritten reply here"), "text_tools.private_reply_edit", () => ({ tool }));
     const restore = button("Restore names locally", () => {
       const lookup = new Map(changes.map((m) => [m.alias, m.match]));
-      reply.value = reply.value.replace(/\[Private \d+\]/g, (m) => lookup.get(m) || m);
+      let count = 0;
+      reply.value = reply.value.replace(/\[Private \d+\]/g, (m) => (lookup.has(m) && count++, lookup.get(m) || m));
+      control("text_tools.private_restore", { tool, count, chars: reply.value.length });
     });
     results.replaceChildren(key, report(ctx, copy, true), reply, line(restore));
+    return changes.length;
   }
   ctx.show(
     note(
@@ -61,7 +90,7 @@ async function privateCopy(ctx, pages) {
         : "Check the suggested names and add any the detector missed. Email and phone masking runs automatically.",
     ),
     names,
-    line(button("Review replacements", review, true)),
+    line(button("Review replacements", () => control("text_tools.private_review", { tool, count: review() }), true)),
     results,
   );
   review();
@@ -114,8 +143,14 @@ function estimates(ctx, pages) {
         .toLowerCase(),
     )
     .filter(Boolean);
-  const terms = editor([...new Set(defaults)].slice(0, 24).join("\n"), "Items to compare, one per line");
+  const tool = ctx.tool.id;
+  const terms = trackEdits(
+    editor([...new Set(defaults)].slice(0, 24).join("\n"), "Items to compare, one per line"),
+    "text_tools.estimate_items_edit",
+    () => ({ tool }),
+  );
   const result = el("div");
+  const itemCount = () => terms.value.split("\n").filter((t) => t.trim()).length;
   function compare() {
     const items = terms.value
       .split("\n")
@@ -126,8 +161,9 @@ function estimates(ctx, pages) {
     ctx.measure?.("estimate_lines", items.length * pages.length, unclear(text));
     result.replaceChildren(report(ctx, text));
   }
-  const related = button("Related wording", () =>
-    ctx.run(async (job) => {
+  const related = button("Related wording", () => {
+    control("text_tools.estimate_related", { tool, count: itemCount() });
+    return ctx.run(async (job) => {
       const items = terms.value
         .split("\n")
         .map((t) => t.trim())
@@ -155,13 +191,23 @@ function estimates(ctx, pages) {
       const text = compareLines(pages, items, matches);
       job.measure?.("estimate_related", items.length * pages.length, unclear(text));
       result.replaceChildren(report(ctx, text));
-    }),
-  );
+    });
+  });
   terms.oninput = () => result.replaceChildren();
   ctx.show(
     note("Check each line and its units. A missing price is unknown. Use one item per line."),
     terms,
-    line(button("Compare items", compare, true), related),
+    line(
+      button(
+        "Compare items",
+        () => {
+          control("text_tools.estimate_compare", { tool, count: itemCount() });
+          compare();
+        },
+        true,
+      ),
+      related,
+    ),
     result,
   );
   compare();
@@ -169,17 +215,31 @@ function estimates(ctx, pages) {
 
 function assemble(ctx, pages) {
   const ticket = ctx.tool.id === "support-ticket";
-  for (const p of pages) {
+  const tool = ctx.tool.id;
+  // Index is the section's original position, so it stays the same after reordering.
+  pages.forEach((p, index) => {
     p.keep = true;
-    p.area = editor(ticket ? mask(p.text) : p.text, p.name);
-  }
+    p.area = trackEdits(editor(ticket ? mask(p.text) : p.text, p.name), "text_tools.section_edit", () => ({ tool, index }));
+  });
+  const position = new Map(pages.map((p, i) => [p, i]));
   const result = el("div");
-  const list = ordered(pages, (p) => [check("Include", (v) => (p.keep = v), p.keep), p.area]);
+  const list = ordered(pages, (p) => [
+    check("Include", (v) => {
+      p.keep = v;
+      control("text_tools.section_include", { tool, on: v, index: position.get(p) });
+    }, p.keep),
+    p.area,
+  ]);
   list.oninput = list.onclick = () => result.replaceChildren();
   const go = button(
     ticket ? "Build report" : "Set up chapters",
     () => {
       const chosen = pages.filter((p) => p.keep && p.area.value.trim());
+      control(ticket ? "text_tools.ticket_build" : "text_tools.queue_chapters", {
+        tool,
+        count: chosen.length,
+        chars: chosen.reduce((n, p) => n + p.area.value.length, 0),
+      });
       if (!chosen.length) return result.replaceChildren(note("Include at least one nonempty section."));
       const empty = pages.filter((p) => p.keep && !p.area.value.trim()).length;
       if (!ticket) ctx.measure?.("queue_sections", chosen.length, empty);
@@ -228,8 +288,10 @@ export async function feedback(ctx, file) {
   const count = note("");
   count.role = "status";
   let replies, positions;
-  const group = button("Group responses", () => ctx.run(job =>
-    groupFeedback(job, noteLines(replies.join("\n")), positions)), true);
+  const group = button("Group responses", () => {
+    control("text_tools.feedback_group", { tool: ctx.tool.id, count: replies.length });
+    return ctx.run(job => groupFeedback(job, noteLines(replies.join("\n")), positions));
+  }, true);
   column.onchange = () => {
     replies = [];
     positions = [];
@@ -244,6 +306,9 @@ export async function feedback(ctx, file) {
       replies.length + " replies. Only this column will be grouped.";
   };
   column.onchange();
+  // Registered after onchange so the count is the new column's. Only a person's change dispatches it.
+  column.addEventListener("change", () =>
+    control("text_tools.feedback_column", { tool: ctx.tool.id, index: column.selectedIndex, count: replies.length }));
   ctx.show(el("strong", "", "Which column has the replies?"), column, count, group);
 }
 
@@ -253,8 +318,13 @@ async function groupFeedback(ctx, notes, positions) {
   const out = el("div"),
     list = el("div", "wf-list");
   const enabled = notes.map(() => true);
+  const tool = ctx.tool.id;
   const labels = groups.map((g, i) => {
-    const title = field("Theme " + (i + 1), groupedText(notes, [g]).split("\n")[0].slice(2));
+    const title = trackEdits(
+      field("Theme " + (i + 1), groupedText(notes, [g]).split("\n")[0].slice(2)),
+      "text_tools.feedback_theme_edit",
+      () => ({ tool, index: i }),
+    );
     const card = el("section", "wf-card");
     const quotes = el("details", "wf-quotes");
     quotes.open = notes.length <= 8;
@@ -266,6 +336,7 @@ async function groupFeedback(ctx, notes, positions) {
     update();
     quotes.append(summary, ...g.map(j => check("Row " + positions[j] + " · " + notes[j], on => {
       enabled[j] = on;
+      control("text_tools.feedback_quote", { tool, on, index: i });
       update();
     }, true)));
     card.append(title, quotes);
@@ -302,7 +373,8 @@ async function groupFeedback(ctx, notes, positions) {
   refresh();
 }
 function search(ctx, pages) {
-  const query = field("Search for words or ask a question"),
+  const tool = ctx.tool.id;
+  const query = trackEdits(field("Search for words or ask a question"), "text_tools.search_query_edit", () => ({ tool })),
     list = el("div", "wf-list"),
     out = el("div");
   // Overlap adjacent chunks so a match across a boundary remains quotable.
@@ -366,7 +438,7 @@ function search(ctx, pages) {
       ),
     );
     out.replaceChildren();
-    for (const hit of ranked) {
+    for (const [index, hit] of ranked.entries()) {
       const card = el("section", "wf-card");
       if (hit.preview) {
         const image = el("img", "wf-preview");
@@ -375,8 +447,9 @@ function search(ctx, pages) {
         card.append(image);
       }
       if (hit.pageFile) {
-        const open = button("View source page", () =>
-          ctx.run(async (child) => {
+        const open = button("View source page", () => {
+          control("text_tools.search_view_page", { tool, index });
+          return ctx.run(async (child) => {
             await readPDF(hit.pageFile, child, async (page, i) => {
               if (i !== hit.pageIndex) return;
               const image = el("img", "wf-preview");
@@ -384,8 +457,8 @@ function search(ctx, pages) {
               image.alt = hit.name;
               open.replaceWith(image);
             });
-          }),
-        );
+          });
+        });
         card.append(open);
       }
       const label = hit.name + "\n" + hit.text;
@@ -393,6 +466,7 @@ function search(ctx, pages) {
         check(label, (yes) => {
           if (yes) selection.set(hit, label);
           else selection.delete(hit);
+          control("text_tools.search_select", { tool, on: yes, index, count: selection.size });
           out.replaceChildren(...(selection.size ? [report(ctx, [...selection.values()].join("\n\n"))] : []));
         }),
       );
@@ -403,7 +477,11 @@ function search(ctx, pages) {
     list.replaceChildren();
     out.replaceChildren();
   };
-  const go = button("Search", () => ctx.run((job) => find(job, false)), true);
+  // Enter presses this button too, so one search is one event either way.
+  const go = button("Search", () => {
+    control("text_tools.search_words", { tool, count: passages.length, chars: query.value.length });
+    return ctx.run((job) => find(job, false));
+  }, true);
   query.onkeydown = (e) => {
     if (e.key === "Enter" && !e.isComposing) go.click();
   };
@@ -412,7 +490,10 @@ function search(ctx, pages) {
     query,
     line(
       go,
-      button("Related wording", () => ctx.run((job) => find(job, true))),
+      button("Related wording", () => {
+        control("text_tools.search_related", { tool, count: passages.length, chars: query.value.length });
+        return ctx.run((job) => find(job, true));
+      }),
     ),
     list,
     out,

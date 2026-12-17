@@ -1,6 +1,6 @@
 import { copySetupText } from "./setup-copy.js";
 import { initPreviews } from "./card-previews.js";
-import { startMetrics, metric } from "./metrics.js";
+import { startMetrics, metric, control, reportError } from "./metrics.js";
 import { websiteApps, exactApp } from "../website.js";
 import { initCatalog } from "./catalog.js";
 import { initShowcase } from "./showcase.js";
@@ -13,7 +13,7 @@ import { classifyIntent } from "../tools/intent-category.js";
 (() => {
   "use strict";
   startMetrics("home");
-  void takeAudio().catch(() => {});
+  void takeAudio().catch(err => reportError("storage", err));
   const doc = document;
   const root = doc.documentElement;
   const reduce = !!matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -21,6 +21,9 @@ import { classifyIntent } from "../tools/intent-category.js";
   const all = (sel, el = doc) => [...el.querySelectorAll(sel)];
   const closest = (el, sel) => el?.closest?.(sel) || null;
   const hide = (el, v) => { if (el && el.hidden !== v) el.hidden = v; };
+  // Fixed labels from src/telemetry/controls/home.js. interaction.js reports a
+  // trusted click on a tagged element, so these presses need no explicit call.
+  const tag = (el, id) => { if (el && id && !el.dataset.tdControl) el.dataset.tdControl = id; };
 
   const { finishTour, stopDemo } = initShowcase();
   initCatalog();
@@ -42,7 +45,9 @@ import { classifyIntent } from "../tools/intent-category.js";
       const x = tools.getBoundingClientRect().left;
       menu.style.setProperty("--menu-left", Math.max(16, Math.min(innerWidth - 306, x - 16)) + "px");
       menu.togglePopover();
-      if (menu.matches(":popover-open")) menu.querySelector("a").focus({ preventScroll: true });
+      const open = menu.matches(":popover-open");
+      control("home.tools_menu", { on: open });
+      if (open) menu.querySelector("a").focus({ preventScroll: true });
     });
     menu.addEventListener("toggle", () => tools.setAttribute("aria-expanded", String(menu.matches(":popover-open"))));
     menu.addEventListener("click", event => {
@@ -57,6 +62,7 @@ import { classifyIntent } from "../tools/intent-category.js";
   }
   const help = byId("how");
   for (const link of all("[data-how]")) {
+    tag(link, "home.how_open");
     link.addEventListener("click", e => {
       e.preventDefault();
       stopDemo();
@@ -66,7 +72,10 @@ import { classifyIntent } from "../tools/intent-category.js";
   help.addEventListener("click", e => {
     if (e.target !== help) return;
     const box = help.getBoundingClientRect();
-    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) help.close();
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) {
+      control("home.how_dismiss");
+      help.close();
+    }
   });
   const showHelp = () => {
     if ((location.hash === "#how" || location.hash === "#explainer") && !help.open) help.showModal();
@@ -125,6 +134,7 @@ import { classifyIntent } from "../tools/intent-category.js";
     sheet.scrollTop = 0;
     if (!modal.hidden) firstChoice.focus({ preventScroll: true });
   }
+  tag(back, "home.setup_back");
   back.onclick = chooseApp;
   for (const choice of chooser.querySelectorAll("button")) {
     choice.onclick = () => {
@@ -149,8 +159,9 @@ import { classifyIntent } from "../tools/intent-category.js";
       metric("action_taken", "copied", { target: "prompt" });
       promptManual.hidden = true;
       flash(copyPrompt);
-    } catch {
+    } catch (err) {
       metric("action_taken", "copy_failed", { target: "prompt" });
+      reportError("ui", err);
       promptManual.hidden = false;
       if (!modal.hidden) selectForCopy(firstPrompt);
     }
@@ -271,8 +282,9 @@ import { classifyIntent } from "../tools/intent-category.js";
         metric("action_taken", "copied", { target: "snippet" });
         manual.hidden = true;
         flash(snippet);
-      }, () => {
+      }, err => {
         metric("action_taken", "copy_failed", { target: "snippet" });
+        reportError("ui", err);
         const field = manual.querySelector(".manual-value");
         field.textContent = value;
         manual.hidden = false;
@@ -302,8 +314,9 @@ import { classifyIntent } from "../tools/intent-category.js";
         metric("action_taken", "copied", { target: key });
         flash(copyBtn);
         if (key === "mcp") copyHelp.hidden = true;
-      }, () => {
+      }, err => {
         metric("action_taken", "copy_failed", { target: key });
+        reportError("ui", err);
         if (key !== "mcp") return toast("Copy did not work here. Select the text and copy it by hand.");
         copyHelp.hidden = false;
         if (!modal.hidden) selectForCopy(source);
@@ -317,7 +330,11 @@ import { classifyIntent } from "../tools/intent-category.js";
       openModal(opener);
       return;
     }
-    if (modal && !modal.hidden && closest(e.target, "[data-close]")) { e.preventDefault(); closeModal(); }
+    if (modal && !modal.hidden && closest(e.target, "[data-close]")) {
+      e.preventDefault();
+      control("home.setup_close");
+      closeModal();
+    }
   });
 
   /* Website search */
@@ -347,6 +364,9 @@ import { classifyIntent } from "../tools/intent-category.js";
   const emptyEl = byId("drawerEmpty");
   const emptyQ = byId("emptyQuery");
   const statusEl = byId("drawerStatus");
+  tag(clear, "home.search_clear");
+  tag(byId("resetSearch"), "home.search_reset");
+  for (const link of all("[data-web-drawer]")) tag(link, "home.setup_web_drawer");
   let pickRank = false, orderStamp = 0, lastOrderKey = "";
   let lastEmptyQ = emptyQ?.textContent, lastStatus = statusEl?.textContent;
   function resolveIntent(q) {
@@ -471,7 +491,11 @@ import { classifyIntent } from "../tools/intent-category.js";
         else if (hitCount === 1) firstHit.click();
         else { search.blur(); search.scrollIntoView(); }
       }
-      if (e.key === "Escape" && search.value) { e.preventDefault(); clearQuery(); }
+      if (e.key === "Escape" && search.value) {
+        e.preventDefault();
+        control("home.search_clear");
+        clearQuery();
+      }
     });
   }
   if (!/Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent || "")) {
@@ -494,7 +518,7 @@ import { classifyIntent } from "../tools/intent-category.js";
     const k = e.key, modalOpen = modal?.classList.contains("is-open");
     if (modalOpen) {
       if (k !== "Escape" && k !== "Tab" || help.open || doc.querySelector("dialog[open]")) return;
-      if (k === "Escape") { e.preventDefault(); closeModal(); return; }
+      if (k === "Escape") { e.preventDefault(); control("home.setup_close"); closeModal(); return; }
       const f = focusables();
       if (!f.length) return;
       // Some browsers skip links and buttons in their default Tab order.
@@ -508,6 +532,7 @@ import { classifyIntent } from "../tools/intent-category.js";
         k === "/" && !e.metaKey && !e.ctrlKey && !isTyping(e.target)) &&
         !help.open && !doc.querySelector("dialog[open]")) {
       e.preventDefault();
+      control("home.search_shortcut");
       focusSearch();
     }
   });
@@ -568,11 +593,19 @@ import { classifyIntent } from "../tools/intent-category.js";
     endDrag();
     if (modal && !modal.hidden) return;
     const file = [...(e.dataTransfer?.files || [])].find(isAudio);
-    if (!file) { toast("That one is not audio. Try an MP3, M4A, WAV, or a video clip."); return; }
+    if (!file) {
+      control("home.drop_not_audio");
+      toast("That one is not audio. Try an MP3, M4A, WAV, or a video clip.");
+      return;
+    }
+    control("home.drop_audio");
     toast("Opening Speech to Text with " + file.name);
     stash(file).then(
       token => { location.href = "/transcribe#handoff=" + token; },
-      () => toast("Could not open that file here. Open Speech to Text and choose the file directly."),
+      err => {
+        reportError("storage", err);
+        toast("Could not open that file here. Open Speech to Text and choose the file directly.");
+      },
     );
   });
   addEventListener("blur", endDrag, { passive: true });

@@ -1,5 +1,33 @@
 import { editor, el } from "./controls.js";
 import { checkQuote } from "./quote.js";
+import { control } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
+
+// One `control` event per editing session of a field inside root: it fires on
+// the committed change, with lengths only, never the text.
+export function editSession(root, id, data) {
+  const before = new WeakMap();
+  try {
+    root.addEventListener("focusin", (e) => {
+      try { if (typeof e.target.value === "string") before.set(e.target, e.target.value); } catch {}
+    });
+    root.addEventListener("change", (e) => {
+      try {
+        const field = e.target;
+        if (!e.isTrusted || typeof field.value !== "string" || field.type === "checkbox" || field.type === "file") return;
+        control(id, { ...data, ...editShape(before.get(field) ?? "", field.value) });
+        before.set(field, field.value);
+      } catch {}
+    });
+  } catch {}
+  return root;
+}
+
+// Report a <details> opening or closing under a fixed label.
+export function trackToggle(details, id) {
+  try { details.addEventListener("toggle", () => control(id, { on: !!details.open })); } catch {}
+  return details;
+}
 
 let graphemes;
 
@@ -51,5 +79,7 @@ export function quoteReview(getText) {
     );
   }
   quote.oninput = details.refresh = refresh;
+  editSession(quote, "documents.quote_check_edit");
+  trackToggle(details, "documents.quote_check_toggle");
   return details;
 }

@@ -1,5 +1,5 @@
 // Render at build time so the tool name is available before JavaScript starts.
-export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch" aria-haspopup="dialog" aria-controls="toolDrawer" aria-expanded="false" aria-label="Switch tool. Text to Speech is open.">
+export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch" data-td-control="extras.tool_switch" aria-haspopup="dialog" aria-controls="toolDrawer" aria-expanded="false" aria-label="Switch tool. Text to Speech is open.">
       <span class="sw-ico" id="toolSwitchIcon" aria-hidden="true"></span>
       <span class="sw-name" id="toolSwitchName">Text to Speech</span>
       <span class="sw-end" aria-hidden="true">
@@ -8,5 +8,5 @@ export const toolSwitch = `<button type="button" class="switcher" id="toolSwitch
       </span>
     </button>`;
 
-export const soundSwitch = `<button type="button" id="sound" aria-pressed="false" aria-label="Sound effects"><span>Sound effects</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
+export const soundSwitch = `<button type="button" id="sound" data-td-control="extras.sound" aria-pressed="false" aria-label="Sound effects"><span>Sound effects</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9h4l5-4v14l-5-4H3z" fill="currentColor"/>
 <path class="waves" d="M15 9q3 3 0 6m3-9q6 6 0 12"/><path class="mute" d="m16 10 5 5m0-5-5 5"/></svg></button>`;

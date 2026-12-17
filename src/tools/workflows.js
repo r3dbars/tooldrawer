@@ -6,13 +6,18 @@ import { textWorkflow, feedback } from "./workflow-text.js";
 import { contacts, receipts } from "./workflow-tables.js";
 import { audioWorkflow, subtitlesWorkflow } from "./workflow-audio.js";
 import { images, forms, formSample, searchable } from "./workflow-images.js";
+import { guardSteps, markStage, reportStep } from "./workflow-kit.js";
+
+// A plain message stays the same for people; code and status classify it.
+const inputError = (message, code) => markStage(Object.assign(Error(message), { code }), "input_read");
+const unavailable = (message, response) => markStage(Object.assign(Error(message), { status: response.status }), "input_read");
 
 async function samples(ctx) {
   const text = (s, name = "Example.txt") => new File([s], name, { type: "text/plain" });
   switch (ctx.tool.id) {
     case "edit-audio": {
       const response = await fetch(assetBase + "/examples/heart.mp3", { signal: ctx.signal });
-      if (!response.ok) throw Error("Sample unavailable. Choose a recording instead.");
+      if (!response.ok) throw unavailable("Sample unavailable. Choose a recording instead.", response);
       const [take] = await editSample(await response.arrayBuffer());
       return [new File([encodeWav([take], sampleRate)], "Lemons.wav", { type: "audio/wav" })];
     }
@@ -95,22 +100,39 @@ async function samples(ctx) {
     case "handwriting": {
       // Use the same pixels on every device. Generic cursive fonts change the OCR input.
       const response = await fetch(assetBase + "/examples/handwriting.png", { signal: ctx.signal });
-      if (!response.ok) throw Error("Sample unavailable. Choose a photo instead.");
+      if (!response.ok) throw unavailable("Sample unavailable. Choose a photo instead.", response);
       return [new File([await response.blob()], "Practice.png", { type: "image/png" })];
     }
     default:
       return examples("clip", ctx);
   }
 }
+// The step runner for every workflow drawer: the first step here, later steps
+// through ctx.run. Each failure is reported once with its stage, then rethrown
+// unchanged so the drawer shows the same message.
 export async function runWorkflow(ctx, files, sample) {
-  if (sample) files = await samples(ctx);
+  guardSteps(ctx);
+  try {
+    return await openWorkflow(ctx, files, sample);
+  } catch (e) {
+    reportStep(ctx, e);
+    throw e;
+  }
+}
+async function openWorkflow(ctx, files, sample) {
+  if (sample)
+    try {
+      files = await samples(ctx);
+    } catch (e) {
+      throw markStage(e, "input_read");
+    }
   ctx.signal.throwIfAborted();
   const id = ctx.tool.id;
-  if (files.length > 12) throw Error("Choose up to 12 files per batch.");
+  if (files.length > 12) throw inputError("Choose up to 12 files per batch.", "too_large");
   if (id === "compare-estimates" && (files.length < 2 || files.length > 4))
-    throw Error("Choose two to four estimates together.");
+    throw inputError("Choose two to four estimates together.", files.length < 2 ? "empty_input" : "too_large");
   if (files.some((f) => /\.(txt|md|csv|srt|vtt)$/i.test(f.name) && f.size > 3000000))
-    throw Error("Keep text and CSV files below 3 MB each.");
+    throw inputError("Keep text and CSV files below 3 MB each.", "too_large");
   switch (id) {
     case "speaker-turns":
     case "bleep":

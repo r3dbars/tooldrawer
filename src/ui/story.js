@@ -2,6 +2,47 @@ import { csv } from "../tools/formats.js";
 import { initTourClip, syncBars } from "./tour-clip.js";
 import { pageTimeline } from "./scroll-motion.js";
 import { cue } from "./sfx.js";
+import { control, reportError } from "./metrics.js";
+import { editShape } from "../telemetry/vocab.js";
+
+// Fixed labels from src/telemetry/controls/home.js. interaction.js reports a
+// trusted click on a tagged element, so those presses need no explicit call.
+const tag = (el, id) => { if (el && id && !el.dataset.tdControl) el.dataset.tdControl = id; };
+const TRY_TOOL = {
+  "/edit-audio": "home.try_edit_audio",
+  "/redact": "home.try_redact",
+  "/voice": "home.try_voice",
+  "/cutout": "home.try_cutout",
+  "/spreadsheet": "home.try_spreadsheet",
+};
+// The two sample takes, as voice labels: heart.mp3 and george.mp3.
+const TAKE_VOICES = ["af_heart", "bm_george"];
+
+// One event per slider gesture: a pointer drag or a key press ends with
+// "change". Telemetry never runs on the per-frame input path beyond a timestamp.
+export function gesture(input, emit) {
+  let from = null, began = 0, dragging = false;
+  const startAt = (drag) => {
+    if (from !== null) return;
+    from = Number(input.value);
+    began = performance.now();
+    dragging = drag;
+  };
+  input.addEventListener("pointerdown", () => { from = null; startAt(true); }, { passive: true });
+  // A tap that leaves the value unchanged fires no "change".
+  input.addEventListener("pointerup", () => setTimeout(() => {
+    if (from !== null && Number(input.value) === from) from = null;
+  }), { passive: true });
+  // Keys move the value before "input", so take the start on keydown.
+  input.addEventListener("keydown", () => startAt(false), { passive: true });
+  input.addEventListener("input", () => startAt(false), { passive: true });
+  input.addEventListener("change", () => {
+    if (from === null) return;
+    const to = Number(input.value);
+    emit(from, to, dragging, performance.now() - began);
+    from = null;
+  });
+}
 
 export function initStory(onComplete) {
   const $ = (s) => stage.querySelector(s);
@@ -13,6 +54,19 @@ export function initStory(onComplete) {
   const again = $("#again");
   const welcome = document.querySelector(".welcome");
   let completed = false;
+  // Story milestones: the furthest moment reached, sent once a scroll burst
+  // settles instead of once per revealed message.
+  let furthest = -1, reported = -1, momentTimer = 0;
+  function reached(index) {
+    if (index <= furthest) return;
+    furthest = index;
+    clearTimeout(momentTimer);
+    momentTimer = setTimeout(() => {
+      if (furthest <= reported) return;
+      reported = furthest;
+      control("home.story_moment", { index: furthest, count: entries.length });
+    }, 1500);
+  }
   const config = { rows: JSON.parse(stage.querySelector(".slips").dataset.rows) };
   const opening = $(".opening");
   const openingType = $(".opening .type");
@@ -111,9 +165,10 @@ export function initStory(onComplete) {
   let joined = false;
   let isLit = false;
   let advanceTimer;
-  function connect() {
+  function connect(byScroll) {
     if (joined) return;
     joined = true;
+    if (byScroll === true) control("home.story_connected");
     if (opening.classList.contains("intro")) {
       cancelTimers();
       openingType.classList.remove("typing");
@@ -230,7 +285,7 @@ export function initStory(onComplete) {
     }
     // On short screens let the connector scroll into view before it snaps shut.
     if (!joined && progress > Math.min(80, height * .12) &&
-        layout.connector + hold <= bottom + 8) connect();
+        layout.connector + hold <= bottom + 8) connect(true);
     const isReduced = motion.matches;
     const items = layout.items;
     const revealLine = bottom - 50;
@@ -245,6 +300,7 @@ export function initStory(onComplete) {
       }
       entry.shown = true;
       reveal(item, entry.bottom > top);
+      reached(entries.indexOf(item));
     }
   }
   function onScroll() {
@@ -260,6 +316,7 @@ export function initStory(onComplete) {
     const item = e.target.closest(".enter");
     if (item && !item.classList.contains("shown")) item.classList.add("shown");
   });
+  tag(bridge, "home.demo_connect");
   bridge.onclick = () => {
     connect();
     clearTimeout(advanceTimer);
@@ -288,6 +345,7 @@ export function initStory(onComplete) {
   for (let i = 0; i < choicePanels.length; i++) {
     const [choice, panel] = choicePanels[i];
     choice.onclick = () => {
+      control("home.example", { index: i, on: panel.hidden });
       selectExample(panel.hidden ? panel : null);
       if (!panel.hidden) {
         panel.focus({ preventScroll: true });
@@ -295,6 +353,7 @@ export function initStory(onComplete) {
       }
     };
   }
+  tag($(".all-examples"), "home.examples_all");
   $(".all-examples").onclick = () => {
     const choice = $('.previews [aria-expanded="true"]');
     selectExample(null);
@@ -308,6 +367,7 @@ export function initStory(onComplete) {
   const maskStatus = $(".redact-status");
   const redactInstruction = $(".redact-instruction");
   let copyUrl;
+  tag(saveCopy, "home.demo_mask_save");
   function setMasked(hidden) {
     mask.setAttribute("aria-pressed", String(hidden));
     redactInstruction.textContent = hidden ? "Address hidden. Tap to undo." : "Tap the address to hide it.";
@@ -332,18 +392,25 @@ export function initStory(onComplete) {
       if (mask.getAttribute("aria-pressed") !== "true") return;
       saveCopy.href = copyUrl;
       saveCopy.setAttribute("aria-disabled", "false");
-    } catch {
+    } catch (err) {
+      reportError("export", err);
       if (mask.getAttribute("aria-pressed") === "true")
         maskStatus.textContent = "Couldn’t prepare the copy.";
     }
   }
   mask.onclick = () => {
-    setMasked(mask.getAttribute("aria-pressed") !== "true");
+    const hidden = mask.getAttribute("aria-pressed") !== "true";
+    control("home.demo_mask", { on: hidden });
+    setMasked(hidden);
     pop();
   };
 
   // Going straight to the real tool is also a completed tour.
-  for (const link of all("#edit-demo a, .try-tool")) link.addEventListener("click", onComplete);
+  for (const link of all("#edit-demo a, .try-tool")) {
+    tag(link, TRY_TOOL[link.getAttribute("href")]);
+    link.addEventListener("click", onComplete);
+  }
+  tag($(".explore"), "home.tour_explore");
   const slider = $(".wipe input");
   const wipeEl = slider.parentElement;
   let lastSplit = slider.value;
@@ -354,10 +421,13 @@ export function initStory(onComplete) {
     wipeEl.style.setProperty("--split", val + "%");
     slider.setAttribute("aria-valuetext", val + "% original");
   };
+  gesture(slider, (from, to, drag, ms) =>
+    control("home.demo_wipe", { index: to, direction: to < from ? "backward" : "forward", drag, drag_ms: ms }));
 
   // Preserve transparency in the exported PNG while keeping the embedded image small.
   const lemon = $(".wipe img");
   const downloadLemon = $("#download-lemon");
+  tag(downloadLemon, "home.demo_lemon_save");
   async function exportLemon() {
     await lemon.decode();
     const c = document.createElement("canvas");
@@ -374,14 +444,18 @@ export function initStory(onComplete) {
     if (preparing) return;
     preparing = true;
     lemon.loading = "eager";
-    exportLemon().catch(() => { downloadLemon.hidden = true; });
+    exportLemon().catch(err => {
+      reportError("export", err);
+      downloadLemon.hidden = true;
+    });
   }
 
   const tbody = $("tbody");
   const sumEl = $("#sum");
   const amountError = $("#amount-error");
   const csvLink = $(".csv");
-  const amounts = config.rows.map(([, shop, date, total]) => {
+  tag(csvLink, "home.demo_csv");
+  const amounts = config.rows.map(([, shop, date, total], index) => {
     const row = tbody.insertRow();
     row.insertCell().textContent = shop;
     row.insertCell().textContent = date.slice(0, 5);
@@ -391,7 +465,11 @@ export function initStory(onComplete) {
     field.value = total;
     field.maxLength = 7;
     field.oninput = updateSheet;
+    // One edit event per editing session, with lengths only.
+    let before = field.value;
+    field.addEventListener("focus", () => { before = field.value; });
     field.onchange = () => {
+      control("home.demo_amount", { index, ...editShape(before, field.value) });
       if (field.getAttribute("aria-invalid") === "false") field.value = Number(field.value).toFixed(2);
     };
     row.insertCell().append(field);
@@ -427,6 +505,7 @@ export function initStory(onComplete) {
   const play = $("#play");
   const seek = $("#seek");
   const save = $("#download-audio");
+  tag(save, "home.demo_voice_save");
   const error = $("#error");
   const timeEl = $("time");
   const barsEl = $(".bars");
@@ -482,6 +561,7 @@ export function initStory(onComplete) {
     try {
       await track.play();
     } catch (e) {
+      if (e?.name !== "AbortError") reportError("playback", e);
       if (track === active && e.name !== "AbortError")
         error.textContent = "Can’t play here. Save the MP3 to listen.";
       playback();
@@ -501,13 +581,17 @@ export function initStory(onComplete) {
     playback();
     if (resume) start();
   }
-  voiceChoice.onchange = () => select(voiceChoice.selectedIndex);
+  voiceChoice.onchange = () => {
+    control("home.demo_voice", { voice_id: TAKE_VOICES[voiceChoice.selectedIndex] || "other" });
+    select(voiceChoice.selectedIndex);
+  };
   takes.forEach((audio) => {
     const onEvent = () => { if (audio === active) playback(); };
     for (const event of ["playing", "pause", "ended", "loadedmetadata", "timeupdate"])
       audio.addEventListener(event, onEvent);
     audio.onerror = () => {
       if (active === audio) {
+        reportError("playback", audio.error);
         error.textContent = "Audio unavailable. Try playing it again.";
         playback();
       }
@@ -526,6 +610,7 @@ export function initStory(onComplete) {
     source = event.currentTarget;
     visibility.disconnect();
     visibility.observe(source);
+    control("home.demo_play", { on: active.paused });
     if (!active.paused) return active.pause();
     start();
   };
@@ -535,6 +620,17 @@ export function initStory(onComplete) {
     active.currentTime = (duration * seek.value) / 1000;
     time();
   };
+  gesture(seek, (from, to, drag, ms) => {
+    const duration = active.duration || (active === takes[0] ? 7 : 8);
+    const at = (duration * to) / 1000, jump = (duration * Math.abs(to - from)) / 1000;
+    control("home.demo_seek", {
+      position_s: Math.round(at * 10) / 10,
+      jump_s: Math.round(jump * 10) / 10,
+      direction: to < from ? "backward" : "forward",
+      drag,
+      drag_ms: ms,
+    });
+  });
   function pause() {
     active.pause();
     clip.audio.pause();
@@ -565,8 +661,11 @@ export function initStory(onComplete) {
     entries.forEach((el) => el.classList.remove("shown", "writing"));
     all(".typing,.ink,.sent").forEach((el) => el.classList.remove("typing", "ink", "sent"));
     started = false;
+    furthest = reported = -1;
+    clearTimeout(momentTimer);
     measure();
   }
+  tag($(".restart"), "home.demo_restart");
   $(".restart").onclick = () => {
     stage.focus({ preventScroll: true });
     replay();
@@ -584,6 +683,8 @@ export function initStory(onComplete) {
     measure();
   });
   const dialog = $("#script");
+  for (const button of all(".file")) tag(button, "home.demo_script");
+  tag(dialog.querySelector(".close"), "home.demo_script_close");
   for (const button of all(".file")) button.onclick = () => {
     document.querySelectorAll("audio").forEach(clip => clip.pause());
     dialog.showModal();
@@ -591,7 +692,10 @@ export function initStory(onComplete) {
   dialog.onclick = e => {
     if (e.target !== dialog) return;
     const box = dialog.getBoundingClientRect();
-    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) dialog.close();
+    if (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom) {
+      control("home.demo_script_dismiss");
+      dialog.close();
+    }
   };
   measure();
   const resize = new ResizeObserver(measure);
@@ -608,6 +712,7 @@ export function initStory(onComplete) {
       cancelAnimationFrame(scheduled);
       scheduled = 0;
       cancelTimers();
+      clearTimeout(momentTimer);
       visibility.disconnect();
       pause();
     },

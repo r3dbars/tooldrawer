@@ -1,5 +1,6 @@
 import { TOOL_IDS, eventTime, DEDUPED_UUIDS, UUID_V4_VALID } from "./journeys.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
+import { isDiagnostic } from "./diagnostic-events.mjs";
 
 // Aggregate the MCP hand-off funnel from exported PostHog events:
 // panel offered by the server -> host.result in the panel with the same call_id
@@ -112,6 +113,9 @@ export function handoffs(events) {
   const maxUnscopedTime = new Map();
 
   for (let idx = 0; idx < events.length; idx++) {
+    // Diagnostic events are never hand-off steps. Skip them before the budget so a busy window
+    // of control taps or model stages cannot truncate the hand-offs.
+    if (isDiagnostic(events[idx]?.event)) continue;
     if (out.events >= MAX_EVENTS) {
       out.truncated = true;
       return out;

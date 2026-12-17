@@ -92,5 +92,20 @@ const insights = [
     "action",
     [filter("surface", "web")],
   ),
+  // Diagnostics. The detailed tables are in scripts/app-health.mjs.
+  tile("Errors by stage", "Every reported error, including basic card diagnostics. Stage is where it failed.", "error", "action"),
+  tile("Error reasons", "Fixed error codes. Unknown means the error matched no known pattern.", "error", "err_code"),
+  tile("Errors by host app", "The app showing the page or panel, derived from origin and user agent.", "error", "host_app"),
+  tile("Model load failures", "Failed model loads by model. Each failure also has a paired error report.", "model_load", "model_id", [
+    filter("action", "failed"),
+  ]),
+  tile("Model fallbacks", "Loads that left the GPU for a CPU engine, by GPU vendor.", "model_load", "gpu_vendor", [
+    filter("action", "fallback"),
+  ]),
+  tile("Panel handshakes", "Start, success, failure and timeout are separate. A missing ending is not a failure.", "panel", "action", [
+    filter("action", "^handshake_", "regex"),
+  ]),
+  tile("Panel mode", "Restricted, full or standalone, as each panel reports it.", "panel", "mode", [filter("action", "mode")]),
+  tile("Controls used", "Opted-in detailed reports only. A drag or editing session counts once.", "control", "action"),
 ];
 console.log(JSON.stringify({ dashboard, insights }, null, 2));

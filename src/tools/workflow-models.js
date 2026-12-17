@@ -1,4 +1,67 @@
+import { modelTimer, setBackend } from "../ui/metrics.js";
+
+// Model labels for telemetry. MODEL_IDS has no translation or speaker label
+// yet, so those load as "other".
+export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "other", "speaker-turns": "other" };
+const REPORTED = Symbol.for("td.reported");
+
+// Page side. Time one infer() job of a worker model from the status messages
+// it already sends: "Loading…" statuses are the download, the first other
+// status means the session is ready, the result is the first inference. The
+// job's own status updates still reach the drawer unchanged. A failure is
+// reported here once with its model stage, then rethrown as it was.
+export async function timeModel(ctx, type, work) {
+  let timer, status, fetching = false, ready = false, fraction = 0;
+  const tool = ctx?.tool?.id;
+  const safe = (f) => { try { f(); } catch {} };
+  const loaded = () => safe(() => {
+    if (ready) return;
+    ready = true;
+    if (fetching) timer.mark("fetch_done", { tool });
+    timer.mark("session_created", { tool });
+    timer.done({ tool });
+  });
+  safe(() => {
+    setBackend("wasm");
+    timer = modelTimer(WORKFLOW_MODEL_IDS[type] ?? "other", { backend: "wasm" });
+    timer.mark("start", { tool });
+    status = ctx.status;
+    if (typeof status !== "function") return;
+    ctx.status = function (message, f) {
+      safe(() => {
+        if (ready) return;
+        if (/^Loading/.test(message)) {
+          if (typeof f === "number") fraction = f;
+          if (!fetching) timer.mark("fetch_start", { tool });
+          fetching = true;
+        } else loaded();
+      });
+      return status.call(this, message, f);
+    };
+  });
+  try {
+    const result = await work(ctx);
+    loaded();
+    safe(() => timer.mark("first_infer", { tool }));
+    return result;
+  } catch (e) {
+    safe(() => {
+      if (ctx.signal?.aborted) return timer.mark("cancelled", { tool });
+      // A worker error may name its stage. Otherwise: before the first
+      // non-loading status the worker was still fetching weights, unless the
+      // last file had finished and the session was starting.
+      const named = /^model_(fetch|session|infer)$/.test(e?.stage) && e.stage;
+      timer.fail(e, named || (ready ? "model_infer" : fetching && fraction >= 0.99 ? "model_session" : "model_fetch"), { tool });
+      if (e && typeof e === "object" && !e[REPORTED]) Object.defineProperty(e, REPORTED, { value: true });
+    });
+    throw e;
+  } finally {
+    if (status && ctx.status !== status) safe(() => (ctx.status = status));
+  }
+}
+
 // Runs in a disposable worker. Only public runtime and pinned model URLs leave the device.
+// This function is serialized with toString(): it may not use anything above.
 export function workflowModels() {
   // TrOCR resizes the whole crop to a square. A large blank margin can
   // compress the writing into a small fraction of the encoder input.
@@ -32,6 +95,8 @@ export function workflowModels() {
   self.fetch = (url, options) => cachedOnly && /^https:\/\/huggingface\.co\//.test(url?.url ?? url)
     ? Promise.reject(Error("Not cached")) : send(url, options);
   self.onmessage = async ({ data: { type, input, prepare } }) => {
+    // Where a failure happened, for the page's error report.
+    let stage = "model_fetch";
     try {
       const cdn = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
       const { env, pipeline, RawImage, AutoProcessor, AutoModelForAudioFrameClassification } = await import(cdn);
@@ -59,6 +124,7 @@ export function workflowModels() {
           }).finally(() => (cachedOnly = false));
         }
         if (prepare) return;
+        stage = "model_infer";
         if (type === "handwriting") {
           tell("Reading line…");
           const line = await trimLine(await RawImage.read(input));
@@ -74,6 +140,7 @@ export function workflowModels() {
         const config = { ...opts, revision: "733a93b6473d019a773298e08cefa686894b1854" };
         const model = await AutoModelForAudioFrameClassification.from_pretrained(id, config);
         const process = await AutoProcessor.from_pretrained(id, config);
+        stage = "model_infer";
         // Local speaker indices are permutation invariant. Align adjacent windows
         // by votes in the shared two seconds, leaving uncertain turns editable.
         for (let i = 0; i < input.length; i += 128000) {
@@ -101,7 +168,8 @@ export function workflowModels() {
       }
       self.postMessage({ result });
     } catch (e) {
-      if (!prepare) self.postMessage({ error: e.message || "Could not load this model." });
+      if (!prepare)
+        self.postMessage({ error: e.message || "Could not load this model.", errorName: e?.name, stage });
     }
   };
 }

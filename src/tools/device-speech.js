@@ -1,5 +1,31 @@
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { button } from "./controls.js";
+import { reportError } from "../ui/metrics.js";
+
+// SpeechSynthesisErrorEvent.error is a fixed browser enum. Map it to a bounded
+// code with a fixed message. Never pass the utterance or the voice name.
+const SYNTH_CODES = {
+  "canceled": "cancelled", "interrupted": "cancelled", "audio-busy": "busy",
+  "audio-hardware": "audio_context_failed", "network": "fetch_failed",
+  "synthesis-unavailable": "not_supported", "synthesis-failed": "inference_failed",
+  "language-unavailable": "not_supported", "voice-unavailable": "not_supported",
+  "text-too-long": "too_large", "invalid-argument": "invalid_state", "not-allowed": "autoplay_blocked",
+};
+const DEVICE = { tool: "voice", model_id: "device_speech" };
+function fixedError(message, code, name) {
+  const error = new Error(message);
+  error.code = code;
+  if (name) error.name = name;
+  return error;
+}
+export function synthesisError(event) {
+  const kind = typeof event?.error === "string" && SYNTH_CODES[event.error] ? event.error : "other";
+  return fixedError("Speech synthesis failed: " + kind, SYNTH_CODES[kind] || "unknown");
+}
+function report(stage, error) {
+  try { reportError(stage, error, DEVICE); } catch {}
+}
+let voicesFailed = false;
 
 // SpeechSynthesis may list network services. Only offer voices the device
 // explicitly identifies as local. Never substitute a voice on a WAV request.
@@ -27,6 +53,7 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
       });
       browser.before(copy);
       copy.classList.add("copy-draft");
+      if (copy.dataset) copy.dataset.tdControl = "voice.device_copy_text";
     }
     if (!openVoiceLink || !url.hash || draft() !== original) return offerCopy();
     const open = button(article ? "Open article in browser" : "Open with draft in browser", async () => {
@@ -36,19 +63,24 @@ export function deviceSpeech(panel, { article = false, track, draft, splitSenten
       try {
         const result = await openVoiceLink(url.href);
         if (result && !result.isError) return;
-      } catch { /* Keep the plain URL and the draft available. */ }
-      finally { open.disabled = false; }
+        report("host", fixedError("Host did not open the voice link", "host_refused"));
+      } catch (error) {
+        // Keep the plain URL and the draft available.
+        report("host", error);
+      } finally { open.disabled = false; }
       if (token === revision) {
         browser.replaceChildren(web);
         offerCopy();
         note.textContent = "Couldn’t open the draft. Copy your text and open Text to Speech in your browser.";
       }
     });
+    if (open.dataset) open.dataset.tdControl = article ? "voice.device_open_article" : "voice.device_open_draft";
     if (article) open.classList.add("primary");
     note.textContent = article ? "The link includes the text from your chat. Tap Play in the browser to hear " + name + "." : "For a WAV, open Text to Speech in your browser with " + name + ". The link includes your chat draft.";
     browser.replaceChildren(open);
   }
   const player = localPreview(panel, draft, handoff, undefined, splitSentences, track);
+  // voice.js records the retry press as "voice.retry"; leave it untagged.
   panel.querySelector(".retry").onclick = () => {
     player.stop();
     retry();
@@ -60,12 +92,17 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
   const preview = panel.querySelector(".preview");
   const note = panel.querySelector(".instructions");
   let synth, current, timer, interrupted, session;
+  if (preview.dataset) preview.dataset.tdControl ||= "voice.device_listen";
   try { synth = window.speechSynthesis; } catch {}
   function localVoice() {
     try {
       const voices = synth.getVoices().filter(v => v.localService === true && /^en([-_]|$)/i.test(v.lang));
       return voices.find(v => v.default) || voices[0];
-    } catch { return null; }
+    } catch (error) {
+      if (!voicesFailed) report("playback", error);
+      voicesFailed = true;
+      return null;
+    }
   }
   function refresh() {
     if (panel.hidden || current) return;
@@ -112,22 +149,22 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
       say.voice = voice;
       say.lang = voice.lang;
       preview.textContent = parts.length > 1 ? "Stop listening" : "Stop preview";
-      timer = setTimeout(failed, 5000);
+      timer = setTimeout(() => failed(fixedError("Speech synthesis did not start", "timeout", "TimeoutError")), 5000);
       say.onstart = () => {
         if (current !== say) return;
         clearTimeout(timer);
         if (!began) session?.play("started");
         began = true;
         // A call or audio interruption can leave an utterance without an end event.
-        timer = setTimeout(() => { if (current === say) failed(); }, 10000 + say.text.length * 160);
+        timer = setTimeout(() => { if (current === say) failed(fixedError("Speech synthesis stalled", "stalled")); }, 10000 + say.text.length * 160);
       };
-      say.onerror = () => { if (current === say) failed(); };
+      say.onerror = event => { if (current === say) failed(synthesisError(event)); };
       say.onend = () => {
         if (current !== say) return;
         clearTimeout(timer);
         current = null;
         if (text === draft() && index < parts.length) {
-          try { next(); } catch { failed(); }
+          try { next(); } catch (error) { failed(error); }
           return;
         }
         if (text === draft()) {
@@ -140,7 +177,8 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
       };
       synth.speak(say);
     }
-    function failed() {
+    function failed(error) {
+      report("playback", error || fixedError("Speech synthesis failed", "unknown"));
       session?.play(began ? "interrupted" : "blocked");
       session?.finish("failed");
       session = null;
@@ -149,8 +187,8 @@ export function localPreview(panel, draft, handoff, finished, split = text => [t
       refresh();
       note.textContent = finished ? "Press Play to use your selected voice." : "Playback stopped. Continue from this sentence or open the text in your browser.";
     }
-    if (!parts.length) return failed();
-    try { next(); } catch { failed(); }
+    if (!parts.length) return failed(fixedError("Nothing to speak", "empty_input"));
+    try { next(); } catch (error) { failed(error); }
   };
 
   synth?.addEventListener("voiceschanged", refresh);
