@@ -46,8 +46,10 @@ export function csv(rows) {
   return rows
     .map((row) =>
       row
-        .map((value) => {
-          const safe = /^\s*[=+\-@\t\r]/.test(value) ? "'" + value : value;
+        .map((cell) => {
+          // Guard formula-like cells, but keep negative numbers such as -12.00 as numbers.
+          const value = String(cell ?? "");
+          const safe = /^\s*[=+\-@\t\r]/.test(value) && !/^\s*-[$€£]?\d[\d,]*(?:\.\d+)?\s*$/.test(value) ? "'" + value : value;
           return '"' + safe.replaceAll('"', '""') + '"';
         })
         .join(","),
@@ -72,7 +74,8 @@ export function tableRows({ lines, text }) {
     return text
       .split("\n")
       .filter(Boolean)
-      .map((row) => row.trim().split(/\t| {2,}|\s*\|\s*|,\s*/));
+      // A comma between a digit and three more digits groups thousands, as in 1,200.00.
+      .map((row) => row.trim().split(/\t| {2,}|\s*\|\s*|(?<!\d),\s*|,(?!\d{3}(?!\d))\s*/));
   return lines
     .map((l) => {
       let right = 0;
