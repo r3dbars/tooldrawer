@@ -14,8 +14,9 @@
 //   POSTHOG_PERSONAL_API_KEY  (Keychain posthog-personal-api-key)  PostHog datasets
 //   SENTRY_AUTH_TOKEN         (Keychain sentry-auth-token)         sentry-issues
 //       [SENTRY_ORG, SENTRY_PROJECT, SENTRY_ENVIRONMENT, SENTRY_HOST]  found from the token when unset
-//   CLOUDFLARE_API_TOKEN      (Keychain cloudflare-api-token)      cf-mcp
+//   CLOUDFLARE_API_TOKEN      (Keychain cloudflare-api-token)      cf-mcp, cf-worker-timing
 //       [CLOUDFLARE_ACCOUNT_ID]                                    found from the token when unset
+//       [CLOUDFLARE_WORKER]                                        cf-worker-timing script, default tooldrawer
 // Exit codes: 0 pulled, 1 failed or incomplete, 2 credential not set.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -29,6 +30,7 @@ import { funnelQuery, MAX_ROWS as FUNNEL_MAX_ROWS } from "./analytics/funnel.mjs
 import { channelsQuery, MAX_ROWS as CHANNELS_MAX_ROWS } from "./analytics/channels.mjs";
 import { sessionsQuery, MAX_ROWS as SESSIONS_MAX_ROWS } from "./analytics/sessions.mjs";
 import { mcpEdgeQuery, MCP_EDGE_COLUMNS, MCP_EDGE_LIMIT } from "./analytics/mcp-edge.mjs";
+import { WORKER_GRAPHQL, WORKER_SCRIPT, WORKER_TIMING_COLUMNS, UPSTREAM_LIMIT, upstreamRows, upstreamTimingQuery, workerRows } from "./analytics/worker-timing.mjs";
 import { SENTRY_COLUMNS, SENTRY_TAGS } from "./analytics/sentry-issues.mjs";
 import { diagnosticsQuery, MAX_ROWS as DIAGNOSTICS_MAX_ROWS } from "./analytics/diagnostics-summary.mjs";
 import { agentsQuery, agentsCfQuery, DEFAULT_DAYS as AGENTS_DAYS, MAX_ROWS as AGENTS_MAX_ROWS } from "./analytics/agents.mjs";
@@ -83,6 +85,9 @@ export const DATASETS = {
   "agents-cf": { source: "cloudflare", sql: o => agentsCfQuery({ days: o.days ?? AGENTS_DAYS }), max: CF_LIMIT - 1,
     window: o => ({ days: o.days ?? AGENTS_DAYS, rolling: true }), time: null, emptyOk: true,
     reader: "npm run report:agents -- <agents file> --cf <file>" },
+  // Worker CPU, wall and request time quantiles (Workers analytics) and the Worker's upstream waits.
+  "cf-worker-timing": { source: "cloudflare", worker: true, time: null, emptyOk: true,
+    reader: "npm run analytics:worker-timing -- <file> [--findings-out f]" },
 };
 
 // ---- Credentials ----
@@ -370,6 +375,44 @@ export async function pullCloudflare(opts = {}, { env = process.env, fetch = glo
   return { columns: MCP_EDGE_COLUMNS, results, pages: 2, window, query: queries.join("\n") };
 }
 
+// Worker timing: one GraphQL query per window for the script's CPU, wall and request quantiles,
+// and one Analytics Engine query per window for the Worker's own upstream waits.
+export async function pullWorkerTiming(opts = {}, { env = process.env, fetch = globalThis.fetch, now = Date.now(), keychain = {} } = {}) {
+  const token = cloudflareToken({ env, ...keychain });
+  const account = await cloudflareAccount({ env, fetch, token });
+  const script = env.CLOUDFLARE_WORKER || WORKER_SCRIPT;
+  if (!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(script)) throw new PullError("CLOUDFLARE_WORKER takes a Worker script name", 2);
+  const since = opts.since ?? "24h";
+  const window = edgeWindows(since, now);
+  const results = [], queries = [];
+  for (const [period, from, to] of [["current", window.from, window.to], ["baseline", window.baseline_from, window.baseline_to]]) {
+    const res = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+      method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      body: JSON.stringify({ query: WORKER_GRAPHQL, variables: { account, script, from, to } }),
+    });
+    if (!res.ok) throw new PullError(`Cloudflare GraphQL ${res.status}`, res.status === 401 || res.status === 403 ? 2 : 1);
+    const body = await res.json();
+    if (Array.isArray(body?.errors) && body.errors.length) {
+      const denied = body.errors.some(e => /auth|permission|access/i.test(String(e?.message)));
+      throw new PullError(denied
+        ? "Cloudflare refused the Workers analytics query. The token needs Account > Account Analytics > Read."
+        : "Cloudflare GraphQL returned an error", denied ? 2 : 1);
+    }
+    const accounts = body?.data?.viewer?.accounts;
+    if (!Array.isArray(accounts) || accounts.length !== 1) throw new PullError("Cloudflare GraphQL returned no account");
+    results.push(...workerRows(period, accounts[0].workersInvocationsAdaptive));
+
+    const query = upstreamTimingQuery({ since, period, baselineDays: BASELINE_DAYS }).split("\n").filter(line => !line.startsWith("--")).join("\n");
+    queries.push(query);
+    const ae = await cloudflareSql({ fetch, token, account, query });
+    if (ae.data.length >= UPSTREAM_LIMIT || (Number(ae.rows_before_limit_at_least) || 0) > ae.data.length)
+      throw Object.assign(new PullError(`The ${period} upstream response is cut off at ${ae.data.length} rows. Narrow --since.`),
+        { progress: { pages: queries.length, rows: results.length, window } });
+    results.push(...upstreamRows(period, ae.data));
+  }
+  return { columns: WORKER_TIMING_COLUMNS, results, pages: 4, window, query: WORKER_GRAPHQL + "\n" + queries.join("\n") };
+}
+
 // ---- Pull ----
 
 export function metaPath(out) { return out.replace(/\.json$/, "") + ".meta.json"; }
@@ -415,6 +458,7 @@ export async function pull(name, opts = {}, deps = {}) {
     const qopts = { ...opts, sleep: deps.sleep };
     const edge = { env, fetch, now: started, keychain: { exec: deps.exec, user: deps.user ?? env.USER, platform: deps.platform } };
     const got = def.source === "sentry" ? await pullSentry(opts, edge)
+      : def.worker ? await pullWorkerTiming(opts, edge)
       : def.source === "cloudflare" ? await (def.sql ? pullCloudflareSql(def, opts, edge) : pullCloudflare(opts, edge))
       : def.paged ? await pullPaged(api, def, qopts) : await pullSingle(api, def, qopts);
     Object.assign(record, { query_sha256: sha256(got.query), window: got.window, rows: got.results.length, pages: got.pages });

@@ -363,7 +363,7 @@ test("arguments, datasets and helpers", async () => {
   assert.throws(() => parseArgs(["a", "--out", "x.csv"]), /\.json/);
   assert.throws(() => parseArgs(["a", "--bogus"]), /Unknown option/);
   assert.equal(metaPath("dist/telemetry/funnel.json"), "dist/telemetry/funnel.meta.json");
-  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "channels", "sessions", "agents", "sentry-issues", "cf-mcp", "agents-cf"]);
+  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "channels", "sessions", "agents", "sentry-issues", "cf-mcp", "agents-cf", "cf-worker-timing"]);
   assert.equal(parseTime("2026-12-18 11:00:00"), Date.parse("2026-12-18T11:00:00Z"));
   assert.equal(parseTime("2026-12-18T11:00:00.123456-06:00"), Date.parse("2026-12-18T17:00:00.123Z"));
   await assert.rejects(pull("nope", {}, {}), /Unknown dataset/);
@@ -371,7 +371,7 @@ test("arguments, datasets and helpers", async () => {
   await assert.rejects(pull("agent-current", { maxAge: "soon" }, deps(fakePosthog([]).fetch, tmp())), /Durations/);
   const out = [];
   assert.equal(await main(["--list"], { log: s => out.push(s) }), 0);
-  assert.equal(out.length, 11);
+  assert.equal(out.length, Object.keys(DATASETS).length);
   assert.equal(await main(["cf-mcp"], { env: {}, platform: "linux", log: () => {}, error: s => out.push(s) }), 2);
   assert.match(out.at(-1), /Cloudflare token not set/);
   assert.equal(await main(["agent-current", "--nope"], { error: () => {} }), 1);

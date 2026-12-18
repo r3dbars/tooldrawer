@@ -1012,6 +1012,7 @@ function statusClass(status) {
 }
 
 async function sendTelemetry(service, url, body, send) {
+  const start = Date.now();
   try {
     const r = await send(url, {
       method: "POST",
@@ -1021,8 +1022,10 @@ async function sendTelemetry(service, url, body, send) {
       redirect: "manual",
       signal: AbortSignal.timeout(3500),
     });
+    noteUpstream("background", service, upstreamOutcome(r.status), Date.now() - start);
     if (!r.ok) deliveryFailed(service, statusClass(r.status), r.status);
   } catch (err) {
+    noteUpstream("background", service, upstreamOutcome(0, err), Date.now() - start);
     deliveryFailed(service, err?.name === "TimeoutError" ? "timeout" : "transport");
   }
 }
@@ -1504,9 +1507,12 @@ function keep(ctx, job) {
 // PostHog, so an MCP failure goes to Sentry only. Pass recorded = false for an
 // MCP failure outside that per-call record (before or around the call), so it
 // is counted here too.
-export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown", recorded = true) {
+// `upstreamMs`, when given, is how long the route waited on its upstream before failing
+// (YouTube lookups): AE double1, td_server_error `upstream_ms` and Sentry extra.
+export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown", recorded = true, upstreamMs) {
   if (!env || env.PROBE === "smoke") return;
   try {
+    const waited = upstreamMs === undefined ? undefined : clampMs(upstreamMs);
     const r = SERVER_ROUTE_SET.has(route) ? route : "other";
     const returned = kind === "returned";
     const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
@@ -1520,7 +1526,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
         indexes: ["server"],
         blobs: ["server_error", r, "none", err_code, err_name, "none", "none", "none",
           env.PROBE === "audit" ? "audit-" + rel : rel, "error", ...(auditRun(env) ? [auditRun(env)] : [])],
-        doubles: [0, 0, s],
+        doubles: [waited ?? 0, 0, s],
       });
     }
     const now = Date.now();
@@ -1529,7 +1535,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
       const repeats = throttle(serverPostHogThrottle, key, now);
       if (repeats >= 0) {
         keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
-          route: r, err_name, err_code, status: s, repeats,
+          route: r, err_name, err_code, status: s, repeats, ...(waited !== undefined && { upstream_ms: waited }),
         })));
       }
     }
@@ -1540,7 +1546,7 @@ export function observeServerError(env, ctx, route, err, status = 500, kind = "t
           "td_server_error " + r + " " + err_name + " " + s, "error",
           [r, err_name, String(s)],
           { route: r, err_name, err_code, status: String(s), kind: returned ? "returned" : "thrown" },
-          { repeats }));
+          { repeats, ...(waited !== undefined && { upstream_ms: waited }) }));
       }
     }
   } catch {
@@ -1594,6 +1600,11 @@ export function pipelineCountsPending() {
   return deliveryFailures.size > 0 || rejectCounts.size > 0;
 }
 
+// True when summed upstream waits are waiting to be written (flushUpstreamWaits).
+export function upstreamWaitsPending() {
+  return upstreamWaits.size > 0;
+}
+
 // Flush the per-isolate pipeline summaries from any request, not only from
 // collector traffic, so a quiet collector still reports. Never throws.
 export function flushPipelineCounts(env, ctx) {
@@ -1607,6 +1618,126 @@ export function flushPipelineCounts(env, ctx) {
     flushDeliveryFailures(env, ctx);
   } catch {
     /* Never block a request. */
+  }
+}
+
+// Write the per-isolate upstream sums from any request. Never throws.
+export function flushUpstreamTiming(env) {
+  if (!env) return;
+  try {
+    flushUpstreamWaits(env);
+  } catch {
+    /* Never block a request. */
+  }
+}
+
+// ---- Upstream waits ----
+// Workers advance Date.now() only across I/O (docs/telemetry.md#worker-clock), so the clock read
+// on each side of an awaited upstream call is the real time spent waiting on it. Two shapes, both
+// in Analytics Engine with index1 "server" and blob1 "upstream":
+// - "request" rows (blob10): one per request on a low-volume route that waits on an upstream
+//   (YouTube lookups, sample clips, assets the Worker fetches). double1 is the wait in ms, double2
+//   the upstream calls, double3 the reply status, double4 the longest single call.
+// - "minute" rows: per-isolate sums for high-volume waits (PostHog and Sentry delivery after the
+//   reply, the collector's rate limiter), written at most once a minute. double1 is the summed
+//   wait, double2 the calls, double4 the longest. Mean = sum(double1) / sum(double2).
+// Labels only: route category, upstream, outcome class, release. Never a URL, path or body.
+export const UPSTREAMS = ["assets", "youtube", "caption_origin", "posthog", "sentry", "ratelimit"];
+export const UPSTREAM_OUTCOMES = ["2xx", "3xx", "4xx", "5xx", "timeout", "transport"];
+// Route categories for upstream rows: the server routes plus work after the reply.
+export const UPSTREAM_ROUTES = [...SERVER_ROUTES, "background"];
+const UPSTREAM_SET = new Set(UPSTREAMS);
+const UPSTREAM_OUTCOME_SET = new Set(UPSTREAM_OUTCOMES);
+const UPSTREAM_ROUTE_SET = new Set(UPSTREAM_ROUTES);
+const UPSTREAM_MAX_MS = 600000;
+const upstreamWaits = new Map();
+let upstreamWindowStart = 0;
+
+function clampMs(ms) {
+  return Number.isFinite(ms) ? Math.min(Math.max(Math.round(ms), 0), UPSTREAM_MAX_MS) : 0;
+}
+
+// The outcome class of an upstream reply status, or of the error a call threw.
+export function upstreamOutcome(status, err) {
+  if (err !== undefined) return err?.name === "TimeoutError" ? "timeout" : "transport";
+  return status >= 500 ? "5xx" : status >= 400 ? "4xx" : status >= 300 ? "3xx" : status >= 200 ? "2xx" : "transport";
+}
+
+function upstreamBlobs(env, route, upstream, outcome, shape) {
+  const rel = env.RELEASE_SHA || "local";
+  return ["upstream", UPSTREAM_ROUTE_SET.has(route) ? route : "other", upstream, outcome, "none", "none", "none", "none",
+    env.PROBE === "audit" ? "audit-" + rel : rel, shape, ...(auditRun(env) ? [auditRun(env)] : [])];
+}
+
+// One request's upstream wait: `ms` across `waits` calls, the longest `max`, the reply `status`.
+export function observeUpstream(env, route, upstream, { ms, waits = 1, max = ms, status = 0, outcome } = {}) {
+  if (env?.MCP_METRICS !== "on" || env.PROBE === "smoke" || !UPSTREAM_SET.has(upstream)) return;
+  const usage = env.MCP_USAGE;
+  if (!usage) return;
+  try {
+    const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0;
+    const o = UPSTREAM_OUTCOME_SET.has(outcome) ? outcome : upstreamOutcome(s);
+    usage.writeDataPoint({
+      indexes: ["server"],
+      blobs: upstreamBlobs(env, route, upstream, o, "request"),
+      doubles: [clampMs(ms), Math.min(Math.max(Math.round(waits) || 0, 0), 1000), s, clampMs(max)],
+    });
+  } catch {
+    /* Measurements never change the reply. */
+  }
+}
+
+// Time one awaited call that returns a Response (or throws) and record it as a request row.
+export async function timeUpstream(env, route, upstream, call) {
+  const start = Date.now();
+  let res;
+  try {
+    res = await call();
+  } catch (err) {
+    observeUpstream(env, route, upstream, { ms: Date.now() - start, outcome: upstreamOutcome(0, err) });
+    throw err;
+  }
+  observeUpstream(env, route, upstream, { ms: Date.now() - start, status: res?.status });
+  return res;
+}
+
+// A high-volume wait, summed per isolate and written at most once a minute.
+export function noteUpstream(route, upstream, outcome, ms) {
+  try {
+    if (!UPSTREAM_SET.has(upstream) || !UPSTREAM_ROUTE_SET.has(route) || !UPSTREAM_OUTCOME_SET.has(outcome)) return;
+    if (!upstreamWaits.size) upstreamWindowStart = Date.now();
+    const key = route + "|" + upstream + "|" + outcome;
+    const w = upstreamWaits.get(key) || { ms: 0, n: 0, max: 0 };
+    const t = clampMs(ms);
+    if (w.n < 1000000) { w.ms += t; w.n++; }
+    if (t > w.max) w.max = t;
+    upstreamWaits.set(key, w);
+  } catch {
+    /* Counting never changes delivery. */
+  }
+}
+
+// A snapshot of the summed waits not yet written, for tests and debugging.
+export function upstreamWaitStats() {
+  return Object.fromEntries([...upstreamWaits].map(([k, w]) => [k, { ...w }]));
+}
+
+// Write the summed waits once at least a minute has passed since the first. Probe requests never
+// flush. Without MCP_METRICS the sums are dropped. Per isolate: an evicted isolate loses its last minute.
+function flushUpstreamWaits(env) {
+  if (!upstreamWaits.size || env.PROBE) return;
+  if (Date.now() - upstreamWindowStart < SERVER_EVENT_WINDOW_MS) return;
+  const usage = env.MCP_METRICS === "on" ? env.MCP_USAGE : undefined;
+  const rows = [...upstreamWaits];
+  upstreamWaits.clear();
+  if (!usage) return;
+  for (const [key, w] of rows) {
+    const [route, upstream, outcome] = key.split("|");
+    try {
+      usage.writeDataPoint({ indexes: ["server"], blobs: upstreamBlobs(env, route, upstream, outcome, "minute"), doubles: [w.ms, w.n, 0, w.max] });
+    } catch {
+      /* Measurements never change the reply. */
+    }
   }
 }
 
@@ -1702,8 +1833,12 @@ export async function collect(request, env, ctx, card = false) {
   // the address cap, EVENT_LIMIT keys on the address alone, as before.
   const ip = request.headers.get("CF-Connecting-IP") || "local";
   const perVisit = !!(env.EVENT_LIMIT && env.EVENT_IP_LIMIT);
-  if (env.EVENT_LIMIT && !(await (perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT).limit({ key: ip })).success)
-    return reject(env, ctx, card, "rate", 429, headers);
+  if (env.EVENT_LIMIT) {
+    const waitStart = Date.now();
+    const { success } = await (perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT).limit({ key: ip });
+    noteUpstream(card ? "panel_events" : "events", "ratelimit", "2xx", Date.now() - waitStart);
+    if (!success) return reject(env, ctx, card, "rate", 429, headers);
+  }
   if (!request.body) return reject(env, ctx, card, "schema", 400, headers);
   const reader = request.body.getReader();
   try {
@@ -1749,7 +1884,10 @@ export async function collect(request, env, ctx, card = false) {
     if (!Array.isArray(events) || !events.length || events.length > 8) return reject(env, ctx, card, "schema", 400, headers);
     if (perVisit) {
       const visit = isUuidV4(events[0]?.visit) ? events[0].visit : "none";
-      if (!(await env.EVENT_LIMIT.limit({ key: ip + "|" + visit })).success) return reject(env, ctx, card, "rate", 429, headers);
+      const waitStart = Date.now();
+      const { success } = await env.EVENT_LIMIT.limit({ key: ip + "|" + visit });
+      noteUpstream(card ? "panel_events" : "events", "ratelimit", "2xx", Date.now() - waitStart);
+      if (!success) return reject(env, ctx, card, "rate", 429, headers);
     }
     // A page that learned it is an audit probe marks its events, because a report
     // sent while the page closes can lose the probe header. Like the header, the
