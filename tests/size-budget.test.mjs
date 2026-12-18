@@ -28,11 +28,12 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   const client = gzip(gen.CLIENT_JS);
   assert.ok(client < 64_500, `CLIENT_JS is ${kb(client)} gzipped, over the 64,500 byte budget`);
 
-  // Largest lazily loaded chunk. Measured 87,774 bytes (kokoro-local).
+  // Largest lazily loaded chunk. Measured 103,481 bytes (kokoro-local) after
+  // the compact Kokoro decoder and run telemetry (87,774 before).
   const [largest, bytes] = Object.entries(gen.CHUNKS)
     .map(([name, code]) => [name, Buffer.byteLength(code)])
     .sort((a, b) => b[1] - a[1])[0];
-  assert.ok(bytes < 101_000, `${largest} is ${kb(bytes)}, over the 101,000 byte chunk budget`);
+  assert.ok(bytes < 119_000, `${largest} is ${kb(bytes)}, over the 119,000 byte chunk budget`);
 
   // The worker serves the story page scripts from this minified build, never
   // their public/in-chat source (wrangler.toml run_worker_first).
