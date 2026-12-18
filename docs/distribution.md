@@ -125,6 +125,38 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
 | — | [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-servers) | GitHub readers | Local | Pull request; public repository and Glama backlink required | [Steps](listings/README.md#awesome-mcp-servers) | [Pull request 23676](https://github.com/punkpeye/awesome-mcp-servers/pull/23676) opened December 18, 2026, under Text-to-Speech. It passed the list's automated check. Watch for review, and for Glama to score the server |
 | — | Smithery | Was a large registry; now part of Arcade | Remote | Publishing docs returned "Not found" | — | Hold until current docs exist |
 
+## Channel measurement
+
+Every link we place points at the site with a `?via=` label, so `npm run report:channels` can show which listing brings people who run a tool ([telemetry](telemetry.md#channels)). The page reads the label, keeps it only if it is in `VIA_LABELS` ([vocab.js](../src/telemetry/vocab.js)), sends it on the visit's first page view and removes it from the address bar. Canonical addresses never carry it. Visitors without a label are still grouped by referrer category (`search`, `ai_chat`, `mcp_dir`, `github` and so on).
+
+Use these website links. Only the website link carries the label; the remote MCP URL and `npx -y tooldrawer` stay unchanged, because MCP and CLI traffic is counted by client, not by listing.
+
+| Where | Website link |
+| --- | --- |
+| Glama | `https://tooldrawer.app/?via=glama` |
+| Official MCP Registry (`websiteUrl`) | `https://tooldrawer.app/?via=mcp_registry` |
+| awesome-remote-mcp-servers | `https://tooldrawer.app/?via=awesome_remote` |
+| awesome-mcp-servers | `https://tooldrawer.app/?via=awesome_mcp` |
+| Docker MCP Catalog | `https://tooldrawer.app/?via=docker` |
+| Cline marketplace | `https://tooldrawer.app/?via=cline` |
+| mcpservers.org | `https://tooldrawer.app/?via=mcpservers` |
+| mcp.so | `https://tooldrawer.app/?via=mcp_so` |
+| PulseMCP | `https://tooldrawer.app/?via=pulsemcp` |
+| LobeHub | `https://tooldrawer.app/?via=lobehub` |
+| MCP Market | `https://tooldrawer.app/?via=mcp_market` |
+| cursor.directory | `https://tooldrawer.app/?via=cursor_dir` |
+| npm README | `https://tooldrawer.app/?via=npm` |
+| GitHub README and About | `https://tooldrawer.app/?via=github` |
+| Product Hunt | `https://tooldrawer.app/?via=producthunt` |
+| Hacker News | `https://tooldrawer.app/?via=hn` |
+| Reddit | `https://tooldrawer.app/?via=reddit` |
+| Newsletters | `https://tooldrawer.app/?via=newsletter` |
+| Demo videos and talks | `https://tooldrawer.app/?via=demo` |
+
+A deep link works the same way: `https://tooldrawer.app/voice?via=glama`. A new listing needs its label added to `VIA_LABELS` and released first; until then the collector refuses the value and the visit counts under its referrer category. Labels are fixed names of places, never a person, campaign text or a link.
+
+The label reaches reports only after a release that includes it, and turning on a new default-on field in production needs Justin's approval at release time. `server.json` and the npm `homepage` are package metadata, so changing their links is part of a package release.
+
 ## After each listing goes live
 
 Install it from a fresh, signed-out or unrelated account. Run the discovery prompt and one sample from [directory submission](connector-submission.md#manual-acceptance). Record the public URL, the tested release and the date in the status table.

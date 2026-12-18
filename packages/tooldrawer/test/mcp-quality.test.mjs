@@ -11,6 +11,8 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { LOCAL_TOOLS } from "../src/catalog.mjs";
+// The same rubric the hosted endpoints are graded with (docs/tool-grading.md).
+import { gradeServer } from "../../../scripts/tool-grade/rubric.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const PKG = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -184,6 +186,14 @@ describe("stdio MCP tool definitions (registry inspection, no downloads)", () =>
       assert.ok(!titles.has(tool.title), `${tool.name}: title "${tool.title}" repeats`);
       titles.add(tool.title);
     }
+  });
+
+  it("grades at least 4.5 of 5 on the TDQS rubric, with no near siblings left overlapping", () => {
+    const { tools: graded, pairs } = gradeServer(tools);
+    const low = graded.filter((t) => t.tdqs < 4.5).map((t) => `${t.name} ${t.tdqs} (${t.lowest}: ${t.notes[t.lowest]})`);
+    assert.deepEqual(low, [], "below the bar; run npm run tools:grade -- --server local -v");
+    const overlaps = pairs.filter((p) => !p.toldApart).map((p) => `${p.a} / ${p.b}: ${p.reasons.join("; ")}`);
+    assert.deepEqual(overlaps, [], "near siblings not told apart");
   });
 
   it("states purpose, when to use, when not to, side effects and the return value", () => {

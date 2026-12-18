@@ -83,10 +83,26 @@ Basic fields:
 | First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |
 | Device capabilities | `wasm_simd`, `wasm_threads`, `sab`, `persisted`, `rec_audio`, `rec_mp4`, `rec_webm`, `canvas_stream`, `gpu_adapter`, `gpu_probe`, `gpu_fallback`, `gpu_f16`, `gpu_subgroups`, `cpu_reason` (see [`td_capability`](#td_capability)) |
 | Call link | `call_id`, on a card's `run_started` and `run_finished` only (`BASIC_LINK`) |
+| Entry channel | `ref_cat`, `via`, on the first website `page_viewed` of a visit only (`BASIC_ENTRY`; see [Entry channel](#entry-channel)) |
 
 Never basic: `td_control`, `td_interaction`, `td_audio_control`, search and intent actions, `td_feedback`, `td_quality`, `td_artifact`, `td_demo`, other `td_host` actions (so `result`, `linked`, `stale`, `busy` and `unchanged` stay detailed) and experiment assignment. Detailed-only fields include `err_msg`, `voice_id`, `chars`, `chars_added`, `chars_removed`, `index`, `count`, `drag`, `drag_ms`, `requested`, `model`, `intent`, `matches`, `words`, `return_band`, `workflow`, `retry_of`, `webview` and `saveData`.
 
-The client also drops any string field that is not a short fixed label (`^[a-z0-9][a-z0-9_-]{0,39}$`). A stray sentence, filename or link never leaves the page. The collector deletes every non-basic key from a `basic: true` event and counts it as `basic_stripped`. It rejects a basic event of a non-basic type. A ticketless basic event from a panel surface is refused. A basic `call_id` survives only as a UUID v4 on a panel `run_started` or `run_finished`; on any other basic event, on the website or in any other form it is stripped and counted the same way.
+The client also drops any string field that is not a short fixed label (`^[a-z0-9][a-z0-9_-]{0,39}$`). A stray sentence, filename or link never leaves the page. The collector deletes every non-basic key from a `basic: true` event and counts it as `basic_stripped`. It rejects a basic event of a non-basic type. A ticketless basic event from a panel surface is refused. A basic `call_id` survives only as a UUID v4 on a panel `run_started` or `run_finished`; on any other basic event, on the website or in any other form it is stripped and counted the same way. `ref_cat` and `via` survive only on a website `page_viewed`: a basic event elsewhere loses them, and a detailed event elsewhere is refused.
+
+### Entry channel
+
+How a website visit arrived, as two fixed labels on the visit's first `page_viewed` (a visit ID minted by that page, not one resumed from tab storage). Computed in [entry.js](../src/telemetry/entry.js); vocabularies in [vocab.js](../src/telemetry/vocab.js). Cards never send them.
+
+| Field | Values | Source |
+| --- | --- | --- |
+| `ref_cat` | `direct`, `internal`, `search`, `ai_chat`, `github`, `npm`, `mcp_dir`, `social`, `other` (`REF_CATS`) | The browser reads `document.referrer`, takes its host name and maps it to a category by a short list of search engines, chat assistants, MCP directories, package registries, code hosts and large social sites. No referrer is `direct`; this site is `internal`; anything unlisted or unparsable is `other`. The host name, path and query never leave the page. |
+| `via` | `VIA_LABELS`: `glama`, `mcp_registry`, `awesome_remote`, `awesome_mcp`, `docker`, `cline`, `mcpservers`, `mcp_so`, `pulsemcp`, `lobehub`, `mcp_market`, `cursor_dir`, `npm`, `github`, `producthunt`, `hn`, `reddit`, `newsletter`, `demo` | `?via=<label>` on our own listing links, trimmed and lowercased, kept only when it is in the list. Any other value is dropped. |
+
+* The page removes every `via` parameter from the address bar with `history.replaceState` before reporting starts, whatever its value and whether or not reporting is on, so a copied or shared link does not carry it. Canonical and `og:url` addresses are built from the origin and path only and never include a query (`tests/telemetry-entry.test.mjs`).
+* They follow basic exactly: nothing is sent with GPC, DNT or the off switch. Detailed visits carry the same two labels.
+* The collector's own client still sends reports with `referrerPolicy: "no-referrer"`. The referrer is read locally only.
+* Referrers are often cut to the origin, and some apps and browsers send none, so `direct` overcounts. `via` is the reliable signal for our own listings. A listing that strips query strings shows up under its `ref_cat` instead.
+* To add a listing label, append it to `VIA_LABELS` and release before the listing uses it; the collector refuses unknown values.
 
 ## Native MCP Analytics
 
@@ -139,7 +155,7 @@ Every `$mcp_*` event also carries:
 
 A valid initialize response can issue a signed MCP session header. Clients that echo it within 30 minutes in the same edition produce `session_evidence = continued`. A transport session can span multiple user requests. Unrecognized, expired or missing handles fall back to `request`, which groups only messages from that one HTTP request. Session handling never gates tool access. The signed header is excluded from analytics. The random identifier inside it groups events. Distinct IDs count temporary groups. They cannot measure unique people. A client can omit or misstate its name.
 
-Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, retries, model latency and votes. Its ten charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). A chart can remain empty until an instrumented release and eligible traffic reach the project.
+Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, failures and model latency. Its four charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). Six more (search misses, votes, quality checks, return frequency, retries) are parked: they count detailed reports, which a person has to turn on, and a chart is published only while it has data ([Dashboards](#dashboards)).
 
 For an opted-in panel, join the server offer to the host result by random `call_id`. The first observed start for the same accepted tool can consume that binding once. A fresh panel starts with detailed call linking off; basic cards link their runs as in [Basic call link](#basic-call-link). Read Aloud can hold the current prefilled request’s random ID in memory for up to 30 minutes while you open the library to opt in and return to the unchanged draft. Only the first run after opt-in emits `td_host` with action `linked` and the same `call_id` and `run` as its start. This is evidence of a post-consent start. The panel never replays a pre-consent result or earlier actions. Editing the draft, changing voice, starting before opting in or revoking consent discards the pending link. An intervening switch, stale payload, cancellation, missing metadata or opt-out can also leave the call unlinked. In the report, `host_results` counts observed host results only. The handoff funnel’s `result` also includes validated late links, shown separately as `linked`. The link must match the first run in the visit, including its tool and run ID. The start and link must arrive within ten seconds of one another to allow for split batches. Conflicting evidence is excluded. Do not interpret missing links as abandonment. Within a visit, use `run` for one attempt, `workflow` for later steps and `retry_of` for an explicit retry after failure. A restored Voice take links subsequent exports to the original generation where possible. The report drops ambiguous joins. Separate a host acknowledgment from a file persisted to disk or a result read by an agent.
 
@@ -186,14 +202,34 @@ The weekly export no longer selects `td_error`, `td_model_load`, `td_panel` or `
 | --- | --- | --- |
 | `agent-current`, `agent-baseline` | `exportQuery()` in `scripts/analytics/export.mjs` | `npm run analytics:report` |
 | `funnel` | `funnelQuery()`, `--days 7` | `npm run report:funnel` |
+| `channels` | `channelsQuery()`, last 7 and prior 7 complete days | `npm run report:channels` |
 | `sessions` | `sessionsQuery()`, `--since 24h` | `npm run analytics:sessions` |
-| `sentry-issues` | Unresolved Sentry issues, `--since 24h`: ids, levels and counts, never titles | none yet |
-| `cf-mcp` | `cfQuery()` against Analytics Engine, `--since 24h` | none yet |
+| `sentry-issues` | Production error events per Sentry issue for the last `--since` (default `24h`) by level, release and fixed tags, and per issue for the seven days before. Never titles, messages, culprits or stack frames. Events with a `qa_run` tag are left out | `npm run analytics:sentry` |
+| `cf-mcp` | `mcpEdgeQuery()` in `scripts/analytics/mcp-edge.mjs` against Analytics Engine: MCP requests and handler time by method, mode, tool, outcome and client family, and Worker failures by route and error code, for the last `--since` and the seven days before. Audit probes, local builds and discovery documents are left out | `npm run analytics:mcp-edge` |
+| `agents` | `agentsQuery()` in `scripts/analytics/agents.mjs`, `--days 28` | `npm run report:agents` ([Agent use in the wild](#agent-use-in-the-wild)) |
+| `agents-cf` | `agentsCfQuery()` against Analytics Engine, `--days 28` | `npm run report:agents` (cross-check) |
 
-- **Credentials.** PostHog datasets read `POSTHOG_PERSONAL_API_KEY` (query read scope). On macOS, when it is unset, the script reads the Keychain item `posthog-personal-api-key` inline. `sentry-issues` needs `SENTRY_AUTH_TOKEN` and `SENTRY_ORG` (optional numeric `SENTRY_PROJECT`); `cf-mcp` needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. A key only travels in the Authorization header and is never printed or written. A missing credential exits 2 and changes no file.
+- **Credentials.** Each source reads an environment variable first. On macOS, when it is unset, the script reads a Keychain item (account `$USER`) inline:
+
+  | Source | Variable | Keychain item | Token scope |
+  | --- | --- | --- | --- |
+  | PostHog | `POSTHOG_PERSONAL_API_KEY` | `posthog-personal-api-key` | Query read |
+  | Sentry | `SENTRY_AUTH_TOKEN` | `sentry-auth-token` | `org:read`, `project:read`, `event:read` |
+  | Cloudflare | `CLOUDFLARE_API_TOKEN` | `cloudflare-api-token` | Account Analytics Read |
+
+  Add one with `security add-generic-password -a "$USER" -s <item> -w` (it prompts for the value). Sentry finds the organization and project from the token: the only one, or the project whose slug names ToolDrawer. Set `SENTRY_ORG` or `SENTRY_PROJECT` (slug or numeric id) when the token sees several. `SENTRY_ENVIRONMENT` defaults to `production`. Cloudflare finds the account from the token; set `CLOUDFLARE_ACCOUNT_ID` when it sees several. A key only travels in the Authorization header and is never printed or written. A missing credential, or one the service refuses (401 or 403), exits 2 and changes no file.
 - **Paging.** The Query API caps rows per response, so the agent exports page by `(timestamp, uuid)` with a keyset cursor (`--page-size`, default 10,000). A count of the window runs first. The pull refuses a window over 200,000 rows, a duplicate row across pages, a page that says it has more, and any total that differs from the count.
 - **Failing loudly.** Any HTTP error, a cut-off response, zero rows (unless `--allow-empty`) or a newest row older than `--max-age` (default `36h`, measured from the window end, so the baseline allows its seven-day offset) exits 1. The failed pull writes the meta file with `complete: false` and a `reason`, and deletes the older data file so no reader picks up a stale window.
 - **Privacy.** The files hold exactly what the printed queries return and stay in ignored `dist/`. Delete them after review. Report row counts, pages and timings, never event contents.
+
+### Sentry and MCP edge findings
+
+The two edge datasets have readers that turn them into [shared findings](agent-loop.md#findings). Both read the export and its meta record, refuse a pull that did not complete, and print counts and findings, never rows. Both take `--findings-out <file>`, `--fail-on high|medium|low` and `--json`. `npm run analytics:mcp-edge -- --query [--since 24h] [--baseline]` prints the SQL.
+
+- **Sentry** (`npm run analytics:sentry -- dist/telemetry/sentry-issues.json`). One finding per issue with at least three events in the current window. The id is `sentry-issue-<issue id>`, so the ledger follows the issue. The cohort holds each tag (`tool`, `surface`, `stage`, `err_code`, `host_app`, `backend`, `runtime`) and the release that covers at least 90% of the issue's current events. `current` and `baseline` are events per day. `regressed` means the lower 99% Poisson bound of the rise is above zero and the rate at least 1.5 times the baseline; metric `sentry.new_issue_events_per_day` when the baseline had none, else `sentry.issue_events_per_day`. Severity is `high` at a bound of 25 a day (5 for a new issue), `medium` at 5 a day or for any new issue, otherwise `low`. Warnings are at most `medium`. A new issue too small to prove a rise is `new` and `low`. When the baseline window has no events at all, every finding is `new`.
+- **MCP edge** (`npm run analytics:mcp-edge -- dist/telemetry/cf-mcp.json`). Three rates per method, per method and tool, and per method and client family, with cohort `surface: mcp` plus `tool` or `client`: `mcp.<method>.error_rate` (`exception`, `-32603` and other `-320xx` server codes), `rejected_rate` (`-32700`, `-32600`, `-32601`, `-32602`) and `tool_error_rate` (results flagged `isError`). They use the report's rate rule: 30 requests in each window, three problems and a 99% Newcombe bound above zero. `mcp.<method>.handler_ms_mean` is `regressed` when the weighted mean Worker handler time rose by 50 ms and 25% (`medium` at 50%). Worker failures become `edge.<route>.server_errors_per_day` with cohort `runtime: worker` and `err_code`, judged like Sentry issues. Counts are weighted for sampling, so they are estimates. Many cohorts are compared at once, so treat a lone `low` finding as a lead, not proof.
+
+Each finding's `repro` gives the tool's page and, for an MCP client, its host (`claude`, `chatgpt`, `grok`, `cursor`, `codex`, `t3`). `npm run loop:triage` pulls and reads both when their credentials exist.
 
 ## Funnel by host
 
@@ -245,6 +281,86 @@ Proposals, not implemented. Each needs Justin's approval and a privacy page chan
 1. **Basic web return band.** Send `return_band` in basic reports and keep the last active day (a number, no ID) in `localStorage` by default. This changes the promise that basic reports store nothing in `localStorage`. Turning basic off would remove the key.
 2. **Card return band through the host.** Where a host offers per-app storage that the person controls, keep only the last day there and send the band. No supported host offers this today. Do not use web storage in cards.
 3. **Aggregate proxy for remote MCP.** Compare weekly distinct MCP sessions with activation per host over time. This shows trend, not return. Do not key on a host-provided user or account ID, even hashed, because that is a stable personal ID. Do not add server-side storage of last-seen days without approval, because that is new hosted state.
+
+## Channels
+
+`npm run report:channels` shows which channel brings people and agents who run a tool. Per website entry channel and per client for chat cards, MCP sessions and the local package, it counts visits or sessions, tool opens, runs started, runs finished and exports for the last seven complete UTC days and the seven before (`12 / 9`), and breaks website runs out for every tool in `websiteApps` ([website.js](../src/website.js)). Test traffic is excluded with the shared filter in [posthog-scope.mjs](../scripts/posthog-scope.mjs).
+
+1. `npm run --silent report:channels -- --demo` prints a synthetic example.
+2. `npm run --silent report:channels` runs the query read-only when a PostHog key is available (`POSTHOG_PERSONAL_API_KEY`, or the Keychain item `telemetry:pull` uses). Without one it prints the HogQL it would run. `-- --query` always prints it.
+3. Or pull it with `npm run telemetry:pull -- channels`, or save a connector response in ignored `dist/telemetry/channels.json`, and run `npm run --silent report:channels -- dist/telemetry/channels.json [--by channel|via|ref_cat] [--source web|card|mcp|cli] [--tools] [--json]`.
+
+| Source | Unit | Channel | Visits | Tool opens | Runs started | Runs finished | Export |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `web` | Website visit | `via` when present, else `ref_cat`, from the visit's first page view (`ref unknown` when none in the window) | Any `td_*` event | `td_tool_opened` | `td_run_started` | `td_run_finished` `ready` or `step_complete` | `td_export` `browser_started` or `host_confirmed` |
+| `card` | Card visit | `host_app` | As web | As web | As web | As web | As web |
+| `mcp` | MCP session | `$mcp_client_name` (`claude-code`, `chatgpt`, …) | Any `$mcp_*` event | `$mcp_tool_call` that offered a panel or returned a result | Direct result | Direct result | None |
+| `cli` | One local run | `agent` (`terminal`, `codex`, …) | Every `tooldrawer_local_run` | Every run | Every run | `ok = true` | None |
+
+The query returns fixed labels and distinct counts only, and the reader drops any row with an unknown window, source, stage, `via` or `ref_cat`. Each website visit has exactly one `via` and `ref_cat`, so website visits add up across channels; never add across sources or across tools. A visit spanning midnight between the two windows can count in both.
+
+Gaps: MCP and CLI traffic carry no directory label. Directory listings install the same `https://tooldrawer.app/mcp` URL or `npx -y tooldrawer`, so a session from a listing looks like any other session from that client. Website visits and later MCP sessions cannot be joined, by design.
+
+## Agent use in the wild
+
+`npm run report:agents` counts real agent use of ToolDrawer by agent client: who calls, which tool they pick, and whether the panel the call opened finished and saved. It compares the last 28 days with the 28 days before.
+
+```sh
+npm run telemetry:pull -- agents [--days 28]       # PostHog, read-only, into dist/telemetry/agents.json
+npm run telemetry:pull -- agents-cf [--days 28]    # optional Cloudflare cross-check (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)
+npm run --silent report:agents                     # Markdown tables
+npm run --silent report:agents -- --json           # the same numbers as JSON
+npm run --silent report:agents -- --scores         # also append score records to dist/scores/<commit>.jsonl
+npm run --silent report:agents -- --demo           # synthetic example
+```
+
+The pull holds every `$mcp_tool_call`, every panel `td_run_started`, `td_run_finished` and `td_export`, and every `tooldrawer_local_run` in two rolling windows that end at the pull time. Each row has fixed labels and three random IDs (MCP session, call and run). Test traffic is kept and marked with the shared rule in [posthog-scope.mjs](../scripts/posthog-scope.mjs), so the report can show both counts. The report prints labels and counts only, never an ID. Delete the pull after review.
+
+### Definitions
+
+| Column | Meaning |
+| --- | --- |
+| client | `$mcp_client_name` mapped onto `claude-ai` (`claude`), `claude-code`, `claude-desktop`, `chatgpt` (`openai`, `chatgpt`), `codex`, `cursor`, `vscode` (`vscode`, `github-copilot`), `t3`, `other` (a known family with no label here, such as `grok`) and `unknown` (no name, or a name the Worker does not recognize). |
+| sessions | Signed MCP sessions whose first `tools/call` falls in the window. This is the unit for "first calls". |
+| repeat sessions | Sessions that made two or more calls. This is the unit for "came back". |
+| one-off calls | Calls from a client that did not echo the session header (`session_evidence = request`). They cannot be followed, so they are not sessions. |
+| find_tool, open_tool, direct | Calls by route (`search`, `open`, `direct`). Per-tool counts are in the second table. |
+| panel offers | Calls that returned a panel (`outcome_category = panel`). |
+| linked runs | Panel offers whose call ID came back on a card run ([Basic call link](#basic-call-link)). |
+| ok, failed, cancelled, no end | The linked run's ending: `ready` or `step_complete`; `failed`, `timeout`, `blocked` or `empty`; `cancelled`; or no `td_run_finished` yet. |
+| saved | The linked run started a save (`td_export` `browser_started` or `host_confirmed`, same `run`). |
+| host app | The card's `host_app` on the linked run. MCP calls carry no host app, so it is known only through the join. |
+| local package | `tooldrawer_local_run` by `agent` and `surface`. One install is one cache folder: `return_band = first` is a new install and `same_day`, `week`, `month` or `later` is a returning one. |
+
+**What counts as an install.** Remote MCP has no install ID, by design: a signed session lasts 30 minutes and nothing survives between conversations ([Return within seven days](#return-within-seven-days)). So for hosted MCP the report counts sessions, and "repeat" means more calls in the same session, not a return visit days later. A client that opens a new session per conversation (ChatGPT does) shows one session per call. Only the local package measures return, through its opt-in `return_band`.
+
+### How to read it
+
+1. Read **Coverage** first. It says how much of the traffic the other tables can see:
+   * *client reported its name* and *client known*: the share of calls with a client label. The rest is `unknown`.
+   * *session followed*: the share of calls on a session that can be followed.
+   * *join*: linkable panel offers that came back on a card run. Offers before `CALL_LINK_SINCE` (the first release whose basic cards send the call ID) do not count. A low join rate is a broken or blocked link (no card diagnostics, a host that drops tool metadata, a card that never rendered), not low completion. Completion rates are only as good as this number.
+   * *panel runs carrying a call ID*: the card side of the join. A card sends the call ID only on the first run after a call, so later runs in the same panel stay unlinked.
+   * *runs linked to a call outside the pull*: a card named a call ID the pull never saw. It should stay near 0.
+   * *PostHog real calls / Cloudflare real calls*: PostHog delivery against the Worker's own count. Cloudflare can only drop audit traffic, so PostHog reads somewhat lower once debug browsers and the historical QA windows are left out.
+2. Then read **By agent client**: each cell is `current (previous)`.
+3. The last table shows real and test events side by side, so a QA burst cannot pass as adoption.
+
+Every input is self-reported and none is authenticated. The team's own use without an audit mark counts as real. Use the [QA connector](#enable-independently) for test traffic.
+
+### Score records
+
+`--scores` writes one [score record](agent-loop.md#score-records) per client and measure for the current window: `check: "agents-wild"`, `source: "field"`, metrics `<client>.sessions`, `.repeat_sessions`, `.calls`, `.panel_offers`, `.linked_runs`, `.ok_runs`, `.saved`, `.join_rate` and `.ok_rate` (client `all` included), `coverage.client_known`, `coverage.session_followed`, `coverage.call_id`, `coverage.join`, `coverage.card_runs_with_call_id`, and `local.<agent>.<surface>.runs` and `.returning`. `at` is the pull time. Rates with no denominator are `null` with verdict `skip`. Save them past `dist/` with `npm run score:history -- save`.
+
+### Scheduling
+
+Nothing runs it on a schedule yet. A scheduled job would run, read-only:
+
+```sh
+npm run telemetry:pull -- agents && npm run --silent report:agents -- --scores && npm run score:history -- save
+```
+
+It needs the PostHog key (and the Cloudflare token and account ID for `agents-cf`) in that environment. A schedule is new infrastructure; see [Scheduling it](agent-loop.md#scheduling-it).
 
 ## Reading quality and performance
 
@@ -880,19 +996,31 @@ For a daily review, count distinct observed starts by release, tool, surface, so
 The scripts below define every chart offline. Running one prints its definitions. [posthog-publish.mjs](../scripts/posthog-publish.mjs) saves them all:
 
 * `node scripts/posthog-publish.mjs` lists each dashboard and its charts with no network.
-* `POSTHOG_PERSONAL_API_KEY="$(security find-generic-password -s posthog-personal-api-key -w)" node scripts/posthog-publish.mjs --check` runs every query against project 817129 and reports which charts would be created or updated and which have data. It writes nothing.
+* `POSTHOG_PERSONAL_API_KEY="$(security find-generic-password -s posthog-personal-api-key -w)" node scripts/posthog-publish.mjs --check` runs every query against project 817129 over the chart's own window and reports which charts would be created or updated, and why (`[query]`, `[description]`, `[dashboards]`). It writes nothing. For each chart it prints the non-zero points or rows and, for a trend, the events behind it (the same series counted with `math: total`): `with data`, `N events, all 0` (a p90 or sum over events that all read 0, which is data) or `empty` (no events at all). The last line counts them.
 * The same with `--apply` creates or updates each chart and dashboard by name, attaches it to its dashboards without removing others, and orders the top dashboard. A second run reports every chart unchanged. Nothing is deleted. A chart whose query fails is skipped.
+* `--apply --prune` also takes parked charts off the five managed dashboards. The insight stays saved, and dashboards the publisher does not manage keep it.
 
-The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones. An empty chart before launch is expected.
+The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones.
+
+**No dead charts.** Every published chart must show production data. A chart whose query cannot return any today is **parked**: its definition stays in the script with `park(def, reason)` from [posthog-scope.mjs](../scripts/posthog-scope.mjs), the publisher skips it, and `--check` prints it with its reason and whether a saved copy still sits on a dashboard. Restore it by removing `park(...)` once `--check` shows its events. Parked charts:
+
+| Parked chart | Reason |
+| --- | --- |
+| Text to Speech, Speech to Text and Audio Enhancer controls; Website actions; Controls used; Controls · Most used per tool; Outcomes · Unmet search intent, Result feedback, Unhelpful feedback by tool, Quality check issues, Return frequency, Retries by tool | Detailed (opt-in) events only (`td_audio_control`, `td_action_taken`, `td_control`, `td_feedback`, `td_quality`, `return_band`, `retry`). |
+| MCP · Audio Enhancer calls | Server events need no opt-in. Restore when `--check` shows calls. |
+| MCP · Processing time | `$mcp_duration_ms` reads 0 ([Worker clock](#worker-clock)). |
+| Voice · Recovery clues | Regenerated and restored takes are detailed only. Restore when `--check` shows data. |
+
+Two charts were fixed instead: **Transcription seconds** sums `audio_s` (basic) instead of `processed_s` (detailed only), and **Text to Speech longest gap p90 by client** says that 0 means no gap.
 
 Every chart, table, export and offline report excludes test traffic through one definition, [posthog-scope.mjs](../scripts/posthog-scope.mjs): `release = local`, any `audit_release`, `debug = true` and the historical QA windows, for every tool. `tests/test-traffic-scope.test.mjs` fails if a script writes its own copy.
 
 | Script | What it defines |
 | --- | --- |
 | `node scripts/people-dashboard.mjs` | The top dashboard, [ToolDrawer — what people do](https://us.posthog.com/project/817129/dashboard/2524164): two new tables (runs started, finished and failed by tool; MCP calls by client and tool) plus nine charts shared with the dashboards below. |
-| `node scripts/telemetry-dashboard.mjs` | 35 product trend tiles. New since this change: errors by stage, reason and host app; model load failures; model fallbacks by GPU vendor; panel handshakes; panel mode; controls used; time to first value p50 and p90 by tool, client and device class; Text to Speech first sound and first words ready p50 and p90 by client; gaps per streamed run; longest gap p90 by client. |
-| `node scripts/mcp-dashboard.mjs` | 21 MCP tiles, adding errors by reason and outcome categories. |
-| `node scripts/app-health.mjs` | 19 HogQL tables: 6 health, 7 diagnostics and 6 time-to-first-value. |
+| `node scripts/telemetry-dashboard.mjs` | 35 product trend tiles, 30 published and 5 parked. New since this change: errors by stage, reason and host app; model load failures; model fallbacks by GPU vendor; panel handshakes; panel mode; controls used; time to first value p50 and p90 by tool, client and device class; Text to Speech first sound and first words ready p50 and p90 by client; gaps per streamed run; longest gap p90 by client. |
+| `node scripts/mcp-dashboard.mjs` | 21 MCP tiles, adding errors by reason and outcome categories; 19 published and 2 parked. |
+| `node scripts/app-health.mjs` | 19 HogQL tables: 6 health, 7 diagnostics (one parked) and 6 time-to-first-value. |
 
 The diagnostics tables (last 7 or 30 days):
 
@@ -902,9 +1030,9 @@ The diagnostics tables (last 7 or 30 days):
 | Models · Loading stages by engine and host app | Outcomes | Model × backend × host app: reports and p50/p95 ms per stage, load p50/p95, cache hits, failures, fallbacks, cancels |
 | Models · GPU to CPU fallback by GPU vendor and platform | Outcomes | GPU loads, fallbacks, fallback percent, GPU and CPU ready |
 | Panels · Host handshake and mode by host app | MCP | Mounts, handshakes, ok, failed, timed out, ok percent, handshake p50/p95, mode counts |
-| Controls · Most used per tool | Usage | Tool × control × surface: uses, views, runs |
+| Controls · Most used per tool (parked) | Usage | Tool × control × surface: uses, views, runs |
 | MCP · Call errors by reason and argument size | MCP | Tool × code × outcome category × largest argument band |
-| MCP · Latency and error rate by tool | MCP | Calls, errors, error percent, p50 and p95 ms |
+| MCP · Latency and error rate by tool | MCP | Calls, errors, error percent, p50 and p95 handler ms. Handler ms reads 0 for calls that wait on no I/O ([Worker clock](#worker-clock)) |
 
 The time-to-first-value tables are: by tool and stage; by client (host app × input kind); by device class (device class × platform × backend); Text to Speech time to first words by client; gaps while streaming; and the longest gap distribution. Each shows inputs, p50 and p90, warm p50, cold p50 and p90, and cold-from-cache counts where they apply. The baseline figures above are in their descriptions.
 

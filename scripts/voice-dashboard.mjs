@@ -3,7 +3,7 @@
 // query-trends and the SQL insight with the connector's SQL query before saving.
 // scripts/analytics/voice.mjs remains the source for per-run release checks.
 import { pathToFileURL } from "node:url";
-import { QA_WINDOWS, qaWindow, adoptionFilters, adoptionSql } from "./posthog-scope.mjs";
+import { QA_WINDOWS, qaWindow, adoptionFilters, adoptionSql, park } from "./posthog-scope.mjs";
 
 // The QA windows and test-traffic exclusions live in scripts/posthog-scope.mjs. They are
 // re-exported here for older callers.
@@ -104,7 +104,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
         "Counts: distinct runs with at least one block in the last 30 days, by whether a start arrived after the last block. Limits: A later start suggests recovery. Replays and resumes do not count as new starts. We cannot verify audible sound. Late or lost events and runs crossing the window edge can misclassify. Readiness is not checked.",
       query: { kind: "DataVisualizationNode", source: { kind: "HogQLQuery", query: recovery } },
     },
-    trend(
+    park(trend(
       "Recovery clues",
       "distinct runs per day for each clue",
       "No clue proves the person got what they wanted. Voice runs carry no retry link, so a cancellation followed by a new run cannot be joined here. Regeneration can be refinement or frustration. A restored take reuses its earlier run ID.",
@@ -115,7 +115,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
         series("artifact", [action("restored")], runs, "Restored take"),
       ],
       ["surface"],
-    ),
+    ), "Regenerated and restored takes are detailed (opt-in) events. Restore when posthog-publish --check shows data."),
     trend(
       "Transport controls",
       "control events and distinct runs using each control",
