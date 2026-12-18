@@ -1,4 +1,4 @@
-// What each tool's job sounds like, for find_tool and in-app suggestions.
+// What each tool's job sounds like, for find_tool (src/worker/find-tool-search.js).
 //
 // The keyword index in src/worker/catalog.js matches the words a tool uses
 // about itself. Agents and people describe the same job with other words:
@@ -134,10 +134,8 @@ const facts = {
   doc: re(String.raw`pdfs?|documents?|docs?|docx|scans?|scanned|printed|packet|pages?|letters?|contracts?|reports?|papers?|handouts?|manuals?|files?|txt|markdown|md`),
   screenshot: re(String.raw`screenshots?|screen ?shots?|screen ?grabs?|screen ?caps?|screencaps?|screen captures?|captures|picture of (?:my|the) screen|screens`),
   textIn: re(String.raw`text|script|draft|paragraphs?|sentences?|lines?|copy|words|message|greeting|toast|intro|essay|article|blog post|story|announcement`),
-  many: re(String.raw`multiple|several|many|batch|bulk|all (?:my|these|the)|every|folder|stack|set of|these|across|each|three|four|five|two`),
   // Results
   wantText: re(String.raw`text|txt|transcripts?|written|writing|typed|type (?:up|out)|words|plain text|notes|minutes|readable|editable text|paragraphs|document`),
-  wantAudio: re(String.raw`audio|wav|mp3|sound file|listen\w*|hear|aloud|out loud|spoken|narrat\w*|voice ?over|vo|speech|podcast`),
   wantTimed: re(String.raw`srt|vtt|webvtt|subtitles?|subs|captions?|closed captions|cc|cues?|timed text|on screen text|words on (?:the )?screen|burn(?:ed)? in|hardcoded?|open captions`),
   wantTable: re(String.raw`csv|spreadsheet|excel|xlsx|rows|into (?:\w+ )?row|columns?|cells|ledger|grid|tabular|table`),
 };
