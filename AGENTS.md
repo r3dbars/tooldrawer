@@ -44,7 +44,18 @@ When delegating product work, include the user outcome and these guide paths in 
 - "Commit", "push", "save" and "show me" refer to development only. Push experiments to `origin/dev`. Keep previews local unless Justin requests a shared preview.
 - Production requires Justin's explicit request to release or go live. Use `npm run release` on a clean, pushed `dev` that contains `origin/main`, and use its exact command for the approved commit. Recheck if the candidate changed. Do not deploy with raw Wrangler or push directly to main. Publishing `tooldrawer` to npm or an MCP registry is also a production release.
 - After publishing, verify the public site and report the release tag and remaining test gaps, including signed-in hosts (`npm run verify:connectors -- --status`). Keep the local checkout on `dev`.
-- Keep model execution local. Preserve the no-account flow and avoid adding hosted infrastructure without discussing it with Justin.
+- Keep model execution local, except for Pro tools (below). Preserve the no-account flow and avoid adding hosted infrastructure without discussing it with Justin.
+
+## Pro: hosted large models
+
+ToolDrawer Pro is the paid tier for large open-weight models that cannot run on a phone or laptop. Free tools stay on the device; Pro runs on GPUs we rent and host.
+
+- Host a model only when it cannot run locally, even after shrinking. Record the measured reason. If a local model gives an acceptable result, ship that instead.
+- A Pro tool keeps the same panel, MCP tool and CLI command. Only the runner changes. Follow [stage 5b of the playbook](docs/new-tool-playbook.md#5b-pro-too-big-for-a-device).
+- Before the person sends anything, the panel says the job runs on ToolDrawer's server and what happens to the file.
+- Never log or keep inputs or results after a job. Telemetry for hosted jobs follows the same rules as on-device tools.
+- Accounts and billing apply to Pro only. The free path keeps working with no account.
+- New services, GPU spend and pricing need Justin's approval.
 
 ## Privacy and repo hygiene
 

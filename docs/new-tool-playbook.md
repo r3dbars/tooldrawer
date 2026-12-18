@@ -80,6 +80,24 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 **Missing.** No shared "pick GPU or CPU" helper outside voice. Runtime libraries load from jsDelivr at several pinned versions: transformers.js 3.5.1, 3.8.1 and 4.3.1, onnxruntime-web 1.22.0 and 1.23.2, MediaPipe tasks-vision 0.10.21 and 1.4.0. Each new version is a fresh download.
 
+### 5b. Pro: too big for a device
+
+- [ ] Use this stage only when the model cannot run on a phone or laptop, even after [shrinking](model-compression.md). Otherwise skip it.
+
+ToolDrawer Pro runs large open-weight models on GPUs we rent and host ourselves. The free tier stays on the device. See the Pro rules in [AGENTS.md](../AGENTS.md#pro-hosted-large-models).
+
+**Decide.** Write down why the model can't run locally: download size, memory, or speed on a mid-range phone, measured, not guessed. If a smaller local model gets a result the person would accept, ship that instead.
+
+**Build.** Keep one tool: the same panel, MCP tool and CLI command. Only the runner changes. Every model is still pinned by revision and SHA-256. Shrunk weights still help here: smaller files mean cheaper GPUs and faster cold starts.
+
+**Show it.** The panel says plainly that the job runs on ToolDrawer's server, before the person sends anything. It also says what happens to the file afterwards.
+
+**Protect it.** Never log or keep inputs or results past the job. Telemetry for hosted jobs follows the same label-only rules as on-device tools ([telemetry](telemetry.md)). GPUs scale to zero when idle. Every hosted call has a per-account limit.
+
+**What exists.** Nothing yet. There are no accounts, billing, hosted runner, GPU host or server-side model cache. The first Pro tool must build them, with Justin's approval for each new service and any spend.
+
+**How to check it.** The same QA as a local tool, plus: the label shows before upload; a job leaves no stored input or output; a signed-out person sees the free path still working; a cold start and a warm run are timed; and the cost per run is written in the change description.
+
 ### 6. Build the panel from shared components
 
 - [ ] One obvious first action, a result the person can check, and a save button.
@@ -184,3 +202,4 @@ Ranked by time saved on the next tool.
 6. **Shared CLI adapters.** Let a declared tool expose a Node entry that the CLI catalog and stdio MCP server register from one list, instead of a hand-written command in `cli.mjs`.
 7. **A generic QA spec for drawers.** Like `workflows.spec.mjs`, run every drawer's sample and check the download, so a new drawer gets coverage for free.
 8. **A scripted mirror upload and npm publish**, both behind the owner's approval.
+9. **A Pro runner.** One switch per tool between "this device" and "hosted GPU", plus accounts, billing and per-account limits for the hosted side. Needed before the first [Pro tool](#5b-pro-too-big-for-a-device).
