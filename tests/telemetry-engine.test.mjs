@@ -226,7 +226,11 @@ test("a relay frame sends bounded notes that the outer engine turns into one tim
   }, { gpu: null });
   const inner = createEngine("voice", { relay: note => notes.push(note) });
   await assert.rejects(inner.run(voice));
-  assert.deepEqual(notes.map(n => n.kind + ":" + n.stage), ["capability:backend", "model_load:start", "model_load:fetch_start", "error:model_fetch"]);
+  // A dropped download gets one retry inside the frame, so the first failure is a fallback.
+  assert.deepEqual(notes.map(n => n.kind + ":" + n.stage), ["capability:backend", "model_load:start", "model_load:fetch_start",
+    "error:model_fetch", "model_load:fallback", "model_load:fetch_start", "error:model_fetch"]);
+  assert.equal(notes[3].fields.fallback, true);
+  assert.deepEqual([notes[4].fields.attempt, notes[4].fields.fallback_reason], [2, "mirror_network"]);
   // The frame's backend choice says why it stayed on the CPU.
   const { gpu_vendor, ...choice } = notes[0].fields;
   assert.deepEqual(choice, { tool: "voice", model_id: "kokoro", backend: "wasm", cpu_reason: "no_webgpu" });
@@ -251,9 +255,12 @@ test("a relay frame sends bounded notes that the outer engine turns into one tim
     assert.doesNotMatch(modelError(error), /connection/);
     return true;
   });
-  assert.deepEqual(log.loads(), ["start", "fetch_start", "failed"]);
-  assert.equal(log.errors().length, 1);
-  assert.equal(log.errors()[0].fields.err_code, "fetch_failed");
+  // The outer page never retries a frame's load itself: one timeline, one retry.
+  assert.deepEqual(log.loads(), ["start", "fetch_start", "fallback", "fetch_start", "failed"]);
+  // The first error is the retried one. reportError drops a repeat of the same code within
+  // 2 s, so here the final failure shows on the failed load record.
+  assert.deepEqual(log.errors().map(e => [e.fields.err_code, !!e.fields.fallback]), [["fetch_failed", true]]);
+  assert.equal(log.entries.find(e => e.action === "failed").fields.err_code, "fetch_failed");
 });
 
 test("cachedModel notes a miss, a damaged entry and a failed write without changing the result", async t => {
