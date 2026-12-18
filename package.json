@@ -46,6 +46,7 @@
     "analytics:report": "node scripts/agent-report.mjs",
     "loop:triage": "node scripts/loop/triage.mjs",
     "loop:fix": "node scripts/loop/fix.mjs",
+    "loop:targets": "node scripts/loop/targets.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",
     "analytics:sentry": "node scripts/analytics/sentry-issues.mjs",
     "analytics:mcp-edge": "node scripts/analytics/mcp-edge.mjs",
