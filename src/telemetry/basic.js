@@ -10,6 +10,9 @@
 export const BASIC_EVENTS = Object.freeze([
   "page_viewed", "tool_opened", "run_started", "run_finished", "voice_load", "model_load",
   "playback", "export", "error", "issue", "lifecycle", "panel", "host", "ttfv",
+  // A run still active when the page hid or closed, or found unfinished on the
+  // next load in the same tab: last stage and fixed labels only.
+  "run_hidden", "run_closed", "run_interrupted",
 ]);
 export const BASIC_HOST_ACTIONS = Object.freeze(["connected", "failed", "launch_failed"]);
 
@@ -48,6 +51,8 @@ export const BASIC_DATA = Object.freeze([
   // Which pinned model file, weight variant and library version a load used,
   // and a random ID for that one load: facts about the app, not the person.
   "model_rev", "model_variant", "runtime", "load",
+  // How long before the next load an unfinished run started, as a band.
+  "elapsed_band",
 ]);
 
 export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA]);

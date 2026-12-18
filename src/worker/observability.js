@@ -8,6 +8,7 @@ import {
   FALLBACK_REASONS,
 } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
+import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
 
@@ -377,6 +378,12 @@ const actions = {
   tool_opened: ["route", "switch", "host", "library"],
   run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "prefill", "captions"],
   run_finished: ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"],
+  // A run still active when the page was hidden or closed (action: last
+  // stage), and one the next load found unfinished and unclosed (action: how
+  // that page loaded). See src/ui/run-marker.js.
+  run_hidden: RUN_MARK_STAGES,
+  run_closed: RUN_MARK_STAGES,
+  run_interrupted: NAV_TYPES,
   export: [
     "requested",
     "browser_started",
@@ -469,6 +476,7 @@ const options = {
   model_rev: MODEL_REV_LABELS,
   model_variant: MODEL_VARIANTS,
   runtime: RUNTIMES,
+  elapsed_band: ELAPSED_BANDS,
 };
 const binary = new Set([
   "basic",

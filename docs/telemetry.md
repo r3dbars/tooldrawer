@@ -53,11 +53,12 @@ There are two levels. **Basic** diagnostics are on by default. **Detailed** repo
 What is stored:
 
 * Website basic keeps a random visit ID in `sessionStorage` (`td-metrics-v1`, scope `basic`) for up to 30 minutes. No cookies. Nothing in `localStorage`. Basic and detailed visits never share an ID.
+* While a website run is active, `sessionStorage["td-run-v1"]` holds at most four small notes, one per tool: tool, random run and visit IDs, last stage, model and backend labels, a heap band, hidden and closed flags, and the start time. It is never sent as is. `run_finished` removes the note, turning reporting off removes them all, and the next page load reads and removes them. See [Runs that stop without finishing](#runs-that-stop-without-finishing).
 * The website off switch is a plain flag: `localStorage["td-basic-v1"] = "off"`. It holds no ID. Turning basic off also removes the detailed keys, the return-day key and the session visit, and drops the unsent queue.
 * Detailed web consent is `td-metrics-v1 = on` with a random `td-metrics-v1-epoch` per consent period. Opting in removes the off flag. Unchecking detailed falls back to basic, unless basic is off.
 * A card keeps everything in memory. It never touches web storage. A previous website opt-in never enables a panel. A panel gets fresh IDs when diagnostics begin or the reporting level changes.
 
-Basic events: `page_viewed`, `tool_opened`, `run_started`, `run_finished`, `voice_load`, `model_load`, `playback`, `export`, `error`, `issue`, `lifecycle`, `panel`, `ttfv`, and `host` with action `connected`, `failed` or `launch_failed` only.
+Basic events: `page_viewed`, `tool_opened`, `run_started`, `run_finished`, `run_hidden`, `run_closed`, `run_interrupted`, `voice_load`, `model_load`, `playback`, `export`, `error`, `issue`, `lifecycle`, `panel`, `ttfv`, and `host` with action `connected`, `failed` or `launch_failed` only.
 
 Basic fields:
 
@@ -65,7 +66,7 @@ Basic fields:
 | --- | --- |
 | Envelope | `event`, `action`, `tool`, `client`, `surface`, `edition`, `visit`, `id`, `view_id`, `seq`, `elapsed_ms`, `missing_events`, `basic`, `debug` |
 | Device | `app_build`, `platform`, `device_class`, `browser`, `major`, `os_major`, `host_app`, `ram`, `cores`, `gpu`, `worker`, `isolated`, `touch`, `width` |
-| Runs and timings | `run`, `stage`, `problem`, `backend`, `gpu_vendor`, `execution`, `player`, `ms`, `load_ms`, `load_pct`, `first_ms`, `compute_ms`, `download_ms`, `init_ms`, `read_ms`, `import_ms`, `decode_ms`, `encode_ms`, `fetch_ms`, `verify_ms`, `session_ms`, `first_infer_ms`, `ttfb_ms`, `mount_ms` |
+| Runs and timings | `run`, `stage`, `elapsed_band`, `problem`, `backend`, `gpu_vendor`, `execution`, `player`, `ms`, `load_ms`, `load_pct`, `first_ms`, `compute_ms`, `download_ms`, `init_ms`, `read_ms`, `import_ms`, `decode_ms`, `encode_ms`, `fetch_ms`, `verify_ms`, `session_ms`, `first_infer_ms`, `ttfb_ms`, `mount_ms` |
 | Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused`, `compact`, `mirror_fallback`, `fallback_reason`, `model_rev`, `model_variant`, `runtime`, `load` |
 | Playback and pressure | `generation_pct`, `audio_s`, `stalls`, `stall_ms`, `rate_pct`, `position_s`, `direction`, `jump_s`, `blocked_ms`, `long_tasks`, `heap_pct`, `hidden` |
 | Errors and panels | `err_name`, `err_code`, `status`, `online`, `mode`, `handshake_ms`, `on` |
@@ -226,7 +227,7 @@ Proposals, not implemented. Each needs Justin's approval and a privacy page chan
 * `td_feedback` allows one helpful or unhelpful vote per displayed result. Votes are self-selected and can refer to an intermediate step. Keep `step_complete`, `ready`, playback, `td_artifact` restoration and successful export distinct. Report corrections, regeneration and explicit retries separately from first attempts.
 * `return_band` uses the last opted-in web visit day in UTC, stored locally and cleared on opt-out. It counts gaps between page views. A new browser or cleared storage can look like a first visit. Basic visits never set it. The navigation report uses the first observed view per visit.
 * Run timings are optional. `load_ms` measures readiness, `import_ms` library import and `init_ms` setup that may include transfers. `download_ms` and `verify_ms` accumulate waits across requests, so parallel work can exceed wall time. Do not add the phases together. Check transfer size, backup source, threads, cached versus fresh audio, fallback and warm state when available. Direct execution omits shared transfer stats. For stage-by-stage loading, use [`td_model_load`](#model-loading).
-* `heap_pct` is a coarse fraction of the JavaScript heap limit at the end of a run. Hidden-page state, long tasks and blocking time are best-effort diagnostics. Missing support leaves gaps. These fields cannot measure total memory, GPU utilization or prove a crash.
+* `heap_pct` is a coarse fraction of the JavaScript heap limit at the end of a run. Hidden-page state, long tasks and blocking time are best-effort diagnostics. Missing support leaves gaps. These fields cannot measure total memory, GPU utilization or prove a crash. For runs that stopped with no outcome, see [Runs that stop without finishing](#runs-that-stop-without-finishing).
 * `voice_startup` is an A/A calibration. Eligible opted-in cold starts can receive either label with identical behavior. Saved preferences and routing decisions remain in effect. The analysis excludes visits observed in both groups and retains failures, missing outcomes and fallback costs. No experimental model change is enabled.
 
 ## MCP activity by hour
@@ -318,6 +319,7 @@ The client API is in [src/ui/metrics.js](../src/ui/metrics.js). Every call is be
 | `td_panel` | Yes | Never | `panelEvent(action, data)` | 60 |
 | `td_control` | No, rejected | Never | `control(id, data)` or `data-td-control` | 400 total, 80 per ID |
 | `td_ttfv` | Yes | Never | `inputGiven()` and `firstValue()` | 100 |
+| `td_run_hidden`, `td_run_closed`, `td_run_interrupted` | Yes | Never | Automatic from `begin()`; `runStage(id, stage)` | Once per run each, 40 in all |
 | `td_server_error` | Worker only | Never | Worker | 20 per minute per isolate |
 | `td_collector_rejects` | Worker only | Never | Worker | One summary per minute per isolate |
 | `td_delivery_failures` | Worker only | When PostHog failed | Worker | One summary per minute per isolate |
@@ -437,6 +439,33 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 | `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input; omitted when unknown |
 | `cache`, `transfer` | From a model load after the input. Omitted on warm values. |
 | `model_id`, `backend`, `run` | When known |
+
+### Runs that stop without finishing
+
+A run with `run_started` and no `run_finished` used to be only "unknown". A tab the browser kills for memory, common on iPhone with large models, looked the same as a person closing it. Three basic events now tell them apart. They carry fixed labels only, follow the same basic and detailed rules, GPC and DNT as every other event, and need `run`.
+
+| Event | When | Action | Fields |
+| --- | --- | --- | --- |
+| `td_run_hidden` | The page turned hidden while the run was active. Sent at once with `keepalive`, because a hidden page may be frozen or killed. | Last stage: `work`, `load`, `read`, `decode`, `infer`, `output` | `run`, `ms` since the run started, `model_id`, `backend`, `heap_pct` where the browser has `performance.memory` |
+| `td_run_closed` | `pagehide` while the run was active: the person closed the tab, reloaded or left. | Last stage | As above, plus `hidden` (was it hidden first) |
+| `td_run_interrupted` | The next website load in the same tab and visit found a run with neither `run_finished` nor `pagehide`: the page died. | How this page loaded: `reload`, `navigate`, `back_forward`, `other` | `run` (the lost run's ID), `stage`, `elapsed_band` (`under_10s`, `under_1m`, `under_5m`, `under_30m`, `over_30m` since it started), `hidden`, `model_id`, `backend`, `heap_pct` last seen |
+
+How to read them:
+
+* A run with `run_closed` and no `run_finished` was left by the person, or by a reload they started.
+* A run with `run_interrupted` was cut off without `pagehide`. `action = 'reload'` is the closest observable sign of a memory kill: Safari and Chrome reload a tab that crashed when the person returns to it. `hidden = true` means it died in the background.
+* A run with neither stays unknown: the tab was closed after it crashed, the visit ID expired (30 minutes) or the run was in a chat card.
+* The stage starts at `work`. Model loads move it to `load`, `ready` or `first_infer` to `infer`, and the first value to `output`, only forward. A tool can name its own stage with `runStage(id, stage)`.
+* Chat cards send `run_hidden` and `run_closed` but never `run_interrupted`, because cards write nothing to web storage. A website page whose storage is blocked or partitioned sends the marks and silently skips the note.
+* A note from another visit or consent period is dropped unsent. Basic and detailed runs never link.
+
+```sql
+SELECT properties.tool AS tool, properties.stage AS stage, properties.action AS loaded_by,
+       properties.hidden AS hidden, properties.platform AS platform, count() AS runs
+FROM events
+WHERE event = 'td_run_interrupted' AND timestamp > now() - INTERVAL 7 DAY
+GROUP BY tool, stage, loaded_by, hidden, platform ORDER BY runs DESC
+```
 
 ### `td_server_error`
 

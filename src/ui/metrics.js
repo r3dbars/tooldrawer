@@ -2,10 +2,12 @@
 // tool arguments, media or user identifiers. Detailed reports require opt-in.
 import { directoryBuild } from "../edition.js";
 
-import { watchPressure } from "./pressure.js";
+import { heapPct, watchPressure } from "./pressure.js";
+import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS } from "../telemetry/vocab.js";
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
+  RUN_MARK_STAGES } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
@@ -26,6 +28,10 @@ let queue = [],
   capabilities;
 let seq = 0, viewId, interactions, viewStart;
 const activeRuns = new Map();
+// Active runs by tool, for run_hidden, run_closed and the tab note that lets
+// the next load report run_interrupted. Cards never touch web storage.
+const live = new Map();
+const markers = runMarkers({ storage: () => panel ? null : globalThis.sessionStorage });
 const runs = new Map(), workflows = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
 let binding, epoch, lost = 0, held, consented;
@@ -268,6 +274,7 @@ function enable(on) {
   lost = errors = seq = 0;
   collectorBlocked = false;
   activeRuns.clear();
+  live.clear();
   queue = [];
   binding = undefined;
   if (!on) held = undefined;
@@ -282,6 +289,7 @@ function enable(on) {
   workflows.clear();
   if (!on) {
     if (!panel) try { sessionStorage.removeItem(key); } catch {}
+    markers.clear();
     return;
   }
   try {
@@ -651,6 +659,8 @@ const TTFV_KEYS = ["model_id", "backend", "cache", "transfer", "run"];
 function noteLoad(stage, out) {
   try {
     if (stage === "ready") readyModels.add(out.model_id);
+    if (live.size) noteRun(out.tool ?? tool, { model_id: out.model_id, backend: out.backend,
+      stage: stage === "ready" || stage === "first_infer" ? "infer" : LOAD_MARKS.has(stage) ? "load" : undefined }, out.run, true);
     if (!armed.size || !["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "session_created", "ready"].includes(stage)) return;
     for (const entry of armed.values()) {
       entry.cold = true;
@@ -662,6 +672,75 @@ function noteLoad(stage, out) {
 }
 
 const toolLabel = id => typeof id === "string" && label.test(id) ? id : tool;
+
+// ---- Runs that stop without run_finished. Fixed labels only. ----
+
+const LOAD_MARKS = new Set(["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "verify_done", "decode_done",
+  "session_created", "fallback"]);
+// Update an active run's stage, model or backend. forward: only move the
+// stage later in RUN_MARK_STAGES (automatic notes from loads and results).
+function noteRun(id, fields, run, forward = false) {
+  try {
+    const r = live.get(id);
+    if (!r || (run && r.run !== run)) return;
+    let changed = false;
+    const stage = fields.stage;
+    if (RUN_MARK_STAGES.includes(stage) && stage !== r.stage &&
+        (!forward || RUN_MARK_STAGES.indexOf(stage) > RUN_MARK_STAGES.indexOf(r.stage))) {
+      r.stage = stage;
+      changed = true;
+    }
+    if (MODEL_IDS.includes(fields.model_id) && fields.model_id !== r.model_id) { r.model_id = fields.model_id; changed = true; }
+    const backend = backendLabel(fields.backend);
+    if (backend && backend !== r.backend) { r.backend = backend; changed = true; }
+    if (changed) markers.note(id, r.run, { stage: r.stage, model_id: r.model_id, backend: r.backend });
+  } catch {}
+}
+
+// A tool names the stage its active run reached: work, load, read, decode,
+// infer or output. Model loads and first values update it on their own.
+export function runStage(id, stage) {
+  noteRun(toolLabel(id), { stage });
+}
+
+// The page was hidden (run_hidden) or is closing (run_closed) while runs are
+// active. Once per run each. Basic and detailed, like run_finished.
+function markRuns(event) {
+  try {
+    if (!live.size) return;
+    const flag = event === "run_hidden" ? "hidden" : "closed";
+    const heap_pct = heapPct();
+    let sent = false;
+    for (const [id, r] of live) {
+      if (r[flag]) continue;
+      r[flag] = true;
+      markers.note(id, r.run, { [flag]: true, heap_pct });
+      const fields = { tool: id, run: r.run, ms: Math.min(86400000, Math.max(0, Math.round(now() - r.start))),
+        ...(r.model_id && { model_id: r.model_id }), ...(r.backend && { backend: r.backend }),
+        ...(heap_pct !== undefined && { heap_pct }), ...(flag === "closed" && { hidden: !!r.hidden }) };
+      if (visit && spend("run_mark", 40)) { metric(event, r.stage, fields); sent = true; }
+    }
+    // A hidden page may be frozen or killed before the batch timer fires.
+    if (sent && flag === "hidden") flush(true);
+  } catch {}
+}
+
+// A page restored from the back-forward cache keeps running its runs.
+function reopenRuns() {
+  for (const [id, r] of live) if (r.closed) { r.closed = false; markers.note(id, r.run, { closed: false }); }
+}
+
+// On load, report runs from this visit that this tab left unfinished and
+// unclosed: the page died without pagehide. Action: how this page loaded.
+function recoverRuns() {
+  try {
+    if (panel) return;
+    const found = markers.recover(visit);
+    if (!visit || !found.length) return;
+    const action = navType();
+    for (const r of found) if (spend("run_mark", 40)) metric("run_interrupted", action, r);
+  } catch {}
+}
 
 // The person gave input to `id` (kind: INPUT_KINDS). keep: a retry of the
 // same input keeps a clock that has not produced a value yet. awaits: the one
@@ -696,6 +775,7 @@ export function firstValue(id, stage, extra = {}) {
       return;
     }
     armed.delete(id);
+    noteRun(id, { stage: "output" }, undefined, true);
     if (!TTFV_STAGES.includes(stage)) stage = "other";
     let fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
     const warm = typeof extra?.warm === "boolean" ? extra.warm : entry.cold ? false : entry.warmBefore ? true : undefined;
@@ -753,9 +833,16 @@ export function startMetrics(page, embedded = false) {
     });
   }
   window.addEventListener("pagehide", () => {
+    markRuns("run_closed");
     if (globalThis.document?.addEventListener) metric("lifecycle","exit");
     flush(true);
   });
+  window.addEventListener("pageshow", e => { if (e.persisted) reopenRuns(); });
+  try {
+    globalThis.document?.addEventListener?.("visibilitychange", () => {
+      if (globalThis.document.visibilityState === "hidden") markRuns("run_hidden");
+    });
+  } catch {}
   for (const event of ["error", "unhandledrejection"])
     window.addEventListener(event, e => {
       const stage = event === "error" ? "script" : "promise";
@@ -763,6 +850,7 @@ export function startMetrics(page, embedded = false) {
       if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
     });
   metric("page_viewed", page, visit && !panel && !basic ? { return_band: returnBand(localStorage) } : {});
+  recoverRuns();
   if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
 }
 
@@ -921,6 +1009,8 @@ export function begin(id, action, data = {}) {
   data = { ...data, retry_of, call_id, workflow: workflows.get(id) };
   activeRuns.set(id, {run, workflow:data.workflow});
   const start = performance.now();
+  live.set(id, { run, start, stage: "work" });
+  markers.start({ tool: id, run, visit, backend: context.backend });
   // Queue just before run_started so the start flushes both unless the batch fills.
   if (late) metric("host", "linked", { tool: id, call_id, run });
   metric("run_started", action, { ...data, tool: id, run });
@@ -929,6 +1019,8 @@ export function begin(id, action, data = {}) {
     if (done || active !== visit) return;
     done = true;
     if (activeRuns.get(id)?.run === run) activeRuns.delete(id);
+    if (live.get(id)?.run === run) live.delete(id);
+    markers.finish(id, run);
     observers.delete(stop);
     if (runs.get(id) === run && ["failed", "timeout", "blocked"].includes(result)) failed.set(id, run);
     const problem =
