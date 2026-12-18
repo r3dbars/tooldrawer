@@ -10,6 +10,29 @@ const config = JSON.parse(readFileSync("plugin/mcp.json", "utf8"));
 const server = config.mcpServers.tooldrawer;
 assert.deepEqual(config.mcpServers, { tooldrawer: { type: "streamable-http", url: HOSTED_MCP_URL } });
 
+// Limits from https://developers.openai.com/plugins/deploy/submission (checked 2026-12-18).
+const plugin = JSON.parse(readFileSync("plugin/plugin.json", "utf8"));
+const openai = plugin.extensions["com.openai"];
+const ui = openai.interface;
+assert.match(plugin.name, /^[a-z0-9]+(-[a-z0-9]+)*$/);
+assert.ok(plugin.name.length <= 64);
+for (const [key, max] of [["displayName", 30], ["shortDescription", 30], ["longDescription", 4000], ["developerName", 80]])
+  assert.ok(ui[key]?.trim() && ui[key].length <= max, "interface." + key);
+assert.ok(ui.category && ui.logo);
+for (const key of ["websiteURL", "supportURL", "privacyPolicyURL", "termsOfServiceURL"])
+  assert.equal(new URL(ui[key]).protocol, "https:", key);
+assert.ok(ui.defaultPrompt.length <= 3 && ui.defaultPrompt.every(p => p.length <= 128));
+const { positive, negative } = openai.review.test_cases;
+assert.equal(positive.length, 5);
+assert.equal(negative.length, 3);
+for (const c of positive) for (const key of ["description", "prompt", "tools_triggered", "expected_behavior"]) assert.ok(c[key]?.trim(), key);
+for (const c of negative) assert.ok(c.description.trim() && c.prompt.trim());
+// The portal rejects these in the ZIP. They go in Review details.
+assert.ok(!("test_credentials" in openai.review) && !("reviewer_instructions" in openai.review));
+assert.ok(!("headers" in server));
+if (!openai.review.demo_recording_url)
+  console.warn("Review ZIP lacks review.demo_recording_url. Add a reviewer-accessible walkthrough before submitting.");
+
 mkdirSync("dist", { recursive: true });
 const temp = mkdtempSync("dist/plugin-");
 try {

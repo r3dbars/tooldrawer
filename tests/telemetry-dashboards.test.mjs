@@ -80,6 +80,8 @@ test("MCP error insight bands every declared argument and latency reports p95 by
   for (const m of src.matchAll(/properties:\s*\{([\s\S]*?)\n\s{6}\}/g))
     for (const k of m[1].matchAll(/^\s{8}([a-z_]+):/gm)) declared.add(k[1]);
   if (/properties: textDescription \? \{ text:/.test(src)) declared.add("text");
+  // One-line schemas, such as youtube_transcript's.
+  for (const m of src.matchAll(/properties: \{ ([a-z_]+): \{ type:/g)) declared.add(m[1]);
   assert.deepEqual([...declared].sort(), [...MCP_ARG_KEYS].sort());
   const errors = sql("Call errors");
   for (const k of MCP_ARG_KEYS) assert.ok(errors.includes(`properties.arg_${k}_band`), k);

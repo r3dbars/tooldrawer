@@ -143,8 +143,8 @@ async function transcript() {
       await call("read_aloud bad voice", "read_aloud", { text: "Hi", voice: "robot" });
       await call("read_aloud long", "read_aloud", { text: "word ".repeat(3000) });
       await call("read_aloud missing", "read_aloud", {});
-      await call("transcribe youtube", "transcribe_audio", { youtube_url: "https://youtu.be/dQw4w9WgXcQ" });
-      await call("transcribe bad youtube", "transcribe_audio", { youtube_url: "https://example.com/v" });
+      await call("transcribe youtube redirect", "transcribe_audio", { youtube_url: "https://youtu.be/dQw4w9WgXcQ" });
+      await call("youtube bad url", "youtube_transcript", { youtube_url: "https://example.com/v" });
       await call("transcribe hint", "transcribe_audio", { hint: "meeting notes" });
       await call("youtube url", "youtube_transcript", { youtube_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" });
       for (const q of ["", "  ", "remove background", "translate subtitles", "zzzz qqqq", "pdf"]) await call("find " + JSON.stringify(q), "find_tool", { query: q });

@@ -94,7 +94,6 @@ const prompts = {
 const inputs = {
   cluster: { text: "Book flights.\nBook a hotel." },
   read_aloud: { text: "The red kite flew home.", voice: "af_bella" },
-  transcribe_audio: { hint: "Synthetic transcript" },
   redact: { text: "demo@example.invalid" },
   audiobook: { text: "Chapter one. The red kite flew home." },
 };

@@ -1,17 +1,18 @@
 const types = {
-  docs: ["image/*,application/pdf,text/plain,.md", "Images, PDF, TXT or Markdown", "Choose documents"],
-  receipts: [".csv,text/csv,image/*,application/pdf,text/plain", "Select a card CSV and its receipts together", "Choose files"],
-  audio: ["audio/*,video/*", "Audio or video", "Choose a recording"],
-  photos: ["image/*", "One or more photos", "Choose photos"],
-  photo: ["image/*", "One line at a time · ~64 MB model", "Choose a photo"],
-  scans: ["image/*,application/pdf", "Images or scanned PDFs", "Choose scans"],
-  forms: ["application/pdf", "Fillable PDFs", "Choose forms"],
-  csv: [".csv,text/csv", "CSV with column headings", "Choose a contact list"],
-  list: [".csv,text/csv,text/plain,.md", "CSV with headings, TXT or Markdown", "Choose responses"],
-  subs: [".srt,.vtt,text/vtt", "Spanish SRT or VTT · ~113 MB model", "Choose subtitles"],
+  docs: ["image/*,application/pdf,text/plain,.md", "Images, PDF, TXT or Markdown", "Choose documents", "images, PDFs, TXT or Markdown files"],
+  receipts: [".csv,text/csv,image/*,application/pdf,text/plain", "Select a card CSV and its receipts together", "Choose files", "a card CSV and its receipts together"],
+  audio: ["audio/*,video/*", "Audio or video", "Choose a recording", "an audio or video file"],
+  photos: ["image/*", "One or more photos", "Choose photos", "one or more photos"],
+  photo: ["image/*", "One line at a time · ~64 MB model", "Choose a photo", "a photo of one handwritten line"],
+  scans: ["image/*,application/pdf", "Images or scanned PDFs", "Choose scans", "images or scanned PDFs"],
+  forms: ["application/pdf", "Fillable PDFs", "Choose forms", "fillable PDF forms"],
+  csv: [".csv,text/csv", "CSV with column headings", "Choose a contact list", "a CSV file with column headings"],
+  list: [".csv,text/csv,text/plain,.md", "CSV with headings, TXT or Markdown", "Choose responses", "a CSV with headings, or a TXT or Markdown file"],
+  subs: [".srt,.vtt,text/vtt", "Spanish SRT or VTT · ~113 MB model", "Choose subtitles", "a Spanish SRT or VTT subtitle file"],
 };
 function workflow(id, name, category, model, relatedTool, type, tagline, keywords, examplePrompt) {
-  const [accept, formats, pick] = types[type];
+  // inputs: plain phrase for MCP descriptions; formats stays a panel label.
+  const [accept, formats, pick, inputs] = types[type];
   const multiple = ["docs", "receipts", "photos", "scans", "forms"].includes(type);
   return {
     id,
@@ -24,6 +25,7 @@ function workflow(id, name, category, model, relatedTool, type, tagline, keyword
     examplePrompt,
     accept,
     formats,
+    inputs,
     multiple,
     pick: ({
       "find-screenshot": "Choose screenshots",
