@@ -68,14 +68,15 @@ const CLAUDE_CASES = {
   "fill-forms": { prompt: "Fill the same details into these five PDF forms and let me review them." },
 };
 
-function checkAnnotations(tool, label) {
+// Only the full edition reaches YouTube: youtube_transcript, and open_tool via its YouTube panel.
+function checkAnnotations(tool, label, openWorld = []) {
   const a = tool.annotations || {};
   check(typeof tool.title === "string" && tool.title.length > 0, `${label}: ${tool.name} missing title`);
   check(typeof tool.description === "string" && tool.description.length > 20, `${label}: ${tool.name} missing description`);
   check(a.readOnlyHint === true, `${label}: ${tool.name} readOnlyHint must be true`);
   check(a.destructiveHint === false, `${label}: ${tool.name} destructiveHint must be explicitly false`);
   check(typeof a.idempotentHint === "boolean", `${label}: ${tool.name} idempotentHint must be explicit`);
-  check(a.openWorldHint === (tool.name === "youtube_transcript"), `${label}: ${tool.name} unexpected openWorldHint ${a.openWorldHint}`);
+  check(a.openWorldHint === openWorld.includes(tool.name), `${label}: ${tool.name} unexpected openWorldHint ${a.openWorldHint}`);
   check(tool.inputSchema?.type === "object" && tool.inputSchema.additionalProperties === false,
     `${label}: ${tool.name} schema must reject undeclared inputs`);
   for (const key of ["file", "url", "attachment", "path"])
@@ -200,7 +201,7 @@ async function chatgptReview() {
   check(positive.length === 5 && negative.length === 3, "OpenAI review needs exactly five positive and three negative cases");
   for (const c of negative) check(!c.tools_triggered, `negative case "${c.prompt}" must trigger no tool`);
   const { tools } = await rpc(path, "tools/list", {}, UA.chatgpt);
-  for (const tool of tools) checkAnnotations(tool, label);
+  for (const tool of tools) checkAnnotations(tool, label, ["youtube_transcript", "open_tool"]);
   const uri = await checkResource(path, label);
   for (const c of positive) {
     const tool = tools.find(t => t.name === c.tools_triggered);
