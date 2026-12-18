@@ -1,0 +1,361 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir, hostname } from "node:os";
+import { join } from "node:path";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { EXIT, benchCandidates, compareCandidates, findingCandidates, fixArgs, marginOf, mergeCandidates, parseArgs, plan, protectFor,
+  reapAutoRuns, renderTargetBrief, skipReason, targetCandidates, targetId, writeBriefs } from "../scripts/loop/auto.mjs";
+import { EXIT as FIX_EXIT } from "../scripts/loop/fix.mjs";
+import { interruptRun, listRuns, readLock, reapRuns, takeRunLock, writeJson } from "../scripts/loop/runs.mjs";
+import { locksDir, pidAlive, tryAcquire } from "../scripts/loop/slots.mjs";
+import { readLedger, recordFixRun } from "../scripts/loop/triage.mjs";
+
+const AUTO = fileURLToPath(new URL("../scripts/loop/auto.mjs", import.meta.url));
+const FIX = fileURLToPath(new URL("../scripts/loop/fix.mjs", import.meta.url));
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const DAY = 86400000;
+const NOW = new Date("2026-12-18T12:00:00Z");
+const rec = (check, tool, metric, value, threshold, extra = {}) => ({ v: 1, check, tool, metric, value, unit: "ratio", better: "higher",
+  verdict: "info", commit: "a".repeat(40), dirty: false, source: "local", at: "2026-12-18T10:00:00.000Z", env: { os: "darwin", arch: "arm64", node: "24" },
+  ...(threshold && { threshold }), ...extra });
+const latestOf = records => new Map(records.map(r => [`${r.check}|${r.tool ?? "-"}|${r.metric}`, r]));
+const T = (id, metric, extra = {}) => ({ id, tool: null, kind: "quality", check: "discovery", metric, better: "higher",
+  score: "node tests/discovery-bench.mjs --scores", repro: "npm run bench:discovery -- --check", heavy: false, minutes: 1, scope: ["src/worker/"], notes: "n", ...extra });
+
+// ---- Ranking ----
+
+test("margins: failing is negative, unknown is null, both directions", () => {
+  assert.equal(marginOf(0.95, { op: ">=", value: 0.9 }).toFixed(4), "0.0556");
+  assert.ok(marginOf(0.85, { op: ">=", value: 0.9 }) < 0);
+  assert.equal(marginOf(0.04, { op: "<=", value: 0.05 }).toFixed(2), "0.20");
+  assert.ok(marginOf(0.06, { op: "<=", value: 0.05 }) < 0);
+  assert.equal(marginOf(null, { op: ">=", value: 1 }), null);
+  assert.equal(marginOf(0.5, null), null);
+});
+
+test("candidates rank failing first, then least headroom, then unmeasured; a target beats the same bench gate", () => {
+  const latest = latestOf([
+    rec("discovery", null, "top1_rate", 0.98, { op: ">=", value: 0.9 }),
+    rec("discovery", null, "holdout_top1_rate", 0.92, { op: ">=", value: 0.9 }),
+    rec("bench.ocr", "extract", "cer", 0.07),
+    rec("bench.cutout", "cutout", "iou", 0.99),
+  ]);
+  const targets = [T("discovery-top1", "top1_rate"), T("holdout", "holdout_top1_rate"),
+    T("cutout-iou", "iou", { tool: "cutout", check: "bench.cutout", score: "npm run bench:models -- --run cutout", repro: null })];
+  const metrics = { extract: { thresholds: { ocr: { cer: { op: "<=", value: 0.05 } } } }, cutout: { thresholds: { cutout: { iou: { op: ">=", value: 0.95 } } } },
+    transcribe: { thresholds: { transcribe: { "wer.clean": { op: "<=", value: 0.05 } } } }, clip: { same: "caption" } };
+  const ranked = mergeCandidates([[], targetCandidates(latest, targets), benchCandidates(latest, metrics)]);
+  assert.deepEqual(ranked.map(c => c.id), ["target.bench.ocr.cer", "target.holdout", "target.cutout-iou", "target.discovery-top1", "target.bench.transcribe.wer.clean"]);
+  const [ocr, , cutout] = ranked;
+  assert.equal(ocr.failing, true);
+  assert.equal(ocr.better, "lower");
+  assert.equal(ocr.repro, "npm run bench:models -- --run ocr");
+  // The target had no threshold: it takes the bench gate's, and its score command doubles as the repro.
+  assert.deepEqual(cutout.threshold, { op: ">=", value: 0.95 });
+  assert.equal(cutout.source, "target");
+  assert.equal(cutout.repro, "npm run bench:models -- --run cutout");
+  assert.deepEqual(cutout.protect, ["scripts/bench/"]);
+  assert.equal(ranked.at(-1).margin, null);
+  assert.deepEqual(protectFor("discovery"), ["tests/queries/", "tests/holdout/", "tests/discovery-bench.mjs"]);
+  // A field finding is failing by definition and sorts by severity.
+  assert.equal(ocr.margin.toFixed(2), "-0.40");
+  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -1 }, ocr) < 0);
+  assert.ok(compareCandidates({ id: "f", source: "finding", failing: true, margin: -0.25 }, ocr) > 0);
+  assert.equal(targetId("Some Target!"), "target.some-target-");
+});
+
+test("skip rules: wont_fix, an open fix pull request, a revert in cooldown without new code, no repro", () => {
+  const c = { id: "target.holdout", source: "target", scope: ["src/worker/"], repro: "npm run bench:discovery -- --check" };
+  const none = () => false, some = () => true;
+  const base = { openPrs: [], newCommits: none, now: NOW, cooldownDays: 7 };
+  assert.equal(skipReason(c, { ...base, entry: undefined }), null);
+  assert.equal(skipReason(c, { ...base, entry: { status: "wont_fix" } }), "wont_fix");
+  assert.equal(skipReason(c, { ...base, entry: { status: "fix_pr_open" } }), "fix pull request open");
+  assert.match(skipReason(c, { ...base, openPrs: ["loop/fix-target-holdout-2"] }), /pull request open \(loop\/fix-target-holdout-2\)/);
+  assert.equal(skipReason(c, { ...base, openPrs: ["loop/fix-target-holdout-other"] }), null);
+  // GitHub unreachable: fall back to the ledger's last kept run.
+  const kept = { status: "brief_written", fix_run: { verdict: "keep", pr: 12, at: NOW.toISOString() } };
+  assert.match(skipReason(c, { ...base, openPrs: null, entry: kept }), /#12 may be open/);
+  const reverted = days => ({ status: "brief_written", fix_run: { verdict: "revert", at: new Date(NOW - days * DAY).toISOString() } });
+  assert.match(skipReason(c, { ...base, entry: reverted(2) }), /reverted 2\.0 days ago; no new commits in src\/worker\//);
+  assert.equal(skipReason(c, { ...base, entry: reverted(2), newCommits: some }), null, "new code in scope lifts the cooldown");
+  assert.equal(skipReason(c, { ...base, entry: reverted(8) }), null, "the cooldown ends");
+  // The newer ledger shape: a fix_runs list and a reverted status.
+  assert.match(skipReason(c, { ...base, entry: { status: "reverted", fix_runs: [{ verdict: "keep" }, { verdict: "revert", at: new Date(NOW - DAY).toISOString() }] } }), /cooldown/);
+  assert.equal(skipReason({ ...c, repro: null }, base), "no runnable repro command");
+  assert.equal(skipReason({ ...c, source: "finding" }, { ...base, entry: { status: "fixed_pending_release" } }), "already fixed (fixed_pending_release)");
+});
+
+test("field findings come from briefed or reverted ledger entries, with the brief's repro", () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-auto-f-"));
+  mkdirSync(join(root, "dist/loop/briefs"), { recursive: true });
+  writeFileSync(join(root, "dist/loop/briefs/a.md"), "# Fix brief: a\n\n## Reproduce\n\n```sh\nnpm run qa -- voice-quick\n```\n");
+  const ledger = new Map([
+    ["a", { id: "a", status: "brief_written", metric: "run_failed_rate", cohort: { tool: "voice" }, severity: "high", brief: "dist/loop/briefs/a.md" }],
+    ["b", { id: "b", status: "reverted", metric: "m", cohort: {}, severity: "low" }],
+    ["c", { id: "c", status: "fixed_pending_release", metric: "m", cohort: {}, severity: "high" }],
+    ["target.x", { id: "target.x", status: "brief_written", source: "score", metric: "m", cohort: {} }],
+  ]);
+  const out = findingCandidates(ledger, { root });
+  assert.deepEqual(out.map(c => [c.id, c.repro, c.margin]), [["a", "npm run qa -- voice-quick", -1], ["b", null, -0.25]]);
+});
+
+test("a target brief holds labels and numbers, the commands, the bar and the privacy rules", () => {
+  const [c] = targetCandidates(latestOf([rec("discovery", null, "holdout_top1_rate", 0.9273, { op: ">=", value: 0.9 }, { n: 440 })]),
+    [T("holdout", "holdout_top1_rate", { repro: "npm run bench:discovery -- --check --holdout", score: "node tests/discovery-bench.mjs --scores --holdout" })]);
+  const b = renderTargetBrief(c);
+  assert.match(b, /^# Fix brief: target\.holdout/);
+  assert.match(b, /\| current \| 0\.9273 \(n 440\), commit aaaaaaaaaa, 2026-12-18 \|/);
+  assert.match(b, /\| threshold \| >= 0\.9 \|/);
+  assert.match(b, /\| headroom \| \+3\.0% \|/);
+  assert.match(b, /## Reproduce\n\n```sh\nnpm run bench:discovery -- --check --holdout\n```/);
+  assert.match(b, /## Score\n\n```sh\nnode tests\/discovery-bench\.mjs --scores --holdout\n```/);
+  assert.match(b, /Do not edit the measuring stick: `tests\/queries\/`/);
+  assert.match(b, /## Verification bar/);
+  assert.match(b, /## Privacy rules/);
+  assert.doesNotMatch(b, /https?:|@|undefined|NaN/);
+});
+
+test("plan and writeBriefs: ranked picks, briefs on disk, ledger entries with source score that survive a fix run", () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-auto-p-"));
+  const ledger = join(root, "ledger.jsonl");
+  const deps = { latest: () => latestOf([rec("discovery", null, "holdout_top1_rate", 0.92, { op: ">=", value: 0.9 }), rec("discovery", null, "top1_rate", 0.97, { op: ">=", value: 0.9 })]),
+    openPrs: () => [], newCommits: () => false };
+  const targets = [T("discovery-top1", "top1_rate"), T("holdout", "holdout_top1_rate")];
+  const p = plan({ ledger, root, max: 1, targets, metrics: {}, now: NOW, deps });
+  assert.deepEqual(p.picks.map(c => c.id), ["target.holdout"]);
+  assert.equal(p.candidates.length, 2);
+  assert.deepEqual(writeBriefs(p.picks, { root, ledger, now: NOW }), ["dist/loop/briefs/target.holdout.md"]);
+  assert.ok(readFileSync(join(root, "dist/loop/briefs/target.holdout.md"), "utf8").includes("holdout_top1_rate"));
+  recordFixRun({ ledger, id: "target.holdout", now: NOW, run: { run: "r1", verdict: "revert", step: "compare" } });
+  const e = readLedger(ledger).get("target.holdout");
+  assert.equal(e.source, "score");
+  assert.equal(e.target, "holdout");
+  assert.equal(e.status, "brief_written");
+  assert.equal(e.fix_run.verdict, "revert");
+  // The revert now cools the target down, and --only narrows the plan.
+  const again = plan({ ledger, root, max: 3, targets, metrics: {}, now: NOW, deps });
+  assert.match(again.candidates.find(c => c.id === "target.holdout").skip, /cooldown/);
+  assert.deepEqual(again.picks.map(c => c.id), ["target.discovery-top1"]);
+  assert.deepEqual(plan({ ledger, root, only: ["holdout"], targets, metrics: {}, now: NOW, deps }).candidates.map(c => c.id), ["target.holdout"]);
+});
+
+test("fixArgs: repro, port, protected paths and pass-through flags; default scores are not repeated", () => {
+  const c = { id: "target.x", repro: "npm run bench:discovery -- --check", score: "node tests/discovery-bench.mjs --scores", protect: ["tests/holdout/"] };
+  assert.deepEqual(fixArgs(c, { pr: false, maxBudgetUsd: 3, agentCmd: "/a.sh", slot: false }, 9172),
+    ["target.x", "--json", "--repro", "npm run bench:discovery -- --check", "--port", "9172", "--protect", "tests/holdout/",
+      "--max-budget-usd", "3", "--agent-cmd", "/a.sh", "--no-pr", "--no-slot"]);
+  assert.ok(fixArgs({ ...c, score: "npm run bench:models -- --run ocr" }, {}, 9170).includes("npm run bench:models -- --run ocr"));
+  assert.deepEqual(parseArgs(["--dry-run", "--max", "2", "--only", "a,b", "--no-pr"]), { dryRun: true, max: 2, only: ["a", "b"], pr: false });
+  assert.throws(() => parseArgs(["--max", "0"]), /positive/);
+  assert.throws(() => parseArgs(["--bogus"]), /Unknown option/);
+});
+
+// ---- Locks and reaping ----
+
+const deadPid = () => spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], { encoding: "utf8" }).stdout * 1;
+
+test("the run lock is exclusive while its holder lives and replaced once it is gone", () => {
+  const home = mkdtempSync(join(tmpdir(), "loop-auto-l-"));
+  const a = takeRunLock("auto", { home, info: { run: "r1" } });
+  assert.equal(readLock("auto", { home }).run, "r1");
+  assert.throws(() => takeRunLock("auto", { home }), e => e.code === "LOCKED" && e.holder.pid === process.pid);
+  a.release();
+  assert.equal(readLock("auto", { home }), null);
+  writeFileSync(join(locksDir(home), "auto.lock"), JSON.stringify({ pid: deadPid(), host: hostname(), started: "2026-12-18T00:00:00Z" }));
+  const b = takeRunLock("auto", { home });
+  assert.equal(b.stale, "replaced a stale lock");
+  b.release();
+  // A dead auto run's summary is marked interrupted by the next start.
+  mkdirSync(join(home, "fix-runs", "auto-x"), { recursive: true });
+  writeJson(join(home, "fix-runs", "auto-x", "summary.json"), { run: "auto-x", pid: deadPid(), host: hostname(), status: "running" });
+  assert.deepEqual(reapAutoRuns({ home }), ["auto-x"]);
+  assert.equal(JSON.parse(readFileSync(join(home, "fix-runs", "auto-x", "summary.json"), "utf8")).status, "interrupted");
+});
+
+// A repo with dev on a local bare origin, a briefed finding in the ledger, all in a temp folder.
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "loop-auto-"));
+  const origin = join(dir, "origin.git"), repo = join(dir, "repo"), home = join(dir, "home");
+  git(dir, "init", "-q", "--bare", "-b", "dev", origin);
+  git(dir, "init", "-q", "-b", "dev", repo);
+  git(repo, "config", "user.email", "dev@example.com");
+  git(repo, "config", "user.name", "Example Dev");
+  writeFileSync(join(repo, "rate.txt"), "0.6\n");
+  writeFileSync(join(repo, ".gitignore"), "dist/\nnode_modules\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "base");
+  git(repo, "remote", "add", "origin", origin);
+  git(repo, "push", "-q", "origin", "dev");
+  mkdirSync(join(repo, "dist/loop/briefs"), { recursive: true });
+  writeFileSync(join(repo, "dist/loop/briefs/finding-a.md"), "# Fix brief: finding-a\n\n## Reproduce\n\n```sh\nnpm run bench:discovery -- --check\n```\n");
+  const ledger = join(home, "ledger.jsonl");
+  mkdirSync(home, { recursive: true });
+  writeFileSync(ledger, JSON.stringify({ v: 1, id: "finding-a", status: "brief_written", metric: "m", cohort: {}, severity: "low",
+    first_seen: NOW.toISOString(), last_seen: NOW.toISOString(), brief: "dist/loop/briefs/finding-a.md" }) + "\n");
+  // The fake agent records its pid and sleeps: the run is always killed mid-agent.
+  const agent = join(dir, "sleep-agent.sh");
+  writeFileSync(agent, "#!/bin/sh\necho $$ > \"$AGENT_PID_FILE\"\nexec sleep 120\n");
+  chmodSync(agent, 0o755);
+  const env = { ...process.env, TOOLDRAWER_LOOP_HOME: home, TOOLDRAWER_LOOP_ROOT: repo, AGENT_PID_FILE: join(dir, "agent.pid") };
+  return { dir, origin, repo, home, ledger, agent, env, pidFile: join(dir, "agent.pid") };
+}
+
+async function waitFor(cond, what, ms = 30000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { const v = cond(); if (v) return v; await new Promise(r => setTimeout(r, 50)); }
+  throw Error("timed out waiting for " + what);
+}
+const exited = child => new Promise(r => child.exitCode !== null || child.signalCode !== null ? r([child.exitCode, child.signalCode]) : child.on("exit", (c, s) => r([c, s])));
+const agentPid = ctx => existsSync(ctx.pidFile) && Number(readFileSync(ctx.pidFile, "utf8")) || 0;
+const worktrees = ctx => existsSync(join(ctx.home, "worktrees")) ? readdirSync(join(ctx.home, "worktrees")) : [];
+const registered = ctx => git(ctx.repo, "worktree", "list", "--porcelain").split("\n").filter(l => l.startsWith("worktree ")).length - 1;
+const slots = ctx => existsSync(locksDir(ctx.home)) ? readdirSync(locksDir(ctx.home)).filter(n => n.startsWith("slot-")) : [];
+const lastRun = (ctx, id) => readLedger(ctx.ledger).get(id)?.fix_run;
+
+test("reapRuns cleans dead and interrupted runs, keeps live runs and kept verdicts", () => {
+  const ctx = setup();
+  const base = git(ctx.repo, "rev-parse", "HEAD");
+  const mk = (run, state, summary) => {
+    const runDir = join(ctx.home, "fix-runs", run), head = join(ctx.home, "worktrees", run), baseDir = head + "-base";
+    mkdirSync(runDir, { recursive: true });
+    git(ctx.repo, "worktree", "add", "-q", "-b", "loop/fix-" + run, head, base);
+    git(ctx.repo, "worktree", "add", "-q", "--detach", baseDir, base);
+    writeJson(join(runDir, "state.json"), { run, id: "finding-a", host: hostname(), status: "running", step: "agent", head_dir: head, base_dir: baseDir,
+      base, branch: "loop/fix-" + run, ...state });
+    if (summary) writeJson(join(runDir, "summary.json"), summary);
+    return { runDir, head, baseDir };
+  };
+  const dead = deadPid();
+  tryAcquire({ owner: "loop:fix finding-a", home: ctx.home, pid: dead });
+  const killed = mk("killed", { pid: dead });
+  const live = mk("live", { pid: process.pid });
+  const kept = mk("kept", { pid: dead, status: "done", verdict: "revert" }, { verdict: "revert" });
+  const orphanOld = join(ctx.home, "worktrees", "stray-old"), orphanNew = join(ctx.home, "worktrees", "stray-new");
+  git(ctx.repo, "worktree", "add", "-q", "--detach", orphanOld, base);
+  git(ctx.repo, "worktree", "add", "-q", "--detach", orphanNew, base);
+  const old = new Date(Date.now() - 7 * 3600000);
+  utimesSync(orphanOld, old, old);
+  const r = reapRuns({ root: ctx.repo, home: ctx.home, ledger: ctx.ledger });
+  assert.deepEqual(r.interrupted.map(i => [i.run, i.verdict, i.slots]), [["killed", "interrupted", [1]]]);
+  assert.equal(lastRun(ctx, "finding-a").verdict, "interrupted");
+  assert.equal(lastRun(ctx, "finding-a").step, "agent");
+  assert.ok(!existsSync(killed.head) && !existsSync(killed.baseDir));
+  assert.ok(existsSync(live.head) && existsSync(live.baseDir), "a live run is never touched");
+  assert.ok(existsSync(kept.head) && !existsSync(kept.baseDir), "a verdict keeps its head worktree for inspection, never its base");
+  assert.ok(!existsSync(orphanOld) && existsSync(orphanNew));
+  assert.deepEqual(slots(ctx), []);
+  assert.equal(git(ctx.repo, "branch", "--list", "loop/fix-killed"), "", "the killed run's empty branch is gone");
+  assert.notEqual(git(ctx.repo, "branch", "--list", "loop/fix-kept"), "");
+  assert.equal(JSON.parse(readFileSync(join(killed.runDir, "state.json"), "utf8")).status, "reaped");
+  // git worktree list has no entry whose folder is gone.
+  for (const line of git(ctx.repo, "worktree", "list", "--porcelain").split("\n").filter(l => l.startsWith("worktree "))) assert.ok(existsSync(line.slice(9)), line);
+  // interruptRun on a live run without force does nothing.
+  assert.equal(interruptRun({ runDir: live.runDir, root: ctx.repo, home: ctx.home, ledger: ctx.ledger }).verdict, "live");
+});
+
+// ---- Signals, with real processes ----
+
+test("loop:fix SIGTERM mid-agent: the agent dies, the slot and base worktree go, the run is recorded interrupted", async () => {
+  const ctx = setup();
+  const child = spawn(process.execPath, [FIX, "finding-a", "--agent-cmd", ctx.agent, "--no-pr", "--json"], { env: ctx.env, stdio: ["ignore", "pipe", "pipe"] });
+  let out = "";
+  child.stdout.on("data", d => { out += d; });
+  const pid = await waitFor(() => agentPid(ctx), "the agent");
+  assert.deepEqual(slots(ctx), ["slot-1"]);
+  assert.equal(worktrees(ctx).length, 2);
+  child.kill("SIGTERM");
+  const [code] = await exited(child);
+  assert.equal(code, FIX_EXIT.interrupted);
+  assert.equal(JSON.parse(out).verdict, "interrupted");
+  await waitFor(() => !pidAlive(pid), "the agent to die", 5000);
+  assert.deepEqual(slots(ctx), []);
+  assert.equal(worktrees(ctx).length, 1, "the head worktree waits for the next start");
+  const [run] = listRuns({ home: ctx.home });
+  assert.equal(run.state.status, "interrupted");
+  assert.equal(lastRun(ctx, "finding-a").verdict, "interrupted");
+  assert.equal(lastRun(ctx, "finding-a").reason, "SIGTERM");
+  reapRuns({ root: ctx.repo, home: ctx.home, ledger: ctx.ledger });
+  assert.equal(worktrees(ctx).length, 0);
+  assert.equal(registered(ctx), 0);
+});
+
+const autoArgs = ctx => [AUTO, "--max", "1", "--only", "discovery-holdout-top1", "--agent-cmd", ctx.agent, "--no-pr", "--port", "9171"];
+
+test("loop:auto SIGTERM mid-agent: exit 3, no lock, no slot, no base worktree; the next start removes the rest", async () => {
+  const ctx = setup();
+  const child = spawn(process.execPath, autoArgs(ctx), { env: ctx.env, stdio: "ignore" });
+  const pid = await waitFor(() => agentPid(ctx), "the agent");
+  assert.ok(existsSync(join(locksDir(ctx.home), "auto.lock")));
+  child.kill("SIGTERM");
+  const [code] = await exited(child);
+  assert.equal(code, EXIT.interrupted);
+  await waitFor(() => !pidAlive(pid), "the agent to die", 5000);
+  assert.deepEqual(readdirSync(locksDir(ctx.home)).filter(n => !n.startsWith(".")), []);
+  assert.equal(worktrees(ctx).length, 1);
+  assert.equal(lastRun(ctx, "target.discovery-holdout-top1").verdict, "interrupted");
+  const auto = readdirSync(join(ctx.home, "fix-runs")).find(n => n.startsWith("auto-"));
+  const s = JSON.parse(readFileSync(join(ctx.home, "fix-runs", auto, "summary.json"), "utf8"));
+  assert.equal(s.status, "interrupted");
+  assert.equal(s.results[0].verdict, "interrupted");
+  const r = spawnSync(process.execPath, [AUTO, "--reap"], { env: ctx.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(worktrees(ctx).length, 0);
+  assert.equal(registered(ctx), 0);
+});
+
+test("loop:auto SIGKILL: its fixer notices the parent is gone and cleans up; the next start clears the stale lock", async () => {
+  const ctx = setup();
+  const child = spawn(process.execPath, autoArgs(ctx), { env: ctx.env, stdio: "ignore" });
+  const pid = await waitFor(() => agentPid(ctx), "the agent");
+  child.kill("SIGKILL");
+  await exited(child);
+  await waitFor(() => !pidAlive(pid), "the orphaned agent to be stopped", 20000);
+  await waitFor(() => lastRun(ctx, "target.discovery-holdout-top1")?.verdict === "interrupted", "the ledger", 10000);
+  assert.equal(lastRun(ctx, "target.discovery-holdout-top1").reason, "parent process gone");
+  assert.deepEqual(slots(ctx), []);
+  assert.ok(existsSync(join(locksDir(ctx.home), "auto.lock")), "SIGKILL leaves the lock; the next start must clear it");
+  const r = spawnSync(process.execPath, [AUTO, "--reap"], { env: ctx.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /replaced a stale auto\.lock/);
+  assert.equal(worktrees(ctx).length, 0);
+  assert.equal(registered(ctx), 0);
+  const killed = readdirSync(join(ctx.home, "fix-runs")).filter(n => n.startsWith("auto-")).map(n => JSON.parse(readFileSync(join(ctx.home, "fix-runs", n, "summary.json"), "utf8")));
+  assert.ok(killed.some(s => s.status === "interrupted" && /next start/.test(s.reason)));
+});
+
+test("SIGKILL of every process in the run: the next start records it, frees its slot and removes both worktrees", async () => {
+  const ctx = setup();
+  const child = spawn(process.execPath, autoArgs(ctx), { env: ctx.env, stdio: "ignore" });
+  const agent = await waitFor(() => agentPid(ctx), "the agent");
+  const [run] = await waitFor(() => listRuns({ home: ctx.home }).length && listRuns({ home: ctx.home }), "the run");
+  const worker = run.state.pid;
+  const supervisor = Number(execFileSync("ps", ["-o", "ppid=", "-p", String(worker)], { encoding: "utf8" }).trim());
+  for (const p of [child.pid, supervisor, worker, agent]) process.kill(p, "SIGKILL");
+  await exited(child);
+  await waitFor(() => ![supervisor, worker, agent].some(pidAlive), "every process to die", 5000);
+  assert.deepEqual(slots(ctx), ["slot-1"], "nothing ran a handler");
+  assert.equal(worktrees(ctx).length, 2);
+  assert.equal(lastRun(ctx, "target.discovery-holdout-top1"), undefined);
+  const r = spawnSync(process.execPath, [AUTO, "--reap"], { env: ctx.env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /owner pid \d+ is gone; recorded as interrupted/);
+  assert.deepEqual(slots(ctx), []);
+  assert.equal(worktrees(ctx).length, 0);
+  assert.equal(registered(ctx), 0);
+  assert.equal(lastRun(ctx, "target.discovery-holdout-top1").verdict, "interrupted");
+  assert.equal(git(ctx.repo, "branch", "--list", "loop/fix-*"), "");
+});
+
+test("a second loop:auto exits 2 while the first holds the lock", async () => {
+  const ctx = setup();
+  const first = spawn(process.execPath, autoArgs(ctx), { env: ctx.env, stdio: "ignore" });
+  await waitFor(() => agentPid(ctx), "the agent");
+  const second = spawnSync(process.execPath, [AUTO, "--max", "1"], { env: ctx.env, encoding: "utf8" });
+  assert.equal(second.status, EXIT.broken);
+  assert.match(second.stderr, /auto is already running \(pid \d+/);
+  first.kill("SIGINT");
+  assert.equal((await exited(first))[0], EXIT.interrupted);
+});
