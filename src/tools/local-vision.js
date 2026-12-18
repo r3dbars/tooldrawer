@@ -1,6 +1,7 @@
 import { el, line, button, save, scrollSafe } from "./controls.js";
 import { infer, executionBlocked } from "./inference.js";
 import { control, modelTimer, reportError, setBackend } from "../ui/metrics.js";
+import { classifyError, errorStatus, mirrorReason } from "../telemetry/vocab.js";
 import { claim, keep, prepareEngine } from "./warm.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 
@@ -361,7 +362,8 @@ async function loadOCR(engine, tool, signal, prepared) {
         if (loading) {
           // The pinned copy failed. Record why, then try the library's own source.
           reportOnce("model_fetch", error, { tool, model_id: "ocr", backend: "wasm", attempt: 1, fallback: true });
-          load.mark("fallback", { tool, attempt: 2 });
+          load.mark("fallback", { tool, attempt: 2, fallback: true,
+            fallback_reason: mirrorReason(classifyError(error), errorStatus(error)) });
           marked.clear();
           marked.add("start");
           return loadLanguage(models.tesseract.base);

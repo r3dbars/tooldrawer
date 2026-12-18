@@ -64,7 +64,7 @@ Basic fields:
 | Envelope | `event`, `action`, `tool`, `client`, `surface`, `edition`, `visit`, `id`, `view_id`, `seq`, `elapsed_ms`, `missing_events`, `basic`, `debug` |
 | Device | `app_build`, `platform`, `device_class`, `browser`, `major`, `os_major`, `host_app`, `ram`, `cores`, `gpu`, `worker`, `isolated`, `touch`, `width` |
 | Runs and timings | `run`, `stage`, `problem`, `backend`, `gpu_vendor`, `execution`, `player`, `ms`, `load_ms`, `load_pct`, `first_ms`, `compute_ms`, `download_ms`, `init_ms`, `read_ms`, `import_ms`, `decode_ms`, `encode_ms`, `fetch_ms`, `verify_ms`, `session_ms`, `first_infer_ms`, `ttfb_ms`, `mount_ms` |
-| Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused`, `compact` |
+| Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused`, `compact`, `mirror_fallback`, `fallback_reason` |
 | Playback and pressure | `generation_pct`, `audio_s`, `stalls`, `stall_ms`, `rate_pct`, `position_s`, `direction`, `jump_s`, `blocked_ms`, `long_tasks`, `heap_pct`, `hidden` |
 | Errors and panels | `err_name`, `err_code`, `status`, `online`, `mode`, `handshake_ms`, `on` |
 | First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |
@@ -177,7 +177,7 @@ Read the gaps before the rates:
 * MCP discovery and activation join only within a session. A client that does not echo the signed session header gets a new session per request, so its activation rate reads low. Check `session_evidence` on `$mcp_*` events first.
 * Server activation and card activation are separate evidence. A host can offer a panel and never render it. Cards report only with a ticket, an accepted origin and basic diagnostics left on.
 * Result means a finished run, a first value or a started save. It does not prove that someone kept or read the result.
-* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample.
+* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. Both are optional, so older packages keep working.
 
 ### Return within seven days
 
@@ -307,6 +307,7 @@ One timeline per cold model load. See [Model loading](#model-loading) for each e
 | `cache` | `true` after `cache_hit`, `false` after `cache_miss` |
 | `attempt`, `fallback`, `bytes_mb`, `asset`, `transfer`, `tool`, `run` | When known. `bytes_mb` is the size of the model files the session loads, not the bytes downloaded: a compact Kokoro download and a cache read report the decoded size. Downloaded bytes are `transfer_kb` on Text to Speech runs, detailed only. |
 | `compact` | Kokoro on `ready`: which file served the model. `used` (the compact file downloaded and decoded), `cached` (browser storage, so nothing downloaded) or why the original downloaded: `off`, `download`, `hash`, `decode`, `size`, `memory`. `guard` comes only from older builds. Empty when the page has no verified delivery, such as a card without Web Crypto, and for the JavaScript Kokoro worker. |
+| `mirror_fallback`, `fallback_reason` | On `ready`: a download host failed and a backup host served the file, with why (see [Fallback reasons](#fallback-reasons)). On `fallback`: why the load moved to the CPU, a lighter model or a backup source. |
 | `err_name`, `err_code`, `status` | On `failed` |
 
 After `ready` only one `first_infer` is accepted. After `failed` or `cancelled` nothing more is sent. `failed` is sent once and is paired with a `td_error` at the load's stage.
@@ -424,10 +425,38 @@ An unknown stage becomes `ui`. For model failures the engine picks the stage fro
 | Host | `host_timeout`, `host_refused`, `host_unsupported`, `sandbox_blocked`, `download_blocked` |
 | Captions | `lookup_blocked`, `video_unavailable` |
 | Generic | `cancelled`, `busy`, `empty_input`, `too_large`, `permission_denied`, `security_error`, `not_supported`, `invalid_state`, `unknown` |
+| Local package | `invalid_input` |
 
 New codes are appended to the list. Keep the existing order.
 
 `classifyError` takes the first match: an HTTP status (`http_<code>`, `http_4xx`, `http_5xx`), an `err.code` that is already a fixed code, an AbortError that says "cancel", offline plus network wording, message rules, then name rules. Message rules cover the usual Chrome, Safari and Firefox wording for failed fetches, lost connections, DNS, certificates, blocked requests, failed module imports and JSON errors, plus WebGPU, Wasm memory, WebGL and session creation failures. Product code attaches fixed codes to its own validation errors (`bad_format`, `too_large`, `empty_input` and others) so they group without a message.
+
+### Fallback reasons
+
+A fallback is a load that switched to a backup and still worked: another download host, the original file instead of a compact one, the CPU instead of the GPU, or a lighter model. Each one says why with a fixed `fallback_reason` from `FALLBACK_REASONS` in [src/telemetry/fallback.js](../src/telemetry/fallback.js). That file has no imports. It is shared byte for byte with the local package (`scripts/sync-cli-shared.mjs`), so the website and the CLI use one list. Reasons are chosen from an error's fixed code and HTTP status, never its message.
+
+| Group | Reasons | Chosen by |
+| --- | --- | --- |
+| Download host | `mirror_http_4xx`, `mirror_http_5xx`, `mirror_timeout`, `mirror_network`, `mirror_blocked` | `mirrorReason(code, status)` |
+| Bytes | `hash_mismatch`, `size_mismatch`, `truncated`, `decompress_failed`, `decode_failed` | `mirrorReason` |
+| Session | `out_of_memory`, `session_failed` | `sessionReason(code)` |
+| GPU | `gpu_init_failed`, `gpu_oom`, `gpu_lost`, `gpu_runtime_error` | `gpuReason(code, running)`. `running` is true when the failure came during inference. |
+| Anything else | `other` | |
+
+Where each one is sent:
+
+| Fallback | Event | Fields |
+| --- | --- | --- |
+| Download host switch in verified delivery ([delivery.js](../src/tools/delivery.js)): Voice, Speech to Text, the Whisper speech worker, Cutout, Erase, Handwriting | `td_model_load` `ready` | `mirror_fallback: true`, `fallback_reason` (the first switch in the load). Voice and Speech to Text detailed run events also carry both. |
+| GPU to CPU retry in the shared engine | `td_model_load` `fallback` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The paired `td_error` keeps `err_code`. |
+| Grab's lighter segmenter after a failed session | `td_model_load` `fallback` | `fallback: true`, `fallback_reason` (`out_of_memory` or `session_failed`) |
+| OCR's pinned language file to the library's source | `td_model_load` `fallback` | `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_*` or a bytes reason). The paired `td_error` keeps `err_code`. |
+| Kokoro compact file to the original | `td_model_load` `ready` | `compact` (unchanged, see above) |
+| Missing WebGPU, WebGL 2 accelerator, opaque-card worker | `td_model_load` `fallback` | `err_name`, `err_code` (unchanged) |
+
+Both fields are basic. They are fixed labels from a short list, chosen from codes the basic `err_code` already reports, and they never carry a host name, URL, file name or message. Without them a field rise in mirror failures or GPU crashes would be invisible in default traffic, where most loads are reported.
+
+Delivery serializes into workers, so it cannot import `mirrorReason`. Its own `hostFailure` gives the same answers from status, code and error name, and [tests/delivery.test.mjs](../tests/delivery.test.mjs) checks the two agree.
 
 ### Names
 
@@ -488,7 +517,7 @@ Do not add stages together. Work in parallel can overlap.
 
 | Engine | `model_id`, backend | Stage sequence | Notes |
 | --- | --- | --- | --- |
-| Shared engine ([engine.js](../src/tools/engine.js)) for Voice, Speech to Text and the voice frame | `kokoro`, `kitten` or `moonshine`; `webgpu` or `wasm` | `start` → `fetch_start` → `fetch_done` → `cache_hit`/`cache_miss` → `session_created` → `ready` → `first_infer` | `fetch_start` ms is worker spawn and boot. `fetch_done` includes the library import from the CDN. A GPU failure that retries on CPU sends `fallback` with `backend: wasm`, `attempt: 2` on the same timer. A background warm-up from fully cached weights is timed but has no `first_infer`. Helper engines that split a long transcript are not timed. |
+| Shared engine ([engine.js](../src/tools/engine.js)) for Voice, Speech to Text and the voice frame | `kokoro`, `kitten` or `moonshine`; `webgpu` or `wasm` | `start` → `fetch_start` → `fetch_done` → `cache_hit`/`cache_miss` → `session_created` → `ready` → `first_infer` | `fetch_start` ms is worker spawn and boot. `fetch_done` includes the library import from the CDN. A GPU failure that retries on CPU sends `fallback` with `backend: wasm`, `attempt: 2` and a `gpu_*` `fallback_reason` on the same timer. A download host switch puts `mirror_fallback` and its `fallback_reason` on `ready`, also through the voice frame. A background warm-up from fully cached weights is timed but has no `first_infer`. Helper engines that split a long transcript are not timed. |
 | JavaScript Kokoro worker ([kokoro-js](../src/tools/kokoro-js/)) | `kokoro`, `javascript` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done` → `verify_done` → `decode_done` → `session_created` → `ready` → `first_infer` | Timed in the worker and forwarded unchanged. `fetch_done` carries `bytes_mb`, `status`, `cache`, `asset` and `transfer`. `verify_done` is the streaming SHA-256 time. `decode_done` is weight parsing. `session_created` is the wait for the tokenizer and dictionary. `fallback` means the WebGL 2 accelerator broke and the engine moved to CPU. Weights from the in-card retry map arrive as `cache_hit` with `transfer: cache`. A Q8 model rebuilt from cached weights is `cache_miss` with `transfer: cache`. The forwarder has its own budget of 120 per page. |
 | Kitten quick voices | `kitten`, `wasm` | `start`, `fetch_start`, `cache_hit`/`cache_miss`, `fetch_done`, `verify_done`, `session_created`, `ready`, `first_infer` | No abort signal, so no `cancelled`. |
 | Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. The load starts when a file is chosen or a recording starts, alongside reading, decoding or capture, so it has no `first_infer`. For a recording, `start` comes before `td_run_started`. |

@@ -107,6 +107,17 @@ Exit codes:
 
 Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }`.
 
+Commands that use model files add two fields to their `--json` result, including `cache prepare`:
+
+- `source`: where the largest model file came from. `cache` (already verified on disk), `compact-cache` (a decoded compact file on disk), `compact` (the compact file just downloaded and decoded) or `network` (the full file just downloaded).
+- `fallbacks`: each switch from one download path to the next, as `{ "from", "to", "reason" }`. `from` and `to` are `compact`, `mirror_gzip`, `mirror` or `origin`. `reason` is a fixed label from the shared list in `src/shared/fallback.js`, such as `mirror_http_5xx`, `mirror_network`, `mirror_timeout`, `hash_mismatch`, `size_mismatch`, `decompress_failed` or `decode_failed`. An empty list means the first path worked.
+
+```json
+{ "ok": true, "path": "subject.png", "source": "network", "fallbacks": [{ "from": "mirror_gzip", "to": "mirror", "reason": "mirror_http_5xx" }] }
+```
+
+When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Commands that use no model files (`convert-image`, `image-info`, `youtube`, `clean-audio`) add neither field.
+
 An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`, `extract`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`.
 
 Every tool command accepts `--offline`. It stops model downloads. `clean-audio`, `convert-image` and `image-info` never download anything. `youtube --offline` refuses URL lookups with `network_error` (exit `3`) and still parses pasted captions.
@@ -306,7 +317,7 @@ Local processes with the same cache directory take turns downloading each missin
 
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
 - **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
-- **Zero-egress R2 mirror**: missing weights download only from `https://models.tooldrawer.app/v1/<sha256>.bin(.gz)` (`MODEL_ORIGIN` in `packages/tooldrawer/src/core/assets.mjs`). There is no other upstream fallback. The pinned manifest is `packages/tooldrawer/src/shared/model-files.json`, a synced copy of the web app's `src/tools/model-files.json`. Every file's byte size and SHA-256 digest are verified before being atomically written to cache and loaded into ONNX Runtime or Tesseract.
+- **Zero-egress R2 mirror**: missing weights download only from `https://models.tooldrawer.app/v1/<sha256>.bin(.gz)` (`MODEL_ORIGIN` in `packages/tooldrawer/src/core/assets.mjs`). The only other upstream is OCR's language file, which falls back to the pinned jsDelivr copy (a `{ "from": "mirror", "to": "origin" }` entry in `fallbacks`). The pinned manifest is `packages/tooldrawer/src/shared/model-files.json`, a synced copy of the web app's `src/tools/model-files.json`. Every file's byte size and SHA-256 digest are verified before being atomically written to cache and loaded into ONNX Runtime or Tesseract.
 - **Offline runs**: pass `--offline` once weights are cached to guarantee zero network requests.
 - **Inspect or clear cache**: `tooldrawer cache status --json` (and `tooldrawer cache clear`).
 

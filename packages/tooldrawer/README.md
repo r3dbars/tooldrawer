@@ -210,9 +210,11 @@ the local MCP server to send one anonymous summary per tool attempt to
 https://tooldrawer.app/api/local-events. Remove the setting to stop.
 `--offline`, MCP offline requests and `DO_NOT_TRACK=1` suppress reporting.
 Reports include the command, CLI or MCP, recognized MCP client family, OS,
-package version, success, elapsed time, asset cache hits, network attempts,
-downloaded bytes and download time, and a coarse return band (`first`,
-`same_day`, `week`, `month`, `later`). For the band, reporting keeps only the
+package version, success, a fixed error code when a run fails (such as
+`http_503` or `invalid_input`), a fixed reason when a model download fell
+back to another path (such as `mirror_http_5xx`), elapsed time, asset cache
+hits, network attempts, downloaded bytes and download time, and a coarse
+return band (`first`, `same_day`, `week`, `month`, `later`). For the band, reporting keeps only the
 UTC day number of the last reported run in a `report-day` file in the cache
 directory; delete it at any time. They exclude arguments, file names,
 contents, output, raw client names and persistent identifiers. The endpoint

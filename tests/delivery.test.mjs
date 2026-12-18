@@ -179,14 +179,16 @@ test("optional stats record network wait, verification, size and mirror fallback
   assert.deepEqual(Buffer.from(await (await scope.fetch(url)).arrayBuffer()), data);
   assert.equal(calls, 2);
   assert.equal(stats.mirror_fallback, true);
+  assert.equal(stats.fallback_reason, "mirror_http_5xx");
   assert.equal(stats.transfer_kb, 4097);
   assert.ok(stats.download_ms >= 0 && stats.verify_ms > 0);
-  assert.equal(Object.keys(stats).sort().join(), "download_ms,mirror_fallback,transfer_kb,verify_ms");
+  assert.equal(Object.keys(stats).sort().join(), "download_ms,fallback_reason,mirror_fallback,transfer_kb,verify_ms");
 
   const clean = {};
   const direct = fixture(Buffer.from("voice"), () => new Response("voice"), clean);
   assert.equal(await (await direct.fetch(url)).text(), "voice");
   assert.equal(clean.mirror_fallback, undefined);
+  assert.equal(clean.fallback_reason, undefined);
   assert.equal(clean.transfer_kb, 5 / 1024);
 });
 
@@ -253,5 +255,67 @@ test("Handwriting weights are pinned with gzip copies on the mirror", async () =
     assert.equal(file.parts.length, Math.ceil(file.bytes / 4194304));
     assert.ok(file.gzip < file.bytes * 0.8);
     assert.equal(file.compact, undefined);
+  }
+});
+
+test("each host switch records a fixed reason from the injected failure", async () => {
+  const data = Buffer.from("small verified weights");
+  const cases = [
+    ["mirror_http_4xx", () => new Response("missing", { status: 404 })],
+    ["mirror_http_5xx", () => new Response("down", { status: 502 })],
+    ["mirror_network", () => { throw new TypeError("Failed to fetch https://example.com/secret-name"); }],
+    ["mirror_timeout", () => { throw new DOMException("The operation timed out.", "TimeoutError"); }],
+    ["mirror_timeout", () => { throw new DOMException("The operation was aborted.", "AbortError"); }],
+    ["hash_mismatch", () => new Response(Buffer.alloc(data.length, 1))],
+    ["truncated", () => new Response(data.subarray(0, 5))],
+    ["size_mismatch", () => new Response(Buffer.concat([data, Buffer.from("extra")]))],
+    ["other", () => { throw new RangeError("unexpected"); }],
+  ];
+  for (const [reason, fail] of cases) {
+    const stats = {};
+    let calls = 0;
+    const scope = fixture(data, () => ++calls === 1 ? fail() : new Response(data), stats);
+    assert.deepEqual(Buffer.from(await (await scope.fetch(url)).arrayBuffer()), data, reason);
+    assert.equal(calls, 2, reason);
+    assert.equal(stats.mirror_fallback, true, reason);
+    assert.equal(stats.fallback_reason, reason);
+  }
+});
+
+test("the first host failure names the switch, later ones do not overwrite it", async () => {
+  const data = Buffer.from("gzip mirror weights");
+  const stats = {};
+  const calls = [];
+  const scope = fixture(data, path => {
+    calls.push(path);
+    if (calls.length === 1) return new Response("gone", { status: 410 });
+    if (calls.length === 2) return new Response("down", { status: 503 });
+    return new Response(data);
+  }, stats, data.length);
+  assert.deepEqual(Buffer.from(await (await scope.fetch(url)).arrayBuffer()), data);
+  assert.equal(calls.length, 3);
+  assert.ok(calls[0].endsWith(".gz") && calls[2].startsWith("https://huggingface.co/"));
+  assert.equal(stats.fallback_reason, "mirror_http_4xx");
+});
+
+test("delivery's inline host reasons match the shared classifier", async () => {
+  const { mirrorReason, FALLBACK_REASONS } = await import("../src/telemetry/fallback.js");
+  const { classifyError } = await import("../src/telemetry/vocab.js");
+  const data = Buffer.from("parity");
+  const failures = [
+    () => new Response("x", { status: 403 }), () => new Response("x", { status: 500 }),
+    () => { throw new TypeError("Load failed"); }, () => { throw new DOMException("t", "TimeoutError"); },
+    () => new Response(Buffer.alloc(data.length)), () => new Response(data.subarray(0, 2)),
+  ];
+  for (const fail of failures) {
+    const stats = {};
+    let calls = 0, caught;
+    const scope = fixture(data, () => {
+      if (++calls > 1) return new Response(data);
+      try { return fail(); } catch (e) { caught = e; throw e; }
+    }, stats);
+    await (await scope.fetch(url)).arrayBuffer();
+    assert.ok(FALLBACK_REASONS.includes(stats.fallback_reason));
+    if (caught) assert.equal(stats.fallback_reason, mirrorReason(classifyError(caught)), caught.name);
   }
 });

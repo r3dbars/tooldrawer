@@ -1,4 +1,5 @@
 import { modelTimer, setBackend } from "../ui/metrics.js";
+import { FALLBACK_REASONS } from "../telemetry/vocab.js";
 
 // Model labels for telemetry (MODEL_IDS values). Unlisted types load as "other".
 export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "translate", "speaker-turns": "diarize" };
@@ -18,7 +19,9 @@ export async function timeModel(ctx, type, work) {
     ready = true;
     if (fetching) timer.mark("fetch_done", { tool });
     timer.mark("session_created", { tool });
-    timer.done({ tool });
+    // infer() leaves a download host switch's reason on the job.
+    const why = FALLBACK_REASONS.includes(ctx?.loadFallback) ? { mirror_fallback: true, fallback_reason: ctx.loadFallback } : {};
+    timer.done({ tool, ...why });
   });
   safe(() => {
     setBackend("wasm");
@@ -59,6 +62,7 @@ export async function timeModel(ctx, type, work) {
     throw e;
   } finally {
     if (status && ctx.status !== status) safe(() => (ctx.status = status));
+    safe(() => delete ctx.loadFallback);
     safe(() => (ctx.modelTimed = timedBefore));
   }
 }
@@ -172,6 +176,9 @@ export function workflowModels() {
             loaded = null;
             throw e;
           });
+          // A delivery host switch says why (a fixed FALLBACK_REASONS label).
+          const net = self.tdDelivery;
+          if (!prepare && net?.mirror_fallback) self.postMessage({ loaded: true, fallback_reason: net.fallback_reason || "other" });
         }
         if (prepare) return;
         stage = "model_infer";

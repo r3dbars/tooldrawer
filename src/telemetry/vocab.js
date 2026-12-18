@@ -54,6 +54,8 @@ export const ERROR_CODES = [
   // Appended. Keep the order above stable.
   "blocked_by_client", "module_load_failed",
   "webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable",
+  // Local package: a command's arguments or input were not usable.
+  "invalid_input",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.
@@ -117,6 +119,11 @@ export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "firs
 export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"];
 
 export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm", "imagination", "google", "microsoft", "other", "none"];
+
+// Why a load switched to a backup host, file or backend (`fallback_reason`).
+// Dependency-free and shared with the local package; re-exported unchanged.
+import { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason } from "./fallback.js";
+export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason };
 
 // Scrubbing lives in a dependency-free module; re-exported here unchanged.
 import { MAX_MSG, scrubMessage, isScrubbedMessage } from "./scrub.js";
