@@ -3,6 +3,7 @@ import { guides } from "../guides.js";
 import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
+import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
 
 const MAX_ORIGINS = 16;
 const encoder = new TextEncoder();
@@ -33,6 +34,31 @@ Or run individual tools directly with structured \`--json\` output:
 ${LOCAL_CLI_COMMANDS_BLOCK}
 \`\`\``;
 
+// Links an agent can write when nothing is connected. The page reads them in applyQueryPrefill
+// (src/ui/app.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
+const LINK_EXAMPLE_TEXT = "The red kite sailed over the dunes.";
+const LINK_VOICES = KOKORO_VOICES.map(voice => "`" + voice.id + "`").join(", ");
+const linkRules = site => `Percent-encode the text the way \`encodeURIComponent\` does. A space becomes \`%20\` and a new line \`%0A\`. To pick a narrator, add \`?voice=<id>\` before the \`#\`: ${LINK_VOICES}. Links under 2,000 characters are safest because some chat apps shorten longer ones. The page reads up to 8,000 characters of text. For longer text, link to ${site}/voice and ask the person to paste it. Text after the \`#\` stays in the browser and is not sent to ToolDrawer.`;
+const toolLinks = {
+  voice: site => `Link to \`${site}/voice#text=<percent-encoded text>\`. The page opens with the script ready to play. The person presses Play and can save a WAV.
+
+Example: ${site}/voice?voice=bm_george#text=${encodeURIComponent(LINK_EXAMPLE_TEXT)}
+
+${linkRules(site)}`,
+  youtube: site => `Link to \`${site}/youtube#youtube=<11-character video ID>\`. The page opens with the video ready. The person presses Get transcript.`,
+};
+
+const linkSection = site => `## Open a tool from a link
+
+With no connector and no terminal, give the person a link. It opens the tool in their browser with the input loaded. No account or install is needed.
+
+- [Read text aloud](${site}/voice): \`${site}/voice#text=<percent-encoded text>\` opens the script ready to play. The person presses Play and can save a WAV.
+- [YouTube transcript](${site}/youtube): \`${site}/youtube#youtube=<11-character video ID>\` opens the video ready. The person presses Get transcript.
+
+Example: ${site}/voice?voice=bm_george#text=${encodeURIComponent(LINK_EXAMPLE_TEXT)}
+
+${linkRules(site)}`;
+
 const AGENT_INDEX_HEAD = `# ToolDrawer
 
 > ${summary}
@@ -44,10 +70,6 @@ ${privacy}
 MCP endpoint (Streamable HTTP): ${HOSTED_MCP_URL}
 
 ${instructions}
-
-${LOCAL_CLI_SECTION}
-
-## Tools
 
 `;
 
@@ -108,7 +130,13 @@ function getAgentIndexEntry(site) {
     toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): \`${t.mcpToolName}\` · ${g.description}`;
   }
 
-  const text = `${AGENT_INDEX_HEAD}${toolLines}
+  const text = `${AGENT_INDEX_HEAD}${linkSection(site)}
+
+${LOCAL_CLI_SECTION}
+
+## Tools
+
+${toolLines}
 
 ## Reference
 
@@ -154,6 +182,8 @@ function renderToolMarkdown(tool, site, level) {
           : ""
       }\n`
     : "";
+  const link = toolLinks[id];
+  const linkBlock = link ? `\n${level}# Open from a link, with nothing installed\n\n${link(site)}\n` : "";
   return `${level} ${name} | ${g.linkText}
 
 ${g.description}
@@ -177,7 +207,7 @@ ${g.answer}
 ${level}# Use in chat
 
 ${level === "#" ? `Connect to ${HOSTED_MCP_URL}. ${call} See [input schemas](${site}/tools.json).\n\n${instructions}\n\n${privacy}` : call}
-${localSection}
+${linkBlock}${localSection}
 ${level}# Related tools
 
 ${related}

@@ -105,6 +105,7 @@ Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and
 - Privacy Policy: `https://tooldrawer.app/privacy`
 - Terms of Use: `https://tooldrawer.app/terms`
 - Agent index and complete reference at `/llms.txt` and `/llms-full.txt`
+- Links that open a tool with the input loaded, for agents with nothing connected: `/voice#text=<percent-encoded text>` and `/youtube#youtube=<video ID>`. The format is in `/llms.txt` and each tool's guide.
 - Markdown guides at each tool path plus `.md`, such as `/voice.md`. Request `Accept: text/markdown` on the tool URL for the same guide. HTML wins ties.
 - Experimental MCP discovery through `/.well-known/ai-catalog.json` and `/mcp/server-card`
 - Downloadable agent skill listed with its SHA-256 digest at `/.well-known/agent-skills/index.json`
