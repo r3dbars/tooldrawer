@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
+// The wrangler pinned in package.json, never a global one.
+const wrangler = fileURLToPath(new URL("../node_modules/.bin/wrangler", import.meta.url));
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 function requireState(ok, message) {
   if (!ok) throw new Error(message);
@@ -87,7 +89,7 @@ async function release() {
     "Remote main has moved. Stopping before deployment.");
   requireState(git("rev-parse", "HEAD") === sha && !git("status", "--porcelain"),
     "Working tree changed. Stopping before deployment.");
-  run("wrangler", "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha,
+  run(wrangler, "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha,
     "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on",
     ...(secrets ? ["--secrets-file", secrets] : []));
 
