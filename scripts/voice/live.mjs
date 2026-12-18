@@ -3,9 +3,9 @@
 import {readFileSync} from "node:fs";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
-import {inspectWav} from "./voice-wav.mjs";
+import {inspectWav} from "../voice-wav.mjs";
 
-const usage = "Use node scripts/voice-live.mjs DIRECTORY RELEASE_SHA APP_BUILD [--require-link]";
+const usage = "Use node scripts/voice/live.mjs DIRECTORY RELEASE_SHA APP_BUILD [--require-link]";
 
 // A misspelt or extra argument must never fall back to the check without links.
 export function liveArgs(argv) {

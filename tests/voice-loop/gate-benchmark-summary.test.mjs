@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { benchmarkSummary } from "../../scripts/voice-qa.mjs";
-import { gate, checkLatency, requiredPasses } from "../../scripts/voice-gate.mjs";
+import { benchmarkSummary } from "../../scripts/voice/qa.mjs";
+import { gate, checkLatency, requiredPasses } from "../../scripts/voice/gate.mjs";
 
 // Offline: receipts are built in memory and passed to the gate as JSON text.
 const HEAD = "fedcba9876543210fedcba9876543210fedcba98";

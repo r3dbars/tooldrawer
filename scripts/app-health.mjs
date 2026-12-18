@@ -1,5 +1,5 @@
 // Offline definitions for the live PostHog dashboards. Aggregate labels only.
-import { QA_WINDOWS, outsideQa } from "./voice-dashboard.mjs";
+import { QA_WINDOWS, outsideQa } from "./analytics/voice-dashboard.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { pathToFileURL } from "node:url";
 import { NOT_DEBUG_SQL } from "./posthog-scope.mjs";

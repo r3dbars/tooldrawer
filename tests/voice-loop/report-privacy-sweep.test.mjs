@@ -59,7 +59,9 @@ function window({ failing }) {
   return rows.map((r, i) => ({ ...r, uuid: id(), timestamp: new Date(T0 + 1000 * i).toISOString() }));
 }
 
-const fixture = () => ({ current: window({ failing: 12 }), baseline: window({ failing: 0 }) });
+// Built once; every case mutates its own structuredClone, so cases stay independent.
+const BASE = { current: window({ failing: 12 }), baseline: window({ failing: 0 }) };
+const fixture = () => structuredClone(BASE);
 const leaked = (r) => SECRET.test(JSON.stringify(r));
 
 test("the synthetic fixture reaches every section and advice branch, so a clean pass means something", () => {
@@ -83,34 +85,61 @@ const put = (row, key, value) => {
   else row.properties[key] = structuredClone(value);
 };
 
-test("private text in any projected property, in any shape and either window, never reaches the report", () => {
-  const failures = [];
-  for (const key of KEYS) for (const [form, value] of Object.entries(FORMS)) for (const where of ["current", "baseline", "both"]) {
+// Each report() call takes about 10 ms, so the full cross product (about 8,000 calls) is
+// opt-in with REPORT_LEAK_SWEEP=full. The default rotates deterministically so every key meets
+// every form, every key meets every window, and every event kind meets a string key.
+const FULL = process.env.REPORT_LEAK_SWEEP === "full";
+const WHERE = ["current", "baseline", "both"];
+
+// A throw would hide whether the report leaks, so a crash is a failure, not a skip.
+function sweep(cases) {
+  const leaks = [], crashes = [];
+  for (const [label, mutate] of cases) {
     const { current, baseline } = fixture();
-    if (where !== "baseline") for (const row of current) put(row, key, value);
-    if (where !== "current") for (const row of baseline) put(row, key, value);
+    mutate(current, baseline);
     let r;
-    try { r = report(current, baseline); } catch { continue; }
-    if (leaked(r)) failures.push(`${key} ${form} ${where}`);
+    try { r = report(current, baseline); } catch (err) { crashes.push(`${label}: ${err.message}`); continue; }
+    if (leaked(r)) leaks.push(label);
   }
-  assert.deepEqual(failures, []);
+  return { leaks, crashes, count: cases.length };
+}
+
+test("private text in any projected property, in any shape and either window, never reaches the report", () => {
+  const cases = [];
+  KEYS.forEach((key, k) => Object.entries(FORMS).forEach(([form, value], f) => {
+    for (const where of FULL ? WHERE : [WHERE[(k + f) % WHERE.length]])
+      cases.push([`${key} ${form} ${where}`, (current, baseline) => {
+        if (where !== "baseline") for (const row of current) put(row, key, value);
+        if (where !== "current") for (const row of baseline) put(row, key, value);
+      }]);
+  }));
+  // Five forms rotate through three windows, so each key is placed in every window.
+  for (const key of KEYS) for (const where of WHERE)
+    assert.ok(cases.some(([label]) => label.startsWith(key + " ") && label.endsWith(" " + where)), `${key} ${where}`);
+  const { leaks, crashes, count } = sweep(cases);
+  assert.equal(count, KEYS.length * Object.keys(FORMS).length * (FULL ? WHERE.length : 1));
+  assert.deepEqual(crashes, []);
+  assert.deepEqual(leaks, []);
 });
 
 test("private text on a single event of each kind never reaches the report or its advice", () => {
-  const failures = [];
-  const { current: template } = fixture();
+  const template = BASE.current;
   // One representative row per event name and action keeps the sweep bounded.
   const picks = [...new Map(template.map((row, i) => [row.event + "|" + row.properties.action + "|" + row.properties.outcome, i])).values()];
   // Numeric and boolean keys are swept in every shape above; here, the string-typed dimensions and ids.
   const strings = KEYS.filter((k) => !Object.hasOwn(eventSchema.numeric, k) && !eventSchema.binary.has(k));
-  for (const i of picks) for (const key of strings) {
-    const { current, baseline } = fixture();
-    put(current[i], key, FORMS.sentence);
-    let r;
-    try { r = report(current, baseline); } catch { continue; }
-    if (leaked(r)) failures.push(`${current[i].event}/${current[i].properties.action} ${key}`);
-  }
-  assert.deepEqual(failures, []);
+  // Default: each event kind gets one string key, rotating so each key lands on several event kinds.
+  const stride = FULL ? 1 : strings.length;
+  const cases = [];
+  picks.forEach((i, p) => strings.forEach((key, k) => {
+    if ((p + k) % stride) return;
+    const { event, properties: { action } } = template[i];
+    cases.push([`${event}/${action} ${key}`, (current) => put(current[i], key, FORMS.sentence)]);
+  }));
+  for (const key of strings) assert.ok(cases.filter(([label]) => label.endsWith(" " + key)).length >= (FULL ? picks.length : 5), key);
+  const { leaks, crashes } = sweep(cases);
+  assert.deepEqual(crashes, []);
+  assert.deepEqual(leaks, []);
 });
 
 test("unexpected properties, extra dimensions and row fields carrying private text are dropped", () => {

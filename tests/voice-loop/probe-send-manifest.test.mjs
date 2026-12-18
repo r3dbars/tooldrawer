@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sendProbe } from "../../scripts/voice-probe.mjs";
+import { sendProbe } from "../../scripts/voice/probe.mjs";
 
 const release = "a1".repeat(20);
 const other = "b2".repeat(20);

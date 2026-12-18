@@ -216,7 +216,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     }
     console.log(JSON.stringify(voiceDashboard({ qaWindows }), null, 2));
   } catch (err) {
-    console.error(err.message + "\nUsage: node scripts/voice-dashboard.mjs [--qa-window FROM/TO ...]");
+    console.error(err.message + "\nUsage: node scripts/analytics/voice-dashboard.mjs [--qa-window FROM/TO ...]");
     process.exitCode = 1;
   }
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { benchmarkSummary } from "../../scripts/voice-qa.mjs";
-import { gate, main, requiredPasses } from "../../scripts/voice-gate.mjs";
+import { benchmarkSummary } from "../../scripts/voice/qa.mjs";
+import { gate, main, requiredPasses } from "../../scripts/voice/gate.mjs";
 
 // Synthetic receipts only. Git state, file reads and the clock are injected.
 const HEAD = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";

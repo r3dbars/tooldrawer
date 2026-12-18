@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { benchmarkSummary } from "../../scripts/voice-qa.mjs";
-import { gate, main, requiredPasses, MAX_AGE_HOURS } from "../../scripts/voice-gate.mjs";
+import { benchmarkSummary } from "../../scripts/voice/qa.mjs";
+import { gate, main, requiredPasses, MAX_AGE_HOURS } from "../../scripts/voice/gate.mjs";
 
 // Receipt freshness only: synthetic receipts, an injected clock and injected Git state.
 const HEAD = "0123456789abcdef0123456789abcdef01234567";
@@ -115,7 +115,7 @@ test("stale and future receipts in one run are each reported once against their 
   assert.equal(both.out, "");
 });
 
-// voice-qa.mjs writes UTC with Z, so either reading it as UTC or rejecting it would be consistent.
+// scripts/voice/qa.mjs writes UTC with Z, so either reading it as UTC or rejecting it would be consistent.
 test("the verdict on a start time does not depend on the checker's time zone", () => {
   const saved = process.env.TZ;
   try {
