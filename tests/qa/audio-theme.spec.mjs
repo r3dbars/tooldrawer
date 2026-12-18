@@ -1,4 +1,5 @@
 import { test, expect } from "./fixture.mjs";
+import { standInRnnoise } from "./rnnoise-stand-in.mjs";
 
 // Computed colors only: each state is held still, so nothing races a timer.
 const rgb = locator => locator.evaluate(el => {
@@ -45,11 +46,7 @@ test("@transcribe @design Speech to Text progress stays neutral with a gold fill
 
 test("@clean-audio @design Audio Enhancer sample player keeps a neutral Play key and a gold needle in light and dark", async ({ page }) => {
   // Pass-through noise model: the colors under test do not depend on the real one.
-  await page.route(/^https:\/\/cdn\.jsdelivr\.net\/npm\/@shiguredo\/rnnoise-wasm@[^/]+\/dist\/rnnoise\.js$/, route => route.fulfill({
-    contentType: "text/javascript",
-    headers: { "access-control-allow-origin": "*" },
-    body: "export const Rnnoise = { load: async () => ({ frameSize: 480, createDenoiseState: () => ({ processFrame() {}, destroy() {} }) }) };",
-  }));
+  await standInRnnoise(page, "export const Rnnoise = { load: async () => ({ frameSize: 480, createDenoiseState: () => ({ processFrame() {}, destroy() {} }) }) };");
   await page.setViewportSize({ width: 900, height: 720 });
   await page.goto("/clean-audio");
   // Desktop artwork used to escape its tile, leaving a second, empty square.
