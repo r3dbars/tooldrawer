@@ -8,7 +8,7 @@
   "homepage": "https://tooldrawer.app",
   "repository": {
     "type": "git",
-    "url": "https://github.com/r3dbars/tooldrawer.git"
+    "url": "git+https://github.com/r3dbars/tooldrawer.git"
   },
   "keywords": [
     "ai",
@@ -30,7 +30,7 @@
     "no-api-key"
   ],
   "bin": {
-    "tooldrawer": "./bin/tooldrawer.mjs"
+    "tooldrawer": "bin/tooldrawer.mjs"
   },
   "exports": {
     ".": "./src/index.mjs",
