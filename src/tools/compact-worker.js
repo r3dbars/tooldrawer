@@ -85,7 +85,7 @@ export function compactWorker(delivered, pins, enlargeTiles) {
       // Whether every model file came from Cache Storage, for load telemetry.
       let fetched = false, compact;
       // Which file a delivered graph with a compact version holds, saved with
-      // the cache entry for a browser that cannot hash it again.
+      // its cache entry. A lossless compact file decodes to the original's bytes.
       const variant = "x-tooldrawer-variant";
       async function asset(file) {
         const url = "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file;
@@ -105,8 +105,10 @@ export function compactWorker(delivered, pins, enlargeTiles) {
               ok = pin.sha256.includes(digest);
             }
             if (ok) {
-              // Which file the model graph is: the digest says, else the note saved with it.
-              if (pin.decoded && file === path) compact = digest ? digest === pin.decoded : hit.headers.get(variant) === "compact";
+              // Which file the model graph is: the note saved with the entry says,
+              // else (an entry from an older build) its digest.
+              const said = hit.headers.get(variant);
+              if (pin.decoded && file === path && (said || digest)) compact = said ? said === "compact" : digest === pin.decoded;
               return new Response(bytes);
             }
             await cache.delete(url);
