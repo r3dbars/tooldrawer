@@ -3,6 +3,7 @@ import { el, button, line, save, select, scrollSafe } from "./controls.js";
 import { report, check, ordered, field, note, downloadBatch, pdfLib, markStage } from "./workflow-kit.js";
 import { infer } from "./inference.js";
 import { raster, png, scanFiles } from "./local-vision.js";
+import { detectTiled, canvasMaker } from "./face-tiles.js";
 import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
@@ -447,7 +448,7 @@ export async function images(ctx, files) {
         step = "model_infer";
         let found;
         try {
-          found = model.detect(original);
+          found = detectTiled(input => model.detect(input), original, { makeCanvas: canvasMaker });
         } catch (e) {
           modelFailed(e);
           throw e;
@@ -455,7 +456,7 @@ export async function images(ctx, files) {
         if (!inferred) t(() => timer.mark("first_infer", { tool: ctx.tool.id }));
         inferred = true;
         const boxes = found
-          .detections.map(({ boundingBox: b }) => [
+          .map((b) => [
             b.originX - b.width * 0.15,
             b.originY - b.height * 0.2,
             b.width * 1.3,

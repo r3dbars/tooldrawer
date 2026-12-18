@@ -155,6 +155,8 @@ test("Blur Faces bench pads detections the same way as the app", () => {
     const src = readFileSync(file, "utf8");
     for (const p of pad) assert.ok(src.includes(p), file + ": " + p);
   }
+  for (const file of ["src/tools/workflow-images.js", "scripts/bench/models.mjs"])
+    assert.ok(readFileSync(file, "utf8").includes("detectTiled("), file + " uses the shared tiled detection");
   // Spreadsheet and Missing Receipts score the app's own parsers on the OCR output.
   assert.deepEqual(tableRows({ text: "Item  Qty\nInk  2" }), [["Item", "Qty"], ["Ink", "2"]]);
   assert.deepEqual(receipt({ name: "r", text: "Harbor Paint Co\nDate 03/04/2026\nSubtotal 9.00\nTotal 9.72" }),
