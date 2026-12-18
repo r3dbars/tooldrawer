@@ -178,7 +178,11 @@ test("@voice @mcp @connectors ChatGPT iOS WebView delayed gesture expiry preserv
   await expect(frame.locator("#v-deckLeft")).toBeHidden();
   await expect.poll(async () => Number(await frame.locator("#v-wave").getAttribute("aria-valuenow"))).toBeGreaterThan(0.1);
   expect(await play.evaluate(() => window.__synthCalls)).toBe(1);
-  await expect.poll(() => playback().map(e => e.action)).toEqual(["blocked", "started"]);
+  // The 2 s clip can finish before this poll reads under load, so allow a
+  // trailing "ended" but require exactly one block followed by one start.
+  await expect.poll(() => playback().map(e => e.action).slice(0, 2)).toEqual(["blocked", "started"]);
+  expect(playback().filter(e => e.action === "blocked")).toHaveLength(1);
+  expect(playback().filter(e => e.action === "started")).toHaveLength(1);
   expect(playback()[1].run).toBe(playback()[0].run);
   expect(events.filter(e => e.event === "run_started")).toHaveLength(1);
 
