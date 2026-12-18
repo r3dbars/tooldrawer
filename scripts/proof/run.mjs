@@ -7,6 +7,7 @@
 //   npm run proof -- --mutate-only      only the mutation runs
 //   npm run proof -- --list [--json]    list proofs and their mutations
 //   npm run proof -- --timeout-min 20   per-run time limit (default 60)
+//   npm run proof -- --host m1mac ...   run on another computer over SSH (remote.mjs)
 //
 // Each run happens in its own process group (child.mjs), so a timeout kills the proof and anything
 // it started, even when it blocks. A mutation counts as caught only when it makes a check fail
@@ -227,9 +228,10 @@ function stampNow(d = new Date()) {
   return d.toISOString().replace(/[:]/g, "").replace(/\.\d+Z$/, "Z");
 }
 
-function markdown(report) {
+export function markdown(report) {
   const lines = ["# ToolDrawer proof run " + report.stamp, "",
-    "Commit `" + report.commit.slice(0, 12) + "`" + (report.dirty ? " with uncommitted changes" : "") + ". Overall: **" + report.verdict.toUpperCase() + "**.", "",
+    "Commit `" + report.commit.slice(0, 12) + "`" + (report.dirty ? " with uncommitted changes" : "") + (report.host && report.host !== "local" ? ", on host `" + report.host + "`" : "") +
+      ". Overall: **" + report.verdict.toUpperCase() + "**.", "",
     ...(report.skipped?.length ? ["Partial run: " + report.proofs.length + " of " + (report.proofs.length + report.skipped.length) + " proofs. Not run: " + report.skipped.join(", ") + ".", ""] : []),
     "| Proof | Result | Checks | Time | Mutations caught |", "| --- | --- | --- | --- | --- |"];
   for (const r of report.proofs) {
@@ -271,7 +273,14 @@ function parse(argv) {
   return o;
 }
 
+// Where this run happens: "local" on this Mac, or the label remote.mjs gives a fleet host.
+export function hostOf(env = process.env) {
+  const h = env.TOOLDRAWER_PROOF_HOST;
+  return h && /^[a-z0-9][a-z0-9-]{0,31}$/.test(h) ? h : "local";
+}
+
 export async function main(argv = process.argv.slice(2), { log = console.error, proofDir = PROOF_DIR, outBase = join(ROOT, "dist", "proof"), root = ROOT } = {}) {
+  if (argv.includes("--host")) return (await import("./remote.mjs")).remoteMain(argv, { log, outBase, loadProofs: () => loadProofs(proofDir), loopHome, markdown });
   let o, proofs;
   try { o = parse(argv); proofs = await loadProofs(proofDir); } catch (e) { log(e.message); return 2; }
   const known = new Set(proofs.map(p => p.id));
@@ -283,6 +292,9 @@ export async function main(argv = process.argv.slice(2), { log = console.error, 
   }
   const chosen = proofs.filter(p => (!o.only || o.only.includes(p.id)) && !o.skip.includes(p.id));
   if (!chosen.length) { log("No proofs to run."); return 2; }
+  const host = hostOf();
+  const stuck = chosen.filter(p => host !== "local" && (p.needs || []).some(n => n === "iphone" || n === "keychain"));
+  if (stuck.length) { log("Host " + host + " cannot run " + stuck.map(p => p.id + " (needs " + p.needs.join(", ") + ")").join(", ") + ": only this Mac has the phone and the Keychain."); return 2; }
 
   for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, onSignal);
   try { return await runAll(o, proofs, chosen, { log, outBase, root }); }
@@ -303,7 +315,8 @@ async function runAll(o, proofs, chosen, { log, outBase, root }) {
   const outRoot = join(outBase, stamp);
   mkdirSync(outRoot, { recursive: true });
   const report = { v: 1, stamp, started_at: new Date().toISOString(), commit: git(root, "rev-parse", "HEAD"),
-    dirty: !!git(root, "status", "--porcelain"),
+    dirty: !!git(root, "status", "--porcelain"), host: hostOf(),
+    machine: { os: os.platform(), arch: os.arch(), node: process.version, cpus: os.cpus().length },
     mode: o.mutateOnly ? "mutate-only" : o.mutate ? "proof+mutate" : "proof",
     skipped: proofs.filter(p => !chosen.includes(p)).map(p => p.id), proofs: [] };
   const timeoutMs = o.timeoutMin * 60000;
