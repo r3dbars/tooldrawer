@@ -270,6 +270,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Optional output WAV file path. Defaults to a unique file in TD_SPEECH_DIR or ~/Downloads/ToolDrawer."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         compact: z
           .boolean()
           .optional()
@@ -326,6 +330,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           voice,
           speed,
           outputPath: targetPath,
+          overwrite: Boolean(explicitOut && args.overwrite),
           compact,
           offline: args.offline,
           signal,
@@ -384,6 +389,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Optional output path to write the formatted transcript."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         format: z
           .enum(["json", "text", "srt", "vtt"])
           .optional()
@@ -407,6 +416,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const result = await transcribe({
           inputPath: args.inputPath,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           format: args.format,
           chunkSec: args.chunkSec,
           offline: args.offline,
@@ -436,6 +446,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Optional destination PNG path."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         background: z
           .string()
           .trim()
@@ -466,6 +480,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const result = await cutout({
           inputPath: args.inputPath,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           background: args.background,
           trim: args.trim,
           square: args.square,
@@ -496,6 +511,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Optional destination WAV path."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         shortenPauses: z
           .boolean()
           .optional()
@@ -521,6 +540,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const result = await cleanAudio({
           inputPath: args.inputPath,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           shortenPauses: args.shortenPauses,
           keepPauseMs: args.keepPauseMs,
           minPauseMs: args.minPauseMs,
@@ -550,6 +570,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Optional path to write the extracted text or JSON."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         offline: z
           .boolean()
           .optional()
@@ -563,6 +587,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         const result = await extractText({
           inputPath: args.inputPath,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           offline: args.offline,
           signal,
         });
@@ -595,6 +620,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Optional output path for the redacted PNG, PDF, or text file."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         terms: z
           .array(z.string().trim().min(1))
           .optional()
@@ -634,6 +663,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           inputPath: args.inputPath,
           text: args.text,
           outputPath: args.outputPath,
+          overwrite: args.overwrite,
           terms: args.terms,
           color: args.color,
           pad: args.pad,
@@ -677,6 +707,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Optional output file path to write the transcript."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         format: z
           .enum(["json", "text", "srt", "vtt"])
           .optional()
@@ -698,6 +732,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         paste: args.paste,
         pasteFile: args.pasteFile,
         outputPath: args.outputPath,
+        overwrite: args.overwrite,
         format: args.format,
         timestamps: args.timestamps,
         signal,
@@ -721,6 +756,10 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .min(1)
           .optional()
           .describe("Destination path; its extension sets the format when format is omitted. Default: <name>-converted.<ext> beside the input."),
+        overwrite: z
+          .boolean()
+          .optional()
+          .describe("Replace outputPath if a file already exists there (default false: refuse). Never replaces the input file."),
         format: z
           .enum(["jpeg", "png", "webp", "avif", "tiff", "gif"])
           .optional()
@@ -777,9 +816,48 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
   return server;
 }
 
+function describeFailure(err) {
+  return err instanceof Error ? err.stack || err.message : String(err);
+}
+
+// Keep a stray rejection from killing the session, log crashes to stderr (stdout
+// carries the protocol), and exit cleanly when the host closes stdin or stops us.
+export function installProcessHandlers(server, { proc = process, stdin = process.stdin } = {}) {
+  let stopping = false;
+  const log = (text) => {
+    try {
+      proc.stderr.write(`tooldrawer mcp: ${text}\n`);
+    } catch {
+      // stderr already closed; nothing else to do.
+    }
+  };
+  const shutdown = async (code) => {
+    if (stopping) return;
+    stopping = true;
+    const forced = setTimeout(() => proc.exit(code), 2000);
+    forced.unref?.();
+    await server.close().catch(() => {});
+    proc.exit(code);
+  };
+  const onRejection = (reason) => log(`unhandled rejection: ${describeFailure(reason)}`);
+  const onException = (err) => {
+    log(`uncaught exception: ${describeFailure(err)}`);
+    void shutdown(1);
+  };
+  const onStop = () => void shutdown(0);
+  proc.on("unhandledRejection", onRejection);
+  proc.on("uncaughtException", onException);
+  proc.on("SIGTERM", onStop);
+  proc.on("SIGINT", onStop);
+  stdin.on("end", onStop);
+  stdin.on("close", onStop);
+  return shutdown;
+}
+
 export async function startMcpServer(options = {}) {
   const server = createMcpServer(options);
   const transport = new StdioServerTransport();
+  installProcessHandlers(server);
   await server.connect(transport);
   return server;
 }

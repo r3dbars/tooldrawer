@@ -1,10 +1,10 @@
 // Image conversion, resizing, metadata removal and inspection with sharp.
 // No model, no network. Input bytes are read once and never leave the machine.
 import { readFile } from "node:fs/promises";
-import { extname, resolve } from "node:path";
+import { extname } from "node:path";
 import sharp from "sharp";
 import { inputError, unsupportedError } from "../core/errors.mjs";
-import { atomicWriteFile, ensureReadableFile, resolveOutputPath, sha256 } from "../core/io.mjs";
+import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
 
 export const IMAGE_FORMATS = Object.freeze(["jpeg", "png", "webp", "avif", "tiff", "gif"]);
 export const IMAGE_FITS = Object.freeze(["inside", "cover", "contain", "fill"]);
@@ -187,6 +187,7 @@ export async function convertImage({
   quality,
   background,
   keepMetadata = false,
+  overwrite = false,
   signal,
   onProgress,
 } = {}) {
@@ -229,13 +230,10 @@ export async function convertImage({
     throw inputError(`quality applies to jpeg, webp, avif and tiff, not ${target}.`);
   }
 
-  const outPath = resolveOutputPath(absInput, outputPath, EXTENSIONS[target], "-converted");
-  if (resolve(outPath) === absInput) {
-    throw inputError(
-      "The output path is the input file.",
-      "Write to a new path so the original stays as it was until you have checked the copy.",
-    );
-  }
+  const outPath = await assertOutputPathAllowed(resolveOutputPath(absInput, outputPath, EXTENSIONS[target], "-converted"), {
+    overwrite,
+    inputPaths: [absInput],
+  });
 
   const frames = meta.pages ?? 1;
   const animated = frames > 1 && ANIMATED_OUTPUTS.has(target);
@@ -284,7 +282,7 @@ export async function convertImage({
     throw new Error(`Metadata removal failed: ${leftover.join(", ")} remained. Nothing was written.`);
   }
 
-  await atomicWriteFile(outPath, output);
+  await writeOutputFile(outPath, output, { overwrite, inputPaths: [absInput] });
   emit(onProgress, "write", "Saved", 1);
   const outHeight = animated && outMeta.pageHeight ? outMeta.pageHeight : outMeta.height;
   return {

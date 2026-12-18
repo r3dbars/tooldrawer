@@ -83,6 +83,7 @@ npx -y tooldrawer image-info photo.webp --json
   ```
 - **Predictable exit codes:** `0` ok, `1` runtime error, `2` invalid input, `3` network/offline cache miss, `4` unsupported format/environment.
 - **Offline mode:** Pass `--offline` on model-backed commands to fail immediately rather than downloading uncached weights.
+- **No silent overwrites:** A command refuses to replace a file that already exists at its output path (exit code `2`) unless you pass `--overwrite`. In MCP, pass `overwrite: true` with `outputPath`. No tool ever writes over its own input file, even with `--overwrite`, including through a symlink or hard link.
 
 ---
 
@@ -194,7 +195,7 @@ const web = await convertImage({ inputPath: "photo.jpg", format: "webp", width: 
 To add a tool, change shared files, bump the version or publish, follow [Maintaining the package](https://github.com/r3dbars/tooldrawer/blob/dev/docs/agent-cli.md#maintaining-the-package). In short:
 
 - Add the tool in `src/tools/`, `src/catalog.mjs`, `src/cli.mjs`, `src/mcp-server.mjs`, `src/core/prepare.mjs` and `src/index.mjs`.
-- Never edit `src/shared/`. Run `node scripts/sync-cli-shared.mjs` from the repo root.
+- Never edit `src/shared/`. Its files are generated copies of the web app's sources, listed in `scripts/sync-cli-shared.mjs`; hand edits are overwritten and fail the drift check. Edit the source file, then run `node scripts/sync-cli-shared.mjs` from the repo root.
 - Run `node scripts/sync-cli-shared.mjs --check` and `npm test --prefix packages/tooldrawer`. The root `npm run check` does not run them.
 - Publishing to npm is a release. Only the owner may ask for it.
 

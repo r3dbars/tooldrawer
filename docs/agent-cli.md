@@ -105,6 +105,8 @@ Exit codes:
 
 Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }`.
 
+No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. No command writes over its own input file, even through a symlink or hard link.
+
 ## The 6 local apps (7 MCP tools)
 
 The published 0.5.0 stdio MCP server exposes nine tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.

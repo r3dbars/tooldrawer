@@ -1,7 +1,7 @@
 import * as ort from "onnxruntime-node";
 import { dictionary } from "cmu-pronouncing-dictionary";
 import { fetchAsset } from "../core/assets.mjs";
-import { atomicWriteFile, sha256, resolveOutputPath } from "../core/io.mjs";
+import { assertOutputPathAllowed, sha256, resolveOutputPath, writeOutputFile } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { phonemes, groups } from "../shared/english.js";
 import { encodeWav } from "../shared/encode-wav.js";
@@ -264,18 +264,19 @@ export async function speak(opts = {}) {
     throw inputError("Options must be an object with a non-empty text field.");
   }
 
-  const { outputPath, ...synthesisOpts } = opts;
+  const { outputPath, overwrite = false, ...synthesisOpts } = opts;
   if (outputPath !== undefined && outputPath !== null && typeof outputPath !== "string") {
     throw inputError("outputPath must be a string.", "Provide a file path such as ./speech.wav.");
   }
   const trimmedOutput = typeof outputPath === "string" ? outputPath.trim() : "";
 
+  if (trimmedOutput) await assertOutputPathAllowed(trimmedOutput, { overwrite });
   const result = await speakToBuffer(synthesisOpts);
   synthesisOpts.signal?.throwIfAborted();
 
   const defaultName = `${result.voice.slice(3)}-${result.sha256.slice(0, 8)}.wav`;
   const outPath = resolveOutputPath(null, trimmedOutput || defaultName, "wav", "");
-  await atomicWriteFile(outPath, result.buffer);
+  await writeOutputFile(outPath, result.buffer, { overwrite });
 
   return {
     tool: "speak",

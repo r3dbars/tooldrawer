@@ -1,5 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
-import { atomicWriteFile, ensureReadableFile, sha256 } from "../core/io.mjs";
+import { ensureReadableFile, sha256, writeOutputFile } from "../core/io.mjs";
 import { EXIT_CODES, ToolError, inputError, networkError } from "../core/errors.mjs";
 import { validVideoId, videoUrl, youtubeId } from "../shared/youtube-url.js";
 import { subtitles } from "../shared/formats.js";
@@ -660,6 +660,7 @@ export async function youtubeTranscript({
   outputPath,
   format = "json",
   timestamps = true,
+  overwrite = false,
   fetchFn = fetch,
   signal,
 } = {}) {
@@ -797,7 +798,7 @@ export async function youtubeTranscript({
         ) + "\n";
     }
     const buffer = Buffer.from(serialized, "utf8");
-    writtenPath = await atomicWriteFile(outputPath, buffer);
+    writtenPath = await writeOutputFile(outputPath, buffer, { overwrite, inputPaths: [pasteFile] });
     bytes = buffer.byteLength;
     hash = sha256(buffer);
   }
