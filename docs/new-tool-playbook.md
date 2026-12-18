@@ -8,7 +8,7 @@ You see a new local model, try it in an afternoon and want a working tool soon a
 
 - [ ] Run the model on one synthetic input in a browser and get a real result.
 
-**What exists.** The browser benchmark loads public models in a fresh Chrome and grades them on synthetic fixtures. The groups are `voice`, `transcribe`, `ocr`, `cutout` and `cleanup`, defined in [scripts/bench/run.mjs](../scripts/bench/run.mjs). Each candidate is a small adapter in [scripts/bench/models.mjs](../scripts/bench/models.mjs). Fixtures live in [scripts/bench/fixtures.mjs](../scripts/bench/fixtures.mjs). Throwaway trials go in `prototypes/` or `experiments/`. See [docs/model-benchmarks.md](model-benchmarks.md) and [docs/model-benchmark-audit.md](model-benchmark-audit.md).
+**What exists.** The browser benchmark loads public models in a fresh Chrome and grades them on synthetic fixtures. The groups are `voice`, `transcribe`, `ocr`, `cutout` and `cleanup`, defined in [scripts/bench/run.mjs](../scripts/bench/run.mjs). Each candidate is a small adapter in [scripts/bench/models.mjs](../scripts/bench/models.mjs). Fixtures live in [scripts/bench/fixtures.mjs](../scripts/bench/fixtures.mjs). Keep throwaway trials in a local folder outside Git. See [docs/model-benchmarks.md](model-benchmarks.md) and [docs/model-benchmark-audit.md](model-benchmark-audit.md).
 
 **Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, add a group to `groups` in `scripts/bench/run.mjs` and a fixture.
 

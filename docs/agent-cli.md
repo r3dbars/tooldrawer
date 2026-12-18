@@ -76,7 +76,7 @@ Then replace `npx -y tooldrawer mcp` with:
 node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
 ```
 
-`local/speech/` is a separate stdio proof for Text to Speech only (`text_to_speech`, `open_speech`, with the review player). See [its README](../local/speech/README.md). New CLI tools go in `packages/tooldrawer`, not there.
+New CLI tools go in `packages/tooldrawer`.
 
 > If you only want remote tool discovery and browser handoff links instead of local execution, connect the hosted Streamable HTTP endpoint `https://tooldrawer.app/mcp` (for example `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`).
 
