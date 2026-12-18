@@ -1581,7 +1581,12 @@ export async function collect(request, env, ctx, card = false) {
     } catch {
       /* Never block a report. */
     }
-    return new Response(null, { status: 202, headers });
+    // HTTP 202 is not a null-body status; return a minimal JSON body instead of
+    // an empty 0-byte body so Chromium (issue 371021302) does not emit spurious
+    // Network.loadingFailed / net::ERR_ABORTED on empty Cache-Control: no-store
+    // 202 responses. The client drains the body to EOF with arrayBuffer().
+    headers["Content-Type"] = "application/json";
+    return new Response("{}", { status: 202, headers });
   } catch {
     return reject(env, ctx, card, "schema", 400, headers);
   }

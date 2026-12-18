@@ -175,11 +175,16 @@ function flush(keepalive = false) {
       // Retry explicit pre-ingest refusals. An ambiguous network failure
       // might already have reached the Worker, so never replay that batch.
       const failed = () => { if (active === visit) lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0); };
+      // Drain every collector reply to EOF (never body.cancel(), which causes
+      // Chromium to emit Network.loadingFailed / net::ERR_ABORTED, and never
+      // leave a Cache-Control: no-store 202 body unconsumed in Blink's pipe).
+      const drain = (r) => r?.arrayBuffer?.().catch(() => {});
       send(keepalive).then(async response => {
         // A refusal before ingest is safe to resend: once soon, and once more
         // after the rate window has moved on if the collector is still busy.
         for (const wait of [1500, 15000 + Math.random() * 5000]) {
           if (![429,503].includes(response.status) || (wait > 1500 && response.status !== 429)) break;
+          await drain(response);
           await new Promise(resolve => setTimeout(resolve, wait));
           if (active !== visit || !consentCurrent() || (ticket && panelTicket !== ticket)) return;
           response = await send(false);
@@ -189,6 +194,7 @@ function flush(keepalive = false) {
           if (ticket) rejectPanelTicket(ticket);
           else if (active === visit) collectorBlocked = true;
           failed();
+          await drain(response);
           return;
         }
         if (!response.ok) failed();
@@ -196,6 +202,7 @@ function flush(keepalive = false) {
           const n = response.headers?.get("X-Accepted-Events");
           if (n != null && +n < batch.length) lost += batch.length - n;
         }
+        await drain(response);
       }).catch(failed);
     }
   } catch {
