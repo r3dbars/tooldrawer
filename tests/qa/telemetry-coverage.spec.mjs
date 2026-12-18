@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { serveModels, routeModels } from "../../scripts/bench/mcp-perf-serve.mjs";
-import { checkAllowlist, judgeWeb, pickTools, report, writeMatrix, writeScores } from "../../scripts/qa/telemetry-coverage.mjs";
+import { judgeWeb, pickTools, report, writeMatrix, writeScores } from "../../scripts/qa/telemetry-coverage.mjs";
 
 // Telemetry coverage: open every live tool on the website in a real browser, run its own sample,
 // capture what the page sends to /api/events at the default (basic) level, and judge it against
@@ -169,7 +169,6 @@ async function settled(events, id, timeout) {
 }
 
 test("@coverage every live tool's sample sends the full basic event set", async ({ context }) => {
-  checkAllowlist();
   test.setTimeout(TOOLS.length * 360_000 + 60_000);
   let models;
   if (process.env.QA_MODEL_CACHE === "1") {

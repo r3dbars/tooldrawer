@@ -21,7 +21,7 @@ import { LOCAL_TOOLS } from "../../packages/tooldrawer/src/catalog.mjs";
 import { PREPARE_TARGETS } from "../../packages/tooldrawer/src/core/prepare.mjs";
 import { validLocalEvent } from "../../src/worker/local-events.js";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
-import { checkAllowlist, judgeCli, report, writeMatrix, writeScores } from "./telemetry-coverage.mjs";
+import { judgeCli, report, writeMatrix, writeScores } from "./telemetry-coverage.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const BIN = join(ROOT, "packages/tooldrawer/bin/tooldrawer.mjs");
@@ -41,7 +41,6 @@ if (unknown.length) {
   process.exit(2);
 }
 
-checkAllowlist();
 const work = mkdtempSync(join(tmpdir(), "td-cli-coverage-"));
 const out = name => join(work, name);
 const example = name => join(ROOT, "public/examples", name);

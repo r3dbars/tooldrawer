@@ -75,7 +75,12 @@ test("CLI rows may name the model and library that ran, and every label the pack
   assert.deepEqual(modelIdentity("tesseract", "eng.traineddata.gz", "cache").model_variant, "q8");
   assert.deepEqual(modelIdentity("super-resolution-10", "super-resolution-10.onnx", "network").model_variant, "fp32");
   assert.equal(modelIdentity("nope", "x.onnx", "cache"), undefined);
-  assert.ok(bundledRnnoise().model_rev);
+  // RNNoise: the same labels the website sends for Clean Audio (src/telemetry/model-labels.js).
+  const { SOURCE_REVS, RUNTIME_LABELS } = await import("../src/telemetry/model-labels.js");
+  assert.deepEqual(bundledRnnoise(), { model_rev: SOURCE_REVS["@shiguredo/rnnoise-wasm@2025.1.5"], model_variant: "bundled",
+    runtime: RUNTIME_LABELS["@shiguredo/rnnoise-wasm@2025.1.5"], bytes: 0 });
+  const { bytes, ...rnnoise } = bundledRnnoise();
+  assert.ok(validLocalEvent({...sample, tool:"clean-audio", ...rnnoise}));
 
   const named = {...sample, model_rev:"kokoro-82m-v1-0-onnx-1939ad2", model_variant:"q8", runtime:"ort-node-1-24-3"};
   assert.ok(validLocalEvent(named));

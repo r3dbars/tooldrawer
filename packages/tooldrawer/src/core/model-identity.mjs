@@ -9,7 +9,8 @@ import manifest from "../shared/model-files.json" with { type: "json" };
 //   model_rev      <manifest key slug>-<first 7 hex of the pinned revision>,
 //                  or of the file's SHA-256 when the entry has no revision
 //   model_variant  q8 for quantized weights and Tesseract's integer file,
-//                  compact for a decoded compact Kokoro download, else fp32
+//                  compact for a decoded compact Kokoro download, bundled for
+//                  RNNoise's weights compiled into its package, else fp32
 //   runtime        <library>-<version> of the pinned inference package
 
 const LABEL = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -56,10 +57,11 @@ export function modelIdentity(key, fileName, source) {
 }
 
 // RNNoise ships its weights inside the pinned package, so the package version
-// pins the weights too (the website names them the same way).
+// pins the weights too (the website names them the same way: rnnoise-weights-<version>, bundled).
 export function bundledRnnoise() {
   const version = pinned("@shiguredo/rnnoise-wasm");
-  return clean({ model_rev: version ? label("rnnoise-weights-" + slug(version)) : undefined, runtime: RUNTIMES.rnnoise, bytes: 0 });
+  return clean({ model_rev: version ? label("rnnoise-weights-" + slug(version)) : undefined, model_variant: "bundled",
+    runtime: RUNTIMES.rnnoise, bytes: 0 });
 }
 
 // Every label this package can send, for the collector's test.

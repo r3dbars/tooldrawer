@@ -6,8 +6,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { validEvent } from "../src/worker/observability.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { ALLOWLIST, CLI_ITEMS, IDENTITY, MODEL_ITEMS, RUN_RESULTS, SUCCESS, WEB_ITEMS, checkAllowlist, judgeCli, judgeWeb,
-  liveTools, pickTools, usesModel } from "../scripts/qa/telemetry-coverage.mjs";
+import * as coverage from "../scripts/qa/telemetry-coverage.mjs";
+import { CLI_ITEMS, IDENTITY, MODEL_ITEMS, RUN_RESULTS, SUCCESS, WEB_ITEMS, judgeCli, judgeWeb, liveTools, pickTools, usesModel } from "../scripts/qa/telemetry-coverage.mjs";
 
 const visit = randomUUID(), view_id = randomUUID();
 let seq = 0;
@@ -105,13 +105,27 @@ test("model-free tools come from the catalog and skip only the model items", () 
   for (const item of MODEL_ITEMS) assert.equal(row.items[item], "exempt");
 });
 
-test("the allowlist holds model identity fields for named tools only", () => {
-  assert.ok(checkAllowlist());
-  for (const [key, fields] of Object.entries(ALLOWLIST)) for (const f of fields) assert.ok(IDENTITY.includes(f), key + "/" + f);
-  assert.throws(() => checkAllowlist({ transcribe: ["ttfv"] }), /identity/);
-  assert.throws(() => checkAllowlist({ "not-a-tool": ["model_rev"] }), /unknown/);
-  assert.throws(() => checkAllowlist({ "cli.nope": ["runtime"] }), /unknown/);
-  assert.ok(checkAllowlist({ "cli.speak": ["runtime"], voice: ["model_variant"] }));
+test("there is no allowlist: a missing identity label is a gap for every model tool and command", () => {
+  assert.equal("ALLOWLIST" in coverage, false);
+  assert.equal("checkAllowlist" in coverage, false);
+  for (const tool of liveTools().filter(usesModel)) {
+    for (const item of IDENTITY) {
+      const events = complete().map(e => e.event === "model_load" ? { ...e, tool: tool.id, [item]: undefined } : { ...e, tool: tool.id });
+      const row = judgeWeb(tool, events);
+      assert.equal(row.items[item], "missing", tool.id + "/" + item);
+      assert.ok(row.gaps.includes(item), tool.id + "/" + item);
+      assert.equal(judgeWeb(tool, events.map(e => e.event === "model_load" ? { ...e, [item]: "other" } : e)).items[item], "missing");
+    }
+  }
+  const cli = { tool: "clean-audio", version: "0.6.0", surface: "cli", agent: "terminal", os: "darwin", hits: 0, attempts: 0, bytes: 0,
+    download_ms: 0, ok: true, ms: 900, model_rev: "rnnoise-weights-2025-1-5", model_variant: "bundled", runtime: "rnnoise-2025-1-5" };
+  assert.deepEqual(judgeCli("clean-audio", { rows: [cli], valid: true, status: 204, exit: 0, model: true }).gaps, []);
+  for (const item of IDENTITY) {
+    const { [item]: _, ...unnamed } = cli;
+    assert.deepEqual(judgeCli("clean-audio", { rows: [unnamed], valid: true, status: 204, exit: 0, model: true }).gaps, [item]);
+  }
+  for (const verdicts of [judgeWeb(transcribe, complete()), judgeWeb(youtube, complete())])
+    for (const v of Object.values(verdicts.items)) assert.ok(["ok", "missing", "invalid", "exempt"].includes(v), v);
 });
 
 test("--tools picks live tools and refuses unknown ids", () => {
