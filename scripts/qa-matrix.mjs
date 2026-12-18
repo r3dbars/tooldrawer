@@ -1,5 +1,6 @@
 // Report only bounded synthetic evidence. Never forward titles, requests, traces or errors.
 import { randomUUID } from "node:crypto";
+import { validQaRun } from "../src/telemetry/qa-run.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
@@ -9,7 +10,8 @@ const tools = new Set(TOOLS_CATALOG.map(t=>t.id));
 const statusOf = (spec, test) => {
   if (test.status === "flaky") return "flaky";
   if (test.status === "skipped") return "skipped";
-  if (test.results?.length !== 1) return "blocked";
+  if (!test.results?.length) return "blocked";
+  if (test.results.length > 1) return test.results.at(-1).status === "passed" ? "flaky" : "failed";
   return spec.ok && test.status === "expected" && test.results[0].status === "passed" ? "passed" : "failed";
 };
 const duration = n => Number.isFinite(n) && n >= 0 ? { duration_ms: Math.min(Math.round(n),86400000) } : {};
@@ -19,7 +21,8 @@ function scenario(title) {
   if (/globalPrivacyControl|Global Privacy Control/.test(title)) return "gpc";
   if (/@error\b|forced failure|blocked model|unreadable/.test(title) && !/every control/.test(title)) return "error";
   if (/every control|every .*control/.test(title)) return "controls";
-  if (/basic|off switch/.test(title)) return "basic";
+  if (/privacy page keeps|card switch stops|(?:website|web|card|telemetry the) off switch (?:stops|sends)/i.test(title)) return "off";
+  if (/basic/.test(title)) return "basic";
   if (/export|WAV|TXT|save/.test(title)) return "export";
   return "journey";
 }
@@ -69,7 +72,7 @@ export function fullMatrix(report, plan) {
   }
   for (const tool of tools) for (const qa_surface of ["web","panel"]) {
     if (!matrix.rows.some(row=>row.tool===tool && [qa_surface,"both"].includes(row.qa_surface)
-      && !["dnt","gpc","error"].includes(row.qa_case))) {
+      && row.qa_status==="passed" && !["dnt","gpc","off","error"].includes(row.qa_case))) {
       matrix.rows.push({tool,qa_case:"missing",qa_status:"blocked",qa_surface});
     }
   }
@@ -116,11 +119,13 @@ export function hourlyMatrix(report) {
   });
   return {rows};
 }
-export function eventsFor({rows,controls=[]},qa_suite,qa_build,qa_target) {
+// qa_run is the runner's QA run id when it has one (src/telemetry/qa-run.js), so
+// these receipts join the audit events that run sent; otherwise a fresh UUID.
+export function eventsFor({rows,controls=[]},qa_suite,qa_build,qa_target,run) {
   if (!rows.length || !["browser","hourly","protocol","stdio","quick","repeat","gpu","baseline","candidate","followup"].includes(qa_suite) ||
     !["mac_arm64","linux_arm64"].includes(qa_target) || !/^([a-f0-9]{40}|\d{1,4}\.\d{1,4}\.\d{1,4})$/.test(qa_build))
     throw Error("Invalid QA manifest");
-  const qa_run=randomUUID();
+  const qa_run=validQaRun(run)?run:randomUUID();
   const event=(name,fields)=>({uuid:randomUUID(),event:"tooldrawer_qa_"+name,properties:{
     distinct_id:qa_run,$process_person_profile:false,$geoip_disable:true,release:"local",synthetic:true,
     qa_run,qa_target,qa_build,qa_suite,...fields}});
@@ -150,7 +155,9 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   if (suite==="followup") matrix.controls=matrix.controls.filter(c=>c.observed);
   const target=process.platform==="darwin"?"mac_arm64":"linux_arm64";
   if (process.arch!=="arm64" || !["darwin","linux"].includes(process.platform)) throw Error("Unconfigured QA device");
-  const events=eventsFor(matrix,suite,build,target);
+  // A Playwright report keeps the run in config.metadata (tests/qa/playwright.config.mjs).
+  const reported=["protocol","stdio"].includes(suite)?undefined:JSON.parse(raw).config?.metadata?.qa_run;
+  const events=eventsFor(matrix,suite,build,target,validQaRun(reported)?reported:process.env.QA_RUN);
   writeFileSync(output,JSON.stringify(events,null,2)+"\n",{mode:0o600,flag:"wx"});
   console.log(JSON.stringify(events.at(-1).properties));
   if (flag==="--publish") await post(events);

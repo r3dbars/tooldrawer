@@ -4,10 +4,10 @@
 //
 //   import { loadCatalog, createDrawer, bestMatch, matchTool, ASKS } from './drawer.js';
 //   const drawer = createDrawer(mountEl, { onOpen: ({ id, name }) => story.openTool({ id, name }) });
-//   drawer.start();   // the self-typing search ("audio", "photo", "pdf") until the visitor touches it
+//   drawer.start();   // the self-typing search ("audio", "photo", "youtube") until the visitor touches it
 //   drawer.stop();
 //   await drawer.ready;   // true once the real catalog and drawer.css are in (the box stays hidden until the CSS is)
-//   await bestMatch('blur the faces in this photo');   // { id: 'blur-faces', name: 'Blur Faces' }; null for 'hi there'
+//   await bestMatch('enlarge this photo');   // { id: 'upscale', name: 'Image Upscaler' }; null for 'hi there'
 //   matchTool(tools, text)   // the same match over a catalog you pass in
 //
 // createDrawer links drawer.css (next to this file) itself unless the page already has.
@@ -19,26 +19,20 @@ import { rank } from './rank.js';
 
 // The five tools the story shows first carry a gold dot, as in the rest of the page.
 const FEATURED = ['voice', 'transcribe', 'clean-audio', 'cutout', 'upscale'];
-const CHIPS = [['audio', 'Audio'], ['photo', 'Photos'], ['pdf', 'PDF'], ['video', 'Video']];
-const WORDS = ['audio', 'photo', 'pdf'];
+const CHIPS = [['audio', 'Audio'], ['photo', 'Photos'], ['youtube', 'YouTube']];
+const WORDS = ['audio', 'photo', 'youtube'];
 // The self-typing search, in ms.
 const TYPING = { first: 1400, key: 90, hold: 2200, erase: 40, next: 900 };
 
 // Things to ask an AI that has ToolDrawer. Each names a real tool id, and bestMatch on
 // the text finds that same tool. tests/live-panel.test.mjs checks that each id opens.
 export const ASKS = [
-  { text: 'Use ToolDrawer to blur the faces in this photo.', tool: 'blur-faces' },
-  { text: 'Use ToolDrawer to make this PDF searchable.', tool: 'searchable-pdf' },
-  { text: 'Use ToolDrawer to bleep the swearing in this clip.', tool: 'bleep' },
-  { text: 'Use ToolDrawer to redact the names in this contract.', tool: 'redact' },
-  { text: 'Use ToolDrawer to turn these receipts into a spreadsheet.', tool: 'spreadsheet' },
+  { text: 'Use ToolDrawer to read my script aloud.', tool: 'voice' },
+  { text: 'Use ToolDrawer to transcribe my recording.', tool: 'transcribe' },
+  { text: 'Use ToolDrawer to remove the background from my photo.', tool: 'cutout' },
+  { text: 'Use ToolDrawer to remove background noise from my recording.', tool: 'clean-audio' },
+  { text: 'Use ToolDrawer to enlarge this photo.', tool: 'upscale' },
   { text: 'Use ToolDrawer to transcribe this YouTube video.', tool: 'youtube' },
-  { text: 'Use ToolDrawer to read my handwritten notes.', tool: 'handwriting' },
-  { text: 'Use ToolDrawer to add captions to this video.', tool: 'caption' },
-  { text: 'Use ToolDrawer to copy the text from this screenshot.', tool: 'extract' },
-  { text: 'Use ToolDrawer to straighten this whiteboard photo.', tool: 'whiteboard' },
-  { text: 'Use ToolDrawer to erase the leash from this photo.', tool: 'erase' },
-  { text: 'Use ToolDrawer to show who said what in this interview.', tool: 'speaker-turns' },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -131,7 +125,10 @@ export function matchTool(tools, text) {
   const q = String(text || '').slice(0, 200).replace(TAIL, ' ').replace(LEAD, '').replace(/\s+/g, ' ').trim();
   const ws = [...new Set(words(q))].slice(0, 8);
   if (!ws.length) return null;
-  const direct = rank(tools, q)[0];
+  const whole = rank(tools, q);
+  // A job no tool can finish (PDF to Word) opens nothing, even if one word matches a tool.
+  if (whole.boundary) return null;
+  const direct = whole[0];
   if (direct && ws.some((w) => owns(direct, w))) return direct;
   for (let n = ws.length; n > 0; n--) {
     for (let k = 0; k + n <= ws.length; k++) {
@@ -241,7 +238,10 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
   function apply(value, user, slide = true) {
     const q = value.trim();
     // A longer request that no tool matches in full still lights up to three suggestions.
-    const found = q ? rank(tools, q, { suggest: true }) : tools;
+    const ranked = q ? rank(tools, q, { suggest: true }) : tools;
+    // A job no tool can finish lights up only a related tool, and says why.
+    const limit = ranked.boundary;
+    const found = limit ? tools.filter((t) => limit.instead.includes(t.id)) : ranked;
     const hit = new Set(found);
     const next = q ? [...found, ...tools.filter((t) => !hit.has(t))] : tools.slice();
     hits = found.length;
@@ -253,7 +253,7 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
       b.classList.toggle('is-top', !!q && i === 0 && hits > 0);
     });
     count.textContent = !tools.length ? 'Loading tools…' : !q ? tools.length + ' tools'
-      : hits === 0 ? 'No matches' : found.suggested ? (hits === 1 ? '1 suggestion' : hits + ' suggestions')
+      : limit ? 'No tool for this' : hits === 0 ? 'No matches' : found.suggested ? (hits === 1 ? '1 suggestion' : hits + ' suggestions')
       : hits === 1 ? '1 match' : hits + ' matches';
     const pressed = q.toLowerCase();
     for (const c of chips) c.setAttribute('aria-pressed', String(c.dataset.q === pressed));
@@ -263,7 +263,7 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
     if (user) {
       clearTimeout(announceT);
       announceT = setTimeout(() => {
-        status.textContent = !q ? tools.length + ' tools' : hits ? count.textContent + '. ' + next[0].name + ' first.' : 'No matching tools. Try “audio” or “photo”.';
+        status.textContent = !q ? tools.length + ' tools' : limit ? limit.message : hits ? count.textContent + '. ' + next[0].name + ' first.' : 'No matching tools. Try “audio” or “photo”.';
       }, 450);
     }
   }

@@ -2,7 +2,7 @@
 import markup from "./add-modal.html" with { type: "text" };
 import { control, reportError } from "./metrics.js";
 import { closest } from "./closest.js";
-import { HOSTED_MCP_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
+import { HOSTED_MCP_URL, SETUP, AGENT_COMMANDS, FILE_PRIVACY, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
 
 const MCP_NAME = "tooldrawer";
 function moveThumb(seg, noAnim = false, thumbEl) {
@@ -65,9 +65,9 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     hostPanel.innerHTML = `
       <a class="hw-btn primary wide" style="margin-top:12px" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener noreferrer" data-open-host data-td-control="extras.add_open_${modalHost}">${escapeHtml(h.action)} ${OUT_ICON}</a>
       <p class="step-tx" role="status"></p>
-      <p class="step-tx" style="margin-top:12px"><span>${escapeHtml(h.steps.join(" "))}</span></p>
+      <ol class="add-steps">${h.steps.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
       <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(h.phone)}</span></p>
-      <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(firstRun(modalHost, toolById(state.activeTab), { mention: false }))}</span></p>`;
+      <p class="step-tx add-first"><b>Then try it</b><span>${escapeHtml(firstRun(modalHost, toolById(state.activeTab), { mention: false }))}</span></p>`;
     hostStatusEl = hostPanel.querySelector('[role="status"]');
   }
 
@@ -76,12 +76,12 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     staticRendered = true;
     const url = HOSTED_MCP_URL;
     mcpUrlText.textContent = url;
-    document.getElementById("connectorPrivacy").textContent = PRIVACY_TIP;
+    document.getElementById("connectorPrivacy").textContent = FILE_PRIVACY + " " + PRIVACY_TIP;
 
     document.getElementById("lnkLmstudio").href =
       `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url }))}`;
 
-    cliList.innerHTML = CLI_COMMANDS
+    cliList.innerHTML = AGENT_COMMANDS
       .map(
         (c) => `
         <div class="cli-row">
@@ -125,6 +125,14 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     void btn.offsetWidth;
     btn.classList.add("done");
     btn._t = setTimeout(() => btn.classList.remove("done"), 1800);
+  }
+
+  // The Copy keys change their own label; this tells a screen reader the same thing once.
+  const copiedEl = document.getElementById("addCopied");
+  function announceCopied(text) {
+    if (!copiedEl) return;
+    copiedEl.textContent = "";
+    requestAnimationFrame(() => { copiedEl.textContent = text; });
   }
 
   function focusables() {
@@ -206,13 +214,14 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
       if (copyBtn) {
         const id = copyBtn.dataset.copy;
         const url = HOSTED_MCP_URL;
-        const text = id === "mcp" ? url : CLI_COMMANDS.find((c) => c.id === id)?.cmd;
+        const text = id === "mcp" ? url : AGENT_COMMANDS.find((c) => c.id === id)?.cmd;
         if (!text) return;
         // Slot 0 is the URL, 1 and up are the command-line rows in order.
-        const slot = { index: id === "mcp" ? 0 : 1 + CLI_COMMANDS.findIndex((c) => c.id === id) };
+        const slot = { index: id === "mcp" ? 0 : 1 + AGENT_COMMANDS.findIndex((c) => c.id === id) };
         control(id === "mcp" ? "extras.add_copy_url" : "extras.add_copy_cli", slot);
         if (await copyText(text)) {
           flashCopied(copyBtn);
+          announceCopied(id === "mcp" ? "URL copied." : "Command copied.");
           if (hostStatusEl) hostStatusEl.textContent = "";
         } else {
           control("extras.add_copy_blocked", slot);

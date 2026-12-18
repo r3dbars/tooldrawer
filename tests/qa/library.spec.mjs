@@ -64,20 +64,21 @@ for (const focused of [true, false]) {
           hostCapabilities: { updateModelContext: { text: {} } }, hostContext: {},
         }});
         else if (method === "ui/notifications/initialized") post({ method: "ui/notifications/tool-result", params: result });
-        else if (method === "ui/update-model-context") window.sent.push(params);
+        else // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       });
       frame.srcdoc = html;
     }, { html: ui.text, result });
     const app = page.frameLocator("iframe"), main = app.getByRole("main");
     await expect(main).toHaveAttribute("data-panel", "home");
-    await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : TOOL_REGISTRY.length);
+    await expect(main.locator(".lib-open")).toHaveCount(focused ? directoryIds.length : 6);
     const icon = main.locator(".lib-open img").first();
     await expect(icon).toHaveAttribute("src", /\/art\/flat\/[^/]+\.svg$/);
     await expect.poll(() => icon.evaluate(el => el.naturalWidth)).toBe(180);
     await expect(main.getByRole("button", { name: "Favorite Text to Speech", exact: true })).toHaveCount(focused ? 0 : 1);
     await expect(main.locator(".lib-open strong").nth(0)).toHaveText(focused ? "Turn a recording into text" : "Make a voiceover from a script");
-    await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Remove a photo background");
-    await expect(main.locator(".lib-open strong").nth(2)).toHaveText(focused ? "Hide private details before sharing" : "Clean up a noisy recording");
+    await expect(main.locator(".lib-open strong").nth(1)).toHaveText(focused ? "Turn receipts into a spreadsheet" : "Turn a recording into text");
+    await expect(main.locator(".lib-open strong").nth(2)).toHaveText(focused ? "Hide private details before sharing" : "Remove a photo background");
     await expect(main).toContainText("No extra subscription");
     for (const width of [320, 728]) {
       await page.setViewportSize({ width, height: 800 });
@@ -85,11 +86,17 @@ for (const focused of [true, false]) {
       await page.screenshot({ path: test.info().outputPath("library-" + width + ".png") });
     }
     const search = main.getByRole("searchbox");
+    if (!focused) {
+      expect(await main.locator(".lib-star").evaluateAll(items => items.map(b => b.dataset.pin)))
+        .toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
+      await search.fill("spreadsheet");
+      await expect(main.locator('[data-pin="spreadsheet"]')).toBeVisible();
+    }
     await search.fill(focused ? "receipts to CSV" : "make a voiceover");
     await expect(main.locator(".lib-open")).toHaveCount(1);
     await expect(main.locator(".lib-open")).toContainText(focused ? "Editable CSV" : "8 voices · WAV");
     await search.fill("voice memo");
-    await main.getByRole("button", { name: "Favorite Transcribe" }).click();
+    await main.getByRole("button", { name: "Favorite Speech to Text" }).click();
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
     await expect(search).toHaveValue("");
     await search.fill("voice memo");

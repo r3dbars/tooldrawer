@@ -1,8 +1,10 @@
 // Serialized into dedicated workers. Keep the libraries' original Cache Storage
 // keys, so switching hosts never invalidates previously downloaded models.
 // Optional stats accumulate download_ms (network wait), verify_ms, transfer_kb
-// and mirror_fallback across downloads. A file with a compact entry also sets
-// stats.compact to "used" or the reason it fell back to the original file.
+// and mirror_fallback across downloads. A host switch also sets
+// stats.fallback_reason to why the first one happened (a FALLBACK_REASONS
+// value). A file with a compact entry also sets stats.compact to "used" or the
+// reason it fell back to the original file.
 // decode is the compact decoder, or a string naming why compact files are off.
 export function installDelivery(lock, scope, stats, fromCache, decode) {
   let storage;
@@ -296,6 +298,18 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     }
   }
 
+  // Why a host failed, as a FALLBACK_REASONS label (src/telemetry/fallback.js
+  // mirrorReason gives the same answers). Reads only status, code and name.
+  function hostFailure(error) {
+    const status = Number.isInteger(error?.status) ? error.status : 0, code = error?.code;
+    if (status >= 500) return "mirror_http_5xx";
+    if (status >= 400) return "mirror_http_4xx";
+    if (code === "hash_mismatch" || code === "size_mismatch" || code === "truncated") return code;
+    if (code === "timeout" || error?.name === "AbortError" || error?.name === "TimeoutError") return "mirror_timeout";
+    if (error?.name === "TypeError" || error?.name === "NetworkError") return "mirror_network";
+    return "other";
+  }
+
   // The failure worth reporting when every host fails: bad bytes outrank
   // a network or HTTP error. Ties keep the latest.
   function severity(error) {
@@ -305,7 +319,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
   // Each host gets 12 s for its headers. Four attempts (gzip, original,
   // source and one retry) stay inside the engine's 60 s stall limit.
   async function transfer(file, targets, reuse, signal, retryLast = true) {
-    let worst;
+    let worst, failure;
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i], last = i === targets.length - 1;
       for (let attempt = 0; ; attempt++) {
@@ -314,6 +328,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
           return await attemptTarget(file, target, reuse && i === 0 && !attempt, signal, () => { retry = true; });
         } catch (error) {
           if (stopped(signal)) throw stopped(signal);
+          failure = error;
           if (!worst || severity(error) >= severity(worst)) worst = error;
           // The last host may have failed briefly. Try it once more, then give up.
           if (!last || !retryLast || !retry || attempt) break;
@@ -322,7 +337,10 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
         }
       }
       if (last) throw worst;
-      if (stats) stats.mirror_fallback = true;
+      if (stats) {
+        stats.mirror_fallback = true;
+        stats.fallback_reason ??= hostFailure(failure);
+      }
     }
   }
 

@@ -15,18 +15,8 @@ function ensureSearchData() {
   if (tools) return Promise.resolve(tools);
   if (!searchDataP) {
     const src = dialog.dataset.src;
-    searchDataP = (src ? import(src) : Promise.resolve({ tools: [], symbols: "" }))
-      .then(({ tools: loaded, symbols }) => {
-        if (symbols) {
-          const defs = document.querySelector("body > svg defs");
-          if (defs) {
-            const tpl = document.createElement("template");
-            tpl.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg">${symbols}</svg>`;
-            for (const sym of [...tpl.content.firstChild.children]) {
-              if (!document.getElementById(sym.id)) defs.append(sym);
-            }
-          }
-        }
+    searchDataP = (src ? import(src) : Promise.resolve({ tools: [] }))
+      .then(({ tools: loaded }) => {
         tools = loaded || [];
         return tools;
       })
@@ -82,8 +72,12 @@ function render() {
     ensureSearchData().then(() => { if (dialog.open) render(); });
     return;
   }
-  const list = rank(tools, input.value, { suggest: true });
-  hint.hidden = !list.suggested;
+  const found = rank(tools, input.value, { suggest: true });
+  // A job no tool can finish says so, then offers any related tool.
+  const limit = found.boundary;
+  const list = limit ? tools.filter(t => limit.instead.includes(t.id)) : found;
+  hint.textContent = limit ? limit.message : "Suggested tools";
+  hint.hidden = !limit && !list.suggested;
   results.replaceChildren(...list.map(tool => {
     const link = document.createElement("a");
     link.href = tool.path;
@@ -106,7 +100,12 @@ function render() {
   results.scrollTop = 0;
   if (list.length) {
     select(0);
-    if (list.suggested) status.textContent = "Suggested tools. " + status.textContent;
+    if (limit) status.textContent = limit.message + " " + status.textContent;
+    else if (list.suggested) status.textContent = "Suggested tools. " + status.textContent;
+  }
+  else if (limit) {
+    results.textContent = "";
+    status.textContent = limit.message;
   }
   else status.textContent = results.textContent = "No matching tools. Try “audio” or “image”.";
 }
@@ -234,7 +233,7 @@ function checkHash() {
 window.addEventListener("hashchange", checkHash);
 checkHash();
 
-// Featured tool shortcuts below the chat: which card, never the link itself.
+// Featured tool shortcuts in the hero: which card, never the link itself.
 document.querySelector(".tool-shortcuts")?.addEventListener("click", e => {
   if (!e.isTrusted) return;
   const card = e.target.closest?.("a[data-tool-card]");

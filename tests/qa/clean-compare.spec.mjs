@@ -109,6 +109,8 @@ test("@clean-audio switching Original and Cleaned keeps the heard moment and eac
   await expect(get("Cleaned")).toHaveAttribute("aria-pressed", "true", { timeout: 60_000 });
   await expect(get("Original")).toHaveAttribute("aria-pressed", "false");
   await expect(get("Save clean WAV")).toBeEnabled();
+  // Focus was on the page body, so it lands on Play once the result is usable.
+  await expect(get("Play")).toBeFocused();
   await settled();
   expect(await audio.evaluate(a => a.duration)).toBeCloseTo(8, 2);
 
@@ -247,6 +249,21 @@ test("@clean-audio a sample result survives a stray file, and Start over cleans 
   await settled();
   const replacedOriginal = pcm(await download(page, get("Save original WAV"), /^original\.wav$/));
   expect(worst(replacedOriginal, Array.from(next.samples, s => exported(s, 1)))).toBeLessThanOrEqual(1);
+});
+
+test("@clean-audio a finished result leaves keyboard focus where the person put it", async ({ page }) => {
+  await standInModel(page);
+  await page.goto("/clean-audio");
+  const { studio, get } = studioOf(page);
+  const home = page.getByRole("link", { name: "ToolDrawer home" });
+  await home.focus();
+  await studio.locator('input[type="file"]').setInputFiles({ name: "hallway-note.wav", mimeType: "audio/wav", buffer: recording(1, 7).buffer });
+  await expect(get("Save clean WAV")).toBeEnabled({ timeout: 60_000 });
+  // The run is over once nothing in the studio is inert.
+  await expect(get("Play")).toBeVisible();
+  await expect(studio.locator("[inert]")).toHaveCount(0);
+  await expect(home).toBeFocused();
+  await expect(get("Play")).not.toBeFocused();
 });
 
 test("@clean-audio a silent result warns before export and the warning clears on reset", async ({ page }) => {

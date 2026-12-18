@@ -169,3 +169,126 @@ test("tolerates empty and malformed input", () => {
   assert.deepEqual(regressions(undefined, null).regressions, []);
   assert.equal(regressions([null, {}, { properties: 3 }], []).compared, 0);
 });
+
+// Cohorts: web and panel runs sliced by the labels basic diagnostics carry.
+import { COHORT_KEYS, LABEL } from "../scripts/loop/contracts.mjs";
+import { COHORT_DIMENSIONS, COHORT_SPECS } from "../scripts/analytics/regressions.mjs";
+import { columns } from "../scripts/analytics/export.mjs";
+import { BASIC_FIELD_SET } from "../src/telemetry/basic.js";
+import { eventSchema } from "../src/worker/observability.js";
+
+const iphone = { host_app: "claude_ios", platform: "ios", device_class: "iphone", os_major: 18, browser: "safari", client: "claude" };
+const laptop = { host_app: "browser", platform: "mac", device_class: "computer", os_major: 15, browser: "chrome" };
+
+test("cohort dimensions are COHORT_KEYS that the export carries and the schema accepts", () => {
+  for (const d of COHORT_DIMENSIONS) {
+    assert.ok(COHORT_KEYS.includes(d), d);
+    assert.ok(columns.includes(d), d + " missing from the export");
+    assert.ok(Object.hasOwn(eventSchema.options, d) || Object.hasOwn(eventSchema.numeric, d), d);
+  }
+  // Every dimension but model is in basic diagnostics, which are on by default.
+  assert.deepEqual(COHORT_DIMENSIONS.filter((d) => !BASIC_FIELD_SET.has(d)), ["model"]);
+  for (const spec of COHORT_SPECS) assert.ok(spec.length <= 2 && spec.every((d) => d === "tool" || COHORT_DIMENSIONS.includes(d)), spec.join());
+});
+
+test("finds a failure rise confined to one host app that the tool-wide rate hides", () => {
+  // Panel runs for caption mix two hosts. Only claude_ios fails more often.
+  const desktop = { surface: "panel", ...laptop, host_app: "claude_desktop", client: "claude" };
+  const baseline = [
+    ...runs(4900, desktop),
+    ...runs(100, { ...desktop, action: "failed" }),
+    ...runs(190, { surface: "panel", ...iphone }),
+    ...runs(10, { surface: "panel", ...iphone, action: "failed" }),
+  ];
+  const current = [
+    ...runs(4900, desktop),
+    ...runs(100, { ...desktop, action: "failed" }),
+    ...runs(170, { surface: "panel", ...iphone }),
+    ...runs(30, { surface: "panel", ...iphone, action: "failed", problem: "compile", backend: "wasm" }),
+  ];
+  const report = regressions(current, baseline);
+  // 2.1% → 2.5% overall is within noise for the tool, so the tool-wide view misses it.
+  assert.deepEqual(report.regressions, []);
+  const top = report.cohorts.regressions;
+  assert.ok(top.length >= 1);
+  // claude_ios, ios 18, iphone and safari slice out the same runs: one entry, the rest aliases,
+  // led by the tool-scoped host cohort.
+  assert.equal(top.length, 1);
+  assert.deepEqual(top[0].cohort, { tool: "caption", host_app: "claude_ios" });
+  assert.deepEqual(top[0].dimensions, ["tool", "host_app"]);
+  for (const alias of [{ host_app: "claude_ios" }, { platform: "ios" }, { tool: "caption", device_class: "iphone" }])
+    assert.ok(top[0].aliases.some((c) => JSON.stringify(c) === JSON.stringify(alias)), JSON.stringify(alias));
+  // ios × 18 holds every iOS run, so it is a repeat of platform ios, not an alias.
+  assert.ok(!top[0].aliases.some((c) => "os_major" in c));
+  for (const c of top[0].aliases) for (const [k, v] of Object.entries(c)) assert.ok(COHORT_KEYS.includes(k) && LABEL.test(v));
+  for (const f of top) {
+    assert.equal(f.kind, "failed");
+    assert.deepEqual(f.current, { runs: 200, count: 30, rate: 0.15, distinct_groups: 20 });
+    assert.ok(f.lowerBound > 0 && f.lowerBound < f.increase && f.increase < f.upperBound);
+    for (const [k, v] of Object.entries(f.cohort)) assert.ok(COHORT_KEYS.includes(k) && LABEL.test(v), k + "=" + v);
+    assert.match(f.advice, /synthetic input/);
+    assert.doesNotMatch(f.advice, /visitor-/);
+  }
+  // Ranked by lower bound, then a stable order.
+  for (let i = 1; i < top.length; i++) assert.ok(top[i - 1].lowerBound >= top[i].lowerBound);
+  // Laptop cohorts did not move.
+  assert.ok(![...top, ...report.cohorts.watch].some((f) => f.cohort.host_app === "claude_desktop" || f.cohort.device_class === "computer"));
+  assert.ok(report.cohorts.tests >= report.cohorts.compared);
+  assert.doesNotMatch(JSON.stringify(report), /visitor-|"u-\d/);
+});
+
+test("a cohort that holds every run of its parent is a repeat, not a second finding", () => {
+  // Every caption run is on one host, so tool × host_app repeats tool × surface.
+  const baseline = [...runs(195, laptop), ...runs(5, { ...laptop, action: "failed" })];
+  const current = [...runs(160, laptop), ...runs(40, { ...laptop, action: "failed" })];
+  const report = regressions(current, baseline);
+  assert.equal(report.regressions.length, 1);
+  assert.deepEqual(report.regressions[0].cohort, { tool: "caption", surface: "web" });
+  assert.deepEqual(report.cohorts.regressions, []);
+  assert.equal(report.cohorts.compared, 0);
+  assert.ok(report.cohorts.repeats > 0);
+});
+
+test("cohorts keep the minimums, drop unknown labels and cap their output", () => {
+  // Too few runs per host in one window.
+  const small = regressions(
+    [...runs(20, { ...iphone, action: "failed" }), ...runs(200, laptop)],
+    [...runs(20, iphone), ...runs(200, laptop)],
+  );
+  assert.ok(!small.cohorts.regressions.some((f) => f.cohort.host_app === "claude_ios"));
+  // Values outside the schema or the label rule never become a cohort.
+  const odd = { host_app: "Someone's iPhone", platform: "ios", device_class: "iphone", os_major: 1000, browser: "safari" };
+  const report = regressions(
+    [...runs(100, { ...odd, tool: "redact" }), ...runs(100, { ...odd, tool: "redact", action: "failed" }), ...runs(200, { tool: "redact", ...laptop })],
+    [...runs(200, { ...odd, tool: "redact" }), ...runs(200, { tool: "redact", ...laptop })],
+  );
+  const all = [...report.cohorts.regressions, ...report.cohorts.watch];
+  assert.ok(all.length);
+  assert.ok(all.every((f) => f.cohort.host_app !== "Someone's iPhone" && f.cohort.os_major !== "1000"));
+  const capped = regressions(
+    [...runs(100, { ...odd, tool: "redact" }), ...runs(100, { ...odd, tool: "redact", action: "failed" }), ...runs(200, { tool: "redact", ...laptop })],
+    [...runs(200, { ...odd, tool: "redact" }), ...runs(200, { tool: "redact", ...laptop })],
+    { maxCohorts: 1 },
+  );
+  assert.equal(capped.cohorts.regressions.length, 1);
+  assert.equal(capped.cohorts.capped, Math.max(0, report.cohorts.regressions.length - 1) + Math.max(0, report.cohorts.watch.length - 1));
+  // Basic events send os_major as a number, connector rows as text: the same cohort.
+  const asText = (rows) => rows.map((e) => ({ ...e, properties: { ...e.properties, os_major: String(e.properties.os_major) } }));
+  const older = runs(200, { surface: "panel", ...iphone, os_major: 17 });
+  const cur = [...runs(160, { surface: "panel", ...iphone }), ...runs(40, { surface: "panel", ...iphone, action: "failed" }), ...runs(400, { surface: "panel", ...laptop }), ...older];
+  const base = [...runs(195, { surface: "panel", ...iphone }), ...runs(5, { surface: "panel", ...iphone, action: "failed" }), ...runs(400, { surface: "panel", ...laptop }), ...older];
+  const strip = (r) => JSON.stringify(r).replace(/"u-\d+"/g, "");
+  assert.equal(strip(regressions(asText(cur), asText(base)).cohorts), strip(regressions(cur, base).cohorts));
+  assert.ok(regressions(cur, base).cohorts.regressions.some((f) => f.cohort.os_major === "18" && f.cohort.platform === "ios"));
+});
+
+test("test traffic stays out of every cohort", () => {
+  const baseline = [...runs(195, iphone), ...runs(5, { ...iphone, action: "failed" }), ...runs(200, laptop)];
+  const clean = [...runs(195, iphone), ...runs(5, { ...iphone, action: "failed" }), ...runs(200, laptop)];
+  const qa = runs(300, { ...iphone, action: "failed" }).map((e) => ({ ...e, timestamp: "2026-12-14T21:32:00Z" }));
+  const debug = runs(300, { ...iphone, action: "failed", debug: true });
+  const audit = runs(300, { ...iphone, action: "failed", audit_release: "abc1234" });
+  const report = regressions([...clean, ...qa, ...debug, ...audit], baseline);
+  assert.deepEqual(report.regressions, []);
+  assert.deepEqual(report.cohorts.regressions, []);
+});

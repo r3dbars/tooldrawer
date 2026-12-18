@@ -4,11 +4,12 @@
 import { reportError } from "./metrics.js";
 import { assetBase } from "../tools/asset-base.js";
 import { getIntentHelpers } from "./app-extras.js";
-import { websiteApps, websiteIcon } from "../website.js";
+import { websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import {
   TOOL_REGISTRY,
   TOOL_CATEGORIES,
+  startingTools,
   toolById,
   toolInCategory,
   toolMatchesQuery,
@@ -17,9 +18,9 @@ import {
 // Used only when the page is opened from a non-web origin (file://, about:srcdoc).
 export const FALLBACK_ORIGIN = "https://tooldrawer.app";
 
-// Show the six featured apps until a search or an explicit request for all tools.
+// Site search, offline filtering and reset share the same six choices.
 export const site = typeof __SITE_BUILD__ !== "undefined";
-export const drawerTools = site ? Object.keys(websiteApps).map(toolById) : TOOL_REGISTRY;
+export const drawerTools = site ? startingTools : TOOL_REGISTRY;
 export const drawerTool = id => drawerTools.find(t => t.id === id);
 
 export const escapeHtml = (s) =>
@@ -61,7 +62,7 @@ export function createDrawerView(state) {
   }
 
   function renderDrawerCats() {
-    drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => !site || c.id === "all" || drawerTools.some(t => t.category === c.id)).map(
+    drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => directoryBuild || c.id === "all" || startingTools.some(t => t.category === c.id)).map(
       (c) =>
         `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="false">${escapeHtml(
           c.label
@@ -72,14 +73,14 @@ export function createDrawerView(state) {
   function syncDrawerCats() {
     const q = state.drawerQuery.trim();
     let suggested = null;
-    if (site && !q) drawerMatches = state.showAll ? TOOL_REGISTRY : drawerTools;
+    if (!q) drawerMatches = startingTools;
     else if (typeof __SITE_BUILD__ !== "undefined" && searchPending) drawerMatches = [];
     else if (typeof __SITE_BUILD__ !== "undefined" && searchSite) {
       const found = searchSite(q);
       drawerMatches = found.map(toolById).filter(Boolean);
       // The site ranking falls back to loose matches itself; show them as suggestions.
       if (found.suggested) suggested = drawerMatches;
-    } else drawerMatches = TOOL_REGISTRY.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
+    } else drawerMatches = drawerTools.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
     const helpers = getIntentHelpers();
     state.suggestions = suggested ||
       (!site && !drawerMatches.length && helpers ? helpers.fallbackTools(q).map(drawerTool).filter(Boolean) : []);

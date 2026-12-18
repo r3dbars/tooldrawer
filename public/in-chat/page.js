@@ -128,7 +128,7 @@ const lvhEl = $('#lvh');
 // Each chapter's address (#m-voice … #drawer) sits where a link to it lands.
 const anchors = $$('.chap[data-k]', trackEl);
 
-const NAMES = { voice: 'Text to Speech', transcribe: 'Transcribe', 'clean-audio': 'Clean Audio', cutout: 'Cutout', upscale: 'Photo Upscaler', drawer: 'All tools' };
+const NAMES = { voice: 'Text to Speech', transcribe: 'Speech to Text', 'clean-audio': 'Audio Enhancer', cutout: 'Background Remover', upscale: 'Image Upscaler', drawer: 'All tools' };
 const ACCEPTS = { voice: 'text', transcribe: 'audio', 'clean-audio': 'audio', cutout: 'image', upscale: 'image' };
 
 /* ------------------------------------------------------------------ */
@@ -636,6 +636,9 @@ function offOf(e, prevLast, V, ph) {
   }
   return off;
 }
+// Once the drawer has formed, anchor to it so panels loading above it can't
+// move it away from the pointer. Its own pan still follows the playhead.
+const drawerFormed = e => e === drawerEx && e.t >= e.beats.done;
 // Which exchange the window shows at ph, its offset, and the exchange that offset is measured
 // from (the one before it, while there is one: its foot is where the new one starts).
 function offAt(ph, V) {
@@ -650,7 +653,8 @@ function offAt(ph, V) {
     return { e, from: prev, off: lerp(before, offOf(e, before, V, ph), k) };
   }
   const prev = e.k > 0 ? demo[e.k - 1] : null;
-  return { e, from: prev || e, off: offOf(e, prev ? anchorsOf(prev, V).last : null, V, ph) };
+  const from = drawerFormed(e) ? e : prev || e;
+  return { e, from, off: offOf(e, prev ? anchorsOf(prev, V).last : null, V, ph) };
 }
 // How far the scroll is through an opened exchange's room, 0 to 1. It shares its room with the
 // next one opened.
@@ -703,9 +707,39 @@ function onScreen(e, margin = 0) {
   return g.frameBottom > VIEW.off - margin && g.frameTop < VIEW.off + V + margin;
 }
 
-new ResizeObserver(() => { G.dirty = true; kick(); }).observe(threadEl);
+new ResizeObserver(() => {
+  G.dirty = true;
+  // Correct the transform before paint. Waiting for the next animation frame would
+  // show the full height change for one frame, even with reduced motion.
+  if (drawerFormed(VIEW.e)) {
+    refreshGeometry();
+    drawView(VIEW.ph, pos(), 0, now());
+  }
+  kick();
+}).observe(threadEl);
 // The window's height without the composer's tray (the tray is the story's own, written each frame).
-new ResizeObserver(() => { const h = viewEl.clientHeight; if (h) { G.V0 = h + COMP.tray; G.epoch++; kick(); } }).observe(viewEl);
+new ResizeObserver(() => { const h = viewEl.clientHeight; if (h) { G.V0 = h + COMP.tray; G.epoch++; fitDrawer(); kick(); } }).observe(viewEl);
+// The drawer at the end rests whole inside the window, its search field below the title bar: on
+// a short screen its list shows fewer rows (it scrolls inside itself once used) and its frame
+// reserves no more than the window holds.
+const FIT = { list: -1, frame: -1, sugg: 0 };
+function fitDrawer() {
+  const mountEl = drawerEx?.mountEl;
+  if (!mountEl) return;
+  const room = Math.max(240, Math.round(G.V0 - PAD_T - PAD_B));
+  if (room !== FIT.frame) { FIT.frame = room; drawerEx.frame.style.setProperty('--fit', room + 'px'); }
+  const box = $('.td-drawer', mountEl), list = box && $('.tdd-list', box);
+  if (!list) return;
+  // Too short for the suggestion chips and a few rows of tools: the chips go (the search stays).
+  const sugg = $('.tdd-sugg', box), tight = mountEl.classList.contains('tight');
+  if (sugg && !tight) FIT.sugg = sugg.offsetHeight;
+  let rest = box.offsetHeight - list.offsetHeight + (tight ? FIT.sugg || 0 : 0);
+  const cut = room - rest < 96 && FIT.sugg > 0;
+  if (cut !== tight) mountEl.classList.toggle('tight', cut);
+  if (cut) rest -= FIT.sugg;
+  const px = Math.round(clamp(room - rest, 96, 400));
+  if (px !== FIT.list) { FIT.list = px; mountEl.style.setProperty('--tdd-list-max', px + 'px'); }
+}
 
 /* ------------------------------------------------------------------ */
 /* the rail and the phone's pips: the story's progress, from the scroll */
@@ -784,6 +818,8 @@ const heroGateP = new Promise((r) => (heroGate = r));
 setTimeout(() => heroGate(), 8000);
 
 function liveFrames() { return exchanges.filter((e) => e.iframe); }
+// A panel downloading its model or working on its sample: parking it would throw that away.
+const isBusy = (e) => /^(loading-model|working)$/.test(e.lastState || '');
 function isPlaying(e) {
   try {
     const doc = e.app?.doc();
@@ -806,7 +842,7 @@ function budget(keep) {
   let over = live.length + (keep && !keep.iframe ? 1 : 0) - maxFrames();
   if (over <= 0) return true;
   const t = now();
-  const far = live.filter((e) => farness(e) > 1 && !isPlaying(e) && t - e.touchedAt > PACE.holdStillMs).sort((a, b) => farness(b) - farness(a));
+  const far = live.filter((e) => farness(e) > 1 && !isPlaying(e) && !isBusy(e) && t - e.touchedAt > PACE.holdStillMs).sort((a, b) => farness(b) - farness(a));
   for (const e of far) { if (over <= 0) break; park(e); over--; }
   return over <= 0;
 }
@@ -1152,7 +1188,7 @@ const CURSOR = '<svg class="cur" viewBox="0 0 17 22" aria-hidden="true"><path d=
 const wide = () => root.clientWidth > 1020;
 
 const composer = {
-  timer: 0, idling: false, shown: '', asks: null, key: null,
+  timer: 0, idling: false, shown: '', asks: null, key: null, quiet: false,
   setText(s, caret) {
     const open = compEl.classList.contains('open');
     this.key = s + '\u0001' + (caret ? 1 : 0) + (open ? 1 : 0);
@@ -1175,7 +1211,7 @@ const composer = {
   },
   // The end of the story: the composer offers real asks, one at a time.
   idle() {
-    if (RM || this.idling || !compEl.classList.contains('open') || compEl.classList.contains('own') || !chatOnScreen || COMP.mode !== 'open') return;
+    if (RM || this.idling || this.quiet || !compEl.classList.contains('open') || compEl.classList.contains('own') || !chatOnScreen || COMP.mode !== 'open') return;
     const asks = this.asks;
     if (!asks || !asks.length) return;
     this.idling = true;
@@ -1672,6 +1708,10 @@ function mountDrawer() {
       // The outline goes around the finished list, so wait (briefly) for the catalog and the
       // finder's styles.
       await Promise.race([drawerUi.ready, sleep(3000)]);
+      // Its styles and catalog arrive on their own clock: fit it again whenever it changes size.
+      const box = $('.td-drawer', e.mountEl);
+      if (box) new ResizeObserver(fitDrawer).observe(box);
+      fitDrawer();
       e.ready = true;
       e.markReady();
       mark('ready', { tool: 'drawer' });
@@ -1686,6 +1726,20 @@ function mountDrawer() {
     }
   })();
   return e.mounting;
+}
+// While the visitor types in the drawer's search, the composer below holds still: two fields
+// typing at once reads as the page typing over them. Its asks start again once they leave.
+if (drawerEx?.mountEl) {
+  drawerEx.mountEl.addEventListener('focusin', (ev) => {
+    if (!ev.target.matches?.('input, textarea')) return;
+    composer.quiet = true;
+    if (composer.idling || composer.shown) { composer.stopIdle(); composer.shown = ''; composer.setText(''); }
+  });
+  drawerEx.mountEl.addEventListener('focusout', (ev) => {
+    if (!ev.target.matches?.('input, textarea')) return;
+    composer.quiet = false;
+    kick();
+  });
 }
 function drawerFailed() {
   const e = drawerEx;
@@ -1711,7 +1765,13 @@ cIn.addEventListener('focus', () => {
   compEl.classList.add('own');
   // A phone's keyboard scrolls the page to the field; the composer stays open under the hand.
   if (COMP.mode === 'open') PH.hold = { lo: drawerEx.c + drawerEx.len * drawerEx.beats.open, hi: Infinity };
-  if (!cIn.value && composer.shown) { cIn.value = composer.shown; cIn.select(); }
+  // The ask that was showing stays as the placeholder, never as the field's text: a tap places
+  // the caret after focus, which drops any selection, so typing would land inside the ask.
+  // Send with nothing typed still sends it.
+  if (!cIn.value && composer.shown) {
+    cIn.setAttribute('placeholder', composer.shown);
+    cSend.setAttribute('aria-label', 'Send: ' + composer.shown);
+  }
   compEdit = { before: cIn.value };
   kick();
 });
@@ -1719,6 +1779,7 @@ cIn.addEventListener('blur', () => {
   endCompEdit();
   if (PH.hold && !PH.hold.e) letGo();
   if (cIn.value.trim()) return;
+  cIn.setAttribute('placeholder', 'Ask for a tool');
   compEl.classList.remove('own');
   composer.setText('');
   COMP.mode = 'story';
@@ -1729,7 +1790,7 @@ compEl.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if (!compEl.classList.contains('open')) return;
   endCompEdit();
-  const text = (compEl.classList.contains('own') ? cIn.value : composer.shown || '').trim();
+  const text = ((compEl.classList.contains('own') && cIn.value.trim()) || composer.shown || '').trim();
   if (text) ask(text);
 });
 async function ask(text) {
@@ -1746,6 +1807,7 @@ async function ask(text) {
     return;
   }
   cIn.value = '';
+  cIn.setAttribute('placeholder', 'Ask for a tool');
   compEl.classList.remove('own');
   cIn.blur();
   await story.openTool({ id: hit.id, name: hit.name, say: text, typed: true });
@@ -2030,17 +2092,15 @@ function jumpTo(k, { instant = false } = {}) {
   kick();
 }
 function linkTo(ev) {
-  const a = ev.target.closest?.('a.st, a[data-k], a[data-chapter]');
+  const a = ev.target.closest?.('a.st, a[data-k]');
   if (!a || ev.defaultPrevented || ev.button > 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-  const k = +(a.dataset.chapter ?? a.dataset.k ?? a.closest('[data-k]')?.dataset.k);
+  const k = +a.closest('[data-k]')?.dataset.k;
   if (!demo[k]) return;
   ev.preventDefault();
-  // index: the moment (0-5). The rail and the window's pips are separate controls; any other
-  // a[data-chapter] is the hero's "All tools" link.
-  control(a.closest('#rail') ? "atelier.rail_stop" : a.closest('#pips') ? "atelier.pip" : "atelier.chapter_link", { index: k });
+  control(ev.currentTarget === railEl ? "atelier.rail_stop" : "atelier.pip", { index: k });
   jumpTo(k);
 }
-railEl?.addEventListener('click', (ev) => { if (ev.target.closest('a.st')) linkTo(ev); });
+railEl?.addEventListener('click', linkTo);
 pipsEl?.addEventListener('click', linkTo);
 // Tabbing onto a stop or a pip shows that moment complete, ready to use.
 function focusStop(ev) {
@@ -2055,7 +2115,6 @@ function focusStop(ev) {
 }
 railEl?.addEventListener('focusin', focusStop);
 pipsEl?.addEventListener('focusin', focusStop);
-document.addEventListener('click', (ev) => { if (!ev.target.closest?.('#rail, #pips') && ev.target.closest?.('a[data-chapter]')) linkTo(ev); });
 // Tabbing into an exchange brings it into the window, in the same task, so the focused control
 // is already in view when the browser checks.
 threadEl.addEventListener('focusin', (ev) => bringToView(exchanges.find((x) => x.el.contains(ev.target))));

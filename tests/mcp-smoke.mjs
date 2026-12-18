@@ -1,12 +1,17 @@
+import { websiteApps } from "../src/website.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
-import { CLI_COMMANDS } from "../src/connectors.js";
+import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
 import { VERSION } from "../src/version.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
+import { currentQaRun } from "../scripts/loop/qa-run.mjs";
 
 const RAW_BASE = process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787";
 const BASE = RAW_BASE.replace(/\/+$/, "");
 const ORIGIN = new URL(BASE).origin;
+// Smoke traffic writes no product events, but every request still names this
+// QA run, so any log line it causes joins this run's output.
+const QA_RUN = currentQaRun();
 
 function assert(condition, message) {
   if (!condition) {
@@ -30,6 +35,7 @@ async function rpcResponse(method, params = {}, id = 1, extraHeaders = {}, path 
     headers: {
       "content-type": "application/json",
       "X-ToolDrawer-Probe": "smoke",
+      "X-ToolDrawer-QA-Run": QA_RUN,
       ...extraHeaders,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
@@ -45,7 +51,7 @@ async function rpc(method, ...args) {
 }
 
 async function getRoute(pathname) {
-  const res = await fetch(`${BASE}${pathname}`, { headers: { "X-ToolDrawer-Probe": "smoke" } });
+  const res = await fetch(`${BASE}${pathname}`, { headers: { "X-ToolDrawer-Probe": "smoke", "X-ToolDrawer-QA-Run": QA_RUN } });
   const text = await res.text();
   return { status: res.status, headers: res.headers, text };
 }
@@ -161,11 +167,41 @@ assert(health.ok === true, "/health ok !== true");
 assert(health.name === "tooldrawer", `/health name expected tooldrawer, got ${health.name}`);
 deepStrictEqual(health.tools?.slice().sort(), [...EXPECTED_TOOLS].sort(), "/health tools");
 deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS].sort(), "/health live catalog");
-for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp"]) {
+for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp", "/api/status"]) {
   assert(health.routes?.includes(route), `/health missing route ${route}`);
 }
 assert(typeof health.slogan === "string" && health.slogan.length > 0, "/health missing slogan");
 console.log("Health OK:", health.name, health.version, `"${health.slogan}"`);
+
+// 1b. Status: release, pinned models and reporting switches, never secrets
+const statusRes = await getRoute("/api/status");
+assert(statusRes.status === 200, `/api/status returned ${statusRes.status}`);
+assert(statusRes.headers.get("cache-control") === "no-store", "/api/status must be no-store");
+const status = JSON.parse(statusRes.text);
+deepStrictEqual(Object.keys(status),
+  ["ok", "release", "app_build", "version", "mcp_editions", "tools", "models", "manifest_sha", "metrics", "checks"],
+  "/api/status keys");
+assert(status.ok === true, "/api/status ok !== true");
+assert(status.release === health.release, `/api/status release ${status.release} != /health ${health.release}`);
+assert(status.app_build === health.app_build, "/api/status app_build differs from /health");
+deepStrictEqual(status.mcp_editions.map(e => e.path), ["/mcp", "/mcp/claude"], "/api/status editions");
+assert(status.mcp_editions[0].tools === EXPECTED_TOOLS.length, "/api/status full edition tool count");
+assert(status.tools.live === TABS.length, "/api/status live tool count");
+const pinned = (await import("../src/tools/model-files.json", { with: { type: "json" } })).default;
+deepStrictEqual(status.models.map(m => m.id), Object.keys(pinned), "/api/status models");
+assert(status.manifest_sha === createHash("sha256").update(JSON.stringify(pinned)).digest("hex"),
+  "/api/status manifest_sha differs from this checkout's model lock");
+for (const key of ["app", "mcp", "posthog"]) {
+  assert(["on", "off"].includes(status.metrics?.[key]), `/api/status metrics.${key}`);
+}
+assert(status.checks?.mirror === "skipped", "/api/status must not check the mirror unless asked");
+assert(!/token|secret|key=|phc_|dsn/i.test(statusRes.text), "/api/status must not expose secrets");
+const mirrorRes = await getRoute("/api/status?check=mirror");
+assert([200, 429].includes(mirrorRes.status), `/api/status?check=mirror returned ${mirrorRes.status}`);
+if (mirrorRes.status === 200) {
+  assert(JSON.parse(mirrorRes.text).checks.mirror === "ok", "/api/status mirror check failed");
+}
+console.log("Status OK:", status.release, status.manifest_sha.slice(0, 12), "mirror", mirrorRes.status === 200 ? "ok" : "rate limited");
 
 // 2. llms.txt
 const llmsRes = await getRoute("/llms.txt");
@@ -207,7 +243,8 @@ assert(
   landingBytes < LANDING_MAX_BYTES,
   `/ landing page should be a fast page under ${LANDING_MAX_BYTES} bytes, got ${landingBytes}`
 );
-for (const cli of CLI_COMMANDS) assert(landing.text.includes(cli.cmd), cli.name + " should use the hosted endpoint");
+for (const cli of AGENT_COMMANDS) assert(landing.text.includes(cli.cmd), cli.name + " should run the local package");
+assert(landing.text.includes('href="/install"'), "/ landing page should link coding agents to /install");
 for (const scheme of ["lmstudio:"]) {
   const href = landing.text.split('href="' + scheme)[1]?.split('"')[0].replaceAll("&amp;", "&");
   assert(href, "Missing installer " + scheme);
@@ -353,8 +390,9 @@ for (const [route, marker] of [
   assert(page.text.includes(siteName) && page.text.includes(iconSvg), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
-    for (const cli of CLI_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
-    for (const toolName of EXPECTED_TOOLS) {
+    for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
+    for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "youtube_transcript"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
     const findCard = page.text.split('class="card"').find(card => card.includes(">find_tool<"));
@@ -376,7 +414,12 @@ console.log(`OpenAI challenge route OK (status ${challengeRes.status})`);
 // 5. MCP initialize
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} }, 1);
 assert(init.serverInfo?.name === "tooldrawer", `serverInfo.name expected tooldrawer, got ${init.serverInfo?.name}`);
+assert(init.serverInfo?.title === "ToolDrawer", `serverInfo.title expected ToolDrawer, got ${init.serverInfo?.title}`);
 assert(init.serverInfo?.version === VERSION, `serverInfo.version expected ${VERSION}, got ${init.serverInfo?.version}`);
+assert(init.serverInfo?.websiteUrl === "https://tooldrawer.app", `serverInfo.websiteUrl mismatch: ${init.serverInfo?.websiteUrl}`);
+assert(Array.isArray(init.serverInfo?.icons) && init.serverInfo.icons.length >= 4, "serverInfo.icons must advertise light and dark icons");
+assert(init.serverInfo.icons.some((i) => i.theme === "light" && i.mimeType === "image/png"), "serverInfo.icons missing light PNG");
+assert(init.serverInfo.icons.some((i) => i.theme === "dark" && i.mimeType === "image/png"), "serverInfo.icons missing dark PNG");
 assert(init.protocolVersion === "2025-06-18", "Supported revision should be preserved");
 const unknown = await rpc("initialize", { protocolVersion: "2099-01-01", capabilities: {} });
 assert(unknown.protocolVersion === "2025-06-18", "Unknown revisions must negotiate a supported fallback");
@@ -507,6 +550,7 @@ async function launch(name, tab, args) {
   assertUiMeta(result, label, uiUri);
   assert(payload.tab === tab, `${label} expected tab ${tab}, got ${payload.tab}`);
   assert(payload.note?.includes("webUrl"), `${label} missing webUrl fallback instructions`);
+  assert(payload.note.includes("tooldrawer_run status"), `${label} should say a run outcome may follow`);
   const url = new URL(payload.webUrl);
   assert(url.origin === ORIGIN && url.pathname === "/" + tab, `${label} incorrect fallback ${url}`);
   if (tab !== "voice") {
@@ -612,6 +656,17 @@ assert(
 );
 console.log("tools/call find_tool(background) OK:", findBgPayload.readyNow.map((t) => t.id).join(", "));
 
+// A job no tool can finish lists no ready tool, says so and offers only a related tool.
+const findWord = await rpc("tools/call", { name: "find_tool", arguments: { query: "convert a PDF to Word" } }, 10);
+assertTextOnly(findWord, "find_tool(pdf to word)");
+const findWordPayload = parseToolText(findWord, "find_tool(pdf to word)");
+deepStrictEqual(findWordPayload.readyNow, [], "find_tool(pdf to word) must not list loose matches");
+assert(findWordPayload.unsupported === "word-file", `find_tool(pdf to word) unsupported: ${findWordPayload.unsupported}`);
+deepStrictEqual(findWordPayload.instead.map((t) => t.id), ["extract"], "find_tool(pdf to word) instead");
+assert(findWordPayload.instead[0].webUrl === `${ORIGIN}/extract`, "find_tool(pdf to word) instead webUrl");
+assert(/can't make Word files/.test(findWordPayload.note), `find_tool(pdf to word) note: ${findWordPayload.note}`);
+console.log("tools/call find_tool(pdf to word) OK: unsupported, instead", findWordPayload.instead.map((t) => t.id).join(", "));
+
 const findAll = await rpc("tools/call", { name: "find_tool", arguments: {} }, 11);
 const findAllPayload = parseToolText(findAll, "find_tool()");
 assertTextOnly(findAll, "find_tool()");
@@ -650,12 +705,11 @@ assertUiMeta(home, "open_tool(home)", uiUri);
 assert(home.structuredContent.tab === "home", "full library");
 deepStrictEqual(JSON.parse(home.content[0].text), home.structuredContent);
 assert(home.structuredContent.note.includes("webUrl"), "Explain the fallback when the panel is unavailable");
-assert(home.structuredContent.webUrl === ORIGIN + "/tools", "Open the complete library");
+assert(home.structuredContent.webUrl === ORIGIN + "/tools", "Open the website library");
 const library = await getRoute(new URL(home.structuredContent.webUrl).pathname);
 assert(library.status === 200, "Library fallback must load");
-for (const tab of TABS) {
-  assert(library.text.includes(`href="/${tab}"`), `Library fallback missing /${tab}`);
-}
+deepStrictEqual([...library.text.matchAll(/<a class="tool" href="\/([^"]+)"/g)].map(m => m[1]),
+  Object.keys(websiteApps), "Library fallback lists exactly the homepage tools in order");
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
@@ -669,6 +723,12 @@ const focusedUri = focusedHome._meta.ui.resourceUri;
 assert(focusedUri.startsWith("ui://tooldrawer/claude-"), "focused resource");
 const focusedApp = (await focused("resources/read", { uri: focusedUri })).result.contents[0];
 assert(focusedApp.text.includes("<script") && Buffer.byteLength(focusedApp.text) < 535000, "focused app HTML");
+// A Claude host that cached tools/list before a deploy rereads the older URI.
+const staleFocused = (await focused("resources/read", { uri: "ui://tooldrawer/claude-deadbeef.html" })).result.contents[0];
+assert(staleFocused.uri === "ui://tooldrawer/claude-deadbeef.html" && staleFocused.text === focusedApp.text,
+  "Older focused resource failed to refresh on reread");
+for (const uri of [uiUri, "ui://pocketgpu/app.html", "ui://tooldrawer/claude-x.html"])
+  assert((await focused("resources/read", { uri })).error?.code === -32602, `focused server must not serve ${uri}`);
 for (const call of [{ name: "read_aloud" }, { name: "open_tool", arguments: { tool_id: "voice" } }])
   assert((await focused("tools/call", call)).error?.code === -32602, "focused server must reject narration");
 // The Claude directory edition reaches no third-party caption service.
@@ -684,4 +744,4 @@ const focusedCsp = (await focused("resources/list")).result.resources[0]._meta.u
 for (const domain of ["https://storage.googleapis.com", "https://i.ytimg.com"])
   assert(![...focusedCsp.connectDomains, ...focusedCsp.resourceDomains].includes(domain), `focused CSP must omit ${domain}`);
 assert((await getRoute("/claude/youtube")).status !== 200, "focused edition has no YouTube route");
-console.log("ALL TOOLDRAWER SMOKE CHECKS PASSED");
+console.log("ALL TOOLDRAWER SMOKE CHECKS PASSED (qa_run " + QA_RUN + ")");

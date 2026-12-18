@@ -1,8 +1,9 @@
 // Reconcile opt-in failure reports in PostHog with Sentry receipts. Offline, counts only.
 // Mirrors sentryWorthy() in src/worker/observability.js: every accepted td_issue and td_error event,
 // and every other td_* event whose action is failed, timeout or blocked, is sent to Sentry under
-// event_id =
-// the PostHog uuid without dashes, release = RELEASE_SHA and environment "production".
+// event_id = the PostHog uuid without dashes, release = RELEASE_SHA and environment "production".
+// Audit probes (environment "audit") reach PostHog as release "local" with audit_release set to
+// RELEASE_SHA, and Sentry with that same release in the "audit" environment.
 // $mcp_tool_call rows never reach Sentry. A failure is verified only by exactly one row with
 // its event id, release and environment. Everything else fails closed and is only counted.
 // td_model_load, td_panel and td_control never reach Sentry: a failed model load is reported once,
@@ -20,7 +21,8 @@ const ACTION_BY_EVENT = new Map(
 );
 export const ENVIRONMENT = "production";
 // Always sent, whatever the action (td_error's action is the failing stage).
-const ALWAYS = new Set(["td_issue", "td_error"]);
+// td_run_interrupted is the closest signal to a tab killed for memory.
+const ALWAYS = new Set(["td_issue", "td_error", "td_run_interrupted"]);
 // Never sent, even when the action reads "failed".
 const NEVER = new Set(["td_model_load", "td_panel", "td_control"]);
 

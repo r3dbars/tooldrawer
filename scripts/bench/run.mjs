@@ -6,6 +6,12 @@ import { promisify } from "node:util";
 import { cpus, platform, release } from "node:os";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { alignTokenTimes, trimPauses } from "../../src/tools/inference.js";
+import { speechCuts } from "../../src/tools/transcribe-chunks.js";
+import { compactScript } from "../../src/tools/compact-worker.js";
+import { workflowModels } from "../../src/tools/workflow-models.js";
+import { benchScores } from "./scores.mjs";
+import { writeGateScores } from "../loop/gate-scores.mjs";
 
 const groups = {
   voice: ["kokoro", "kitten", "kitten08"],
@@ -13,7 +19,22 @@ const groups = {
   ocr: ["best-int", "fast"],
   cutout: ["ormbg", "modnet"],
   cleanup: ["rnnoise", "jitsi"],
+  // Tool quality tasks (scripts/bench/tool-metrics.mjs) and harder held-out tiers.
+  caption: ["whisper-words"],
+  spreadsheet: ["best-int", "fast"],
+  "missing-receipts": ["best-int", "fast"],
+  "blur-faces": ["blazeface"],
+  "translate-subtitles": ["opus-mt"],
+  "transcribe-hard": ["moonshine", "whisper"],
+  "cutout-hard": ["ormbg", "modnet"],
+  upscale: ["espcn"],
+  trace: ["teed"],
+  "speaker-turns": ["pyannote"],
+  "clean-contacts": ["rules"],
+  "find-screenshot": ["bge-micro"],
 };
+// Tasks with no model to download: zero cold bytes is a complete count, not a lost one.
+const OFFLINE = new Set(["clean-contacts"]);
 const [flag, ...tasks] = process.argv.slice(2);
 if (flag !== "--run" || !tasks.length || tasks.some(t => !Object.hasOwn(groups, t) && t !== "all")) {
   console.log("npm run bench:models -- --run all | " + Object.keys(groups).join(" | "));
@@ -56,13 +77,26 @@ async function measure(browser, row, voice) {
     const path = new URL(route.request().url()).pathname.slice(1);
     if (!path) return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>Local model bench</title>" });
     if (path === "story.mp4") return route.fulfill({ path: "public/examples/story.mp4" });
-    if (["delivery.js", "kitten.js", "model-files.json"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
-    if (["browser", "metrics", "fixtures", "models"].some(n => path === n + ".mjs")) {
+    if (/^examples\/speech\/v1\/[a-z_]+-[a-z]+\.mp3$/.test(path)) return route.fulfill({ path: "public/" + path });
+    if (/^references\/[a-z0-9-]+\.json$/.test(path)) return route.fulfill({ path: "scripts/bench/" + path });
+    if (["delivery.js", "kitten.js", "model-files.json", "formats.js", "face-tiles.js", "photo-detail.js", "contact-match.js",
+      "passage-search.js", "speaker-labels.js"].includes(path)) return route.fulfill({ path: "src/tools/" + path });
+    if (["browser", "metrics", "fixtures", "models", "quality", "references", "tool-fixtures"].some(n => path === n + ".mjs")) {
       return route.fulfill({ path: "scripts/bench/" + path, contentType: "text/javascript" });
     }
     return route.abort();
   });
   await page.goto(origin);
+  // The app's word-time and chunking functions are self-contained (they run in workers), so
+  // the page gets the same code the app ships.
+  await page.evaluate(fns => {
+    window.appSpeech = Object.fromEntries(Object.entries(fns).map(([k, src]) => [k, (0, eval)("(" + src + ")")]));
+  }, { alignTokenTimes: alignTokenTimes.toString(), trimPauses: trimPauses.toString(), speechCuts: speechCuts.toString() });
+  // The app's own worker programs, built as infer() builds them.
+  await page.evaluate(src => { window.appWorkers = src; }, {
+    ...Object.fromEntries(["upscale", "trace", "cluster"].map(type => [type, compactScript(type, null)])),
+    "speaker-turns": "(" + workflowModels.toString() + ")()",
+  });
   report.profile = await page.evaluate(() => ({
     width: screen.width, touch: navigator.maxTouchPoints, gpu: Boolean(navigator.gpu),
     isolated: self.crossOriginIsolated, userAgent: navigator.userAgent,
@@ -104,7 +138,7 @@ async function measure(browser, row, voice) {
     context.off("request", startRequest);
     for (let i = 0; pending.size && i < 20; i++) await delay(50);
     const sizes = await Promise.all(bodies);
-    row.coldBytes = !pending.size && sizes.length && sizes.every(n => Number.isFinite(n) && n >= 0)
+    row.coldBytes = !pending.size && (sizes.length || OFFLINE.has(row.task)) && sizes.every(n => Number.isFinite(n) && n >= 0)
       ? sizes.reduce((a, b) => a + b, 0) : null;
     row.requests = sizes.length + pending.size;
     if (row.coldBytes > 120e6) throw Error("Unexpected cold transfer over 120 MB");
@@ -122,10 +156,13 @@ async function measure(browser, row, voice) {
       const graded = await page.evaluate(clips => window.bench.grade(clips), item.clips);
       graded.forEach((wer, i) => item.row.scores[i].wer = wer);
     }
+    // Grade each voice clip once, even when Moonshine runs again for another task.
+    voice.length = 0;
   }
 }
 
 const voice = [];
+const scored = [];
 const selected = task => tasks.includes("all") || tasks.includes(task);
 for (const [task, ids] of Object.entries(groups)) {
   for (const id of ids) {
@@ -150,6 +187,12 @@ for (const [task, ids] of Object.entries(groups)) {
     }
     console.log(JSON.stringify(row));
     await writeFile(dir + "/results.json", JSON.stringify(report, null, 2) + "\n");
+    scored.push(row);
   }
 }
+// Score records (docs/agent-loop.md) for every finished row, after Moonshine graded the voices.
+// A row that failed or could not be measured records skip, never pass.
+const records = scored.flatMap(row => benchScores(row));
+const file = writeGateScores("bench", records).files[0];
+if (file) console.log(records.length + " scores appended to " + file);
 console.log(dir + "/results.json");

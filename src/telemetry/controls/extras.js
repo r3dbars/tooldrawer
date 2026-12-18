@@ -10,6 +10,7 @@ export default [
   "extras.add_dismiss",
   "extras.add_host_chatgpt",
   "extras.add_host_claude",
+  "extras.add_install",
   "extras.add_open",
   "extras.add_open_chatgpt",
   "extras.add_open_claude",

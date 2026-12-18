@@ -25,7 +25,7 @@ const UA = {
 };
 const CLAUDE_ORIGIN = "https://0123456789abcdef0123456789abcdef.claudemcpcontent.com";
 const CHATGPT_ORIGIN = "https://tooldrawer-app.web-sandbox.oaiusercontent.com";
-const TICKET = "1765000000000.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e." + "A".repeat(43) + "=";
+const TICKET = `${Date.now()}.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e.${"A".repeat(43)}=`;
 
 test("hostApp names the app from client name, origin, protocol and user agent", () => {
   const cases = [

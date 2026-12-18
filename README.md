@@ -4,9 +4,34 @@
 
 Use ToolDrawer inside a compatible MCP chat or in your browser. Choose a voice, listen to the result and download a WAV. The audio model runs on your device. No ToolDrawer account or API key is required.
 
+[![Text to Speech: paste a script, pick a voice, follow the words as it plays and save a WAV. Plays a 31-second demo.](public/listing/voiceover-demo-poster.webp)](https://tooldrawer.app/listing/voiceover-demo.mp4)
+
 Choose private files inside the panel. Chat text and tool arguments can reach the chat provider and hosted MCP endpoint. For private narration, open Text to Speech first and paste the draft into the panel.
 
 Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and WebGPU findings](docs/VISION-AND-FINDINGS.md).
+
+## Quick start
+
+**Add it to your editor.** Each button opens the editor's own review dialog. Nothing installs until you confirm.
+
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer&config=eyJ1cmwiOiJodHRwczovL3Rvb2xkcmF3ZXIuYXBwL21jcCJ9)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_ToolDrawer-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
+[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_ToolDrawer-24bfa5?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
+
+**Or add the hosted MCP server anywhere else.** No sign-in or API key:
+
+```
+https://tooldrawer.app/mcp
+```
+
+**Or run nine tools on local files** from a terminal or coding agent. Needs Node.js 20.10 or newer:
+
+```sh
+npx -y tooldrawer speak "Deployment finished." -o done.wav   # one command
+npx -y tooldrawer mcp                                          # local stdio MCP server
+```
+
+**Or skip setup** and open [tooldrawer.app](https://tooldrawer.app) in a browser. Commands for Claude, ChatGPT and other clients are under [Connect ToolDrawer](#connect-tooldrawer) and on the [install page](https://tooldrawer.app/install).
 
 ## Supported Tools
 
@@ -84,14 +109,17 @@ https://tooldrawer.app/mcp
 
 - [Connect Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp). Review the prefilled URL, choose No sign-in and confirm. Workspace permissions apply.
 - [ChatGPT Plugins](https://chatgpt.com/plugins) on the web. Choose **+ → Add custom MCP server**, use the hosted URL with no authentication, review the permissions and install if eligible.
-- **Cursor / VS Code / LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
+- **Cursor / VS Code:** Use the install buttons in [Quick start](#quick-start), or add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
+- **LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
 - **Claude Code** uses `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`.
 - **Codex CLI** uses `codex mcp add tooldrawer --url https://tooldrawer.app/mcp`.
 - **Gemini CLI** uses `gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp`.
 
 In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 
-Coding agents with a terminal can also run nine tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.5.2 and needs Node.js 20.10 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install).
+All six homepage tools work in the browser, the CLI and the local MCP server. To enlarge an image, run `npx -y tooldrawer upscale photo.jpg -o enlarged.png`.
+
+Coding agents with a terminal can also run ten tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.6.0 and needs Node.js 20.10 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install). An agent setting ToolDrawer up for someone can follow [llms-install.md](llms-install.md).
 
 Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and private installs. Reserve `dist/tooldrawer-openai-review.zip` for public directory review. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 
@@ -105,6 +133,7 @@ Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and
 - Privacy Policy: `https://tooldrawer.app/privacy`
 - Terms of Use: `https://tooldrawer.app/terms`
 - Agent index and complete reference at `/llms.txt` and `/llms-full.txt`
+- Links that open a tool with the input loaded, for agents with nothing connected: `/voice#text=<percent-encoded text>` and `/youtube#youtube=<video ID>`. The format is in `/llms.txt` and each tool's guide.
 - Markdown guides at each tool path plus `.md`, such as `/voice.md`. Request `Accept: text/markdown` on the tool URL for the same guide. HTML wins ties.
 - Experimental MCP discovery through `/.well-known/ai-catalog.json` and `/mcp/server-card`
 - Downloadable agent skill listed with its SHA-256 digest at `/.well-known/agent-skills/index.json`
@@ -115,7 +144,12 @@ Each live tool has a guide in `src/guides.js`. The Worker renders it before Java
 
 ### Listings
 
-ToolDrawer is not yet listed in the official MCP Registry, the Claude Connectors Directory or the ChatGPT plugin directory. `server.json` is the registry manifest, published by the manual **Publish ToolDrawer to the MCP Registry** workflow after a release. Current status, listing copy and the steps for each directory are in [distribution](docs/distribution.md) and [directory submission](docs/connector-submission.md).
+[![ToolDrawer MCP server](https://glama.ai/mcp/servers/r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/servers/r3dbars/tooldrawer)
+[![ToolDrawer MCP connector](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer)
+
+On [ToolDrawer's Glama page](https://glama.ai/mcp/servers/r3dbars/tooldrawer) you can browse the server's tools, check its quality score and try it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing anything.
+
+The official MCP Registry lists ToolDrawer as `io.github.r3dbars/tooldrawer`. It is not yet in the Claude Connectors Directory or the ChatGPT plugin directory. `server.json` is the registry manifest, published by the manual **Publish ToolDrawer to the MCP Registry** workflow after a release. Current status, listing copy and the steps for each directory are in [distribution](docs/distribution.md) and [directory submission](docs/connector-submission.md).
 
 ## Privacy Policy
 

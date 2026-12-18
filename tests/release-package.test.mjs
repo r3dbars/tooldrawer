@@ -35,7 +35,7 @@ function fakeRelease({ fail, release = sha, remoteMain = "b".repeat(40) } = {}) 
   let main = remoteMain;
   const io = {
     site: "https://example.com", wrangler: "wrangler", log() {}, published: () => steps.push("npm view"),
-    delay: async () => {},
+    delay: async () => {}, recordPublished() {},
     fetch: async () => ({ ok: true, json: async () => ({ release }) }),
     git: (...args) => args[0] === "ls-remote" ? main + "\trefs/heads/main"
       : args[0] === "rev-parse" ? (args[1] === "HEAD" ? sha : remoteMain) : "",

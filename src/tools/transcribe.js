@@ -1,4 +1,5 @@
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
+import { mp4AudioToAdts } from "./mp4-audio.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
@@ -55,7 +56,18 @@ async function decodeTo16kMono(arrayBuffer) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
   // full-length offline render. The original Blob stays local for replay.
   const offline = new OfflineAudioContext(1, 1, TARGET_SR);
-  const decoded = await offline.decodeAudioData(arrayBuffer);
+  // decodeAudioData detaches its input, so keep the bytes for the fallback.
+  const copy = arrayBuffer.slice(0);
+  let decoded;
+  try {
+    decoded = await offline.decodeAudioData(arrayBuffer);
+  } catch (err) {
+    // WebKit refuses some camera videos (an iPhone .mov) but decodes their
+    // AAC track on its own.
+    const adts = mp4AudioToAdts(copy);
+    if (!adts) throw err;
+    decoded = await new OfflineAudioContext(1, 1, TARGET_SR).decodeAudioData(adts);
+  }
   return mixMono(decoded);
 }
 
@@ -114,6 +126,7 @@ export function createTranscribeTool({
       ${youtube ? youtubeForm : ""}
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
+        <input id="tx-capture" type="file" accept="audio/*" capture="user" hidden />
         <div class="tx-screen">
           <div class="meter" id="tx-meter" aria-hidden="true"></div>
           <span class="tx-sub">Recording <span id="tx-recTime" role="timer">0:00</span></span>
@@ -160,6 +173,16 @@ export function createTranscribeTool({
   const [usePaste, pasted, importer, issue, form, link, submit] = youtube
     ? ["#yt-use", "#yt-paste", "#yt-import", "#yt-issue", "#yt-form", "#yt-url", "#yt-submit"].map($) : [];
   let fileInput = $("#tx-file"), pickerTimer;
+  // Some chat hosts refuse the microphone inside the card without asking (Grok
+  // Bot on iPhone). A phone can still record through its own capture screen,
+  // which needs no microphone permission in the card. iOS only offers video
+  // capture to web pages; the transcript uses the sound track.
+  let captureInput = $("#tx-capture");
+  const phone = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel") captureInput.accept = "video/*";
+  const canCapture = () => phone && !isStandalone();
+  let micBlocked = false;
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
   const meterEl = $("#tx-meter");
@@ -445,7 +468,7 @@ export function createTranscribeTool({
 
   function sourceStatus() {
     onStatus?.(youtube && !form.hidden ? { strong: "YouTube", rest: " · Online" } :
-      { strong: "Moonshine", rest: engine.ready ? " · Ready" : " · Local" });
+      engine.ready ? "Ready on this device" : "Your recording stays on this device");
   }
 
   // Never present the previous video's actions under a new link.
@@ -469,7 +492,7 @@ export function createTranscribeTool({
         resultWrap.hidden = true;
         showError("");
         issue.hidden = true;
-        onStatus?.({ strong: "Tab audio", rest: " · Local" });
+        onStatus?.("Tab audio stays on this device");
       } else {
         syncResult();
         sourceStatus();
@@ -765,7 +788,7 @@ export function createTranscribeTool({
         setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
           ? `Transcribing · ${shown + 1} of ${totalChunks}`
           : "Transcribing…", "Transcribing");
-        onStatus?.({ strong: "Moonshine", rest: ` · ${shown + 1}/${totalChunks}` });
+        onStatus?.({ strong: "Transcribing", rest: ` · ${shown + 1}/${totalChunks}` });
       };
       const flush = () => {
         for (; texts[shown] !== undefined; shown++) {
@@ -822,7 +845,7 @@ export function createTranscribeTool({
               if(event.mb) stats.mb = Math.max(stats.mb,Math.round(event.mb));
               if(event.phase === "ready") {
                 stats.stage = "infer";
-                for (const k of ["load_ms","import_ms","init_ms","download_ms","verify_ms","transfer_kb","mirror_fallback","threads"])
+                for (const k of ["load_ms","import_ms","init_ms","download_ms","verify_ms","transfer_kb","mirror_fallback","threads","fallback_reason"])
                   if (event[k] != null) stats[k] = typeof event[k] === "number" ? Math.round(event[k]) : event[k];
                 began = performance.now();
               }
@@ -836,7 +859,7 @@ export function createTranscribeTool({
                 // A card without Web Crypto checks the download natively, with no byte counts.
                 setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : event.phase === "buffered-download"
                   ? "Loading speech model…" : "Preparing transcription…", "Loading speech model");
-                onStatus?.({ strong: "Moonshine", rest: " · Loading" });
+                onStatus?.({ strong: "Loading", rest: " · speech model" });
               }
             } : undefined);
           } catch (error) {
@@ -938,7 +961,7 @@ export function createTranscribeTool({
       if (job === current) {
         job = null;
         setBusy(false);
-        onStatus?.({ strong: "Moonshine", rest: " · Local" });
+        onStatus?.("Your recording stays on this device");
       }
     }
   }
@@ -1001,12 +1024,14 @@ export function createTranscribeTool({
     if (!canTranscribeHere()) return;
     showError("");
     pauseReplay();
+    if (micBlocked) return openCapture();
     metric("action_taken", "mic_request");
     const policy = document.permissionsPolicy || document.featurePolicy;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
         policy?.allowsFeature?.("microphone") === false) {
       metric("action_taken", "mic_unavailable");
       reportError("record", { name: "NotSupportedError", message: "Microphone recording unavailable", code: "mic_unavailable" }, { tool: toolId });
+      if (canCapture()) return useCapture();
       showError("Microphone recording is unavailable in this host. Choose a file instead.");
       return;
     }
@@ -1093,7 +1118,8 @@ export function createTranscribeTool({
       metric("action_taken", err?.name === "NotAllowedError" ? "mic_denied" : "mic_unavailable");
       reportError("record", err?.name === "NotAllowedError"
         ? { name: err.name, message: err.message, code: "mic_denied" } : err, { tool: toolId });
-      showError(err?.name === "NotAllowedError"
+      if (canCapture() && err?.name === "NotAllowedError") useCapture();
+      else showError(err?.name === "NotAllowedError"
         ? "Microphone access blocked. Allow it in your app or browser, or choose a file."
         : "Microphone unavailable. Try again or choose a file.");
     } finally {
@@ -1127,6 +1153,35 @@ export function createTranscribeTool({
       pickerHelp();
     }
   }
+  // From here on Record opens the phone's recorder. Try it now; if the tap no
+  // longer counts as a user gesture, the next tap on Record opens it.
+  function useCapture() {
+    micBlocked = true;
+    showError(captureInput.accept === "video/*"
+      ? "This chat blocks the microphone, so Record uses your camera to capture sound. Only the audio is transcribed."
+      : "This chat blocks the microphone, so Record uses your phone's recorder.");
+    openCapture();
+  }
+  function openCapture() {
+    try {
+      captureInput.click();
+      metric("action_taken", "mic_capture");
+    } catch (err) {
+      reportError("record", err, { tool: toolId });
+    }
+  }
+  captureInput.onchange = () => {
+    const file = captureInput.files?.[0];
+    captureInput.value = "";
+    if (!file || container.hidden) return;
+    if (busy || recorder) {
+      showError(busyNote);
+      return;
+    }
+    // iOS names a capture with a long generated id; show it as a recording.
+    const ext = file.name.match(/\.(\w{2,4})$/)?.[1]?.toLowerCase() || (captureInput.accept === "video/*" ? "mov" : "m4a");
+    void transcribe(file, `recording.${ext}`, "mic");
+  };
   fileInput.oncancel = () => {
     clearTimeout(pickerTimer);
     control("pick_cancel");
@@ -1253,6 +1308,7 @@ export function createTranscribeTool({
       tabAudio?.cancel?.();
       clearTimeout(pickerTimer);
       fileInput = resetPicker(fileInput);
+      captureInput = resetPicker(captureInput);
       if (errEl.querySelector("a")) showError("");
       // Keep a pending send locked until the host replies or a new recording starts.
       cancelJob();

@@ -106,3 +106,37 @@ test("@transcribe @mic cancelling or leaving during transcription keeps the fini
   await expect(recovery).toBeHidden();
   expect(await page.evaluate(() => window.grants)).toBe(1);
 });
+
+test("@mic standalone iPhone denied microphone keeps browser guidance and allows retrying live recording", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)" });
+  });
+  await page.goto("/transcribe");
+  await page.evaluate(() => {
+    window.micCalls = 0;
+    window.captureClicks = 0;
+    document.querySelector("#tx-capture").addEventListener("click", e => {
+      e.preventDefault();
+      window.captureClicks++;
+    });
+    navigator.mediaDevices.getUserMedia = async () => {
+      window.micCalls++;
+      if (window.micCalls === 1) throw new DOMException("Denied", "NotAllowedError");
+      window.source = new AudioContext().createMediaStreamDestination();
+      return window.source.stream;
+    };
+    window.MediaRecorder = class {
+      start() { this.state = "recording"; }
+      stop() { this.state = "inactive"; }
+    };
+  });
+  const record = page.locator("#tx-recBtn");
+  await record.click();
+  await expect(page.locator("#tx-err")).toHaveText("Microphone access blocked. Allow it in your app or browser, or choose a file.");
+  expect(await page.evaluate(() => window.captureClicks)).toBe(0);
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording");
+  expect(await page.evaluate(() => ({ micCalls: window.micCalls, captureClicks: window.captureClicks }))).toEqual({ micCalls: 2, captureClicks: 0 });
+  await page.locator("#tx-cancel").click();
+  await expect(record).toHaveAccessibleName("Start recording");
+});

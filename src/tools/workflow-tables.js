@@ -2,7 +2,11 @@ import { el, button, line, select, save } from "./controls.js";
 import { note, field, coded, editSession, markStage, reportStep } from "./workflow-kit.js";
 import { csv, receipt } from "./formats.js";
 import { scanFiles } from "./local-vision.js";
-import { control } from "../ui/metrics.js";
+import { control, reportError } from "../ui/metrics.js";
+import { editShape } from "../telemetry/vocab.js";
+import { contactColumns, duplicate, simple } from "./contact-match.js";
+
+export { duplicate };
 
 // Telemetry carries a fixed reason (coded) with each table error. The message
 // stays the same for people; err.code only labels it for diagnostics.
@@ -55,39 +59,10 @@ export function parseCSV(input, sourceRows) {
   return rows;
 }
 const download = (name, rows) => save(new Blob([csv(rows)], { type: "text/csv" }), name + ".csv");
-const simple = (s) => (s || "").toLowerCase().replace(/[^\p{L}\d]/gu, "");
-function near(a, b) {
-  if (a === b) return !!a;
-  if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
-  if (a.length < b.length) return near(b, a);
-  let i = 0;
-  while (a[i] === b[i]) i++;
-  return a.slice(i + 1) === b.slice(i + (a.length === b.length ? 1 : 0));
-}
-export function duplicate(rows, name, email, skipped = new Map()) {
-  const keys = rows.map((r) => [
-    simple(Array.isArray(name) ? name.map((k) => r[k]).join(" ") : r[name]),
-    r[email]?.trim().toLowerCase(),
-  ]);
-  for (let i = 0; i < keys.length; i++)
-    for (let j = i + 1; j < keys.length; j++) {
-      if (skipped.get(rows[i])?.has(rows[j])) continue;
-      const [a, m] = keys[i],
-        [b, n] = keys[j];
-      if ((m && m === n) || near(a, b)) return [i, j];
-    }
-}
 export async function contacts(ctx, file) {
   const text = await reading(ctx, "input_read", () => file.text());
   const [headers, ...rows] = await reading(ctx, "input_decode", () => parseCSV(text));
-  // A shared first name alone is a poor reason to suggest a merge.
-  const first = headers.findIndex((h) => /first.?name|given.?name/i.test(h));
-  const last = headers.findIndex((h) => /last.?name|surname|family.?name/i.test(h));
-  const name =
-    first >= 0 && last >= 0
-      ? [first, last]
-      : headers.findIndex((h) => /^(full.?name|name|company|organization)$/i.test(h.trim()));
-  const email = headers.findIndex((h) => /e.?mail/i.test(h));
+  const { name, email } = contactColumns(headers);
   if (!Array.isArray(name) && name < 0 && email < 0) {
     const e = coded("Include a Name, Company or Email heading.", "bad_format");
     fail(ctx, "input_decode", e);

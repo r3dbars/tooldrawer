@@ -3,6 +3,7 @@ import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
 import { inputError } from "../core/errors.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath, sha256, writeOutputFile } from "../core/io.mjs";
+import { heicError } from "./image.mjs";
 
 const MODEL_KEY = "ormbg-ONNX";
 const MODEL_FILE = "onnx/model_quantized.onnx";
@@ -214,6 +215,8 @@ export async function cutout({
     height = decoded.info.height;
   } catch (err) {
     if (signal?.aborted) throw err;
+    const heic = heicError(err, absInput);
+    if (heic) throw heic;
     throw inputError(
       `Could not decode image: ${err?.message || err}`,
       "Provide a valid PNG, JPEG, WebP, AVIF, TIFF, or GIF image.",
@@ -294,7 +297,8 @@ export async function cutout({
       const i = rowOffset + x;
       const p = i * 4;
       const origAlpha = origRgba[p + 3];
-      const predAlpha = maskFull[i];
+      // Match the web app: a faint 1 to 4 becomes clear and 251 to 254 solid.
+      const predAlpha = maskFull[i] < 5 ? 0 : maskFull[i] > 250 ? 255 : maskFull[i];
       const combinedAlpha =
         origAlpha === 255 ? predAlpha : Math.round((origAlpha * predAlpha) / 255);
       origRgba[p + 3] = combinedAlpha;

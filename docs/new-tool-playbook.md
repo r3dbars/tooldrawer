@@ -8,7 +8,7 @@ You see a new local model, try it in an afternoon and want a working tool soon a
 
 - [ ] Run the model on one synthetic input in a browser and get a real result.
 
-**What exists.** The browser benchmark loads public models in a fresh Chrome and grades them on synthetic fixtures. The groups are `voice`, `transcribe`, `ocr`, `cutout` and `cleanup`, defined in [scripts/bench/run.mjs](../scripts/bench/run.mjs). Each candidate is a small adapter in [scripts/bench/models.mjs](../scripts/bench/models.mjs). Fixtures live in [scripts/bench/fixtures.mjs](../scripts/bench/fixtures.mjs). Keep throwaway trials in a local folder outside Git. See [docs/model-benchmarks.md](model-benchmarks.md) and [docs/model-benchmark-audit.md](model-benchmark-audit.md).
+**What exists.** The browser benchmark loads public models in a fresh Chrome and grades them on synthetic fixtures. The groups are `voice`, `transcribe`, `ocr`, `cutout` and `cleanup`, plus the [tool quality tasks](model-benchmarks.md#tool-quality-metrics) (`caption`, `spreadsheet`, `missing-receipts`, `blur-faces`, `translate-subtitles` and the harder `transcribe-hard` and `cutout-hard` tiers), defined in [scripts/bench/run.mjs](../scripts/bench/run.mjs). Each candidate is a small adapter in [scripts/bench/models.mjs](../scripts/bench/models.mjs). Fixtures live in [scripts/bench/fixtures.mjs](../scripts/bench/fixtures.mjs). Keep throwaway trials in a local folder outside Git. See [docs/model-benchmarks.md](model-benchmarks.md) and [docs/model-benchmark-audit.md](model-benchmark-audit.md).
 
 **Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, add a group to `groups` in `scripts/bench/run.mjs` and a fixture.
 
@@ -114,7 +114,7 @@ npm run new-tool -- <id> --kind workflow --title "<Title>" --does "<input> → <
 npm run new-tool -- <id> --remove
 ```
 
-It writes the declaration, run route, a working placeholder run (reads the file, shows text, saves TXT), sample, guide, example prompt, icon stub, QA spec, discovery phrases and every test contract list (catalog, MCP smoke and client, embedded calls, bench inventory, quality check names). `--text` and `--wasm` also update the text-capable lists and `canOpen`. Every spot left for you is marked `TODO(new-tool <id>)` and listed at the end. `--remove` undoes it; afterwards run `git checkout -- tests/fixtures/mcp-responses.json` if you refreshed the snapshot. It leaves `directoryIds`, `intentFor`, `websiteApps`, the warm table and the CLI alone. The file list below is what it touches, for reference.
+It writes the declaration, run route, a working placeholder run (reads the file, shows text, saves TXT), sample, guide, example prompt, icon stub, QA spec, discovery phrases and every test contract list (catalog, MCP smoke and client, embedded calls, bench inventory, quality check names) and a [quality metric slot](#9-qa-and-benchmark) that fails tests until filled. `--text` and `--wasm` also update the text-capable lists and `canOpen`. Every spot left for you is marked `TODO(new-tool <id>)` and listed at the end. `--remove` undoes it; afterwards run `git checkout -- tests/fixtures/mcp-responses.json` if you refreshed the snapshot. It leaves `directoryIds`, `intentFor`, `websiteApps`, the warm table and the CLI alone. The file list below is what it touches, for reference.
 
 **What exists.** A file-in, file-out tool gets a full panel by being declared. `mountDrawer` in [studio.js](../src/tools/studio.js) builds the picker, sample button, progress, recovery and save, and calls the tool's run code. Reusable keys and templates live in [src/ui/components](../src/ui/components) and [src/tools/controls.js](../src/tools/controls.js). The step runner is in [workflow-kit.js](../src/tools/workflow-kit.js). `npm run components` opens the gallery at `/components.html`. Read [docs/component-guide.md](component-guide.md) and [docs/app-design.md](app-design.md) before adding a control.
 
@@ -137,7 +137,7 @@ It writes the declaration, run route, a working placeholder run (reads the file,
 | Surface | How a tool appears | Manual edits |
 | --- | --- | --- |
 | Web route `/<id>` | Automatic from `path` in the declaration | Add the id to `websiteApps` in [src/website.js](../src/website.js) only to feature it on the home page |
-| MCP tool | Workflows: automatic from `workflow-list.js` and the guide `limit`. Drawers: a hand-written `drawerTool(...)` in `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js) | Drawer description. Add the id to `TEXT_CAPABLE_TOOL_IDS` if chat may pass text |
+| MCP tool | Workflows: a lead in `WORKFLOW_LEADS` (falls back to the tagline), then the inputs from `workflow-list.js` and the guide `limit`. Drawers: a hand-written `drawerTool(...)` in `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js) | Drawer description. Add the id to `TEXT_CAPABLE_TOOL_IDS` if chat may pass text |
 | Chat panel | One shared UI resource, built by [scripts/build-html.mjs](../scripts/build-html.mjs) from [src/ui/embedded.js](../src/ui/embedded.js) | Watch the embedded size budget |
 | Catalog and search | [src/worker/catalog.js](../src/worker/catalog.js) spreads `DRAWERS` in. [src/tools/intent.js](../src/tools/intent.js) routes plain-language requests | Optional `SEARCH_ALIASES`. An `intentFor` rule if search picks the wrong tool |
 | Directory build | `directoryIds` in [src/edition.js](../src/edition.js) | Add the id only if it belongs in the public directory listing |
@@ -167,13 +167,15 @@ Host setup and connector checks are in [docs/host-acceptance.md](host-acceptance
 
 **Files to touch.** A spec in `tests/qa/` tagged `@<id>` that opens `/<id>`, runs the sample, downloads the result and checks its contents. Add discovery phrases to [tests/fixtures/search-phrases.json](../tests/fixtures/search-phrases.json) if search needs them.
 
-**How to check it.** `npm run check`, then `npm run qa -- --grep "@<id>"`, then `npm run bench:models` if the model has a group. Record the device, browser and revision.
+**Quality metric.** Sample checks pass or fail; a metric shows how close the result is, so a model swap or a fix can be scored against the shipped model. `npm run new-tool` leaves a slot: a `TOOL_METRICS` entry in [scripts/bench/tool-metrics.mjs](../scripts/bench/tool-metrics.mjs) marked `todo` and a reference stub at `scripts/bench/references/<id>.json`. [tests/tool-quality.test.mjs](../tests/tool-quality.test.mjs) fails until you fill it: a seeded reference (text or JSON only; draw or synthesize the inputs at run time), a bench task with an adapter in `scripts/bench/run.mjs` and `models.mjs`, a scorer from [scripts/bench/quality.mjs](../scripts/bench/quality.mjs), then `tasks` and a threshold measured on the shipped model. If no gate makes sense yet, set `info` to the reason instead of a threshold. Include a harder tier the shipped model does not ace, so the score has room to move. See [Tool quality metrics](model-benchmarks.md#tool-quality-metrics).
+
+**How to check it.** `npm run check`, then `npm run qa -- --grep "@<id>"`, then `QA_PORT=8978 npm run bench:models -- --run <task>`. Record the device, browser and revision.
 
 ### 10. Release
 
 - [ ] Only on the owner's explicit request (see AGENTS.md).
 
-**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` checks that npm has the `tooldrawer` package version, runs `scripts/models.mjs --verify` and `npm run check`, then prints the exact publish command. The publish step deploys, checks `/health` for the commit, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site, and only then pushes `main` and tags `live-*`. If the deploy or a check fails, `main` and the tags stay put, the script prints the `wrangler rollback` command, and the same publish command can be retried. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
+**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` checks that npm has the `tooldrawer` package version, runs `scripts/models.mjs --verify` and `npm run check`, refuses when the candidate's stored scores are worse than the last release's or a required check is missing ([release gate](agent-loop.md#release-gate)), then prints the exact publish command. The publish step deploys, checks `/health` for the commit, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site, and only then pushes `main` and tags `live-*`. If the deploy or a check fails, `main` and the tags stay put, the script prints the `wrangler rollback` command, and the same publish command can be retried. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
 
 **Files to touch.** None. Upload new mirror objects before the release, or `--verify` fails.
 
@@ -209,7 +211,7 @@ A file-in, file-out tool on a library the repo already uses takes one to two day
 Ranked by time saved on the next tool.
 
 1. ~~One model-onboarding command.~~ Done: `npm run add-model` (stage 3).
-2. ~~A tool generator.~~ Done: `npm run new-tool` (stage 6). Still manual: the real run code, copy, icon art and discovery phrases.
+2. ~~A tool generator.~~ Done: `npm run new-tool` (stage 6). Still manual: the real run code, copy, icon art, discovery phrases and the quality metric it leaves a slot for (stage 9).
 3. **One way to pin and deliver models.** Move visual and workflow models onto the lock file and `delivery.js`. They would gain hash checks, the mirror and gzip. Workflow models currently have no hash in the repo.
 4. **A shared GPU/CPU chooser.** Lift the adapter, memory and mobile checks from `supportsFastVoice` into a helper any worker can call. Record the backend in telemetry.
 5. **Fewer runtime versions.** Settle on one transformers.js, one onnxruntime-web and one tasks-vision version. People who use two tools then download the runtime once.

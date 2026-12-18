@@ -466,6 +466,9 @@ async function runBuild() {
       });
       if (modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[name].gzip) entry.gzip = true;
     }
+    const q8Name = "onnx/model_quantized.onnx";
+    kokoroLocalFiles[q8Name].parts = modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[q8Name].parts;
+    kokoroLocalFiles[q8Name].compact = modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[q8Name].compact;
     const kokoroLocalManifest = manifestPlugin(null, "kokoro-local", {
       stripExamplePrompt: false,
       customContents: `export default ${JSON.stringify({ "Kokoro-82M-v1.0-ONNX": { files: kokoroLocalFiles } })}`,
@@ -617,7 +620,7 @@ async function runBuild() {
       setup(build) {
         build.onResolve({ filter: /\/ui\/metrics\.js$/ }, () => ({ path: "frame-metrics", namespace: "frame-metrics" }));
         build.onLoad({ filter: /.*/, namespace: "frame-metrics" }, () => ({
-          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,modelTimer=()=>({mark:n,fail:n,done:n});",
+          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,onDiagnostic=()=>n,modelTimer=()=>({mark:n,fail:n,done:n});",
           loader: "js",
         }));
       },
@@ -916,9 +919,10 @@ async function runBuild() {
       siteToolChunks.transcribe = findSite("src/tools/transcribe.js");
       siteToolChunks.studio = findSite("src/tools/studio.js");
     }
+    const bootFailScript = `window.__tdBootFail=function(){try{var u=new URL(location.href),k="td-chunk-reload",n=Date.now(),r=u.searchParams.has("td_reload"),p=0;if(!r&&navigator.onLine!==false&&/^https?:$/.test(location.protocol)&&self===top){try{p=Number(sessionStorage.getItem(k))||0}catch{}if(!p||n-p>=30000){try{sessionStorage.setItem(k,String(n))}catch{}u.searchParams.set("td_reload","1");location.replace(u.href);return}}}catch{}var show=function(){var root=document.getElementById("tool-panels");if(!root||root.firstElementChild)return;var h=document.querySelector("#intro h1")||document.getElementById("toolSwitchName"),name=(h&&h.textContent||"").trim(),off=navigator.onLine===false,box=document.createElement("div");box.className="td-recovery td-boot-recovery";box.setAttribute("role","alert");var title=document.createElement("strong");title.textContent=off?"You\\u2019re offline":name?"Couldn\\u2019t load "+name:"Couldn\\u2019t load this tool";var msg=document.createElement("span");msg.textContent=off?"Check your connection, then reload to try again.":"ToolDrawer may have updated, or the connection was interrupted. Reload to try again.";var btn=document.createElement("button");btn.type="button";btn.className="hw-btn primary";btn.textContent="Reload";btn.onclick=function(){try{sessionStorage.removeItem("td-chunk-reload")}catch{}try{var u=new URL(location.href);if(u.searchParams.has("td_reload")){u.searchParams.delete("td_reload");location.replace(u.href);return}}catch{}location.reload()};box.append(title,msg,btn);root.append(box)};if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",show,{once:true});else show()};`;
     const standalone = shell
       .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
-      .replace(styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script type="module" src="/tools.js?v=${jsVersion}"></script>`)
+      .replace(styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script>${bootFailScript}</script><script type="module" src="/tools.js?v=${jsVersion}" onerror="__tdBootFail()"></script>`)
       .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 

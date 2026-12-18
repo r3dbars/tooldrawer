@@ -20,6 +20,10 @@ async function renderDocument(content) {
   canvas.width = 1000;
   canvas.height = 620;
   const g = canvas.getContext("2d");
+  if (!g) {
+    canvas.width = canvas.height = 0;
+    throw Object.assign(new Error("Could not allocate image memory. Try again."), { code: "out_of_memory" });
+  }
   g.fillStyle = "#fcf9ef";
   g.fillRect(0, 0, 1000, 620);
   g.fillStyle = "#191817";
@@ -99,17 +103,42 @@ export async function examples(id, ctx) {
   if (!res.ok) throw unavailable(res);
   let blob = await res.blob();
   if (id === "cutout") {
-    const pic = await createImageBitmap(blob);
+    let pic;
+    if (typeof createImageBitmap === "function") {
+      try {
+        pic = await createImageBitmap(blob);
+      } catch {}
+    }
+    if (!pic) {
+      const img = document.createElement("img");
+      const url = URL.createObjectURL(blob);
+      try {
+        await new Promise((resolve, reject) => {
+          img.onload = resolve;
+          img.onerror = () => reject(new Error("Sample unavailable. Choose a file instead."));
+          img.src = url;
+        });
+        pic = img;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
     const canvas = document.createElement("canvas");
     try {
-      canvas.width = thumbnail ? 256 : pic.width;
-      canvas.height = Math.round(pic.height * canvas.width / pic.width);
+      const w = pic.naturalWidth ?? pic.width, h = pic.naturalHeight ?? pic.height;
+      if (!(w > 0 && h > 0)) throw new Error("Sample unavailable. Choose a file instead.");
+      canvas.width = thumbnail ? 256 : w;
+      canvas.height = Math.max(1, Math.round(h * canvas.width / w));
       const g = canvas.getContext("2d");
+      if (!g) throw Object.assign(new Error("Could not allocate image memory. Try again."), { code: "out_of_memory" });
       g.fillStyle = "#c8dce7";
       g.fillRect(0, 0, canvas.width, canvas.height);
       g.drawImage(pic, 0, 0, canvas.width, canvas.height);
+    } catch (err) {
+      canvas.width = canvas.height = 0;
+      throw err;
     } finally {
-      pic.close();
+      pic.close?.();
     }
     blob = await png(canvas, true);
   }

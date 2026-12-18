@@ -92,7 +92,7 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
       await expect(modal.locator("#cliList")).toBeVisible();
       await close.focus();
       await expect(modal.locator("#cliList button").last()).toBeVisible();
-      // The open Terminal commands section ends the dialog, so focus wraps from its last control.
+      // The open Coding agents section ends the dialog, so focus wraps from its last control.
       await checkWrap(page, close, modal.locator("details[open]").locator("a[href], button").last());
       await advanced.press("Enter");
       await close.focus();

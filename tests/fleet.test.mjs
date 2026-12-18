@@ -130,3 +130,16 @@ test("passing audio, stress and sweep receipts must include the verified inferen
     assert.equal(check({ backend: "wasm", audio: { ok: true } }).status, "passed");
   }
 });
+
+test("each fleet host gets the job's QA run with its own suffix, and receipts must match it", async () => {
+  const { hostQaRun } = await import("../scripts/fleet/plan.mjs");
+  assert.equal(hostQaRun("a1b2c3d4e5", "m5-mini.local"), "a1b2c3d4e5-m5minilocal");
+  assert.equal(hostQaRun("a1b2c3d4e5", "local"), "a1b2c3d4e5-local");
+  assert.equal(hostQaRun("a1b2c3d4e5", "_", 3), "a1b2c3d4e5-host3");
+  const job = { id: "x", qa_run: "a1b2c3d4e5", suite: "quick" };
+  const blocked = { ...job, status: "blocked", runs: [], hardware: { os: "linux" } };
+  assert.equal(validateReceipt(job, { ...blocked, host_qa_run: "a1b2c3d4e5-m1" }, 1).status, "blocked");
+  assert.throws(() => validateReceipt(job, { ...blocked, host_qa_run: "zzzzzzzzzz-m1" }, 1), /different QA run/);
+  assert.throws(() => validateReceipt(job, { ...blocked, host_qa_run: "a1b2c3d4e5; rm" }, 1), /different QA run/);
+  assert.throws(() => validateReceipt(job, { ...blocked, qa_run: "zzzzzzzzzz" }, 1), /different inputs/);
+});

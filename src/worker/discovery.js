@@ -3,23 +3,68 @@ import { guides } from "../guides.js";
 import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
+import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { SEARCH_PAGES } from "../search-pages.js";
+import { websiteApps } from "../website.js";
 
 const MAX_ORIGINS = 16;
 const encoder = new TextEncoder();
 
 const tools = TOOLS_CATALOG.filter(tool => tool.status === "live");
 const catalogToolById = new Map(tools.map(tool => [tool.id, tool]));
-const summary = "ToolDrawer runs free AI tools in your browser or a compatible chat panel. No ToolDrawer account or API key is required.";
+// The six homepage tools lead every agent list. The rest keep catalog order.
+const LEAD_IDS = Object.keys(websiteApps);
+const leadFirst = [...LEAD_IDS.map(id => catalogToolById.get(id)), ...tools.filter(t => !LEAD_IDS.includes(t.id))];
+const summary = `Free tools for people and AI agents: voiceovers, transcripts, background removal, audio cleanup, image upscaling and YouTube transcripts, plus OCR, redaction and ${tools.length - LEAD_IDS.length - 2} more. No account, API key or signup. The models run on the person's own device.`;
 const privacy = "Files selected in a panel are processed on the device. Model downloads need a connection. Chat arguments reach the hosted MCP server. The user chooses whether to share a result or pass a download to the chat app.";
 const instructions = "Use `find_tool` with a generic task description. For private material call `open_tool` with only the tool ID, then have the user pick a file or paste text inside the panel. Opening a panel does not return a processed file. If panels are unavailable, link to the browser tool.";
 
 const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
+// Published npm can trail the repository. Name the release a command needs.
+const CLI_SINCE = { upscale: "0.6.0" };
+const CLI_SINCE_NOTE = Object.entries(CLI_SINCE)
+  .map(([id, version]) => `\`${LOCAL_CLI_EXAMPLES[id].split(" ")[3]}\` needs tooldrawer ${version} or later. Check with \`npx -y tooldrawer --version\`.`).join(" ");
+const cliCommand = id => LOCAL_CLI_EXAMPLES[id].replace("npx -y tooldrawer ", "");
+
+// The first screen an agent reads: what it is, the three ways in, and which call does the common jobs.
+const QUICK_JOBS = [
+  ["voice", "Voiceover or read text aloud, saved as WAV"],
+  ["transcribe", "Transcribe a recording"],
+  ["cutout", "Remove a photo background"],
+  ["clean-audio", "Reduce background noise in speech"],
+  ["upscale", "Enlarge a small image 3×"],
+  ["youtube", "Transcript of a YouTube video"],
+  ["extract", "Copy text from a screenshot or scan (OCR)"],
+  ["redact", "Redact names, emails and numbers in a PDF or screenshot"],
+  ["audiobook", "Narrate a long PDF or article in chapters"],
+  ["caption", "Subtitles timed to a video (SRT or VTT)"],
+];
+const QUICK_CLI = { transcribe: "transcribe ./recording.wav --json", caption: "transcribe ./recording.wav --format srt -o subtitles.srt --json" };
+function quickRow(site, [id, job]) {
+  const t = catalogToolById.get(id);
+  const cli = QUICK_CLI[id] ?? (LOCAL_CLI_EXAMPLES[id] ? cliCommand(id) : "");
+  const local = cli ? "`" + cli + "`" + (CLI_SINCE[id] ? ` (${CLI_SINCE[id]} or later)` : "") : "Hosted or browser only";
+  return `| ${job} | \`${t.mcpToolName}\` | ${local} | ${site}${t.path} |`;
+}
+const quickStart = site => `## Three ways to use it
+
+1. **Hosted MCP, for chat apps.** Add \`${HOSTED_MCP_URL}\` (Streamable HTTP, no sign-in). Each call opens a panel where the person picks files, which stay on their device. In a host without panels, each call returns a browser link.
+2. **Local CLI and stdio MCP, for files on this computer.** \`npx -y tooldrawer mcp\` starts a local MCP server. \`npx -y tooldrawer <command> --json\` runs one job and prints JSON. Needs Node.js 20.10 or later. Models download once.
+3. **Browser link, nothing to install.** Send the person to a tool page such as ${site}/voice.
+
+## Which tool to call
+
+| Job | Hosted MCP call | Local command, after \`npx -y tooldrawer\` | Browser |
+| --- | --- | --- | --- |
+${QUICK_JOBS.map(job => quickRow(site, job)).join("\n")}
+
+Not sure which fits? Call \`find_tool\` with the job in a few words. Every tool is listed under Tools below.`;
 
 const LOCAL_CLI_SECTION = `## Run locally in coding agents & terminals
 
 Setup for coding agents: https://tooldrawer.app/install
 
-Run ToolDrawer tools directly on local files with zero API keys or uploads. Model weights download once from ToolDrawer R2 and cache in \`~/.cache/tooldrawer\`.
+Run ToolDrawer tools directly on local files with zero API keys or uploads. Model weights download once and cache in \`~/.cache/tooldrawer\`.
 
 Start the local stdio MCP server:
 
@@ -31,23 +76,50 @@ Or run individual tools directly with structured \`--json\` output:
 
 \`\`\`sh
 ${LOCAL_CLI_COMMANDS_BLOCK}
-\`\`\``;
+\`\`\`
 
-const AGENT_INDEX_HEAD = `# ToolDrawer
+${CLI_SINCE_NOTE}`;
+
+// Links an agent can write when nothing is connected. The page reads them in applyQueryPrefill
+// (src/ui/app.js). buildVoiceWebUrl writes the same voice link for the hosted connector.
+const LINK_EXAMPLE_TEXT = "The red kite sailed over the dunes.";
+const LINK_VOICES = KOKORO_VOICES.map(voice => "`" + voice.id + "`").join(", ");
+const linkRules = site => `Percent-encode the text the way \`encodeURIComponent\` does. A space becomes \`%20\` and a new line \`%0A\`. To pick a narrator, add \`?voice=<id>\` before the \`#\`: ${LINK_VOICES}. Links under 2,000 characters are safest because some chat apps shorten longer ones. The page reads up to 8,000 characters of text. For longer text, link to ${site}/voice and ask the person to paste it. Text after the \`#\` stays in the browser and is not sent to ToolDrawer.`;
+const toolLinks = {
+  voice: site => `Link to \`${site}/voice#text=<percent-encoded text>\`. The page opens with the script ready to play. The person presses Play and can save a WAV.
+
+Example: ${site}/voice?voice=bm_george#text=${encodeURIComponent(LINK_EXAMPLE_TEXT)}
+
+${linkRules(site)}`,
+  youtube: site => `Link to \`${site}/youtube#youtube=<11-character video ID>\`. The page opens with the video ready. The person presses Get transcript.`,
+};
+
+const linkSection = site => `## Open a tool from a link
+
+With no connector and no terminal, give the person a link. It opens the tool in their browser with the input loaded. No account or install is needed.
+
+- [Read text aloud](${site}/voice): \`${site}/voice#text=<percent-encoded text>\` opens the script ready to play. The person presses Play and can save a WAV.
+- [YouTube transcript](${site}/youtube): \`${site}/youtube#youtube=<11-character video ID>\` opens the video ready. The person presses Get transcript.
+
+Example: ${site}/voice?voice=bm_george#text=${encodeURIComponent(LINK_EXAMPLE_TEXT)}
+
+${linkRules(site)}`;
+
+const agentIndexHead = site => `# ToolDrawer
 
 > ${summary}
 
 ${BRAND.slogan}
+
+${quickStart(site)}
+
+## Privacy and calling
 
 ${privacy}
 
 MCP endpoint (Streamable HTTP): ${HOSTED_MCP_URL}
 
 ${instructions}
-
-${LOCAL_CLI_SECTION}
-
-## Tools
 
 `;
 
@@ -101,14 +173,33 @@ function getAgentIndexEntry(site) {
   if (cached !== undefined) return cached;
 
   let toolLines = "";
-  for (let i = 0; i < tools.length; i++) {
-    const t = tools[i];
+  for (let i = 0; i < leadFirst.length; i++) {
+    const t = leadFirst[i];
     const g = guides[t.id];
     if (i > 0) toolLines += "\n";
     toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): \`${t.mcpToolName}\` · ${g.description}`;
   }
 
-  const text = `${AGENT_INDEX_HEAD}${toolLines}
+  let taskLines = "";
+  for (let i = 0; i < SEARCH_PAGES.length; i++) {
+    const page = SEARCH_PAGES[i];
+    if (i > 0) taskLines += "\n";
+    taskLines += `- [${page.h1}](${site}${page.path}): ${page.description}`;
+  }
+
+  const text = `${agentIndexHead(site)}${linkSection(site)}
+
+${LOCAL_CLI_SECTION}
+
+## Tools
+
+${toolLines}
+
+## Free tools by task
+
+These pages open the same tools in the browser, with notes on privacy and limits.
+
+${taskLines}
 
 ## Reference
 
@@ -154,6 +245,8 @@ function renderToolMarkdown(tool, site, level) {
           : ""
       }\n`
     : "";
+  const link = toolLinks[id];
+  const linkBlock = link ? `\n${level}# Open from a link, with nothing installed\n\n${link(site)}\n` : "";
   return `${level} ${name} | ${g.linkText}
 
 ${g.description}
@@ -177,7 +270,7 @@ ${g.answer}
 ${level}# Use in chat
 
 ${level === "#" ? `Connect to ${HOSTED_MCP_URL}. ${call} See [input schemas](${site}/tools.json).\n\n${instructions}\n\n${privacy}` : call}
-${localSection}
+${linkBlock}${localSection}
 ${level}# Related tools
 
 ${related}
@@ -218,13 +311,15 @@ function getFullReferenceEntry(site) {
   if (cached !== undefined) return cached;
 
   let body = "";
-  for (let i = 0; i < tools.length; i++) {
+  for (let i = 0; i < leadFirst.length; i++) {
     if (i > 0) body += "\n";
-    body += renderToolMarkdown(tools[i], site, "##");
+    body += renderToolMarkdown(leadFirst[i], site, "##");
   }
   const text = `${FULL_REF_HEAD}${site}/tools.json).
 
 [Connection guide](${site}/docs) · [Privacy](${site}/privacy)
+
+${quickStart(site)}
 
 ${LOCAL_CLI_SECTION}
 

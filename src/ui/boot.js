@@ -2,6 +2,9 @@
 // text or a video, pick up an audio handoff, and wire the page-wide listeners.
 // app.js owns the tools, the switcher and the drawer.
 import { startMetrics, reportError, control } from "./metrics.js";
+import { watchCapabilities } from "../telemetry/capabilities.js";
+import { searchPageTool } from "../search-paths.js";
+import { tryChunkReload, clearChunkReloadGuard } from "./chunk-recovery.js";
 import { directoryBuild } from "../edition.js";
 import { TOOL_REGISTRY, toolById, toolByPath, loadTool } from "../tools/registry.js";
 import { validVideoId, videoUrl } from "../youtube.js";
@@ -29,6 +32,9 @@ import {
   syncTitle,
   hostNotice,
   setActiveTab,
+  syncSwitcher,
+  clearRecovery,
+  showToolLoadRecovery,
   ensureTool,
   stopActiveTool,
   openDrawer,
@@ -52,6 +58,9 @@ function initialTab() {
     return { id: "youtube", explicit: true };
   }
   if (byPath) return { id: byPath.id, explicit: true };
+  // A task page (src/search-paths.js) opens its tool without changing the address.
+  const task = !directoryBuild && toolById(searchPageTool(location.pathname));
+  if (task) return { id: task.id, explicit: true };
   return { id: TOOL_REGISTRY[0].id, explicit: false };
 }
 
@@ -110,7 +119,7 @@ function setupPageDrop() {
     if (!hasFiles(e) || state.modalOpen) return;
     e.preventDefault();
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
-    const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : "Transcribe";
+    const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : toolById("transcribe")?.label ?? "Speech to Text";
     dropzoneEl.querySelector("h3").textContent = "Drop to open in " + label;
     depth++;
     dropzoneEl.classList.add("show");
@@ -190,7 +199,7 @@ function setupStandalone(installAddDialog) {
     syncTitle(id);
   });
 
-  if (toolByPath(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
+  if (toolByPath(window.location.pathname) || searchPageTool(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
     syncTitle(state.activeTab);
   }
   if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
@@ -242,8 +251,10 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   const app = setHost(host);
   const embedded = app && window.self !== window.top;
   startMetrics(embedded ? "panel" : "app", !!embedded);
+  // One capability snapshot per page, after the first reported tool open.
+  watchCapabilities();
   // Upgrade the static, no-script heading into the same switcher in both hosts.
-  const heading = introEl.querySelector("h1");
+  const heading = introEl.querySelector("h1, h2");
   heading.replaceChildren(switchBtn);
   appEl.querySelector(".hd").append(introEl);
   introEl.hidden = false;
@@ -256,15 +267,30 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   const tabHint = embedded && (new URLSearchParams(location.search).get("tab") || (typeof globalThis.__TD_TAB__ === "string" && globalThis.__TD_TAB__));
   const hinted = tabHint && toolById(tabHint);
   const route = embedded ? { id: hinted ? hinted.id : TOOL_REGISTRY[0].id } : initialTab();
+  state.activeTab = route.id;
+  syncSwitcher(route.id);
+  let loaded = true;
   try {
     await loadTool(route.id);
+    clearChunkReloadGuard({ embedded });
   } catch (err) {
+    loaded = false;
     reportError(loadStage(err, "network"), err, { tool: route.id });
-    throw err;
+    if (tryChunkReload(err, { embedded })) return;
   }
   setupSound({ defaultOn: typeof __SITE_BUILD__ !== "undefined" || route.id === "voice" || route.id === "transcribe" || route.id === "youtube", volume: .85 });
-  state.activeTab = route.id;
-  setActiveTab(route.id, false, { updateUrl: false });
+  if (loaded) {
+    setActiveTab(route.id, false, { updateUrl: false });
+  } else {
+    showToolLoadRecovery(route.id, {
+      embedded,
+      switching: false,
+      onRetry: () => {
+        clearRecovery();
+        setActiveTab(route.id, false, { updateUrl: false });
+      },
+    });
+  }
   window.addEventListener("pagehide", stopActiveTool);
   window.addEventListener("pageshow", event => {
     if (event.persisted) state.mountedTools.get(state.activeTab)?.onActivate?.();
@@ -311,7 +337,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   if (embedded) {
     connectHost(app, { state, setActiveTab, closeDrawer, stopActiveTool, hostNotice, drawerBrowse });
   } else {
-    applyQueryPrefill(route);
+    if (loaded) applyQueryPrefill(route);
     setupStandalone(installAddDialog);
   }
 

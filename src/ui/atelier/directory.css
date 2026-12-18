@@ -320,6 +320,14 @@ footer a {
     padding-inline: clamp(6px, 2vw, 10px);
   }
 }
+@media (max-width: 639px), (pointer: coarse) and (max-height: 520px) {
+  html {
+    scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+  body {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+}
 
 @media (max-width: 479px) {
   .title {

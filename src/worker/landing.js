@@ -6,11 +6,12 @@ import { websiteApps, websiteIcon } from "../website.js";
 import { hero, navigation, shortcuts, welcome } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
-import { BRAND, TOOLS_CATALOG } from "./catalog.js";
+import { BRAND } from "./catalog.js";
+import { websiteCatalog } from "./site-tools.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
-import { HOSTED_MCP_URL, SETUP, listed, CLI_COMMANDS, PRIVACY_TIP, INVITES, LIBRARY_PROMPT } from "../connectors.js";
+import { HOSTED_MCP_URL, SETUP, listed, CLI_COMMANDS, AGENT_COMMANDS, INSTALL_PATH, PRIVACY_TIP, FILE_PRIVACY, INVITES, LIBRARY_PROMPT } from "../connectors.js";
 
 const ESC_TEST = /[&<>"']/;
 const ESC_ALL = /[&<>"']/g;
@@ -296,11 +297,9 @@ html.is-dragging .drop-veil{display:grid}
 
 // ---------- Static fragments (computed once at module load) ----------
 
-const LIVE_TOOLS = Object.entries(websiteApps).map(([id, name]) => {
-  const tool = TOOLS_CATALOG.find(t => t.id === id && t.status === "live");
-  if (!tool) throw new Error("Missing website app " + id);
-  return { ...tool, name, tags: [...tool.tags, tool.name] };
-});
+const LIVE_TOOLS = websiteCatalog.map(tool => ({
+  ...tool, name: websiteApps[tool.id], tags: [...tool.tags, tool.name],
+}));
 const DEEP_LINKS = deepLinks(HOSTED_MCP_URL);
 
 const TITLE = "ToolDrawer | Free AI tools for audio and images";
@@ -414,6 +413,10 @@ const HEAD_P2 = `/">
 const HEAD_P3 = `${shareImage}">
 <meta property="og:image:alt" content="${ESC_SHARE_ALT}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="`;
+
+const HEAD_P4 = `${shareImage}">
+<meta name="twitter:image:alt" content="${ESC_SHARE_ALT}">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
 <meta name="twitter:title" content="${ESC_OG_TITLE}">
@@ -576,7 +579,8 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
     <p class="sheet-fine"><a href="/docs">Read the docs</a>.</p>`;
 
 // The homepage's <td-add-to-ai> without JavaScript: the same four parts in the same order.
-export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2>${["chatgpt", "claude"].map(h => `<h3><a href="${esc(SETUP[h].href)}">Add to ${h === "claude" ? "Claude" : "ChatGPT"}</a></h3><ol>${SETUP[h].steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol><p>${esc(SETUP[h].phone)} ${esc(SETUP[h].limits)}</p>`).join("")}<p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>Terminal commands</h3><ul>${CLI_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
+const noScriptSteps = host => `<ol>${SETUP[host].steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol><p>${esc(SETUP[host].phone)} ${esc(SETUP[host].limits)}</p>`;
+export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p><a href="${esc(SETUP.chatgpt.href)}">Add to ChatGPT</a> · <a href="${esc(SETUP.claude.href)}">Add to Claude</a></p><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>ChatGPT</h3>${noScriptSteps("chatgpt")}<h3>Claude</h3>${noScriptSteps("claude")}<p><b>Keep files private.</b> ${esc(FILE_PRIVACY)}</p><h3>Coding agents, personal agents and CLI</h3><p>Run all six tools on local files from your terminal or agent.</p><ul>${AGENT_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${INSTALL_PATH}">All agents and editors</a></li><li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
 
 const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
   </div>
@@ -729,6 +733,8 @@ export function landingHead(site, simple = false) {
     HEAD_P2 +
     escSite +
     HEAD_P3 +
+    escSite +
+    HEAD_P4 +
     ld
   );
 }

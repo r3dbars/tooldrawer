@@ -55,6 +55,11 @@ export const iconBackground = "#17171a";
 export const iconSvg = `<svg ${svg} width="32" height="32" viewBox="0 0 ${tileSize} ${tileSize}" fill="#ececee"><rect width="${tileSize}" height="${tileSize}" rx="51" fill="${iconBackground}"/>${smallT.replaceAll(orange, "#f3c443")}</svg>`;
 // The tab, home screen and plugin use the same dark mark as the app.
 export const appIconSvg = iconSvg.replace(' aria-hidden="true"', '').replace(' width="32" height="32"', '');
+// Subtle inset rim keeps the dark mark legible on dark chat surfaces (theme: "dark").
+export const appIconDarkSvg = appIconSvg.replace(
+  `<rect width="${tileSize}" height="${tileSize}" rx="51" fill="${iconBackground}"/>`,
+  `<rect width="${tileSize}" height="${tileSize}" rx="51" fill="${iconBackground}"/><rect x="3" y="3" width="${tileSize - 6}" height="${tileSize - 6}" rx="48" fill="none" stroke="#45454d" stroke-width="6"/>`
+);
 
 // Keep all page shells on the same revision when the exported artwork changes.
 export const siteName = '<span class="atelier-name" aria-hidden="true"><svg viewBox="0 0 32 32" fill="currentColor"><rect x="12" y="5" width="8" height="27" rx="1.4"/><rect width="32" height="8" rx="1.45"/><rect x="10.6" y="2.7" width="10.8" height="2.6" rx="1.3" fill="var(--pull,#f3c443)"/></svg><span>oolDrawer</span></span>';

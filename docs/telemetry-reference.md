@@ -47,15 +47,28 @@ Every `$mcp_*` event also carries:
 
 `$mcp_initialize` adds `requested_protocol` (`2025-03-26`, `2025-06-18`, `2025-11-25`, `other` or `none`, before fallback), `cap_roots`, `cap_sampling`, `cap_experimental`, `cap_extensions` (presence only) and `client_info` (a client name string was sent). `$mcp_protocol_version` stays the negotiated value.
 
-`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. Workers freeze the clock during pure CPU work, so most calls read 0 ms in production. Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` is one of the fixed labels in `MCP_ERROR_MESSAGES` ([mcp-analytics.js](../src/worker/mcp-analytics.js)): an input check result such as `wrong_type` or `missing`, `error`, `exception` or `other`, or a JSON-RPC code from `-32768` to `-32000`. Anything else becomes `other`.
+`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. Workers freeze the clock during pure CPU work, so most calls read 0 ms in production. See [Worker clock](#worker-clock). Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` is one of the fixed labels in `MCP_ERROR_MESSAGES` ([mcp-analytics.js](../src/worker/mcp-analytics.js)): an input check result such as `wrong_type` or `missing`, `error`, `exception` or `other`, or a JSON-RPC code from `-32768` to `-32000`. Anything else becomes `other`.
 
 ### Sessions and call links
 
 A valid initialize response can issue a signed MCP session header. Clients that echo it within 30 minutes in the same edition produce `session_evidence = continued`. A transport session can span multiple user requests. Unrecognized, expired or missing handles fall back to `request`, which groups only messages from that one HTTP request. Session handling never gates tool access. The signed header is excluded from analytics. The random identifier inside it groups events. Distinct IDs count temporary groups. They cannot measure unique people. A client can omit or misstate its name.
 
-Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, retries, model latency and votes. Its ten charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). A chart can remain empty until an instrumented release and eligible traffic reach the project.
+Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, failures and model latency. Its four charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). Six more (search misses, votes, quality checks, return frequency, retries) are parked: they count detailed reports, which a person has to turn on, and a chart is published only while it has data ([Dashboards](#dashboards)).
 
-For an opted-in panel, join the server offer to the host result by random `call_id`. The first observed start for the same accepted tool can consume that binding once. A fresh panel starts with call linking off. Read Aloud can hold the current prefilled request’s random ID in memory for up to 30 minutes while you open the library to opt in and return to the unchanged draft. Only the first run after opt-in emits `td_host` with action `linked` and the same `call_id` and `run` as its start. This is evidence of a post-consent start. The panel never replays a pre-consent result or earlier actions. Editing the draft, changing voice, starting before opting in or revoking consent discards the pending link. An intervening switch, stale payload, cancellation, missing metadata or opt-out can also leave the call unlinked. In the report, `host_results` counts observed host results only. The handoff funnel’s `result` also includes validated late links, shown separately as `linked`. The link must match the first run in the visit, including its tool and run ID. The start and link must arrive within ten seconds of one another to allow for split batches. Conflicting evidence is excluded. Do not interpret missing links as abandonment. Within a visit, use `run` for one attempt, `workflow` for later steps and `retry_of` for an explicit retry after failure. A restored Voice take links subsequent exports to the original generation where possible. The report drops ambiguous joins. Separate a host acknowledgment from a file persisted to disk or a result read by an agent.
+For an opted-in panel, join the server offer to the host result by random `call_id`. The first observed start for the same accepted tool can consume that binding once. A fresh panel starts with detailed call linking off; basic cards link their runs as in [Basic call link](#basic-call-link). Read Aloud can hold the current prefilled request’s random ID in memory for up to 30 minutes while you open the library to opt in and return to the unchanged draft. Only the first run after opt-in emits `td_host` with action `linked` and the same `call_id` and `run` as its start. This is evidence of a post-consent start. The panel never replays a pre-consent result or earlier actions. Editing the draft, changing voice, starting before opting in or revoking consent discards the pending link. An intervening switch, stale payload, cancellation, missing metadata or opt-out can also leave the call unlinked. In the report, `host_results` counts observed host results only. The handoff funnel’s `result` also includes validated late links, shown separately as `linked`. The link must match the first run in the visit, including its tool and run ID. The start and link must arrive within ten seconds of one another to allow for split batches. Conflicting evidence is excluded. Do not interpret missing links as abandonment. Within a visit, use `run` for one attempt, `workflow` for later steps and `retry_of` for an explicit retry after failure. A restored Voice take links subsequent exports to the original generation where possible. The report drops ambiguous joins. Separate a host acknowledgment from a file persisted to disk or a result read by an agent.
+
+#### Basic call link
+
+Basic card diagnostics, on by default, join a server call to the run it led to with no opt-in step. The Worker mints a random UUID for each `tools/call` (`crypto.randomUUID()` in [index.js](../src/worker/index.js)), records it as `call_id` on `$mcp_tool_call` and returns it to the card as `_meta["tooldrawer/call"]`. The card holds it in memory for the result it accepted, and the first run of that tool sends it as `call_id` on `td_run_started` and `td_run_finished`. To join, match `$mcp_tool_call.call_id` to `td_run_started.call_id` and follow `run` from there. `mcp_family` and timing are no longer the only link.
+
+Rules for the basic link:
+
+* Only the server's value. The card reads it only as a UUID v4 from tool-result metadata, sends it only on the run that consumed that binding (a run ID to call ID map in memory) and drops any other `call_id` a caller passes. The collector strips a basic `call_id` that is not a UUID v4 on a panel run start or finish.
+* It follows basic exactly. No ID is held or sent when GPC or DNT is set, when **Card diagnostics** is off or on the website. A result accepted while reports were off stays unlinked when basic is turned back on, and opting in to detailed drops a basic binding (detailed keeps its own Read Aloud hold).
+* Nothing new about the person. It names one server response, which is already random and already in `$mcp_tool_call`. It is never written to web storage and ends with the card.
+* `host.result` and `host.linked` stay detailed. In basic traffic a call with no run is indistinguishable from a card that never reported, so do not read a missing link as abandonment. The handoff funnel in [handoffs.mjs](../scripts/analytics/handoffs.mjs) still requires a `host.result` or `host.linked`, so basic links appear in joins on `call_id`, not yet in its `result` stage.
+
+Why the call ID and not the reporting ticket's random UUID: the call ID is already on both sides of the join, already validated by the collector on panel run events, and bound by the card to one accepted result and the next run of that tool. The ticket is a bearer credential reused for every event of the card for 30 minutes, may come from the resource page rather than a call, and its UUID is not on `$mcp_tool_call`; using it would mean exposing part of a credential in analytics and adding a field to server events.
 
 For MCP search, the Worker derives a fixed task category from the query. Web and panel searches do this locally. A direct tool call uses the resolved tool ID. Inspect `intent_source` and `missing_capability` together. The classifier can mistake a substring for a task, especially outside its limited vocabulary. These labels cannot establish motivation or whether an agent or a person initiated the request. No conversation, query text, raw argument values, user files, scripts or tool response bodies are sent to analytics.
 
@@ -94,7 +107,7 @@ Read the gaps before the rates:
 * MCP discovery and activation join only within a session. A client that does not echo the signed session header gets a new session per request, so its activation rate reads low. Check `session_evidence` on `$mcp_*` events first.
 * Server activation and card activation are separate evidence. A host can offer a panel and never render it. Cards report only with a ticket, an accepted origin and basic diagnostics left on.
 * Result means a finished run, a first value or a started save. It does not prove that someone kept or read the result.
-* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample.
+* Local runs report only with `TOOLDRAWER_DIAGNOSTICS=1`, so the `cli` row is an opt-in sample. A failed run carries a fixed `err_code` (an `ERROR_CODES` value), and a run whose model download fell back carries the first `fallback_reason`. Both are optional, so older packages keep working.
 
 ### Return within seven days
 
@@ -110,13 +123,93 @@ Proposals, not implemented. Each needs Justin's approval and a privacy page chan
 2. **Card return band through the host.** Where a host offers per-app storage that the person controls, keep only the last day there and send the band. No supported host offers this today. Do not use web storage in cards.
 3. **Aggregate proxy for remote MCP.** Compare weekly distinct MCP sessions with activation per host over time. This shows trend, not return. Do not key on a host-provided user or account ID, even hashed, because that is a stable personal ID. Do not add server-side storage of last-seen days without approval, because that is new hosted state.
 
+## Channels
+
+`npm run report:channels` shows which channel brings people and agents who run a tool. Per website entry channel and per client for chat cards, MCP sessions and the local package, it counts visits or sessions, tool opens, runs started, runs finished and exports for the last seven complete UTC days and the seven before (`12 / 9`), and breaks website runs out for every tool in `websiteApps` ([website.js](../src/website.js)). Test traffic is excluded with the shared filter in [posthog-scope.mjs](../scripts/posthog-scope.mjs).
+
+1. `npm run --silent report:channels -- --demo` prints a synthetic example.
+2. `npm run --silent report:channels` runs the query read-only when a PostHog key is available (`POSTHOG_PERSONAL_API_KEY`, or the Keychain item `telemetry:pull` uses). Without one it prints the HogQL it would run. `-- --query` always prints it.
+3. Or pull it with `npm run telemetry:pull -- channels`, or save a connector response in ignored `dist/telemetry/channels.json`, and run `npm run --silent report:channels -- dist/telemetry/channels.json [--by channel|via|ref_cat] [--source web|card|mcp|cli] [--tools] [--json]`.
+
+| Source | Unit | Channel | Visits | Tool opens | Runs started | Runs finished | Export |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `web` | Website visit | `via` when present, else `ref_cat`, from the visit's first page view (`ref unknown` when none in the window) | Any `td_*` event | `td_tool_opened` | `td_run_started` | `td_run_finished` `ready` or `step_complete` | `td_export` `browser_started` or `host_confirmed` |
+| `card` | Card visit | `host_app` | As web | As web | As web | As web | As web |
+| `mcp` | MCP session | `$mcp_client_name` (`claude-code`, `chatgpt`, …) | Any `$mcp_*` event | `$mcp_tool_call` that offered a panel or returned a result | Direct result | Direct result | None |
+| `cli` | One local run | `agent` (`terminal`, `codex`, …) | Every `tooldrawer_local_run` | Every run | Every run | `ok = true` | None |
+
+The query returns fixed labels and distinct counts only, and the reader drops any row with an unknown window, source, stage, `via` or `ref_cat`. Each website visit has exactly one `via` and `ref_cat`, so website visits add up across channels; never add across sources or across tools. A visit spanning midnight between the two windows can count in both.
+
+Gaps: MCP and CLI traffic carry no directory label. Directory listings install the same `https://tooldrawer.app/mcp` URL or `npx -y tooldrawer`, so a session from a listing looks like any other session from that client. Website visits and later MCP sessions cannot be joined, by design.
+
+## Agent use in the wild
+
+`npm run report:agents` counts real agent use of ToolDrawer by agent client: who calls, which tool they pick, and whether the panel the call opened finished and saved. It compares the last 28 days with the 28 days before.
+
+```sh
+npm run telemetry:pull -- agents [--days 28]       # PostHog, read-only, into dist/telemetry/agents.json
+npm run telemetry:pull -- agents-cf [--days 28]    # optional Cloudflare cross-check (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)
+npm run --silent report:agents                     # Markdown tables
+npm run --silent report:agents -- --json           # the same numbers as JSON
+npm run --silent report:agents -- --scores         # also append score records to dist/scores/<commit>.jsonl
+npm run --silent report:agents -- --demo           # synthetic example
+```
+
+The pull holds every `$mcp_tool_call`, every panel `td_run_started`, `td_run_finished` and `td_export`, and every `tooldrawer_local_run` in two rolling windows that end at the pull time. Each row has fixed labels and three random IDs (MCP session, call and run). Test traffic is kept and marked with the shared rule in [posthog-scope.mjs](../scripts/posthog-scope.mjs), so the report can show both counts. The report prints labels and counts only, never an ID. Delete the pull after review.
+
+### Definitions
+
+| Column | Meaning |
+| --- | --- |
+| client | `$mcp_client_name` mapped onto `claude-ai` (`claude`), `claude-code`, `claude-desktop`, `chatgpt` (`openai`, `chatgpt`), `codex`, `cursor`, `vscode` (`vscode`, `github-copilot`), `t3`, `other` (a known family with no label here, such as `grok`) and `unknown` (no name, or a name the Worker does not recognize). |
+| sessions | Signed MCP sessions whose first `tools/call` falls in the window. This is the unit for "first calls". |
+| repeat sessions | Sessions that made two or more calls. This is the unit for "came back". |
+| one-off calls | Calls from a client that did not echo the session header (`session_evidence = request`). They cannot be followed, so they are not sessions. |
+| find_tool, open_tool, direct | Calls by route (`search`, `open`, `direct`). Per-tool counts are in the second table. |
+| panel offers | Calls that returned a panel (`outcome_category = panel`). |
+| linked runs | Panel offers whose call ID came back on a card run ([Basic call link](#basic-call-link)). |
+| ok, failed, cancelled, no end | The linked run's ending: `ready` or `step_complete`; `failed`, `timeout`, `blocked` or `empty`; `cancelled`; or no `td_run_finished` yet. |
+| saved | The linked run started a save (`td_export` `browser_started` or `host_confirmed`, same `run`). |
+| host app | The card's `host_app` on the linked run. MCP calls carry no host app, so it is known only through the join. |
+| local package | `tooldrawer_local_run` by `agent` and `surface`. One install is one cache folder: `return_band = first` is a new install and `same_day`, `week`, `month` or `later` is a returning one. |
+
+**What counts as an install.** Remote MCP has no install ID, by design: a signed session lasts 30 minutes and nothing survives between conversations ([Return within seven days](#return-within-seven-days)). So for hosted MCP the report counts sessions, and "repeat" means more calls in the same session, not a return visit days later. A client that opens a new session per conversation (ChatGPT does) shows one session per call. Only the local package measures return, through its opt-in `return_band`.
+
+### How to read it
+
+1. Read **Coverage** first. It says how much of the traffic the other tables can see:
+   * *client reported its name* and *client known*: the share of calls with a client label. The rest is `unknown`.
+   * *session followed*: the share of calls on a session that can be followed.
+   * *join*: linkable panel offers that came back on a card run. Offers before `CALL_LINK_SINCE` (the first release whose basic cards send the call ID) do not count. A low join rate is a broken or blocked link (no card diagnostics, a host that drops tool metadata, a card that never rendered), not low completion. Completion rates are only as good as this number.
+   * *panel runs carrying a call ID*: the card side of the join. A card sends the call ID only on the first run after a call, so later runs in the same panel stay unlinked.
+   * *runs linked to a call outside the pull*: a card named a call ID the pull never saw. It should stay near 0.
+   * *PostHog real calls / Cloudflare real calls*: PostHog delivery against the Worker's own count. Cloudflare can only drop audit traffic, so PostHog reads somewhat lower once debug browsers and the historical QA windows are left out.
+2. Then read **By agent client**: each cell is `current (previous)`.
+3. The last table shows real and test events side by side, so a QA burst cannot pass as adoption.
+
+Every input is self-reported and none is authenticated. The team's own use without an audit mark counts as real. Use the [QA connector](telemetry.md#enable-independently) for test traffic.
+
+### Score records
+
+`--scores` writes one [score record](agent-loop.md#score-records) per client and measure for the current window: `check: "agents-wild"`, `source: "field"`, metrics `<client>.sessions`, `.repeat_sessions`, `.calls`, `.panel_offers`, `.linked_runs`, `.ok_runs`, `.saved`, `.join_rate` and `.ok_rate` (client `all` included), `coverage.client_known`, `coverage.session_followed`, `coverage.call_id`, `coverage.join`, `coverage.card_runs_with_call_id`, and `local.<agent>.<surface>.runs` and `.returning`. `at` is the pull time. Rates with no denominator are `null` with verdict `skip`. Save them past `dist/` with `npm run score:history -- save`.
+
+### Scheduling
+
+Nothing runs it on a schedule yet. A scheduled job would run, read-only:
+
+```sh
+npm run telemetry:pull -- agents && npm run --silent report:agents -- --scores && npm run score:history -- save
+```
+
+It needs the PostHog key (and the Cloudflare token and account ID for `agents-cf`) in that environment. A schedule is new infrastructure; see [Scheduling it](agent-loop.md#scheduling-it).
+
 ## Reading quality and performance
 
 * `td_quality` supports 51 fixed checks. Examples include blank OCR pages, malformed caption times, empty masks, changed spreadsheet rows and unmatched receipts. Check definitions live in [the event schema](../src/worker/observability.js) and the tool implementations. Compare the same check over time. A single row may have several blank cells, so `issues_per_item` can exceed one. A suggested merge or an unmatched receipt can be correct. Verify accuracy with known examples.
 * `td_feedback` allows one helpful or unhelpful vote per displayed result. Votes are self-selected and can refer to an intermediate step. Keep `step_complete`, `ready`, playback, `td_artifact` restoration and successful export distinct. Report corrections, regeneration and explicit retries separately from first attempts.
 * `return_band` uses the last opted-in web visit day in UTC, stored locally and cleared on opt-out. It counts gaps between page views. A new browser or cleared storage can look like a first visit. Basic visits never set it. The navigation report uses the first observed view per visit.
 * Run timings are optional. `load_ms` measures readiness, `import_ms` library import and `init_ms` setup that may include transfers. `download_ms` and `verify_ms` accumulate waits across requests, so parallel work can exceed wall time. Do not add the phases together. Check transfer size, backup source, threads, cached versus fresh audio, fallback and warm state when available. Direct execution omits shared transfer stats. For stage-by-stage loading, use [`td_model_load`](#model-loading).
-* `heap_pct` is a coarse fraction of the JavaScript heap limit at the end of a run. Hidden-page state, long tasks and blocking time are best-effort diagnostics. Missing support leaves gaps. These fields cannot measure total memory, GPU utilization or prove a crash.
+* `heap_pct` is a coarse fraction of the JavaScript heap limit at the end of a run. Hidden-page state, long tasks and blocking time are best-effort diagnostics. Missing support leaves gaps. These fields cannot measure total memory, GPU utilization or prove a crash. For runs that stopped with no outcome, see [Runs that stop without finishing](#runs-that-stop-without-finishing).
 * `voice_startup` is an A/A calibration. Eligible opted-in cold starts can receive either label with identical behavior. Saved preferences and routing decisions remain in effect. The analysis excludes visits observed in both groups and retains failures, missing outcomes and fallback costs. No experimental model change is enabled.
 
 ## MCP activity by hour
@@ -139,21 +232,26 @@ ORDER BY hour DESC, requests DESC
 * Split public discovery documents from `tools/list`, `tools/call` and `resources/read`. A host can cache a resource, fetch it speculatively or never render it. Batch items count separately. The protocol does not establish who initiated a call, the agent's reasoning, or whether a human was present.
 * For `tools/call`, compare `browse`, `search`, `open` and `direct`. Compare `no_matches`, negative JSON-RPC codes including `-32602`, and `panel_offered`. An HTTP 200 can contain an RPC error. Compare launch, text prefill and video link categories. No search string, link, prompt, tool arguments, conversation ID or result body is stored.
 * Client family comes from the reported client name on initialize or an OpenAI/Claude request header hint. Neither is authenticated. Subsequent calls can be unknown. Do not join them by proximity, network or presumed identity.
-* `blob9` is the release and `blob10` is batch/single or the discovery HTTP method. `double1` is Worker handler elapsed milliseconds, `double2` ready matches, `double3` HTTP status. Discovery-only numeric fields are placeholders. The Worker clock can have zero elapsed time within a compute step. Use browser timings for perceived delay.
+* `blob9` is the release and `blob10` is batch/single or the discovery HTTP method. `blob11` is the QA run id on audit rows that name one, else empty. `double1` is Worker handler elapsed milliseconds, `double2` ready matches, `double3` HTTP status. Discovery-only numeric fields are placeholders. The Worker clock can have zero elapsed time within a compute step. Use browser timings for perceived delay.
 * This dataset has no error name, error code, JSON-RPC code or argument shape for MCP calls. Use PostHog `$mcp_tool_call` for those.
 
 ### Server failures
 
-An exception on any non-MCP route is recorded, then rethrown unchanged. YouTube caption lookups record unexpected failures and still answer 503. Each occurrence writes one row with `index1 = 'server'`:
+A Worker failure on any route is recorded. An exception is rethrown unchanged. A 5xx that a route returns is recorded with `err_name = none` and `err_code` from the status (`http_502`, `http_503` and so on), and the reply is unchanged. YouTube caption lookups record unexpected failures themselves and still answer 503. A blocked or busy lookup is a known outcome and is not a server failure. Three sinks:
+
+* **Cloudflare Analytics Engine**: every occurrence on a non-MCP route, one row with `index1 = 'server'` (below).
+* **PostHog** [`td_server_error`](#td_server_error): non-MCP routes, rate limited.
+* **Sentry**: every route, including `/mcp`, rate limited the same way. MCP calls already have their own Analytics Engine row and PostHog `$mcp_*` event, so an MCP failure adds only the Sentry issue.
 
 | Column | Value |
 | --- | --- |
 | `blob1` | `server_error` |
-| `blob2` | Route category: `home`, `page`, `tool_page`, `directory`, `asset`, `sample`, `health`, `discovery`, `events`, `panel_events`, `youtube`, `live_panel`, `compare`, `other`. The path itself is never kept. |
-| `blob4`, `blob5` | `err_code`, `err_name` |
+| `blob2` | Route category: `home`, `page`, `tool_page`, `directory`, `asset`, `sample`, `health` (`/health` and `/api/status`), `discovery`, `events`, `panel_events`, `youtube`, `live_panel`, `compare`, `mcp`, `other`. The path itself is never kept. |
+| `blob4`, `blob5` | `err_code`, `err_name` (`none` for a returned 5xx) |
 | `blob3`, `blob6`–`blob8` | `none` |
 | `blob9`, `blob10` | Release (`audit-<sha>` for audit probes), `error` |
-| `double3` | HTTP status: 500 for a thrown error, 503 for YouTube |
+| `blob11` | QA run id on audit rows that name one, else empty |
+| `double3` | HTTP status: 500 for a thrown error, the returned status otherwise, 503 for YouTube |
 
 ```sql
 SELECT blob2 AS route, blob5 AS err_name, blob4 AS err_code, double3 AS status, sum(_sample_interval) AS n
@@ -163,7 +261,33 @@ WHERE index1 = 'server' AND blob1 = 'server_error' AND blob9 NOT LIKE 'audit-%'
 GROUP BY route, err_name, err_code, status ORDER BY n DESC
 ```
 
-Smoke probes write nothing. A 5xx that a route returns rather than throws is not recorded. Server failures do not go to Sentry, because the DSN belongs to the browser project.
+Smoke probes write nothing.
+
+#### Worker failures in Sentry
+
+The Worker builds the same envelope as client events, with no Sentry SDK. It sends one when `SENTRY_DSN` is set and `APP_METRICS`, `MCP_POSTHOG` or `MCP_METRICS` is on, so a local `wrangler dev` with secrets stays quiet. The DSN is the browser project's, so filter on `runtime:worker`.
+
+| Field | Value |
+| --- | --- |
+| `fingerprint` | `[route, err_name, status]`, such as `["discovery", "TypeError", "500"]` |
+| `message` | `td_server_error <route> <err_name> <status>` |
+| `tags` | `runtime: worker`, `route`, `err_name`, `err_code`, `status`, `kind` (`thrown` or `returned`) |
+| `extra` | `repeats`: occurrences folded in since the last send for that key |
+| `release`, `environment` | `RELEASE_SHA` (or `local`); `production`, `audit` for audit probes, `development` without a release |
+
+Each isolate sends one event per route, name, code and status per minute and at most 20 per minute, like `td_server_error`. No URL, path, query, header, body, stack or error message is sent, scrubbed or not: a Worker error can echo request content, and the route, name, code and status are enough to group it.
+
+#### Delivery failures
+
+A failed send to PostHog or Sentry is counted per destination and class: `3xx` (refused redirect), `4xx`, `5xx`, `timeout` (3.5 s), `transport` (connection failed) and `build` (the payload or DSN could not be prepared). Keys are `posthog_<class>` and `sentry_<class>`. At least a minute after the first count, the next request on any route sends the counts as [`td_delivery_failures`](#td_delivery_failures) to PostHog. When any `posthog_*` count is in it, Sentry also gets a `warning` with fingerprint `["td_delivery_failures", "posthog"]`, tag `destination: posthog` and the counts in `extra`, so a PostHog outage shows up in Sentry and a Sentry outage shows up in PostHog. A summary that also fails is counted for the next minute. Counts are per isolate: an evicted isolate loses up to a minute. Probe requests never flush. The same request also flushes [`td_collector_rejects`](#td_collector_rejects), so a quiet collector still reports.
+
+#### Workers Logs
+
+[wrangler.toml](../wrangler.toml) enables Workers Logs with invocation logs off and query strings redacted. The only lines left are the Worker's own: `Telemetry delivery failed <posthog|sentry> <status or class>`. Every line marks a failure, so the head sampling rate is 1: sampling would drop exactly the lines worth reading, and normal requests log nothing. An uncaught exception still appears in Cloudflare's own exception record. `tests/observability-worker-failures.test.mjs` fails if a new `console.*` call appears in `src/worker/`. Keep log arguments to fixed labels and numbers.
+
+#### Worker clock
+
+Inside a Worker, `Date.now()` and `performance.now()` advance only when the isolate waits on I/O, as a timing side-channel defense. Pure CPU work reads as 0 ms. `$mcp_duration_ms` and `double1` are therefore honest wall time across awaited I/O, but most MCP handlers do no I/O, so they read about 0. The routes with real I/O (YouTube lookups, sample clips, assets) are not timed yet. They need no new clock: `Date.now()` read on each side of the `await` gives the upstream wait. Nothing reports that number today. Use browser timings for perceived delay.
 
 ## Event catalog
 
@@ -174,12 +298,15 @@ The client API is in [src/ui/metrics.js](../src/ui/metrics.js). Every call is be
 | Event | Basic | Sentry | Client call | Budget per view |
 | --- | --- | --- | --- | --- |
 | `td_error` | Yes, without `err_msg` | Always | `reportError(stage, err, data)` | 25 |
-| `td_model_load` | Yes | Never | `modelTimer(model_id, {backend, attempt})` | 80 |
+| `td_model_load` | Yes | Never | `modelTimer(model_id, {backend, attempt, ...modelLabels(file, variant, library)})` | 80 |
 | `td_panel` | Yes | Never | `panelEvent(action, data)` | 60 |
 | `td_control` | No, rejected | Never | `control(id, data)` or `data-td-control` | 400 total, 80 per ID |
 | `td_ttfv` | Yes | Never | `inputGiven()` and `firstValue()` | 100 |
+| `td_run_hidden`, `td_run_closed`, `td_run_interrupted` | Yes | `td_run_interrupted` only, grouped by surface, tool, page load type and last stage | Automatic from `begin()`; `runStage(id, stage)` | Once per run each, 40 in all |
+| `td_capability` | Yes | Never | [capabilities.js](../src/telemetry/capabilities.js) | One `snapshot` and one `adapter` per page; one `backend` per tool, model and backend |
 | `td_server_error` | Worker only | Never | Worker | 20 per minute per isolate |
 | `td_collector_rejects` | Worker only | Never | Worker | One summary per minute per isolate |
+| `td_delivery_failures` | Worker only | When PostHog failed | Worker | One summary per minute per isolate |
 
 The older events (`td_page_viewed`, `td_run_started`, `td_playback`, `td_export`, `td_host` and others) are described under [Product and reliability views](#product-and-reliability-views).
 
@@ -194,7 +321,8 @@ One event per failure, with the original error object, reported before the page 
 | `status` | HTTP status, 0–599, when known |
 | `online` | `navigator.onLine` at the time |
 | `model_id`, `backend`, `attempt` (≤ 10), `fallback`, `ms` | When the caller knows them |
-| `asset`, `transfer` | Which model file and how it arrived: `weights`, `tokenizer`, `lexicon`, `voice`, `runtime`, `other`; `stream`, `native`, `gzip`, `cache`, `other` |
+| `load` | Model stages only: the load the error belongs to, when known. Its `td_model_load` events carry the [model and runtime labels](#which-model-and-runtime-ran). |
+| `asset`, `transfer` | Which model file and how it arrived: `weights`, `tokenizer`, `lexicon`, `voice`, `runtime`, `other`; `stream`, `native`, `gzip`, `parts`, `cache`, `other` |
 | `format`, `bytes_mb` | MIME major type (`audio`, `video`, `image`, `text`, `application`, `other`) and size in MB (≤ 1024) |
 | `err_msg` | Detailed only, and only for an error thrown with a `code` from `ERROR_CODES`. A scrubbed developer message, 1–160 characters. |
 
@@ -218,11 +346,15 @@ One timeline per cold model load. See [Model loading](#model-loading) for each e
 | action | `start`, `fetch_start`, `fetch_done`, `cache_hit`, `cache_miss`, `verify_done`, `decode_done`, `session_created`, `first_infer`, `ready`, `failed`, `fallback`, `cancelled` |
 | `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `other` |
 | `backend` | `javascript`, `webgpu`, `wasm`, `webgl`, `other` |
+| `load` | A random UUID for this one load. Every stage of the load carries it, including a `fallback` that retries on another backend. |
+| `model_rev`, `model_variant`, `runtime` | Which pinned file, weight variant and library version the load used. See [Which model and runtime ran](#which-model-and-runtime-ran). |
 | `ms` | Time since the previous mark. Worker-measured when the worker sent it. |
 | `fetch_ms`, `verify_ms`, `decode_ms`, `session_ms`, `first_infer_ms` | Stage totals, carried on every later event of the load |
 | `load_ms` | Start to `ready`, `failed` or `cancelled`, on the page clock |
 | `cache` | `true` after `cache_hit`, `false` after `cache_miss` |
-| `attempt`, `fallback`, `bytes_mb`, `asset`, `transfer`, `tool`, `run` | When known |
+| `attempt`, `fallback`, `bytes_mb`, `asset`, `transfer`, `tool`, `run` | When known. `bytes_mb` is the size of the model files the session loads, not the bytes downloaded: a compact Kokoro download and a cache read report the decoded size. Downloaded bytes are `transfer_kb` on Text to Speech runs, detailed only. |
+| `compact` | Kokoro on `ready`: which file served the model. `used` (the compact file downloaded and decoded), `cached` (browser storage, so nothing downloaded) or why the original downloaded: `off`, `download`, `hash`, `decode`, `size`, `memory`. `guard` comes only from older builds. Empty when the page has no verified delivery, such as a card without Web Crypto, and for the JavaScript Kokoro worker. |
+| `mirror_fallback`, `fallback_reason` | On `ready`: a download host failed and a backup host served the file, with why (see [Fallback reasons](#fallback-reasons)). On `fallback`: why the load moved to the CPU, a lighter model or a backup source. |
 | `err_name`, `err_code`, `status` | On `failed` |
 
 After `ready` only one `first_infer` is accepted. After `failed` or `cancelled` nothing more is sent. `failed` is sent once and is paired with a `td_error` at the load's stage.
@@ -292,9 +424,56 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 | `cache`, `transfer` | From a model load after the input. Omitted on warm values. |
 | `model_id`, `backend`, `run` | When known |
 
+### Runs that stop without finishing
+
+A run with `run_started` and no `run_finished` used to be only "unknown". A tab the browser kills for memory, common on iPhone with large models, looked the same as a person closing it. Three basic events now tell them apart. They carry fixed labels only, follow the same basic and detailed rules, GPC and DNT as every other event, and need `run`.
+
+| Event | When | Action | Fields |
+| --- | --- | --- | --- |
+| `td_run_hidden` | The page turned hidden while the run was active. Sent at once with `keepalive`, because a hidden page may be frozen or killed. | Last stage: `work`, `load`, `read`, `decode`, `infer`, `output` | `run`, `ms` since the run started, `model_id`, `backend`, `heap_pct` where the browser has `performance.memory` |
+| `td_run_closed` | `pagehide` while the run was active: the person closed the tab, reloaded or left. | Last stage | As above, plus `hidden` (was it hidden first) |
+| `td_run_interrupted` | The next website load in the same tab and visit found a run with neither `run_finished` nor `pagehide`: the page died. | How this page loaded: `reload`, `navigate`, `back_forward`, `other` | `run` (the lost run's ID), `stage`, `elapsed_band` (`under_10s`, `under_1m`, `under_5m`, `under_30m`, `over_30m` since it started), `hidden`, `model_id`, `backend`, `heap_pct` last seen |
+
+How to read them:
+
+* A run with `run_closed` and no `run_finished` was left by the person, or by a reload they started.
+* A run with `run_interrupted` was cut off without `pagehide`. `action = 'reload'` is the closest observable sign of a memory kill: Safari and Chrome reload a tab that crashed when the person returns to it. `hidden = true` means it died in the background.
+* A run with neither stays unknown: the tab was closed after it crashed, the visit ID expired (30 minutes) or the run was in a chat card.
+* The stage starts at `work`. Model loads move it to `load`, `ready` or `first_infer` to `infer`, and the first value to `output`, only forward. A tool can name its own stage with `runStage(id, stage)`.
+* Chat cards send `run_hidden` and `run_closed` but never `run_interrupted`, because cards write nothing to web storage. A website page whose storage is blocked or partitioned sends the marks and silently skips the note.
+* A note from another visit or consent period is dropped unsent. Basic and detailed runs never link.
+
+```sql
+SELECT properties.tool AS tool, properties.stage AS stage, properties.action AS loaded_by,
+       properties.hidden AS hidden, properties.platform AS platform, count() AS runs
+FROM events
+WHERE event = 'td_run_interrupted' AND timestamp > now() - INTERVAL 7 DAY
+GROUP BY tool, stage, loaded_by, hidden, platform ORDER BY runs DESC
+```
+### `td_capability`
+
+What the device can do, and where each tool ran its model. [capabilities.js](../src/telemetry/capabilities.js) sends it. Every probe is best effort and never changes a decision.
+
+| Action | When | Fields |
+| --- | --- | --- |
+| `snapshot` | Once per page, on idle after the first tool open that was reported. Nothing is probed while reporting is off. | `wasm_simd`, `wasm_threads` (`WebAssembly.validate` of a tiny module each, never compiled or run), `sab` (SharedArrayBuffer exists; `isolated` is already on every event), `storage_band`, `persisted`, `rec_audio`, `rec_mp4`, `rec_webm`, `canvas_stream` |
+| `adapter` | Once per page, only when a tool asks for a WebGPU adapter. The request is shared through `requestAdapterOnce`, so the page asks once. | `gpu_adapter`; with an adapter `gpu_vendor`, `gpu_fallback` (software adapter), `gpu_f16` (`shader-f16`), `gpu_subgroups` (`subgroups`), `gpu_buf` (`maxBufferSize`), `gpu_bind` (`maxStorageBufferBindingSize`); without one `gpu_probe`: `null`, `timeout` (1.5 s) or `error`. `tool` and `model_id` name the first caller. |
+| `backend` | Where a tool chose to run a model: once per tool, model and backend per page. A GPU run that falls back to the CPU sends a second record. | `model_id`, `backend`, `gpu_vendor`, and `cpu_reason` whenever the backend is not `webgpu` or `webgl` |
+
+Values:
+
+* `storage_band` (detailed only; quota tracks free disk space, so it stays out of basic traffic): `navigator.storage.estimate()` quota in decimal order-of-magnitude bands: `lt1g`, `1g` (1–10 GB), `10g`, `100g` (100 GB and up). `persisted` is `navigator.storage.persisted()`. Either is left out when the browser refuses, as an opaque card may.
+* `gpu_buf`, `gpu_bind` (detailed only, to keep basic traffic coarse): power-of-two bands `lt128m`, `128m`, `256m`, `512m`, `1g`, `2g`, `4g` (4 GiB and up), each band from its value up to the next.
+* `rec_mp4`, `rec_webm`: `MediaRecorder.isTypeSupported` for the two types video export tries ([video.js](../src/tools/video.js)). `rec_audio`: MediaRecorder exists, which Speech to Text and tab capture need. `canvas_stream`: `canvas.captureStream` exists.
+* `cpu_reason`, first match wins: `save_data`, `slow_net` (2G or 3G), `low_ram` (under 8 GB), `ipad`, `mobile` (Android, iPhone, iPod; the voice player may use an iPhone GPU), `linux` (Linux and ChromeOS, where Mesa GPUs garble Kokoro) from the page; `no_webgpu` (no `navigator.gpu`), `no_adapter` (null, timed out, rejected or software adapter); `gpu_failed` (the GPU run failed and retried on the CPU); `small_model` (the small voice was chosen); `cpu_only` (the model runs only on the CPU here: Moonshine, the quick voices); `policy_other` (anything else).
+
+Today the shared engine ([engine.js](../src/tools/engine.js)) records `backend` for Text to Speech, Audiobook, Speech to Text and the voice frame, which relays its choice and adapter summary to the outer page as `capability` notes. The `model_load` `fallback` for missing WebGPU now carries the calling tool and model instead of always `voice` and `kokoro`. Engines that always run on the CPU and never choose (the image, vision, Whisper and workflow workers) send no `backend` record yet; their `model_load` events already say `wasm`.
+
+Why these are basic. Every value is a yes/no flag or one of at most seven bands, and the visit ID that groups them lasts 30 minutes at most, so they cannot follow a person between visits. Most flags follow from the browser and major version that basic already sends. The bands are coarse on purpose: browsers already round adapter limits into a few tiers, and the quota bands are a factor of ten wide because quota tracks free disk space. Nothing here sends an adapter's description, architecture or exact limits, an exact quota or usage, a codec list or a feature list beyond the two named features.
+
 ### `td_server_error`
 
-Sent by the Worker when `APP_METRICS` or `MCP_POSTHOG` is on with a token. Properties: `route` (the categories above), `err_name`, `err_code`, `status`, `repeats` (occurrences folded in since the last send), `release` and `audit_release`. `distinct_id` is `tooldrawer-worker`. Person profiles and GeoIP are off. Each isolate sends one event per route, name, code and status per minute, and at most 20 per minute. No URL, query, body, header or message.
+Sent by the Worker when `APP_METRICS` or `MCP_POSTHOG` is on with a token, for non-MCP routes. Properties: `route` (the categories above), `err_name` (`none` for a returned 5xx), `err_code`, `status`, `repeats` (occurrences folded in since the last send), `release` and `audit_release`. `distinct_id` is `tooldrawer-worker`. Person profiles and GeoIP are off. Each isolate sends one event per route, name, code and status per minute, and at most 20 per minute. No URL, query, body, header or message.
 
 ### `td_collector_rejects`
 
@@ -312,6 +491,10 @@ Counts of refused reports, so silent loss shows up. Keys are `web_<reason>` for 
 | `config` | 503, rate limiter missing in a release |
 
 Also `dropped_events` (single events dropped from an accepted batch), `msg_stripped` (`err_msg` removed) and `basic_stripped` (basic events that lost non-basic fields). `window_s` is the seconds since the first count. A summary goes out on the first collector request at least 60 seconds after the first count, then the counts reset. An idle or evicted isolate can lose its last minute. Probe requests and feature-off 404s are never counted.
+
+### `td_delivery_failures`
+
+Counts of failed sends from the Worker to PostHog and Sentry, keyed `posthog_<class>` and `sentry_<class>` with classes `3xx`, `4xx`, `5xx`, `timeout`, `transport` and `build`, plus `window_s`. `distinct_id` is `tooldrawer-worker`. See [Delivery failures](#delivery-failures).
 
 ## Error vocabulary
 
@@ -340,10 +523,38 @@ An unknown stage becomes `ui`. For model failures the engine picks the stage fro
 | Host | `host_timeout`, `host_refused`, `host_unsupported`, `sandbox_blocked`, `download_blocked` |
 | Captions | `lookup_blocked`, `video_unavailable` |
 | Generic | `cancelled`, `busy`, `empty_input`, `too_large`, `permission_denied`, `security_error`, `not_supported`, `invalid_state`, `unknown` |
+| Local package | `invalid_input` |
 
 New codes are appended to the list. Keep the existing order.
 
 `classifyError` takes the first match: an HTTP status (`http_<code>`, `http_4xx`, `http_5xx`), an `err.code` that is already a fixed code, an AbortError that says "cancel", offline plus network wording, message rules, then name rules. Message rules cover the usual Chrome, Safari and Firefox wording for failed fetches, lost connections, DNS, certificates, blocked requests, failed module imports and JSON errors, plus WebGPU, Wasm memory, WebGL and session creation failures. Product code attaches fixed codes to its own validation errors (`bad_format`, `too_large`, `empty_input` and others) so they group without a message.
+
+### Fallback reasons
+
+A fallback is a load that switched to a backup and still worked: another download host, the original file instead of a compact one, the CPU instead of the GPU, or a lighter model. Each one says why with a fixed `fallback_reason` from `FALLBACK_REASONS` in [src/telemetry/fallback.js](../src/telemetry/fallback.js). That file has no imports. It is shared byte for byte with the local package (`scripts/sync-cli-shared.mjs`), so the website and the CLI use one list. Reasons are chosen from an error's fixed code and HTTP status, never its message.
+
+| Group | Reasons | Chosen by |
+| --- | --- | --- |
+| Download host | `mirror_http_4xx`, `mirror_http_5xx`, `mirror_timeout`, `mirror_network`, `mirror_blocked` | `mirrorReason(code, status)` |
+| Bytes | `hash_mismatch`, `size_mismatch`, `truncated`, `decompress_failed`, `decode_failed` | `mirrorReason` |
+| Session | `out_of_memory`, `session_failed` | `sessionReason(code)` |
+| GPU | `gpu_init_failed`, `gpu_oom`, `gpu_lost`, `gpu_runtime_error` | `gpuReason(code, running)`. `running` is true when the failure came during inference. |
+| Anything else | `other` | |
+
+Where each one is sent:
+
+| Fallback | Event | Fields |
+| --- | --- | --- |
+| Download host switch in verified delivery ([delivery.js](../src/tools/delivery.js)): Voice, Speech to Text, the Whisper speech worker, Cutout, Erase, Handwriting | `td_model_load` `ready` | `mirror_fallback: true`, `fallback_reason` (the first switch in the load). Voice and Speech to Text detailed run events also carry both. |
+| GPU to CPU retry in the shared engine | `td_model_load` `fallback` | `backend: wasm`, `attempt: 2`, `fallback: true`, `fallback_reason` (`gpu_*`). The paired `td_error` keeps `err_code`. |
+| Grab's lighter segmenter after a failed session | `td_model_load` `fallback` | `fallback: true`, `fallback_reason` (`out_of_memory` or `session_failed`) |
+| OCR's pinned language file to the library's source | `td_model_load` `fallback` | `attempt: 2`, `fallback: true`, `fallback_reason` (`mirror_*` or a bytes reason). The paired `td_error` keeps `err_code`. |
+| Kokoro compact file to the original | `td_model_load` `ready` | `compact` (unchanged, see above) |
+| Missing WebGPU, WebGL 2 accelerator, opaque-card worker | `td_model_load` `fallback` | `err_name`, `err_code` (unchanged) |
+
+Both fields are basic. They are fixed labels from a short list, chosen from codes the basic `err_code` already reports, and they never carry a host name, URL, file name or message. Without them a field rise in mirror failures or GPU crashes would be invisible in default traffic, where most loads are reported.
+
+Delivery serializes into workers, so it cannot import `mirrorReason`. Its own `hostFailure` gives the same answers from status, code and error name, and [tests/delivery.test.mjs](../tests/delivery.test.mjs) checks the two agree.
 
 ### Names
 
@@ -405,7 +616,7 @@ Do not add stages together. Work in parallel can overlap.
 
 | Engine | `model_id`, backend | Stage sequence | Notes |
 | --- | --- | --- | --- |
-| Shared engine ([engine.js](../src/tools/engine.js)) for Voice, Speech to Text and the voice frame | `kokoro`, `kitten` or `moonshine`; `webgpu` or `wasm` | `start` → `fetch_start` → `fetch_done` → `cache_hit`/`cache_miss` → `session_created` → `ready` → `first_infer` | `fetch_start` ms is worker spawn and boot. `fetch_done` includes the library import from the CDN. A GPU failure that retries on CPU sends `fallback` with `backend: wasm`, `attempt: 2` on the same timer. A background warm-up from fully cached weights is timed but has no `first_infer`. Helper engines that split a long transcript are not timed. |
+| Shared engine ([engine.js](../src/tools/engine.js)) for Voice, Speech to Text and the voice frame | `kokoro`, `kitten` or `moonshine`; `webgpu` or `wasm` | `start` → `fetch_start` → `fetch_done` → `cache_hit`/`cache_miss` → `session_created` → `ready` → `first_infer` | `fetch_start` ms is worker spawn and boot. `fetch_done` includes the library import from the CDN. A GPU failure that retries on CPU sends `fallback` with `backend: wasm`, `attempt: 2` and a `gpu_*` `fallback_reason` on the same timer. A download host switch puts `mirror_fallback` and its `fallback_reason` on `ready`, also through the voice frame. A background warm-up from fully cached weights is timed but has no `first_infer`. Helper engines that split a long transcript are not timed. |
 | JavaScript Kokoro worker ([kokoro-js](../src/tools/kokoro-js/)) | `kokoro`, `javascript` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done` → `verify_done` → `decode_done` → `session_created` → `ready` → `first_infer` | Timed in the worker and forwarded unchanged. `fetch_done` carries `bytes_mb`, `status`, `cache`, `asset` and `transfer`. `verify_done` is the streaming SHA-256 time. `decode_done` is weight parsing. `session_created` is the wait for the tokenizer and dictionary. `fallback` means the WebGL 2 accelerator broke and the engine moved to CPU. Weights from the in-card retry map arrive as `cache_hit` with `transfer: cache`. A Q8 model rebuilt from cached weights is `cache_miss` with `transfer: cache`. The forwarder has its own budget of 120 per page. |
 | Kitten quick voices | `kitten`, `wasm` | `start`, `fetch_start`, `cache_hit`/`cache_miss`, `fetch_done`, `verify_done`, `session_created`, `ready`, `first_infer` | No abort signal, so no `cancelled`. |
 | Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. The load starts when a file is chosen or a recording starts, alongside reading, decoding or capture, so it has no `first_infer`. For a recording, `start` comes before `td_run_started`. |
@@ -419,9 +630,39 @@ Do not add stages together. Work in parallel can overlap.
 | YAMNet (Find Sound) | `yamnet`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the runtime, Wasm files and weights (`bytes_mb: 4`). `first_infer` is the first 1 s frame. |
 | Face Landmarker (sticker) | `vision`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the bundle, Wasm and the 3.6 MB task file. |
 
+### Which model and runtime ran
+
+Every `td_model_load` carries a random `load` UUID. `modelTimer` makes one per timer, and `timer.load` returns it. A worker record forwarded with no ID gets a new one at `start`, and that tool's later stages for the same `model_id` share it. The tool's `td_run_finished`, `td_ttfv` and model-stage `td_error` events carry the tool's latest `load`, so a run joins the load that served it, warm or cold. A warm run names the earlier load. `td_run_started` carries no load, because a cold run's load starts after it.
+
+Three fixed labels say exactly what ran. The collector accepts only the listed values, and the client sends any other string as `other`.
+
+| Field | Values | Source |
+| --- | --- | --- |
+| `model_rev` | `<repo slug>-<first 7 hex of the pinned revision>`, such as `kokoro-82m-v1-0-onnx-1939ad2`. Tesseract, pinned by URL, uses its file's SHA-256. | Generated from [model-files.json](../src/tools/model-files.json) into [model-labels.js](../src/telemetry/model-labels.js) |
+| `model_variant` | `fp32`, `fp16`, `q8`, `q4`, `q4f16`, `compact`, `other` | The weight file the session loaded. `compact` means a decoded compact download (`compact: used`). |
+| `runtime` | `<library>-<version>`, such as `ort-1-23-2`, `transformers-4-3-2`, `kokoro-js-1-2-1`, `tesseract-6-0-1`, `mediapipe-vision-0-10-21`, `rnnoise-2025-1-5`; `tooldrawer-js` for the in-repo JavaScript Kokoro and Moonshine engines, whose version is `app_build` | Generated from the `package@version` pins in `src` |
+
+`node scripts/model-labels.mjs` regenerates the labels. `npm run add-model` runs it after changing the manifest. [telemetry-model-identity.test.mjs](../tests/telemetry-model-identity.test.mjs) fails when the file is stale, or when a `modelLabels(file, variant, library)` call names a file or library that is not pinned. A version bump without regenerating fails the test instead of sending unknown labels.
+
+| Engine | `model_rev` | `model_variant` | `runtime` |
+| --- | --- | --- | --- |
+| Shared engine, Kokoro | Kokoro | `fp32` on WebGPU, `q8` on Wasm, `compact` when the compact file served it | `kokoro-js-1-2-1` |
+| Shared engine, Moonshine | Moonshine | `q8` | `transformers-4-3-2` |
+| Shared engine and forwarded records, Kitten | none | none | `ort-1-22-0` |
+| JavaScript Kokoro and Moonshine workers | Kokoro, Moonshine | `q8` | `tooldrawer-js` |
+| Whisper speech worker, Cutout | Whisper, ormbg | `q8` | `transformers-4-3-2` |
+| Workflow models (Handwriting, Product Photos cutout, translate, diarize) | TrOCR, ormbg, none, none | `q8` | `transformers-4-3-2` |
+| Erase, Upscale, Trace, Note Sorter | migan for Erase, otherwise none | `q8` for the embedding model, otherwise none | `ort-1-23-2` |
+| OCR (Tesseract) | tesseract | `q8` (the integer `best_int` file) | `tesseract-6-0-1` |
+| Blur Faces, Face Landmarker | none | none | `mediapipe-vision-0-10-21` |
+| YAMNet | none | none | `mediapipe-audio-0-10-21` |
+| Denoiser | none | none | `rnnoise-2025-1-5` |
+
+These four fields are basic. They describe the app's files and libraries, not the person or the input, and `load` is a random ID like `run`.
+
 Related errors outside the timeline:
 
-* WebGPU: once per page, on devices that would otherwise use the GPU, `model_session` with `webgpu_unavailable` or `webgpu_no_adapter` (null adapter, a 1.5 s timeout or a software adapter). `gpu_vendor` comes from the adapter info.
+* WebGPU: once per page, on devices that would otherwise use the GPU, a `model_load` `fallback` with `webgpu_unavailable` or `webgpu_no_adapter` (null adapter, a 1.5 s timeout or a software adapter), labelled with the tool and model that asked. `gpu_vendor` comes from the adapter info. The adapter summary and the reason for the CPU are in [`td_capability`](#td_capability).
 * Wasm compile blocked: once per page, `model_session` with `wasm_compile`, and the backend becomes `javascript`.
 * Worker errors: `worker_failed` before boot (the page falls back to in-page work), `worker_crashed` after boot. In an opaque card, where Chrome never starts a module worker, the in-page fallback is expected: it is a `model_load` `fallback` with `execution: main`, `err_name` and `err_code`, not an error.
 * Storage estimate refused in an opaque card: a `lifecycle` `storage_blocked` with `err_name` and `err_code`, not an error. Elsewhere it stays a `storage` error.
@@ -437,7 +678,9 @@ Known gaps:
 * What Changed?, Wrong Client Check, Fit This Thread and Private Copy jobs in `infer()` still have no load timer. Their warm state is only visible through the drawer's own flag.
 * `face`, `handwriting` and `ner` are in the vocabulary but unused. Face Landmarker reports `vision`, and Handwriting reports `ocr`, shared with Tesseract.
 * Native fetch integrity in cards without Web Crypto cannot tell an integrity failure from a network failure. Both read as `fetch_failed`.
-* There is no load ID. A model funnel counts reports, not distinct loads. A load that falls back reports under both backends.
+* A load that falls back reports under both backends, with one `load` ID. Count distinct `load` values for distinct loads. Earlier builds send no `load`.
+* `model_rev` covers only files in `model-files.json`. Models pinned by revision in source (the visual worker, Kitten, YAMNet, BlazeFace, the embedding, upscale, trace, translate and diarize models) send no `model_rev`; their version is `app_build`. The visual worker sends no labels.
+* `model_variant` is left out where the file name does not say it (Erase can be served a compact or the original file; delivery does not report which to the page). A Kokoro model read from browser storage (`compact: cached`) keeps its dtype variant, since storage can hold either file.
 
 ## Panel lifecycle
 
@@ -584,7 +827,7 @@ The [collector](../src/worker/observability.js) defines the allowed fields. Post
 
 For a daily review, count distinct observed starts by release, tool, surface, source and browser. Join endings by run and keep missing ends unknown. Split fallback recoveries from first-try results. Report the median and 95th percentile of successful latency alongside failures. Avoid ranking groups with few samples. Since basic diagnostics are now on by default on the website, compare basic and detailed volumes separately across this release.
 
-* Text to Speech reports requested and final model when available, warm state, GPU fallback, execution path, first segment time, compute time, sentence count, reuse and output seconds. Split recordings and cached audio from fresh synthesis. A mixed take's full duration includes reused segments.
+* Text to Speech reports requested and final model when available, warm state, GPU fallback, execution path, first segment time, compute time, sentence count, reuse and output seconds. A Kokoro `run_finished` with `ready` carries `compact`, also on a warm run whose model loaded before Play, and `td_voice_load` `ready` carries it for a load inside the run. Split recordings and cached audio from fresh synthesis. A mixed take's full duration includes reused segments.
 * For Read Aloud, use [the Voice verification runbook](voice-verification.md) and the weekly report's `chatgpt_voice` counts. Group by release, visit and run. A stream can start before a take is ready. A ready run without playback may be save-only. `web_audio` and `stream` observe clock advance in the new code. On release 372c42f streaming measured scheduling and reported on completion. `media` means the browser accepted Play. None proves audibility. Keep timed starts separate from blocks, recoveries and the ChatGPT `paused`, `resumed`, `replayed`, `seek`, `speed` and `ended` actions. A control action may include `rate_pct` (125 means 1.25×). Old panels can report controls as extra starts even when the Worker has been upgraded.
 * The media players in Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio, Find Sound, Audiobook chapters and Clean Audio send basic `td_playback` with `player: media` from the element's own events ([playback.js](../src/tools/playback.js)). `started` is the first `playing` of a source, then `resumed`, or `replayed` after `ended`. `started`, `resumed` and `replayed` carry `ms` from the play request. `paused` skips the pause at the end and a player being cleared. `seek` is one report per burst (a drag, arrow keys, native controls or a tapped time), 800 ms after the last move, with `direction` and `jump_s`. Moving the playhead before the first play sends nothing. `stalled` and `recovered` (with `stall_ms`) come from `waiting` and the next `playing`. `speed` follows a rate change. Every report has rounded `position_s` and `rate_pct`, and the tool's latest `run`. At most 150 per tool per view. Clip pauses itself at the end of a range, which reports `paused`. An Audiobook or Listening Queue chapter played before its WAV is ready reports `player: stream` until it pauses or ends, with `started` timed from Play to sound and `stalled` and `recovered` when rendering falls behind. It stays one source when the WAV arrives, so the next play is `resumed`. These players never report `blocked`. A rejected play is a `td_error` at stage `playback`.
 * Transcribe reports decoding and model stages, source seconds, processed seconds, completed and empty chunks and compute time. Its runs and input errors always carry `backend: wasm`. Basic reports keep `audio_s`, `compute_ms` and the stage timings, but not `processed_s`, `processed_ms`, `chunks`, `empty` or `words`. The draft preview of a long clip's opening seconds is left out of chunks, processed time and compute time. Sum processed_ms once per run and divide by 60,000 for observed minutes. The dashboard uses processed_s rounded per run. Pasted and fetched captions have no local inference minutes. Processed audio can be silent.
@@ -595,19 +838,31 @@ For a daily review, count distinct observed starts by release, tool, surface, so
 The scripts below define every chart offline. Running one prints its definitions. [posthog-publish.mjs](../scripts/posthog-publish.mjs) saves them all:
 
 * `node scripts/posthog-publish.mjs` lists each dashboard and its charts with no network.
-* `POSTHOG_PERSONAL_API_KEY="$(security find-generic-password -s posthog-personal-api-key -w)" node scripts/posthog-publish.mjs --check` runs every query against project 817129 and reports which charts would be created or updated and which have data. It writes nothing.
+* `POSTHOG_PERSONAL_API_KEY="$(security find-generic-password -s posthog-personal-api-key -w)" node scripts/posthog-publish.mjs --check` runs every query against project 817129 over the chart's own window and reports which charts would be created or updated, and why (`[query]`, `[description]`, `[dashboards]`). It writes nothing. For each chart it prints the non-zero points or rows and, for a trend, the events behind it (the same series counted with `math: total`): `with data`, `N events, all 0` (a p90 or sum over events that all read 0, which is data) or `empty` (no events at all). The last line counts them.
 * The same with `--apply` creates or updates each chart and dashboard by name, attaches it to its dashboards without removing others, and orders the top dashboard. A second run reports every chart unchanged. Nothing is deleted. A chart whose query fails is skipped.
+* `--apply --prune` also takes parked charts off the five managed dashboards. The insight stays saved, and dashboards the publisher does not manage keep it.
 
-The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones. An empty chart before launch is expected.
+The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones.
 
-Adoption charts exclude `release = local`, any `audit_release` and `debug = true` ([posthog-scope.mjs](../scripts/posthog-scope.mjs)). The health tables, the top dashboard and the Voice charts also exclude known QA windows.
+**No dead charts.** Every published chart must show production data. A chart whose query cannot return any today is **parked**: its definition stays in the script with `park(def, reason)` from [posthog-scope.mjs](../scripts/posthog-scope.mjs), the publisher skips it, and `--check` prints it with its reason and whether a saved copy still sits on a dashboard. Restore it by removing `park(...)` once `--check` shows its events. Parked charts:
+
+| Parked chart | Reason |
+| --- | --- |
+| Text to Speech, Speech to Text and Audio Enhancer controls; Website actions; Controls used; Controls · Most used per tool; Outcomes · Unmet search intent, Result feedback, Unhelpful feedback by tool, Quality check issues, Return frequency, Retries by tool | Detailed (opt-in) events only (`td_audio_control`, `td_action_taken`, `td_control`, `td_feedback`, `td_quality`, `return_band`, `retry`). |
+| MCP · Audio Enhancer calls | Server events need no opt-in. Restore when `--check` shows calls. |
+| MCP · Processing time | `$mcp_duration_ms` reads 0 ([Worker clock](#worker-clock)). |
+| Voice · Recovery clues | Regenerated and restored takes are detailed only. Restore when `--check` shows data. |
+
+Two charts were fixed instead: **Transcription seconds** sums `audio_s` (basic) instead of `processed_s` (detailed only), and **Text to Speech longest gap p90 by client** says that 0 means no gap.
+
+Every chart, table, export and offline report excludes test traffic through one definition, [posthog-scope.mjs](../scripts/posthog-scope.mjs): `release = local`, any `audit_release`, `debug = true` and the historical QA windows, for every tool. `tests/test-traffic-scope.test.mjs` fails if a script writes its own copy.
 
 | Script | What it defines |
 | --- | --- |
 | `node scripts/people-dashboard.mjs` | The top dashboard, [ToolDrawer — what people do](https://us.posthog.com/project/817129/dashboard/2524164): two new tables (runs started, finished and failed by tool; MCP calls by client and tool) plus nine charts shared with the dashboards below. |
-| `node scripts/telemetry-dashboard.mjs` | 35 product trend tiles. New since this change: errors by stage, reason and host app; model load failures; model fallbacks by GPU vendor; panel handshakes; panel mode; controls used; time to first value p50 and p90 by tool, client and device class; Text to Speech first sound and first words ready p50 and p90 by client; gaps per streamed run; longest gap p90 by client. |
-| `node scripts/mcp-dashboard.mjs` | 21 MCP tiles, adding errors by reason and outcome categories. |
-| `node scripts/app-health.mjs` | 19 HogQL tables: 6 health, 7 diagnostics and 6 time-to-first-value. |
+| `node scripts/telemetry-dashboard.mjs` | 35 product trend tiles, 30 published and 5 parked. New since this change: errors by stage, reason and host app; model load failures; model fallbacks by GPU vendor; panel handshakes; panel mode; controls used; time to first value p50 and p90 by tool, client and device class; Text to Speech first sound and first words ready p50 and p90 by client; gaps per streamed run; longest gap p90 by client. |
+| `node scripts/mcp-dashboard.mjs` | 21 MCP tiles, adding errors by reason and outcome categories; 19 published and 2 parked. |
+| `node scripts/app-health.mjs` | 19 HogQL tables: 6 health, 7 diagnostics (one parked) and 6 time-to-first-value. |
 
 The diagnostics tables (last 7 or 30 days):
 
@@ -617,13 +872,13 @@ The diagnostics tables (last 7 or 30 days):
 | Models · Loading stages by engine and host app | Outcomes | Model × backend × host app: reports and p50/p95 ms per stage, load p50/p95, cache hits, failures, fallbacks, cancels |
 | Models · GPU to CPU fallback by GPU vendor and platform | Outcomes | GPU loads, fallbacks, fallback percent, GPU and CPU ready |
 | Panels · Host handshake and mode by host app | MCP | Mounts, handshakes, ok, failed, timed out, ok percent, handshake p50/p95, mode counts |
-| Controls · Most used per tool | Usage | Tool × control × surface: uses, views, runs |
+| Controls · Most used per tool (parked) | Usage | Tool × control × surface: uses, views, runs |
 | MCP · Call errors by reason and argument size | MCP | Tool × code × outcome category × largest argument band |
-| MCP · Latency and error rate by tool | MCP | Calls, errors, error percent, p50 and p95 ms |
+| MCP · Latency and error rate by tool | MCP | Calls, errors, error percent, p50 and p95 handler ms. Handler ms reads 0 for calls that wait on no I/O ([Worker clock](#worker-clock)) |
 
 The time-to-first-value tables are: by tool and stage; by client (host app × input kind); by device class (device class × platform × backend); Text to Speech time to first words by client; gaps while streaming; and the longest gap distribution. Each shows inputs, p50 and p90, warm p50, cold p50 and p90, and cold-from-cache counts where they apply. The baseline figures above are in their descriptions.
 
-All tables exclude `release = 'local'`, audit releases and known QA windows. Booleans are compared as text so typed and string values both match. Every query ran without error against the live project on 2026-12-17.
+All tables exclude test traffic: `release = 'local'`, audit releases, debug browsers and known QA windows. Booleans are compared as text so typed and string values both match. Every query ran without error against the live project on 2026-12-17.
 
 ## What did someone do with an audio tool?
 
@@ -700,7 +955,7 @@ claiming playback coverage. A playback start only confirms player activity.
 
 ## Reading the 30-day health tables
 
-The six health tables in [app-health.mjs](../scripts/app-health.mjs) and seven [voice queries](../scripts/analytics/voice-health.mjs) exclude local releases, audit events and known QA windows. Run either module with Node to print the definitions offline. Check the saved insights after changing a query or the catalog. The catalog table embeds the live IDs when generated.
+The six health tables in [app-health.mjs](../scripts/app-health.mjs) and seven [voice queries](../scripts/analytics/voice-health.mjs) exclude local releases, audit events, debug browsers and known QA windows. Run either module with Node to print the definitions offline. Check the saved insights after changing a query or the catalog. The catalog table embeds the live IDs when generated.
 
 * [Usage and reliability](https://us.posthog.com/project/817129/dashboard/2504998) lists every live tool, the reported actions and gaps in the client sequence. Zero means no observation. A fresh random `view_id` and increasing `seq` belong to one consent period on one page. Count gaps across the whole view even when a host identifies itself late. Missing final batches and wholly silent views cannot be measured this way.
 * [MCP activity](https://us.posthog.com/project/817129/dashboard/2505016) separates protocol calls from panel reports. The server groups eligible requests in batches of up to 50. Notifications without IDs have no response to measure. A host can report its underlying provider. Only an explicit T3 name earns the T3 label. Opaque origins require a signed ticket.
@@ -721,9 +976,9 @@ For a chat save, `requested` records the tap, `dialog_opened` records the consen
 
 Filter for `basic=true` to isolate basic reports from the website and cards. Use `surface` to tell them apart. GPU availability differs from the actual run backend. Missing memory or processor values are unknown. Device labels describe the browser environment and never identify a particular phone.
 
-Playback reports include rounded position in seconds, playback rate in percent and, for seeks, direction and distance. One drag yields one seek. Compare first chunk, load and compute milliseconds with generated audio duration. Use `elapsed_ms` to order events by time since the view began. `generation_pct` divides fresh audio duration by compute duration and multiplies by 100. A value of 150 means synthesis ran at 1.5× real time, independent of playback speed. Cached, reused and fallback results omit this estimate. Recovery reports carry the individual stall duration. The finished run carries the total. Browser save attempts do not prove a file reached disk. Basic reports omit call links, detailed device properties, quality scores, controls and interaction events. Do not use these reports to infer unique people or chat-to-run conversion.
+Playback reports include rounded position in seconds, playback rate in percent and, for seeks, direction and distance. One drag yields one seek. Compare first chunk, load and compute milliseconds with generated audio duration. Use `elapsed_ms` to order events by time since the view began. `generation_pct` divides fresh audio duration by compute duration and multiplies by 100. A value of 150 means synthesis ran at 1.5× real time, independent of playback speed. Cached, reused and fallback results omit this estimate. Recovery reports carry the individual stall duration. The finished run carries the total. Browser save attempts do not prove a file reached disk. Basic reports carry only the run's `call_id` ([basic call link](#basic-call-link)) and omit host results and late links, detailed device properties, quality scores, controls and interaction events. Do not use these reports to infer unique people or chat-to-run conversion.
 
-Ticketed cards send batches to `/api/panel-events` as plain-text POSTs to avoid a preflight in the sandbox. This route checks the ticket, origin category, rate, size, schema, bounded client label and panel surface. The original collector continues to reject null origins. Neither the ticket nor its signature is forwarded to analytics. A ticket can be reused during its lifetime and proves only that a tool response was issued. Host and device labels are self-reported. A stripped ticket, expired card or blocked network can leave gaps. See the [iPhone trial](../scripts/iphone-voice/README.md) for separate device verification.
+Ticketed cards send batches to `/api/panel-events` as plain-text POSTs to avoid a preflight in the sandbox. This route checks the ticket (allowing up to 60 seconds of edge clock skew within the 30-minute lifetime), origin category (`PANEL_ORIGINS`, same-origin, ChatGPT `web-sandbox.oaiusercontent.com` sandboxes, 32-hex `claudemcpcontent.com` sandboxes, `https://grok.com`, `sand-mcp-app://`, `vscode-webview://`, opaque `"null"`, or an absent `Origin` header — never arbitrary origins and never wildcard `Access-Control-Allow-Origin: *`), rate, size, schema, bounded client label and panel surface. The unsigned `/api/events` collector continues to accept only same-origin and exact `PANEL_ORIGINS` matches and to reject null or missing origins. Neither the ticket nor its signature is forwarded to analytics. A ticket can be reused during its lifetime and proves only that a tool response was issued; once a ticket expires locally or the collector returns `401`/`403`, the card drops it and stops sending until a fresh ticket arrives. Routine batches use normal `fetch`; `keepalive: true` is reserved for `pagehide` and hidden `visibilitychange` flushes. Host and device labels are self-reported. A stripped ticket, expired card or blocked network can leave gaps. See the [iPhone trial](../scripts/iphone-voice/README.md) for separate device verification.
 
 ## Validation and limits
 
@@ -749,12 +1004,12 @@ Known gaps:
 
 * `backend_chosen` and `context_limit` panel actions are never emitted.
 * The Audiobook narrator reports as tool `voice`. Speech to Text engines send no `tool` on their model events unless the caller passes one.
-* `backend` is page-wide. An event that does not name its own backend carries the last one any engine reported, which can belong to another tool in the same card. `td_model_load`, `td_ttfv` and Speech to Text runs name theirs.
+* `backend` is per tool. An event that does not name its own backend carries the last one reported for its tool (`tool`, or the page's current tool), never another tool's. A tool that never set one sends none. The once-per-page Wasm block sets `javascript` for the current tool only. `gpu_vendor` describes the device and stays page-wide.
 * `/compare-apps` and the inline homepage scripts have no metrics module, so their failures are not reported.
 * Native video controls on Takes, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
 * Media player `td_playback` cannot tell a person's pause from one the app makes, such as Clip stopping at the end of a range or one player pausing when another starts.
 * A fast session, such as several saves in a row in one card, can still get a 429 twice and lose that batch. Many cards behind one shared address share the 300-a-minute address cap.
-* Mirror failures that fall back to the backup model host are only a stats flag. The mirror's reason is dropped.
+* Mirror failures that fall back to the backup model host report `mirror_fallback: true` and the first switch's fixed `fallback_reason` in a load; any later switch in the same load is not listed separately.
 * A browser download blocked silently by a sandbox (no exception) cannot be detected.
 * `td_control` presses and coalesced key seeks that end by teardown without blur are not sent.
 

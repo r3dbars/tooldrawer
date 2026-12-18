@@ -6,7 +6,7 @@ import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
 import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
-import { ERROR_STAGES, classifyError, editShape } from "../telemetry/vocab.js";
+import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
@@ -64,7 +64,7 @@ function fmt(s) {
   return fmtSec(wholeSec(s));
 }
 
-const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "decode_ms", "transfer_kb", "mirror_fallback", "compact", "threads"];
+const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "decode_ms", "transfer_kb", "mirror_fallback", "compact", "threads", "fallback_reason"];
 
 function mulberry32(a) {
   a = ((a | 0) + 0x6d2b79f5) | 0;
@@ -154,6 +154,15 @@ export function createVoiceTool({
   voiceLinkOpener,
 }) {
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
+  // Embedded cards without a tab hint mount Voice as a placeholder before the
+  // host names the requested tool. Defer WebGPU adapter probing until the route
+  // settles so non-voice visits never queue a voice/kokoro adapter event.
+  let routeSettled = !chat || (() => {
+    try {
+      return Boolean((typeof location === "object" && new URLSearchParams(location.search).get("tab")) ||
+        typeof globalThis.__TD_TAB__ === "string");
+    } catch { return false; }
+  })();
   const restricted = self !== top && !canCompile();
   // Put the three demo voices first without changing the model's bank or web shortcuts.
   const featured = ["af_heart", "af_nova", "bm_george"];
@@ -210,7 +219,10 @@ export function createVoiceTool({
     pcm = null;
     return (pcmReady = take.blob.slice(44).arrayBuffer().then(bytes => {
       if (activeTake === take) pcm = new Int16Array(bytes);
-    }).catch(err => failed("playback", err)));
+    }).catch(err => {
+      if (pcmTake === take) pcmTake = null;
+      failed("playback", err);
+    }));
   }
   const audio = new Audio();
   // ChatGPT disallows blob: and data: media. Keep its finished takes on
@@ -243,7 +255,7 @@ export function createVoiceTool({
   function noteBackend(backend) {
     if (!backend || backend === knownBackend) return;
     knownBackend = backend;
-    setBackend(backend);
+    setBackend(backend, undefined, "voice");
   }
   // A seek by tap or key. A held key counts once, on its first press.
   function seekPress(name, from, repeat) {
@@ -283,7 +295,7 @@ export function createVoiceTool({
     queue.pause();
     stream = null;
     playT = queue.offset;
-    if (activeTake) audio.currentTime = playT;
+    if (activeTake && !isChatGPT?.()) audio.currentTime = playT;
     setPlayingVisual(false);
   }
   function pausePlayback() {
@@ -504,6 +516,14 @@ export function createVoiceTool({
     if (!chips.hidden) reportChoice("samples_opened");
     press("samples", { on: !chips.hidden });
   };
+  // Escape folds the open samples and returns focus to Examples. The chat
+  // panel already closes its actions row, samples included, on Escape.
+  if (!chat) bind(examples.closest(".stage"), "keydown", e => {
+    if (e.key !== "Escape" || chips.hidden || e.target === editor) return;
+    e.preventDefault();
+    examples.click();
+    examples.focus({ preventScroll: true });
+  });
   const chipPairs = Array.from(container.querySelectorAll(".chip[data-sample]"), c => [c, SAMPLES.find(x => x.id === c.dataset.sample), "false"]);
 
   const alternate = $("#v-alternate");
@@ -887,7 +907,21 @@ export function createVoiceTool({
       if (typeof __SITE_BUILD__ === "undefined" && player === "web_audio") {
         await Promise.all([queue.unlock(), ensurePcm(take)]);
         if (attempt !== playRevision || take !== activeTake) return;
-        if (queue.ctx?.state !== "running" || !pcm?.length || take.sampleRate !== 24000) throw Object.assign(Error("audio context not running"), { code: "audio_context_failed" });
+        if (!queue.ctx) {
+          const err = Object.assign(new Error("AudioContext could not be created"), { code: "audio_context_failed" });
+          if (queue.unlockReported) err[REPORTED] = true;
+          throw err;
+        }
+        if (queue.ctx.state !== "running") {
+          const err = Object.assign(new Error("AudioContext resume blocked"), { name: "NotAllowedError", code: "autoplay_blocked" });
+          if (queue.unlockReported) err[REPORTED] = true;
+          throw err;
+        }
+        if (!pcm?.length || take.sampleRate !== 24000) {
+          const err = Object.assign(new Error("audio buffer unavailable"), { code: "decode_failed" });
+          if (!pcmTake) err[REPORTED] = true;
+          throw err;
+        }
 
         queue.offset = playT;
         if (queue.offset >= take.total) return;
@@ -904,6 +938,10 @@ export function createVoiceTool({
       }
     } catch (error) {
       if (attempt !== playRevision || take !== activeTake || error.name === "AbortError") return;
+      if (error.name === "NotAllowedError") {
+        audioUnlocked = false;
+        if (!error.code) error = Object.assign(new Error(error.message || "Playback blocked"), { name: "NotAllowedError", code: "autoplay_blocked" });
+      }
       failed("playback", error);
       stopStream();
       setPlayingVisual(false);
@@ -1345,6 +1383,7 @@ export function createVoiceTool({
     showVoiceStatus();
   }
   function prepareOnOpen() {
+    routeSettled = true;
     preloadExample();
     if (restricted || container.hidden || deferVoiceDownload()) return;
     if (document.hidden) {
@@ -1396,9 +1435,11 @@ export function createVoiceTool({
     curSegs = take.segs;
     curTotal = take.total;
     playT = 0;
-    if (!isChatGPT?.()) audio.src = take.url;
+    if (!isChatGPT?.()) {
+      audio.src = take.url;
+      audio.currentTime = 0;
+    }
     audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
-    audio.currentTime = 0;
     if (!isEditing) buildReader(false);
     syncDeckHeader();
     syncUI();
@@ -1460,8 +1501,9 @@ export function createVoiceTool({
     };
     const loadReport = outcome("voice_load", "voice");
     let loading = false, milestone = 0;
-    function loadEvent(action, pct) {
-      loadReport(action, {ms:Math.round(performance.now()-start), mb:stats.mb || undefined, load_pct:pct, backend:stats.backend});
+    function loadEvent(action, pct, compact) {
+      loadReport(action, {ms:Math.round(performance.now()-start), mb:stats.mb || undefined, load_pct:pct, backend:stats.backend,
+        compact:COMPACT_OUTCOMES.includes(compact) ? compact : undefined});
     }
     let compute = 0;
     const key = takeKeyFor(curVoice.id, raw);
@@ -1485,7 +1527,8 @@ export function createVoiceTool({
     const selected = script && preload?.script === script && preload.voice === curVoice.id ? preload : null;
     preload = null;
     // With decoded samples the actual play() runs inside the tap, including on iOS.
-    if (autoPlay && isChatGPT?.()) queue.unlock();
+    let unlocking = null;
+    if (autoPlay && isChatGPT?.()) unlocking = queue.unlock();
     else if (autoPlay && !selected?.clips) unlockAudioGesture();
     setSynthesizingVisual(true);
     // Let a look-ahead finish only the sentence it is rendering.
@@ -1510,12 +1553,13 @@ export function createVoiceTool({
         setPlayingVisual(false);
       });
     }
-    const unlocking = plan && !native && queue.unlock();
+    if (plan && !native && !unlocking) unlocking = queue.unlock();
     let head;
 
     try {
       const request = script && (clipRequest = selected?.controller ?? new AbortController());
       const recording = selected?.pending ?? (script && recordedSpeech(curVoice.id, script, sentences.length, request));
+      routeSettled = true;
       const selection = choice ??= prepareChoice();
       const clips = selected?.clips ?? await recording;
       if (job !== revision) return null;
@@ -1571,9 +1615,9 @@ export function createVoiceTool({
             if (event.phase !== "ready" && pct > milestone) loadEvent("progress", milestone = pct);
           }
           if (event.phase === "ready") {
-            if (loading) loadEvent("ready", 100);
+            if (loading) loadEvent("ready", 100, event.compact);
             loading = false;
-            resumed = performance.now();
+            resumed = performance.now() - (event.overlap_ms || 0);
             for (const k of TIMING_KEYS) if (event[k] != null) stats[k] = event[k];
           }
           if (job !== revision) return;
@@ -1766,7 +1810,11 @@ export function createVoiceTool({
         stats.stall_ms += stall_ms;
         stallGap(stall_ms);
       }
+      // A warm run never sees a ready event, so take the file that served
+      // the loaded Kokoro model from the engine.
+      const compact = clips || voice.quick ? undefined : stats.compact ?? engine.compact;
       finish("ready",{...stats,...continuity(),model:clips ? "recording" : voice.quick ? "quick" : model,
+        compact:COMPACT_OUTCOMES.includes(compact) ? compact : undefined,
         backend:!compute ? "other" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
         execution:compute ? engine.execution : "unknown",
         // Percent of real time. Only fresh, uninterrupted synthesis has a comparable denominator.
@@ -1850,6 +1898,7 @@ export function createVoiceTool({
     if (audio.hasAttribute("src")) {
       audio.removeAttribute("src");
       audio.load();
+      audioUnlocked = false;
     }
     activeTakeKey = null;
     pcm = null;
@@ -1872,7 +1921,7 @@ export function createVoiceTool({
     const resume = queue.playing;
     stopStream();
     playT = clamp(t, 0, curTotal);
-    if (activeTake) audio.currentTime = playT;
+    if (activeTake && !isChatGPT?.()) audio.currentTime = playT;
     if (user && activeTake && !isDragging) reportSeek(from);
     if (resume || (play && audio.paused)) playTake(undefined, null);
     if (isDragging && !wasStreaming) { updatePosition(); updateReader(); }
@@ -1891,6 +1940,16 @@ export function createVoiceTool({
         queue.pause();
         stream.paused = true;
       } else if (!stream.stalled) {
+        if (queue.ctx && queue.ctx.state !== "running") {
+          const attempt = ++playRevision;
+          await queue.unlock();
+          if (attempt !== playRevision || !stream || !stream.paused || stream.stalled) return;
+          if (queue.ctx.state !== "running") {
+            deckLeft.textContent = "Audio ready. Tap Play to listen.";
+            deckHeader.hidden = false;
+            return;
+          }
+        }
         queue.start(stream.parts, playSpeed);
         stream.paused = false;
       }
@@ -1953,8 +2012,18 @@ export function createVoiceTool({
     if (!picker.open) return stopAudition();
     voiceChanged = false;
     reportChoice("voices_opened");
+    if (!choice) { routeSettled = true; choice = prepareChoice(); }
   });
   pickerSummary.onclick = () => cue(picker.open ? "close" : "open");
+  // Escape closes the open picker from any voice or preview key and returns
+  // focus to Change voice, so Play is back in reach.
+  bind(picker, "keydown", e => {
+    if (e.key !== "Escape" || !picker.open) return;
+    e.preventDefault();
+    cue("close");
+    picker.open = false;
+    pickerSummary.focus({ preventScroll: true });
+  });
   bind(editBtn, "click", () => { if (isEditing) cue("done"); }, true);
 
   // ---------- Voices ----------
@@ -2548,6 +2617,13 @@ export function createVoiceTool({
         device.reset();
         return;
       }
+      if (!routeSettled && !isStandalone()) {
+        showVoiceStatus();
+        requestAnimationFrame(() => {
+          resize();
+        });
+        return;
+      }
       const selection = choice ??= prepareChoice();
       showVoiceStatus();
       if (isStandalone() || isConnected?.()) prepareOnOpen();
@@ -2560,6 +2636,7 @@ export function createVoiceTool({
       });
     },
     onDeactivate() {
+      routeSettled = true;
       clearTimeout(warmTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
@@ -2602,6 +2679,7 @@ export function createVoiceTool({
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
+      audioUnlocked = false;
       invalidateTake(false, false, false);
       showVoiceStatus();
     },
@@ -2618,6 +2696,7 @@ export function createVoiceTool({
       updateTime();
     },
     applyInput(args, { host = false } = {}) {
+      routeSettled = true;
       if (host && !receivedHostInput) {
         receivedHostInput = true;
         if (locallyEdited || isEditing) return false;

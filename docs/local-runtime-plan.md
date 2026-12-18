@@ -29,12 +29,13 @@ Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js` retries the library 
 
 ## How the voice picks GPU or CPU (Exists)
 
-`supportsFastVoice()` in `src/tools/engine.js` decides. It returns CPU when any of these is true:
+`voiceBackend()` in `src/tools/engine.js` decides, with the page rules in `cpuPolicyReason()` (`src/telemetry/capabilities.js`). It returns CPU when any of these is true:
 
 - Data saver is on, or the connection reports 2g or 3g (`deferVoiceDownload`).
 - `navigator.deviceMemory` is below 8.
 - The user agent is Android, iPhone, iPad or iPod. Only the CPU-versus-GPU measurement page in `scripts/iphone-voice/` passes `allowIPhoneGPU`; Text to Speech never does. On a physical iPhone 14 Pro Max (December 2026) the 326 MB WebGPU session crashed the page after the download, before any error could be reported, and Safari reloaded it until it gave up. Reports showed 7 iPhone GPU starts and none ready. Turn it back on only with a physical-phone benchmark that reaches `ready`.
 - iPadOS in desktop mode (`MacIntel` with touch points).
+- Linux or ChromeOS (`Linux`, `X11` or `CrOS` in the platform or user agent). In December 2026, Chromium 153 on Mesa Vulkan drivers (Asahi Apple M1 Pro and RADV Radeon RX 580) produced the same unintelligible buzz from fp32 Kokoro, with a click at the start and a tone burst at the end. Transcription found no speech even after a 20 dB boost. The same model on SwiftShader WebGPU and on WASM matched the expected waveform. Turn the GPU back on for a Linux driver only after its WebGPU take transcribes correctly.
 - `navigator.gpu` is missing, `requestAdapter()` takes over 1.5 s or returns null, or the adapter is a software fallback.
 
 After that, `voice.js` can still choose the small CPU model:
@@ -69,7 +70,7 @@ Inside the pure-JavaScript Kokoro engine, `kokoro-js/accelerator.js` uses WebGL 
 | Opaque-origin sandbox (`self.origin === "null"`) | The frame must echo a random fragment before it gets any input. No Web Crypto, so downloads use native fetch integrity and show a buffered phase. The stall timer is four times longer. | `voice-frame.js`, `engine.js` `progress()` |
 | Grok Bot, desktop | No WASM and no nested frame. The pinned `kokoro-local-<hash>.js` script is fetched with SRI and run as a blob worker. | `src/ui/grok-voice.js` `localWorker` |
 | Grok Bot, iPhone | No worker. The same script runs in the card through a `<script>` tag with SRI. `synthesizeInPage` yields between graph steps. Audio plays as `data:` URLs. | `grok-voice.js` `inCard`, `kokoro-js/worker.js` |
-| Grok Bot, Transcribe | The sample, Choose audio and Record run Moonshine in the pinned `moonshine-local-<hash>.js` script: a blob worker on desktop, the card itself on iPhone, yielding about every 16 ms between graph nodes. Audio decodes with Web Audio. No helper workers. Its blob worker has no Web Crypto or Cache Storage, so downloads use native SRI with no byte counts ("Loading speech model…") and rely on the HTTP cache. Record keeps its fixed codes (`mic_unavailable`, `mic_denied`, `timeout`) when the card denies the microphone. | `transcribe.js`, `grok-voice.js` `localSpeech`, `moonshine-js/worker.js` |
+| Grok Bot, Transcribe | The sample, Choose audio and Record run Moonshine in the pinned `moonshine-local-<hash>.js` script: a blob worker on desktop, the card itself on iPhone, yielding about every 16 ms between graph nodes. Audio decodes with Web Audio. No helper workers. Its blob worker has no Web Crypto or Cache Storage, so downloads use native SRI with no byte counts ("Loading speech model…") and rely on the HTTP cache. On a physical iPhone (December 2026) the card refuses `getUserMedia` without a prompt (`mic_denied`). On a phone, Record then opens the system capture screen through `<input capture>`, which needs no microphone permission in the card: video on iOS (web pages get no audio-only capture there; only the sound track is transcribed) and the sound recorder on Android. Later taps go straight to it (`mic_capture`). Desktop keeps the fixed codes (`mic_unavailable`, `mic_denied`, `timeout`) and Choose audio. | `transcribe.js`, `grok-voice.js` `localSpeech`, `moonshine-js/worker.js` |
 | ChatGPT | Media URLs restricted; see browser QA. iPhone `canplay` handoff to the full WAV is skipped there. | `voice.js` |
 
 The restricted frame and the Grok scripts always load from production `tooldrawer.app`. A local change to `src/ui/voice-engine.js`, `src/tools/kokoro-js/` or `src/tools/moonshine-js/` reaches a real chat only after release. Browser QA reroutes `https://tooldrawer.app/voice-engine*`, `kokoro-local-*` and `moonshine-local-*` to the local build (`tests/qa/embedded.spec.mjs`).

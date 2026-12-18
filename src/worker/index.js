@@ -1,10 +1,11 @@
 import { localEvents } from "./local-events.js";
 import { issueTicket } from "./panel-ticket.js";
+import { validQaRun } from "../telemetry/qa-run.js";
 import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
-import { collect, observeDiscovery, observeRpc, observeServerError, serverRoute, tagReply } from "./observability.js";
+import { collect, flushPipelineCounts, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeRoute } from "./youtube.js";
@@ -14,6 +15,7 @@ import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH, STANDALONE_HTML, STATIC_ASSETS } from "./html.generated.js";
 import {
   injectAppRouteMeta,
+  renderSearchPage,
   renderDocsPage,
   renderSupportPage,
   renderProPage,
@@ -24,18 +26,25 @@ import { renderToolsPage } from "./tools-page.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
 import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
+import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
+import { SEARCH_PAGES } from "../search-pages.js";
 import { guides } from "../guides.js";
 import { BASE_SECURITY_HEADERS, SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 import { VERSION } from "../version.js";
 import { bytesEtag, cachedPage, etagMatches } from "./etag.js";
+import MODEL_FILES from "../tools/model-files.json" with { type: "json" };
+import { buildStatus, createMirrorCheck, manifestSha, mirrorProbePath, modelSummaries } from "./status.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const SERVER_INFO = {
   name: "tooldrawer",
+  title: serverCard.title,
   version: VERSION,
+  websiteUrl: serverCard.websiteUrl,
+  icons: serverCard.icons,
 };
 
 const CSP_CONFIG = {
@@ -92,7 +101,7 @@ function drawerTool(name, description, textDescription) {
   return {
     name,
     title: getToolById(name).name,
-    description,
+    description: callFirst(description),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -103,70 +112,86 @@ function drawerTool(name, description, textDescription) {
   };
 }
 
-const DRAWER_TOOLS = [
-  ...workflows.map(t => drawerTool(t.mcpToolName, t.tagline + " Choose " + t.inputs + " in the panel. Files are processed locally. " + guides[t.id].limit + (t.useInstead ? " " + t.useInstead : ""))),
-  drawerTool(
-    "redact",
-    "Open the local review panel with {} to mask sensitive details in images, PDFs or text before sharing, and ask the user to check every page. For private text, omit text and paste in the panel. For consistent aliases across files use private_copy.",
-    "Optional text already in chat to redact. For private text, omit this and paste it directly in the panel."
-  ),
-  drawerTool(
-    "clean_audio",
-    "Reduce fan noise, hiss and background sounds in speech. In the local panel, choose audio or video, optionally select Shorten pauses and save a mono WAV. For a transcript use transcribe_audio."
-  ),
-  drawerTool(
-    "cutout",
-    "Remove a photo background locally. Save a transparent PNG or choose White or Dark in the panel and select Save with white or dark background for a flattened PNG. For masking private details use redact. For a batch of shop photos use product_photos."
-  ),
-  drawerTool(
-    "extract",
-    "Copy printed text from a screenshot, photo or scanned PDF using local OCR. In the panel, use Check a quote to compare wording with the extracted text. For rows and columns use spreadsheet."
-  ),
-  drawerTool(
-    "spreadsheet",
-    "Open a spreadsheet to convert receipts or photographed tables to editable rows and CSV. Call with {} before the user picks images or PDFs locally. Receipts yield one total per page. For plain text use extract."
-  ),
-  drawerTool(
-    "caption",
-    "Use only for subtitles or on-screen captions synchronized to playback, including SRT and WebVTT files. Call with {} to open the English subtitle editor before the user selects media. To translate Spanish subtitles use translate_subtitles."
-  ),
-  drawerTool(
-    "audiobook",
-    "Narrate a PDF, article or long draft in chapters and export WAV audio. Pick a file locally or use text already in chat. For a short script use read_aloud.",
-    "Optional article or book text already in chat to narrate."
-  ),
-  drawerTool(
-    "clip",
-    "Find a spoken passage in an English recording and trim it by transcript. The user picks audio or video locally. The saved excerpt is audio only."
-  ),
-  drawerTool(
-    "upscale",
-    "Enlarge a small photo to 3× width and height. Choose the image locally, compare detail and save a PNG. Estimated detail can change lettering."
-  ),
-  drawerTool(
-    "cluster",
-    "Sort English notes or feedback by topic without dropping repeated lines. Choose a list locally, adjust the groups and save TXT. For survey replies with their quotes use feedback.",
-    "Optional notes already in chat, one per line. For private notes omit text and paste inside the panel."
-  ),
-  drawerTool("attention", "Get a heatmap of what might catch the eye first in a screenshot, poster or photo. Use it to check whether a headline or call to action stands out. Warm colors mark stronger predicted attention. It cannot measure real eye movements or clicks. Files are chosen locally."),
-  drawerTool("charts", "Save the figures and tables in a PDF as PNG crops or one ZIP. Use it to reuse charts from a report or paper. Unlocked PDFs up to 30 pages. Check each crop for missing labels and captions. Files are chosen locally."),
-  drawerTool("grab", "Lift one tapped object out of a photo as a transparent PNG. Use it when a photo holds several things and only one is wanted. For the whole subject use cutout. Fine details and overlapping items can merge into the selection. Files are chosen locally."),
-  drawerTool("whiteboard", "Save a straightened PNG with softer shadows from a whiteboard photo taken at an angle. Use it to share or file notes from a board. Visible board edges help. Faint marks can wash out. Files are chosen locally."),
-  drawerTool("takes", "Save the good takes from a short video as clips or timing notes. Use it when each keeper is marked with a thumbs-up held for a second. Brief gestures can be missed and clip edges are approximate. Files are chosen locally."),
-  drawerTool("trace", "Turn a photo into a coloring sheet saved as PNG or printable PDF. Use it for a coloring page from a favorite photo. Large, distinct shapes on a simple background work best. Files are chosen locally."),
-  drawerTool("erase", "Remove a small distraction from a photo and save a retouched PNG. Use it for a stray object or blemish. The model invents replacement pixels, so check textures and edges. To remove a whole background use cutout. Files are chosen locally."),
-  drawerTool("compare", "Compare two versions of a document and see what changed. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally. To compare bids from different contractors use compare_estimates.", "Optional source text already in chat. Omit for private work."),
-  drawerTool("client_check", "Find leftover client names before sending a proposal. Pick a proposal or paste the draft. Enter the intended recipient and choose Check names. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
-  drawerTool("fit_thread", "Pick relevant messages for your next chat. Paste the conversation with speaker labels or choose a text file. Enter a question and character budget to rank the messages. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
-  drawerTool("dumpling", "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Preview the dumpling acting out your expression. Files are chosen locally."),
-];
+// MCP descriptions are written for the model choosing a call. Each one opens with
+// what the person gets, says when to use it, names the sibling to use for every
+// job it could be confused with, says what the call itself does and returns, and
+// ends with a real limit. Name a sibling as "use <call>." in its own sentence: the
+// focused edition drops sentences that name a call it lacks.
+// tests/mcp-tool-quality.test.mjs and tests/tool-grade.test.mjs check these rules;
+// docs/tool-grading.md explains them.
+const CALL_OPENS = "it returns the panel's webUrl and processes nothing itself.";
+const AFTER_CALL = "it is processed and kept on the device until saved or sent.";
+// The call block (how to call and what the call does) is marked so callFirst can
+// put it right after the purpose sentence, and the purpose sentence says the job
+// happens in a panel. Without both, the judge marked tools down for a purpose that
+// did not match what the call does (docs/tool-grading.md).
+const MARK = "\u0001";
+const panelStep = (step) => `${MARK}Call with {}: ${CALL_OPENS} The user ${step} there; ${AFTER_CALL}${MARK}`;
+const panelCall = (inputs) => panelStep(`picks ${inputs}`);
+const textCall = (passText, panelStep) =>
+  `${MARK}${passText} Otherwise call with {}: ${CALL_OPENS} The user ${panelStep} there; ${AFTER_CALL}${MARK}`;
+function callFirst(text) {
+  const start = text.indexOf(MARK);
+  if (start < 0) return text;
+  const end = text.indexOf(MARK, start + 1);
+  const rest = (text.slice(0, start) + text.slice(end + 1)).replace(/ {2,}/g, " ").trim();
+  const purposeEnd = rest.search(/\. (?=[A-Z])/) + 1;
+  const purpose = rest.slice(0, purposeEnd - 1) + ", in an interactive panel.";
+  return purpose + " " + text.slice(start + 1, end) + rest.slice(purposeEnd);
+}
 
-const directoryUri = `ui://tooldrawer/claude-${DIRECTORY_HASH}.html`;
-const directoryMeta = {
-  ui: { resourceUri: directoryUri }, "ui/resourceUri": directoryUri,
+// Workflow descriptions: this lead, the panel sentence built from the inputs, then
+// the limit. WORKFLOW_LIMITS words the limit for a model; without one the guide's
+// limit stands in. A workflow without a lead falls back to its tagline.
+const WORKFLOW_LEADS = {
+  find_source: "Find the passages that answer a question across PDFs, scans or text files, each with file and page. Use it to cite, not to summarize. For screenshots use find_screenshot. For chat logs use fit_thread. For a page's full text use extract.",
+  private_copy: "Replace names and contact details with the same alias in every file, and export masked text with a local restore key. Use it to share documents as plain text, not page images. To keep the layout with solid boxes use redact.",
+  clip_proof: "Save a spoken quote as evidence: a WAV with a few seconds of context either side, plus the quote and its timestamp. Use it to cite speech, not to edit it. For a tight excerpt with no context use clip. To find applause or laughter use find_sound.",
+  missing_receipts: "Match receipts against a card statement CSV and export a CSV of the charges that have no receipt. Use it before an expense report, not to total receipts. To read receipt totals into a CSV instead use spreadsheet.",
+  blur_faces: "Blur every face in a set of photos, choose who stays visible, and save blurred PNG copies. Use it before sharing photos, not for text. To cover names, numbers or other text with solid boxes use redact. To paint out an object use erase.",
+  support_ticket: "Turn screenshots of a problem into a step-by-step bug report as text, with account details masked. Use it to file a ticket, not to edit images. To cover details on the images use redact. For aliases in documents use private_copy.",
+  compare_estimates: "Line up two to four bids or quotes from different sources and see which items each one includes or leaves out. Use it before choosing an offer. For two versions of the same document use compare instead.",
+  speaker_turns: "Label who spoke when in a short two-person recording and keep only one speaker's turns. Use it for interviews, not groups. For a plain transcript of everyone use transcribe_audio. To find and trim one quote use clip.",
+  product_photos: "Batch product photos into matching 1200 × 1200 PNGs with each item centered on white for a shop. Use it for catalog sets, not one portrait. For one photo with a transparent background use cutout. To lift one object from a busy photo use grab.",
+  searchable_pdf: "Combine scanned pages or photos into one PDF with a hidden text layer, so its words can be searched and copied. Use it to keep the look, not to edit text. For editable text use extract. To find an answer use find_source. To hide details use redact.",
+  bleep: "Mute or bleep chosen words in a recording, keep its length, and save the edited WAV. Use it to censor words, not to shorten audio. To delete words and shorten it use edit_audio. To reduce background noise use clean_audio.",
+  clean_contacts: "Find duplicate contacts in a CSV, even with different spellings, and merge them into a clean CSV with a merge log. Use it for address book exports, not for expense data. For unmatched card charges use missing_receipts instead.",
+  feedback: "Group survey replies or customer feedback into themes, with counts and the original quotes behind each theme. Use it to report what customers said, not for a quick sort. For a quick topic sort without counts use cluster instead.",
+  translate_subtitles: "Translate a Spanish SRT or WebVTT subtitle file into English and keep every cue's timing. Use it when subtitles exist, not to make them. To make new subtitles from speech use caption instead.",
+  edit_audio: "Cut words, false starts or filler out of a recording by crossing them out in its transcript, and save the shorter WAV. To mute words but keep the length use bleep. To keep one quote use clip. To reduce noise use clean_audio.",
+  fill_forms: "Fill same-named fields, such as name or address, across several fillable PDF forms from one set of answers and save completed PDFs. Use it for repeated paperwork, not scans. To copy a scan's text use extract. To cover details use redact.",
+  find_screenshot: "Find which of many screenshots shows words you remember and copy that text. Use it for many screenshots, not documents. For documents use find_source. To copy all the text from one screenshot use extract.",
+  handwriting: "Read handwriting one line at a time into editable text you can check and copy. Use it for handwritten notes, not printed text. For printed text use extract. To make a scan searchable use searchable_pdf.",
+  listening_queue: "Narrate chosen sections from several documents in order as WAV chapters. Use it for parts of several files, not one book. For one whole document in chapters use audiobook. For a short script in a chosen voice use read_aloud.",
+  find_sound: "Find non-speech sounds such as applause, laughter or music in a recording and save each match as a WAV clip. Use it for non-speech moments, not for words. To find spoken words use clip. To save a quote with context as evidence use clip_proof.",
 };
-const DIRECTORY_ID_SET = new Set(directoryIds);
-const directoryNames = new Set(directoryIds.map(id => getToolById(id).mcpToolName));
+// A panel step in place of "picks <inputs>", for a workflow that needs more than files.
+const WORKFLOW_STEPS = {
+  find_source: "picks images, PDF, TXT or Markdown files and asks the question",
+  fill_forms: "picks forms and enters answers once",
+};
+const WORKFLOW_LIMITS = {
+  find_source: "Matches may lack context.",
+  private_copy: "Names can be missed; the key is lost on starting over.",
+  clip_proof: "It needs English speech; check the original first.",
+  speaker_turns: "It handles two speakers in short English clips; labels can switch.",
+  product_photos: "Use one product per photo; check glass and clear items.",
+  searchable_pdf: "English OCR may miss words.",
+  clean_contacts: "It needs a name or email column; a match may be two people.",
+  feedback: "It takes 2 to 120 English replies.",
+  translate_subtitles: "It takes up to 150 cues; review idioms after translating.",
+  edit_audio: "It needs English; check the joins.",
+  fill_forms: "It fills standard text fields only, not signatures.",
+  find_screenshot: "Search reads English text, so colors and shapes alone will not match.",
+  handwriting: "It needs clear English handwriting cropped to one horizontal line.",
+  listening_queue: "Speech is English; short sections play sooner.",
+  find_sound: "Labels are predictions, so check each clip by ear.",
+  blur_faces: "Inspect every photo, since a face can be missed.",
+  bleep: "Word edges are estimated and can miss speech, so review the full audio.",
+  missing_receipts: "The CSV needs Date, Merchant and Amount headers.",
+  compare_estimates: "Review the source lines, since an unclear item may still carry a cost.",
+  support_ticket: "The report is text only; check it before sharing.",
+};
 
 // Panels that accept text from chat through open_tool. Text to Speech (voice)
 // takes text too but is handled on its own. The open_tool text description
@@ -177,122 +202,254 @@ const OPEN_TOOL_TEXT_DESCRIPTION =
   "Optional text already in chat for " + OPEN_TOOL_TEXT_NAMES.slice(0, -1).join(", ") + " or " + OPEN_TOOL_TEXT_NAMES.at(-1) +
   ". Pick private files in the local panel.";
 
-// Both editions come from one builder. The focused Claude edition (/mcp/claude)
-// keeps only directory tools plus find_tool and open_tool, and its wording
-// never points at tools it does not list.
-function buildTools(focused) {
-  const meta = () => (focused ? directoryMeta : { ...UI_TOOL_META });
-  const tools = [
-    {
-      name: "read_aloud",
-      title: "Text to Speech",
-      description:
-        "Create a voiceover from a script or read a draft aloud. Preview eight voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
-      annotations: { ...TOOL_ANNOTATIONS },
-      inputSchema: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          text: {
-            type: "string",
-            description: "The text to read aloud using Kokoro voice.",
-          },
-          voice: {
-            type: "string",
-            enum: KOKORO_VOICES,
-            description: "Optional voice ID (default: af_heart).",
-          },
+const DRAWER_TOOLS = [
+  ...workflows.map(t => drawerTool(t.mcpToolName, [WORKFLOW_LEADS[t.mcpToolName] ?? [t.tagline, t.useInstead].filter(Boolean).join(" "), WORKFLOW_STEPS[t.mcpToolName] ? panelStep(WORKFLOW_STEPS[t.mcpToolName]) : panelCall(t.inputs), WORKFLOW_LIMITS[t.mcpToolName] ?? guides[t.id].limit].join(" "))),
+  drawerTool(
+    "redact",
+    "Cover names, emails and numbers with solid boxes in an image, PDF or text, and save a flat copy. For aliases use private_copy. To blur faces use blur_faces. For a bug report use support_ticket. For a wrong client name use client_check. " + textCall("Pass text only if it is already in chat.", "adds files or text"),
+    "Optional plain text already in chat, such as an email or notes. The user reviews each covered detail in the panel and saves the edited text. Omit for private text: the user pastes it in the panel."
+  ),
+  drawerTool(
+    "clean_audio",
+    "Reduce fan noise, hiss and background sound behind speech, optionally shorten pauses, and save a mono WAV. Use it for voice recordings, not for songs. To delete chosen words use edit_audio. To mute words in place use bleep. For a transcript use transcribe_audio. " + panelCall("audio or video") + " It is designed for speech only."
+  ),
+  drawerTool(
+    "cutout",
+    "Remove the background behind the main subject of one photo and save a transparent PNG, or a flat PNG on white or dark. Use it for one subject, not for several. To lift one tapped object use grab. To paint out a distraction use erase. For a set of shop images use product_photos. " + panelCall("a photo") + " Check fine edges such as hair."
+  ),
+  drawerTool(
+    "extract",
+    "Copy printed text from a screenshot, photo or scan, and save TXT. Use it for words, not to keep layout. For tables use spreadsheet. For handwriting use handwriting. For searchable PDFs use searchable_pdf. For figures use charts. For screenshots use find_screenshot. " + panelCall("an image or PDF") + " Faint text may be misread."
+  ),
+  drawerTool(
+    "spreadsheet",
+    "Turn receipts or a photographed table into editable rows and save a CSV, with one total per receipt page. Use it for totals and tables, not for prose. For plain text use extract. For charges with no receipt use missing_receipts. To save a table as an image use charts. " + panelCall("images or PDFs") + " Receipt mode reads totals only."
+  ),
+  drawerTool(
+    "caption",
+    "Make subtitles timed to a video's speech, edit the cues, and save SRT, WebVTT or a captioned video. Use only for on-screen captions. For a readable transcript use transcribe_audio. To translate Spanish subtitles use translate_subtitles. For YouTube use youtube_transcript. " + panelCall("an English video or recording")
+  ),
+  drawerTool(
+    "audiobook",
+    "Narrate one long PDF, article or book in chapters and save WAV audio. For a short script use read_aloud. To combine sections from several files use listening_queue. " + textCall("Pass text only if the article is already in chat.", "chooses a PDF, TXT or Markdown file") + " Each part takes up to 30,000 characters.",
+    "Optional plain text or Markdown already in chat, up to 30,000 characters. A sentence starting with Chapter begins a new chapter; long runs split about every 2,400 characters. Omit for private files: the user chooses them in the panel."
+  ),
+  drawerTool(
+    "clip",
+    "Find a spoken quote in an English recording by its transcript, trim it, and save the excerpt as audio. For the quote with context use clip_proof. To cut words from the whole file use edit_audio. For laughter use find_sound. For video takes use takes. " + panelCall("audio or video") + " The clip is audio only."
+  ),
+  drawerTool(
+    "upscale",
+    "Enlarge a small photo to 3× its width and height and save a PNG. Use it before printing a small image, not for large photos. To remove a background use cutout. For matching shop images use product_photos. " + panelCall("the image") + " It takes JPG, PNG or WebP up to 0.6 megapixels, and estimated detail can change lettering."
+  ),
+  drawerTool(
+    "cluster",
+    "Sort short English notes or comments into topic groups without dropping repeated lines, and save TXT. Use it for brainstorms, not for surveys. For survey themes use feedback. For chat messages use fit_thread. " + textCall("Pass notes as text, one per line, only if already in chat.", "pastes the notes") + " It takes 2 to 120 lines.",
+    "Optional notes already in chat, one per line. Omit for private notes: the user pastes them in the panel."
+  ),
+  drawerTool("attention", "Predict which parts of a design, screenshot, poster or photo draw the eye first, as a heatmap overlay saved as PNG. Use it to check a layout before publishing, not to measure real clicks. To remove a distracting object from a photo use erase. " + panelCall("an image") + " It is an estimate, not eye tracking."),
+  drawerTool("charts", "Find the figures, charts and tables in an unlocked PDF of up to 30 pages and save each as an image. Use it to reuse figures, not for page text. For the page text use extract. To read table values into rows use spreadsheet. " + panelCall("a PDF") + " Check each crop: the detector can miss figures or captions."),
+  drawerTool("grab", "Lift one tapped object out of a photo as a transparent PNG, even when the photo holds several things. Use it for one of many objects, not for the main subject. To remove the whole background use cutout. To delete an object and fill the gap use erase. " + panelCall("a photo") + " Overlapping items can merge into the selection."),
+  drawerTool("whiteboard", "Straighten a whiteboard photo to its four corners, soften shadows, and save the cleaned image. Use it for board photos, not paper pages. To copy the writing as text use extract. For handwriting line by line use handwriting. " + panelCall("a photo of the whole board") + " Faint marks can wash out."),
+  drawerTool("takes", "Find the good takes in a video, each marked by a held thumbs-up, trim them, and save their timings as TXT. Use it after recording several attempts, not for audio. To find a spoken quote use clip instead. " + panelCall("a video up to 2 minutes") + " Brief gestures can be missed."),
+  drawerTool("trace", "Turn a photo, such as a favorite toy, into a printable line-art coloring sheet, and save PNG or PDF. Use it for coloring pages, not for photo edits. For an animated face sticker use dumpling. To cut the subject out on a clear background use cutout. " + panelCall("a photo with a simple background") + " Large, distinct shapes work best."),
+  drawerTool("erase", "Remove a small distraction from a photo, such as a leash or stray object, by filling it from the surroundings, and save a new PNG. Use it for small spots, not big areas. To lift an object out use grab. To remove the whole background use cutout. To hide faces use blur_faces. " + panelCall("a photo") + " The fill is invented; check edges."),
+  drawerTool("compare", "Show what changed between two versions of one document and save them as TXT. Use it for drafts, not for bids. For bids from different sources use compare_estimates. For a wrong client name use client_check. " + textCall("Pass the earlier version as text only if it is in chat.", "adds both versions") + " Similar lines may pair wrongly.", "Optional earlier version already in chat. Omit for private work: the user pastes or chooses both versions in the panel."),
+  drawerTool("client_check", "Check a draft for leftover names of the wrong client before sending it. Use it before sending, not to hide names. To cover names instead use redact. To see changes between drafts use compare. " + textCall("Pass the draft as text only if it is in chat.", "enters the recipient and picks the draft") + " Logos and hidden text may be missed.", "Optional draft already in chat to check. Omit for private work: the user pastes or chooses it in the panel."),
+  drawerTool("fit_thread", "Rank a long chat's messages by relevance to a question and keep those that fit a character budget, to give a new chat context. For documents use find_source. To group notes use cluster. " + textCall("Pass the conversation as text only if it is in chat.", "enters the question and budget") + " Budgets are 500, 1,500 or 4,000 characters.", "Optional conversation already in chat, one message per line with a speaker label, such as Sam: Can we move the call? Up to 300 lines and 60,000 characters. Omit for private work: the user pastes it or picks a file in the panel."),
+  drawerTool("dumpling", "Turn a selfie or short face video into an animated dumpling that copies the expression, saved as a GIF sticker. Use it for a fun chat sticker, not for photo edits. For a coloring sheet use trace. To cut a subject out use cutout. " + panelCall("a photo or short video with one clear face") + " Poor light can hide expressions."),
+];
+
+const TOOLS = [
+  {
+    name: "read_aloud",
+    title: "Text to Speech",
+    description:
+      "Speak a short script or draft aloud in one of eight English voices and save a WAV voiceover. Pass only the words to speak as text, and voice only if the user picked one. For a long article or PDF in chapters use audiobook. To hear sections from several files use listening_queue. For private text call open_tool with only tool_id voice. The call opens a player panel and returns its webUrl; speech is generated on the device, and the WAV downloads only when the user saves it.",
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        text: {
+          type: "string",
+          description: "Required. The exact words to speak, already in chat, with no instructions or notes.",
         },
-        required: ["text"],
+        voice: {
+          type: "string",
+          enum: KOKORO_VOICES,
+          description: "Optional voice ID. af_ is American female, am_ American male, bf_ British female, bm_ British male. Default af_heart. Omit unless the user picks a voice.",
+        },
       },
-      _meta: meta(),
+      required: ["text"],
     },
-    {
-      name: "transcribe_audio",
-      title: "Transcribe Audio",
-      description:
-        "Turn speech into a written document. Choose this for transcripts with or without timestamps, meeting notes, dictation or finding a quote by time. Call with {} before the user picks a recording or microphone. Sharing is optional. Check a quote compares wording with the transcript only." +
-        // The focused edition has no YouTube lookup.
-        (focused ? "" : " For YouTube links use youtube_transcript."),
-      annotations: { ...TOOL_ANNOTATIONS },
-      inputSchema: {
-        type: "object",
-        additionalProperties: false,
-        properties: {},
-      },
-      _meta: meta(),
+    _meta: { ...UI_TOOL_META },
+  },
+  {
+    name: "transcribe_audio",
+    title: "Transcribe Audio",
+    description:
+      callFirst("Turn speech from a recording or microphone into a transcript, with or without timestamps. Use it for meeting notes, not subtitles. For timed subtitles use caption. To label speakers use speaker_turns. For a YouTube link use youtube_transcript. " + panelCall("a recording or microphone") + " It needs one recording at a time."),
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {},
     },
-    {
-      name: "youtube_transcript",
-      title: "YouTube Transcript",
-      description: "Open a searchable transcript panel for public YouTube captions. Pass youtube_url to prefill a link. The user selects Get transcript and can share the result with chat.",
-      annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
-      inputSchema: {
-        type: "object", additionalProperties: false,
-        properties: { youtube_url: { type: "string", description: "Optional HTTPS YouTube video link." } },
-      },
-      _meta: meta(),
+    _meta: { ...UI_TOOL_META },
+  },
+  {
+    name: "youtube_transcript",
+    title: "YouTube Transcript",
+    description: "Get the transcript of a public YouTube video from its published captions, in a searchable panel. Use only for YouTube links. For a recording or file use transcribe_audio. To make timed subtitles from a video file use caption. Pass youtube_url to prefill the link, or omit it. The call opens the panel and returns its webUrl; the server looks up captions only after the user selects Get transcript, and the result reaches chat only if the user sends it. A video without captions has no transcript.",
+    annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
+    inputSchema: {
+      type: "object", additionalProperties: false,
+      properties: { youtube_url: { type: "string", description: "Optional link to a public YouTube video, as a youtube.com/watch or youtu.be HTTPS URL. Omit if the user gave none." } },
     },
-    ...DRAWER_TOOLS.map(t => (focused ? { ...t, _meta: meta() } : t)),
-    {
-      name: "find_tool",
-      title: "Find a Local Tool in ToolDrawer",
-      description:
-        "Find a local tool by the desired outcome. Returns matching tools, call names and browser links without opening a panel. Use a generic query without private material. Omit the query to list all tools.",
-      annotations: { ...TOOL_ANNOTATIONS },
-      inputSchema: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          query: {
-            type: "string",
-            description: "What the user wants to do, or leave empty to list all tools.",
-          },
+    _meta: { ...UI_TOOL_META },
+  },
+  ...DRAWER_TOOLS,
+  {
+    name: "find_tool",
+    title: "Find a Local Tool in ToolDrawer",
+    description:
+      "Search ToolDrawer's tools by the result the user wants and return the matching tools, with their call names and web links, as text. Use it when no direct call clearly fits, not when one does. To open a known tool by its ID use open_tool. Pass query as a short generic phrase, such as remove a photo background, or omit it to list every tool. Opens no panel and processes nothing; the query reaches the ToolDrawer server. A job no tool can do returns only related tools.",
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        query: {
+          type: "string",
+          description: "A short, generic description of the result wanted, such as remove a photo background. No names or private content. Omit to list all tools.",
         },
       },
     },
-    {
-      name: "open_tool",
-      title: "Open a ToolDrawer Tool",
-      description: focused
-        ? "Open ToolDrawer with tool_id home to browse, or open a document or transcription tool from find_tool."
-        : "For requests to open or browse ToolDrawer use tool_id home. For a specific task open a local panel by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
-      annotations: { ...TOOL_ANNOTATIONS },
-      inputSchema: {
-        type: "object",
-        additionalProperties: false,
-        properties: focused
-          ? {
-              tool_id: { type: "string", enum: ["home", ...directoryIds] },
-              text: { type: "string", description: "Optional text for a panel that accepts pasted text." },
-            }
-          : {
-              tool_id: {
-                type: "string",
-                description: "Use home for the interactive library, or a tool ID from find_tool.",
-              },
-              text: {
-                type: "string",
-                description: OPEN_TOOL_TEXT_DESCRIPTION,
-              },
-              voice: {
-                type: "string",
-                enum: KOKORO_VOICES,
-                description: "Optional voice ID for tool_id voice (default: af_heart).",
-              },
-            },
-        required: ["tool_id"],
+  },
+  {
+    name: "open_tool",
+    title: "Open a ToolDrawer Tool",
+    description:
+      "Open one ToolDrawer tool as an interactive panel in chat, chosen by tool_id, or all tools with home, and return its webUrl. Use it to browse or for a private script with tool_id voice, not for a task with its own call. For a script already in chat use read_aloud. To search by task use find_tool. Pass text only for the tools its text argument lists. Files chosen in the panel are processed on the device; text passed here reaches the ToolDrawer server. An unknown ID returns suggestions.",
+    annotations: { ...TOOL_ANNOTATIONS },
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        tool_id: {
+          type: "string",
+          description: "home for the library, or a lowercase tool ID with hyphens from find_tool, such as voice, transcribe, redact or clean-audio. A call name such as clean_audio also works.",
+        },
+        text: {
+          type: "string",
+          description: OPEN_TOOL_TEXT_DESCRIPTION,
+        },
+        voice: {
+          type: "string",
+          enum: KOKORO_VOICES,
+          description: "Optional voice ID for tool_id voice, such as af_heart. Other tools ignore it.",
+        },
       },
-      _meta: meta(),
+      required: ["tool_id"],
     },
-  ];
-  return focused
-    ? tools.filter(t => directoryNames.has(t.name) || t.name === "open_tool" || t.name === "find_tool")
-    : tools;
+    _meta: { ...UI_TOOL_META },
+  },
+];
+
+const directoryUri = `ui://tooldrawer/claude-${DIRECTORY_HASH}.html`;
+const directoryMeta = {
+  ui: { resourceUri: directoryUri }, "ui/resourceUri": directoryUri,
+};
+const DIRECTORY_ID_SET = new Set(directoryIds);
+const directoryNames = new Set(directoryIds.map(id => getToolById(id).mcpToolName));
+const ALL_CALL_NAMES = new Set(TOOLS.map(t => t.name));
+// outputSchema documents the structuredContent each call already returns, so a
+// host can validate it. Panel calls share one shape (tab, webUrl, note), plus the
+// few fields a call adds. A judge run on bare fields kept marking completeness
+// down for "undescribed" fields, so each field has a short description.
+// No $defs: a $ref cannot reach across tools, and an unresolvable one makes SDK
+// clients refuse the call. tests/mcp-output-schema.test.mjs validates every result.
+const STR = { type: "string" };
+const LIST = { type: "array", items: { type: "object" } };
+const outStr = (description) => ({ type: "string", description });
+const PANEL_FIELDS = {
+  tab: outStr("Tool ID the panel shows."),
+  webUrl: outStr("Browser link to the tool; share it if no panel shows."),
+  note: outStr("What to tell the user. Nothing has run yet."),
+};
+const TEXT_OUT = outStr("Text from chat, prefilled in the panel.");
+const CLI_OUT = outStr("Terminal command for the same job.");
+const panelOutput = (extra) => ({ type: "object", properties: extra ? { ...PANEL_FIELDS, ...extra } : PANEL_FIELDS, required: ["tab", "webUrl", "note"] });
+const PANEL_OUTPUT = panelOutput();
+const FIND_OUTPUT_FIELDS = {
+  query: STR, readyNow: { ...LIST, description: "Matching tools, each with its call name, webUrl and howToOpen." }, comingSoon: LIST, totalLive: { type: "integer" }, totalCatalog: { type: "integer" }, note: outStr("What to do next."),
+  unsupported: { type: "string", description: "Set when no tool does the job; readyNow is then empty." }, instead: LIST,
+};
+// An unknown tool_id opens no panel: status, message and suggestions replace tab.
+const OPEN_OUTPUT_FIELDS = {
+  ...PANEL_FIELDS, text: TEXT_OUT, voice: outStr("Voice ID, for tool_id voice."), localCli: CLI_OUT,
+  status: { type: "string", enum: ["soon", "not_found"], description: "Set only when no panel opened." }, message: outStr("Why no panel opened."), tool_id: STR, name: STR, tagline: STR,
+  suggestions: LIST, liveTools: LIST, comingSoon: LIST, drawerUrl: STR,
+};
+const TOOL_ID_BY_CALL = new Map(TOOLS_CATALOG.filter(t => t?.mcpToolName).map(t => [t.mcpToolName, t.id]));
+TOOL_ID_BY_CALL.set("read_aloud", "voice").set("transcribe_audio", "transcribe").set("youtube_transcript", "youtube");
+for (const tool of TOOLS) {
+  const id = TOOL_ID_BY_CALL.get(tool.name);
+  if (tool.name === "find_tool") {
+    tool.outputSchema = { type: "object", properties: FIND_OUTPUT_FIELDS, required: ["query", "readyNow", "comingSoon", "totalLive", "totalCatalog", "note"] };
+  } else if (tool.name === "open_tool") {
+    tool.outputSchema = { type: "object", properties: OPEN_OUTPUT_FIELDS };
+  } else {
+    const extra = {
+      ...(tool.name === "read_aloud" ? { text: TEXT_OUT, voice: outStr("Voice ID.") } : {}),
+      ...(tool.name === "youtube_transcript" ? { youtube_url: outStr("The video link, when one was passed.") } : {}),
+      ...(TEXT_CAPABLE_TOOL_IDS.has(id) ? { text: TEXT_OUT } : {}),
+      ...(LOCAL_CLI_EXAMPLES[id] ? { localCli: CLI_OUT } : {}),
+    };
+    tool.outputSchema = Object.keys(extra).length ? panelOutput(extra) : PANEL_OUTPUT;
+  }
 }
 
-const TOOLS = buildTools(false);
-const directoryTools = buildTools(true);
+// Drop each sentence that points to a call this edition does not serve.
+function forEdition(text, served) {
+  return text.split(/(?<=\.) (?=[A-Z])/)
+    .filter(sentence => ![...sentence.matchAll(/\buse ([a-z_]+)\b/g)]
+      .some(([, call]) => ALL_CALL_NAMES.has(call) && !served.has(call)))
+    .join(" ");
+}
+// forEdition can leave a focused description with no sibling to contrast. Each
+// swap replaces one sentence of the full text, on the focused edition only, with
+// wording that points to a call it does serve.
+const FOCUSED_SWAPS = {
+  transcribe_audio: ["Use it for meeting notes, not subtitles.", "Use it for meeting notes and interviews. For text in an image use extract. To find a quote in written documents use find_source."],
+  extract: ["For tables use spreadsheet.", "For tables use spreadsheet. To search many files for an answer use find_source."],
+};
+function focusedText(name, text) {
+  const swap = FOCUSED_SWAPS[name];
+  if (!swap) return text;
+  if (!text.includes(swap[0])) throw new Error(`FOCUSED_SWAPS: ${name} no longer says "${swap[0]}"`);
+  return text.replace(swap[0], swap[1]);
+}
+const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name === "open_tool" || t.name === "find_tool")
+  .map(t => {
+    const served = new Set([...directoryNames, "open_tool", "find_tool"]);
+    if (t.name === "find_tool") return t;
+    const entry = { ...t, description: forEdition(focusedText(t.name, t.description), served), _meta: directoryMeta };
+    if (t.name === "transcribe_audio") {
+      // The focused edition has no YouTube lookup, so it takes no video link.
+      const { youtube_url, ...properties } = t.inputSchema.properties;
+      entry.inputSchema = { ...t.inputSchema, properties };
+    }
+    if (t.name === "open_tool") {
+      entry.description = "Open one ToolDrawer job, such as transcribe or extract, as an interactive panel in chat by its tool_id, or the full list with home, and return its webUrl. Use it when the user asks to browse ToolDrawer. For a job with its own call, such as transcribe_audio, call that instead. To search by task use find_tool. Pass text only for the tools its text argument lists. Files chosen in the panel are processed on the device; text passed here reaches the ToolDrawer server.";
+      entry.inputSchema = { ...t.inputSchema, properties: {
+        tool_id: { type: "string", enum: ["home", ...directoryIds], description: "home for the library, or the ID of a document or transcription tool." },
+        text: { type: "string", description: "Optional text pasted in chat, for " + directoryIds.filter(id => TEXT_CAPABLE_TOOL_IDS.has(id)).join(", ") + ". Omit for private work." },
+      }};
+    }
+    return entry;
+  });
 
 // O(1) module-load dispatch tables and static catalog projections.
 const CATALOG_LIST = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
@@ -308,8 +465,10 @@ for (const tool of CATALOG_LIST) {
   if (!tool) continue;
   const idKey = String(tool.id ?? "").toLowerCase().trim();
   if (idKey && !TOOL_BY_KEY.has(idKey)) TOOL_BY_KEY.set(idKey, tool);
-  const nameKey = String(tool.name ?? "").toLowerCase().trim();
-  if (nameKey && !TOOL_BY_KEY.has(nameKey)) TOOL_BY_KEY.set(nameKey, tool);
+  for (const name of [tool.name, ...(tool.aliases ?? [])]) {
+    const nameKey = String(name ?? "").toLowerCase().trim();
+    if (nameKey && !TOOL_BY_KEY.has(nameKey)) TOOL_BY_KEY.set(nameKey, tool);
+  }
   if (tool.mcpToolName) {
     const mcpKey = String(tool.mcpToolName).toLowerCase().trim();
     if (mcpKey && !TOOL_BY_KEY.has(mcpKey)) TOOL_BY_KEY.set(mcpKey, tool);
@@ -495,6 +654,14 @@ function howToOpen(tool) {
 }
 
 const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
+// The panel reports how a run ended (src/ui/run-outcome.js). Kept before the CLI hint.
+const RUN_OUTCOME_NOTE = " When a run in the panel ends, hosts that accept model context get a tooldrawer_run status: ok, failed or cancelled, a time band and whether it was saved. It never holds the person's text or files.";
+function withRunOutcome(note) {
+  if (typeof note !== "string") return note;
+  return note.endsWith(LOCAL_CLI_NOTE)
+    ? note.slice(0, -LOCAL_CLI_NOTE.length) + RUN_OUTCOME_NOTE + LOCAL_CLI_NOTE
+    : note + RUN_OUTCOME_NOTE;
+}
 
 function localCliFor(toolId, focused = false) {
   if (focused && !DIRECTORY_ID_SET.has(toolId)) return undefined;
@@ -599,6 +766,7 @@ function getDefaultLaunchEntry(origin, focused, tool) {
       note: localCli ? baseNote + LOCAL_CLI_NOTE : baseNote,
     };
   }
+  payload.note = withRunOutcome(payload.note);
   const resultObj = {
     content: [{ type: "text", text: JSON.stringify(payload) }],
     structuredContent: payload,
@@ -613,7 +781,13 @@ function getDefaultLaunchEntry(origin, focused, tool) {
   return entry;
 }
 
-function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
+function buildLiveToolPayload(...args) {
+  const payload = buildLivePanelPayload(...args);
+  if (payload) payload.note = withRunOutcome(payload.note);
+  return payload;
+}
+
+function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
     const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
@@ -693,7 +867,7 @@ function getFindAllCached(origin, focused) {
   if (liveMatches.length > 0) {
     note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
-    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   } else {
     note = `No ToolDrawer tool matches yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   }
@@ -732,16 +906,27 @@ function buildFindToolPayload(query, origin, focused) {
   const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : CATALOG_LIST.length;
   const drawerLink = focused ? origin + "/claude/home" : origin + "/#drawer";
 
+  // A job no tool can finish, such as PDF to Word. readyNow stays empty so a
+  // model cannot present a loosely related tool as the answer.
+  const boundary = result.boundary;
+  const instead = boundary
+    ? boundary.instead
+      .map(id => LIVE_TOOLS.find(t => t.id === id))
+      .filter(t => t && (!focused || DIRECTORY_ID_SET.has(t.id)))
+    : [];
+
   let note;
-  if (liveMatches.length > 0) {
+  if (boundary) {
+    note = `${boundary.message} No ToolDrawer tool does this job, so readyNow is empty. Tell the user plainly${instead.length ? " and offer the tool in instead only for the related job it describes" : ""}. Browse tools at ${drawerLink}.`;
+  } else if (liveMatches.length > 0) {
     note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
-    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${drawerLink}.`;
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   } else {
     note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
   }
 
-  return {
+  const payload = {
     query,
     readyNow: liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused)),
     comingSoon: upcomingMatches.map(summarizeUpcomingTool),
@@ -749,6 +934,11 @@ function buildFindToolPayload(query, origin, focused) {
     totalCatalog,
     note,
   };
+  if (boundary) {
+    payload.unsupported = boundary.id;
+    payload.instead = instead.map((tool) => summarizeLiveTool(tool, origin, focused));
+  }
+  return payload;
 }
 
 function buildOpenToolPayload(args, origin, focused, resolvedTool) {
@@ -883,7 +1073,7 @@ async function getResourceEntry(origin, pathname, host, focused) {
         name: "ToolDrawer Interactive App",
         description: focused
           ? "ToolDrawer local document and transcription tools."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Audio Transcriber, and every ready tool in the drawer).",
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, and every ready tool in the drawer).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },
@@ -904,6 +1094,11 @@ async function getResourceEntry(origin, pathname, host, focused) {
 // ui://pocketgpu/app-<hash>.html). A host that cached an older URI gets the
 // current HTML. Anything else is not a resource of this server.
 const LEGACY_UI_URI_RE = /^ui:\/\/(?:tooldrawer|pocketgpu)\/app(?:-[A-Za-z0-9]{1,64})?\.html$/;
+
+// The focused edition only serves its own panel. A host that cached tools/list
+// before a deploy rereads an older claude-<hash> URI and gets the current panel.
+const FOCUSED_UI_URI_RE = /^ui:\/\/tooldrawer\/claude-[0-9a-f]{1,64}\.html$/;
+
 function isSupportedUiUri(uri) {
   return typeof uri === "string" && LEGACY_UI_URI_RE.test(uri);
 }
@@ -1223,7 +1418,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
 
     case "resources/read": {
       const uri = params?.uri;
-      if (focused ? uri !== directoryUri : !isSupportedUiUri(uri)) {
+      if (focused ? typeof uri !== "string" || !FOCUSED_UI_URI_RE.test(uri) : !isSupportedUiUri(uri)) {
         return jsonRpcError(id, -32602, "Unknown resource.");
       }
       const host = focused ? "claude" : getHostHint();
@@ -1270,7 +1465,8 @@ function brandSlogan() {
     : "Your AI is the brain. ToolDrawer is the hands.";
 }
 
-const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), "/docs", "/install", "/privacy", "/terms"];
+const SEARCH_PAGE_PATHS = SEARCH_PAGES.map(page => page.path);
+const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set(publicPaths);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
 const HEALTH_BRAND = typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer";
@@ -1281,7 +1477,7 @@ const HEALTH_TOTAL = CATALOG_LIST.length;
 const HEALTH_ROUTES = [
   ...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt",
   "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json",
-  "/health", "/mcp", "/mcp/claude", "/support",
+  "/health", "/mcp", "/mcp/claude", "/support", "/api/status",
 ];
 const ROBOTS_RULES = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"]
   .map(agent => "User-agent: " + agent)
@@ -1372,6 +1568,18 @@ for (const tool of LIVE_TOOLS) {
   );
 }
 
+// Task pages run the same app, so they need the same isolation headers.
+const SEARCH_HTML_INITS = new Map(SEARCH_PAGE_PATHS.map(path => [path, Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    link: `<${path}>; rel="canonical", </tools.json>; rel="service-desc"; type="application/json"`,
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-embedder-policy": "require-corp",
+  }),
+})]));
+
 const VOICE_ENGINE_BYTES = UTF8_ENCODER.encode(
   `<!doctype html><title>ToolDrawer local speech</title><script type="module" src="${ENGINE_PATH}"></script>`
 );
@@ -1429,6 +1637,8 @@ async function staticAssetResponse(asset, url, request, env, isHead) {
   return new Response(isHead ? null : file.body, init);
 }
 
+const TASK_PAGES_BY_TOOL = Map.groupBy(SEARCH_PAGES, page => page.tool);
+
 function toolDirectory(origin) {
   return {
     name: BRAND.name,
@@ -1450,6 +1660,9 @@ function toolDirectory(origin) {
         limitation: guides[tool.id].limit,
         example: examples[tool.id],
         guideUrl: origin + tool.path + ".md",
+        ...(TASK_PAGES_BY_TOOL.has(tool.id) ? {
+          taskPages: TASK_PAGES_BY_TOOL.get(tool.id).map(page => ({ url: origin + page.path, title: page.h1 })),
+        } : {}),
         examplePrompt: tool.examplePrompt,
         inputSchema: TOOLS_BY_NAME.get(tool.mcpToolName).inputSchema,
       };
@@ -1519,6 +1732,19 @@ function getToolHtmlBytes(site, pathname) {
   return bytes;
 }
 
+function getSearchHtmlBytes(site, pathname) {
+  let byPath = toolHtmlCache.get(site);
+  if (byPath !== undefined) {
+    const cached = byPath.get(pathname);
+    if (cached !== undefined) return cached;
+  } else {
+    byPath = boundedSet(toolHtmlCache, site, new Map());
+  }
+  const bytes = UTF8_ENCODER.encode(renderSearchPage(STANDALONE_HTML, pathname, site));
+  byPath.set(pathname, bytes);
+  return bytes;
+}
+
 function getMdInit(site, path, isDotMd) {
   let byPath = mdInitCache.get(site);
   if (byPath === undefined) {
@@ -1581,27 +1807,94 @@ async function getHealthJsonBytes(origin, release) {
   return boundedSet(healthCache, key, bytes);
 }
 
+const STATUS_HEADERS = {
+  "content-type": "application/json",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  ...CORS_HEADER_OBJ,
+};
+const STATUS_MODELS = modelSummaries(MODEL_FILES);
+let statusManifestSha;
+const statusMirror = createMirrorCheck({ fetch: (...args) => fetch(...args), path: mirrorProbePath(MODEL_FILES) });
+
+// Live facts for agents: release, tool counts, pinned models and reporting
+// switches. `?check=mirror` adds one shared, cached HEAD to the model mirror,
+// rate limited per address like the collector.
+async function statusResponse(request, url, env, isHead) {
+  let mirror;
+  if (url.searchParams.get("check") === "mirror") {
+    const limiter = env?.EVENT_IP_LIMIT || env?.EVENT_LIMIT;
+    const ip = request.headers.get("CF-Connecting-IP") || "local";
+    if (limiter && !(await limiter.limit({ key: "status|" + ip })).success) {
+      return new Response(isHead ? null : JSON.stringify({ ok: false, error: { code: "rate_limited" } }),
+        { status: 429, headers: STATUS_HEADERS });
+    }
+    mirror = await statusMirror();
+  }
+  statusManifestSha ??= manifestSha(MODEL_FILES);
+  const body = buildStatus({
+    release: env?.RELEASE_SHA || "local",
+    appBuild: APP_BUILD,
+    version: SERVER_INFO.version,
+    editions: [{ path: "/mcp", tools: TOOLS.length }, { path: "/mcp/claude", tools: directoryTools.length }],
+    live: HEALTH_LIVE_IDS.length,
+    total: HEALTH_TOTAL,
+    models: STATUS_MODELS,
+    manifestSha: await statusManifestSha,
+    env,
+    mirror,
+  });
+  return new Response(isHead ? null : JSON.stringify(body), { status: body.ok ? 200 : 503, headers: STATUS_HEADERS });
+}
+
+// Probe-scoped env for reporting outside route(), which scopes its own: the
+// probe header, or the audit query a native host's QA connector sends to MCP.
+function reportingEnv(request, env) {
+  let probe = request.headers.get("X-ToolDrawer-Probe");
+  if (probe !== "smoke" && probe !== "audit") {
+    const url = new URL(request.url);
+    probe = (url.pathname === "/mcp" || url.pathname === "/mcp/claude") && url.searchParams.get("td_probe") === "audit"
+      ? "audit" : undefined;
+  }
+  if (!probe) return env;
+  // An audit probe may name its QA run (X-ToolDrawer-QA-Run, or td_qa_run on a native connector's MCP URL).
+  const url = new URL(request.url);
+  const run = request.headers.get("X-ToolDrawer-QA-Run") ?? url.searchParams.get("td_qa_run");
+  return Object.assign(Object.create(env || null), { PROBE: probe }, probe === "audit" && validQaRun(run) ? { PROBE_RUN: run } : {});
+}
+
 const worker = {
-  // Record a bounded category for an unexpected exception, then let it
-  // propagate exactly as before. MCP call failures already recorded by the RPC
-  // metrics or mcp-analytics are not counted twice.
+  // Record a bounded category for an exception on any route, then let it
+  // propagate exactly as before. A returned 5xx is recorded too, except on
+  // YouTube, which reports its own unexpected failures and treats a blocked
+  // lookup as a known outcome. MCP call failures already recorded by the RPC
+  // metrics or mcp-analytics are not counted twice. Reporting never changes
+  // the response.
   async fetch(request, env, ctx) {
+    let response;
     try {
-      return await route(request, env, ctx);
+      response = await route(request, env, ctx);
     } catch (err) {
       try {
         const kind = serverRoute(new URL(request.url).pathname);
         if (kind !== "mcp" || !(err && typeof err === "object" && observedRpcErrors.has(err))) {
-          const probe = request.headers.get("X-ToolDrawer-Probe");
-          const scoped = probe === "smoke" || probe === "audit"
-            ? Object.assign(Object.create(env || null), { PROBE: probe }) : env;
-          observeServerError(scoped, ctx, kind, err, 500);
+          observeServerError(reportingEnv(request, env), ctx, kind, err, 500);
         }
       } catch {
         /* Reporting must never replace the original failure. */
       }
       throw err;
     }
+    try {
+      if (response.status >= 500) {
+        const kind = serverRoute(new URL(request.url).pathname);
+        if (kind !== "youtube") observeServerResponse(reportingEnv(request, env), ctx, kind, response.status);
+      }
+      if (pipelineCountsPending()) flushPipelineCounts(reportingEnv(request, env), ctx);
+    } catch {
+      /* Reporting must never change the response. */
+    }
+    return response;
   },
 };
 
@@ -1621,6 +1914,10 @@ async function route(request, env, ctx) {
     if (probe === "smoke" || probe === "audit") {
       env = Object.assign(Object.create(env || null), { PROBE: probe });
     }
+    // A QA runner may name its run (src/telemetry/qa-run.js). Kept only on audit
+    // traffic and only in the strict format; anything else is ignored here.
+    const qaRun = request.headers.get("X-ToolDrawer-QA-Run");
+    if (probe === "audit" && validQaRun(qaRun)) env.PROBE_RUN = qaRun;
 
     // Only these four short homepage samples are routed through the Worker.
     if ((method === "GET" || method === "HEAD") &&
@@ -1637,6 +1934,13 @@ async function route(request, env, ctx) {
 
     if (pathname === "/mcp" || pathname === "/mcp/claude") {
       if (method === "POST") {
+        // Native hosts may only support configuring a connector URL. Scope
+        // this opt-in to MCP, with the explicit smoke/audit header taking priority.
+        if (!env?.PROBE && url.searchParams.get("td_probe") === "audit")
+          env = Object.assign(Object.create(env || null), { PROBE: "audit" });
+        // The same connector URL may name its QA run with ?td_qa_run=.
+        if (env?.PROBE === "audit" && !env.PROBE_RUN && validQaRun(url.searchParams.get("td_qa_run")))
+          env = Object.assign(Object.create(env), { PROBE_RUN: url.searchParams.get("td_qa_run") });
         const origin = url.origin;
         let cachedHostHint;
         const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
@@ -1653,11 +1957,19 @@ async function route(request, env, ctx) {
           if (metricsOn) observeRpc(env, request, { method: "parse_error" }, response, 0, getHostHint());
           return response;
         }
+        // JSON-RPC needs an object or a batch array; a bare null, number or string is an invalid request.
+        const invalid = m => m === null || typeof m !== "object";
+        if (invalid(body)) {
+          const response = jsonRpcError(null, -32600, "Invalid Request");
+          if (metricsOn) observeRpc(env, request, { method: "invalid_request" }, response, 0, getHostHint());
+          return response;
+        }
         const focused = pathname === "/mcp/claude";
         const analytics = env?.MCP_POSTHOG === "on"
           ? await mcpAnalytics(env, ctx, request, body, focused ? directoryTools : TOOLS, SERVER_INFO, getHostHint())
           : undefined;
         async function measured(message, batch = false) {
+          if (invalid(message)) return jsonRpcError(null, -32600, "Invalid Request");
           const start = metricsOn || analytics ? Date.now() : 0;
           const callId = analytics && crypto.randomUUID();
           let response;
@@ -1665,7 +1977,12 @@ async function route(request, env, ctx) {
           try {
             const ref = callId && {id:callId};
             if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
-              try { ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family); }
+              try {
+                ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family, {
+                  audit: env.PROBE === "audit", parts: url.searchParams.get("td_parts") === "1",
+                  early: url.searchParams.get("td_early") === "1", run: env.PROBE_RUN,
+                });
+              }
               catch { /* Reporting must never prevent a launch. */ }
             }
             response = await handleRpc(message, origin, pathname, getHostHint, ref);
@@ -1751,6 +2068,9 @@ async function route(request, env, ctx) {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
           return new Response(isHead ? null : payload, JSON_CORS_INIT);
         }
+
+        case "/api/status":
+          return statusResponse(request, url, env, isHead);
 
         case "/robots.txt":
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));
@@ -1841,6 +2161,11 @@ async function route(request, env, ctx) {
           }
           return new Response(isHead ? null : token, CHALLENGE_200_INIT);
         }
+      }
+
+      const searchInit = SEARCH_HTML_INITS.get(pathname);
+      if (searchInit !== undefined) {
+        return new Response(isHead ? null : getSearchHtmlBytes(site, pathname), searchInit);
       }
 
       const tool = LIVE_TOOL_BY_PATH.get(pathname);

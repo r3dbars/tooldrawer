@@ -1,6 +1,16 @@
 import { websiteApps } from "./website.js";
 import { workflowGuides } from "./workflow-guides.js";
 import { examples } from "./examples.js";
+import { DRAWERS } from "./tools/drawers.js";
+import { searchPagesFor } from "./search-paths.js";
+
+// The model behind each tool. The entry screen speaks plainly about privacy
+// and download size; the technical name lives here, in How it works.
+const MODELS = {
+  voice: "Kokoro 82M",
+  transcribe: "Moonshine Tiny",
+  ...Object.fromEntries(DRAWERS.filter(d => !["CSV", "PDF-lib"].includes(d.model)).map(d => [d.id, d.model])),
+};
 
 const IMG_INPUT = "JPG, PNG or WebP";
 const TEXT_INPUT = "TXT, Markdown or PDF or pasted text";
@@ -300,7 +310,7 @@ export const guides = {
       "Copy the text or download it as a TXT file.",
     ],
     question: "What gets downloaded?",
-    answer: "On first use, your browser downloads a speech model (about 50 MB). Your audio stays on this device.",
+    answer: "On first use, your browser downloads Moonshine Tiny, a speech model of about 50 MB. Your recording stays on this device.",
     related: ["voice", "clean-audio", "youtube"],
   },
   youtube: {
@@ -351,13 +361,13 @@ export const guides = {
       "Save the version you hear as a WAV. Open More options to shorten pauses or transcribe it.",
     ],
     question: "Will my recording stay in stereo?",
-    answer: "Clean Audio exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
+    answer: "Audio Enhancer exports one channel. Keep the original stereo recording if you need separate left and right channels for editing.",
     related: ["transcribe", "voice"],
   },
   cutout: {
     input: "One photo such as JPG, PNG or WebP",
     output: "PNG with a transparent, white or dark background",
-    limit: "Large photos are scaled to about 3,200 pixels on the longest side.",
+    limit: "Photos up to 4,096 pixels on the longest side keep their full size. Larger photos are scaled down.",
     linkText: "Remove a photo background",
     title: "Free Background Remover | Transparent PNG",
     description: "Remove a photo background locally in your browser. Save a transparent PNG or give the subject a solid white or dark background.",
@@ -552,6 +562,11 @@ export function pageData(id, origin) {
 
 const guideHtmlCache = Object.create(null);
 
+/** The Model row of a tool's guide, or undefined when it has no model. */
+export function guideModel(id) {
+  return MODELS[id] && MODELS[id] + ", runs on this device";
+}
+
 export function renderGuide(id) {
   const cached = guideHtmlCache[id];
   if (cached !== undefined) return cached;
@@ -563,9 +578,12 @@ export function renderGuide(id) {
     const key = related[i];
     relatedHtml += `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`;
   }
+  // Task pages for this tool: plain links, so they load their own page.
+  for (const [path, text] of searchPagesFor(id)) relatedHtml += `<a href="${path}">${escapeHtml(text)}</a>`;
   const html = `<h2>${escapeHtml(heading)}</h2>
     <dl><div><dt>Input</dt><dd>${escapeHtml(input)}</dd></div>
-      <div><dt>Output</dt><dd>${escapeHtml(output)}</dd></div></dl>
+      <div><dt>Output</dt><dd>${escapeHtml(output)}</dd></div>${MODELS[id] ? `
+      <div><dt>Model</dt><dd>${escapeHtml(guideModel(id))}</dd></div>` : ""}</dl>
     <ol>${stepsHtml}</ol>
     <h3>${escapeHtml(question)}</h3>
     <p>${escapeHtml(answer)}</p>
@@ -584,7 +602,9 @@ export function updateGuide(guide, id, name) {
   const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
   document.title = title;
   canonical.href = url;
-  document.querySelector('link[type="text/markdown"]').href = url + ".md";
+  // Task pages have no Markdown twin of their own.
+  const markdown = document.querySelector('link[type="text/markdown"]');
+  if (markdown) markdown.href = url + ".md";
   document.querySelector('meta[name="description"]').content = description;
   for (const [key, value] of [["title", title], ["description", description], ["url", url], ["image", image], ["image:alt", "ToolDrawer " + name + " icon"]]) {
     document.querySelector('meta[property="og:' + key + '"]').content = value;

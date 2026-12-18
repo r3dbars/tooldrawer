@@ -7,7 +7,9 @@ import { randomUUID } from "node:crypto";
 import { collect, eventSchema, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { BASIC_FIELD_SET, BASIC_EVENTS, BASIC_HOST_ACTIONS, BASIC_OFF_KEY } from "../src/telemetry/basic.js";
+import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_EVENTS, BASIC_HOST_ACTIONS, BASIC_LINK, BASIC_LINK_EVENTS,
+  BASIC_OFF_KEY } from "../src/telemetry/basic.js";
+import { REF_CATS, VIA_LABELS } from "../src/telemetry/vocab.js";
 import { CONTROLS } from "../src/telemetry/controls/index.js";
 
 const SITE = "https://tooldrawer.app";
@@ -18,16 +20,25 @@ const KEY = randomUUID();
 
 // Pin the contract so a change to it is a visible, reviewed change.
 test("the basic contract is exactly this list", () => {
-  assert.deepEqual([...BASIC_EVENTS].sort(), ["error", "export", "host", "issue", "lifecycle", "model_load", "page_viewed",
-    "panel", "playback", "run_finished", "run_started", "tool_opened", "ttfv", "voice_load"]);
+  assert.deepEqual([...BASIC_EVENTS].sort(), ["capability", "error", "export", "host", "issue", "lifecycle", "model_load", "page_viewed",
+    "panel", "playback", "run_closed", "run_finished", "run_hidden", "run_interrupted", "run_started", "tool_opened", "ttfv",
+    "voice_load"]);
   assert.deepEqual([...BASIC_HOST_ACTIONS], ["connected", "failed", "launch_failed"]);
-  for (const banned of ["err_msg", "call_id", "voice_id", "chars", "chars_added", "chars_removed", "intent", "matches",
+  // The server's random call ID, on a card's run start and finish only.
+  assert.deepEqual([...BASIC_LINK], ["call_id"]);
+  assert.deepEqual([...BASIC_LINK_EVENTS], ["run_started", "run_finished"]);
+  // How a website visit arrived, on its first page view only.
+  assert.deepEqual([...BASIC_ENTRY], ["ref_cat", "via"]);
+  assert.deepEqual([...BASIC_ENTRY_EVENTS], ["page_viewed"]);
+  assert.deepEqual([...eventSchema.options.ref_cat], REF_CATS);
+  assert.deepEqual([...eventSchema.options.via], VIA_LABELS);
+  for (const banned of ["err_msg", "voice_id", "chars", "chars_added", "chars_removed", "intent", "matches",
     "return_band", "workflow", "retry_of", "check", "items", "issues", "target", "experiment", "variant", "index", "count",
     "drag", "drag_ms", "requested", "model", "webview", "saveData", "mcp_family"])
     assert.equal(BASIC_FIELD_SET.has(banned), false, banned);
   // Every basic field is one the collector already knows.
   const known = new Set([...Object.keys(eventSchema.options), ...Object.keys(eventSchema.numeric), ...eventSchema.binary,
-    "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "app_build"]);
+    "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "load", "app_build", "call_id"]);
   for (const k of BASIC_FIELD_SET) assert.ok(known.has(k), k);
   assert.ok(LIVE.length >= 40, "the live catalog loads");
 });
@@ -43,16 +54,27 @@ const element = tag => ({
 
 let instance = 0;
 // A fake page around a fresh copy of metrics.js. `embedded` makes it a chat card.
-async function page(t, { embedded = false, gpc, dnt, local = storage(), session = storage() } = {}) {
+async function page(t, { embedded = false, gpc, dnt, local = storage(), session = storage(), referrer, search = "",
+  pathname = "/", hash = "" } = {}) {
   const posts = [];
   const window = new EventTarget();
+  // The address bar: replaceState rewrites it, as a browser would.
+  const addresses = [];
+  const location = { search, pathname, hash, origin: embedded ? CARD_ORIGIN : SITE, hostname: new URL(embedded ? CARD_ORIGIN : SITE).hostname,
+    protocol: "https:" };
+  const history = { state: null, replaceState(state, _title, url) {
+    const next = new URL(url, SITE);
+    addresses.push(url);
+    Object.assign(location, { pathname: next.pathname, search: next.search, hash: next.hash });
+  } };
   const globals = {
     self: { crossOriginIsolated: true, Worker() {} },
     window,
     innerWidth: 390,
     localStorage: local,
     sessionStorage: session,
-    location: { search: "", origin: embedded ? CARD_ORIGIN : SITE, protocol: "https:" },
+    location,
+    history,
     navigator: { userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true, gpu: {},
       ...(gpc !== undefined && { globalPrivacyControl: gpc }), ...(dnt !== undefined && { doNotTrack: dnt }) },
     fetch: async (url, init) => {
@@ -61,7 +83,9 @@ async function page(t, { embedded = false, gpc, dnt, local = storage(), session 
       return new Response(null, { status: 202 });
     },
   };
-  if (embedded) globals.document = { createElement: element, getElementById: () => null, querySelectorAll: () => [], body: element("body") };
+  if (embedded) globals.document = { createElement: element, getElementById: () => null, querySelectorAll: () => [], body: element("body"),
+    referrer: referrer ?? "" };
+  else if (referrer !== undefined) globals.document = { referrer };
   for (const [key, value] of Object.entries(globals)) {
     const old = Object.getOwnPropertyDescriptor(globalThis, key);
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
@@ -71,7 +95,7 @@ async function page(t, { embedded = false, gpc, dnt, local = storage(), session 
   m.startMetrics(embedded ? "panel" : "app", embedded);
   const flush = () => window.dispatchEvent(new Event("pagehide"));
   const events = () => { flush(); return posts.flatMap(p => p.events); };
-  return { m, posts, local, session, window, events, flush };
+  return { m, posts, local, session, window, events, flush, location, addresses };
 }
 
 // A card the way a host shows it: the panel boots on its default tab, the host
@@ -175,6 +199,8 @@ function canaryFields() {
     retry_of: randomUUID(), drag: true, index: 3, count: 7 });
   return out;
 }
+// call_id is basic only when a tool result bound it to the run (see the call
+// link tests below). A caller's own UUID, as here, never goes out.
 const DETAILED_ONLY = ["err_msg", "call_id", "voice_id", "chars", "chars_added", "chars_removed", "control", "interaction",
   "intent", "query", "words", "matches", "workflow", "retry_of", "return_band", "drag", "index", "count", "webview"];
 
@@ -315,4 +341,239 @@ test("the collector enforces the basic contract on its own", async t => {
     body: JSON.stringify([panel]) });
   const res = await collect(req, { APP_METRICS: "on", PANEL_ORIGINS: CARD_ORIGIN }, { waitUntil() {} });
   assert.equal(res.status, 400);
+});
+
+test("a native test card flushes its signed audit ticket before switching to a personal call", async t => {
+  const p = await page(t, {embedded:true});
+  const audit = await issueTicket(KEY, Date.now(), "grok", {audit:true, parts:true});
+  const normal = await issueTicket(KEY, Date.now(), "grok");
+  p.m.acceptPanelTicket(audit);
+  assert.equal(p.m.testVoiceParts(), true);
+  p.m.opened("voice", "host");
+  p.m.acceptPanelTicket(normal);
+  assert.equal(p.m.testVoiceParts(), false);
+  p.m.opened("transcribe", "host");
+  p.flush();
+  assert.equal(p.posts[0].body.ticket, audit);
+  assert.equal(p.posts.at(-1).body.ticket, normal);
+});
+
+// ---- Basic call link: the server's random call ID on a card's run. ----
+
+// A card whose host result carried a server call ID, bound before the ticket
+// arrives, in the order src/ui/host-input.js uses.
+async function boundCard(t, id, call, opts) {
+  const p = await page(t, { ...opts, embedded: true });
+  p.m.opened("voice", "route");
+  p.m.connected("Claude", {});
+  p.m.opened(id, "host");
+  p.m.bindCall(id, call, false);
+  p.ticket = await issueTicket(KEY, Date.now(), "claude");
+  p.m.acceptPanelTicket(p.ticket);
+  return p;
+}
+const linked = sent => sent.filter(e => "call_id" in e);
+
+test("basic card: the bound server call ID rides on the run's start and finish only", async t => {
+  const call = randomUUID();
+  const p = await boundCard(t, "cutout", call);
+  assert.equal(p.m.diagnosticSummary().reporting, "basic");
+  // A caller's own call_id on a run is never the server's.
+  const first = p.m.begin("cutout", "file", { call_id: randomUUID() });
+  p.m.outcome("export", "cutout")("browser_started", { call_id: call });
+  p.m.metric("host", "connected", { call_id: call });
+  first("ready");
+  // A finish that overrides it with another UUID goes out without one.
+  p.m.begin("cutout", "file")("ready", { call_id: call });
+  p.m.metric("run_started", "file", { run: randomUUID(), call_id: call });
+  const sent = p.events();
+  const runs = sent.filter(e => e.event === "run_started");
+  assert.deepEqual(linked(sent).map(e => [e.event, e.run, e.call_id]),
+    [["run_started", runs[0].run, call], ["run_finished", runs[0].run, call]]);
+  const { forwarded, results } = await submit(t, sent, { ticket: p.ticket });
+  assert.ok(results.every(r => r.status === 202 && r.accepted === r.sent), JSON.stringify(results));
+  assert.deepEqual(forwarded.filter(r => r.properties.call_id).map(r => [r.event, r.properties.call_id, r.properties.basic]),
+    [["td_run_started", call, true], ["td_run_finished", call, true]]);
+});
+
+test("basic card: only a UUID is bound, and only on a card", async t => {
+  for (const bad of ["Avery Quill", "0F8B2C4E-1D2A-4B3C-8D4E-5F6A7B8C9D0E", "0f8b2c4e-1d2a-1b3c-8d4e-5f6a7b8c9d0e", 42, undefined]) {
+    const p = await boundCard(t, "cutout", bad);
+    p.m.begin("cutout", "file")("ready");
+    assert.deepEqual(linked(p.events()), [], String(bad));
+  }
+  const w = await page(t);
+  w.m.opened("cutout", "route");
+  w.m.bindCall("cutout", randomUUID(), false);
+  w.m.begin("cutout", "file")("ready");
+  assert.deepEqual(linked(w.events()), [], "the website never binds a call");
+});
+
+test("basic card: GPC, DNT or Card diagnostics off send no call ID", async t => {
+  for (const signal of [{ gpc: true }, { dnt: "1" }]) {
+    const p = await boundCard(t, "cutout", randomUUID(), signal);
+    p.m.begin("cutout", "file")("ready");
+    assert.deepEqual(p.events(), [], JSON.stringify(signal));
+  }
+  // Off before the result: nothing is bound or sent.
+  const p = await page(t, { embedded: true });
+  p.m.opened("cutout", "host");
+  p.ticket = await issueTicket(KEY, Date.now(), "claude");
+  p.m.acceptPanelTicket(p.ticket);
+  const button = () => p.m.diagnosticSummary().reporting;
+  assert.equal(button(), "basic");
+  const toggle = globalThis.document.body.children[0].children.find(c => typeof c?.onclick === "function");
+  toggle.onclick();
+  assert.equal(button(), "off");
+  p.m.bindCall("cutout", randomUUID(), false);
+  const before = p.events().length;
+  p.m.begin("cutout", "file")("ready");
+  assert.equal(p.events().length, before, "nothing while off");
+  // Turned back on: the result bound while off stays unlinked.
+  toggle.onclick();
+  assert.equal(button(), "basic");
+  p.m.begin("cutout", "file")("ready");
+  const sent = p.events();
+  assert.ok(sent.some(e => e.event === "run_started"));
+  assert.deepEqual(linked(sent), []);
+  // A new result after turning back on links its own run.
+  const call = randomUUID();
+  p.m.bindCall("cutout", call, false);
+  p.m.begin("cutout", "file")("ready");
+  assert.deepEqual(linked(p.events()).map(e => e.call_id), [call, call]);
+});
+
+test("the collector keeps a basic call_id only as a UUID on a card's run start or finish", () => {
+  const call = randomUUID();
+  const base = extra => ({ tool: "cutout", surface: "panel", client: "claude", edition: "full", visit: randomUUID(),
+    id: randomUUID(), basic: true, event: "run_started", action: "file", run: randomUUID(), call_id: call, ...extra });
+  for (const event of ["run_started", "run_finished"]) {
+    const e = stripUnsafeFields(base({ event, action: event === "run_started" ? "file" : "ready" }));
+    assert.equal(e.call_id, call, event);
+    assert.equal(validEvent(e), true, event);
+  }
+  for (const extra of [
+    { surface: "web", client: undefined },
+    { event: "host", action: "connected" },
+    { event: "export", action: "browser_started" },
+    { event: "tool_opened", action: "host" },
+    { call_id: "Avery Quill" },
+    { call_id: call.toUpperCase() },
+    { call_id: 7 },
+  ]) {
+    const raw = base(extra);
+    if (raw.client === undefined) delete raw.client;
+    // Without stripping, validEvent refuses it; stripping removes only the call ID.
+    assert.equal(validEvent({ ...raw }), false, JSON.stringify(extra));
+    const e = stripUnsafeFields(raw);
+    assert.equal("call_id" in e, false, JSON.stringify(extra));
+    assert.equal(validEvent(e), true, JSON.stringify(extra));
+  }
+});
+
+// ---- How a website visit arrived: ref_cat and via on the first page view. ----
+
+const entryOf = sent => sent.filter(e => "ref_cat" in e || "via" in e);
+// Host names and addresses that must never leave the page.
+const ADDRESS_RE = /google|glama\.ai|chatgpt|github\.com|duckduckgo|npmjs|example\.test|avery|quill|secret|search\?|https?:|@/i;
+
+test("basic website: the first page view carries a referrer category and an allowed via label, nothing else", async t => {
+  const cases = [
+    // [referrer, search, ref_cat, via]
+    [undefined, "", "direct", undefined],
+    ["", "?via=glama", "direct", "glama"],
+    ["https://www.google.com/search?q=Avery+Quill+secret+notes", "", "search", undefined],
+    ["https://glama.ai/mcp/servers/some-listing?ref=secret", "?via=glama&td_debug=0", "mcp_dir", "glama"],
+    ["https://chatgpt.com/c/0f8b2c4e-secret", "?VIA=npm", "ai_chat", undefined],
+    ["https://github.com/example/awesome-list#readme", "?via=awesome_mcp", "github", "awesome_mcp"],
+    ["https://tooldrawer.app/tools", "", "internal", undefined],
+    ["https://private-cedar-kq7x.example.test/Avery/notes.txt?q=secret", "?via=avery.quill%40example.test", "other", undefined],
+    ["https://example.test/", "?via=someone-elses-site", "other", undefined],
+    ["not a url with Avery Quill", "?via=Glama", "other", "glama"],
+  ];
+  for (const [referrer, search, ref_cat, via] of cases) {
+    await t.test(`${ref_cat} ${search || "(no via)"}`, async t => {
+      const p = await page(t, { referrer, search, pathname: "/voice", hash: "#start" });
+      p.m.opened("voice", "route");
+      p.m.begin("voice", "file")("ready");
+      const sent = p.events();
+      const entry = entryOf(sent);
+      assert.deepEqual(entry.map(e => e.event), ["page_viewed"], "only the first page view");
+      assert.equal(entry[0].ref_cat, ref_cat);
+      assert.equal(entry[0].via, via);
+      assert.ok(sent.every(e => isBasic(e) && validEvent({ ...e })), JSON.stringify(sent));
+      assert.doesNotMatch(JSON.stringify(sent), ADDRESS_RE);
+      // via never stays in the address bar; everything else does.
+      assert.doesNotMatch(p.location.search, /via=/i);
+      assert.equal(p.location.pathname, "/voice");
+      assert.equal(p.location.hash, "#start");
+      if (search.includes("td_debug=0")) assert.equal(p.location.search, "?td_debug=0");
+      // The collector forwards both labels and nothing derived from the address.
+      const { forwarded, results } = await submit(t, sent);
+      for (const r of results) assert.deepEqual([r.status, r.accepted], [202, r.sent]);
+      const viewed = forwarded.find(r => r.event === "td_page_viewed");
+      assert.equal(viewed.properties.ref_cat, ref_cat);
+      assert.equal(viewed.properties.via, via);
+      assert.doesNotMatch(JSON.stringify(forwarded), ADDRESS_RE);
+    });
+  }
+});
+
+test("basic website: a resumed visit says nothing about how it arrived", async t => {
+  const session = storage();
+  const first = await page(t, { session, referrer: "https://duckduckgo.com/", search: "?via=hn" });
+  assert.deepEqual(entryOf(first.events()).map(e => [e.ref_cat, e.via]), [["search", "hn"]]);
+  // Same tab, same 30-minute visit: a reload or a later page.
+  const again = await page(t, { session, referrer: "https://news.ycombinator.com/item?id=1", search: "?via=reddit" });
+  const sent = again.events();
+  assert.equal(sent[0].event, "page_viewed");
+  assert.equal(sent[0].visit, first.events()[0].visit, "the same visit");
+  assert.deepEqual(entryOf(sent), []);
+  assert.doesNotMatch(again.location.search, /via=/, "via still leaves the address bar");
+});
+
+test("GPC, DNT or the off switch: nothing about the visit is sent, and via still leaves the address", async t => {
+  for (const opts of [{ gpc: true }, { dnt: "1" }, { local: Object.assign(storage(), {}) }]) {
+    if (opts.local) opts.local.setItem(BASIC_OFF_KEY, "off");
+    const p = await page(t, { ...opts, referrer: "https://www.bing.com/search?q=Avery", search: "?via=glama&x=1" });
+    p.m.opened("voice", "route");
+    assert.deepEqual(p.events(), [], JSON.stringify(Object.keys(opts)));
+    assert.equal(p.location.search, "?x=1");
+    assert.equal(p.session.data.size, 0, "no visit ID is stored");
+  }
+});
+
+test("detailed website reports carry the same two labels, and cards never do", async t => {
+  const local = storage();
+  local.setItem("td-metrics-v1", "on");
+  const detailed = await page(t, { local, referrer: "https://www.npmjs.com/package/tooldrawer", search: "?via=npm" });
+  const rows = detailed.events();
+  assert.equal(rows[0].basic, undefined);
+  assert.deepEqual(entryOf(rows).map(e => [e.event, e.ref_cat, e.via]), [["page_viewed", "npm", "npm"]]);
+  assert.ok(validEvent({ ...rows[0] }));
+
+  const c = await card(t, "voice", { referrer: "https://claude.ai/chat/secret" });
+  c.m.metric("page_viewed", "panel", { ref_cat: "ai_chat", via: "glama" });
+  assert.deepEqual(entryOf(c.events()), [], "a card has no entry labels");
+});
+
+test("the collector keeps ref_cat and via only as listed labels on a website page view", () => {
+  const base = extra => ({ tool: "home", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(),
+    basic: true, event: "page_viewed", action: "home", ref_cat: "search", via: "glama", ...extra });
+  assert.equal(validEvent(base()), true);
+  for (const value of REF_CATS) assert.equal(validEvent(base({ ref_cat: value })), true, value);
+  for (const value of VIA_LABELS) assert.equal(validEvent(base({ via: value })), true, value);
+  // Anything outside the lists is refused outright.
+  for (const extra of [{ ref_cat: "www.google.com" }, { ref_cat: "https://glama.ai/x" }, { via: "avery.quill@example.test" },
+    { via: "Glama" }, { via: "someone-elses-site" }, { ref_cat: 3 }])
+    assert.equal(validEvent(base(extra)), false, JSON.stringify(extra));
+  // On any other event or on a card, basic strips both and detailed is refused.
+  for (const extra of [{ event: "tool_opened", action: "route", tool: "voice" }, { surface: "panel", client: "claude", action: "panel" }]) {
+    const raw = base(extra);
+    assert.equal(validEvent({ ...raw }), false, JSON.stringify(extra));
+    assert.equal(validEvent({ ...raw, basic: undefined }), false, JSON.stringify(extra));
+    const e = stripUnsafeFields(raw);
+    assert.equal("ref_cat" in e || "via" in e, false);
+    assert.equal(validEvent(e), true, JSON.stringify(extra));
+  }
 });

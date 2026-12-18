@@ -7,11 +7,13 @@ import { expect } from "@playwright/test";
 // audit, and the page then adds probe:"audit" to every later event. The
 // collector removes the mark before validation, so a test checks it here and
 // reads the event without it. Locally nothing sets the mark.
+// A marked event may also name this QA run (qa_run); it must be this run's id.
 export function withoutAuditMark(event, prod) {
-  if (!event || typeof event !== "object" || !Object.hasOwn(event, "probe")) return event;
+  if (!event || typeof event !== "object" || !(Object.hasOwn(event, "probe") || Object.hasOwn(event, "qa_run"))) return event;
   expect(prod, "probe mark outside a production audit run: " + JSON.stringify(event)).toBe(true);
   expect(event.probe, "probe mark").toBe("audit");
-  const { probe, ...rest } = event;
+  if (Object.hasOwn(event, "qa_run")) expect(event.qa_run, "QA run mark").toBe(process.env.QA_RUN);
+  const { probe, qa_run, ...rest } = event;
   return rest;
 }
 export async function capture(page) {

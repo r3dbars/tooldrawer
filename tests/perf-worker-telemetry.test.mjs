@@ -284,9 +284,10 @@ test("forward untrusted serialization handles escaping, suffix key overrides, au
   } finally {
     console.warn = savedWarn;
   }
+  // A DSN that cannot be parsed is a local build failure, not a network one.
   assert.deepEqual(warns, [
-    ["Telemetry delivery failed", "sentry", "transport"],
-    ["Telemetry delivery failed", "sentry", "transport"],
+    ["Telemetry delivery failed", "sentry", "build"],
+    ["Telemetry delivery failed", "sentry", "build"],
   ]);
 
   // sendPostHog smoke/disabled returns resolved promise without calling send

@@ -1,7 +1,9 @@
-// Shared tool search. Plain module with no imports so it can be inlined into
-// any page bundle. Aliases are phrases: an exact phrase hit beats a phrase that
-// only contains the query, so "remove background" prefers Cutout over
-// "remove background noise".
+// Shared tool search. Its only import is the plain search-boundary module, which
+// scripts/site-assets.mjs inlines ahead of it for the /tools page. Aliases are
+// phrases: an exact phrase hit beats a phrase that only contains the query, so
+// "remove background" prefers Cutout over "remove background noise".
+import { searchBoundary } from "../../tools/search-boundary.js";
+
 const aliases = {
   youtube: ["transcribe", "youtube link", "link", "url", "subtitles", "captions", "transcript", "video"],
   voice: [
@@ -21,7 +23,11 @@ const aliases = {
   "clean-audio": [
     "remove background noise", "background noise", "remove noise", "reduce noise", "noise reduction",
     "denoise", "hiss", "hum", "echo", "clean up audio", "enhance voice", "recording", "sound",
-    "shorten pauses", "pauses", "silence", "silences", "dead air", "gaps",
+    "shorten pauses", "pauses", "silence", "silences", "dead air", "gaps", "clean up",
+  ],
+  extract: ["pdf to text", "image to text", "photo to text", "picture to text", "screenshot to text", "scan to text"],
+  "searchable-pdf": [
+    "searchable pdf", "merge pdfs", "merge pdf", "combine pdfs", "combine pdf", "can search", "search inside",
   ],
   upscale: [
     "enlarge", "sharpen", "enhance image", "photo", "picture", "higher resolution", "improve quality",
@@ -118,6 +124,17 @@ export function rank(tools, query, { suggest: loose = false } = {}) {
   if (!q) return tools.slice();
   const exact = tools.find(t => normalize(t.name) === q);
   if (exact) return [exact];
+  // A job no tool can finish (PDF to Word) lists nothing. The list carries
+  // boundary = { message, instead } so the page can say so and offer a related tool.
+  const boundary = searchBoundary(query);
+  if (boundary) {
+    // Avoid promising a related tool outside this catalog.
+    if (boundary.instead.length && !tools.some(t => boundary.instead.includes(t.id))) {
+      boundary.message = boundary.message.split(". ")[0] + ".";
+      boundary.instead = [];
+    }
+    return Object.assign([], { boundary });
+  }
   const words = q.split(" ").filter((w) => !stop.test(w));
   const indexed = tools.map((tool) => {
     const phrases = [tool.id, ...(tool.tags ?? []), ...(aliases[tool.id] ?? [])].map(normalize);

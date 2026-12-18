@@ -118,7 +118,7 @@ try {
         ms: Math.round(end - start),
         ...(voice && { firstPlaybackMs: window.firstPlaybackMs ?? null }),
         longestTaskMs: Math.round(Math.max(0, ...window.longTasks.filter(t => t.startTime >= start && t.startTime <= end).map(t => t.duration))),
-        runtime: voice ? document.querySelector('[data-panel="voice"]').dataset.backend : document.querySelector("#statusText").innerText.match(/WebGPU|WASM|Local|Ready/)?.[0] ?? "unknown",
+        runtime: voice ? document.querySelector('[data-panel="voice"]').dataset.backend : document.querySelector("#statusText").innerText.replace("stays on this device", "Local").match(/WebGPU|WASM|Local|Ready/)?.[0] ?? "unknown",
         error: document.querySelector(".err:not([hidden])") ? "tool error" : undefined,
       }), { start, end: await completed.jsonValue(), voice });
       assert.ok(metrics.ms > 0, "Expected fresh timing for this navigation");

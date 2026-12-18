@@ -173,7 +173,8 @@ export function visualWorker() {
       } catch (e) {
         // A download or digest failure would fail the fallback too.
         if (step !== "model_session") throw e;
-        mark("fallback");
+        // The page turns the cause into a fixed reason. It never leaves the page.
+        mark("fallback", { cause: { name: e?.name, message: e?.message, code: e?.code } });
         return magicTouch(source.fallback, cachedOnly, true);
       }
     }

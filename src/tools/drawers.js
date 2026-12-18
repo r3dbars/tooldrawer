@@ -1,6 +1,15 @@
 import { workflows } from "./workflow-list.js";
+// Names a tool used before it took its current one. Saved prompts, host
+// payloads and searches can still use them, so they keep resolving.
+export const FORMER_NAMES = Object.freeze({
+  transcribe: ["Transcribe", "Audio Transcriber"],
+  "clean-audio": ["Clean Audio"],
+  cutout: ["Cutout"],
+  upscale: ["Photo Upscaler"],
+});
 // Shared by the website, MCP discovery, and the in-app switcher.
 function drawer({ id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats }) {
+  const aliases = FORMER_NAMES[id] || [];
   return {
     id,
     name,
@@ -13,7 +22,8 @@ function drawer({ id, name, category, model, tagline, keywords, examplePrompt, a
     accept,
     pick,
     formats,
-    tags: keywords.split(" "),
+    tags: [...keywords.split(" "), ...aliases.map(a => a.toLowerCase())],
+    aliases,
     status: "live",
     mcpToolName: id.replaceAll("-", "_"),
     art: id,
@@ -37,7 +47,7 @@ export const DRAWERS = [
   }),
   drawer({
     id: "clean-audio",
-    name: "Clean Audio",
+    name: "Audio Enhancer",
     category: "Audio",
     model: "RNNoise",
     tagline: "Reduce background noise in a recording.",
@@ -49,7 +59,7 @@ export const DRAWERS = [
   }),
   drawer({
     id: "cutout",
-    name: "Cutout",
+    name: "Background Remover",
     category: "Images",
     model: "OR-MBG",
     tagline: "Remove the background and save a transparent PNG.",
@@ -194,7 +204,7 @@ export const DRAWERS = [
   {
     ...drawer({
       id: "upscale",
-      name: "Photo Upscaler",
+      name: "Image Upscaler",
       category: "Images",
       model: "ESPCN",
       tagline: "Enlarge a small photo to three times its size.",
@@ -204,7 +214,8 @@ export const DRAWERS = [
       pick: "Choose a small photo",
       formats: "JPG, PNG or WebP · up to 0.6 MP and 1,024 px per side",
     }),
-    size: "240 KB",
+    // A 240 KB model plus the 2 MB compressed ONNX runtime on first use.
+    size: "2.2 MB",
   },
   {
     ...drawer({

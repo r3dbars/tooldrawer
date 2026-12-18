@@ -1,6 +1,8 @@
 import { el, line, button, save, scrollSafe } from "./controls.js";
 import { infer, executionBlocked } from "./inference.js";
 import { control, modelTimer, reportError, setBackend } from "../ui/metrics.js";
+import { classifyError, errorStatus, mirrorReason } from "../telemetry/vocab.js";
+import { modelLabels } from "../telemetry/vocab.js";
 import { claim, keep, prepareEngine } from "./warm.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 
@@ -122,6 +124,12 @@ async function decodePhoto(file) {
       first = e;
     }
   }
+  if (!(file instanceof Blob)) {
+    const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
+    reportOnce("input_decode", fault("decode_failed", "EncodingError"), {}, e);
+    markReported(first);
+    throw e;
+  }
   const image = el("img");
   const url = URL.createObjectURL(file);
   try {
@@ -208,21 +216,26 @@ async function precheck(source, validateSize) {
   if (size?.width > 0 && size.height > 0) validateSize(size.width, size.height);
 }
 
-export async function raster(source, opaque = false, validateSize) {
-  const pdf = !!source.getViewport;
+export async function raster(source, opaque = false, validateSize, { maxSide = 3200 } = {}) {
+  if (!source) {
+    const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
+    reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
+    throw e;
+  }
+  const pdf = typeof source.getViewport === "function";
   if (!pdf) await precheck(source, validateSize);
   const canvas = el("canvas");
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
   try {
-    const width = image.naturalWidth ?? image.width;
-    const height = image.naturalHeight ?? image.height;
+    const width = image?.naturalWidth ?? image?.width;
+    const height = image?.naturalHeight ?? image?.height;
     if (!(width > 0 && height > 0)) {
       const e = new Error("This page or image has no usable dimensions.");
       reportOnce("input_decode", fault("bad_format"), {}, e);
       throw e;
     }
     validateSize?.(width, height);
-    const scale = Math.min(pdf ? 2 : 1, 3200 / Math.max(width, height));
+    const scale = Math.min(pdf ? 2 : 1, maxSide / Math.max(width, height));
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
     const c = canvas.getContext("2d");
@@ -249,12 +262,17 @@ export async function raster(source, opaque = false, validateSize) {
     release(canvas);
     throw error;
   } finally {
-    image.close?.();
+    image?.close?.();
   }
 }
 
 export async function png(canvas, releaseAfter = false) {
   try {
+    if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof canvas.toBlob !== "function") {
+      const e = new Error("Image too large to export.");
+      reportOnce("output", fault("encode_failed"), {}, e);
+      throw e;
+    }
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob?.size) {
       const e = new Error("Image too large to export.");
@@ -263,7 +281,7 @@ export async function png(canvas, releaseAfter = false) {
     }
     return blob;
   } finally {
-    if (releaseAfter) release(canvas);
+    if (releaseAfter && canvas) release(canvas);
   }
 }
 // Tesseract runs as WebAssembly in its own worker. While an OCR tool is open it
@@ -360,7 +378,8 @@ async function loadOCR(engine, tool, signal, prepared) {
     load.mark(s, { tool, ...extra });
   };
   try {
-    load = engine.timer = modelTimer("ocr", { backend: "wasm", attempt: 1 });
+    // Tesseract's integer "best_int" English file, pinned in the manifest.
+    load = engine.timer = modelTimer("ocr", { backend: "wasm", attempt: 1, ...modelLabels("tesseract", "q8", "tesseract.js@6.0.1") });
     mark("start");
     const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
     signal.throwIfAborted();
@@ -406,7 +425,8 @@ async function loadOCR(engine, tool, signal, prepared) {
         if (loading) {
           // The pinned copy failed. Record why, then try the library's own source.
           reportOnce("model_fetch", error, { tool, model_id: "ocr", backend: "wasm", attempt: 1, fallback: true });
-          load.mark("fallback", { tool, attempt: 2 });
+          load.mark("fallback", { tool, attempt: 2, fallback: true,
+            fallback_reason: mirrorReason(classifyError(error), errorStatus(error)) });
           marked.clear();
           marked.add("start");
           return loadLanguage(models.tesseract.base);
@@ -420,7 +440,7 @@ async function loadOCR(engine, tool, signal, prepared) {
     await timed(engine.worker.setParameters({ preserve_interword_spaces: "1" }));
     signal.throwIfAborted();
     load.done({ tool });
-    setBackend("wasm");
+    setBackend("wasm", undefined, tool);
     // A worker that crashes while idle is never handed to another job.
     engine.worker.worker?.addEventListener?.("error", () => (engine.broken = true));
   } catch (error) {
@@ -604,7 +624,10 @@ async function flatten(pic, color) {
   }
 }
 export async function cutout(ctx, file) {
-  const original = await raster(file);
+  // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
+  // largest canvas Safari allows.
+  let source;
+  const original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
   if (ctx.signal.aborted) {
     release(original);
     ctx.signal.throwIfAborted();
@@ -735,8 +758,11 @@ export async function cutout(ctx, file) {
   const saves = line(tag(button("Save transparent PNG", () => save(blob, "cutout.png"), true), "vision.cutout_save_transparent"), exportButton);
   saves.setAttribute("role", "group");
   saves.setAttribute("aria-label", "Save");
+  // Say so when a photo larger than 4096 px was reduced.
+  const reduced = width < source.w ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
   ctx.show(
     stage,
+    ...reduced,
     line("Cutout", slide, reveal),
     backgrounds,
     saves,

@@ -1,6 +1,6 @@
 # ToolDrawer inside Claude, ChatGPT and Grok Bot
 
-The first successful run ends when someone has a useful local result. Opening a panel, transmitting a file and adding model context are three separate events. A browser link is an alternate path. Only an explicit Send action should add the reviewed result to model context.
+The first successful run ends when someone has a useful local result. Opening a panel, transmitting a file and adding model context are three separate events. A browser link is an alternate path. Only an explicit Send action should add the reviewed result to model context. When a run ends, the panel may add a content-free [run outcome](mcp-tools.md#run-outcomes) so the agent knows whether it worked.
 
 ## Start here
 
@@ -18,6 +18,10 @@ Use `QA_SEED=826 npm run qa:connectors` to reproduce a run. For a faster routing
 Run `npm run verify:connectors -- --status` to see the latest manual result for each client and surface at the checkout commit. Run one check at a time from the live commit, for example `npm run verify:connectors -- grokbot mac`. Choose `claude`, `chatgpt` or `grokbot` and `web`, `mac`, `windows` or `iphone`. Web means a desktop browser. Use the actual installed app for each other target and a physical phone for iPhone. Mark unavailable apps as unavailable. These are test targets, not support claims.
 
 Use an authorized account with synthetic content. Check natural discovery before naming ToolDrawer. Test inline library, audible speech, exported WAV, copied sample transcript, privacy and a fresh chat. Record a browser handoff separately. The command checks the release before and after, saves one private manual report in `dist/connector-acceptance/`, and exits unsuccessfully for incomplete checks. These are tester observations. They cannot establish the identity of a remote client or prove which cached panel ran. Keep the deeper checks below for debugging.
+
+Before sending synthetic prompts, confirm that the MCP request, panel reports and any browser handoff will be isolated from usage analytics. A website audit link does not mark a separate chat session. If the client cannot isolate these requests, record the blocker and stop before prompting. Never change an account to bypass this check.
+
+A manual pass needs a client version, inline panels and a host save. Supply only the local path to the reopened synthetic WAV. The verifier inspects PCM format, level and clipping locally. It keeps the generated phrase, SHA-256, bytes and duration, discarding the path and pasted transcript. A browser save is a fallback. Missing file evidence leaves a run partial, including earlier reports that lacked this check. The person still checks that the saved speech matches the phrase and number.
 
 ## How to verify a build
 
@@ -51,5 +55,5 @@ Browser test names in this table are relative to `tests/qa` and end in `.spec.mj
 ## What still needs an actual client
 
 - **Claude** — Install the connector from the prefilled link. Check the real sandbox and model origins against the [MCP Apps CSP and CORS guide](https://apps.extensions.modelcontextprotocol.io/api/documents/csp-and-cors.html). Run the sample, try microphone denial and save the result.
-- **ChatGPT** — Select the plugin and invoke it in a fresh chat. Check the actual widget origin and link behavior against [OpenAI's UI guide](https://developers.openai.com/plugins/build/chatgpt-ui). Test partial updates, refusal and explicit context sharing.
-- **Both** — Record which capabilities are advertised. User-Agent detection is a hint. Unidentified and mixed clients get common metadata. Check host caching across a version change, real keyboard and VoiceOver feedback, and memory pressure on a long recording. The host protocol still requires one complete encoded binary. Closing an already dispatched save cannot retract bytes the host received.
+- **ChatGPT** — Select the plugin and invoke it in a fresh chat. Check the actual widget origin and link behavior against [OpenAI's UI guide](https://developers.openai.com/plugins/build/chatgpt-ui). Check that the connector avatar renders in both light and dark themes (if ChatGPT's `/backend-api/aip/connectors/.../logo?theme=light` returns `404`, refresh or recreate the custom connector and upload `plugin/assets/tooldrawer.png`; see [connector submission](connector-submission.md#connector-icon-in-chatgpt-web)). Test partial updates, refusal and explicit context sharing.
+- **Both** — Record which capabilities are advertised. User-Agent detection is a hint. Unidentified and mixed clients get common metadata. Check that a [run outcome](mcp-tools.md#run-outcomes) reaches the model on the next turn without removing an earlier share. Check host caching across a version change, real keyboard and VoiceOver feedback, and memory pressure on a long recording. The host protocol still requires one complete encoded binary. Closing an already dispatched save cannot retract bytes the host received.

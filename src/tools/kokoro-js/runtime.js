@@ -1,11 +1,12 @@
 import { cachedKokoroQ8 } from "../kokoro-patch.js";
 import { cachedModel } from "../cached-model.js";
+import { progressiveGraph } from "./progressive.js";
 import { parseModel } from "./model.js";
 import { phonemes, groups } from "./english.js";
 import { packVoice } from "../voice-pcm.js";
 import lock from "../model-files.json" with { type: "json" };
 import { isAbort, loadRecorder, recordError, setTelemetrySink, tagError, withCode } from "./telemetry.js";
-import { compressedModel, downloadModel, mirrorSpec, verifiedAsset } from "./fetch.js";
+import { compressedModel, piecewiseModel, downloadModel, mirrorSpec, verifiedAsset } from "./fetch.js";
 
 export { compressedModel, downloadModel };
 
@@ -31,7 +32,7 @@ const assetLabel = name => name.startsWith("voices/") ? "voice" : name.startsWit
 
 // Only the weights pass `load`: their fetch, cache and verify stages make the
 // load timeline. Every asset tags its own failure with the asset label.
-async function fetchAsset(name, signal, progress, load) {
+async function fetchAsset(name, signal, progress, load, parts) {
   const spec = assetSpec(name);
   const key = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + name;
   let missed = false;
@@ -41,7 +42,7 @@ async function fetchAsset(name, signal, progress, load) {
       () => {
         missed = true;
         load?.mark("cache_miss");
-        return loadAsset(name, spec, signal, progress, load);
+        return loadAsset(name, spec, signal, progress, load, parts);
       },
       name.startsWith("voices/") ? "kokoro-voices" : "transformers-cache");
     if (!missed) {
@@ -54,7 +55,7 @@ async function fetchAsset(name, signal, progress, load) {
   }
 }
 
-async function loadAsset(name, spec, signal, progress, load) {
+async function loadAsset(name, spec, signal, progress, load, parts) {
   if (name === "onnx/model_quantized.onnx") {
     const rebuilt = await cachedKokoroQ8(files[name].sha256, globalThis, signal);
     if (rebuilt) {
@@ -62,6 +63,8 @@ async function loadAsset(name, spec, signal, progress, load) {
       load?.mark("fetch_done", {bytes_mb:rebuilt.length / 1e6, transfer:"cache"});
       return rebuilt;
     }
+    if (parts && files[name].parts && "integrity" in Request.prototype)
+      return piecewiseModel(spec, files[name].parts, signal, progress, load);
   }
   if (files[name].gzip) return compressedModel(spec, signal, progress, load);
   if (progress) {
@@ -107,7 +110,7 @@ export function floats(bytes) {
 
 // `report` is optional. When given, it receives bounded telemetry records
 // (see telemetry.js) for the page to forward. It never changes the result.
-export function createVoiceRuntime(synthesize, progress, signal, assets, report) {
+export function createVoiceRuntime(synthesize, progress, signal, assets, report, parts = false, early = false) {
   // Only the workerless card passes a retry map. Never retain a pending
   // promise (it belongs to the old signal), text, graph state or audio.
   async function asset(name, onProgress, load) {
@@ -120,7 +123,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report)
       }
       return kept;
     }
-    const value = name === "dictionary" ? await lexicon(signal) : await fetchAsset(name, signal, onProgress, load);
+    const value = name === "dictionary" ? await lexicon(signal) : await fetchAsset(name, signal, onProgress, load, parts);
     signal?.throwIfAborted();
     assets?.set(name, value);
     return value;
@@ -129,6 +132,68 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report)
   const voices = new Map();
   if (report) setTelemetrySink(report);
   return async function run(input) {
+    const name = "onnx/model_quantized.onnx";
+    const file = files[name];
+    const key = file.compact?.decoded;
+    if (early && !graph && !input.prepare && key && signal && globalThis.crypto?.subtle &&
+        typeof DecompressionStream === "function" && !assets?.has(name)) {
+      early = false;
+      const start = performance.now();
+      const cached = assets?.get(key);
+      const compact = cached ? "cached" : "used";
+      load = loadRecorder("kokoro", {backend:"javascript"});
+      load.mark("fetch_start");
+      load.mark(cached ? "cache_hit" : "cache_miss");
+      let verified = false, trial, inferenceStart, weightWait = 0;
+      const ready = (bytes, blocked = 0) => {
+        weightWait = blocked;
+        verified = true;
+        assets?.set(key, bytes); // Never store lossy bytes under the original model key.
+        const load_ms = Math.round(performance.now() - start);
+        // Some generation already ran during the transfer. Exclude time
+        // blocked on weight gates from both inference counters.
+        const overlap_ms = inferenceStart ? Math.max(0, performance.now() - inferenceStart - weightWait) : 0;
+        progress({phase:"ready", mb:file.bytes / 1e6, load_ms, compact, overlap_ms});
+        load.mark("ready", {bytes_mb:file.bytes / 1e6, compact});
+      };
+      const weights = cached ? Promise.resolve().then(() => {
+        const model = parseModel(cached);
+        load.mark("fetch_done", {transfer:"cache", bytes_mb:file.bytes / 1e6});
+        ready(cached);
+        return {graph:model};
+      }) : progressiveGraph(file, signal, progress, load, ready);
+      const aux = Promise.all([asset("tokenizer.json"), asset("dictionary"), asset("voices/" + input.voice + ".bin")]);
+      aux.catch(() => {});
+      try {
+        trial = await weights;
+        const [tokens, dict, voice] = await aux;
+        vocab = JSON.parse(utf8.decode(tokens)).model.vocab;
+        dictionary = dict;
+        graph = trial.graph;
+        inferenceStart = performance.now();
+        const result = await speak(input.text, input.voice, voice, inferenceStart, () => weightWait, compact);
+        if (!verified) throw Error("Unverified progressive voice");
+        return result;
+      } catch (error) {
+        trial?.cancel?.();
+        graph = undefined;
+        if (isAbort(error, signal)) {
+          load.mark("cancelled");
+          throw error;
+        }
+        if (verified) {
+          recordError("model_infer", error, "kokoro", {backend:"javascript"});
+          throw error;
+        }
+        // A missing voice or dictionary also prevents the original model
+        // from running. Never redownload weights for those failures.
+        await aux.catch(reason => { load.fail(reason, signal); throw reason; });
+        signal.throwIfAborted();
+        load.mark("fallback", {fallback:true});
+        progress({phase:"fallback"});
+        recordError("model_decode", error, "kokoro", {asset:"weights", fallback:true});
+      }
+    }
     let voiceTask;
     if (!graph) {
       // Requests that arrive during the load share it: one download, one parse.
@@ -197,7 +262,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report)
     timeline.mark("ready", {bytes_mb:files["onnx/model_quantized.onnx"].bytes / 1e6});
   }
 
-  async function speak(text, voice, voiceTask, began) {
+  async function speak(text, voice, voiceTask, began, weightWait, compact) {
     if (!voices.has(voice)) {
       const voiceBytes = await (voiceTask || asset("voices/" + voice + ".bin"));
       voices.set(voice, floats(voiceBytes));
@@ -216,7 +281,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report)
       const ids = parts[0];
       const styleOffset = (ids.length - 2) * 256;
       samples = await synthesize(graph, ids, styles.subarray(styleOffset, styleOffset + 256), (i) => {
-        if (i % 100 === 0) progress({ phase: "synthesis", fraction: i / nodeCount });
+        if (!graph.weightGates && i % 100 === 0) progress({ phase: "synthesis", fraction: i / nodeCount });
       });
     } else {
       const audio = new Array(partCount);
@@ -225,7 +290,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report)
         const ids = parts[index];
         const styleOffset = (ids.length - 2) * 256;
         const pcm = await synthesize(graph, ids, styles.subarray(styleOffset, styleOffset + 256), (i) => {
-          if (i % 100 === 0) progress({ phase: "synthesis", fraction: (index + i / nodeCount) / partCount });
+          if (!graph.weightGates && i % 100 === 0) progress({ phase: "synthesis", fraction: (index + i / nodeCount) / partCount });
         });
         audio[index] = pcm;
         total += pcm.length;
@@ -238,9 +303,10 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report)
         offset += pcm.length;
       }
     }
+    if (graph.weightGates) throw Error("Unverified progressive voice");
     if (!inferred) {
       inferred = true;
-      load?.mark("first_infer", {}, performance.now() - began);
+      load?.mark("first_infer", compact ? {compact} : {}, performance.now() - began - (weightWait?.() ?? 0));
     }
     return packVoice(samples, 24000);
   }

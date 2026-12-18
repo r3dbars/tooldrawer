@@ -733,6 +733,14 @@ code,
     transform: none;
   }
 }
+@media (max-width: 639px), (pointer: coarse) and (max-height: 520px) {
+  html {
+    scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+  footer {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+}
 @media (max-width: 545px) {
   .description {
     padding: 15px 0 0;

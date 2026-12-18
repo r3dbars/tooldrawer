@@ -2,7 +2,7 @@
 // desktop card cannot navigate a nested player or compile WebAssembly. Its
 // voice (Kokoro) and Transcribe (Moonshine) run in pinned plain-JavaScript
 // engines instead.
-import { reportError } from "./metrics.js";
+import { testVoiceEarly, testVoiceParts, reportError } from "./metrics.js";
 
 // One pinned engine script: Kokoro voice or Moonshine speech. `factory` is
 // the name the script sets on its own <script> element in a workerless card.
@@ -73,7 +73,8 @@ function engineScript({ src, integrity, fields, factory: key, name, failed, miss
       if (record?.kind === "error" || record?.err) recorded++;
       post(record);
     };
-    const run = factory(progress => post({progress}), lifetime.signal, assets, report);
+    const run = factory(progress => post({progress}), lifetime.signal, assets, report, globalThis.origin === "null" && testVoiceParts(),
+      key === "createVoice" && globalThis.origin === "null" && /iPhone/.test(navigator.userAgent) && testVoiceEarly());
     const port = {
       async postMessage({input}) {
         const before = recorded;
@@ -224,7 +225,12 @@ export function nativeQueue(audio, encode, drain, interrupted) {
     catch (err) {
       if (revision !== token) return;
       // An interrupted play() is ordinary. Report a refusal, such as autoplay.
-      if (err?.name !== "AbortError") reportError("playback", err, { tool: "voice" });
+      if (err?.name !== "AbortError") {
+        const reported = err?.name === "NotAllowedError" && !err.code
+          ? Object.assign(new Error(err.message || "Playback blocked"), { name: "NotAllowedError", code: "autoplay_blocked" })
+          : err;
+        reportError("playback", reported, { tool: "voice" });
+      }
       suspend();
     }
   }

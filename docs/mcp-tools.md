@@ -6,7 +6,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 
 - One Worker serves MCP at `/mcp` (full) and `/mcp/claude` (focused). Both are in [src/worker/index.js](../src/worker/index.js). Both are anonymous Streamable HTTP over JSON-RPC.
 - Every live tool has one direct MCP call. Its name is the tool id with `-` changed to `_`. Two more calls exist: `find_tool` returns text only, and `open_tool` opens any tool by `tool_id`.
-- A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`. The host then shows the panel. The person chooses files in the panel and the work runs on their device.
+- A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`, and every tool declares that shape as its `outputSchema`. The host then shows the panel. The person chooses files in the panel and the work runs on their device. When a run ends, the panel tells the host how it ended ([run outcomes](#run-outcomes)), never what it produced.
 - There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint serves a smaller build, `ui://tooldrawer/claude-<hash>.html`.
 - Today: 44 live tools and 46 calls on `/mcp`; 16 tools and 18 calls on `/mcp/claude`.
 
@@ -16,8 +16,9 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 
 1. **Declare the tool.** Add `workflow(...)` in [src/tools/workflow-list.js](../src/tools/workflow-list.js) or `drawer(...)` in [src/tools/drawers.js](../src/tools/drawers.js). Both set `status: "live"`, `path` and `mcpToolName`. The registry, catalog, `find_tool`, `open_tool`, `/docs` and the panel pick it up from there.
 2. **Write the MCP description.**
-   - Workflow: nothing to write. The description is `tagline + " Choose " + inputs + " in the panel. Files are processed locally. " + limit`. `inputs` is the plain phrase beside each type in [src/tools/workflow-list.js](../src/tools/workflow-list.js). `limit` comes from the guide entry in [src/workflow-guides.js](../src/workflow-guides.js). A missing guide entry fails the Worker at load with an error that names the workflow.
-   - Drawer: add `drawerTool(name, description, textDescription?)` to `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js). Nothing adds it for you.
+   - Workflow: add a lead to `WORKFLOW_LEADS` in [src/worker/index.js](../src/worker/index.js): what the person gets, when to use it, then the sibling to use instead. Without one the tagline stands in. The description is `lead + " " + panelCall(inputs) + " " + limit`. `panelCall` says "Call with {}: it returns the panel's webUrl and processes nothing itself. The user picks <inputs> there; it is processed and kept on the device until saved or sent." `callFirst` puts that block right after the purpose sentence and adds ", in an interactive panel" to the purpose. `inputs` is the plain phrase beside each type in [src/tools/workflow-list.js](../src/tools/workflow-list.js). A workflow that needs more than files, such as a typed question, sets `WORKFLOW_STEPS[name]` to replace "picks <inputs>". `limit` is `WORKFLOW_LIMITS[name]`, a sentence written for a model, or else the guide entry's limit from [src/workflow-guides.js](../src/workflow-guides.js). A missing guide entry fails the Worker at load with an error that names the workflow.
+   - Drawer: add `drawerTool(name, description, textDescription?)` to `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js). Nothing adds it for you. Build the call sentence with `panelCall(inputs)`, or `textCall(...)` for a tool that takes chat text.
+   - Both: open with one purpose sentence of your own that starts with the task verb (input, then result). Name every sibling it could be confused with in its own sentence as `use <call>.`, for example "For a transcript use transcribe_audio.", and add the same pointer back on the sibling. The focused endpoint drops any sentence that names a call it does not serve, so never join two siblings in one sentence. If that leaves a focused description with no sibling it serves to contrast, add a `FOCUSED_SWAPS` entry that rewords one sentence for that endpoint only. Say where the work runs, what the call itself does (it opens a panel and changes no file) and, for a call without arguments, to call with `{}`. End with a real limit from the guide. Then run `npm run tools:grade` ([tool grading](tool-grading.md)): every tool must score at least 4.5 of 5 and no near pair may overlap. [tests/mcp-tool-quality.test.mjs](../tests/mcp-tool-quality.test.mjs) and [tests/tool-grade.test.mjs](../tests/tool-grade.test.mjs) check this on both endpoints.
 3. **Decide whether chat may pass text.** Most tools take no arguments. Files are never arguments. If the panel has a paste field and chat text is useful, do all four:
    - pass `textDescription` to `drawerTool`;
    - add the id to `TEXT_CAPABLE_TOOL_IDS` in [src/worker/index.js](../src/worker/index.js);
@@ -64,17 +65,20 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 | Rule | Enforced by |
 | --- | --- |
 | Server instructions: open the panel with one call, files are chosen privately in the panel, never ask for an upload or invent content, omit optional arguments unless supplied. Do not weaken this text. The focused Claude edition (`/mcp/claude`) gets the same rules without routing to tools it does not list. | `MCP_INSTRUCTIONS` in [src/worker/index.js](../src/worker/index.js); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) checks key phrases; [tests/mcp-editions.test.mjs](../tests/mcp-editions.test.mjs) checks the focused edition; the snapshot pins the text |
-| Descriptions say what the person gets, that files are chosen locally, and when to use a sibling tool instead ("For a transcript use transcribe_audio"). Plain words, no em dashes. | Review; routing by [tests/discovery-bench.mjs](../tests/discovery-bench.mjs) `--check` (run by `npm run check`) |
+| Descriptions say what the person gets, where the work runs, and when to use a sibling tool instead ("For a transcript use transcribe_audio."). Each has its own purpose sentence, 150 to 500 characters and no em dashes. Every argument has a description. A sibling pointer names only calls the endpoint serves. | [tests/mcp-tool-quality.test.mjs](../tests/mcp-tool-quality.test.mjs) for both endpoints; catalog routing by [tests/discovery-bench.mjs](../tests/discovery-bench.mjs) `--check` (run by `npm run check`) |
+| Every tool scores at least 4.5 of 5 on the directory rubric (TDQS) and every near-sibling pair points to each other. A description that reads as a change ("mute", "erase") says the call changes no file, so it cannot contradict `readOnlyHint`. | [tests/tool-grade.test.mjs](../tests/tool-grade.test.mjs) with [scripts/tool-grade](../scripts/tool-grade/rubric.mjs); `npm run tools:grade` explains each score. See [tool grading](tool-grading.md). |
+| Every tool declares an `outputSchema` that its `structuredContent` matches. Panel calls share one shape (`tab`, `webUrl`, `note`, plus `text`, `voice`, `youtube_url` or `localCli` where the call returns them), each field with a few words of description. A field you add to a result goes in the schema too, or SDK clients reject the call. Its bytes have their own cap, apart from what a model reads. | `outputSchema` in [src/worker/index.js](../src/worker/index.js); [tests/mcp-output-schema.test.mjs](../tests/mcp-output-schema.test.mjs) validates every call's result with the SDK's Ajv and cfworker validators on both endpoints; the size cap in [tests/mcp-tool-quality.test.mjs](../tests/mcp-tool-quality.test.mjs) |
 | No file, URL or blob arguments. Only optional string `text`, plus the listed exceptions (`voice`, `youtube_url` on `youtube_transcript` only, `query`, `tool_id`). Every schema sets `additionalProperties: false`. Add no "just in case" fields: OpenAI review rejects inputs the tool does not use. | `assertSchema` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs); `tools/call` rejects unknown keys and non-strings without echoing the value. It ignores the retired `hint` and points a `youtube_url` on `transcribe_audio` to `youtube_transcript`, so older cached tool lists still work. |
 | Every call is `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`. `openWorldHint` is `false` except `youtube_transcript`, which reads public YouTube captions. A new tool that fetches public or arbitrary destinations sets `true` ([OpenAI guidelines §6.3](https://developers.openai.com/plugins/plugin-guidelines)). | `TOOL_ANNOTATIONS`; [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
 | Every call except `find_tool` carries `_meta.ui.resourceUri`, `ui/resourceUri` and `openai/outputTemplate`, all equal to the listed resource. `find_tool` carries none. | `UI_TOOL_META`; `assertUiMeta` and `assertTextOnly` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
-| A call never says a file was processed. Its `note` says nothing ran yet and offers `webUrl` if the host shows no panel. | Notes in [src/worker/index.js](../src/worker/index.js); snapshot |
+| A call never says a file was processed. Its `note` says nothing ran yet and offers `webUrl` if the host shows no panel. It also says a `tooldrawer_run` status may follow (`RUN_OUTCOME_NOTE`). | Notes in [src/worker/index.js](../src/worker/index.js); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs); snapshot |
+| A job no tool can finish (PDF to Word, format conversion, compression, document translation) lists no tool. `find_tool` returns an empty `readyNow`, an `unsupported` label and an `instead` list of related tools; the website search shows the same message. A new tool that does one of these jobs must remove its rule. | [src/tools/search-boundary.js](../src/tools/search-boundary.js); [tests/search-boundary.test.mjs](../tests/search-boundary.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
 | Arguments and queries never reach analytics. | [tests/mcp-no-content.test.mjs](../tests/mcp-no-content.test.mjs) |
 | Each live tool has exactly one MCP call and one catalog entry. | [tests/catalog.test.mjs](../tests/catalog.test.mjs) |
 | The panel is one self-contained HTML file: no `<script src>`, CSS inlined as gzip. Both builds stay under 540,000 bytes. | [tests/perf-build-bundle.test.mjs](../tests/perf-build-bundle.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
-| The resource URI contains the HTML hash. Older `ui://tooldrawer/app-<hash>.html`, `ui://pocketgpu/app.html` and `ui://pocketgpu/app-<hash>.html` URIs return the current HTML, so a host cache can't pin an old panel. Any other URI gets -32602 `Unknown resource.` | `isSupportedUiUri`; [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
+| The resource URI contains the HTML hash. Older `ui://tooldrawer/app-<hash>.html`, `ui://pocketgpu/app.html` and `ui://pocketgpu/app-<hash>.html` URIs return the current HTML, so a host cache can't pin an old panel. `/mcp/claude` does the same for any older `ui://tooldrawer/claude-<hash>.html` and serves nothing else. Any other URI gets -32602 `Unknown resource.` | `isSupportedUiUri`, `FOCUSED_UI_URI_RE`; [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
 | Models and runtimes load only from the hosts in `CSP_CONFIG`. A new host goes there, in `connectDomains` or `resourceDomains`. Never use unpkg. | `CSP_CONFIG` in [src/worker/index.js](../src/worker/index.js); `assertNoUnpkg` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) |
-| The panel sends nothing to the chat until the person presses Send (`ui/update-model-context`). Opening a tool sends no message, download or link. | `@connector-fuzz` and `@embedded` tests in [tests/qa/embedded.spec.mjs](../tests/qa/embedded.spec.mjs) |
+| The panel sends no content to the chat until the person presses Send (`ui/update-model-context`). Opening a tool sends no message, download, link or context. After a run it may send only the content-free [run outcome](#run-outcomes). | `@connector-fuzz` and `@embedded` tests in [tests/qa/embedded.spec.mjs](../tests/qa/embedded.spec.mjs); `@run-outcome` in [tests/qa/run-outcome.spec.mjs](../tests/qa/run-outcome.spec.mjs); [tests/run-outcome.test.mjs](../tests/run-outcome.test.mjs) |
 | The chat build uses [src/ui/directory-app.js](../src/ui/directory-app.js) in place of the SDK `App`. It must behave the same. | [tests/directory-app.test.mjs](../tests/directory-app.test.mjs) |
 | `serverInfo.version`, `package.json` and `server.json` match. | [tests/server-manifest.test.mjs](../tests/server-manifest.test.mjs); [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) pins the number |
 
@@ -87,8 +91,37 @@ Both chat resources (`UI_HTML` and `DIRECTORY_HTML`) must stay under 540,000 byt
 The panel uses the MCP Apps messages over `postMessage`:
 
 - In: `ui/notifications/tool-input` (arguments) and `ui/notifications/tool-result` (the call result). Either may come first, twice or late. [src/ui/host-input.js](../src/ui/host-input.js) keeps the newest request and the person's own choice. ChatGPT may also deliver through `window.openai`.
-- Out: `ui/notifications/size-changed`, `ui/open-link` (open the website), `ui/download-file` (save a result, 60 s timeout) and `ui/update-model-context` (Send to chat). The panel checks `getHostCapabilities()` before each one. If a host lacks download, the panel offers the tool's web link.
+- Out: `ui/notifications/size-changed`, `ui/open-link` (open the website), `ui/download-file` (save a result, 60 s timeout) and `ui/update-model-context` (Send to chat, and the [run outcome](#run-outcomes)). The panel checks `getHostCapabilities()` before each one. If a host lacks download, the panel offers the tool's web link.
 - `_meta["tooldrawer/call"]` and `tooldrawer/report` link a call to panel analytics. Keep them on results.
+
+## Run outcomes
+
+An agent that opens a panel can't see the person's file or the result. It can still check whether its suggestion worked. When a run in the panel ends, [src/ui/run-outcome.js](../src/ui/run-outcome.js) sends one `ui/update-model-context` with fixed labels only:
+
+```json
+{ "tool": "transcribe", "status": "ok", "ms_band": "5_30s", "output_kind": "text", "saved": "no" }
+```
+
+| Field | Values |
+| --- | --- |
+| `tool` | The panel's tool id, such as `voice`, `transcribe`, `redact` |
+| `status` | `ok`, `failed` or `cancelled`. Run results `ready`, `step_complete` and `empty` are `ok`; `timeout` and `blocked` are `failed` |
+| `err_code` | Failed runs only. One `ERROR_CODES` label from [src/telemetry/vocab.js](../src/telemetry/vocab.js), such as `fetch_failed`, `timeout`, `sandbox_blocked`, `unknown` |
+| `stage` | Failed runs only, when known. An `ERROR_STAGES` label, or `load` (before a result showed) and `work` (after) |
+| `ms_band` | `under_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `over_10m` |
+| `output_kind` | `ok` runs only, when known: `text`, `audio`, `image`, `video`, `file`, or `none` for an empty result. Text to Speech and Transcribe set it at the end of the run; other tools set it when the person saves |
+| `saved` | `yes` once a browser download started or the host confirmed a save, else `no` |
+
+How it is sent:
+
+- `structuredContent.tooldrawer_run` holds the object when the host accepts structured content. A text-only host gets one fixed sentence built from the same labels, such as `ToolDrawer voice run finished (time 1_5s, output audio, saved no).` Every update carries `_meta["tooldrawer/run-outcome"]: true`, so hosts and tests can tell it from a share.
+- It goes out about 250 ms after the run ends, so a cancel followed by a new run, or a run followed by a save, sends one update. A repeat of the same outcome is skipped. A save after the run sends it again with `saved: "yes"`.
+- A host keeps one model context per panel and each update replaces the last. After the person has pressed Send, each outcome carries that earlier share unchanged beside it, so an outcome never removes what the person chose to share. Nothing new from the result is added.
+- Hosts without `updateModelContext` get nothing, and failures are silent. The website build never sends it. It follows the card's diagnostics switch: when Card diagnostics is off, or the browser sends Global Privacy Control or Do Not Track, no outcome is sent. The panel's **Device & privacy** section says so.
+- The tool's own result, text, file, file name, transcript and error message never appear. The tool id must be a registered tool, and every other value comes from the fixed lists above. [tests/run-outcome.test.mjs](../tests/run-outcome.test.mjs) runs the builder with canary strings in every input.
+- Simulated hosts in `tests/qa` keep outcome updates in `window.outcomes`, apart from `window.sent`, so a test that counts shares counts only what the person sent.
+
+Real hosts not yet checked: Claude (web, desktop, iPhone), ChatGPT (web, desktop, phone, and its `window.openai` path), Grok Bot and Codex. Check that the outcome reaches the model on the next turn and that it keeps an earlier share.
 
 ## Host differences
 
@@ -111,3 +144,20 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 | `ToolDrawer` | Display name and the Claude prefilled connector name |
 | `io.github.r3dbars/tooldrawer` | MCP Registry name in [server.json](../server.json) |
 | `https://tooldrawer.app/mcp` | `HOSTED_MCP_URL`. Setup always points here, even from a local preview. |
+
+## Status endpoint
+
+`GET /api/status` tells an agent what is running and whether it is healthy. `/health` is a cached card of the build. `/api/status` is `no-store` and adds the pinned models and a live mirror check:
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | `false` only when a requested mirror check failed (then HTTP 503) |
+| `release`, `app_build`, `version` | Release SHA (`local` in development), UI build hash, `serverInfo.version` |
+| `mcp_editions` | `[{path, tools}]` for `/mcp` and `/mcp/claude` |
+| `tools` | `{live, total}` catalog counts |
+| `models` | One row per entry in [src/tools/model-files.json](../src/tools/model-files.json): `id`, `revision_short` (12 hex, `null` for Tesseract), `files`, `bytes`, `mirror_path` (the largest file on `models.tooldrawer.app`) |
+| `manifest_sha` | SHA-256 of the lock's compact JSON (`JSON.stringify`). `tooldrawer doctor` compares it with the CLI's copy |
+| `metrics` | `{app, mcp, posthog}`: `on` or `off` from `APP_METRICS`, `MCP_METRICS`, `MCP_POSTHOG`. Names only, never keys |
+| `checks` | `{mirror, ms, age_s}`. `mirror` is `skipped` unless the request has `?check=mirror`, then `ok` or `fail` |
+
+`?check=mirror` sends one `HEAD` for the smallest pinned object, with a 2.5-second timeout. Each isolate caches the result for five minutes and shares it between callers, so `age_s` says how old it is. Requests with the check count against the collector's per-address limit (`EVENT_IP_LIMIT`, key `status|<address>`) and get a 429 when over it. The payload never includes bindings, secrets, tokens or internal URLs. [tests/status-api.test.mjs](../tests/status-api.test.mjs) pins the shape. [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) (`npm run test:live`) checks it against a running Worker, and that its `manifest_sha` matches the checkout. Server errors on this route count under the `health` route category.

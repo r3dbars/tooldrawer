@@ -137,8 +137,10 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       const hit = !(stats.transfer_kb > 0);
       mark(note, hit ? "cache_hit" : "cache_miss");
       // A cached model (decoded compact or original) wins before delivery
-      // runs, so say so instead of leaving compact empty.
-      if (hit && voice && !compact && stats.compact === undefined) stats.compact = "cached";
+      // runs, so say so instead of leaving compact empty. (`compact` in this
+      // function is the Kitten runtime, which a worker started for a quick
+      // voice keeps when it later loads Kokoro, so it must not gate this.)
+      if (hit && voice && stats.compact === undefined) stats.compact = "cached";
     }
     function flush(t) {
       if (!dirty) return;

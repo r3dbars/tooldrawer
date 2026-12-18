@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { test, expect } from "./fixture.mjs";
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, CLI_COMMANDS } from "../../src/connectors.js";
+import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, AGENT_COMMANDS, FILE_PRIVACY, SETUP } from "../../src/connectors.js";
 
 test.use({ reducedMotion: "reduce" });
 
@@ -11,8 +11,8 @@ test.beforeEach(async ({ page }) => {
   await page.route(/https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, route => route.abort());
 });
 
-const LEDE = "A collection of free AI tools powered by open-weight models and your own compute. " +
-  "Use them here without signing up, or add them to ChatGPT or Claude.";
+const TITLE = "Free AI tools for audio and images.";
+const LEDE = "Open a tool here or in chat. Your files stay on your device. No account needed.";
 // The story's own record of what happened when (public/in-chat/page.js, window.tdStory).
 const story = page => page.evaluate(() => window.tdStory.state());
 const events = page => page.evaluate(() => window.tdStory.log.events);
@@ -102,12 +102,16 @@ test("@site @desktop In Chat places the chat window and an editable speech examp
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   const title = page.getByRole("heading", { level: 1 });
-  await expect(title).toHaveAccessibleName("Free AI tools, right in your chat.");
+  await expect(title).toHaveAccessibleName(TITLE);
   await expect(page.locator(".lede-copy")).toHaveText(LEDE);
   await expect(page.locator(".lede")).not.toContainText("No ToolDrawer account needed");
-  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", LEDE);
-  await expect(page.locator(".lede .cta").getByRole("link", { name: "Add to your AI" })).toHaveAttribute("href", "#add");
-  await expect(page.locator(".lede .cta").getByRole("link", { name: "All tools" })).toHaveAttribute("href", "#drawer");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute("content", TITLE + " " + LEDE);
+  await expect(page.locator(".lede a[href='/tools']")).toHaveCount(0);
+  await expect(page.locator(".lede .cta").getByRole("link", { name: "Add to ChatGPT or Claude" })).toHaveAttribute("href", "#add");
+  // A tool to start right away, on the first screen.
+  const start = page.getByRole("navigation", { name: "Start with one" });
+  await expect(start.getByRole("link")).toHaveCount(6);
+  await expect(start.getByRole("link", { name: "Background Remover" })).toBeInViewport();
   const chat = page.locator("#chat");
   await expect(chat).toBeInViewport();
   const heading = await title.boundingBox();
@@ -180,7 +184,7 @@ test("@site @mobile reduced motion keeps chat examples and setup usable on a nar
   await page.goto("/");
   const chat = page.locator("#chat");
   const title = page.getByRole("heading", { level: 1 });
-  await expect(title).toHaveAccessibleName("Free AI tools, right in your chat.");
+  await expect(title).toHaveAccessibleName(TITLE);
   // The lede comes first; the chat window follows it.
   const lede = await page.locator(".lede-copy").boundingBox();
   expect((await chat.boundingBox()).y).toBeGreaterThanOrEqual(lede.y + lede.height);
@@ -544,9 +548,15 @@ test("@site @mobile @motion on a phone the chat starts where the window pins, an
   await expect(page.locator("#composer")).toBeInViewport({ ratio: 1 });
   await expect(page.locator("#chat")).toHaveClass(/\bstarted\b/);
   expect((await events(page)).some(e => e.type === "drag-start" && e.k === 0)).toBe(true);
-  // The whole question is in the composer before the page has scrolled one screen.
+  // The whole question is in the composer before the page has scrolled one screen, not counting
+  // the featured tools in the hero (a visitor who wants a tool now starts there instead).
   const typed = beat(s, 0, "type", 1);
-  expect(typed + (await page.evaluate(() => scrollY - window.tdStory.state().pos))).toBeLessThan(844);
+  const featured = await page.evaluate(() => {
+    const label = document.querySelector(".start-h"), tools = document.querySelector(".lede .tool-shortcuts");
+    return tools.getBoundingClientRect().bottom - label.getBoundingClientRect().top + parseFloat(getComputedStyle(label).marginTop);
+  });
+  expect(featured).toBeLessThan(200);
+  expect(typed + (await page.evaluate(() => scrollY - window.tdStory.state().pos)) - featured).toBeLessThan(844);
   await scrub(page, typed + 2, 600);
   await expect(page.locator("#cTxt")).toHaveText("Can you read my script aloud?");
   await expect(page.locator("#trayChip")).toContainText("script.txt");
@@ -579,7 +589,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     expect(now.on, where).toEqual(now.on.map((_, i) => i === k));
     expect(now.past, where).toEqual(now.past.map((_, i) => i < k));
     expect(now.current[k], where).toBe("step");
-    expect(now.name, where).toBe(["Text to Speech", "Transcribe", "Clean Audio", "Cutout", "Photo Upscaler", "All tools"][k]);
+    expect(now.name, where).toBe(["Text to Speech", "Speech to Text", "Audio Enhancer", "Background Remover", "Image Upscaler", "All tools"][k]);
     // The pips sit above the chat's view, never over the composer or a panel.
     const [row, view, composer] = await Promise.all(["#pips", "#view", "#composer"].map(sel => page.locator(sel).boundingBox()));
     expect(row.y + row.height, where).toBeLessThanOrEqual(view.y + 1);
@@ -587,7 +597,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     expect(composer.y, where).toBeGreaterThan(row.y + row.height);
   }
   // A tap on a pip lands where a rail click lands: the moment's panel, ready.
-  const box = await pips.getByRole("link", { name: "Clean Audio" }).boundingBox();
+  const box = await pips.getByRole("link", { name: "Audio Enhancer" }).boundingBox();
   // As wide as the row allows beside the longest name (42px at 390), and a thumb tall with its pad.
   expect(box.width).toBeGreaterThanOrEqual(41);
   expect(box.height).toBeGreaterThanOrEqual(34);
@@ -601,7 +611,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     return (Math.max(dot, win) + 0.05) / (Math.min(dot, win) + 0.05);
   });
   expect(contrast).toBeGreaterThanOrEqual(3);
-  await pips.getByRole("link", { name: "Clean Audio" }).tap();
+  await pips.getByRole("link", { name: "Audio Enhancer" }).tap();
   await expect.poll(async () => (await story(page)).settled).toBe(true);
   const after = await story(page);
   expect(Math.abs(after.pos - at(after, 2, after.moments[2].beats.land))).toBeLessThanOrEqual(2);
@@ -663,10 +673,10 @@ test("@site the drawer lists the real catalog and opens any tool as its real pan
   await page.goto("/#drawer");
   const drawer = moment(page, "drawer").locator(".td-drawer");
   await expect(drawer).toBeVisible();
-  await expect(moment(page, "drawer").locator(".bubble")).toHaveText("What else is in the drawer?");
+  await expect(moment(page, "drawer").locator(".bubble")).toHaveText("Which tools can I use?");
   // The same catalog the site search uses, in the same order.
   const catalog = await page.evaluate(async () => (await import(document.getElementById("find").dataset.src)).tools.map(t => t.id));
-  expect(catalog.length).toBeGreaterThan(40);
+  expect(catalog).toEqual(["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
   await expect(drawer.locator(".tdd-item")).toHaveCount(catalog.length);
   expect(await drawer.locator(".tdd-item").evaluateAll(items => items.map(b => b.dataset.id))).toEqual(catalog);
   await expect(drawer.locator(".tdd-count")).toHaveText(catalog.length + " tools");
@@ -677,33 +687,33 @@ test("@site the drawer lists the real catalog and opens any tool as its real pan
   await field.fill("remove hiss from my voice memo");
   await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Audio Enhancer");
   await expect(drawer.locator(".tdd-count")).toHaveText(/suggestion/);
-  await field.fill("redact");
-  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Redact");
+  await field.fill("youtube");
+  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("YouTube Transcript");
   await expect(drawer.locator(".tdd-count")).toHaveText(/match/);
   await drawer.locator(".tdd-item.is-top").click();
-  const redact = page.locator('#thread .moment.opened[data-tool="redact"]');
-  await expect(redact.locator(".bubble")).toHaveText("Open Redact");
-  await expect(redact.locator(".call .tn")).toHaveText("Redact");
-  await expect(panelOf(page, "redact")).toBeVisible({ timeout: 20_000 });
+  const youtube = page.locator('#thread .moment.opened[data-tool="youtube"]');
+  await expect(youtube.locator(".bubble")).toHaveText("Open YouTube Transcript");
+  await expect(youtube.locator(".call .tn")).toHaveText("YouTube Transcript");
+  await expect(panelOf(page, "youtube")).toBeVisible({ timeout: 20_000 });
 
   // Back up the thread with the rail, then a suggestion chip and its top match.
   await page.locator("#rail").getByRole("link", { name: "All tools", exact: true }).click();
   await expect(drawer).toBeInViewport();
-  await drawer.getByRole("button", { name: "PDF", exact: true }).click();
-  await expect(field).toHaveValue("pdf");
+  await drawer.getByRole("button", { name: "Photos", exact: true }).click();
+  await expect(field).toHaveValue("photo");
   const top = drawer.locator(".tdd-item.is-top");
   const id = await top.getAttribute("data-id");
-  expect(id).not.toBe("redact");
+  expect(id).not.toBe("youtube");
   await top.click();
   await expect(panelOf(page, id)).toBeVisible({ timeout: 20_000 });
 
   // Free text in the composer opens the best match.
-  await page.locator("#cIn").fill("bleep the swearing in my podcast");
+  await page.locator("#cIn").fill("remove noise from my audio");
   await page.locator("#cIn").press("Enter");
-  const bleep = page.locator('#thread .moment.opened[data-tool="bleep"]');
-  await expect(bleep.locator(".bubble")).toHaveText("bleep the swearing in my podcast");
-  await expect(panelOf(page, "bleep")).toBeVisible({ timeout: 20_000 });
-  await expect(bleep.locator(".frame")).toBeInViewport();
+  const clean = page.locator('#thread .moment.opened[data-tool="clean-audio"]');
+  await expect(clean.locator(".bubble")).toHaveText("remove noise from my audio");
+  await expect(panelOf(page, "clean-audio")).toBeVisible({ timeout: 20_000 });
+  await expect(clean.locator(".frame")).toBeInViewport();
 
   // Text that names no tool, or only says hello, opens nothing.
   for (const text of ["asdfgh qwerty", "hi there", "what can you do?"]) {
@@ -724,12 +734,12 @@ test("@site @motion the composer cycles real asks and Send opens the one shown",
   const source = await readFile("public/in-chat/drawer.js", "utf8");
   const block = /export const ASKS = \[([\s\S]*?)\n\];/.exec(source)[1];
   const asks = new Map([...block.matchAll(/\{ text: '([^']+)', tool: '([^']+)' \}/g)].map(([, text, tool]) => [text, tool]));
-  expect(asks.size).toBeGreaterThanOrEqual(8);
+  expect(asks.size).toBe(6);
   await page.goto("/#drawer");
   await expect(page.locator("#composer")).toHaveClass(/\bopen\b/, { timeout: 20_000 });
   await expect(moment(page, "drawer").locator(".td-drawer")).toBeVisible();
   // The drawer types a search by itself while it is in view.
-  await expect.poll(() => moment(page, "drawer").locator(".tdd-field input").inputValue(), { timeout: 10_000 }).toMatch(/^(a|au|aud|audi|audio|p|ph|pho|phot|photo|pd|pdf)$/);
+  await expect.poll(() => moment(page, "drawer").locator(".tdd-field input").inputValue(), { timeout: 10_000 }).toMatch(/^(a|au|aud|audi|audio|p|ph|pho|phot|photo|y|yo|you|yout|youtu|youtub|youtube)$/);
   const send = page.locator("#cSend");
   await expect(send).toHaveAttribute("aria-label", /^Send: Use ToolDrawer to /, { timeout: 10_000 });
   const text = (await send.getAttribute("aria-label")).slice("Send: ".length);
@@ -741,12 +751,123 @@ test("@site @motion the composer cycles real asks and Send opens the one shown",
   await expect(panelOf(page, asks.get(text))).toBeVisible({ timeout: 20_000 });
 });
 
+test("@site @mobile a tap in the end composer and typing gives just what was typed, and Send alone sends the ask shown", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/#drawer");
+  const send = page.locator("#cSend"), field = page.locator("#cIn");
+  await expect(send).toHaveAttribute("aria-label", /^Send: Use ToolDrawer to .{6,}/, { timeout: 20_000 });
+  const tap = async () => {
+    const box = await page.locator("#composer .c-row").boundingBox();
+    await page.touchscreen.tap(box.x + box.width * 0.4, box.y + box.height / 2);
+  };
+  // A tap puts the caret where the finger is; the visitor's words never land inside the ask.
+  await tap();
+  await expect(field).toBeFocused();
+  await page.keyboard.type("pdf");
+  await expect(field).toHaveValue("pdf");
+  await field.fill("");
+  await page.evaluate(() => document.activeElement.blur());
+  await expect(field).toHaveAttribute("placeholder", "Ask for a tool");
+  await expect(send).toHaveAttribute("aria-label", /^Send: .{12,}/, { timeout: 20_000 });
+  const asked = (await send.getAttribute("aria-label")).slice("Send: ".length);
+  // The ask that was showing stays on offer as the placeholder, and Send alone sends it.
+  await tap();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("");
+  await expect(field).toHaveAttribute("placeholder", asked);
+  const box = await send.boundingBox();
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.locator("#thread .moment.opened .bubble").first()).toHaveText(asked);
+});
+
+test("@site @mobile the composer's sample asks hold still while the visitor types in the drawer's search", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await skipOpening(page);
+  await page.goto("/#drawer");
+  await expect(page.locator("#cSend")).toHaveAttribute("aria-label", /^Send: /, { timeout: 20_000 });
+  const search = moment(page, "drawer").locator(".tdd-field input");
+  await search.evaluate(el => el.focus({ preventScroll: true }));
+  await page.keyboard.type("pdf");
+  const typed = () => page.evaluate(() => [...document.getElementById("cTxt").childNodes].filter(n => n.nodeType === 3).map(n => n.nodeValue).join(""));
+  for (let i = 0; i < 8; i++) {
+    expect(await typed()).toBe("");
+    await page.waitForTimeout(250);
+  }
+  // Leaving the search lets the asks start again.
+  await page.evaluate(() => document.activeElement.blur());
+  await expect.poll(typed, { timeout: 15_000 }).not.toBe("");
+});
+
+for (const [w, h] of [[320, 460], [375, 548]]) {
+  test(`@site @mobile on a ${w}x${h} phone the pips stay, the drawer's search rests in view and the footer links stay apart`, async ({ page }) => {
+    await page.route(/https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, route => route.abort());
+    await page.setViewportSize({ width: w, height: h });
+    await skipOpening(page);
+    await page.goto("/");
+    await page.waitForFunction(() => window.tdStory && window.tdStory.state().story > 0);
+    // All six tools fit before setup, even on a short screen.
+    await expect(page.locator(".tool-shortcuts a").last()).toBeInViewport({ ratio: 1 });
+    // A short screen keeps the title bar, so the moments can still be reached with a tap.
+    await expect(page.locator(".winbar")).toHaveCSS("display", "flex");
+    for (const k of [0, 5]) {
+      const pip = await page.locator(`#pips a[data-k="${k}"]`).boundingBox();
+      expect(pip.width * pip.height, `pip ${k}`).toBeGreaterThan(400);
+    }
+    const s = await story(page);
+    await scrub(page, s.story - 2, 4000);
+    const drawer = moment(page, "drawer");
+    await expect(drawer.locator(".tdd-item").first()).toBeAttached({ timeout: 20_000 });
+    await expect.poll(async () => (await story(page)).settled).toBe(true);
+    const at = await page.evaluate(() => {
+      const v = document.getElementById("view").getBoundingClientRect();
+      const f = document.querySelector('#thread .moment[data-tool="drawer"] .tdd-field').getBoundingClientRect();
+      const hit = document.elementFromPoint(f.left + f.width / 2, f.top + f.height / 2);
+      return { top: f.top - v.top, bottom: v.bottom - f.bottom, hit: !!hit?.closest(".tdd-field") };
+    });
+    // Below the view's faded top edge, above its foot, and the field itself takes a tap.
+    expect(at.top).toBeGreaterThanOrEqual(18);
+    expect(at.bottom).toBeGreaterThanOrEqual(0);
+    expect(at.hit).toBe(true);
+    // Every footer link and Back to top has its own place.
+    await page.locator("footer.foot .foot-links").scrollIntoViewIfNeeded();
+    const overlaps = await page.evaluate(() => {
+      const links = [...document.querySelectorAll("footer.foot .foot-links a, footer.foot .totop")];
+      const boxes = links.map(a => a.getBoundingClientRect()), out = [];
+      boxes.forEach((r, i) => boxes.slice(i + 1).forEach((o, j) => {
+        if (Math.min(r.right, o.right) - Math.max(r.left, o.left) > 0.5 && Math.min(r.bottom, o.bottom) - Math.max(r.top, o.top) > 0.5)
+          out.push(links[i].textContent.trim() + " / " + links[i + 1 + j].textContent.trim());
+      }));
+      return out;
+    });
+    expect(overlaps).toEqual([]);
+  });
+}
+
+test("@site @mobile when Background Remover's panel cannot load, its moment shows the result it makes", async ({ page }) => {
+  await page.route("**/live-api/panel?tool=cutout", route => route.abort());
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#m-cutout");
+  const cutout = moment(page, "cutout");
+  await expect(cutout.locator(".frame")).toHaveClass(/\bfailed\b/, { timeout: 20_000 });
+  const preview = cutout.locator(".fallback img");
+  await expect(preview).toBeVisible();
+  await expect.poll(() => preview.evaluate(img => img.complete && img.naturalWidth)).toBe(340);
+  await expect(cutout.getByRole("link", { name: "Open Background Remover" })).toHaveAttribute("href", "/cutout");
+});
+
 test("@site @motion tabbing onto a rail stop shows that moment complete", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await skipOpening(page);
   await page.goto("/");
+  // After the hero's buttons, Tab goes through its featured tools, then onto the rail.
   await page.locator(".lede .search-btn").focus();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".lede .tool-shortcuts a").first()).toBeFocused();
+  await page.locator(".lede .tool-shortcuts a").last().focus();
   await page.keyboard.press("Tab");
   await expect(page.locator('#rail .stop[data-k="0"] a.st')).toBeFocused();
   await expect(moment(page, "voice")).toHaveClass(/\bon\b/);
@@ -767,19 +888,60 @@ test("@site @motion tabbing onto a rail stop shows that moment complete", async 
   expect((await events(page)).some(e => (e.type === "drag-start" || e.type === "type-start") && e.k === 1)).toBe(false);
 });
 
+async function settledDrawerList(page) {
+  const drawer = moment(page, "drawer");
+  const list = drawer.locator(".tdd-list");
+  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
+  await expect(drawer.locator(".frame.live")).toBeVisible();
+  // A height report can arrive between two browser calls. Read the position in
+  // the same frame that reports settled, on both sides of a reload.
+  let box;
+  await expect.poll(async () => {
+    box = await list.evaluate(el => window.tdStory.state().settled ? el.getBoundingClientRect().toJSON() : null);
+    return box;
+  }).not.toBeNull();
+  return { list, box };
+}
+
+test("@site @desktop @motion the drawer stays in place when the preceding panel grows", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#drawer");
+  const { list } = await settledDrawerList(page);
+  // Simulate a late height report from Image Upscaler. Check the first frame as well as
+  // the following frames so a jump that glides back into place still fails.
+  const { growth, shifts } = await list.evaluate(async el => {
+    const panel = document.querySelector('#thread .moment[data-tool="upscale"] .frame');
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame();
+    const y = el.getBoundingClientRect().y;
+    const height = panel.offsetHeight;
+    panel.style.transition = "none";
+    panel.style.height = height + 80 + "px";
+    const shifts = [];
+    for (let i = 0; i < 3; i++) {
+      await frame();
+      shifts.push(Math.abs(el.getBoundingClientRect().y - y));
+    }
+    return { growth: panel.offsetHeight - height, shifts };
+  });
+  expect(growth).toBe(80);
+  expect(Math.max(...shifts)).toBeLessThan(2);
+});
+
 test("@site @desktop the drawer's list lets a passing wheel scroll the page, and scrolls itself once the visitor uses it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#drawer");
-  const list = moment(page, "drawer").locator(".tdd-list");
-  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
-  const box = await list.boundingBox();
+  const { list, box } = await settledDrawerList(page);
   // The pointer rests where the list is and the page loads again under it, as when the story
   // scrolls the list under a still pointer: the wheel over the list moves the page, not the list.
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const pointer = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(pointer.x, pointer.y);
   await page.reload();
-  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
+  const { box: restored } = await settledDrawerList(page);
   // The page comes back where it was, give or take a few pixels of scroll restoration.
-  await expect.poll(async () => Math.abs((await list.boundingBox()).y - box.y)).toBeLessThan(8);
+  expect(Math.abs(restored.y - box.y)).toBeLessThan(8);
+  expect(await list.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), pointer)).toBe(true);
   const y0 = await page.evaluate(() => scrollY);
   await page.mouse.wheel(0, 100);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y0 + 50);
@@ -869,7 +1031,7 @@ test("@site @mobile @motion on a phone a pip tap keeps at most three live panels
   await countFrames(page);
   const s = await motionPage(page, 390, 844);
   const pips = page.locator("#pips");
-  for (const name of ["Cutout", "Transcribe", "Photo Upscaler", "Text to Speech"]) {
+  for (const name of ["Background Remover", "Speech to Text", "Image Upscaler", "Text to Speech"]) {
     await pips.getByRole("link", { name }).tap();
     await expect.poll(async () => (await story(page)).settled).toBe(true);
     await page.waitForTimeout(400);
@@ -880,10 +1042,10 @@ test("@site @mobile @motion on a phone a pip tap keeps at most three live panels
   // live again when they come back to it.
   await scrub(page, at(s, 5, 0.8), 4000);
   await expect(moment(page, "drawer").locator(".td-drawer")).toBeVisible();
-  await page.evaluate(() => window.tdStory.openTool({ id: "redact", name: "Redact" }));
-  const opened = page.locator('#thread .moment.opened[data-tool="redact"]');
+  await page.evaluate(() => window.tdStory.openTool({ id: "youtube", name: "YouTube Transcript" }));
+  const opened = page.locator('#thread .moment.opened[data-tool="youtube"]');
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
-  const room = (await story(page)).moments.find(m => m.tool === "redact");
+  const room = (await story(page)).moments.find(m => m.tool === "youtube");
   await scrub(page, at(s, 2, 0.6), 3000);
   await expect.poll(async () => (await events(page)).some(e => e.type === "park" && e.tool === "redact"), { timeout: 20_000 }).toBe(true);
   await scrub(page, room.c + room.len * 0.3, 3000);
@@ -919,7 +1081,7 @@ test("@site @connect setup shows both dot logos and responds to pointer and keyb
     await guide.getByRole("link", { name: "Add to " + name }).hover();
     await expect.poll(scene).toEqual([name]);
   }
-  await guide.getByRole("heading").hover();
+  await guide.getByRole("heading", { level: 2 }).hover();
   await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
   await guide.getByRole("link", { name: "Add to ChatGPT" }).focus();
   for (const name of names) {
@@ -930,18 +1092,23 @@ test("@site @connect setup shows both dot logos and responds to pointer and keyb
   await expect.poll(scene).toEqual(["ChatGPT", "Claude"]);
 });
 
-test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Terminal commands, in that order", async ({ page }) => {
+test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Coding agents, in that order", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#add");
   const guide = page.locator("td-add-to-ai");
   await expect(guide.getByRole("heading", { name: "Add to your AI" })).toBeInViewport();
-  // Everything a visitor can reach before opening Terminal commands, in page order.
+  // Everything a visitor can reach before opening Coding agents, in page order.
   const controls = guide.locator("a, button, summary").filter({ visible: true });
-  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Setup steps", "Terminal commands"]);
+  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Coding agents, personal agents and CLI"]);
   await expect.poll(() => guide.evaluate(el => el.hero.labels.map(label => label.text))).toEqual(["ChatGPT", "Claude"]);
-  // Terminal commands still holds the command-line clients.
+  // Each app's next steps and the privacy rule are on screen before anyone leaves for a settings page.
+  await expect(guide.getByRole("heading", { level: 3 })).toHaveText(["ChatGPT", "Claude"]);
+  await expect(guide.locator(".next li")).toHaveText([...SETUP.chatgpt.steps, ...SETUP.claude.steps]);
+  await expect(guide.locator(".private")).toHaveText("Keep files private. " + FILE_PRIVACY);
+  // Coding agents holds the local commands and the full install guide.
   await guide.locator(".terminal summary").click();
-  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...CLI_COMMANDS.map(() => "Copy"), "Add to LM Studio"]);
+  await expect(guide.locator(".commands").locator("a, button")).toHaveText([...AGENT_COMMANDS.map(() => "Copy"), "Terminal, OpenClaw and more editors", "Add to LM Studio"]);
+  await expect(guide.getByRole("link", { name: "Terminal, OpenClaw and more editors" })).toHaveAttribute("href", "/install");
   // The two buttons are one balanced pair, side by side and the same size, at desktop and phone widths.
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
@@ -954,7 +1121,7 @@ test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Terminal
   // Without JavaScript the page offers the same four, in the same order, and no other installer.
   const html = await (await page.request.get("/")).text();
   const fallback = html.split("<td-add-to-ai><noscript>")[1].split("</noscript>")[0];
-  const at = ["Add to ChatGPT", "Add to Claude", "MCP URL", "Terminal commands"].map(text => fallback.indexOf(text));
+  const at = ["Add to ChatGPT", "Add to Claude", "MCP URL", "Keep files private", "Coding agents"].map(text => fallback.indexOf(text));
   expect(at.every((x, i) => x >= 0 && (i === 0 || x > at[i - 1])), JSON.stringify(at)).toBe(true);
   expect([...fallback.matchAll(/href="([a-z]+):/g)].map(m => m[1])).toEqual(["https", "https", "lmstudio"]);
 });
@@ -1031,9 +1198,8 @@ test("@site @connect direct setup links and terminal commands use the hosted con
   await expect(link("Claude")).toBeInViewport();
   await expect(link("Claude")).toHaveAttribute("href", CLAUDE_CONNECTORS_URL);
   await expect(link("ChatGPT")).toHaveAttribute("href", CHATGPT_PLUGINS_URL);
-  // A setup link opens that host's steps, including where phones fit in.
+  // A setup link highlights that host's steps, including where phones fit in.
   const steps = id => guide.locator(`[data-how="${id}"]`);
-  await expect(guide.locator(".how")).toHaveAttribute("open", "");
   await expect(steps("claude")).toHaveAttribute("data-current", "");
   await expect(steps("claude")).toContainText("Keep No sign-in");
   await expect(steps("claude")).toContainText("iPhone and Android");
@@ -1052,7 +1218,7 @@ test("@site @connect direct setup links and terminal commands use the hosted con
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(HOSTED_MCP_URL);
   await expect(guide.locator(".terminal")).not.toHaveAttribute("open", "");
   await guide.locator(".terminal summary").press("Enter");
-  for (const {name,cmd} of CLI_COMMANDS) {
+  for (const {name,cmd} of AGENT_COMMANDS) {
     await guide.getByRole("button", {name:"Copy " + name + " command"}).click();
     await expect.poll(() => page.evaluate(() => window.copied)).toBe(cmd);
   }
@@ -1145,7 +1311,7 @@ test("@site @mobile the story hands each sample to the panel's own file input", 
     return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
   }), { timeout: 20_000 }).toBe(expected);
   // The file in the message then offers the sample again.
-  await expect(upscale.getByRole("button", { name: /butterfly\.png · Try sample with Photo Upscaler/ })).toBeVisible();
+  await expect(upscale.getByRole("button", { name: /butterfly\.png · Try sample with Image Upscaler/ })).toBeVisible();
   expect(await page.evaluate(() => window.tdStory.state().frames)).toBeLessThanOrEqual(5);
 });
 
@@ -1164,7 +1330,7 @@ test("@site @motion Tumble and tool search share monochrome artwork and reversib
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Search tools" }).click();
   const results = page.locator("#results a");
-  await expect(results).toHaveCount(44);
+  await expect(results).toHaveCount(6);
   expect(await results.evaluateAll(links => links.every(link => {
     const id = "tool-" + link.pathname.slice(1);
     const symbol = document.getElementById(id);

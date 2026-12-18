@@ -35,6 +35,8 @@ npm run qa:fleet -- quick qa-linux --seed 825 --repeat 3
 
 The final command runs seeds 825, 826 and 827 until a failure. Replay a failure using its recorded seed, the same inputs and the same suite. Seeds affect generated searches, tool order and history navigation. Use 1–8 workers per machine (default 2) and 1–50 rounds (default 1). Pass `--workers 1` on memory-constrained devices. Each round picks a free loopback port, so fleet runs do not clash with a local `npm run qa` on 8937 ([worker.mjs](../scripts/fleet/worker.mjs)). Use `--headed` only in an available graphical session. The SSH transport disables display forwarding.
 
+End-to-end proofs run on the same hosts with `npm run proof -- --host <alias>`. See [proofs](proofs.md#run-on-another-computer).
+
 ## What is covered
 
 | Suite | Evidence |
@@ -46,7 +48,7 @@ The final command runs seeds 825, 826 and 827 until a failure. Replay a failure 
 | stress | Quick cases and the full stress directory, including CPU inference |
 | sweep | Stress, all standalone tool pages and the simulated host cases |
 
-The GPU check reports what this browser can use. A headless Linux session can lack acceleration even if the computer has a GPU. Screens at phone widths are emulated. For signed-in client evidence use [host acceptance](host-acceptance.md). For real phones use [device QA](device-qa.md).
+The GPU check reports what this browser can use. A headless Linux session can lack acceleration even if the computer has a GPU. Text to Speech keeps Linux on the CPU ([local runtime](local-runtime-plan.md#how-the-voice-picks-gpu-or-cpu-exists)), so the gpu suite cannot pass there. Screens at phone widths are emulated. For signed-in client evidence use [host acceptance](host-acceptance.md). For real phones use [device QA](device-qa.md).
 
 ## Read a run
 
@@ -69,6 +71,14 @@ Use the [QA dashboard](https://us.posthog.com/project/817129/dashboard/2526361) 
 | Signed-in clients and physical phones | Separate [device QA](device-qa.md) and [host acceptance](host-acceptance.md) | Never infer client policy, actual sound, background playback or persistent storage from a desktop viewport. |
 
 The 3090 machine is excluded. Current schedules use local machine services outside Git. A sleeping or logged-out Mac can miss a slot. The daily check compares expected slots to actual results. Do not count a manual retry as a second machine.
+
+### Interpret control coverage and historical usage
+
+Count distinct registered labels from passing cases only. Keep the run ID, target and build alongside each count. A follow-up can demonstrate a missing control without making the original run green. Do not present a union across revisions as a complete run on one build. Skips, reporting suppression and error cases cannot substitute for a successful tool journey.
+
+The shell cases cover the current homepage, `?atelier=1`, the classic tour and detached MCP resources. They include conditional paths such as a blocked clipboard, chat fallback and an oversized export. The take picker uses fixed detector scores and the memory warning uses a simulated Blob size. Verify model quality and actual large-file delivery separately.
+
+For historical `tooldrawer_local_run` counts, use a half-open UTC interval and count marked rows separately. Treat a local release, a populated `audit_release`, or a true `debug` or `synthetic` flag as marked. The remainder is **unknown** without independent evidence. A scheduled QA window can overlap other activity. Never relabel individual events from timing, platform, version or duration. Keep diagnostics off in local test processes and publish only the opt-in synthetic receipts.
 
 ### Run the browser matrix locally
 
@@ -93,6 +103,7 @@ For the protocol suite use the complete stdout of `npm run check`. For stdio use
 ### Verify delivery
 
 - Local test subprocesses run with diagnostics off. The private QA runner opts in separately for sending receipts. Only an explicit `--publish` with `TOOLDRAWER_DIAGNOSTICS=1` and the QA ingest configuration permits upload. `DO_NOT_TRACK=1` disables it. Keep ingest settings, logs, traces, inputs and receipts out of Git.
-- QA events use `synthetic=true`, `release=local`, a fresh random run ID and no person profiles. Check one `tooldrawer_qa_run` against the actual `tooldrawer_qa_check` statuses and `tooldrawer_qa_control` count per run. Allow for partial ingestion. HTTP success is insufficient. Look for missing whole runs using the schedule.
+- QA events use `synthetic=true`, `release=local`, the run's QA run id (or a fresh random ID when none is known) and no person profiles. Check one `tooldrawer_qa_run` against the actual `tooldrawer_qa_check` statuses and `tooldrawer_qa_control` count per run. Allow for partial ingestion. HTTP success is insufficient. Look for missing whole runs using the schedule.
 - The control inventory measures fixed labels emitted in passing cases. A registered label may refer to a conditional action, a different page, a shortcut or a retired control. It does not enumerate every visible button. The website and simulated panel columns can overlap. Review the remaining labels by area.
-- Live probes must send `X-ToolDrawer-Probe: audit`. The local diagnostics collector suppresses these product rows. For a hosted MCP probe, verify the QA call ID matches one server audit event. For website and panel audits compare the event IDs from `E2E_IDS_FILE` or `E2E_AUDIT_LOG` against PostHog UUIDs with the expected `audit_release`, surface and `release=local`. Never run a bulk sweep against production.
+- Each fleet job gets one QA run id (`qa_run` in `qa-run.json` and every receipt). Each host runs as `<qa_run>-<host>` (`host_qa_run` in its receipt, `qa_run` per Playwright run), from the SSH alias with everything but letters and digits removed. `qa-matrix.mjs` reuses the id from the Playwright report (or `QA_RUN`) for its `tooldrawer_qa_*` receipts, so receipts and audit events share one `qa_run`. Other runners print or save theirs: `voice-probe.mjs` in its manifest, `qa-iphone.mjs` in its receipt, `mcp-smoke.mjs` in its last line.
+- Live probes must send `X-ToolDrawer-Probe: audit` and `X-ToolDrawer-QA-Run` ([qaRunHeaders()](../scripts/loop/qa-run.mjs)). The local diagnostics collector suppresses these product rows. For a hosted MCP probe, verify the QA call ID matches one server audit event. For website and panel audits compare the event IDs from `E2E_IDS_FILE` or `E2E_AUDIT_LOG` against PostHog UUIDs with the expected `audit_release`, surface and `release=local`. Never run a bulk sweep against production.

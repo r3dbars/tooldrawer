@@ -1,21 +1,31 @@
 import { defineConfig } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
+// Absolute, so configs that spread this one from another folder (perf/latency.config.mjs) find it.
+const REPORTER = fileURLToPath(new URL("./score-reporter.mjs", import.meta.url));
 const port = Number(process.env.QA_PORT || 8937);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const host = "127.0.0.1:" + port;
 const baseURL = "http://" + host;
 const out = root + "dist/qa" + (process.env.QA_PORT ? "-" + port : "");
+// One QA run id per invocation (or the runner's QA_RUN). Workers inherit it, audit
+// requests carry it, and the JSON report keeps it in config.metadata.qa_run so the
+// results and the run's events can be joined. See docs/browser-qa.md.
+process.env.QA_RUN ||= newQaRun();
+if (!validQaRun(process.env.QA_RUN)) throw Error("Invalid QA_RUN");
 
 export default defineConfig({
   testDir: ".", workers: 1, retries: 0, forbidOnly: true,
   // The tool latency pass has its own config (perf/latency.config.mjs).
   testIgnore: ["**/perf/tool-latency.spec.mjs"],
+  metadata: { qa_run: process.env.QA_RUN },
   timeout: 180_000, expect: { timeout: 10_000 },
   outputDir: out + "/results",
+  // score-reporter.mjs writes qa.<flow> score records for every run (docs/agent-loop.md).
   reporter: [["list"], ["json", { outputFile: out + "/results.json" }],
-    ["html", { outputFolder: out + "/html", open: "never" }]],
+    ["html", { outputFolder: out + "/html", open: "never" }], [REPORTER]],
   webServer: {
     command: "npm run dev -- --local --ip 127.0.0.1 --port " + port +
       " --inspector-port 0 --local-upstream " + host +

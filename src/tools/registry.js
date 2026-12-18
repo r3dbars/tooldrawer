@@ -1,6 +1,6 @@
 import { websiteApps } from "../website.js";
-import { inEdition } from "../edition.js";
-import { DRAWERS } from "./drawers.js";
+import { inEdition, directoryBuild } from "../edition.js";
+import { DRAWERS, FORMER_NAMES } from "./drawers.js";
 // Split website builds swap this import for registry-mounts-lazy.js.
 import { mountFor, intentOf, loadTool } from "./registry-mounts.js";
 
@@ -16,6 +16,7 @@ import { mountFor, intentOf, loadTool } from "./registry-mounts.js";
  *   id           stable key, also the `tab` value hosts send in tool payloads
  *   mcpToolName  MCP tool that opens this drawer in a chat host
  *   label        short name for the switcher button and drawer row
+ *   aliases      former names that still resolve (host payloads, saved prompts)
  *   title        document title for the standalone route
  *   path         clean standalone URL (tooldrawer.app/voice)
  *   category     one of TOOL_CATEGORIES ids (drives the drawer filter chips)
@@ -53,8 +54,9 @@ export const TOOL_REGISTRY = [
   {
     id: "transcribe",
     mcpToolName: "transcribe_audio",
-    label: "Transcribe",
-    title: "Transcribe audio",
+    label: "Speech to Text",
+    title: "Speech to Text",
+    aliases: FORMER_NAMES.transcribe,
     path: "/transcribe",
     category: "audio",
     model: "Moonshine Tiny",
@@ -95,9 +97,18 @@ export function toolById(id) {
   return TOOL_REGISTRY.find((t) => t.id === id) || null;
 }
 
+// The regular chat panel and site start with the same six. The separate
+// directory edition has its own allowlist and cannot offer the same set.
+export const startingTools = directoryBuild ? TOOL_REGISTRY : Object.keys(websiteApps).map(toolById);
+
 export function toolByPath(pathname) {
   const clean = String(pathname || "/").replace(/\/+$/, "").toLowerCase();
   return TOOL_REGISTRY.find((t) => t.path === clean) || null;
+}
+
+// The current label or a former name, already lowercased.
+function namedAs(tool, name) {
+  return tool.label.toLowerCase() === name || (tool.aliases || []).some(a => a.toLowerCase() === name);
 }
 
 /** Resolve a host payload hint (tool id, MCP tool name, or label) to a live tool. */
@@ -105,7 +116,7 @@ export function resolveTool(hint) {
   if (!hint) return null;
   const h = String(hint).trim().toLowerCase();
   return (
-    TOOL_REGISTRY.find((t) => t.id === h || t.mcpToolName === h || t.label.toLowerCase() === h) || null
+    TOOL_REGISTRY.find((t) => t.id === h || t.mcpToolName === h || namedAs(t, h)) || null
   );
 }
 
@@ -119,8 +130,8 @@ export function toolInCategory(tool, categoryId) {
 export function toolMatchesQuery(tool, query, intent = intentOf(query)) {
   const q = String(query || "").trim().toLowerCase();
   if (!q) return true;
-  if (q === tool.id || q === tool.mcpToolName || q === tool.label.toLowerCase()) return true;
-  const hay = [tool.label, tool.title, tool.blurb, tool.shortDesc, tool.model, tool.category, ...(tool.tags || [])]
+  if (q === tool.id || q === tool.mcpToolName || namedAs(tool, q)) return true;
+  const hay = [tool.label, tool.title, ...(tool.aliases || []), tool.blurb, tool.shortDesc, tool.model, tool.category, ...(tool.tags || [])]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();

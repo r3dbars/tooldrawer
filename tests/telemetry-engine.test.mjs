@@ -104,6 +104,11 @@ test("a cold load reports each runtime stage, then ready and first inference", a
   assert.equal(ready.backend, "webgpu");
   assert.equal(ready.cache, false);
   assert.equal(ready.bytes_mb, undefined, "bytes ride only on the fetch_done mark");
+  // Exactly which file and library: Kokoro FP32 on the GPU through kokoro-js.
+  assert.deepEqual([ready.model_rev, ready.model_variant, ready.runtime], ["kokoro-82m-v1-0-onnx-1939ad2", "fp32", "kokoro-js-1-2-1"]);
+  const ids = new Set(log.entries.filter(e => e.event === "model_load").map(e => e.fields.load));
+  assert.equal(ids.size, 1, "every stage of the load shares one load ID");
+  assert.match([...ids][0], /^[0-9a-f-]{36}$/);
   assert.equal(diagnosticSummary().backend, "webgpu");
   assert.equal(diagnosticSummary().gpu_vendor, "nvidia");
   // A warm engine does not start another timeline.
@@ -128,6 +133,12 @@ test("a GPU failure is reported with fallback before the CPU retry loads", async
   const fallback = log.entries.find(e => e.action === "fallback").fields;
   assert.equal(fallback.backend, "wasm");
   assert.equal(fallback.attempt, 2);
+  // The CPU retry is the same load on the Q8 file.
+  assert.equal(fallback.model_variant, "q8");
+  const start = log.entries.find(e => e.event === "model_load" && e.action === "start").fields;
+  assert.equal(start.model_variant, "fp32");
+  assert.equal(fallback.load, start.load);
+  assert.equal(gpuError.fields.load, start.load, "the GPU error names the load it broke");
   assert.equal(diagnosticSummary().backend, "wasm");
 });
 
@@ -215,7 +226,10 @@ test("a relay frame sends bounded notes that the outer engine turns into one tim
   }, { gpu: null });
   const inner = createEngine("voice", { relay: note => notes.push(note) });
   await assert.rejects(inner.run(voice));
-  assert.deepEqual(notes.map(n => n.kind + ":" + n.stage), ["model_load:start", "model_load:fetch_start", "error:model_fetch"]);
+  assert.deepEqual(notes.map(n => n.kind + ":" + n.stage), ["capability:backend", "model_load:start", "model_load:fetch_start", "error:model_fetch"]);
+  // The frame's backend choice says why it stayed on the CPU.
+  const { gpu_vendor, ...choice } = notes[0].fields;
+  assert.deepEqual(choice, { tool: "voice", model_id: "kokoro", backend: "wasm", cpu_reason: "no_webgpu" });
   const error = notes.at(-1);
   assert.equal(error.err.code, "fetch_failed");
   assert.doesNotMatch(JSON.stringify(notes), /example\.com|private/);

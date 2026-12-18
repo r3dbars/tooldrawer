@@ -15,9 +15,11 @@ import { intercepted, ticketOf, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
+import { COMPACT_OUTCOMES } from "../../src/telemetry/vocab.js";
 
 const PROD = process.env.E2E_PROD === "1";
-const AUDIT = PROD ? { "x-tooldrawer-probe": "audit" } : undefined;
+// The QA run id (set by tests/qa/playwright.config.mjs) rides on every audit request.
+const AUDIT = PROD ? { "x-tooldrawer-probe": "audit", "x-tooldrawer-qa-run": process.env.QA_RUN } : undefined;
 // Claude serves a card from its own frame origin, listed in PANEL_ORIGINS. The
 // simulated frame lives on the test page's origin, so card reports are
 // replayed with Claude's origin, as the real frame would send them.
@@ -321,7 +323,8 @@ async function host(page, request) {
       const { method, params, id } = event.data;
       window.methods.push(method);
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
-      if (method === "ui/update-model-context") window.sent.push(params);
+      // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: "Claude", version: "1" },
@@ -396,6 +399,16 @@ async function playing(page) {
   }, null, { timeout: 180_000 });
 }
 
+// Basic reports say which Kokoro file served the model: on the load's ready
+// event and on the run, whether the model loaded during the run or before it.
+function servedBy(events, finished) {
+  const ready = events.find(e => e.event === "model_load" && e.action === "ready" && e.model_id === "kokoro");
+  expect(ready, "a Kokoro model_load ready").toBeTruthy();
+  expect(COMPACT_OUTCOMES).toContain(ready.compact);
+  expect(finished.compact).toBe(ready.compact);
+  test.info().annotations.push({ type: "compact", description: ready.compact });
+}
+
 test("@e2e @voice website: typed script plays, exports the spoken words, basic by default and every control when opted in", async ({ page }) => {
   test.setTimeout(600_000);
   const reports = await sink(page);
@@ -422,6 +435,7 @@ test("@e2e @voice website: typed script plays, exports the spoken words, basic b
   const finished = basic.find(e => e.event === "run_finished" && e.tool === "voice");
   expect(finished.audio_s).toBe(Math.round(seconds));
   expect(ttfv.run).toBe(finished.run);
+  servedBy(basic, finished);
   noLeaks(reports.bodies);
   // The saved file says the script, checked by local transcription.
   const words = await heard(page, bytes);
@@ -503,6 +517,8 @@ test("@e2e @voice card: prefilled script plays and saves through the host, basic
   await expect.poll(() => reports.events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
   runsPaired(reports.events, "voice");
   firstValue(reports.events, "voice", "first_audio", "prefill");
+  // The frame relays its ready note, so the card says which file served Kokoro.
+  servedBy(reports.events, reports.events.find(e => e.event === "run_finished" && e.tool === "voice"));
   await cardChecks(reports, worker, "voice");
   // Off switch: a second play sends nothing more.
   await cardOff(frame);

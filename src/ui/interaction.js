@@ -42,7 +42,7 @@ export function install({ metric, reporting, flush, control }) {
     }, true);
     doc.addEventListener("visibilitychange", () => {
       metric("lifecycle", doc.hidden ? "hidden" : "visible");
-      if (doc.hidden) flush();
+      if (doc.hidden) flush(true);
     });
     for (const action of ["online","offline"]) window.addEventListener(action, () => metric("lifecycle",action));
     window.addEventListener("pageshow", e => { if (e.persisted) metric("lifecycle","restored"); });

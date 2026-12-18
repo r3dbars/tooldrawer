@@ -4,12 +4,27 @@ import { installDelivery } from "./delivery.js";
 import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
 import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
-import { ERROR_CODES, ERROR_STAGES } from "../telemetry/vocab.js";
+import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS } from "../telemetry/vocab.js";
+
+// A worker's delivery switched download hosts: the fixed reason, for the
+// load's ready mark. Anything unexpected becomes "other".
+export const fallbackFields = reason => reason === undefined ? {}
+  : { mirror_fallback: true, fallback_reason: FALLBACK_REASONS.includes(reason) ? reason : "other" };
+import { modelLabels } from "../telemetry/vocab.js";
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
 const MODEL_OF = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
   upscale: "upscale", trace: "vision", erase: "vision", handwriting: "ocr" };
 const modelOf = type => MODEL_OF[type] || "other";
+// Pinned file, weights and library per worker type: inference() runs
+// Transformers, compactWorker runs onnxruntime-web. A variant is named only
+// where the file name says it; delivery can serve Erase a compact file.
+const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2";
+const LABELS_OF = {
+  speech: modelLabels("whisper-tiny.en", "q8", TRANSFORMERS), cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
+  cluster: modelLabels(null, "q8", ORT), upscale: modelLabels(null, null, ORT), trace: modelLabels(null, null, ORT),
+  erase: modelLabels("migan", null, ORT),
+};
 // Jobs whose cold model load infer() times itself. Workflow models are timed by
 // their caller (timeModel), and speech by its own tools.
 const TIMED = new Set(["cutout", "upscale", "trace", "erase", "cluster"]);
@@ -178,12 +193,33 @@ export function inference(model, photo, align) {
       ready = true;
       // Delivery counts network time and bytes. None means every file came from the cache.
       const net = self.tdDelivery;
-      if (fresh && photo) self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined });
+      // A host switch says why, for photo and speech loads alike.
+      const why = net?.mirror_fallback ? { fallback_reason: net.fallback_reason || "other" } : {};
+      if (fresh && (photo || why.fallback_reason))
+        self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined, ...why });
       stage = "model_infer";
       if (photo) {
         self.postMessage({ status: "Separating subject…" });
         // Decode once: the pipeline reads its input twice.
-        const [image] = await pipe([await RawImage.read(input)]);
+        const raw = await RawImage.read(input);
+        // A PNG that is already transparent keeps its own alpha. Copy it
+        // first: the pipeline converts the image to RGB in place.
+        let own = null;
+        if (raw.channels === 4) {
+          own = new Uint8Array(raw.width * raw.height);
+          for (let i = 0; i < own.length; i++) own[i] = raw.data[i * 4 + 3];
+          if (own.every((a) => a === 255)) own = null;
+        }
+        const [image] = await pipe([raw]);
+        if (own && own.length !== image.width * image.height) own = null;
+        // The pipeline truncates its mask, so a solid subject stops at 254
+        // and the background keeps a faint 1 to 4. Make both exact.
+        const px = image.data, step = image.channels === 4 && px ? 4 : 0;
+        for (let i = 3, j = 0; step && i < px.length; i += step, j++) {
+          let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];
+          if (own) a = Math.round((a * own[j]) / 255);
+          px[i] = a;
+        }
         self.postMessage({ result: await image.toBlob("image/png") });
       } else {
         // One overlapping window of a longer recording, starting at sample
@@ -217,7 +253,7 @@ function workerScript(type, models) {
     const key = { handwriting: "trocr-small-handwritten", "translate-subtitles": "opus-mt-es-en",
       "speaker-turns": "pyannote-segmentation-3.0" }[type];
     const entry = models?.[key];
-    const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self);\n` : "";
+    const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});\n` : "";
     return new Blob([delivery, "(",workflowModels.toString(),")()"],{type:"text/javascript"});
   }
   if (type !== "speech" && type !== "cutout") {
@@ -264,15 +300,15 @@ function speechLoad(tool) {
   const safe = f => { try { f(); } catch {} };
   let timer, fetching = false, ready = false;
   safe(() => {
-    timer = modelTimer("whisper", { backend: "wasm" });
+    timer = modelTimer("whisper", { backend: "wasm", ...LABELS_OF.speech });
     timer.mark("start", { tool });
   });
-  const loaded = () => safe(() => {
+  const loaded = fallback_reason => safe(() => {
     if (ready) return;
     ready = true;
     if (fetching) timer.mark("fetch_done", { tool });
     timer.mark("session_created", { tool });
-    timer.done({ tool });
+    timer.done({ tool, ...fallbackFields(fallback_reason) });
   });
   return {
     status: () => safe(() => {
@@ -280,8 +316,8 @@ function speechLoad(tool) {
       fetching = true;
     }),
     loaded,
-    done() {
-      loaded();
+    done(fallback_reason) {
+      loaded(fallback_reason);
       safe(() => timer.mark("first_infer", { tool }));
     },
     failed(error, aborted) {
@@ -306,8 +342,8 @@ function loadClock(ctx, type) {
     start() {
       safe(() => {
         if (!on || clock) return;
-        setBackend("wasm");
-        clock = modelTimer(modelOf(type), { backend: "wasm" });
+        setBackend("wasm", undefined, tool);
+        clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] });
         clock.mark("start", { tool });
         state = "loading";
       });
@@ -322,13 +358,13 @@ function loadClock(ctx, type) {
         clock.mark("fetch_start", { tool });
       });
     },
-    loaded(cache) {
+    loaded(cache, fallback_reason) {
       safe(() => {
         if (state !== "loading") return;
         if (typeof cache === "boolean") clock.mark(cache ? "cache_hit" : "cache_miss", { tool });
         clock.mark("fetch_done", { tool });
         clock.mark("session_created", { tool });
-        clock.done({ tool });
+        clock.done({ tool, ...fallbackFields(fallback_reason) });
         state = "ready";
       });
     },
@@ -377,7 +413,8 @@ export async function infer(ctx, type, input) {
   if (!main) cold?.start();
   main ??= spawn(type, models);
   const workers = [main];
-  let timer, abort, kept;
+  // Why the speech worker's download switched hosts, if it did.
+  let timer, abort, kept, hostSwitch;
   return new Promise((resolve, reject) => {
     abort = () => {
       cold?.cancel();
@@ -409,16 +446,19 @@ export async function infer(ctx, type, input) {
     if (type !== "speech") {
       main.onerror = blocked;
       main.onmessage = ({ data }) => {
+        if (!data || ctx.signal.aborted) return;
         if (data.error) failed(data);
         else if (data.loaded) {
-          cold.loaded(data.cache);
+          if (cold) cold.loaded(data.cache, data.fallback_reason);
+          // A job timed by timeModel (workflow-models.js) reads the reason there.
+          else if (ctx.modelTimed && data.fallback_reason) ctx.loadFallback = data.fallback_reason;
           arm();
         } else if (data.status) {
-          if (/^Loading/.test(data.status)) cold.loading();
+          if (/^Loading/.test(data.status)) cold?.loading();
           ctx.status(data.status, data.fraction);
           arm();
         } else {
-          cold.result();
+          cold?.result();
           resolve(data.result);
         }
       };
@@ -453,7 +493,10 @@ export async function infer(ctx, type, input) {
         drop();
       };
       w.onmessage = ({ data }) => {
-        if (data.loaded) return;
+        if (data.loaded) {
+          if (w == main && data.fallback_reason) hostSwitch = data.fallback_reason;
+          return;
+        }
         if (data.error) {
           if (w == main) return failed(data);
           const error = workerError(data);
@@ -462,7 +505,7 @@ export async function infer(ctx, type, input) {
         }
         arm();
         if (w == main && claimed && !load && !data.window && data.status) load = speechLoad(ctx.tool?.id);
-        if (w == main && load) data.window ? load.loaded() : data.status && load.status();
+        if (w == main && load) data.window ? load.loaded(hostSwitch) : data.status && load.status();
         if (data.window) {
           ctx.status(data.status, starts[done] / length);
           if (!helped && w == main) {
@@ -483,7 +526,7 @@ export async function infer(ctx, type, input) {
     };
     attach(main);
   }).then((result) => {
-    load?.done();
+    load?.done(hostSwitch);
     kept = !ctx.signal.aborted && keep(type, main);
     return result;
   }, (error) => {

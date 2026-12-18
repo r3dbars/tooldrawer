@@ -151,3 +151,42 @@ test("spoken words from a video route to speech recognition, scanned text to Ext
   for (const id of ["Clean Audio", "clean audio", "clean_audio", "clean-audio"])
     assert.equal(getToolById(id)?.id, "clean-audio", id);
 });
+
+test("the site, chat and MCP share one name per tool, and former names still resolve", async () => {
+  const { websiteApps } = await import("../src/website.js");
+  const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
+  for (const [id, name] of Object.entries(websiteApps)) {
+    assert.equal(getToolById(id)?.name, name, id);
+    assert.equal(TOOL_REGISTRY.find(t => t.id === id)?.label, name, id);
+  }
+  for (const [former, id] of [
+    ["Transcribe", "transcribe"], ["Audio Transcriber", "transcribe"], ["Clean Audio", "clean-audio"],
+    ["Cutout", "cutout"], ["photo upscaler", "upscale"],
+  ]) {
+    assert.equal(getToolById(former)?.id, id, former);
+    assert.equal(resolveTool(former)?.id, id, former);
+    assert.equal(searchCatalog(former).liveMatches[0]?.id, id, former);
+  }
+  for (const [path, call, id] of [["/transcribe", "transcribe_audio", "transcribe"], ["/clean-audio", "clean_audio", "clean-audio"],
+    ["/cutout", "cutout", "cutout"], ["/upscale", "upscale", "upscale"]]) {
+    const tool = getToolById(id);
+    assert.equal(tool.path, path, id);
+    assert.equal(tool.mcpToolName, call, id);
+  }
+});
+
+test("entry screens describe privacy and download size without model names", async () => {
+  const { downloadHint, privacyLine } = await import("../src/tools/studio.js");
+  const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
+  for (const tool of TOOL_REGISTRY) {
+    const hint = downloadHint(tool);
+    if (hint) assert.match(hint, /^(First use downloads about [\d.–]+ (KB|MB)|No download needed)$/, tool.id);
+    const line = privacyLine(tool);
+    assert.match(line, /^Your [a-zA-Z ]+ stays? on this device$/, tool.id);
+    for (const text of [hint, line]) if (text) assert.ok(!text.includes(tool.model), tool.id + ": " + text);
+  }
+  assert.equal(privacyLine(getToolById("cutout")), "Your photo stays on this device");
+  assert.equal(privacyLine(getToolById("clean-audio")), "Your recording stays on this device");
+  assert.equal(downloadHint(getToolById("cutout")), "First use downloads about 44 MB");
+  assert.equal(downloadHint(TOOL_REGISTRY.find(t => t.id === "youtube")), "No download needed");
+});

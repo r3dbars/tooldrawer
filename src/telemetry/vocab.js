@@ -4,6 +4,7 @@
 // Control IDs live in ./controls/index.js. Import them from there so bundles
 // that only classify errors do not carry the control registry.
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { MODEL_REVS, RUNTIME_LABELS } from "./model-labels.js";
 
 // Error constructor or DOMException names we expect. Anything else is "other".
 export const ERROR_NAMES = [
@@ -54,6 +55,8 @@ export const ERROR_CODES = [
   // Appended. Keep the order above stable.
   "blocked_by_client", "module_load_failed",
   "webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable",
+  // Local package: a command's arguments or input were not usable.
+  "invalid_input",
 ];
 
 // Where a failure happened. Used as the action of `td_error`.
@@ -91,6 +94,19 @@ export const HOST_APPS = [
   "grok", "cursor", "vscode", "codex", "t3", "other",
 ];
 
+// How a website visit arrived (`ref_cat` on the first page_viewed of a visit).
+// Computed in the browser from the referrer's host name; the name itself never
+// leaves the page. See src/telemetry/entry.js.
+export const REF_CATS = ["direct", "internal", "search", "ai_chat", "github", "npm", "mcp_dir", "social", "other"];
+// Labels our own listing links carry as `?via=<label>` (`via` on the same
+// page_viewed). Anything not in this list is dropped in the browser and refused
+// by the collector. Add a label here before a listing uses it.
+export const VIA_LABELS = [
+  "glama", "mcp_registry", "awesome_remote", "awesome_mcp", "docker", "cline", "mcpservers", "mcp_so",
+  "pulsemcp", "lobehub", "mcp_market", "cursor_dir", "npm", "github", "producthunt", "hn", "reddit",
+  "newsletter", "demo",
+];
+
 // Voice labels the speech tools ship. Device voices are always "device": a
 // system voice name can be personal and never becomes a label.
 export const VOICE_IDS = [
@@ -104,7 +120,11 @@ export const BACKENDS = ["javascript", "webgpu", "wasm", "webgl", "other"];
 
 // Which file of a model a load or failure is about, and how it arrived.
 export const ASSET_KINDS = ["weights", "tokenizer", "lexicon", "voice", "runtime", "other"];
-export const TRANSFER_KINDS = ["stream", "native", "gzip", "cache", "other"];
+export const TRANSFER_KINDS = ["stream", "native", "gzip", "parts", "cache", "other"];
+// Which Kokoro file served the model (`compact`): the compact file (`used`),
+// browser storage (`cached`), or why the original downloaded. `guard` comes
+// only from older builds.
+export const COMPACT_OUTCOMES = ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory", "patch_stalled"];
 
 // Time to first value: the first useful result after a person's input.
 // `ttfv` event action and `ttfv_stage` field.
@@ -113,6 +133,50 @@ export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "firs
 export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"];
 
 export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm", "imagination", "google", "microsoft", "other", "none"];
+
+// Why a load switched to a backup host, file or backend (`fallback_reason`).
+// Dependency-free and shared with the local package; re-exported unchanged.
+import { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason } from "./fallback.js";
+export { FALLBACK_REASONS, FALLBACK_SOURCES, mirrorReason, gpuReason, sessionReason, fallbackReason };
+// Exactly which model and runtime ran a load (`td_model_load`). `model_rev`
+// names a file pinned in src/tools/model-files.json and `runtime` an inference
+// library version pinned in src, both generated into model-labels.js.
+// `tooldrawer-js` is the in-repo JavaScript engine (Kokoro, Moonshine), whose
+// version is the app build. `model_variant` is the weight file the session
+// loaded: its dtype, or `compact` for a decoded compact download.
+export const MODEL_REV_LABELS = [...Object.values(MODEL_REVS), "other"];
+export const RUNTIMES = [...Object.values(RUNTIME_LABELS), "tooldrawer-js", "other"];
+export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "other"];
+// The three labels for one load: a manifest key, a variant and a pinned
+// `package@version` (or `tooldrawer-js`). Unknown keys leave a label out.
+export function modelLabels(repo, model_variant, runtime) {
+  const out = {};
+  if (MODEL_REVS[repo]) out.model_rev = MODEL_REVS[repo];
+  if (MODEL_VARIANTS.includes(model_variant)) out.model_variant = model_variant;
+  const lib = RUNTIME_LABELS[runtime] ?? (RUNTIMES.includes(runtime) ? runtime : undefined);
+  if (lib) out.runtime = lib;
+  return out;
+}
+// Runs that stop without run_finished. The last stage a run reached (action of
+// run_hidden and run_closed, `stage` on run_interrupted), how the page that
+// found an unfinished run was loaded (action of run_interrupted) and a band
+// for how long ago that run started (`elapsed_band`).
+export const RUN_MARK_STAGES = ["work", "load", "read", "decode", "infer", "output"];
+export const NAV_TYPES = ["reload", "navigate", "back_forward", "other"];
+export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", "over_30m"];
+// Device capabilities (`td_capability`, src/telemetry/capabilities.js).
+export const CAPABILITY_ACTIONS = ["snapshot", "adapter", "backend"];
+// Why the app ran a model on the CPU (`cpu_reason`), at the decision point.
+export const CPU_REASONS = [
+  "low_ram", "mobile", "ipad", "linux", "save_data", "slow_net", "no_webgpu", "no_adapter",
+  "gpu_failed", "small_model", "cpu_only", "policy_other",
+];
+// Power-of-two bands for WebGPU adapter limits (`gpu_buf`, `gpu_bind`).
+export const GPU_LIMIT_BANDS = ["lt128m", "128m", "256m", "512m", "1g", "2g", "4g"];
+// Why a WebGPU adapter request gave no adapter (`gpu_probe`).
+export const GPU_PROBES = ["null", "timeout", "error"];
+// Order-of-magnitude storage quota bands (`storage_band`).
+export const STORAGE_BANDS = ["lt1g", "1g", "10g", "100g"];
 
 // Scrubbing lives in a dependency-free module; re-exported here unchanged.
 import { MAX_MSG, scrubMessage, isScrubbedMessage } from "./scrub.js";

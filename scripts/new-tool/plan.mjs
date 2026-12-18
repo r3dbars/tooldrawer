@@ -82,9 +82,9 @@ export function plan(o) {
 `, "guide entry");
     add("src/examples.js", "after", "  ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),\n",
       `  ${q(o.id)}: ${q(o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
-    add("src/worker/index.js", "before", "];\n\nconst directoryUri = ",
-      `  // ${todo}: say what the person gets, that files are chosen locally, and when to use a sibling tool instead.
-  drawerTool(${q(o.snake)}, ${q(o.does + " Choose a file locally, review the result and save it.")}${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
+    add("src/worker/index.js", "before", "];\n\nconst TOOLS = [",
+      `  // ${todo}: say what the person gets, name every confusable sibling as \"For <case> use <call>.\" in its own sentence, and end with a real limit. npm run tools:grade scores it (docs/tool-grading.md).
+  drawerTool(${q(o.snake)}, ${q(o.does + " ")} + panelCall(\"a file\") + \" Check the result before sharing.\"${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
 `, "MCP drawer tool");
     add("tests/qa/embedded.spec.mjs", "after", "const calls = [\n",
       `  [${q(o.snake)}, ${q(o.id)}, ${q(o.title)}, ${q(o.text ? "Continue" : pick)}${o.text ? ", { text: \"A short note from chat.\" }" : ""}],\n`, "embedded calls");
@@ -138,6 +138,11 @@ export function plan(o) {
   }
 
   add("src/worker/observability.js", "after", "  check: [\n", `    ${q(o.snake + "_results")},\n`, "quality check name");
+  files.push({ file: `scripts/bench/references/${o.id}.json`, content: t.referenceStub(o), why: "quality metric reference stub" });
+  add("scripts/bench/tool-metrics.mjs", "after", "export const TOOL_METRICS = {\n",
+    `  // ${todo}: build the reference fixture, add a bench task in scripts/bench/run.mjs, then set tasks and thresholds.
+  ${q(o.id)}: { todo: true, tasks: [], reference: ${q("scripts/bench/references/" + o.id + ".json")}, thresholds: {} },
+`, "quality metric slot");
   add("src/ui/atelier/icons.json", "after", "{\n", `  ${q(o.id)}: ${q(t.atelierIcon)},\n`, "site search icon stub");
   add("tests/catalog.test.mjs", "before", "};\n\ntest(\"each live tool has one direct MCP call",
     `  ${o.snake}: ${q(o.id)},\n`, "catalog calls");

@@ -7,13 +7,15 @@ import { opened, metric, outcome, reporting, reportError, control } from "./metr
 import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { remember } from "./recent-tools.js";
+import { setOutcomeSink, outcomeContext } from "./run-outcome.js";
 import { getIntentHelpers, loadIntentHelpers, getLibrary, loadLibrary } from "./app-extras.js";
 import { diagnostics } from "../tools/capabilities.js";
 import { directoryBuild } from "../edition.js";
-import { TOOL_REGISTRY, toolById, loadTool } from "../tools/registry.js";
+import { TOOL_REGISTRY, startingTools, toolById, loadTool } from "../tools/registry.js";
 import { browserLink } from "../tools/controls.js";
 import { closest } from "./closest.js";
 import { tick } from "./sfx.js";
+import { renderChunkRecovery } from "./chunk-recovery.js";
 import { site, drawerTools, drawerTool, toolIcon, createDrawerView } from "./drawer.js";
 
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
@@ -154,11 +156,14 @@ async function sendSilentContext({ summary, structured }) {
   try {
     // Silent handoff: adds context for the model without posting a chat message.
     const formats = app.getHostCapabilities().updateModelContext;
-    const result = await app.updateModelContext({
+    const params = {
       ...(formats.text && { content: [{ type: "text", text: summary }] }),
       ...(formats.structuredContent && { structuredContent: structured }),
-    }, { timeout: 15000 });
+    };
+    const result = await app.updateModelContext(params, { timeout: 15000 });
     if (result.isError) hostFailed(null, { tool: state.activeTab });
+    // Each update replaces the panel's context, so a later run outcome keeps this share.
+    else state.shared = params;
     report(result.isError ? "context_failed" : "context_sent");
     return !result.isError;
   } catch (err) {
@@ -167,6 +172,19 @@ async function sendSilentContext({ summary, structured }) {
     return false;
   }
 }
+
+// How a run ended, as fixed labels (run-outcome.js). Silent where the host
+// cannot take model context; the result itself still needs Send to chat.
+async function sendRunOutcome(outcome) {
+  if (typeof __SITE_BUILD__ !== "undefined") return;
+  if (!canSendContext()) return;
+  const params = outcomeContext(outcome, app.getHostCapabilities().updateModelContext, state.shared);
+  if (!params) return;
+  try {
+    await app.updateModelContext(params, { timeout: 15000 });
+  } catch {}
+}
+if (typeof __SITE_BUILD__ === "undefined") setOutcomeSink(sendRunOutcome, { isTool: id => !!toolById(id) });
 
 // ---------- Routing (standalone only writes the URL) ----------
 export function canWriteUrl() {
@@ -205,6 +223,29 @@ export function hostNotice(message, error = false) {
   status.textContent = message;
 }
 
+export function clearRecovery() {
+  appEl?.querySelectorAll?.(".td-boot-recovery").forEach((el) => el.remove());
+}
+
+export function showToolLoadRecovery(tabId, { embedded = false, switching = false, onRetry } = {}) {
+  clearRecovery();
+  const def = toolById(tabId);
+  const toolLabel = tabId === "home" ? "ToolDrawer home" : def?.label || "";
+  const hasMounted = switching && state.mountedTools.size > 0;
+  const targetPath = !embedded && hasMounted && def?.path ? (directoryBuild ? "/claude" : "") + def.path : undefined;
+  renderChunkRecovery(panelsEl, {
+    toolLabel,
+    offline: navigator.onLine === false,
+    embedded,
+    canReload: /^https?:$/.test(location.protocol),
+    switching: hasMounted,
+    targetPath,
+    onRetry,
+    onDismiss: clearRecovery,
+    prepend: hasMounted,
+  });
+}
+
 export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}) {
   if (tabId === "home") return showLibrary();
   const def = toolById(tabId);
@@ -216,10 +257,22 @@ export function setActiveTab(tabId, playSound = false, { updateUrl = true } = {}
         state.pendingTab = null;
         setActiveTab(tabId, playSound, { updateUrl });
       }
-    }).catch(lazyFailed(tabId, "ui"));
+    }).catch((err) => {
+      if (state.pendingTab === target) state.pendingTab = null;
+      lazyFailed(tabId, "ui")(err);
+      showToolLoadRecovery(tabId, {
+        embedded: !state.standalone,
+        switching: state.mountedTools.size > 0,
+        onRetry: () => {
+          clearRecovery();
+          setActiveTab(tabId, playSound, { updateUrl });
+        },
+      });
+    });
     return;
   }
   state.pendingTab = null;
+  clearRecovery();
   const tool = ensureTool(tabId);
   if (!tool) return;
   const prevId = state.activeTab;
@@ -341,8 +394,12 @@ export function ensureTool(id) {
           }
           else target.applyInput(payload);
         };
-        if (!toolById(id)?.mount && !state.mountedTools.has(id)) loadTool(id).then(finish, lazyFailed(id, "panel"));
-        else finish();
+        if (!toolById(id)?.mount && !state.mountedTools.has(id)) {
+          loadTool(id).then(finish, (err) => {
+            lazyFailed(id, "panel")(err);
+            showToolLoadRecovery(id, { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
+          });
+        } else finish();
       },
       onOpenInVoice: !toolById("voice") ? null : (text) => {
         metric("action_taken","handoff",{tool:"voice"});
@@ -352,8 +409,12 @@ export function ensureTool(id) {
           state.mountedTools.get("voice")?.applyInput?.({ text });
           document.getElementById("v-playBtn")?.focus();
         };
-        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) loadTool("voice").then(finish, lazyFailed("voice", "panel"));
-        else finish();
+        if (!toolById("voice")?.mount && !state.mountedTools.has("voice")) {
+          loadTool("voice").then(finish, (err) => {
+            lazyFailed("voice", "panel")(err);
+            showToolLoadRecovery("voice", { embedded: !state.standalone, switching: state.mountedTools.size > 0 });
+          });
+        } else finish();
       },
       isConnected: canSendContext,
       isStandalone: () => state.standalone,
@@ -388,7 +449,7 @@ for (const button of voiceModes.children) {
   };
 }
 
-function syncSwitcher(tabId) {
+export function syncSwitcher(tabId) {
   const def = toolById(tabId);
   if (!def || !switchBtn) return;
   const narration = hasVoiceModes && (tabId === "voice" || tabId === "audiobook");
@@ -406,10 +467,10 @@ function syncSwitcher(tabId) {
       button.setAttribute("aria-pressed", String(button.dataset.voiceMode === tabId));
   }
   switchNameEl.textContent = def.label;
-  introEl.querySelector("h1").setAttribute("aria-label", def.label);
+  introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = narration || audioTool ? "" : def.blurb + ".";
   switchIconEl.innerHTML = site && tabId === "transcribe" ? transcriptIcon : toolIcon(def.id);
-  const ready = TOOL_REGISTRY.length;
+  const ready = drawerTools.length;
   switchBtn.setAttribute(
     "aria-label",
     `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
@@ -441,7 +502,6 @@ const {
 export function openDrawer(opener = document.activeElement) {
   if (state.drawerOpen || state.modalOpen || !drawerEl) return;
   state.drawerOpen = true;
-  state.showAll = false;
   loadSearch();
   if (!getIntentHelpers()) {
     loadIntentHelpers().then(() => {
@@ -459,7 +519,7 @@ export function openDrawer(opener = document.activeElement) {
   state.suggestions = [];
   state.drawerCat = "all";
   drawerSearch.value = "";
-  state.drawerKb = Math.max(0, drawerTools.findIndex((t) => t.id === state.activeTab));
+  state.drawerKb = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
   syncDrawerCats();
   renderDrawerList();
   syncDrawerBrowse();
@@ -569,7 +629,17 @@ export function showLibrary() {
   if (!home) {
     const lib = getLibrary();
     if (!lib) {
-      loadLibrary().then(() => showLibrary()).catch(lazyFailed("home"));
+      loadLibrary().then(() => showLibrary()).catch((err) => {
+        lazyFailed("home")(err);
+        showToolLoadRecovery("home", {
+          embedded: !state.standalone,
+          switching: state.mountedTools.size > 0,
+          onRetry: () => {
+            clearRecovery();
+            showLibrary();
+          },
+        });
+      });
       return;
     }
     const panel = document.createElement("main");
@@ -582,13 +652,14 @@ export function showLibrary() {
     id => state.mountedTools.get(id)?.modelReady);
     state.mountedTools.set("home", home);
   }
+  clearRecovery();
   voiceModes.hidden = true;
   state.activeTab = "home";
   opened("home","library");
   panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
   switchNameEl.textContent = "All tools";
   switchIconEl.replaceChildren();
-  introEl.querySelector("h1").setAttribute("aria-label", "All tools");
+  introEl.querySelector("h1, h2").setAttribute("aria-label", "All tools");
   introEl.querySelector("p").textContent = "";
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
   setStatus({ strong: "On device", rest: " · Free" });
@@ -623,7 +694,7 @@ export function setupDrawer() {
   if (!drawerEl || !switchBtn) return;
   if (typeof __SITE_BUILD__ !== "undefined") {
     drawerBrowse.addEventListener("click", e => browseTools(e, drawerSearch.value));
-    drawerSearch.placeholder = "Search all " + TOOL_REGISTRY.length + " tools";
+    drawerSearch.placeholder = "Search " + drawerTools.length + " tools";
   }
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
   drawerSheet.tabIndex = -1;
@@ -692,7 +763,6 @@ export function setupDrawer() {
     if (closest(e.target, "[data-drawer-reset]")) {
       control("app.drawer_show_all");
       tick(true);
-      state.showAll = true;
       resetDrawerFilters();
       drawerSearch.focus({ preventScroll: true });
       return;

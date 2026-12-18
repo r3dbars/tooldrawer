@@ -74,7 +74,7 @@ function shown(el, root) {
 // opens on Text to Speech and switches once the tool result arrives, so until the
 // tool's own panel exists nothing counts; the body is a last resort if the structure
 // ever changes.
-// A panel can also move on in place through its own next-step buttons: Clean Audio's
+// A panel can also move on in place through its own next-step buttons: Audio Enhancer's
 // "Transcribe" shows Transcribe, Cutout's "Upscale transparent PNG" shows Photo
 // Upscaler. The panel keeps the tool's own panel, hidden, and shows the other one.
 // State is then read from the panel that shows when it is one of the five tools read

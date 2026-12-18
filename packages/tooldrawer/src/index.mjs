@@ -1,5 +1,6 @@
 export { speak, VOICES, DEFAULT_VOICE, resolveVoice } from "./tools/speak.mjs";
 export { transcribe } from "./tools/transcribe.mjs";
+export { upscale } from "./tools/upscale.mjs";
 export { cutout } from "./tools/cutout.mjs";
 export { cleanAudio } from "./tools/clean-audio.mjs";
 export { extractText, redact } from "./tools/ocr-redact.mjs";

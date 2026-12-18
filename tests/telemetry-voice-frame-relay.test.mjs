@@ -131,14 +131,63 @@ test("the frame scrubs self-timed records and its missing WebGPU note never fail
   await outer.run(voice);
 
   const errors = log.errors();
-  const webgpu = errors.find(e => e.fields.err_code === "webgpu_unavailable");
-  assert.ok(webgpu, "the frame's WebGPU check reaches the outer page");
-  assert.equal(webgpu.action, "model_session");
+  assert.equal(errors.some(e => e.fields.err_code === "webgpu_unavailable"), false,
+    "missing WebGPU is a capability fallback, not td_error");
+  const webgpu = log.loads().find(e => e.action === "fallback" && e.fields.err_code === "webgpu_unavailable");
+  assert.ok(webgpu, "the frame's WebGPU fallback note reaches the outer page");
+  assert.equal(webgpu.fields.backend, "wasm");
   assert.equal(webgpu.fields.fallback, true);
+  assert.equal(webgpu.fields.err_name, "NotSupportedError");
   const script = errors.find(e => e.action === "script");
   assert.ok(script, "a self-timed record from the frame is forwarded");
   assert.equal(script.fields.model_id, "kitten");
   assert.equal(script.fields.err_code, "module_load_failed");
   assert.equal(log.loads().some(e => e.action === "failed"), false);
   assert.doesNotMatch(JSON.stringify(log.entries), PRIVATE);
+});
+
+test("the frame's ready note tells the outer page which Kokoro file served the model", async t => {
+  const log = capture(t);
+  const { outer } = await page(t, (worker) => {
+    worker.reply({ progress: { phase: "ready", gpu: false, transfer_kb: 32000, compact: "used" } });
+    worker.reply({ result: { audio: new Float32Array(4), peaks: new Float32Array(2), sampleRate: 24000 } });
+  });
+  outer.setSmallModel(true);
+  await outer.run(voice);
+
+  const ready = log.loads().filter(e => e.action === "ready");
+  assert.equal(ready.length, 1, "one ready per load");
+  assert.equal(ready[0].fields.compact, "used");
+  assert.equal(ready[0].fields.cache, false);
+  // A later warm run takes the outcome from the engine.
+  assert.equal(outer.compact, "used");
+});
+
+test("the outer page drops a compact value outside the fixed list", async t => {
+  const log = capture(t);
+  const { outer } = await page(t, (worker) => {
+    worker.reply({ progress: { phase: "ready", gpu: false, compact: "https://models.example/private" } });
+    worker.reply({ result: { audio: new Float32Array(4), peaks: new Float32Array(2), sampleRate: 24000 } });
+  });
+  outer.setSmallModel(true);
+  await outer.run(voice);
+  const ready = log.loads().find(e => e.action === "ready");
+  assert.ok(ready);
+  assert.equal(ready.fields.compact, undefined);
+  assert.equal(outer.compact, undefined);
+  assert.doesNotMatch(JSON.stringify(log.entries), PRIVATE);
+});
+
+test("a download host switch inside the speech frame reaches the outer ready mark with its reason", async t => {
+  const log = capture(t);
+  const { outer } = await page(t, (worker) => {
+    worker.reply({ progress: { phase: "ready", gpu: false, transfer_kb: 900, mirror_fallback: true, fallback_reason: "mirror_http_5xx" } });
+    worker.reply({ result: { audio: new Float32Array(4), peaks: new Float32Array(2), sampleRate: 24000 } });
+  });
+  outer.setSmallModel(true);
+  await outer.run(voice);
+  const ready = log.loads().find(e => e.action === "ready");
+  assert.ok(ready, "the outer page records the frame's ready mark");
+  assert.equal(ready.fields.mirror_fallback, true);
+  assert.equal(ready.fields.fallback_reason, "mirror_http_5xx");
 });

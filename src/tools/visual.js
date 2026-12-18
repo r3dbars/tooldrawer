@@ -5,6 +5,7 @@ import { visualWorker, sources } from "./visual-model.js";
 import { corners, rectify, watchCorners, watchFinish, boardFailed } from "./board.js";
 import { claim, keep, prepare } from "./warm.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
+import { classifyError, sessionReason } from "../telemetry/vocab.js";
 
 const note = (text) => el("span", "note", text);
 // The message stays the person's guidance. err.code is a fixed reason for diagnostics.
@@ -50,10 +51,12 @@ export function watchLoad(worker, id) {
             timer = modelTimer(model_id, { backend: BACKEND, attempt: Math.min(10, ++attempt) });
             ready = false;
           }
-          if (data.load === "session_created") setBackend(BACKEND);
+          if (data.load === "session_created") setBackend(BACKEND, undefined, id);
           if (data.load === "ready") ready = true;
           last = data.load;
-          timer?.mark(data.load, { tool: id, bytes_mb: data.bytes_mb });
+          // A fallback names why the preferred session failed, from its fixed code.
+          const why = data.load === "fallback" ? { fallback: true, fallback_reason: sessionReason(classifyError(data.cause)) } : {};
+          timer?.mark(data.load, { tool: id, bytes_mb: data.bytes_mb, ...why });
         } else if (data?.fail) {
           const { stage, ...err } = data.fail;
           if (timer && !ready && stage !== "model_infer") timer.fail(err, stage, { tool: id });

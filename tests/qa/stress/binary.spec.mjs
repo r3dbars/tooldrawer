@@ -26,7 +26,7 @@ test("@mcp @embedded @clean-audio without downloadFile offers a browser link and
       if (method === "ui/notifications/initialized") {
         event.source.postMessage({ jsonrpc: "2.0", method: "ui/notifications/tool-result", params: tool }, "*");
       }
-      if (["ui/download-file", "ui/message", "ui/update-model-context", "ui/open-link", "tools/call"].includes(method))
+      if (["ui/download-file", "ui/message", "ui/update-model-context", "ui/open-link", "tools/call"].includes(method) && !params?._meta?.["tooldrawer/run-outcome"])
         window.hostActions.push(method);
       if (id == null) return;
       const result = method === "ui/initialize" ? {

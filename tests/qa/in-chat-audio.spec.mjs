@@ -18,7 +18,7 @@ test("@site @transcribe @voice switching homepage players pauses the previous pa
   await voice.click();
   await expect(voice).toHaveAccessibleName("Pause");
   await expect(recording).toHaveAccessibleName("Play recording", { timeout: 1500 });
-  await rail.getByRole("link", { name: "Transcribe" }).click();
+  await rail.getByRole("link", { name: "Speech to Text" }).click();
   await shows(1);
   await recording.click();
   await expect(recording).toHaveAccessibleName("Pause recording");

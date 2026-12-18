@@ -15,7 +15,7 @@ test("@transcribe dropping story.mp4 on Voice opens Transcribe and exports the t
     return transfer;
   }, story);
   await reader.dispatchEvent("dragenter", { dataTransfer });
-  await expect(page.locator("#dropzone h3")).toHaveText("Drop to open in Transcribe");
+  await expect(page.locator("#dropzone h3")).toHaveText("Drop to open in Speech to Text");
   await reader.dispatchEvent("dragover", { dataTransfer });
   await reader.dispatchEvent("drop", { dataTransfer });
   await dataTransfer.dispose();

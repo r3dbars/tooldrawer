@@ -1,6 +1,26 @@
 # ToolDrawer CLI & Local MCP for Coding Agents
 
-`tooldrawer` gives coding agents nine published media and document tools in one package: Text to Speech, Speech to Text, Background Remover, Clean Audio, OCR, Redact, YouTube Transcripts, Convert Image, and Image Info. Models download once from ToolDrawer's zero-egress R2 mirror, verify against SHA-256 hashes, and run on your machine with no account and no API key.
+ToolDrawer 0.6.0 runs all six homepage tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
+
+`upscale` needs 0.6.0 or later. 0.5.2 has every other command here. Check with `npx -y tooldrawer --version`; `npx` can reuse an older cached copy, so pin `npx -y tooldrawer@latest` if the version is old.
+
+Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
+
+```sh
+npx -y tooldrawer speak "The red kite sailed over the dunes." -o voiceover.wav --json
+npx -y tooldrawer transcribe voiceover.wav --json
+```
+
+| Homepage | CLI | Local MCP | Claude and ChatGPT via `/mcp` |
+| --- | --- | --- | --- |
+| Text to Speech | `speak` | `speak` | `read_aloud` |
+| Speech to Text | `transcribe` | `transcribe` | `transcribe_audio` |
+| Background Remover | `cutout` | `cutout` | `cutout` |
+| Audio Enhancer | `clean-audio` | `clean_audio` | `clean_audio` |
+| Image Upscaler | `upscale` | `upscale` | `upscale` |
+| YouTube Transcript | `youtube` | `youtube_transcript` | `youtube_transcript` |
+
+For a persistent agent such as OpenClaw, install the package on the machine that can read the files. Use the local stdio server there. The hosted connector opens a panel or returns a browser link.
 
 ## Four ways agents use ToolDrawer
 
@@ -15,11 +35,13 @@ Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce,
 
 > Check the public release with `npm view tooldrawer version`. Use the [local checkout command](#running-from-a-local-checkout) to test changes before publication.
 
-The checkout also provides `convert-image` (`convert_image` in MCP) and `image-info` (`image_info`). Use the checkout for these commands until npm lists them. The first creates a new image without embedded metadata by default. The second flags private metadata without printing its values.
+`convert-image` (`convert_image` in MCP) and `image-info` (`image_info`) need version 0.5.0 or later. The first creates a new image without embedded metadata by default. The second flags private metadata without printing its values.
 
 ## Setup for coding agents (local stdio MCP)
 
 Requires Node.js 20.10 or later.
+
+**Linux x64 installs:** `onnxruntime-node` runs a postinstall script there that downloads CUDA libraries from NuGet. ToolDrawer only uses the CPU, so the download is wasted, and the install can fail when NuGet is unreachable. Set `ONNXRUNTIME_NODE_INSTALL=skip` to skip it, for example `ONNXRUNTIME_NODE_INSTALL=skip npx -y tooldrawer --version`. The CPU binaries ship inside the package. macOS, Windows and Linux arm64 download nothing at install.
 
 ### Claude Code
 
@@ -76,9 +98,31 @@ Then replace `npx -y tooldrawer mcp` with:
 node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
 ```
 
+### Running in Docker
+
+The root `Dockerfile` builds the stdio server from `packages/tooldrawer` on `node:24-slim`. MCP directories such as Glama build it to inspect the server. It installs production dependencies with `--ignore-scripts`, holds no model weights and fetches none while building or starting, so `initialize` and `tools/list` answer offline. Models download on first use into `/home/node/.cache/tooldrawer`. ffmpeg and Poppler are not included.
+
+```sh
+docker build -t tooldrawer .
+docker run -i --rm -v "$PWD:/work" -w /work -e TD_SPEECH_DIR=/work \
+  -v tooldrawer-models:/home/node/.cache/tooldrawer tooldrawer
+```
+
+`tests/docker-image.test.mjs` checks the Dockerfile, `.dockerignore` and `glama.json` without Docker. If you change what the package publishes, update the `COPY` lines and `.dockerignore` together.
+
 New CLI tools go in `packages/tooldrawer`.
 
-> If you only want remote tool discovery and browser handoff links instead of local execution, connect the hosted Streamable HTTP endpoint `https://tooldrawer.app/mcp` (for example `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`).
+### Hosted server instead
+
+If you only want remote tool discovery and browser handoff links instead of local execution, connect the hosted Streamable HTTP endpoint `https://tooldrawer.app/mcp`:
+
+```sh
+claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp
+codex mcp add tooldrawer --url https://tooldrawer.app/mcp
+gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
+```
+
+The six `mcp add` commands on this page were run on December 18, 2026 with Claude Code 2.1.352, codex-cli 0.178.0 and Gemini CLI 0.74.1, each against a scratch home folder. Each wrote the expected entry, and Claude Code reported the hosted server as connected.
 
 ## CLI contract and discovery
 
@@ -91,7 +135,10 @@ tooldrawer list --json
 tooldrawer schema
 tooldrawer schema speak
 tooldrawer cache status --json
+tooldrawer doctor --json
 ```
+
+`tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.10 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
 
 Exit codes:
 
@@ -107,9 +154,24 @@ Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hi
 
 No command replaces an existing output file unless you pass `--overwrite` (MCP: `overwrite: true`); otherwise it exits `2`, in most cases before doing the work. No command writes over its own input file, even through a symlink or hard link.
 
-## The 6 local apps (7 MCP tools)
+Commands that use model files add two fields to their `--json` result, including `cache prepare`:
 
-The published stdio MCP server exposes nine tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
+- `source`: where the largest model file came from. `cache` (already verified on disk), `compact-cache` (a decoded compact file on disk), `compact` (the compact file just downloaded and decoded) or `network` (the full file just downloaded).
+- `fallbacks`: each switch from one download path to the next, as `{ "from", "to", "reason" }`. `from` and `to` are `compact`, `mirror_gzip`, `mirror` or `origin`. `reason` is a fixed label from the shared list in `src/shared/fallback.js`, such as `mirror_http_5xx`, `mirror_network`, `mirror_timeout`, `hash_mismatch`, `size_mismatch`, `decompress_failed` or `decode_failed`. An empty list means the first path worked.
+
+```json
+{ "ok": true, "path": "subject.png", "source": "network", "fallbacks": [{ "from": "mirror_gzip", "to": "mirror", "reason": "mirror_http_5xx" }] }
+```
+
+When every path fails, the error result keeps the earlier reasons in `fallbacks` and in `error.details.fallbacks`. Commands that use no model files (`convert-image`, `image-info`, `youtube`, `clean-audio`) add neither field.
+
+An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`, `extract`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`.
+
+Every tool command accepts `--offline`. It stops model downloads. `clean-audio`, `convert-image` and `image-info` never download anything. `youtube --offline` refuses URL lookups with `network_error` (exit `3`) and still parses pasted captions.
+
+## Local tools
+
+The published stdio server exposes ten tools including `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
@@ -284,23 +346,42 @@ tooldrawer youtube "https://youtu.be/<video-id>" --format srt -o captions.srt --
 }
 ```
 
+### 7. Convert Image and Image Info — `convert-image` / `image-info` (sharp)
+
+Convert, resize and strip private metadata into a new file, or list which private metadata an image carries without printing the values. Neither downloads a model.
+
+```sh
+tooldrawer convert-image photo.jpg --format webp --width 1600 -o photo.webp --json
+tooldrawer image-info photo.jpg --json
+```
+
+### 8. Image Upscaler — `upscale` (0.6.0 or later)
+
+Choose a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. Check the resulting PNG against the original. The default is 3× with transparency preserved. Set `--width` to export a smaller version and `--detail` from 0 to 100 to change the enhancement (default 50).
+
+```sh
+npx -y tooldrawer upscale photo.jpg -o enlarged.png --json
+npx -y tooldrawer cache prepare upscale
+npx -y tooldrawer upscale photo.jpg --detail 75 --offline
+```
+
 ## Model caching and SHA-256 verification
 
-Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `cutout`, `ocr` or `redact` by name. Clean Audio uses a bundled runtime. Fetching YouTube captions requires a connection. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
+Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `upscale`, `cutout`, `ocr` or `redact` by name. Clean Audio uses a bundled runtime. Fetching YouTube captions requires a connection. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
 
 Local processes with the same cache directory take turns downloading each missing model. Each reader verifies the bytes. A cancelled waiter leaves the active download alone. A crashed owner can leave a lock for up to 90 seconds. Cache status and clearing cover files named by the current manifest. Unrelated files, old revisions, in-progress downloads and other cache directories stay in place. Finish current commands before clearing to avoid repopulating the cache.
 
 
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
 - **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
-- **Zero-egress R2 mirror**: missing weights download only from `https://models.tooldrawer.app/v1/<sha256>.bin(.gz)` (`MODEL_ORIGIN` in `packages/tooldrawer/src/core/assets.mjs`). There is no other upstream fallback. The pinned manifest is `packages/tooldrawer/src/shared/model-files.json`, a synced copy of the web app's `src/tools/model-files.json`. Every file's byte size and SHA-256 digest are verified before being atomically written to cache and loaded into ONNX Runtime or Tesseract.
+- **Model sources**. Mirrored files come from `models.tooldrawer.app` and use the shared `src/tools/model-files.json` manifest. Image Upscaler uses the same pinned 240 KB Hugging Face model as the browser. Its separate `packages/tooldrawer/src/core/origin-models.json` pin is generated by `npm run add-model` with `--manifest` because the file has no R2 mirror. Check it with `npm run add-model -- --check --manifest packages/tooldrawer/src/core/origin-models.json`. Downloads must pass byte count and SHA-256 verification before caching and use.
 - **Offline runs**: pass `--offline` once weights are cached to guarantee zero network requests.
 - **Inspect or clear cache**: `tooldrawer cache status --json` (and `tooldrawer cache clear`).
 
 ## Privacy
 
-- **Zero uploads**: audio, images, and pasted text stay on your machine during `speak`, `transcribe`, `cutout`, `clean-audio`, `ocr`, `redact`, and pasted `youtube` runs.
-- **No accounts, keys, or telemetry**: the CLI and stdio MCP server send no analytics and require no login.
+- **Zero uploads**: audio, images, and pasted text stay on your machine during `speak`, `transcribe`, `upscale`, `cutout`, `clean-audio`, `ocr`, `redact`, and pasted `youtube` runs.
+- **No accounts, keys, or telemetry**: the CLI and stdio MCP server send no analytics and require no login. `tooldrawer doctor` makes two plain requests, a `HEAD` to the model host and a `GET` of `/api/status`. It sends no data and `--offline` skips both.
 - **Safe file handling**: outputs are written atomically with `0600` permissions; `redact` rasterizes masked images and strips EXIF/metadata (`metadataStripped: true`).
 - **YouTube URL lookup**: only the 11-character video ID is requested from YouTube when fetching public captions; use `--paste-file` / `paste` for completely offline parsing.
 
@@ -317,11 +398,11 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 | `src/cli.mjs` | One `case` per command in `runCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
 | `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference`. Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
-| `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `errors.mjs` (exit codes), `io.mjs` (atomic `0600` writes), `model-lock.mjs`. |
+| `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `doctor.mjs` (`tooldrawer doctor` checks), `errors.mjs` (exit codes), `io.mjs` (atomic `0600` writes), `model-lock.mjs`. |
 | `src/shared/` | Byte-for-byte copies of web app files. Never edit them here. |
 | `src/index.mjs` | Programmatic exports. |
 
-The CLI shares code and models with the web app only through `src/shared/`. `scripts/sync-cli-shared.mjs` lists each pair (`SHARED_FILES`) and copies them. That includes `src/tools/model-files.json`, so the CLI downloads the same hashed R2 objects as the browser. Inference code (ONNX Runtime Node, sharp, Tesseract.js) is separate from the browser code.
+The CLI shares code and mirrored models with the web app through `src/shared/`. `scripts/sync-cli-shared.mjs` lists each pair (`SHARED_FILES`) and copies them. That includes `src/tools/model-files.json`, so the CLI downloads the same hashed R2 objects as the browser. Inference code (ONNX Runtime Node, sharp, Tesseract.js) is separate from the browser code.
 
 ### Add a tool to the CLI and stdio MCP
 
@@ -330,10 +411,10 @@ The CLI shares code and models with the web app only through `src/shared/`. `scr
 3. **Write `src/tools/<tool>.mjs`.** Load weights only with `fetchAsset(modelKey, fileName, { offline, onProgress, signal })`. Write output with `atomicWriteFile`. Throw `inputError`, `networkError` or `unsupportedError` from `src/core/errors.mjs` so exit codes stay right. Never upload user input.
 4. **Add the catalog entry** to `LOCAL_TOOLS` in `src/catalog.mjs`. Set `cliName` (kebab-case) and `mcpName` (snake_case). Write `jsonSchema.input` and `jsonSchema.output`.
 5. **Add the CLI command.** In `src/cli.mjs` add a `case` to the `switch` in `runCli` (copy `cutout`), a `COMMAND_HELP` entry, and a `COMMAND_ALIASES` entry if the MCP name differs. Import the tool lazily inside the `case`. Support `--json`, `--quiet`, `--offline` and `-o`.
-6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Wrap model calls in `enqueueInference`. Pick `WRITE_LOCAL_ANNOTATIONS`, `READ_LOCAL_ANNOTATIONS` or `READ_NETWORK_ANNOTATIONS`.
+6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Wrap model calls in `enqueueInference`. Pick `WRITE_LOCAL_ANNOTATIONS` for any tool with an `outputPath` (it replaces a file there, so it is destructive), `READ_LOCAL_ANNOTATIONS` only when the tool writes nothing, or `WRITE_NETWORK_ANNOTATIONS` when it reaches a public site. Override `idempotentHint: false` if each call makes a new file. Write the description as: purpose; `Use it` for when; `Not for` with the sibling tool to use instead; what downloads or leaves the machine; and what it `Returns`. `test/mcp-quality.test.mjs` enforces this for every listed tool.
 7. **Let people prepare it offline.** Add the model files to `targets` in `src/core/prepare.mjs` and the tool name to its error text and the `cache` help.
 8. **Export it** from `src/index.mjs`.
-9. **Update the counts and lists.** `mcp` help in `src/cli.mjs` and the catalog header say "9 tools". Also update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
+9. **Update the counts and lists.** Help uses the catalog count. Update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
 10. **Wire headless discovery.** Add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md`. No test checks `localCli`, so run the command it names yourself.
 11. **Test with real output.** Add an end-to-end case to `test/e2e.test.mjs` that checks the file itself (audio length, pixels, text), not only `ok: true`. Run the commands below.
 
@@ -344,6 +425,7 @@ npm ci --prefix packages/tooldrawer                  # package deps (separate fr
 node scripts/sync-cli-shared.mjs --check             # shared files match the web app
 node --test packages/tooldrawer/test/cli.test.mjs    # CLI contract, no model downloads
 node --test packages/tooldrawer/test/cache.test.mjs  # cache and lock logic, mocked fetch
+node --test packages/tooldrawer/test/mcp-quality.test.mjs  # tool definitions and annotations, network blocked
 npm test --prefix packages/tooldrawer                # all suites; e2e and mcp-stdio download ~90 MB of models
 ```
 
@@ -355,6 +437,9 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | --- | --- |
 | `src/shared/` matches the web files | `node scripts/sync-cli-shared.mjs --check`. **Not** in `npm run check` or release. Run it yourself. |
 | MCP schema matches the catalog | `test/mcp-stdio.test.mjs` (keys, required, min, max, enum). Not in `npm run check`. |
+| Every MCP tool states purpose, when to use it and not, side effects and return value, with explicit, accurate annotations; `tools/list` downloads nothing | `test/mcp-quality.test.mjs`. Not in `npm run check`; `npm run check:fast` runs it for package changes. |
+| Every MCP tool scores at least 4.5 of 5 on the directory rubric and near siblings (such as `convert_image` and `image_info`) point to each other with "(use <tool>)" | `test/mcp-quality.test.mjs` with the hosted grader in `scripts/tool-grade`; `npm run tools:grade -- --server local -v` explains each score ([tool grading](tool-grading.md)). |
+| The Docker image installs the package, runs `tooldrawer mcp` as a non-root user and fetches no models | `tests/docker-image.test.mjs`, part of `npm run check`. No test builds the image. |
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. Not in `npm run check`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |

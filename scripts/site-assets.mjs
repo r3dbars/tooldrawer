@@ -108,15 +108,13 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
   const inChatDrawerCss = minifyCss(readPublic("in-chat/drawer.css"));
   const inChatDrawerCssVersion = sha12(inChatDrawerCss);
 
-  // Split monochrome tool symbols: inline only the 9 symbols used by Tumble and featured shortcuts;
-  // serve the remaining 35 symbols + full 44-tool catalog lazily when the visitor opens Search.
+  // All six search icons are already inline for the homepage shortcuts.
   const allSymbols = Object.entries(JSON.parse(read("icons.json"))).map(([id, svg]) => [
     id,
     svg.replace("<svg ", '<symbol id="tool-' + id + '" ').replace('width="18" height="18"', "").replace("</svg>", "</symbol>"),
   ]);
   const initialSymbols = allSymbols.filter(([id]) => INITIAL_SYMBOL_IDS.has(id)).map(([, s]) => s).join("");
-  const extraSymbols = allSymbols.filter(([id]) => !INITIAL_SYMBOL_IDS.has(id)).map(([, s]) => s).join("");
-  const inChatSearchDataJs = `export const tools=${JSON.stringify(siteTools)};export const symbols=${JSON.stringify(extraSymbols)};`;
+  const inChatSearchDataJs = `export const tools=${JSON.stringify(siteTools)};`;
   const inChatSearchDataVersion = sha12(inChatSearchDataJs);
 
   const name = css("mark");
@@ -166,7 +164,11 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
 
   return {
     body, signature, name, chat, search: await bundle("chat-search.js"),
-    rank: (await minify(read("rank.client.js").replace("export function rank", "function rank"))).code,
+    // The /tools page runs rank() as a classic script: inline its one import first.
+    rank: (await minify(
+      fs.readFileSync(path.join(root, "src/tools/search-boundary.js"), "utf8").replace("export function", "function") +
+      read("rank.client.js").replace(/^import .*$/m, "").replace("export function rank", "function rank")
+    )).code,
     client: await bundle("home.client.js"),
     pagesClient,
     pagesJsVersion,

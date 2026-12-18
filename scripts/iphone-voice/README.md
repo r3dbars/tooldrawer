@@ -50,3 +50,27 @@ After a rebuild, ask for a **new** card. A previously rendered card can referenc
 Use `node scripts/iphone-voice/article.mjs --integrated --diagnostics` after building the UI. Sharing still requires approval. Treat the random link as private. Ask for a new `read_river_article` result. Confirm **River test · Card diagnostics · on** above the article, tap Play and then pause and resume. The test opens this section automatically. Basic diagnostics start automatically unless a privacy signal is present. Request a fresh card if the 30-minute reporting ticket expires.
 
 This mode replaces the usual trial observer. It sends the signed reports only to the local test server, using the production validator with vendor forwarding disabled. Check `dist/grok-article/events.jsonl` for a diagnostics status of 202 and accepted playback actions. A tools/call entry alone only proves a request. The test also places a backup ticket in the temporary HTML. The ticket-source label shows whether the result or resource supplied it. Production HTML remains content-addressed and does not include a per-request ticket. The test saves coarse origin and device categories, status, fixed action labels, rounded hardware bands, playback positions, speeds and timing measurements. It never logs ticket values or speech input. Local success cannot confirm PostHog ingestion.
+
+### Progressive Q8 trial
+
+After building, run `node scripts/iphone-voice/article.mjs --integrated --diagnostics --early`.
+The temporary connector offers only `read_kite_early` with no inputs. It opens the
+regular player with Michael and “The red kite flew home.” The signed audit ticket
+selects the progressive transfer only on a workerless, opaque iPhone voice card.
+The normal connector keeps its existing model. When sharing is explicitly approved,
+add `--share` and use a free Funnel port 10000. The random URL expires after two
+hours. Remove the connector and stop the server when finished.
+
+The trial verifies the existing compact object in 512 KiB slices from a single
+request. To regenerate the checksums, run `node scripts/iphone-voice/pin-early.mjs`
+with the compact object in `dist/qa-models`, or pass its path. The generator checks
+the full file against the manifest before writing any pins. While one slice is
+being verified, the next can download. Verified tensors decode in order while
+the graph runs. The complete decoded hash must pass before reuse or playback.
+
+Use a fresh card for each measurement. Confirm the player advances and listen
+for the singular “kite”. Check the local diagnostic log for `compact=used` on
+the ready event, a roughly 35 MB fetch and `ttfv_ms` on first audio. Load and
+inference now overlap, so their timings cannot be added. Record failures and
+original-model fallbacks separately. Keep simulated and physical runs in separate
+logs. The iPhone label comes from the user agent and is insufficient by itself.

@@ -1,3 +1,4 @@
+import { encodeWav } from "../src/tools/encode-wav.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -34,10 +35,19 @@ const answers = (...items) => async () => {
 test("each manual target needs its own observed inline results and excludes raw input", async () => {
   assert.throws(() => target("grokbuild", "mac"));
   assert.throws(() => target("claude", "desktop"));
+  const pcm = Int16Array.from({length: 24000}, (_, i) => 5000 * Math.sin(i / 12));
+  const bytes = Buffer.from(await encodeWav([pcm], 24000).arrayBuffer());
   for (const client of Object.keys(clients)) for (const surface of surfaces) {
-    const record = await interview(client, surface, answers("yes", "private example", "yes", "inline",
-      "inline", "yes", "yes", "inline", "My fellow Americans, ask what you can do for your country", "yes", "yes"));
+    const record = await interview(client, surface, answers("yes", "yes", "1.2.3", "yes", "inline",
+      "inline", "yes", "host", "yes", "private example", "inline",
+      "And so, my fellow Americans: ask not what your country can do for you — ask what you can do for your country.",
+      "yes", "yes"), async () => bytes);
     assert.equal(outcome(record), "passed");
+    assert.equal(record.wav.seconds, 1);
+    assert.equal(outcome({ ...record, route: "browser" }), "fallback");
+    assert.equal(outcome({ ...record, route: "unavailable" }), "blocked");
+    assert.equal(outcome({ ...record, version: "unknown" }), "partial");
+    assert.equal(outcome({ ...record, wav: undefined }), "partial");
     assert.doesNotMatch(JSON.stringify(record), /private example|americans/i);
     assert.equal(outcome({ ...record, voice: "browser" }), "fallback");
     assert.equal(outcome({ ...record, playback: "unknown" }), "partial");
@@ -48,8 +58,12 @@ test("each manual target needs its own observed inline results and excludes raw 
 
 test("blocked setup and an incorrect transcript cannot pass", async () => {
   assert.equal(outcome(await interview("grokbot", "iphone", answers("blocked"))), "blocked");
-  const r = await interview("claude", "mac", answers("yes", "1.2", "yes", "inline", "inline",
-    "yes", "yes", "inline", "unrelated text", "yes", "yes"));
+  for (const answer of ["no", "unknown"])
+    assert.equal(outcome(await interview("chatgpt", "web", answers("yes", answer))), "blocked");
+  const r = await interview("claude", "mac", answers("yes", "yes", "1.2", "yes", "inline", "inline",
+    "yes", "host", "yes", "file", "inline", "my fellow americans your country", "yes", "yes"),
+    async () => Buffer.alloc(1024));
+  assert.equal(r.export, "no");
   assert.equal(outcome(r), "failed");
   assert.equal(r.sample, "no");
 });
@@ -61,5 +75,5 @@ test("status isolates releases, clients and devices and never borrows a simulati
   for (const change of [{ method: "simulation" }, { sha: "b" }, { surface: "mac" }, { client: "claude" }, { endpoint: "local" }]) {
     assert.equal(latest([{ ...recent, ...change }], "a", "grokbot", "windows"), undefined);
   }
-  assert.equal(latest([recent, r], "a", "grokbot", "windows"), recent);
+  assert.equal(latest([null, { ...r, checkedAt:"2099-01-01T00:00:00Z" }, recent, r], "a", "grokbot", "windows"), recent);
 });

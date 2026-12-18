@@ -71,6 +71,14 @@ test("a drawer lands in every contract list and --remove restores each file byte
     for (const file of ["src/tools/paper-lantern.js", "art/tools/paper-lantern.svgfrag", "tests/qa/paper-lantern.spec.mjs"])
       assert.match(read(root, file), /TODO\(new-tool paper-lantern\)/, file);
     assert.match(read(root, "art/tools/paper-lantern.svgfrag"), /url\(#accent\)/);
+    // A quality metric slot that fails tests/tool-quality.test.mjs until it is filled.
+    const { TOOL_METRICS } = await import(join(root, "scripts/bench/tool-metrics.mjs"));
+    assert.deepEqual(TOOL_METRICS["paper-lantern"], { todo: true, tasks: [],
+      reference: "scripts/bench/references/paper-lantern.json", thresholds: {} });
+    const stub = JSON.parse(read(root, "scripts/bench/references/paper-lantern.json"));
+    assert.match(stub.todo, /TODO\(new-tool paper-lantern\)/);
+    assert.deepEqual(stub.cases, []);
+    assert.match(made.out, /scripts\/bench\/tool-metrics\.mjs:\d+ +TODO\(new-tool paper-lantern\)/);
 
     // A second run must refuse rather than insert twice.
     assert.match(run(root, drawer).out, /already used in src\/tools\/drawers\.js/);
@@ -80,7 +88,8 @@ test("a drawer lands in every contract list and --remove restores each file byte
     const gone = run(root, ["paper-lantern", "--remove"]);
     assert.equal(gone.status, 0, gone.out);
     assert.deepEqual(snapshot(root), before);
-    for (const file of ["src/tools/paper-lantern.js", "tests/qa/paper-lantern.spec.mjs", "public/art/paper-lantern.webp"])
+    for (const file of ["src/tools/paper-lantern.js", "tests/qa/paper-lantern.spec.mjs", "public/art/paper-lantern.webp",
+      "scripts/bench/references/paper-lantern.json"])
       assert.equal(existsSync(join(root, file)), false, file);
   } finally {
     rmSync(root, { recursive: true, force: true });

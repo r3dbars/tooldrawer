@@ -4,8 +4,10 @@ import { report, check, ordered, field, note, downloadBatch, pdfLib, markStage, 
 import { unknownWorkflow } from "./workflow-list.js";
 import { infer } from "./inference.js";
 import { raster, png, scanFiles, release } from "./local-vision.js";
+import { detectTiled, canvasMaker } from "./face-tiles.js";
 import { timeModel } from "./workflow-models.js";
-import { modelTimer, setBackend } from "../ui/metrics.js";
+import { control, modelTimer, setBackend } from "../ui/metrics.js";
+import { modelLabels } from "../telemetry/vocab.js";
 import { claim, keep } from "./warm.js";
 
 // Telemetry (ctl): fixed image_tools.* labels, counts and positions only. Never
@@ -396,8 +398,8 @@ export async function images(ctx, files) {
   } else if (faces) {
     try {
       t(() => {
-        setBackend("wasm");
-        timer = modelTimer("detect", { backend: "wasm" });
+        setBackend("wasm", undefined, ctx.tool.id);
+        timer = modelTimer("detect", { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-vision@0.10.21") });
         timer.mark("start", { tool: ctx.tool.id });
         timer.mark("fetch_start", { tool: ctx.tool.id });
       });
@@ -442,7 +444,7 @@ export async function images(ctx, files) {
         step = "model_infer";
         let found;
         try {
-          found = model.detect(original);
+          found = detectTiled(input => model.detect(input), original, { makeCanvas: canvasMaker });
         } catch (e) {
           modelFailed(e);
           throw e;
@@ -450,7 +452,7 @@ export async function images(ctx, files) {
         if (!inferred) t(() => timer.mark("first_infer", { tool: ctx.tool.id }));
         inferred = true;
         const boxes = found
-          .detections.map(({ boundingBox: b }) => [
+          .map((b) => [
             b.originX - b.width * 0.15,
             b.originY - b.height * 0.2,
             b.width * 1.3,

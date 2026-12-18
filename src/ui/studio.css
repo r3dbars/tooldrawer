@@ -345,6 +345,9 @@ body:not(.standalone) .studio {
   position: relative;
   overflow: hidden;
   border-radius: 13px;
+}
+/* A see-through result shows transparency as a checkerboard: Cutout, and Upscale when the input has alpha. */
+.studio :is(.checker, .enlargement.alpha) {
   background: repeating-conic-gradient(color-mix(in srgb,var(--purple) 14%,var(--card)) 0 25%,var(--field) 0 50%) 0 / 24px 24px;
 }
 .studio .checker img {

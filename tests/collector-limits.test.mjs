@@ -131,3 +131,109 @@ test("an audit mark in the body labels the batch like the probe header and is ne
   assert.equal(headed.reply.headers.get("X-ToolDrawer-Probe"), "audit");
   assert.equal(JSON.parse(headed.sent).batch[0].properties.release, "local");
 });
+
+test("a probe-marked failure reaches Sentry in the audit environment and its receipt reconciles one to one", async t => {
+  const bodies = capture(t);
+  const { reconcileSentry } = await import("../scripts/analytics/sentry-receipts.mjs");
+  const release = "abc1234def";
+  const env = { APP_METRICS: "on", RELEASE_SHA: release, ...PH, SENTRY_DSN: "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1",
+    EVENT_LIMIT: limiter(100), EVENT_IP_LIMIT: limiter(100) };
+  const visit = randomUUID(), run = randomUUID();
+  // Sent as the page closes: no probe header, only the page's own mark.
+  const batch = [
+    event(visit, { probe: "audit" }),
+    event(visit, { event: "error", action: "model_fetch", tool: "voice", err_name: "TypeError", err_code: "http_503", status: 503, probe: "audit" }),
+    event(visit, { event: "run_finished", action: "failed", tool: "voice", run, probe: "audit" }),
+  ];
+  const c = ctx();
+  const reply = await collect(post(batch), env, c);
+  await Promise.all(c.jobs);
+  assert.equal(reply.status, 202);
+  assert.equal(reply.headers.get("X-Accepted-Events"), "3");
+  const sent = bodies.splice(0);
+  assert.doesNotMatch(sent.map(b => b.body).join(""), /"probe"/);
+  const events = sent.filter(b => b.url.includes("posthog")).flatMap(b => JSON.parse(b.body).batch);
+  assert.equal(events.length, 3);
+  for (const e of events) {
+    assert.equal(e.properties.release, "local");
+    assert.equal(e.properties.audit_release, release);
+  }
+  // One Sentry envelope per failure; the page view never goes to Sentry.
+  const rows = sent.filter(b => b.url.includes("sentry")).map(b => {
+    const parts = b.body.split("\n").filter(Boolean).map(line => JSON.parse(line));
+    const item = parts.find(p => "environment" in p);
+    return { event_id: parts[0].event_id, release: item.release, environment: item.environment };
+  });
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.deepEqual([row.release, row.environment], [release, "audit"]);
+
+  const audit = reconcileSentry(events, rows, { environment: "audit" });
+  assert.equal(audit.failures, 2);
+  assert.equal(audit.verified, 2);
+  assert.equal(audit.ok, true);
+  // The same rows never pass as production evidence.
+  assert.equal(reconcileSentry(events, rows).ok, false);
+});
+
+test("a QA run id rides only on audit traffic and reaches PostHog, Sentry and the page", async t => {
+  const bodies = capture(t);
+  const env = { APP_METRICS: "on", RELEASE_SHA: "abc123", ...PH, SENTRY_DSN: "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1",
+    EVENT_LIMIT: limiter(100), EVENT_IP_LIMIT: limiter(100) };
+  const run = "k3j4h5g6f7";
+  const send = async (events, headers) => {
+    const c = ctx();
+    const audit = headers?.["X-ToolDrawer-Probe"] === "audit";
+    const reply = await collect(post(events, undefined, headers), audit ? Object.assign(Object.create(env), { PROBE: "audit" }) : env, c);
+    await Promise.all(c.jobs);
+    const sent = bodies.splice(0);
+    const ph = sent.filter(b => b.url.includes("posthog")).flatMap(b => JSON.parse(b.body).batch);
+    const sentry = sent.filter(b => b.url.includes("sentry")).map(b => b.body.split("\n").filter(Boolean).map(l => JSON.parse(l)).find(p => p.tags).tags);
+    return { reply, ph, sentry };
+  };
+  const failure = visit => event(visit, { event: "error", action: "model_fetch", tool: "voice", err_name: "TypeError", err_code: "http_503", status: 503 });
+  const failed = visit => event(visit, { event: "run_finished", action: "failed", tool: "voice", run: randomUUID() });
+
+  // The runner's header names the run; the reply tells the page.
+  const headed = await send([event(randomUUID()), failure(randomUUID()), failed(randomUUID())],
+    { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run });
+  assert.equal(headed.reply.status, 202);
+  assert.equal(headed.reply.headers.get("X-ToolDrawer-QA-Run"), run);
+  assert.match(headed.reply.headers.get("Access-Control-Expose-Headers"), /X-ToolDrawer-QA-Run/);
+  assert.equal(headed.ph.length, 3);
+  for (const r of headed.ph) assert.deepEqual([r.properties.qa_run, r.properties.release], [run, "local"]);
+  assert.equal(headed.sentry.length, 2);
+  for (const tags of headed.sentry) assert.equal(tags.qa_run, run);
+
+  // A page closing without headers still marks both the probe and its run.
+  const visit = randomUUID();
+  const closing = await send([event(visit, { probe: "audit", qa_run: run }), failed(visit)].map((e, i) => i ? { ...e, probe: "audit", qa_run: run } : e));
+  assert.equal(closing.reply.status, 202);
+  assert.equal(closing.reply.headers.get("X-Accepted-Events"), "2");
+  for (const r of closing.ph) assert.equal(r.properties.qa_run, run);
+  assert.equal(closing.sentry[0].qa_run, run);
+
+  // Never on real traffic: a run header without the audit probe refuses the
+  // request, and a run mark without a probe mark refuses that event.
+  const bare = await send([event(randomUUID())], { "X-ToolDrawer-QA-Run": run });
+  assert.equal(bare.reply.status, 400);
+  assert.equal(bare.ph.length, 0);
+  const unmarked = await send([event(randomUUID(), { qa_run: run }), event(randomUUID())]);
+  assert.equal(unmarked.reply.status, 202);
+  assert.equal(unmarked.reply.headers.get("X-Accepted-Events"), "1");
+  assert.equal(unmarked.ph.length, 1);
+  assert.equal(unmarked.ph[0].properties.qa_run, undefined);
+  assert.equal(unmarked.ph[0].properties.release, "abc123");
+  assert.equal(unmarked.reply.headers.get("X-ToolDrawer-QA-Run"), null);
+
+  // A malformed run is refused even on audit traffic, and is never forwarded.
+  for (const bad of ["Robin Example", "https://example.com/x", "abc", "a1b2c3d4e5-x", "a1b2c3d4e5f6g7"]) {
+    assert.equal((await send([event(randomUUID())], { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": bad })).reply.status, 400, bad);
+    const marked = await send([event(randomUUID(), { probe: "audit", qa_run: bad })]);
+    assert.equal(marked.reply.status, 400, bad);
+    assert.equal(marked.ph.length, 0);
+  }
+  // Basic events keep only basic fields, then get the collector's run.
+  const basic = await send([event(randomUUID(), { basic: true })], { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run });
+  assert.equal(basic.reply.status, 202);
+  assert.equal(basic.ph[0].properties.qa_run, run);
+});
