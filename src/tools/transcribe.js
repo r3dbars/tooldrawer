@@ -169,10 +169,11 @@ export function createTranscribeTool({
   // Bot on iPhone). A phone can still record through its own capture screen,
   // which needs no microphone permission in the card. iOS only offers video
   // capture to web pages; the transcript uses the sound track.
-  const captureInput = $("#tx-capture");
+  let captureInput = $("#tx-capture");
   const phone = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) ||
     (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   if (/iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel") captureInput.accept = "video/*";
+  const canCapture = () => phone && !isStandalone();
   let micBlocked = false;
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
@@ -1007,7 +1008,7 @@ export function createTranscribeTool({
         policy?.allowsFeature?.("microphone") === false) {
       metric("action_taken", "mic_unavailable");
       reportError("record", { name: "NotSupportedError", message: "Microphone recording unavailable", code: "mic_unavailable" }, { tool: toolId });
-      if (phone) return useCapture();
+      if (canCapture()) return useCapture();
       showError("Microphone recording is unavailable in this host. Choose a file instead.");
       return;
     }
@@ -1085,7 +1086,7 @@ export function createTranscribeTool({
       metric("action_taken", err?.name === "NotAllowedError" ? "mic_denied" : "mic_unavailable");
       reportError("record", err?.name === "NotAllowedError"
         ? { name: err.name, message: err.message, code: "mic_denied" } : err, { tool: toolId });
-      if (phone && err?.name === "NotAllowedError") useCapture();
+      if (canCapture() && err?.name === "NotAllowedError") useCapture();
       else showError(err?.name === "NotAllowedError"
         ? "Microphone access blocked. Allow it in your app or browser, or choose a file."
         : "Microphone unavailable. Try again or choose a file.");
@@ -1140,10 +1141,12 @@ export function createTranscribeTool({
   captureInput.onchange = () => {
     const file = captureInput.files?.[0];
     captureInput.value = "";
-    if (file && !container.hidden) {
-      showError("");
-      void transcribe(file, file.name || "recording.mov", "mic");
+    if (!file || container.hidden) return;
+    if (busy || recorder) {
+      showError(busyNote);
+      return;
     }
+    void transcribe(file, file.name || (captureInput.accept === "video/*" ? "recording.mov" : "recording.m4a"), "mic");
   };
   fileInput.oncancel = () => {
     clearTimeout(pickerTimer);
@@ -1271,6 +1274,7 @@ export function createTranscribeTool({
       tabAudio?.cancel?.();
       clearTimeout(pickerTimer);
       fileInput = resetPicker(fileInput);
+      captureInput = resetPicker(captureInput);
       if (errEl.querySelector("a")) showError("");
       // Keep a pending send locked until the host replies or a new recording starts.
       cancelJob();

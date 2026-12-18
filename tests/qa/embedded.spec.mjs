@@ -696,6 +696,41 @@ test("@mcp @transcribe @connectors @mic Grok Bot iPhone records through the phon
   await again;
 });
 
+test("@mcp @transcribe @connectors @mic Grok Bot Android uses audio capture and detaches stale capture on panel switch", async ({ page, request }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (Linux; Android 15; Pixel 9)" });
+    Object.defineProperty(navigator, "platform", { value: "Linux armv8l" });
+  });
+  const { panel } = await openGrokTranscribe(page, request, false, "microphone *");
+  const frame = page.frameLocator("iframe");
+  await panel.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("denied", "NotAllowedError"); };
+    window.oldCapture = document.querySelector("#tx-capture");
+  });
+  expect(await panel.locator("#tx-capture").getAttribute("accept")).toBe("audio/*");
+  expect(await panel.locator("#tx-capture").getAttribute("capture")).toBe("user");
+  const chooser = page.waitForEvent("filechooser");
+  await panel.locator("#tx-recBtn").click();
+  await chooser;
+  await expect(panel.locator("#tx-err")).toHaveText("This chat blocks the microphone, so Record uses your phone's recorder.");
+  // Switching tools detaches the previous capture input and replaces it with a fresh one.
+  await frame.locator("#toolSwitch").click();
+  await frame.locator('[data-tool="voice"]').click();
+  await expect(frame.locator('main[data-panel="voice"]')).toBeVisible();
+  await frame.locator("#toolSwitch").click();
+  await frame.locator('[data-tool="transcribe"]').click();
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate(() => ({
+    detached: !window.oldCapture.isConnected,
+    cleared: window.oldCapture.onchange === null,
+    replaced: document.querySelector("#tx-capture") !== window.oldCapture,
+    accept: document.querySelector("#tx-capture")?.getAttribute("accept"),
+  }))).toEqual({ detached: true, cleared: true, replaced: true, accept: "audio/*" });
+  const again = page.waitForEvent("filechooser");
+  await panel.locator("#tx-recBtn").click();
+  await again;
+});
+
 test("@mcp @transcribe @connectors Grok Bot iPhone transcribes the sample inside the card without a worker", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.addInitScript(() => {
