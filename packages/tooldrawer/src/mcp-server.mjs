@@ -481,7 +481,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
   server.registerTool(
     "clean_audio",
     {
-      title: "Clean Audio",
+      title: "Audio Enhancer",
       description:
         "Denoise a local voice recording with bundled RNNoise WASM and optionally shorten long silent pauses. Exports a 48 kHz mono WAV.",
       inputSchema: z.strictObject({

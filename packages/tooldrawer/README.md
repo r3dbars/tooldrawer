@@ -42,7 +42,7 @@ npx -y tooldrawer transcribe meeting.wav --format srt -o meeting.srt --json
 # 3. Background Remover (transparent, white, dark, or #hex PNG)
 npx -y tooldrawer cutout product.jpg --bg transparent --trim --square 1024 -o cutout.png --json
 
-# 4. Clean Audio (RNNoise denoising + optional pause shortening -> 48 kHz mono WAV)
+# 4. Audio Enhancer (RNNoise denoising + optional pause shortening -> 48 kHz mono WAV)
 npx -y tooldrawer clean-audio noisy.wav --shorten-pauses --keep-ms 450 --min-ms 900 -o clean.wav --json
 
 # 5. OCR & Private Detail Redaction (text, flattened PNG, or flattened PDF)

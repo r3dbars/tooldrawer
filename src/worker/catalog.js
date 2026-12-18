@@ -1,7 +1,7 @@
 import { workflowIntent } from "../tools/workflow-intent.js";
 import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
-import { DRAWERS } from "../tools/drawers.js";
+import { DRAWERS, FORMER_NAMES } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
 // One source of truth for the landing page and the MCP find_tool showcase.
 // Writing rule: plain words, short sentences, and no em dashes anywhere.
@@ -25,7 +25,11 @@ const SEARCH_ALIASES = {
 };
 
 function tool(def) {
-  return Object.freeze({ ...def, tags: Object.freeze([...def.tags, ...(SEARCH_ALIASES[def.id] ?? [])]) });
+  return Object.freeze({
+    ...def,
+    aliases: Object.freeze([...(def.aliases ?? [])]),
+    tags: Object.freeze([...def.tags, ...(SEARCH_ALIASES[def.id] ?? [])]),
+  });
 }
 
 export const TOOLS_CATALOG = Object.freeze([
@@ -49,9 +53,10 @@ export const TOOLS_CATALOG = Object.freeze([
   tool({
     id: "transcribe",
     mcpToolName: "transcribe_audio",
-    name: "Transcribe",
+    name: "Speech to Text",
     art: "transcribe",
-    fullName: "Audio Transcriber",
+    fullName: "Speech to Text",
+    aliases: FORMER_NAMES.transcribe,
     category: "Audio",
     status: "live",
     path: "/transcribe",
@@ -112,6 +117,8 @@ const PHRASES = [
   [/\b(?:speech|audio|video)[\s-]*(?:in)?to[\s-]*(?:text|notes?)\b/g, " stt "],
   [/\bextract\s+(?:an?\s+)?(tables?|receipts?|invoices?)\b/g, " $1 "],
   [/\bout[\s-]*loud\b/g, " aloud "],
+  // "Read it back to me" asks for speech. Keep "back" from brushing "background".
+  [/\bread\b([^.?!]{0,60}?)\bback\s+to\s+me\b/g, " read$1 aloud "],
   [/\bvoice[\s-]*notes?\b/g, " memo "],
   [/\bbackground[\s-]+(?:noise|chatter|hiss)\b/g, " denoise "],
   [/\bno[\s-]*background\b/g, " cutout "],
@@ -293,7 +300,8 @@ export function searchCatalog(query, scope) {
   const base = { query: raw, totalLive: available.length, totalCatalog: scope ? available.length : TOOLS_CATALOG.length };
 
   // An exact MCP name identifies one drawer, even when its words match other tools.
-  const direct = available.find((entry) => entry.mcpToolName === phrase || entry.name.toLowerCase() === phrase);
+  const direct = available.find((entry) => entry.mcpToolName === phrase || entry.name.toLowerCase() === phrase ||
+    entry.aliases.some((alias) => alias.toLowerCase() === phrase));
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [] };
 
   // A job no tool can finish, such as PDF to Word, gets an honest answer
@@ -341,7 +349,7 @@ function toolKeyIndex() {
   if (toolsByKey) return toolsByKey;
   toolsByKey = new Map();
   for (const t of TOOLS_CATALOG) {
-    for (const key of [normalize(t.id), normalize(t.name), t.mcpToolName ? normalize(t.mcpToolName) : ""]) {
+    for (const key of [normalize(t.id), normalize(t.name), t.mcpToolName ? normalize(t.mcpToolName) : "", ...t.aliases.map(normalize)]) {
       if (key && !toolsByKey.has(key)) toolsByKey.set(key, t);
     }
   }

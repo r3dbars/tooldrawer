@@ -437,7 +437,7 @@ export function createTranscribeTool({
 
   function sourceStatus() {
     onStatusHtml?.(!form.hidden ? "<b>YouTube</b> · Online" :
-      engine.ready ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
+      engine.ready ? "Ready on this device" : "Your recording stays on this device");
   }
 
   // Never present the previous video's actions under a new link.
@@ -457,7 +457,7 @@ export function createTranscribeTool({
         resultWrap.hidden = true;
         showError("");
         issue.hidden = true;
-        onStatusHtml?.("<b>Tab audio</b> · Local");
+        onStatusHtml?.("Tab audio stays on this device");
       } else {
         syncResult();
         sourceStatus();
@@ -743,7 +743,7 @@ export function createTranscribeTool({
         setProgress(45 + 55 * shown / totalChunks, totalChunks > 1
           ? `Transcribing · ${shown + 1} of ${totalChunks}`
           : "Transcribing…", "Transcribing");
-        onStatusHtml?.(`<b>Moonshine</b> · ${shown + 1}/${totalChunks}`);
+        onStatusHtml?.(`<b>Transcribing</b> · ${shown + 1}/${totalChunks}`);
       };
       const flush = () => {
         for (; texts[shown] !== undefined; shown++) {
@@ -814,7 +814,7 @@ export function createTranscribeTool({
                 // A card without Web Crypto checks the download natively, with no byte counts.
                 setProgress(8 + Math.min(35, mb), mb ? `Loading speech model · ${mb} MB` : event.phase === "buffered-download"
                   ? "Loading speech model…" : "Preparing transcription…", "Loading speech model");
-                onStatusHtml?.("<b>Moonshine</b> · Loading");
+                onStatusHtml?.("<b>Loading</b> · speech model");
               }
             } : undefined);
           } catch (error) {
@@ -916,7 +916,7 @@ export function createTranscribeTool({
       if (job === current) {
         job = null;
         setBusy(false);
-        onStatusHtml?.("<b>Moonshine</b> · Local");
+        onStatusHtml?.("Your recording stays on this device");
       }
     }
   }

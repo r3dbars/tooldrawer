@@ -1,6 +1,15 @@
 import { workflows } from "./workflow-list.js";
+// Names a tool used before it took its current one. Saved prompts, host
+// payloads and searches can still use them, so they keep resolving.
+export const FORMER_NAMES = Object.freeze({
+  transcribe: ["Transcribe", "Audio Transcriber"],
+  "clean-audio": ["Clean Audio"],
+  cutout: ["Cutout"],
+  upscale: ["Photo Upscaler"],
+});
 // Shared by the website, MCP discovery, and the in-app switcher.
 function drawer(id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats) {
+  const aliases = FORMER_NAMES[id] || [];
   return {
     id,
     name,
@@ -13,7 +22,8 @@ function drawer(id, name, category, model, tagline, keywords, examplePrompt, acc
     accept,
     pick,
     formats,
-    tags: keywords.split(" "),
+    tags: [...keywords.split(" "), ...aliases.map(a => a.toLowerCase())],
+    aliases,
     status: "live",
     mcpToolName: id.replaceAll("-", "_"),
     art: id,
@@ -37,7 +47,7 @@ export const DRAWERS = [
   ),
   drawer(
     "clean-audio",
-    "Clean Audio",
+    "Audio Enhancer",
     "Audio",
     "RNNoise",
     "Reduce background noise in a recording.",
@@ -49,7 +59,7 @@ export const DRAWERS = [
   ),
   drawer(
     "cutout",
-    "Cutout",
+    "Background Remover",
     "Images",
     "OR-MBG",
     "Remove the background and save a transparent PNG.",
@@ -194,7 +204,7 @@ export const DRAWERS = [
   {
     ...drawer(
       "upscale",
-      "Photo Upscaler",
+      "Image Upscaler",
       "Images",
       "ESPCN",
       "Enlarge a small photo to three times its size.",

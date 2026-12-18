@@ -31,7 +31,7 @@ export const dashboard = {
     "Opted-in website and panel activity. Cloudflare counts server requests separately. Local builds, audit probes and debug browsers are excluded.",
 };
 export const insights = [
-  ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Clean Audio"]]
+  ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Audio Enhancer"]]
     .map(([id, title]) => tile(title + " controls", "Opted-in control actions, including repeat taps. Compare with run outcomes and export confirmations.",
       "audio_control", "action", [filter("tool", id)])),
   tile("Starts by tool", "Includes examples and individual workflow steps.", "run_started", "tool"),

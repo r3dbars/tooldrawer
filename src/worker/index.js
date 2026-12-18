@@ -298,8 +298,10 @@ for (const tool of CATALOG_LIST) {
   if (!tool) continue;
   const idKey = String(tool.id ?? "").toLowerCase().trim();
   if (idKey && !TOOL_BY_KEY.has(idKey)) TOOL_BY_KEY.set(idKey, tool);
-  const nameKey = String(tool.name ?? "").toLowerCase().trim();
-  if (nameKey && !TOOL_BY_KEY.has(nameKey)) TOOL_BY_KEY.set(nameKey, tool);
+  for (const name of [tool.name, ...(tool.aliases ?? [])]) {
+    const nameKey = String(name ?? "").toLowerCase().trim();
+    if (nameKey && !TOOL_BY_KEY.has(nameKey)) TOOL_BY_KEY.set(nameKey, tool);
+  }
   if (tool.mcpToolName) {
     const mcpKey = String(tool.mcpToolName).toLowerCase().trim();
     if (mcpKey && !TOOL_BY_KEY.has(mcpKey)) TOOL_BY_KEY.set(mcpKey, tool);
@@ -873,7 +875,7 @@ async function getResourceEntry(origin, pathname, host, focused) {
         name: "ToolDrawer Interactive App",
         description: focused
           ? "ToolDrawer local document and transcription tools."
-          : "ToolDrawer's local on-device MCP App (Text to Speech, Audio Transcriber, and every ready tool in the drawer).",
+          : "ToolDrawer's local on-device MCP App (Text to Speech, Speech to Text, and every ready tool in the drawer).",
         mimeType: RESOURCE_MIME_TYPE,
         _meta: resourceMeta,
       },

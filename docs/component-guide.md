@@ -25,6 +25,7 @@ Reach for these before writing a control. Paths are from the repo root. Each pie
 | Piece | Where | Use it when | API |
 | --- | --- | --- | --- |
 | Element helpers | `src/tools/controls.js` | Drawer rows and buttons. | `el(tag, class, text)`, `button(label, fn, primary)`, `line(...nodes)` for a row, `select(label, options)`, `editor(text, label)`. |
+| Privacy and download line | `src/tools/studio.js` | Every entry screen. Say what stays on the device and what the first use downloads, in the person's words. Keep model names in How it works. | `privacyLine(tool)` gives "Your photo stays on this device". `downloadHint(tool)` gives "First use downloads about 44 MB". Add a noun to `INPUT_NOUN` when the accepted types do not name the input well. |
 | Save a file | `src/tools/controls.js` | Every download. It counts the export, handles chat hosts that save for us and shows Saved or Download started. | `save(blob, name)` |
 | Copy, Save TXT, Send to chat | `src/tools/controls.js` | Any text result in a drawer. Handles Copied, a blocked clipboard and a late host connection. | `actions(ctx, textarea, name)` returns `{ bar, resetFeedback }`. Use `appendShare(ctx, bar, button)` for another Send button. |
 | Text result with review gate | `src/tools/workflow-kit.js` | Editable text people should check before it leaves. | `report(ctx, text, review)` |

@@ -9,11 +9,11 @@ import { test, expect, rpc, wav, download, localMedia } from "./fixture.mjs";
 
 // Start away from the default Voice panel so every result has to change the UI.
 const calls = [
-  ["transcribe_audio", "transcribe", "Transcribe", "Start recording"],
+  ["transcribe_audio", "transcribe", "Speech to Text", "Start recording"],
   ["read_aloud", "voice", "Text to Speech", "Play", { text: "A story from chat.", voice: "af_nova" }],
   ["redact", "redact", "Redact", "Review text", { text: "Write to alex@example.org." }],
-  ["clean_audio", "clean-audio", "Clean Audio", "Choose file"],
-  ["cutout", "cutout", "Cutout", "Choose a photo"],
+  ["clean_audio", "clean-audio", "Audio Enhancer", "Choose file"],
+  ["cutout", "cutout", "Background Remover", "Choose a photo"],
   ["extract", "extract", "Extract", "Choose an image or PDF"],
   ["spreadsheet", "spreadsheet", "Spreadsheet", "Choose receipts or a table"],
   ["caption", "caption", "Caption", "Choose a video"],
@@ -29,7 +29,7 @@ const calls = [
   ["grab", "grab", "Grab Anything", "Choose a photo"],
   ["whiteboard", "whiteboard", "Whiteboard Rescue", "Choose a board photo"],
   ["takes", "takes", "Keep That Take", "Choose a video"],
-  ["upscale", "upscale", "Photo Upscaler", "Choose a small photo"],
+  ["upscale", "upscale", "Image Upscaler", "Choose a small photo"],
   ["cluster", "cluster", "Note Sorter", "Continue", { text: "Book a flight to Rome\nSend the invoice\nReserve a hotel in Rome" }],
   ["dumpling", "dumpling", "Dumpling Double", "Choose a selfie"],
 ];

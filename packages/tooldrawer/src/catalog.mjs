@@ -223,7 +223,7 @@ export const LOCAL_TOOLS = Object.freeze([
     id: "clean-audio",
     cliName: "clean-audio",
     mcpName: "clean_audio",
-    title: "Clean Audio",
+    title: "Audio Enhancer",
     model: "RNNoise (WASM, bundled)",
     approxSize: "0 MB download (bundled)",
     summary: "Denoise voice recordings locally with RNNoise and optionally shorten long silent pauses.",

@@ -1,6 +1,6 @@
 import { test, expect } from "../fixture.mjs";
 import { websiteApps } from "../../../src/website.js";
-import { guides } from "../../../src/guides.js";
+import { guides, guideModel } from "../../../src/guides.js";
 import { examples } from "../../../src/examples.js";
 import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
 
@@ -29,7 +29,7 @@ for (const { id, path } of TOOL_REGISTRY) {
     await expect(guide).toBeVisible();
     await expect(guide.locator("p:visible").first()).toHaveText(/\w+\s+\w+/);
     const { input, output, limit } = guides[id];
-    await expect(guide.locator("dd")).toHaveText([input, output]);
+    await expect(guide.locator("dd")).toHaveText([input, output, guideModel(id)].filter(Boolean));
     await guide.locator("summary").click();
     await expect(guide.locator("details p:visible")).toHaveText([examples[id], limit]);
     const steps = guide.locator("ol > li:visible");

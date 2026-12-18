@@ -1060,7 +1060,7 @@ function setupPageDrop() {
     if (!hasFiles(e) || state.modalOpen) return;
     e.preventDefault();
     if (state.drawerOpen) closeDrawer({ restoreFocus: false });
-    const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : "Transcribe";
+    const label = state.mountedTools.get(state.activeTab)?.acceptFiles ? toolById(state.activeTab).label : toolById("transcribe")?.label ?? "Speech to Text";
     dropzoneEl.querySelector("h3").textContent = "Drop to open in " + label;
     depth++;
     dropzoneEl.classList.add("show");

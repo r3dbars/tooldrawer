@@ -562,7 +562,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     expect(now.on, where).toEqual(now.on.map((_, i) => i === k));
     expect(now.past, where).toEqual(now.past.map((_, i) => i < k));
     expect(now.current[k], where).toBe("step");
-    expect(now.name, where).toBe(["Text to Speech", "Transcribe", "Clean Audio", "Cutout", "Photo Upscaler", "All tools"][k]);
+    expect(now.name, where).toBe(["Text to Speech", "Speech to Text", "Audio Enhancer", "Background Remover", "Image Upscaler", "All tools"][k]);
     // The pips sit above the chat's view, never over the composer or a panel.
     const [row, view, composer] = await Promise.all(["#pips", "#view", "#composer"].map(sel => page.locator(sel).boundingBox()));
     expect(row.y + row.height, where).toBeLessThanOrEqual(view.y + 1);
@@ -570,7 +570,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     expect(composer.y, where).toBeGreaterThan(row.y + row.height);
   }
   // A tap on a pip lands where a rail click lands: the moment's panel, ready.
-  const box = await pips.getByRole("link", { name: "Clean Audio" }).boundingBox();
+  const box = await pips.getByRole("link", { name: "Audio Enhancer" }).boundingBox();
   // As wide as the row allows beside the longest name (42px at 390), and a thumb tall with its pad.
   expect(box.width).toBeGreaterThanOrEqual(41);
   expect(box.height).toBeGreaterThanOrEqual(34);
@@ -584,7 +584,7 @@ test("@site @mobile @motion on a phone the pips follow the scroll above the chat
     return (Math.max(dot, win) + 0.05) / (Math.min(dot, win) + 0.05);
   });
   expect(contrast).toBeGreaterThanOrEqual(3);
-  await pips.getByRole("link", { name: "Clean Audio" }).tap();
+  await pips.getByRole("link", { name: "Audio Enhancer" }).tap();
   await expect.poll(async () => (await story(page)).settled).toBe(true);
   const after = await story(page);
   expect(Math.abs(after.pos - at(after, 2, after.moments[2].beats.land))).toBeLessThanOrEqual(2);
@@ -852,7 +852,7 @@ test("@site @mobile @motion on a phone a pip tap keeps at most three live panels
   await countFrames(page);
   const s = await motionPage(page, 390, 844);
   const pips = page.locator("#pips");
-  for (const name of ["Cutout", "Transcribe", "Photo Upscaler", "Text to Speech"]) {
+  for (const name of ["Background Remover", "Speech to Text", "Image Upscaler", "Text to Speech"]) {
     await pips.getByRole("link", { name }).tap();
     await expect.poll(async () => (await story(page)).settled).toBe(true);
     await page.waitForTimeout(400);
@@ -1128,7 +1128,7 @@ test("@site @mobile the story hands each sample to the panel's own file input", 
     return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
   }), { timeout: 20_000 }).toBe(expected);
   // The file in the message then offers the sample again.
-  await expect(upscale.getByRole("button", { name: /butterfly\.png · Try sample with Photo Upscaler/ })).toBeVisible();
+  await expect(upscale.getByRole("button", { name: /butterfly\.png · Try sample with Image Upscaler/ })).toBeVisible();
   expect(await page.evaluate(() => window.tdStory.state().frames)).toBeLessThanOrEqual(5);
 });
 

@@ -13,16 +13,61 @@ const TEXT_SAMPLE_IDS = new Set(["cluster", "compare", "client-check", "fit-thre
 // A workflow that already reported its error at a more specific stage marks it
 // so the drawer does not report the same failure twice.
 const REPORTED = Symbol.for("td.reported");
+// Plain words for the entry screen. Model names belong in How it works.
+const DOWNLOAD_SIZE = {
+  Tesseract: "3 MB",
+  "OR-MBG": "44 MB",
+  "MI-GAN": "12 MB",
+  "Whisper Tiny": "43 MB",
+  "Kokoro 82M": "35 MB",
+};
 export function downloadHint(tool) {
-  if (tool.id === "clean-contacts") return "CSV · no model download";
-  if (tool.size) return "Model · " + tool.size;
-  return ({
-    Tesseract: "Scans · ~3 MB English model",
-    "OR-MBG": "Model · ~44 MB",
-    "MI-GAN": "Model · ~12 MB",
-    "Whisper Tiny": "Model · ~43 MB",
-    "Kokoro 82M": "Model · 35 MB",
-  })[tool.model];
+  if (tool.id === "clean-contacts") return "No download needed";
+  const size = String(tool.size || DOWNLOAD_SIZE[tool.model] || "").replace(/^~\s*/, "");
+  if (!size) return undefined;
+  if (!/\d/.test(size)) return "No download needed";
+  return "First use downloads about " + size;
+}
+
+// What the person hands over, in their own words.
+const INPUT_NOUN = {
+  redact: "document",
+  extract: "scan",
+  spreadsheet: "receipts",
+  "missing-receipts": "receipts",
+  "compare-estimates": "estimates",
+  "support-ticket": "screenshots",
+  "searchable-pdf": "scan",
+  handwriting: "photo",
+  "clean-contacts": "contacts",
+  "translate-subtitles": "subtitles",
+  "fill-forms": "form",
+  "find-screenshot": "screenshots",
+  "product-photos": "photos",
+  feedback: "feedback",
+  cluster: "notes",
+  compare: "text",
+  "client-check": "draft",
+  "fit-thread": "text",
+  "find-source": "files",
+  "private-copy": "document",
+  "listening-queue": "documents",
+  audiobook: "document",
+  charts: "PDF",
+  dumpling: "selfie",
+};
+export function inputNoun(tool) {
+  if (INPUT_NOUN[tool.id]) return INPUT_NOUN[tool.id];
+  const accept = String(tool.accept || "");
+  if (accept.includes("audio")) return "recording";
+  if (/^video\/\*$/.test(accept)) return "video";
+  if (/^image\//.test(accept) && !/pdf|text|csv|video/.test(accept)) return "photo";
+  if (/pdf|text|\.md/.test(accept)) return "document";
+  return "file";
+}
+export function privacyLine(tool) {
+  const noun = inputNoun(tool);
+  return "Your " + noun + (/s$/.test(noun) ? " stay" : " stays") + " on this device";
 }
 
 // The warm worker each tool's jobs use. While the tool is open, it loads the
@@ -97,7 +142,7 @@ export function mountDrawer(tool, options) {
   let lead;
   if (clean) {
     hero.onclick = choose;
-    lead = el("p", "clean-line", "Reduce background noise in an audio or video recording.");
+    lead = el("p", "clean-line", "Reduce background noise in an audio or video recording. " + privacyLine(tool) + ".");
     lead.id = tool.id + "-formats";
   } else {
     const label = el("span");
@@ -146,7 +191,8 @@ export function mountDrawer(tool, options) {
     }
     info.hidden = !busy && !notice.textContent;
     activity.hidden = info.hidden && retry.hidden;
-    onStatusHtml("<b>" + tool.model + " · </b>" + (busy ? "Working" : "Local"));
+    // Plain text only: the shell writes this as HTML.
+    onStatusHtml(busy ? "Working on this device" : privacyLine(tool));
   };
   function warn(...message) {
     notice.replaceChildren(...message);
