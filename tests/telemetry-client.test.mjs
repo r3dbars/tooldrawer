@@ -403,6 +403,7 @@ test("review fixes: escaped quotes are scrubbed, host errors never send a messag
   m.reportError("export", Object.assign(new Error("Encoder stopped"), { code: "encode_failed" }));
   m.reportError("input_read", new DOMException("Cannot open Avery budget.pdf", "NotReadableError"));
   m.reportError("worker", { name: "ErrorEvent", message: "Uncaught Error: Avery", code: "not_a_code" });
+  m.reportError("model_session", { name: "ErrorEvent", message: "Uncaught Error: Avery notes", code: "worker_crashed" });
   const sent = events().filter(e => e.event === "error");
   const host = sent.find(e => e.action === "host"), exp = sent.find(e => e.action === "export");
   const read = sent.find(e => e.action === "input_read"), worker = sent.find(e => e.action === "worker");
@@ -411,5 +412,9 @@ test("review fixes: escaped quotes are scrubbed, host errors never send a messag
   assert.equal(exp.err_msg, "Encoder stopped", "a message thrown with a fixed code is sent");
   assert.equal(read.err_msg, undefined, "a browser message is never sent");
   assert.equal(worker.err_msg, undefined, "an unknown code does not count as a fixed code");
+  const crash = sent.find(e => e.action === "model_session");
+  assert.ok(crash);
+  assert.equal(crash.err_code, "worker_crashed");
+  assert.equal(crash.err_msg, undefined, "a worker ErrorEvent message is never sent, even with a fixed code");
   assert.doesNotMatch(JSON.stringify(sent), /Avery/);
 });

@@ -422,7 +422,9 @@ export function reportError(stage, err, data = {}) {
     const { err_msg, ...bounded } = local;
     // Only a message we threw ourselves, marked with a fixed code, may leave the
     // device. Browser, library and host messages can carry a filename or text.
-    const authored = typeof err?.code === "string" && ERROR_CODES.includes(err.code);
+    // A worker ErrorEvent keeps the browser's message even when the caller adds
+    // a fixed code, so it never counts.
+    const authored = typeof err?.code === "string" && ERROR_CODES.includes(err.code) && err?.name !== "ErrorEvent";
     const out = { ...fields, ...bounded, ...(reporting() && authored && err_msg && stage !== "host" ? { err_msg } : {}) };
     const sent = !!visit && spend("error", 25) && send("error", stage, out);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
