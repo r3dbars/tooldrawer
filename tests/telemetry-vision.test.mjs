@@ -151,6 +151,8 @@ test("reportOnce reports an error once and stays quiet for cancellation", () => 
   assert.equal(errors[0].action, "output");
   assert.equal(errors[0].fields.err_code, "encode_failed");
   assert.ok(alreadyReported(thrown));
+  // The drawer and workflow runners read the shared mark and skip a second report.
+  assert.equal(thrown[Symbol.for("td.reported")], true);
 });
 
 test("one slider drag is one control event; keyboard steps coalesce per focus visit", () => {

@@ -6,16 +6,23 @@ const cdn = "https://cdn.jsdelivr.net/npm/";
 // Telemetry helpers. Each failure is reported once with the original error, and
 // callers that catch an error thrown here can skip it with alreadyReported().
 const reportedErrors = new WeakSet();
+// The drawer and workflow runners skip errors carrying this shared mark.
+const REPORTED = Symbol.for("td.reported");
 export function alreadyReported(err) {
-  return !!err && typeof err === "object" && reportedErrors.has(err);
+  return !!err && typeof err === "object" && (reportedErrors.has(err) || !!err[REPORTED]);
+}
+function markReported(err) {
+  if (!err || typeof err !== "object") return;
+  reportedErrors.add(err);
+  try { if (!err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true }); } catch {}
 }
 // Report `err` at `stage` unless it was already reported. `thrown` is the
 // product error that carries on to the caller when `err` only describes it.
 export function reportOnce(stage, err, data, thrown = err) {
   try {
     if (alreadyReported(thrown) || alreadyReported(err)) return;
-    if (thrown && typeof thrown === "object") reportedErrors.add(thrown);
-    if (err && typeof err === "object") reportedErrors.add(err);
+    markReported(thrown);
+    markReported(err);
     const quiet = err?.name === "AbortError" || thrown?.name === "AbortError" || err?.name === "RenderingCancelledException";
     if (!quiet) reportError(stage, err, data);
   } catch {}
@@ -77,8 +84,10 @@ export async function readPDF(file, ctx, visit) {
   ctx.signal.addEventListener("abort", cancel, { once: true });
   try {
     const doc = await task.promise.catch((e) => {
-      // A damaged, encrypted or unsupported PDF.
-      if (!ctx.signal.aborted) reportOnce("input_decode", e, { tool: ctx.tool?.id });
+      // A damaged, encrypted or unsupported PDF. pdf.js names its own
+      // exceptions, so describe them with a fixed code.
+      const known = { InvalidPDFException: "bad_format", PasswordException: "not_supported" }[e?.name];
+      if (!ctx.signal.aborted) reportOnce("input_decode", known ? fault(known) : e, { tool: ctx.tool?.id }, e);
       throw e;
     });
     for (let i = 1; i <= doc.numPages; i++) {
