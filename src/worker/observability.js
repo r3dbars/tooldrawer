@@ -917,6 +917,28 @@ function sentryWorthy(e) {
   return act === "failed" || act === "timeout" || act === "blocked";
 }
 
+// Delivery failures per destination and fixed class, summarised at most once a
+// minute as `td_delivery_failures` (see flushDeliveryFailures). Log lines carry
+// the destination and a status or class only, never a body, URL or message.
+export const DELIVERY_FAILURE_KINDS = ["3xx", "4xx", "5xx", "timeout", "transport", "build"];
+const deliveryFailures = new Map();
+let deliveryWindowStart = 0;
+
+function deliveryFailed(service, kind, status) {
+  try {
+    console.warn("Telemetry delivery failed", service, status === undefined ? kind : status);
+    if (!deliveryFailures.size) deliveryWindowStart = Date.now();
+    const key = (service === "sentry" ? "sentry_" : "posthog_") + kind;
+    deliveryFailures.set(key, Math.min((deliveryFailures.get(key) || 0) + 1, 1000000));
+  } catch {
+    /* Counting never changes delivery. */
+  }
+}
+
+function statusClass(status) {
+  return status >= 500 ? "5xx" : status >= 400 ? "4xx" : "3xx";
+}
+
 async function sendTelemetry(service, url, body, send) {
   try {
     const r = await send(url, {
@@ -927,9 +949,9 @@ async function sendTelemetry(service, url, body, send) {
       redirect: "manual",
       signal: AbortSignal.timeout(3500),
     });
-    if (!r.ok) console.warn("Telemetry delivery failed", service, r.status);
+    if (!r.ok) deliveryFailed(service, statusClass(r.status), r.status);
   } catch (err) {
-    console.warn("Telemetry delivery failed", service, err?.name === "TimeoutError" ? "timeout" : "transport");
+    deliveryFailed(service, err?.name === "TimeoutError" ? "timeout" : "transport");
   }
 }
 
@@ -979,7 +1001,7 @@ export function sendPostHog(env, events, send = fetch) {
     }
     body = JSON.stringify({ api_key: token, batch });
   } catch {
-    console.warn("Telemetry delivery failed", "posthog", "transport");
+    deliveryFailed("posthog", "build");
     return RESOLVED;
   }
   return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
@@ -1111,7 +1133,7 @@ function forwardTrusted(env, events) {
       const body = serializeTrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
       phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, fetch);
     } catch {
-      console.warn("Telemetry delivery failed", "posthog", "transport");
+      deliveryFailed("posthog", "build");
     }
   }
 
@@ -1138,7 +1160,7 @@ function forwardTrusted(env, events) {
           if (!jobs) jobs = phJob ? [phJob] : [];
           jobs.push(sendTelemetry("sentry", dsn.endpoint, body, fetch));
         } catch {
-          console.warn("Telemetry delivery failed", "sentry", "transport");
+          deliveryFailed("sentry", "build");
         }
       }
     }
@@ -1165,7 +1187,7 @@ export function forward(env, events, send = fetch) {
       const body = serializeUntrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
       phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
     } catch {
-      console.warn("Telemetry delivery failed", "posthog", "transport");
+      deliveryFailed("posthog", "build");
     }
   }
 
@@ -1190,7 +1212,7 @@ export function forward(env, events, send = fetch) {
           if (!jobs) jobs = phJob ? [phJob] : [];
           jobs.push(sendTelemetry("sentry", dsn.endpoint, body, send));
         } catch {
-          console.warn("Telemetry delivery failed", "sentry", "transport");
+          deliveryFailed("sentry", "build");
         }
       }
     }
@@ -1262,7 +1284,7 @@ function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
 // Server-side failures and collector rejections. Fixed labels only: never a
 // URL, path, query string, header value, request body or error message.
 
-// Where a Worker exception happened. MCP routes report through mcp-analytics.
+// Where a Worker failure happened. MCP calls also report through mcp-analytics.
 export const SERVER_ROUTES = [
   "home", "page", "tool_page", "directory", "asset", "sample", "health", "discovery",
   "events", "panel_events", "youtube", "live_panel", "compare", "mcp", "other",
@@ -1293,9 +1315,39 @@ export function serverRoute(pathname) {
 
 const SERVER_EVENT_WINDOW_MS = 60000;
 const SERVER_EVENT_MAX_PER_WINDOW = 20;
-const serverErrorKeys = new Map();
-let serverWindowStart = 0;
-let serverWindowSent = 0;
+
+// One send per key per minute, at most 20 sends a minute, per isolate. Returns
+// the repeats folded in since the key last sent, or -1 to stay quiet.
+function makeThrottle() {
+  return { keys: new Map(), windowStart: 0, sent: 0 };
+}
+function throttle(t, key, now) {
+  if (now - t.windowStart >= SERVER_EVENT_WINDOW_MS) {
+    t.windowStart = now;
+    t.sent = 0;
+  }
+  let slot = t.keys.get(key);
+  if (slot && now - slot.last < SERVER_EVENT_WINDOW_MS) {
+    slot.repeats = Math.min(slot.repeats + 1, 1000000);
+    return -1;
+  }
+  if (t.sent >= SERVER_EVENT_MAX_PER_WINDOW) {
+    if (slot) slot.repeats = Math.min(slot.repeats + 1, 1000000);
+    return -1;
+  }
+  if (!slot) {
+    if (t.keys.size >= 64) t.keys.clear();
+    slot = { last: 0, repeats: 0 };
+    t.keys.set(key, slot);
+  }
+  const repeats = slot.repeats;
+  slot.last = now;
+  slot.repeats = 0;
+  t.sent++;
+  return repeats;
+}
+const serverPostHogThrottle = makeThrottle();
+const serverSentryThrottle = makeThrottle();
 
 function phRelease(env) {
   const isAudit = env.PROBE === "audit";
@@ -1327,6 +1379,40 @@ function serverPostHogOn(env) {
     Boolean(env.POSTHOG_PROJECT_TOKEN) && (env.POSTHOG_REGION === "us" || env.POSTHOG_REGION === "eu");
 }
 
+// Worker failures go to Sentry only when a release switch is on, so a local
+// `wrangler dev` with secrets stays quiet. Smoke probes never send.
+function serverSentryOn(env) {
+  return (env.APP_METRICS === "on" || env.MCP_POSTHOG === "on" || env.MCP_METRICS === "on") &&
+    typeof env.SENTRY_DSN === "string" && env.SENTRY_DSN !== "" && env.PROBE !== "smoke";
+}
+
+// A Sentry envelope for a Worker-side event. Every value is a fixed label or a
+// number: no URL, path, query, header, body or error message.
+function serverSentryBody(env, message, level, fingerprint, tags, extra) {
+  const dsn = parseSentryDsn(env.SENTRY_DSN);
+  if (!dsn) return;
+  const isAudit = env.PROBE === "audit";
+  const event_id = stripHyphens(crypto.randomUUID());
+  const item = {
+    event_id,
+    platform: "javascript",
+    logger: "worker",
+    timestamp: Date.now() / 1000,
+    level,
+    environment: isAudit ? "audit" : env.RELEASE_SHA ? "production" : "development",
+    release: env.RELEASE_SHA || "local",
+    message,
+    fingerprint,
+    tags: { runtime: "worker", ...tags },
+    extra,
+  };
+  return '{"event_id":"' + event_id + '","dsn":' + dsn.hrefJson + '}\n{"type":"event"}\n' + JSON.stringify(item) + "\n";
+}
+
+function sendServerSentry(env, ctx, body) {
+  if (body) keep(ctx, sendTelemetry("sentry", parseSentryDsn(env.SENTRY_DSN).endpoint, body, fetch));
+}
+
 function keep(ctx, job) {
   try {
     if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(job);
@@ -1335,19 +1421,23 @@ function keep(ctx, job) {
   }
 }
 
-// Record one Worker exception on a non-MCP route. Cloudflare Analytics Engine
-// gets every occurrence (sampled by Cloudflare); PostHog gets at most one per
-// route, name, code and status per minute per isolate, carrying how many
-// repeats were folded in, and at most 20 events per minute per isolate.
-export function observeServerError(env, ctx, route, err, status = 500) {
+// Record one Worker failure: an exception (`kind` "thrown") or a 5xx a route
+// returned (`kind` "returned", no error, err_name "none"). Cloudflare Analytics
+// Engine gets every occurrence (sampled by Cloudflare). PostHog and Sentry each
+// get at most one per route, name, code and status per minute per isolate,
+// carrying how many repeats were folded in, and at most 20 a minute per
+// isolate. MCP calls are already recorded per call in Analytics Engine and
+// PostHog, so an MCP failure goes to Sentry only.
+export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown") {
   if (!env || env.PROBE === "smoke") return;
   try {
     const r = SERVER_ROUTE_SET.has(route) ? route : "other";
-    const err_name = errorName(err);
-    const err_code = classifyError(err);
+    const returned = kind === "returned";
     const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
+    const err_name = returned ? "none" : errorName(err);
+    const err_code = returned ? classifyError({ status: s }) : classifyError(err);
     const usage = env.MCP_USAGE;
-    if (env.MCP_METRICS === "on" && usage) {
+    if (r !== "mcp" && env.MCP_METRICS === "on" && usage) {
       const rel = env.RELEASE_SHA || "local";
       usage.writeDataPoint({
         indexes: ["server"],
@@ -1356,36 +1446,90 @@ export function observeServerError(env, ctx, route, err, status = 500) {
         doubles: [0, 0, s],
       });
     }
-    if (!serverPostHogOn(env)) return;
     const now = Date.now();
-    if (now - serverWindowStart >= SERVER_EVENT_WINDOW_MS) {
-      serverWindowStart = now;
-      serverWindowSent = 0;
-    }
     const key = (env.PROBE === "audit" ? "a|" : "p|") + r + "|" + err_name + "|" + err_code + "|" + s;
-    let slot = serverErrorKeys.get(key);
-    if (slot && now - slot.last < SERVER_EVENT_WINDOW_MS) {
-      slot.repeats = Math.min(slot.repeats + 1, 1000000);
-      return;
+    if (r !== "mcp" && serverPostHogOn(env)) {
+      const repeats = throttle(serverPostHogThrottle, key, now);
+      if (repeats >= 0) {
+        keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
+          route: r, err_name, err_code, status: s, repeats,
+        })));
+      }
     }
-    if (serverWindowSent >= SERVER_EVENT_MAX_PER_WINDOW) {
-      if (slot) slot.repeats = Math.min(slot.repeats + 1, 1000000);
-      return;
+    if (serverSentryOn(env)) {
+      const repeats = throttle(serverSentryThrottle, key, now);
+      if (repeats >= 0) {
+        sendServerSentry(env, ctx, serverSentryBody(env,
+          "td_server_error " + r + " " + err_name + " " + s, "error",
+          [r, err_name, String(s)],
+          { route: r, err_name, err_code, status: String(s), kind: returned ? "returned" : "thrown" },
+          { repeats }));
+      }
     }
-    if (!slot) {
-      if (serverErrorKeys.size >= 64) serverErrorKeys.clear();
-      slot = { last: 0, repeats: 0 };
-      serverErrorKeys.set(key, slot);
-    }
-    const repeats = slot.repeats;
-    slot.last = now;
-    slot.repeats = 0;
-    serverWindowSent++;
-    keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
-      route: r, err_name, err_code, status: s, repeats,
-    })));
   } catch {
     /* Failure reporting must never change the response. */
+  }
+}
+
+// A 5xx a route returned rather than threw.
+export function observeServerResponse(env, ctx, route, status) {
+  observeServerError(env, ctx, route, undefined, status, "returned");
+}
+
+// A snapshot of delivery failures not yet summarised, for tests and debugging.
+export function deliveryFailureStats() {
+  return Object.fromEntries(deliveryFailures);
+}
+
+// Send the delivery-failure summary at least a minute after its first count.
+// PostHog gets it when configured. When PostHog itself failed, Sentry gets a
+// copy too, so an outage of one destination shows up in the other. A failed
+// summary is counted again and reported next minute. Per isolate: an evicted
+// isolate loses its last counts.
+function flushDeliveryFailures(env, ctx) {
+  if (!deliveryFailures.size || env.PROBE) return;
+  const now = Date.now();
+  const elapsed = now - deliveryWindowStart;
+  if (elapsed < SERVER_EVENT_WINDOW_MS) return;
+  const props = Object.fromEntries(deliveryFailures);
+  props.window_s = Math.min(Math.round(elapsed / 1000), 86400);
+  deliveryFailures.clear();
+  try {
+    if (serverPostHogOn(env)) keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_delivery_failures", props)));
+  } catch {
+    /* Never block a request. */
+  }
+  try {
+    let posthogFailed = false;
+    for (const k of Object.keys(props)) if (k.startsWith("posthog_")) posthogFailed = true;
+    if (posthogFailed && serverSentryOn(env)) {
+      sendServerSentry(env, ctx, serverSentryBody(env, "td_delivery_failures posthog", "warning",
+        ["td_delivery_failures", "posthog"], { destination: "posthog" }, props));
+    }
+  } catch {
+    /* Never block a request. */
+  }
+}
+
+// True when a per-isolate summary is waiting, so the Worker can skip the flush
+// call on the hot path.
+export function pipelineCountsPending() {
+  return deliveryFailures.size > 0 || rejectCounts.size > 0;
+}
+
+// Flush the per-isolate pipeline summaries from any request, not only from
+// collector traffic, so a quiet collector still reports. Never throws.
+export function flushPipelineCounts(env, ctx) {
+  if (!env) return;
+  try {
+    flushRejects(env, ctx);
+  } catch {
+    /* Never block a request. */
+  }
+  try {
+    flushDeliveryFailures(env, ctx);
+  } catch {
+    /* Never block a request. */
   }
 }
 
