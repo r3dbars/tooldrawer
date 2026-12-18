@@ -22,8 +22,9 @@ When delegating product work, include the user outcome and these guide paths in 
 | Run a model on GPU or CPU, desktop or phone | [local runtime](docs/local-runtime-plan.md), [device QA](docs/device-qa.md) |
 | Add or change an MCP tool or chat panel | [MCP tools](docs/mcp-tools.md), [host acceptance](docs/host-acceptance.md) |
 | CLI and local stdio MCP | [agent CLI](docs/agent-cli.md) |
-| Reporting, privacy of events | [telemetry](docs/telemetry.md) (Rules section first) |
+| Reporting, privacy of events | [telemetry](docs/telemetry.md) (Rules section first), [telemetry reference](docs/telemetry-reference.md) |
 | Tests, browser QA, benchmarks | [browser QA](docs/browser-qa.md), [model benchmarks](docs/model-benchmarks.md) |
+| Any other guide | [docs index](docs/README.md) |
 
 ## Models
 
