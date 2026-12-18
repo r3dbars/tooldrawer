@@ -1281,7 +1281,7 @@ export function serverRoute(pathname) {
   if (pathname === "/mcp" || pathname === "/mcp/claude") return "mcp";
   if (pathname === "/live-api/panel") return "live_panel";
   if (pathname === "/compare-apps") return "compare";
-  if (pathname === "/health") return "health";
+  if (pathname === "/health" || pathname === "/api/status") return "health";
   if (pathname.startsWith("/examples/")) return "sample";
   if (discoveryRoutes.has(pathname) || pathname.startsWith("/.well-known/") || pathname.endsWith(".md")) return "discovery";
   if (sitePages.has(pathname)) return "page";

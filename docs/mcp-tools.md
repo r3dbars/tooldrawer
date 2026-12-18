@@ -109,3 +109,20 @@ Hosts are detected from the `User-Agent` of `resources/list` and `resources/read
 | `ToolDrawer` | Display name and the Claude prefilled connector name |
 | `io.github.r3dbars/tooldrawer` | MCP Registry name in [server.json](../server.json) |
 | `https://tooldrawer.app/mcp` | `HOSTED_MCP_URL`. Setup always points here, even from a local preview. |
+
+## Status endpoint
+
+`GET /api/status` tells an agent what is running and whether it is healthy. `/health` is a cached card of the build. `/api/status` is `no-store` and adds the pinned models and a live mirror check:
+
+| Field | Meaning |
+| --- | --- |
+| `ok` | `false` only when a requested mirror check failed (then HTTP 503) |
+| `release`, `app_build`, `version` | Release SHA (`local` in development), UI build hash, `serverInfo.version` |
+| `mcp_editions` | `[{path, tools}]` for `/mcp` and `/mcp/claude` |
+| `tools` | `{live, total}` catalog counts |
+| `models` | One row per entry in [src/tools/model-files.json](../src/tools/model-files.json): `id`, `revision_short` (12 hex, `null` for Tesseract), `files`, `bytes`, `mirror_path` (the largest file on `models.tooldrawer.app`) |
+| `manifest_sha` | SHA-256 of the lock's compact JSON (`JSON.stringify`). `tooldrawer doctor` compares it with the CLI's copy |
+| `metrics` | `{app, mcp, posthog}`: `on` or `off` from `APP_METRICS`, `MCP_METRICS`, `MCP_POSTHOG`. Names only, never keys |
+| `checks` | `{mirror, ms, age_s}`. `mirror` is `skipped` unless the request has `?check=mirror`, then `ok` or `fail` |
+
+`?check=mirror` sends one `HEAD` for the smallest pinned object, with a 2.5-second timeout. Each isolate caches the result for five minutes and shares it between callers, so `age_s` says how old it is. Requests with the check count against the collector's per-address limit (`EVENT_IP_LIMIT`, key `status|<address>`) and get a 429 when over it. The payload never includes bindings, secrets, tokens or internal URLs. [tests/status-api.test.mjs](../tests/status-api.test.mjs) pins the shape. [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) (`npm run test:live`) checks it against a running Worker, and that its `manifest_sha` matches the checkout. Server errors on this route count under the `health` route category.

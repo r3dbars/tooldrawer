@@ -93,7 +93,10 @@ tooldrawer list --json
 tooldrawer schema
 tooldrawer schema speak
 tooldrawer cache status --json
+tooldrawer doctor --json
 ```
+
+`tooldrawer doctor` answers "can this machine run the tools now?" It checks the Node version (20.10 or newer), OS and CPU, that the cache directory is writable, free disk as a band (`under_1gb`, `1_5gb`, `5_20gb`, `over_20gb`), and which tools have every model file verified in the cache. It uses the same SHA-256 checks as the tools, and never downloads or copies anything. Without `--offline` it also sends one `HEAD` to `models.tooldrawer.app` and one `GET` to the site's [`/api/status`](mcp-tools.md#status-endpoint). Choose the site with `--site <url>` or `TOOLDRAWER_SITE`; the default is `https://tooldrawer.app`. If the site pins other model files than the CLI, `checks.site.mismatches` lists them by model id. That is a warning, not a failure. The JSON report has `ok`, `exitCode`, `checks.{node, platform, cache, disk, models, network, site}` (each with a `status` of `ok`, `warn`, `fail` or `skipped`) and `problems` with hints. Missing models are a warning that names the `cache prepare` command. A failing check sets the exit code: `4` for Node that is too old, `1` for a cache that can't be written, and `3` if the model host is unreachable while models are missing. A failing `--json` report also carries the usual `error` object.
 
 Exit codes:
 
@@ -313,7 +316,7 @@ Local processes with the same cache directory take turns downloading each missin
 ## Privacy
 
 - **Zero uploads**: audio, images, and pasted text stay on your machine during `speak`, `transcribe`, `cutout`, `clean-audio`, `ocr`, `redact`, and pasted `youtube` runs.
-- **No accounts, keys, or telemetry**: the CLI and stdio MCP server send no analytics and require no login.
+- **No accounts, keys, or telemetry**: the CLI and stdio MCP server send no analytics and require no login. `tooldrawer doctor` makes two plain requests, a `HEAD` to the model host and a `GET` of `/api/status`. It sends no data and `--offline` skips both.
 - **Safe file handling**: outputs are written atomically with `0600` permissions; `redact` rasterizes masked images and strips EXIF/metadata (`metadataStripped: true`).
 - **YouTube URL lookup**: only the 11-character video ID is requested from YouTube when fetching public captions; use `--paste-file` / `paste` for completely offline parsing.
 
@@ -330,7 +333,7 @@ Read this before you change `packages/tooldrawer`. For the whole new-tool flow (
 | `src/cli.mjs` | One `case` per command in `runCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
 | `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference`. Results go through `toolReply`. |
 | `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
-| `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `errors.mjs` (exit codes), `io.mjs` (atomic `0600` writes), `model-lock.mjs`. |
+| `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `doctor.mjs` (`tooldrawer doctor` checks), `errors.mjs` (exit codes), `io.mjs` (atomic `0600` writes), `model-lock.mjs`. |
 | `src/shared/` | Byte-for-byte copies of web app files. Never edit them here. |
 | `src/index.mjs` | Programmatic exports. |
 

@@ -259,7 +259,7 @@ An exception on any non-MCP route is recorded, then rethrown unchanged. YouTube 
 | Column | Value |
 | --- | --- |
 | `blob1` | `server_error` |
-| `blob2` | Route category: `home`, `page`, `tool_page`, `directory`, `asset`, `sample`, `health`, `discovery`, `events`, `panel_events`, `youtube`, `live_panel`, `compare`, `other`. The path itself is never kept. |
+| `blob2` | Route category: `home`, `page`, `tool_page`, `directory`, `asset`, `sample`, `health` (`/health` and `/api/status`), `discovery`, `events`, `panel_events`, `youtube`, `live_panel`, `compare`, `other`. The path itself is never kept. |
 | `blob4`, `blob5` | `err_code`, `err_name` |
 | `blob3`, `blob6`–`blob8` | `none` |
 | `blob9`, `blob10` | Release (`audit-<sha>` for audit probes), `error` |
