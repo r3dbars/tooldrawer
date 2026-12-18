@@ -13,7 +13,7 @@ import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
 import { validQaRun } from "../telemetry/qa-run.js";
-import { runEnded, resultSaved, OUTCOME_NOTICE } from "./run-outcome.js";
+import { runEnded, resultSaved, cancelOutcomes, OUTCOME_NOTICE } from "./run-outcome.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
 const ERROR_NAME_SET = new Set(ERROR_NAMES);
@@ -74,6 +74,9 @@ export const reporting = id => !!visit && !basic && (!id || runs.has(id));
 // off and sends no GPC or DNT signal keeps that binding, in memory, so basic
 // run events can carry the server's random call ID. Off cards keep none.
 const basicLink = () => basic ? !!visit : !visit && !consented && !privacySignal();
+// The person's choice also stops card run outcomes: Card diagnostics turned
+// off, or GPC or DNT. Reporting state (ticket, metrics on) does not matter.
+const outcomesBlocked = () => panel && (privacySignal() || (consented && !visit));
 
 export function bindCall(id, call, accepted) {
   // Only the server's random call ID: a UUID, never anything else.
@@ -159,13 +162,21 @@ export const testVoiceParts = () => !!activePanelTicket() && panelTicket.include
 export function acceptPanelTicket(value) {
   if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:(?:parts|early)\.)?(?:qa-[a-z0-9]{10}(?:-[a-z0-9]{2,16})?\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
   if (rejectedTickets.has(value)) return;
+  const now = Date.now();
+  const issued = Number(value.slice(0, 13));
+  if (!Number.isFinite(issued) || now - issued >= TICKET_LIFETIME_MS) {
+    rejectPanelTicket(value);
+    return;
+  }
   if (value === panelTicket) {
     showDiagnostics();
     return;
   }
+  // Never downgrade an active newer ticket to an older one (e.g. cached meta).
+  if (activePanelTicket() && issued < Number(panelTicket.slice(0, 13))) return;
   if (panelTicket) flush();
   panelTicket = value;
-  panelTicketAt = Date.now();
+  panelTicketAt = Math.min(now, issued);
   hadTicket = true;
   collectorBlocked = false;
   showDiagnostics();
@@ -312,6 +323,7 @@ function enable(on) {
   if (!on) {
     if (!panel) try { sessionStorage.removeItem(key); } catch {}
     markers.clear();
+    cancelOutcomes();
     return;
   }
   try {
@@ -1043,7 +1055,7 @@ export function begin(id, action, data = {}) {
     ended = true;
     // The person's choice also stops the outcome: Card diagnostics turned off, or GPC or DNT.
     // Whether reporting is running (a ticket, metrics on) doesn't matter: nothing goes to ToolDrawer.
-    if (panel && (privacySignal() || (consented && !visit))) return;
+    if (outcomesBlocked()) return;
     runEnded(id, result, { ms: performance.now() - began, info, err });
   };
   if (!visit) return tell;
@@ -1070,7 +1082,7 @@ export function begin(id, action, data = {}) {
   activeRuns.set(id, {run, workflow:data.workflow});
   const start = performance.now();
   live.set(id, { run, start, stage: "work" });
-  markers.start({ tool: id, run, visit, backend: context.backend });
+  markers.start({ tool: id, run, visit, backend: toolContext.get(id)?.backend });
   // Queue just before run_started so the start flushes both unless the batch fills.
   if (late) metric("host", "linked", { tool: id, call_id, run });
   metric("run_started", action, { ...data, tool: id, run });
@@ -1131,7 +1143,7 @@ export function outcome(event, id = tool) {
     // A finished save marks the run's outcome saved (run-outcome.js).
     if (event === "export") {
       if (typeof data?.format === "string") format = data.format;
-      if (action === "browser_started" || action === "host_confirmed") resultSaved(id, format);
+      if ((action === "browser_started" || action === "host_confirmed") && !outcomesBlocked()) resultSaved(id, format);
     }
     if (active === visit) metric(event, action, { tool: id, run, workflow, ...data });
   };

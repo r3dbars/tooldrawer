@@ -47,7 +47,7 @@ Every synthetic run names itself with a **QA run id**, so an agent can say which
 * **How it travels.** Audit requests send `X-ToolDrawer-QA-Run: <id>` next to `X-ToolDrawer-Probe: audit`. A native QA connector adds `&td_qa_run=<id>` to its `?td_probe=audit` URL; a registered URL keeps one id for every session through it, so bound a lookup by time as well. The Worker signs the id into the panel ticket after `.audit` (`.audit.qa-<id>`), so headerless card reports keep it. A website probe opens a page with `?td_probe=audit&td_qa_run=<id>`, or learns the id from the collector's `X-ToolDrawer-QA-Run` reply header. The page keeps it with the probe mark (`sessionStorage` `td-qa-run`; `?td_probe=0` clears both) and adds `qa_run` to every event.
 * **Where it lands.** PostHog: a `qa_run` property on `td_*` events, `$mcp_*` events, `td_server_error` and `tooldrawer_local_run`. Sentry: a `qa_run` tag. Analytics Engine: `blob11` on audit rows that name a run (empty otherwise). The collector removes any page mark before validation and adds the checked id itself; precedence is signed ticket, then request header, then page mark.
 * **Never on real traffic.** The collector refuses a request with `X-ToolDrawer-QA-Run` unless it is probe traffic with a well-formed id (400), and refuses a marked event in a batch without an audit mark. The router ignores the header and `td_qa_run` without an audit probe. The id only ever rides with `release=local` and `audit_release`, so adoption queries already exclude it.
-* **CLI runs.** `/api/local-events` keeps audit rows instead of dropping them, with `release=local`, `audit_release` and `qa_run`. Smoke rows are still dropped. The CLI package sends the audit headers when `TOOLDRAWER_DIAGNOSTICS=1` and `QA_RUN` holds a well-formed id.
+* **CLI runs.** `/api/local-events` keeps audit rows instead of dropping them, with `release=local`, `audit_release` and `qa_run`. Smoke rows are still dropped. The CLI package sends the audit headers when `TOOLDRAWER_DIAGNOSTICS=1` (or `lab`) and `TOOLDRAWER_QA_RUN` holds a well-formed id.
 * **Select one run.** `node scripts/loop/qa-run.mjs --query <id>` prints HogQL for every event of that run (`qaRunQuery()`; `qaRunWhere()` gives the condition alone). In Analytics Engine use `WHERE blob11 = '<id>'`. Adoption filters still exclude these rows; the run id only joins them to their run.
 
 ### Reporting levels
@@ -1039,7 +1039,7 @@ Known gaps:
 * Native video controls on Takes, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
 * Media player `td_playback` cannot tell a person's pause from one the app makes, such as Clip stopping at the end of a range or one player pausing when another starts.
 * A fast session, such as several saves in a row in one card, can still get a 429 twice and lose that batch. Many cards behind one shared address share the 300-a-minute address cap.
-* Mirror failures that fall back to the backup model host are only a stats flag. The mirror's reason is dropped.
+* Mirror failures that fall back to the backup model host report `mirror_fallback: true` and the first switch's fixed `fallback_reason` in a load; any later switch in the same load is not listed separately.
 * A browser download blocked silently by a sandbox (no exception) cannot be detected.
 * `td_control` presses and coalesced key seeks that end by teardown without blur are not sent.
 

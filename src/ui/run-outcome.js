@@ -136,12 +136,19 @@ export function resultSaved(tool, format) {
 
 export const latestOutcome = () => latest;
 
-// Tests only.
-export function resetOutcomes() {
+// Cancel any pending outcome delivery and forget the latest outcome, e.g. when
+// the person turns Card diagnostics off. Keeps the sink wired in case they turn
+// diagnostics back on later.
+export function cancelOutcomes() {
   clearTimeout(timer);
   timer = null;
-  sink = null;
-  known = null;
   latest = null;
   sentKey = "";
+}
+
+// Tests only.
+export function resetOutcomes() {
+  cancelOutcomes();
+  sink = null;
+  known = null;
 }

@@ -189,11 +189,12 @@ function panelPage(t, { reply = () => new Response(null, { status: 202 }), origi
   return { calls, doc };
 }
 
-const TICKET_A = "1765000000000.0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e." + "A".repeat(43) + "=";
-const TICKET_B = "1765000000001.1f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e." + "B".repeat(43) + "=";
+const makeTicket = (ts = Date.now(), id = "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e", fill = "A") =>
+  `${ts}.${id}.${fill.repeat(43)}=`;
 
 test("routine panel batches send once without keepalive; pagehide and hidden visibilitychange use keepalive", async t => {
   const { calls, doc } = panelPage(t);
+  const TICKET_A = makeTicket();
   const { startMetrics, connected, acceptPanelTicket, begin, metric } = await import("../src/ui/metrics.js?keepalive-split");
   startMetrics("panel", true);
   connected("ChatGPT", {});
@@ -222,6 +223,9 @@ test("routine panel batches send once without keepalive; pagehide and hidden vis
 });
 
 test("a card stops cleanly after a 403 ticket rejection, ignores replays of that ticket, and resumes on a fresh ticket", async t => {
+  const now = Date.now();
+  const TICKET_A = makeTicket(now, "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e", "A");
+  const TICKET_B = makeTicket(now + 1, "1f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e", "B");
   const { calls } = panelPage(t, {
     reply: (_, entry) => new Response(null, { status: entry.body.ticket === TICKET_A ? 403 : 202 }),
   });
@@ -254,6 +258,7 @@ test("a card stops cleanly after a 403 ticket rejection, ignores replays of that
 test("an open card stops sending once its ticket reaches the 30-minute lifetime without hitting the collector", async t => {
   let now = 1_766_000_000_000;
   t.mock.method(Date, "now", () => now);
+  const TICKET_A = makeTicket(now, "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e", "A");
   const { calls } = panelPage(t);
   const { startMetrics, connected, acceptPanelTicket, begin } = await import("../src/ui/metrics.js?ticket-ttl");
   startMetrics("panel", true);
@@ -274,6 +279,7 @@ test("an open card stops sending once its ticket reaches the 30-minute lifetime 
   assert.equal(calls.length, 1, "no doomed POST after 30m local expiry");
 
   // A genuinely new ticket resumes reporting.
+  const TICKET_B = makeTicket(now, "1f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e", "B");
   acceptPanelTicket(TICKET_B);
   begin("voice", "script");
   await tick();
@@ -281,14 +287,52 @@ test("an open card stops sending once its ticket reaches the 30-minute lifetime 
   assert.equal(calls[1].body.ticket, TICKET_B);
 });
 
-test("end-to-end collector integration: a stale card across a deploy causes at most one panel_ticket reject", async t => {
+test("expired cached tickets are rejected locally, aged tickets keep their true TTL, and newer tickets never downgrade", async t => {
+  let now = 1_766_000_000_000;
+  t.mock.method(Date, "now", () => now);
+  const expired = makeTicket(now - 35 * 60 * 1000, "0f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e", "E");
+  const aged = makeTicket(now - 20 * 60 * 1000, "1f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e", "G");
+  const newer = makeTicket(now - 5 * 60 * 1000, "2f8b2c4e-1d2a-4b3c-8d4e-5f6a7b8c9d0e", "N");
+  const { calls, doc } = panelPage(t);
+  // Even a cached <meta name="td-panel-ticket"> that is already >30m old must be ignored.
+  doc.querySelector = sel => sel === 'meta[name="td-panel-ticket"]' ? { content: expired } : null;
+  const { startMetrics, connected, acceptPanelTicket, begin, metric } = await import("../src/ui/metrics.js?ticket-local-ttl");
+  startMetrics("panel", true);
+  connected("ChatGPT", {});
+  acceptPanelTicket(expired);
+  begin("voice", "script");
+  metric("playback", "started");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  assert.equal(calls.length, 0, "expired cached ticket never posts to /api/panel-events");
+
+  // Accepting a newer ticket, then seeing an older non-expired ticket must not downgrade.
+  acceptPanelTicket(newer);
+  acceptPanelTicket(aged);
+  begin("voice", "script");
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.ticket, newer, "did not downgrade newer ticket to older ticket");
+
+  // `newer` was issued at now - 5m, so it expires after 25m more (not 30m more).
+  now += 25 * 60 * 1000;
+  begin("voice", "script");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  assert.equal(calls.length, 1, "aged ticket expired at issued + 30m");
+});
+
+test("end-to-end collector integration: an expired ticket sends nothing, and a rotated-key ticket causes at most one 403", async t => {
   const { issueTicket } = await import("../src/worker/panel-ticket.js");
   const { collect } = await import("../src/worker/observability.js");
+  const oldKey = "11".repeat(32);
   const key = "ab".repeat(32);
   let now = 1_766_000_000_000;
   t.mock.method(Date, "now", () => now);
-  // Ticket issued 35 minutes earlier (e.g. card stayed open across a deploy).
-  const staleTicket = await issueTicket(key, now - 35 * 60 * 1000, "openai");
+  // Ticket issued 35 minutes earlier (e.g. cached card HTML): rejected locally, 0 collector hits.
+  const expiredTicket = await issueTicket(key, now - 35 * 60 * 1000, "openai");
+  // Ticket within TTL but signed with a rotated key: causes at most one 403 before stopping.
+  const rotatedTicket = await issueTicket(oldKey, now - 5 * 60 * 1000, "openai");
   const freshTicket = await issueTicket(key, now, "openai");
   const origin = "https://mcp-endpoint-3da28b88c7427c8a7884cee6973cfb50.web-sandbox.oaiusercontent.com";
   const env = { APP_METRICS: "on", PROBE: "smoke", MCP_SESSION_KEY: key };
@@ -312,7 +356,13 @@ test("end-to-end collector integration: a stale card across a deploy causes at m
   const { startMetrics, connected, acceptPanelTicket, begin, metric } = await import("../src/ui/metrics.js?e2e-stale");
   startMetrics("panel", true);
   connected("ChatGPT", {});
-  acceptPanelTicket(staleTicket);
+  acceptPanelTicket(expiredTicket);
+  begin("voice", "script");
+  await settle();
+  assert.deepEqual(statuses, [], "expired cached ticket never hits the collector");
+  assert.equal(calls.length, 0);
+
+  acceptPanelTicket(rotatedTicket);
   begin("voice", "script");
   await settle();
   // Further events must not spam the collector with more 403s.
