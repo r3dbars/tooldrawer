@@ -406,16 +406,17 @@ export async function infer(ctx, type, input) {
     if (type !== "speech") {
       main.onerror = blocked;
       main.onmessage = ({ data }) => {
+        if (!data || ctx.signal.aborted) return;
         if (data.error) failed(data);
         else if (data.loaded) {
-          cold.loaded(data.cache);
+          cold?.loaded(data.cache);
           arm();
         } else if (data.status) {
-          if (/^Loading/.test(data.status)) cold.loading();
+          if (/^Loading/.test(data.status)) cold?.loading();
           ctx.status(data.status, data.fraction);
           arm();
         } else {
-          cold.result();
+          cold?.result();
           resolve(data.result);
         }
       };

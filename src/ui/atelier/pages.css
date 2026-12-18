@@ -427,6 +427,14 @@ code {
     margin-top: 44px;
   }
 }
+@media (max-width: 639px), (pointer: coarse) and (max-height: 520px) {
+  html {
+    scroll-padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+  .foot {
+    padding-bottom: calc(112px + env(safe-area-inset-bottom));
+  }
+}
 @media (max-width: 545px) {
   .btn {
     min-height: 44px;

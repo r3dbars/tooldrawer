@@ -122,6 +122,12 @@ async function decodePhoto(file) {
       first = e;
     }
   }
+  if (!(file instanceof Blob)) {
+    const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
+    reportOnce("input_decode", fault("decode_failed", "EncodingError"), {}, e);
+    markReported(first);
+    throw e;
+  }
   const image = el("img");
   const url = URL.createObjectURL(file);
   try {
@@ -149,12 +155,17 @@ function release(canvas) {
 }
 
 export async function raster(source, opaque = false, validateSize) {
+  if (!source) {
+    const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
+    reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
+    throw e;
+  }
   const canvas = el("canvas");
-  const pdf = !!source.getViewport;
+  const pdf = typeof source.getViewport === "function";
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
   try {
-    const width = image.naturalWidth ?? image.width;
-    const height = image.naturalHeight ?? image.height;
+    const width = image?.naturalWidth ?? image?.width;
+    const height = image?.naturalHeight ?? image?.height;
     if (!(width > 0 && height > 0)) {
       const e = new Error("This page or image has no usable dimensions.");
       reportOnce("input_decode", fault("bad_format"), {}, e);
@@ -188,12 +199,17 @@ export async function raster(source, opaque = false, validateSize) {
     release(canvas);
     throw error;
   } finally {
-    image.close?.();
+    image?.close?.();
   }
 }
 
 export async function png(canvas, releaseAfter = false) {
   try {
+    if (!canvas || !(canvas.width > 0 && canvas.height > 0) || typeof canvas.toBlob !== "function") {
+      const e = new Error("Image too large to export.");
+      reportOnce("output", fault("encode_failed"), {}, e);
+      throw e;
+    }
     const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
     if (!blob?.size) {
       const e = new Error("Image too large to export.");
@@ -202,7 +218,7 @@ export async function png(canvas, releaseAfter = false) {
     }
     return blob;
   } finally {
-    if (releaseAfter) release(canvas);
+    if (releaseAfter && canvas) release(canvas);
   }
 }
 // Tesseract runs as WebAssembly in its own worker. While an OCR tool is open it

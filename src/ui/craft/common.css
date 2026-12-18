@@ -37,3 +37,25 @@ button.td-sound {
     transition: transform var(--td-fast) var(--td-ease);
   }
 }
+/* Give standalone mobile footers, bottom actions and notices clearance above Safari's floating bottom bar. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 520px) {
+  html:has(body.standalone) {
+    scroll-padding-bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+  body.standalone {
+    padding-bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+  body.standalone .standalone-bar {
+    scroll-margin-bottom: calc(120px + env(safe-area-inset-bottom));
+  }
+  body.standalone .studio .activity:has(progress:not([hidden])),
+  body.standalone #saveNotice:not(:empty) {
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+}
+@media screen and (pointer: coarse) and (max-height: 520px) {
+  body.standalone .studio .activity:has(progress:not([hidden])),
+  body.standalone #saveNotice:not(:empty) {
+    bottom: calc(68px + env(safe-area-inset-bottom));
+  }
+}

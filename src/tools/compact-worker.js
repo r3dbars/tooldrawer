@@ -23,13 +23,15 @@ export function compactScript(type, models) {
 // delivered lists the files that installDelivery serves for this worker.
 export function compactWorker(delivered) {
   let loaded;
-  self.onmessage = async ({ data: { type, input, prepare } }) => {
+  self.onmessage = async ({ data }) => {
+    if (!data) return;
+    const { type, input, prepare } = data;
     const tell = (status, fraction) => self.postMessage({ status, fraction });
     // Where a failure happened, for telemetry. ERROR_STAGES values only.
     let stage = "model_fetch";
     try {
       const cdn = "https://cdn.jsdelivr.net/npm/";
-      const [repo, revision, path] = {
+      const spec = {
         cluster: [
           "TaylorAI/bge-micro-v2",
           "3edf6d7de0faa426b09780416fe61009f26ae589",
@@ -62,6 +64,8 @@ export function compactWorker(delivered) {
           "onnx/model_fp16.onnx",
         ],
       }[type === "private-copy" ? "client-check" : type];
+      if (!spec) throw Error("Unsupported model request.");
+      const [repo, revision, path] = spec;
       // Whether every model file came from Cache Storage, for load telemetry.
       let fetched = false;
       async function asset(file) {
@@ -150,9 +154,10 @@ export function compactWorker(delivered) {
         self.postMessage({ result }, [result.buffer]);
         return;
       }
-      if (input.rgb) {
+      if (input?.rgb) {
         const { rgb, width, height, mask } = input;
         const n = width * height;
+        if (!(width > 0 && height > 0) || !rgb || rgb.length < n * 4) throw Error("Invalid image input.");
         const data = mask ? new Uint8Array(3 * n) : new Float32Array(3 * n);
         for (let i = 0; i < n; i++)
           for (let c = 0; c < 3; c++)
@@ -161,7 +166,8 @@ export function compactWorker(delivered) {
         if (mask) feeds.mask = new ort.Tensor("uint8", mask, [1, 1, height, width]);
         tell(mask ? "Filling your brush marks…" : "Finding outlines…");
         const out = await session.run(feeds);
-        const result = (out.edges || out.result).data;
+        const result = (out?.edges || out?.result)?.data;
+        if (!result?.buffer) throw Error("The model returned no image output.");
         self.postMessage({ result }, [result.buffer]);
         return;
       }
@@ -239,7 +245,7 @@ export function compactWorker(delivered) {
       self.postMessage({ result });
     } catch (e) {
       if (!prepare) self.postMessage({
-        error: e.message || "The model could not start on this device.",
+        error: e?.message || (typeof e === "string" ? e : "") || "The model could not start on this device.",
         errorStage: stage, errorStatus: Number.isInteger(e?.status) ? e.status : undefined,
       });
     }

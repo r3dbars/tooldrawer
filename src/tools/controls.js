@@ -84,9 +84,11 @@ export function setHostSave(fn) {
 function showSave(ok) {
   if (ok && document.querySelector("main:not([hidden]) > .studio:not([hidden])")) {
     const notice = document.getElementById("saveNotice");
-    clearTimeout(noticeTimer);
-    notice.textContent = hostSave ? "Saved" : "Download started";
-    noticeTimer = setTimeout(() => notice.textContent = "", 2000);
+    if (notice) {
+      clearTimeout(noticeTimer);
+      notice.textContent = hostSave ? "Saved" : "Download started";
+      noticeTimer = setTimeout(() => notice.textContent = "", 2000);
+    }
   }
   return ok;
 }
@@ -94,7 +96,7 @@ export function save(blob, name) {
   // Time to first value, when a saved file is the first result after an input.
   firstValue(undefined, "export_ready");
   const report = outcome("export");
-  const kind = blob.type.split("/")[0];
+  const kind = (blob?.type || "").split("/")[0];
   const info = {
     format: ["audio", "video", "image", "text", "application"].includes(kind) ? kind : "other",
     bytes_mb: Math.min(1024, Math.ceil(blob.size / 1e6)),
