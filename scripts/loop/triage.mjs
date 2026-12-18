@@ -5,6 +5,7 @@
 //   npm run loop:triage -- --mark <finding-id> wont_fix
 //   npm run loop:triage -- --exports <dir> [--out <dir>] [--release-repo <git dir>]
 //   npm run loop:triage -- --record <findings.json>   add findings from another source to the ledger
+//   npm run loop:triage -- --cohort audit --qa-run <current-run> [--baseline-run <run>]
 //
 // Pull → find → repro → brief → remember. Each step is one of the agreed commands, run as a
 // subprocess. Every source with a credential is pulled: PostHog, Sentry and Cloudflare. A source
@@ -20,6 +21,7 @@ import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateFinding, SEVERITIES, LABEL } from "./contracts.mjs";
 import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf } from "./ledger.mjs";
+import { validQaRun } from "../../src/telemetry/qa-run.js";
 
 // The ledger lives in ledger.mjs; these stay exported here for callers that import them from triage.
 export { readLedger, ledgerPath, recordFixRun, recordScoreTarget, FIX_VERDICTS, STATUSES, LEDGER_VERSION } from "./ledger.mjs";
@@ -36,6 +38,10 @@ export const EDGE_SOURCES = [
   { source: "sentry", dataset: "sentry-issues", reader: "analytics:sentry" },
   { source: "cloudflare", dataset: "cf-mcp", reader: "analytics:mcp-edge" },
 ];
+// Audit findings keep their own ledger, so synthetic traffic never moves a field finding.
+export function auditLedgerPath(env = process.env) {
+  return join(dirname(ledgerPath(env)), "audit-ledger.jsonl");
+}
 
 // Ledger entries copy only validated finding labels and numbers.
 const findingFields = f => f ? { metric: f.metric, cohort: f.cohort, severity: f.severity,
@@ -172,6 +178,33 @@ export function plansById(json) {
   return map;
 }
 
+// ---- Audit cohort: synthetic audit traffic instead of a production pull ----
+
+// Steps for --cohort audit. "Pull" converts a captured audit run (scripts/loop/audit-cohort.mjs)
+// into the report's export shape; find and repro are the field steps unchanged.
+export function auditSteps({ currentRun, baselineRun, cwd = process.cwd(), runner = defaultRunner({ cwd }) } = {}) {
+  const exec = (args) => {
+    const r = spawnSync(process.execPath, ["scripts/loop/audit-cohort.mjs", ...args], { cwd, encoding: "utf8" });
+    return { status: r.status ?? 1, stdout: r.stdout || "", stderr: r.error ? r.error.message : r.stderr || "" };
+  };
+  return {
+    ...runner,
+    available: { ...runner.available, pull: () => existsSync(join(cwd, "scripts/loop/audit-cohort.mjs")), pullDataset: () => false },
+    pull: (ds, out) => {
+      const run = ds === "agent-current" ? currentRun : baselineRun;
+      if (!run) { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify({ cohort: "audit", qa_runs: [], results: [] })); return { status: 0 }; }
+      return exec(["export", "--qa-run", run, "--out", out]);
+    },
+  };
+}
+
+// An audit finding: labelled traffic "audit" with its runs, and an id of its own, so it can never
+// share a ledger entry, brief or fix branch with a field finding.
+export function labelAudit(f, qaRuns) {
+  const id = ("audit-" + f.id).length <= 64 ? "audit-" + f.id : "audit-" + f.id.slice(0, 45) + f.id.slice(-13);
+  return { ...f, id, traffic: "audit", qa_runs: [...qaRuns] };
+}
+
 // ---- Briefs ----
 
 // Where an edge finding's numbers came from and how to look closer. Labels and ids only.
@@ -230,7 +263,10 @@ export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } =
   return [
     `# Fix brief: ${f.id}`,
     "",
-    `Field metric \`${f.metric}\` ${f.direction} for one cohort (severity ${f.severity}). Reproduce it, fix it in a worktree off \`dev\`, and prove the fix with scores. Do not push, merge, release or deploy.`,
+    ...(f.traffic === "audit" ? [
+      `> **Cohort: audit.** Built from synthetic audit traffic (QA runs ${f.qa_runs.map(r => "`" + r + "`").join(", ")}) against a local audit build, not from field adoption. It says the build misbehaves for this cohort under synthetic sessions; it says nothing about how many people are affected.`,
+      ""] : []),
+    `${f.traffic === "audit" ? "Audit" : "Field"} metric \`${f.metric}\` ${f.direction} for one cohort (severity ${f.severity}). Reproduce it, fix it in a worktree off \`dev\`, and prove the fix with scores. Do not push, merge, release or deploy.`,
     "",
     ...(note ? [note, ""] : []),
     ...(SOURCE_NOTE[originOf(f.source)] ? [SOURCE_NOTE[originOf(f.source)](f), ""] : []),
@@ -244,6 +280,7 @@ export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } =
     `| n | ${f.n} |`,
     `| window | ${f.window.from} to ${f.window.to} |`,
     `| severity, direction | ${f.severity}, ${f.direction} |`,
+    ...(f.traffic === "audit" ? [`| cohort | \`audit\` (QA runs ${f.qa_runs.join(", ")}) |`] : []),
     "",
     "## Reproduce",
     "",
@@ -261,8 +298,13 @@ export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } =
     `1. Record scores on the base commit (where your branch left \`dev\`) and on your fix commit, then run \`npm run score -- compare <base> <head>\`${scoreAvailable ? "" : " (not in this checkout yet; record both runs' scores so it can compare them once it lands)"}.`,
     `2. Must improve: the repro check above fails or is missing on base and passes on head${f.cohort.tool ? `, and scores for tool \`${f.cohort.tool}\` move toward the field baseline` : ""}.`,
     "3. Must not regress: every other score key (check, tool, metric, host) holds or improves. A skipped score is not a pass.",
-    `4. In the field, \`${f.metric}\` for this cohort comes ${towards} in a window that starts after a release containing the fix. Only then does this loop mark it verified.`,
-    `5. After the fix lands on \`dev\`: \`npm run loop:triage -- --mark ${f.id} fixed --commit <sha>\`.`,
+    ...(f.traffic === "audit" ? [
+      `4. Rerun the audit traffic on the fixed build and \`npm run loop:triage -- --cohort audit --qa-run <new run> --baseline-run <clean run>\`: \`${f.metric}\` for this cohort comes ${towards} and the finding is gone.`,
+      `5. After the fix lands on \`dev\`: \`npm run loop:triage -- --cohort audit --mark ${f.id} fixed --commit <sha>\`.`,
+    ] : [
+      `4. In the field, \`${f.metric}\` for this cohort comes ${towards} in a window that starts after a release containing the fix. Only then does this loop mark it verified.`,
+      `5. After the fix lands on \`dev\`: \`npm run loop:triage -- --mark ${f.id} fixed --commit <sha>\`.`,
+    ]),
     "",
     "## Privacy rules",
     "",
@@ -284,7 +326,7 @@ const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 // pull: false reads exports already in telemetryDir (agent-current.json, agent-baseline.json, and the
 // diagnostics pair when both are there) instead of pulling them.
 export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "dist/telemetry", minSeverity = "high",
-  now = new Date(), releaseOf = gitReleaseOf, settleDays = 7, pull = true } = {}) {
+  now = new Date(), releaseOf = gitReleaseOf, settleDays = 7, pull = true, audit = null } = {}) {
   if (!SEVERITIES.includes(minSeverity)) throw Error("--min-severity must be one of " + SEVERITIES.join(", "));
   const log = [];
   const step = (name, state, detail) => log.push({ step: name, state, ...(detail && { detail }) });
@@ -346,13 +388,16 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     try { findDoc = readJson(findingsFile); findings = validOnly(findDoc.findings); }
     catch (e) { step("find", "failed", "unreadable findings file: " + e.message); return broken("Findings file is unreadable."); }
     if (invalid) { step("find", "failed", invalid + " findings failed validateFinding"); return broken("analytics:report wrote invalid findings."); }
-    step("find", "ok", findings.length + " findings");
+    // Audit traffic: label every finding as audit with its QA runs, so repro and briefs see the label.
+    if (audit) findings = findings.map(f => validateFinding(labelAudit(f, audit.qaRuns)));
+    step("find", "ok", findings.length + " findings" + (audit ? " (cohort audit)" : ""));
   }
 
   // 2b. Edge sources: pull and read each one that has a credential. A source that fails is named
   // and makes the run exit 2, but the other sources still brief.
   // pull: false reads an edge export already in telemetryDir and skips the source without one.
-  for (const { source, dataset } of EDGE_SOURCES) {
+  // The audit cohort reads only its own captured run, never the field's edge sources.
+  for (const { source, dataset } of audit ? [] : EDGE_SOURCES) {
     if (!pull) {
       if (!existsSync(file(dataset))) { step("pull:" + dataset, "skipped", "no export at " + file(dataset)); continue; }
       step("pull:" + dataset, "skipped", "using existing " + file(dataset));
@@ -381,7 +426,8 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   if (!posthog && !EDGE_SOURCES.some(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")) && !failedSources.length)
     return broken("No source had a credential: set POSTHOG_PERSONAL_API_KEY, SENTRY_AUTH_TOKEN or CLOUDFLARE_API_TOKEN, or their Keychain items.");
   // One file for the repro step and for people: every source's findings.
-  writeFileSync(findingsFile, JSON.stringify({ ...(findDoc ?? { v: 1 }), generated_at: now.toISOString(), findings }, null, 2) + "\n");
+  writeFileSync(findingsFile, JSON.stringify({ ...(findDoc ?? { v: 1 }), generated_at: now.toISOString(),
+    ...(audit && { cohort: "audit", qa_runs: audit.qaRuns }), findings }, null, 2) + "\n");
 
   // 3. Repro
   let plans = new Map(), planNote;
@@ -493,12 +539,13 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     return done;
   });
   // The window just judged, for npm run loop:ledger -- sync.
-  writeAtomic(fieldWindowPath(ledger), JSON.stringify({ v: 1, at: stamp, window: { from: new Date(windowFrom).toISOString(),
+  // The field window sync verifies field findings against; an audit run is not one.
+  if (!audit) writeAtomic(fieldWindowPath(ledger), JSON.stringify({ v: 1, at: stamp, window: { from: new Date(windowFrom).toISOString(),
     to: new Date(windowTo).toISOString() }, findings: findings.length, regressed: [...seen], sources: [...ran] }) + "\n");
 
   for (const b of briefs) next.push(`Start a fixer agent in a fresh worktree off dev with brief ${b.path} (${b.why}, ${b.severity}).`);
   for (const b of briefs) next.push(`Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- ${b.id}`);
-  for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage -- --mark ${b.id} fixed --commit <sha>`);
+  for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage --${audit ? " --cohort audit" : ""} --mark ${b.id} fixed --commit <sha>`);
   for (const p of pending) next.push(p.unchecked ? `Could not check ${p.id}: its source (${originOf(p.source)}) did not run.` : p.release
     ? `Waiting for a full field window after ${p.release} to verify ${p.id}.`
     : `Waiting for a release that contains ${p.fix_commit ?? p.merge_commit} (${p.id}). Releases need the owner's OK.`);
@@ -506,8 +553,8 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   if (below) next.push(`${below} regressed findings below ${minSeverity}; rerun with --min-severity ${minSeverity === "high" ? "medium" : "low"} to brief them.`);
   for (const ds of failedSources) next.push(`The ${ds} source failed this run, so its findings are missing. See the step log.`);
   if (skipped.length) next.push(`Skipped for lack of a credential: ${skipped.join(", ")}. See docs/telemetry.md for the Keychain items.`);
-  return result({ code: failedSources.length ? EXIT.broken : briefs.length ? EXIT.new_findings : EXIT.clean, findings: findings.length,
-    regressed: regressed.length, briefs, next, ledger, skipped, failed: failedSources, verified });
+  return result({ code: failedSources.length ? EXIT.broken : briefs.length ? EXIT.new_findings : EXIT.clean, ...(audit && { cohort: "audit", qa_runs: audit.qaRuns }),
+    findings: findings.length, regressed: regressed.length, briefs, next, ledger, skipped, failed: failedSources, verified });
 }
 
 // ---- Demo: synthetic exports and findings, no network ----
@@ -556,8 +603,16 @@ function parse(argv) {
     else if (a === "--out") o.out = dir();
     else if (a === "--release-repo") o.releaseRepo = dir();
     else if (a === "--record") o.record = argv[++i];
+    else if (a === "--cohort") o.cohort = argv[++i];
+    else if (a === "--qa-run") o.qaRun = argv[++i];
+    else if (a === "--baseline-run") o.baselineRun = argv[++i];
     else throw Error("Unknown argument " + a);
   }
+  if (o.cohort !== undefined && o.cohort !== "audit") throw Error("--cohort takes audit (field is the default)");
+  if (o.cohort === "audit" && !o.mark && !o.demo && !validQaRun(o.qaRun)) throw Error("--cohort audit needs --qa-run <id>");
+  if (o.baselineRun !== undefined && !validQaRun(o.baselineRun)) throw Error("Invalid --baseline-run");
+  if (o.cohort !== "audit" && (o.qaRun || o.baselineRun)) throw Error("--qa-run and --baseline-run need --cohort audit");
+  if (o.cohort === "audit" && (o.exports || o.releaseRepo)) throw Error("--exports and --release-repo read field data; not with --cohort audit");
   return o;
 }
 
@@ -565,6 +620,7 @@ function print(r, json) {
   if (json) return console.log(JSON.stringify(r, null, 2));
   for (const s of r.steps) console.log(`${s.state === "ok" ? "ok " : s.state === "unavailable" || s.state === "skipped" ? "-- " : "!! "} ${s.step}: ${s.state === "unavailable" ? "step unavailable" : s.state}${s.detail ? " (" + s.detail + ")" : ""}`);
   console.log(`\n${r.findings} findings, ${r.regressed ?? 0} regressed, ${r.briefs.length} new briefs.` + (r.verified?.length ? ` Verified in field: ${r.verified.join(", ")}.` : ""));
+  if (r.cohort === "audit") console.log("Cohort: audit (QA runs " + r.qa_runs.join(", ") + "). Synthetic traffic, not field adoption.");
   if (r.ledger) console.log("Ledger: " + r.ledger);
   if (r.next.length) console.log("\nNext:\n" + r.next.map(n => "  " + n).join("\n"));
 }
@@ -572,7 +628,7 @@ function print(r, json) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let o;
   try { o = parse(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo] [--exports <dir>] [--out <dir>] [--release-repo <git dir>]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open\n       npm run loop:triage -- --record <findings.json>");
+    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo] [--exports <dir>] [--out <dir>] [--release-repo <git dir>]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open\n       npm run loop:triage -- --record <findings.json>\n       npm run loop:triage -- --cohort audit --qa-run <id> [--baseline-run <id>] [--min-severity ...] [--json]");
     process.exit(EXIT.broken);
   }
   try {
@@ -582,7 +638,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       process.exit(0);
     }
     if (o.mark) {
-      const r = markFinding({ ledger: ledgerPath(), id: o.mark, status: o.status, commit: o.commit });
+      const r = markFinding({ ledger: o.cohort === "audit" ? auditLedgerPath() : ledgerPath(), id: o.mark, status: o.status, commit: o.commit });
       console.log(o.json ? JSON.stringify(r) : `${r.id}: ${r.status}`);
       process.exit(0);
     }
@@ -594,6 +650,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       r = runTriage({ steps: await demoSteps(), ledger: join(dir, "ledger.jsonl"), out: dir, telemetryDir: join(dir, "telemetry"),
         minSeverity: o.minSeverity, releaseOf: () => null });
       r.source = "synthetic";
+    } else if (o.cohort === "audit") {
+      // Audit traffic: its own exports, findings, briefs and ledger; field data is never read.
+      const qaRuns = [o.qaRun, ...(o.baselineRun ? [o.baselineRun] : [])];
+      // Clear only the default folder; an --out folder is the caller's.
+      const dir = o.out || "dist/loop/audit";
+      if (!o.out) rmSync(dir, { recursive: true, force: true });
+      r = runTriage({ steps: auditSteps({ currentRun: o.qaRun, baselineRun: o.baselineRun }), ledger: auditLedgerPath(), out: dir,
+        telemetryDir: join(dir, "telemetry"), minSeverity: o.minSeverity, releaseOf: () => null, audit: { qaRuns } });
     } else {
       r = runTriage({ steps: defaultRunner(), ledger: ledgerPath(), minSeverity: o.minSeverity,
         ...(o.exports && { telemetryDir: o.exports, pull: false }), ...(o.out && { out: o.out }),

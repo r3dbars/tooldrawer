@@ -110,3 +110,13 @@ export function isTestRow(release, auditRelease, debug, timestamp) {
   for (const [lo, hi] of QA_MS) if (s >= lo && s < hi) return true;
   return false;
 }
+
+// The audit cohort: synthetic QA traffic that carries the audit mark (release 'local' plus
+// audit_release, as the collector stamps a probe). The improvement loop reads these rows on
+// purpose (scripts/loop/audit-cohort.mjs). Every audit row is test traffic, so adoption
+// readers that call isTestTraffic always drop it.
+export function isAuditTraffic(properties) {
+  const p = properties;
+  if (!p || typeof p !== "object") return false;
+  return p.release === "local" && typeof p.audit_release === "string" && p.audit_release !== "";
+}
