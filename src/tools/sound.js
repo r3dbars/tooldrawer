@@ -2,7 +2,7 @@ import { mixMono } from "./mono.js";
 import { transport, waveform, playFailed } from "./transport.js";
 import { createEngine, deferVoiceDownload } from "./engine.js";
 import { canCompile } from "./capabilities.js";
-import { ChapterStream, continuity } from "./chapter-stream.js";
+import { ChapterStream, continuity, onChapterProgress } from "./chapter-stream.js";
 import { Forecast } from "./voice-stream.mjs";
 import { encodeWav } from "./encode-wav.js";
 import { splitSentences } from "./voice-sentences.js";
@@ -816,9 +816,8 @@ export function narrate(ctx, text) {
   // Time to first value: narration is audible (a chapter's clock moved past
   // its start while playing). The input's clock started at paste, prefill or
   // file; the chapter list before it is setup. Never throws.
-  function heard(event) {
-    const media = event.target;
-    if (audible || media.paused || !(media.currentTime > 0)) return;
+  function heard() {
+    if (audible) return;
     audible = true;
     try { firstValue(ctx.tool.id, "first_audio"); } catch {}
   }
@@ -873,7 +872,7 @@ export function narrate(ctx, text) {
             });
           };
           media.onpause = () => (deck.ariaCurrent = null);
-          media.addEventListener("timeupdate", heard);
+          onChapterProgress(media, heard);
           item.save = button("Save WAV", () => save(item.blob, "chapter-" + (i + 1) + ".wav"));
           item.save.disabled = true;
           item.nodes = [line(el("b", "", deck.ariaLabel), item.save), deck];

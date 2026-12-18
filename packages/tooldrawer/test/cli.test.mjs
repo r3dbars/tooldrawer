@@ -16,7 +16,7 @@ function runCli(args, { env, cwd, timeoutMs = 30_000, stdinText = "" } = {}) {
       [BIN_PATH, ...args],
       {
         cwd,
-        env: env ? { ...process.env, ...env } : process.env,
+        env: { ...process.env, ...env, TOOLDRAWER_DIAGNOSTICS: "0" },
         timeout: timeoutMs,
         maxBuffer: 16 * 1024 * 1024,
       },

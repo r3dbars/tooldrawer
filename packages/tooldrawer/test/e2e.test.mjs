@@ -23,7 +23,7 @@ function runCliJson(args, { timeoutMs = 180_000, env } = {}) {
       [BIN_PATH, ...args],
       {
         cwd: REPO_ROOT,
-        env: env ? { ...process.env, ...env } : process.env,
+        env: { ...process.env, ...env, TOOLDRAWER_DIAGNOSTICS: "0" },
         timeout: timeoutMs,
         maxBuffer: 32 * 1024 * 1024,
       },

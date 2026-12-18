@@ -53,3 +53,46 @@ The GPU check reports what this browser can use. A headless Linux session can la
 The command prints its unique folder under `dist/fleet`. Open `summary.json` for the Git commit, dirty flag, source hash, test selection, seed, hardware, browser, test counts and failures. Check `hosts/<alias>/runner.log` for connection problems. Each remote machine keeps its own files in `~/.cache/tooldrawer-qa/<run-id>`. Local runs live in `hosts/local` under the run folder. Each worker keeps `dist/worker.log`, `dist/receipt.json` and the Playwright report in the round's `out` directory. Receipts summarize audio checks without forwarding samples.
 
 The test package uses Git-listed files from src, public, the QA tests and fixtures, plus selected build scripts, runner files, configuration and package manifests. This includes edits to tracked files. Add new app or test files to Git before relying on them in distributed checks. The archive excludes Git history, local environment files, browser profiles, QA weights and prior results. Keep private data out of source and fixtures. Use trusted machines only. Run folders stay on disk for diagnosis and can be removed when no longer needed.
+
+## Continuous QA and PostHog
+
+Use the [QA dashboard](https://us.posthog.com/project/817129/dashboard/2526361) for test receipts. The [usage dashboard](https://us.posthog.com/project/817129/dashboard/2524164) has a separate local usage view. Unmarked usage is an estimate. Unknown historical runs are never assigned to people by matching their platform, time or duration.
+
+| Target | Tests | What the result proves |
+| --- | --- | --- |
+| M5 macOS arm64 | Hourly installed CLI, local MCP, offline speech and transcript, PNG, diagnostic suppression, live hosted Cutout probe | Local outputs and a real server response. The probe requests a card without operating it. |
+| M1 Linux arm64 | Hourly checks of the two installed versions and a hosted Redact probe. Daily local MCP and offline Chromium tests | Linux behavior with local assets, including PDF redaction and transcription. |
+| M5 Chrome | Nightly full sweep on a loopback Worker, plus quick browser and package regressions daily or on revision changes | Real browser interactions and generated files. Panel tests simulate host messages, permissions, saves and downloads. |
+| Local HTTP MCP | One named call and one open_tool call per catalog tool, plus find_tool | Discovery and routing on the tested revision. Browser tests check the resulting workflows separately. |
+| Local stdio MCP | Speech, transcription, cleanup, cutout, OCR, redaction, pasted captions, image conversion and image information | SDK requests and output assertions. No live YouTube lookup. |
+| Production audit | Selected website and simulated card journeys with the audit header | Compare every recorded UUID with the deployed collector's PostHog rows. A browser download attempt alone cannot attest to a file on disk. |
+| Signed-in clients and physical phones | Separate [device QA](device-qa.md) and [host acceptance](host-acceptance.md) | Never infer client policy, actual sound, background playback or persistent storage from a desktop viewport. |
+
+The 3090 machine is excluded. Current schedules use local machine services outside Git. A sleeping or logged-out Mac can miss a slot. The daily check compares expected slots to actual results. Do not count a manual retry as a second machine.
+
+### Run the browser matrix locally
+
+Use Chrome, the normal QA dependencies and the verified model cache described in [browser QA](browser-qa.md). In Bash or Zsh, use a new output directory so a receipt cannot be overwritten.
+
+```sh
+mkdir -p dist
+out=$(mktemp -d "$PWD/dist/matrix.XXXXXX")
+export QA_MODEL_CACHE=1 TD_QA_MATRIX=1 TD_QA_PLAN="$out/plan.json"
+export E2E_PROD=0 E2E_TARGET=local TOOLDRAWER_DIAGNOSTICS=0 QA_PORT=49279
+args=('e2e-.*\.spec\.mjs$' 'audio-controls\.spec\.mjs$' 'embedded\.spec\.mjs$' 'telemetry-basic\.spec\.mjs$'
+  --grep '@e2e\b|@audio-controls\b|@host-output @transcribe|@first-result simulated .* opens Transcribe|@telemetry @transcribe\b')
+node_modules/.bin/playwright test --config=tests/qa/playwright.config.mjs "${args[@]}" --list --reporter=json > "$TD_QA_PLAN"
+npm run qa -- "${args[@]}" --workers=2
+node scripts/qa-matrix.mjs browser "dist/qa-$QA_PORT/results.json" "$(git rev-parse HEAD)" "$out/events.json"
+```
+
+Retain the original test exit status and process the report even if some cases failed. Confirm the plan includes all tool and surface pairs. An absent plan or duplicate test ID is an error. Missing cases, absent capture on either surface and incomplete journeys block a full pass. Check the skipped and flaky rows separately. Test IDs come from Playwright. Use the matching plan to find the test title locally.
+
+For the protocol suite use the complete stdout of `npm run check`. For stdio use the TAP output of the package tests. The reporter accepts `protocol` and `stdio` in place of `browser` with the corresponding log as input. The `followup` suite records targeted retries and additional cases. It includes only observed control labels. A follow-up may contain local fixes on top of the base revision. Always preserve the first result.
+
+### Verify delivery
+
+- Local test subprocesses run with diagnostics off. The private QA runner opts in separately for sending receipts. Only an explicit `--publish` with `TOOLDRAWER_DIAGNOSTICS=1` and the QA ingest configuration permits upload. `DO_NOT_TRACK=1` disables it. Keep ingest settings, logs, traces, inputs and receipts out of Git.
+- QA events use `synthetic=true`, `release=local`, a fresh random run ID and no person profiles. Check one `tooldrawer_qa_run` against the actual `tooldrawer_qa_check` statuses and `tooldrawer_qa_control` count per run. Allow for partial ingestion. HTTP success is insufficient. Look for missing whole runs using the schedule.
+- The control inventory measures fixed labels emitted in passing cases. A registered label may refer to a conditional action, a different page, a shortcut or a retired control. It does not enumerate every visible button. The website and simulated panel columns can overlap. Review the remaining labels by area.
+- Live probes must send `X-ToolDrawer-Probe: audit`. The local diagnostics collector suppresses these product rows. For a hosted MCP probe, verify the QA call ID matches one server audit event. For website and panel audits compare the event IDs from `E2E_IDS_FILE` or `E2E_AUDIT_LOG` against PostHog UUIDs with the expected `audit_release`, surface and `release=local`. Never run a bulk sweep against production.

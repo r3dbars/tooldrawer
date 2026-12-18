@@ -348,8 +348,17 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
       await expect.poll(() => events.some(e => e.event === "audio_control" && e.action === "play")).toBe(true);
       await panel.locator("#tx-play").click();
       await panel.locator("#tx-edit").click();
-      await panel.locator("#tx-editor").fill((await panel.locator("#tx-editor").inputValue()) + " Reviewed.");
+      const original = await panel.locator("#tx-editor").inputValue();
+      await panel.locator("#tx-editor").fill("Discard synthetic-cedar");
+      await panel.locator("#tx-edit-cancel").click();
       await panel.locator("#tx-edit").click();
+      await expect(panel.locator("#tx-editor")).toHaveValue(original);
+      await panel.locator("#tx-editor").fill(original + " Reviewed.");
+      await panel.locator("#tx-edit").click();
+      await expect.poll(() => events.filter(e => e.event === "control" &&
+        ["transcribe.edit_cancel", "transcribe.edit_save"].includes(e.action)).map(e => e.action))
+        .toEqual(["transcribe.edit_cancel", "transcribe.edit_save"]);
+      expect(JSON.stringify(events)).not.toContain("synthetic-cedar");
       await panel.locator("#tx-txtBtn").click();
     } else {
       const ready = async () => {

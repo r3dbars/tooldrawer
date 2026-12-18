@@ -4,6 +4,7 @@ import { serveModels, routeModels } from "../../scripts/bench/mcp-perf-serve.mjs
 import { readFile } from "node:fs/promises";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { ERROR_NAMES } from "../../src/telemetry/vocab.js";
+import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 
 export { expect };
 
@@ -76,6 +77,19 @@ export const test = base.extend({
       };
     });
     await use(page);
+    // QA evidence only. Keep tickets, inputs and raw request bodies out of the report.
+    if (process.env.TD_QA_MATRIX === "1") {
+      const labels = new Set();
+      for (const request of writes) {
+        if (request.method() !== "POST" || !/^\/api\/(panel-)?events$/.test(new URL(request.url()).pathname)) continue;
+        const batch = request.postDataJSON();
+        for (const row of batch.events ?? batch) {
+          if (row.event === "control" && CONTROL_SET.has(row.action) && ["panel", "web"].includes(row.surface))
+            labels.add(row.surface + "/" + row.action);
+        }
+      }
+      await info.attach("qa-control-labels", { body: JSON.stringify([...labels]), contentType: "application/json" });
+    }
     if (!page.isClosed()) {
       const log = await page.evaluate(() => window.mediaLog).catch(() => []);
       if (log?.length) await info.attach("playback.json", { body: JSON.stringify(log, null, 2), contentType: "application/json" });

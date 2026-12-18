@@ -18,7 +18,7 @@ const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url)
 
 function runCli(args) {
   return new Promise((resolve, reject) => {
-    execFile(process.execPath, [BIN_PATH, ...args], { timeout: 30_000 }, (error, stdout, stderr) => {
+    execFile(process.execPath, [BIN_PATH, ...args], { timeout: 30_000, env: { ...process.env, TOOLDRAWER_DIAGNOSTICS: "0" } }, (error, stdout, stderr) => {
       if (error?.killed) return reject(new Error(`timed out: ${args.join(" ")}`));
       resolve({ code: error ? (typeof error.code === "number" ? error.code : 1) : 0, stdout, stderr });
     });
