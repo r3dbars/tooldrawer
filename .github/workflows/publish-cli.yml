@@ -93,7 +93,8 @@ jobs:
         run: |
           set -eu
           cd packages/tooldrawer
-          npm publish --provenance --access public --tag "$DIST_TAG"
+          # Private GitHub repos cannot publish Sigstore provenance bundles.
+          npm publish --provenance=false --access public --tag "$DIST_TAG"
 
       - name: Verify published version on npm
         env:
