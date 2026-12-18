@@ -15,9 +15,9 @@ const MAX_TAKES = 32;
 const DEFAULT_VERSION = (() => {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.5.0";
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.5.1";
   } catch {
-    return "0.5.0";
+    return "0.5.1";
   }
 })();
 
