@@ -77,21 +77,21 @@ The first five tasks have continuous metrics, but on fixtures the shipped models
 
 The Caption adapter uses the app's own `alignTokenTimes` and `trimPauses` and its padding of Whisper's word ends. Spreadsheet and Missing Receipts score the app's `tableRows` and `receipt` on the OCR output. Blur Faces uses the app's detector file, threshold and box padding; a test checks that they still match [workflow-images.js](../src/tools/workflow-images.js). The Moonshine adapter now stops at six tokens per second of audio, like the app's runtime; that left the earlier Transcribe scores unchanged.
 
-Measured December 18, 2026 on the shared Apple M5 Max, macOS 27, Chrome 159, application base `c763ce2`, `QA_PORT=9117`. Shipped adapter first.
+Measured December 18, 2026 on the shared Apple M5 Max, macOS 27, Chrome 159, application base `8b97679`, `QA_PORT=9117`, under load from other work. Shipped adapter first. Two earlier runs that day gave the same quality numbers.
 
 | Task | Adapter | Cold bytes | First ms | Repeat ms | Quality |
 | --- | --- | ---: | ---: | ---: | --- |
-| caption | whisper-words | 29703513 | 7275 | 1807 | 87% / 90% of words found; mean error 171 / 190 ms; p95 741 / 726 ms (clean / 10 dB) |
-| spreadsheet | best-int | 4120387 | 1135 | 253 | Cell F1 1.00 clean, 0.83 dense (exact rows 100% / 38%) |
-| spreadsheet | fast | 5279593 | 900 | 150 | Cell F1 1.00 clean, 0.78 dense (exact rows 100% / 46%) |
-| missing-receipts | best-int | 4120483 | 1293 | 472 | Field F1 1.00 clean, 0.52 small |
-| missing-receipts | fast | 5279575 | 948 | 221 | Field F1 1.00 clean, 0.96 small |
-| blur-faces | blazeface | 2346021 | 558 | 10 | Faces covered 1/1, 2/4, 0/6; IoU 0.56, 0.29, 0 |
-| translate-subtitles | opus-mt | 119029231 | 17064 | 1445 | chrF 83.9 everyday, 75.5 hard |
-| transcribe-hard | moonshine | 26698394 | 5776 | 1197 | WER 13.9% / 72.2% / 141.7%, 75.0% pooled |
-| transcribe-hard | whisper | 30550797 | 7732 | 2652 | WER 1.4% / 282.6% / 72.2% |
-| cutout-hard | ormbg | 35102935 | 16307 | 8003 | IoU 0.989 / 0.840, boundary F 1.00 / 0.70, MAE 0.010 / 0.049 (plain / busy) |
-| cutout-hard | modnet | 11508104 | 3109 | 905 | IoU 0.063 / 0.271, boundary F 0.22 / 0.35 |
+| caption | whisper-words | 29703283 | 7257 | 1464 | 87% / 90% of words found; mean error 171 / 190 ms; p95 741 / 726 ms (clean / 10 dB) |
+| spreadsheet | best-int | 4120484 | 1353 | 240 | Cell F1 1.00 clean, 0.83 dense (exact rows 100% / 38%) |
+| spreadsheet | fast | 5279562 | 2371 | 143 | Cell F1 1.00 clean, 0.78 dense (exact rows 100% / 46%) |
+| missing-receipts | best-int | 4120388 | 1715 | 373 | Field F1 1.00 clean, 0.52 small |
+| missing-receipts | fast | 5279575 | 927 | 223 | Field F1 1.00 clean, 0.96 small |
+| blur-faces | blazeface | 2346050 | 970 | 10 | Faces covered 1/1, 2/4, 0/6; IoU 0.56, 0.29, 0 |
+| translate-subtitles | opus-mt | 119029185 | 15214 | 1233 | chrF 83.9 everyday, 75.5 hard |
+| transcribe-hard | moonshine | 25850668 | 4260 | 1200 | WER 13.9% / 72.2% / 141.7%, 75.0% pooled |
+| transcribe-hard | whisper | 29703478 | 5773 | 2627 | WER 1.4% / 282.6% / 72.2% |
+| cutout-hard | ormbg | 35102705 | 12110 | 7935 | IoU 0.989 / 0.840, boundary F 1.00 / 0.70, MAE 0.010 / 0.049 (plain / busy) |
+| cutout-hard | modnet | 11508138 | 4515 | 918 | IoU 0.063 / 0.271, boundary F 0.22 / 0.35 |
 
 What this shows:
 
@@ -101,7 +101,7 @@ What this shows:
 - **Noise and many voices break both recognizers.** Under babble or 0 dB noise, Moonshine and Whisper repeat a phrase until the token limit, so WER passes 100%. Moonshine's six-tokens-per-second cap does not stop a loop inside a 25 s chunk.
 - **Thin strokes on a busy background are hard for OR-MBG.** It kept every stroke on plain ground (boundary F 1.00) but lost half of the boundary on a checkered one.
 
-Synthetic inputs are a screen, not a field result. The caption words are synthesized one at a time, so they are cleaner than running speech. The faces are cartoons. Treat the thresholds as regression floors measured on these fixtures, not quality targets. The same limits apply as above: models load on a blank page, not through the app's worker, delivery or compact files.
+The tool tasks download about 270 MB, plus about 100 MB of Kokoro to synthesize the caption words; fixture building is outside the cold-byte count. Synthetic inputs are a screen, not a field result. The caption words are synthesized one at a time, so they are cleaner than running speech. The faces are cartoons. Treat the thresholds as regression floors measured on these fixtures, not quality targets. The same limits apply as above: models load on a blank page, not through the app's worker, delivery or compact files.
 
 ### Adding a metric to a tool
 
