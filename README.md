@@ -178,6 +178,20 @@ npm ci
 npm run dev
 ```
 
+### Repo map
+
+| Path | Ships? | What it holds |
+| --- | --- | --- |
+| `src/` | Yes | Worker, site pages, tool panels and in-browser model runners |
+| `public/` | Yes | Static assets served with the site: fonts, icons, examples, licenses |
+| `packages/tooldrawer/` | Yes, to npm | The `tooldrawer` CLI and local stdio MCP server |
+| `plugin/`, `server.json` | Yes, as listings | Plugin manifest and MCP Registry manifest |
+| `art/` | No | Icon sources. `node scripts/render-tool-icons.mjs` renders the WebPs that ship |
+| `scripts/` | No | Build, release, model, benchmark, QA and analytics tooling. `render-brand.mjs` regenerates the favicons and share card from `src/brand.js` |
+| `tests/` | No | Offline tests (`npm test`) and Playwright browser QA (`npm run qa`) |
+| `prototypes/components/` | No | Component gallery for `npm run components` |
+| `docs/` | No | Design, process and runtime guides |
+
 Run the smoke test suite against local dev or a live deployment:
 
 ```bash
