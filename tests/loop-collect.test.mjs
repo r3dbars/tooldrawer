@@ -109,6 +109,9 @@ test("mcp-perf: server, app boot and voice timings; queries pooled, not labelled
   assert.equal(find(rs, "server.mcp.call_args.median_ms", "read_aloud").value, 0.4);
   assert.equal(find(rs, "server.mcp.call_args.cold_ms", "read_aloud").verdict, "skip");
   assert.equal(find(rs, "server.mcp.tools_call.max_median_ms").value, 0.7);
+  assert.equal(find(rs, "server.mcp.call_query.median_ms", "find_tool").value, 0.7);
+  assert.equal(find(rs, "server.mcp.call_query.median_cold_ms", "find_tool").value, 2);
+  assert.equal(find(rs, "server.mcp.call_query.median_cold_ms", "find_tool").n, 1);
   assert.equal(find(rs, "app.app.1x.ready_ms", "read_aloud").verdict, "skip");
   assert.equal(find(rs, "app.app.1x.not_ready").verdict, "fail");
   assert.equal(find(rs, "app.app.4x.not_ready").verdict, "pass");
