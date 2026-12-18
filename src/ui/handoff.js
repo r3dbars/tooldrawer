@@ -16,7 +16,9 @@ function storageFailed(err) {
 // Consume a matching drop exactly once. Also sweep abandoned drops on later
 // visits, even when the original tab never reached Transcribe.
 export async function takeAudio(token, purge = false) {
-  if (!token && indexedDB.databases &&
+  // An opaque card has no IndexedDB. Chrome reports a rejected databases()
+  // there as a second, reasonless unhandled rejection, so let open() throw.
+  if (!token && indexedDB.databases && globalThis.origin !== "null" &&
       !(await indexedDB.databases()).some(db => db.name === "tooldrawer-handoff")) return;
   return new Promise((resolve, reject) => {
     const req = indexedDB.open("tooldrawer-handoff", 1);
