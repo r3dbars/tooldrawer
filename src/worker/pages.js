@@ -636,7 +636,7 @@ export const renderSupportPage = makeOriginPageRenderer({
     <h2>I cannot save or share a result</h2>
     <p>Use Copy if the host blocks a download. Send to chat shares a reviewed result where supported. A successful send can update the assistant’s context without a new message.</p>
     <h2>Check your device</h2>
-    <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it. No report is sent automatically.</p>`,
+    <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it; it is only shared if you paste it. Separately, basic diagnostics with no text, audio or files are sent by default. <a href="/privacy#usage">Turn them off in Privacy</a>.</p>`,
   ],
 });
 

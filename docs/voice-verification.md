@@ -2,7 +2,7 @@
 
 **Decision.** Keep the current production workaround for ChatGPT audio. Test the next build in both a retained conversation and a fresh one before wider promotion. Hold claims about adoption, retention, customer reliability and tail latency. We have evidence that the product can work and that production can report a failure. We cannot yet count how often a new user gets value.
 
-**Scope.** ToolDrawer Voice in signed-in ChatGPT, its MCP server, the public web route and local Chrome. One production release. This document distinguishes receipts for that release from changes on dev and proposed work. No Claude acceptance or physical mobile testing in this audit.
+**Scope.** ToolDrawer Voice in signed-in ChatGPT, its MCP server, the public web route and local Chrome. Production tag `live-20261214-372c42f`, SHA `372c42f39e8b321facda2530486ea4bfbb0967e9`. This document distinguishes receipts for that release from changes on dev and proposed work. No Claude acceptance or physical mobile testing in this audit.
 
 ## 1. Follow a single request all the way to its outcome
 
@@ -10,7 +10,7 @@ The strongest test is a controlled edit. Ask for one thing in chat, change just 
 
 | Evidence from the signed-in test | What we could independently establish |
 |---|---|
-| An earlier conversation produced a non-silent take in 752 ms, then playback was blocked | The player field was missing. A cached panel or a suspended audio context could explain the block. PostHog recorded ready and blocked for the same run. Sentry recorded the block with the same event ID after removing hyphens. The Worker had already been updated. |
+| An earlier conversation produced a non-silent take in 752 ms, then playback was blocked | The player field was missing. A cached panel or a suspended audio context could explain the block. PostHog recorded ready and blocked for the same run. Sentry recorded the block at 20:13:52 UTC with the same event ID after removing hyphens. The Worker had already been updated. |
 | After refreshing the connector's tools and opening fresh conversations | Nova and George both played. The app used Web Audio for finished takes and streamed longer scripts. The refresh and new conversations changed together. Which one was necessary is unproven. |
 | Nova, two sentences, silver bicycle changed to blue | The edited run reused one sentence. The saved file said blue. Its bytes matched the simulated panel fixture made from the edited text. PCM16 mono, 24 kHz, 5.925 seconds, no clipping. |
 | George, six sentences | Speed, pause/resume and a jump worked in the panel. The original WAV was 22.225 seconds, 24 kHz mono PCM16, no clipping or apparent tail truncation. Listening at 1.5× did not speed up the export. A second save was declined. |
@@ -23,9 +23,17 @@ The Nova WAV SHA-256 was `af2996fbe7582d97c39421c38065e1f64245aa30d952bc8ceec9a3
 
 ### What arrived in the logs
 
-Cloudflare and PostHog agreed on the panel offers in the release test window. **No offer could be joined by ID to a live first run.** The panel received the launch before the tester opted in. The library transition clears any earlier binding. Visits and runs still join subsequent panel events. The local simulated host proves the joined path only when a new call arrives after consent and carries metadata.
+| UTC window on December 14 | Offers | Run starts | Ready | Runs with playback | Raw playback starts | Other receipts |
+|---|---:|---:|---:|---:|---:|---|
+| 20:13:00–20:14:30 | 1 | 1 | 1 | 0 | 0 | Block matched to Sentry |
+| 20:14:30–20:16:55 | 1 | 2 | 2 | 2 | 5 | Save confirmed |
+| 20:16:55–20:19:10 | 1 | 2 | 2 | 2 | 6 | Save confirmed, decline, copy failed, context acknowledged |
+| 20:24:00–20:25:58 | 0 | 2 | 1 | 1 | 1 | Cancel and new attempt |
+| Total | 3 | 7 | 6 | 5 | 12 | Two files verified |
 
-Two common dashboards would be wrong here. Counting ready takes would include the blocked session. Counting each playback start as a successful job would overstate the number of successful runs. The real signed-in QA actions entered production analytics without an audit marker. Exclude the QA windows in adoption analysis for this sample and disclose any coincident traffic lost. Do not delete production data.
+Cloudflare and PostHog agreed on three OpenAI Voice panel offers in the release test window. **Zero offers could be joined by ID to a live first run.** The panel received the launch before the tester opted in. The library transition clears any earlier binding. Visits and runs still join subsequent panel events. The table aligns controlled UTC windows. It is not a user-level conversion funnel. The local simulated host proves the joined path only when a new call arrives after consent and carries metadata.
+
+Two common dashboards would be wrong here. Counting ready takes would include the blocked session. Counting each playback start as a successful job would report 12 instead of five, a 2.4× inflation. A seven-day check found the same 12 OpenAI panel playback starts across five runs. These controlled tests can account for all of that signal. The real signed-in QA actions entered production analytics without an audit marker. Exclude the QA windows in adoption analysis for this sample and disclose any coincident traffic lost. Do not delete production data.
 
 ## 2. How long did it take?
 
@@ -119,7 +127,7 @@ Use visit + run + tool + release for matched attempts. A workflow may include se
 | Owner | Production responsibility | Evidence to retain in a release check |
 |---|---|---|
 | Cloudflare edge and Worker | Count discovery requests, MCP methods, edition, normalized client, validation and processing time. Add independent aggregate counts of collector and vendor failures. | Exact deployed SHA, resource URI, scoped counts, HTTP result and accepted-item count. A 202 can cover part of a batch. |
-| PostHog project | Reconstruct consented steps, distinct attempts, outcomes, controls, feedback and timing. Keep raw credentials and analysis queries out of the panel. | Narrow query, scope, row count, join coverage and locally sanitized receipt. Report missing measurements. Do not use a broad dashboard screenshot as proof. |
+| PostHog project 817129 | Reconstruct consented steps, distinct attempts, outcomes, controls, feedback and timing. Keep raw credentials and analysis queries out of the panel. | Narrow query, scope, row count, join coverage and locally sanitized receipt. Report missing measurements. Do not use a broad dashboard screenshot as proof. |
 | Sentry project tooldrawer | Group actionable failures. Match a qualifying event using PostHog UUID with hyphens removed. Current events have coarse categories. Normal controls, declines and most successful actions should not appear. | Project, environment, release, stage, reason, event match and recovery. Add stable fault codes and a bounded causal sequence. Source maps help only if safe stack frames are introduced. Test redaction before adding them. |
 | Local QA | Verify PCM bytes, output wording, listening quality, UI state, browser permissions, remounts, CPU/GPU routing, interruptions and timing distributions. | Synthetic fixture, exact contract, browser/device, cache, model revision, start time, artifact digest and measured result. Keep test media, traces and temporary rows out of Git. |
 | Actual ChatGPT | Check registration, actual iframe security policy, consent, tools refresh, host save prompts and context consumption. | One tester controls the signed-in session. Record the UTC window, app version where visible, exact action order, expected evidence and independent output check. |
@@ -134,7 +142,7 @@ Use visit + run + tool + release for matched attempts. A workflow may include se
 
 ### Protect the budget and the user experience
 
-Keep server counts, voluntary panel reports and local synthetic evidence separate. The browser and panel have independent opt-in. Disable reporting during a run, then re-enable and prove late callbacks cannot rejoin. Test canary script text, names, URLs, arbitrary keys and error strings against all sink payloads, console and traces. Keep the existing bounded events. Avoid full-session replay, blanket autocapture and collecting actual scripts or voice recordings. For a difficult failure, offer a user-reviewed diagnostics export with structured device and timing data.
+Keep server counts, voluntary panel reports and local synthetic evidence separate. Basic diagnostics are on by default in the browser and in panels with a reporting ticket. Detailed reports need a separate opt-in in each. Disable reporting during a run, then re-enable and prove late callbacks cannot rejoin. Test canary script text, names, URLs, arbitrary keys and error strings against all sink payloads, console and traces. Keep the existing bounded events. Avoid full-session replay, blanket autocapture and collecting actual scripts or voice recordings. For a difficult failure, offer a user-reviewed diagnostics export with structured device and timing data.
 
 Before increasing volume, recheck actual organization quotas and the requested $0 limits for each billed product. Billing was not revalidated by this test. Forecast monthly events as daily calls × events per call plus daily opted-in attempts × events per attempt plus other projects, multiplied by days in the month. Keep sampled success detail sticky for an entire run and record sampling probability. Retain eligible failures within a hard cap. Keep independent denominators so sampling or budget exhaustion cannot improve the displayed success rate. Control events in the candidate can increase volume. Measure that before wider rollout.
 
@@ -159,7 +167,7 @@ Each command writes a local receipt under `dist/qa/voice-{quick,sweep,bench}.jso
 ### In the actual client after an approved publish
 
 1. Record UTC time, deployed SHA, current UI resource URI and prior version. Keep one old conversation open. Test the retained panel first and a newly opened panel second. Then refresh the connector's tools and open a fresh conversation. Change only one thing at a time. Use synthetic scripts. Never send real customer material.
-2. Observe reporting off on first open. Enable it in ToolDrawer home → Device & privacy for this panel. Return to Read Aloud. Save the window boundaries for each recipe separately. A remounted panel needs a new opt-in. Before editing or changing voice, start the prefilled draft. Require the random ID on the initial server offer to match the panel’s first start and finish. An opted-in host result or a post-consent `linked` event must identify the same request. Keep the edit or retry separate. A remount or missing metadata leaves the link unverified.
+2. Observe basic diagnostics on and detailed reporting off on first open. Enable detailed reporting in ToolDrawer home → Device & privacy for this panel. Return to Read Aloud. Save the window boundaries for each recipe separately. A remounted panel needs a new opt-in. Before editing or changing voice, start the prefilled draft. Require the random ID on the initial server offer to match the panel’s first start and finish. An opted-in host result or a post-consent `linked` event must identify the same request. Keep the edit or retry separate. A remount or missing metadata leaves the link unverified.
 3. **Nova.** Invoke read_aloud with af_nova and “The red kite sailed over the dunes. It landed beside a silver bicycle.” Play, pause, resume, let it end, replay, change speed, return to 1×. Change only silver to blue, Play, jump to sentence two and confirm a WAV export. Listen for blue. Require two distinct ready takes, a timed start on each and one reused sentence on the edit.
 4. **George.** Use bm_george with “At seven in the morning, the harbor was quiet. A little green boat slipped past the lighthouse. On board, Emma counted twelve oranges and a paper map. At the first bend, the wind picked up. The captain checked the time and called for tea. By noon, everyone was safely back on shore.” Play, pause, resume, choose 1.25× and 1.5×, jump to sentence five, save once and decline a second save. Try Copy. Change the third sentence to “On board, Emma counted nineteen lemons and a blue compass.” Play, send to chat, then ask what Emma counted without supplying the answer. Verify both objects and quantity. This recipe tests the observed denied-clipboard and streaming path. A client that now allows Copy or uses a different player needs a separately labelled expected path.
 5. **Retry.** In a fresh ChatGPT panel ask for af_bella with the six-sentence script from George. Before sending, replace “the harbor was quiet” with “the harbor was quiet and a group of twelve young sailors walked slowly across the old wooden bridge to watch the first fishing boats return from the bay before breakfast” to leave time for cancellation. Opt in, press Play, cancel before playback, then press Play again. Only the cancelled attempt should carry the request ID. Require one cancellation without a start and one non-silent six-part result. Disable reporting, replay and pause. Confirm no new panel events for that interaction after the ingestion grace period.
@@ -167,16 +175,16 @@ Each command writes a local receipt under `dist/qa/voice-{quick,sweep,bench}.jso
 
 ### Read back exactly what arrived
 
-Use the full Worker SHA and half-open UTC bounds of at most one hour. These example times are fictional. Substitute the window of your own test.
+Use the full Worker SHA and half-open UTC bounds of at most one hour. These example times refer to the old Nova recipe. Substitute the new window for a retest.
 
 ```sh
-SHA=<full Worker commit>
-FROM=2026-01-01T12:00:00Z
-TO=2026-01-01T12:03:00Z
+SHA=372c42f39e8b321facda2530486ea4bfbb0967e9
+FROM=2026-12-14T20:14:30Z
+TO=2026-12-14T20:16:55Z
 node scripts/analytics/voice.mjs --query "$SHA" "$FROM" "$TO"
 ```
 
-Run that read-only HogQL in the ToolDrawer PostHog connector. Keep the exact response with its pipe-delimited results or a flat JSON array of the projected objects in private temporary storage. Pipe it to the checker. The checker emits local visit ordinals and timing, never raw IDs. Use `inspect` for an unscored timeline.
+Run that read-only HogQL in the ToolDrawer PostHog connector for project 817129. Keep the exact response with its pipe-delimited results or a flat JSON array of the projected objects in private temporary storage. Pipe it to the checker. The checker emits local visit ordinals and timing, never raw IDs. Use `inspect` for an unscored timeline.
 
 ```sh
 node scripts/analytics/voice.mjs inspect "$SHA" "$FROM" "$TO" < dist/voice-rows.json
@@ -231,13 +239,13 @@ The highest leverage change is to require the same failing scenario to pass agai
 
 ## 9. Second verification pass and implementation
 
-**Signed-in retest on the published build.** A later controlled window repeated the Nova recipe on a warm GPU. The edit reused one of two sentences. Repeated playback starts described the same played takes. The confirmed Nova WAV matched the first saved file byte for byte. The save interval includes the host confirmation dialog and automation delay. It does not measure encoding time. A direct MCP invocation with client family unknown is excluded from ChatGPT counts.
+**Signed-in retest on the published build.** The December 14 window 20:48:10–20:51:30 UTC added one ChatGPT offer and two warm GPU script generations. PostHog showed generation in 565 and 304 ms, then playback in 615 and 357 ms from the start of the respective attempts. The edit reused one of two sentences. Six raw playback starts describe two played takes. The confirmed 284,444-byte Nova WAV matched the first saved file byte for byte. The 49,495 ms save interval includes the host confirmation dialog and automation delay. It does not measure encoding time. One direct MCP invocation was also visible with client family unknown. It is excluded from ChatGPT counts.
 
-Across the controlled ChatGPT windows the identifiers still join no initial offers to panel runs. This is a measurement boundary when consent comes after launch. Never backfill prior activity. Treat it as unknown coverage. The first query during the repeat returned only part of the records. A subsequent read of the same window returned the rest, including both completions and the save confirmation.
+Combining the five controlled ChatGPT windows gives four offers, nine generations attempted, eight ready, seven with playback, one block, one cancellation and 18 raw starts. The identifiers still join zero initial offers to panel runs. This is a measurement boundary when consent comes after launch. Never backfill prior activity. Treat it as unknown coverage. The first query during the repeat returned only six records. A subsequent read of the same window yielded 13, including both completions and the save confirmation.
 
-**Independent collector control.** The public collector accepted six labelled synthetic events. All six event IDs, names, actions and audit releases matched in PostHog. Only the playback block matched in Sentry under audit. A separate production reconciliation matched the earlier genuine playback block. These are two independent positive checks. Keep the other five audit records as negative controls for Sentry routing. The collector test started with a synthetic request and never exercised a ChatGPT iframe.
+**Independent collector control.** At 20:51:59 UTC the public collector accepted six labelled synthetic events. All six event IDs, names, actions and audit releases matched in PostHog. Only the playback block matched in Sentry under audit. A separate production reconciliation matched the earlier genuine playback block. These are two independent positive checks. Keep the other five audit records as negative controls for Sentry routing. The collector test started with a synthetic request and never exercised a ChatGPT iframe.
 
-**PostHog.** The Voice dashboard holds ten trends and one recovery query. Use it to check future coverage. These windows can exclude coincident real activity. The weekly export applies the same exclusions to Voice. The compact release checker still uses inclusive QA data for explicit windows. The content fingerprint in the new UI identifies built sources independently from the deployed Worker release. It does not prove the version of every cached model or nested engine.
+**PostHog.** The [Voice dashboard](https://us.posthog.com/project/817129/dashboard/2506327) holds ten trends and one recovery query. The queries returned no eligible data after removing the controlled windows, so use it to check future coverage. These windows can exclude coincident real activity. The weekly export applies the same exclusions to Voice. The compact release checker still uses inclusive QA data for explicit windows. The content fingerprint in the new UI identifies built sources independently from the deployed Worker release. It does not prove the version of every cached model or nested engine.
 
 **Reproducible candidate checks.** Run `npm run qa:voice:loop` from a clean development commit. This runs the project check, quick suite, full sweep, serial measurements and receipt gate. The gate checks all three receipts against the current clean commit, requires fresh results within 24 hours and reports signed-in and delivery evidence separately. A missing, stale, skipped or flaky check blocks the local verdict. This is a local command. It does not publish. Chrome checks the first Edit interaction that actually focused the editor. Real opt-in web sessions provide navigation response and tool mount timing where available. Mounting does not prove that a person could interact at that instant.
 
@@ -249,7 +257,7 @@ Across the controlled ChatGPT windows the identifiers still join no initial offe
 
 ## 10. Check what actually reached ChatGPT
 
-A new conversation before refreshing tools still sent repeated starts and no build. In ChatGPT → Settings → Plugins → ToolDrawer Web, Refresh tools followed by a new conversation restored the expected version. Keep the old conversation as a control. A new conversation by itself does not guarantee the current panel.
+On December 14, 2026, the Worker ran `7a337c0` and the expected panel build was `38b01c9bd0dc`. A new conversation before refreshing tools still sent six starts for two takes and no build. In ChatGPT → Settings → Plugins → ToolDrawer Web, Refresh tools followed by a new conversation restored the expected version. Keep the old conversation as a control. A new conversation by itself does not guarantee the current panel.
 
 * Re-run section 6 with `--build 38b01c9bd0dc` on the scoring command, substituting the current fingerprint from health on future releases. Keep `--controls` for Nova and George. The query keeps all versions so a stale run remains visible. For the weekly agent report also pass `--build <fingerprint>` to separate matching ChatGPT runs from unknown and stale ones. Other aggregate totals still include all versions.
 * Preserve each whole UTC window, including misses. We saw late events for several minutes. Re-read the same window before deciding that a start, cancellation or export is missing. Use `node scripts/voice-probe.mjs --query MANIFEST 1` to refresh the six-ID audit without another POST. Increment the last number on subsequent reads. The verifier also accepts a complete Sentry search response in the sentry field with results[].values containing id, timestamp, environment and release. Use a limit of 25, no pagination, and a window that includes every control. A single error lookup cannot check the negative controls.
@@ -257,4 +265,4 @@ A new conversation before refreshing tools still sent repeated starts and no bui
 * The first two Bella cancellations landed after audio started. Keep them as evidence of cancellation during playback. For a separate pre-playback test, extend sentence one of the six-sentence draft so the first chunk takes longer to produce. One restore from the previous script now counts separately from new synthesis. Only count a cancellation before playback when the full window contains no start for that attempt.
 * In a local evidence folder put the scored nova.json, george.json, retry.json, vendor-proof.json and both Nova.wav and George.wav downloads. Run `node scripts/voice-live.mjs DIRECTORY RELEASE_SHA APP_BUILD --require-link`. This checks release, version, non-overlap, playback and save receipts, WAV signal and duration, and the independent vendor control. Review spoken content, the follow-up answer and the post-opt-out window separately. A timeline match does not establish a call ID join. Never infer abandonment from an unlinked offer.
 * For twelve real local synthesis and export checks use `QA_PORT=9601 QA_MODEL_CACHE=1 npm run qa -- --grep @corpus` with the model cache available. Inspect the hash and signal measurements under dist. Only synthetic scripts belong in this test. A clean waveform does not verify pronunciation.
-* The edited George recording's final playback event arrived after the initial cutoff. We matched its run ID to the chat handoff. The dashboard queries now exclude that event. These time filters can hide unrelated usage in the same seconds, so prefer a dedicated test label for future runs.
+* The George test window runs from 21:42:16 UTC up to 21:43:47 UTC. The edited recording's final playback event arrived at 21:43:41 UTC, after the initial cutoff. We matched its run ID to the chat handoff. All 11 dashboard queries now exclude that event. These time filters can hide unrelated usage in the same seconds, so prefer a dedicated test label for future runs.
