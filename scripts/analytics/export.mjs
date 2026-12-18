@@ -11,7 +11,7 @@ const keys = [
   "$mcp_session_id", "$mcp_client_name", "$mcp_tool_name", "$mcp_is_error", "$mcp_error_type",
   "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
   "silent", "check", "items", "issues", "experiment", "variant", "return_band", "processed_s", "audio_s",
-  "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "compact", "threads",
+  "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "compact", "threads", "fallback_reason",
   // Cohort dimensions for regressions (COHORT_KEYS). All basic diagnostics; browser, client,
   // backend and model are above, and model is detailed only.
   "host_app", "platform", "device_class", "os_major", "gpu_vendor",

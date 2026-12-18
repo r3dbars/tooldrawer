@@ -23,6 +23,7 @@ const DISCLOSED = {
   model_id: "model loading steps", cache: "browser cache or the network", transfer: "browser cache or the network",
   asset: "model loading steps", bytes_mb: "size in whole megabytes", mb: "model sizes", attempt: "model loading steps",
   fallback: "processing backend", warm: "model loading steps", compact: "smaller model file was used",
+  mirror_fallback: "backup download source", fallback_reason: "fixed reason code for the switch",
   generation_pct: "stage timings", audio_s: "length of the audio", stalls: "pauses and gaps", stall_ms: "pauses and gaps",
   rate_pct: "speed", position_s: "position", direction: "position", jump_s: "position",
   blocked_ms: "page responsiveness", long_tasks: "page responsiveness", heap_pct: "memory", hidden: "page visibility",

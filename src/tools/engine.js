@@ -1,6 +1,6 @@
 import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
-import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES } from "../telemetry/vocab.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason } from "../telemetry/vocab.js";
 
 const gpuCache = new WeakMap();
 const HF = "https://huggingface.co/onnx-community/";
@@ -278,6 +278,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       const extra = {};
       for (const k of ["backend", "attempt", "bytes_mb", "cache", "fallback"]) if (f[k] !== undefined) extra[k] = f[k];
       if (ASSET_KINDS.includes(f.asset)) extra.asset = f.asset;
+      if (f.mirror_fallback === true) extra.mirror_fallback = true;
+      if (FALLBACK_REASONS.includes(f.fallback_reason)) extra.fallback_reason = f.fallback_reason;
       // A relay frame's ready note names the file that served the model.
       if (COMPACT_OUTCOMES.includes(f.compact)) extra.compact = f.compact;
       if (typeof f.backend === "string" && !relay) setBackend(f.backend, GPU_VENDORS.includes(f.gpu_vendor) ? f.gpu_vendor : undefined);
@@ -393,6 +395,11 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
           const extra = {};
           if (event.transfer_kb > 0) extra.cache = false;
           if (COMPACT_OUTCOMES.includes(event.compact)) extra.compact = servedBy = event.compact;
+          // A download host failed and the backup served the file: say why.
+          if (event.mirror_fallback === true) {
+            extra.mirror_fallback = true;
+            extra.fallback_reason = FALLBACK_REASONS.includes(event.fallback_reason) ? event.fallback_reason : "other";
+          }
           loaded(Object.keys(extra).length ? extra : undefined);
         }
         // Opaque iPhone cards without Web Crypto use native fetch integrity.
@@ -615,7 +622,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
           if (!frame && !relay) setBackend("wasm", vendor);
           if (!timing) return;
           if (!load || loadReady) { load = timer(modelOf(input), "wasm", 2); loadReady = false; }
-          load.mark("fallback", { backend: "wasm", attempt: 2, fallback: true });
+          load.mark("fallback", { backend: "wasm", attempt: 2, fallback: true,
+            fallback_reason: gpuReason(failureCode(originals.get(e) ?? e), e?.stage === "model_infer") });
         });
         tell("fallback");
         return attempt(input, false, onProgress, 2);

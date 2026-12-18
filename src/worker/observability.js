@@ -5,6 +5,7 @@ import { TOOLS_CATALOG } from "./catalog.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
   HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
+  FALLBACK_REASONS,
 } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
@@ -436,6 +437,8 @@ const options = {
   direction: ["forward","backward"],
   // Compact Kokoro weights: used, cached (served from browser storage), or why the original was downloaded.
   compact: COMPACT_OUTCOMES,
+  // Why a load switched to a backup host, file or backend. See src/telemetry/fallback.js.
+  fallback_reason: FALLBACK_REASONS,
   platform: ["mac", "windows", "ios", "android", "linux", "other"],
   surface: ["web", "panel"],
   edition: ["full", "focused"],

@@ -38,6 +38,8 @@ export const BASIC_DATA = Object.freeze([
   "blocked_ms", "long_tasks", "heap_pct", "hidden", "format", "reused",
   // Which voice file served the model: compact, a cached original, or why not.
   "compact",
+  // A load switched to a backup download host or backend, and the fixed reason.
+  "mirror_fallback", "fallback_reason",
   "err_name", "err_code", "status", "online",
   "mode", "handshake_ms", "on",
   // Time to first value (fixed stage and input labels, and the setup step

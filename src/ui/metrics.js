@@ -5,7 +5,7 @@ import { directoryBuild } from "../edition.js";
 import { watchPressure } from "./pressure.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES } from "../telemetry/vocab.js";
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
@@ -429,12 +429,12 @@ const caps = {
   attempt: 10, load_ms: 86400000, fetch_ms: 86400000, verify_ms: 86400000, decode_ms: 86400000, session_ms: 86400000,
   first_infer_ms: 86400000,
 };
-const flags = new Set(["on", "drag", "cache", "fallback"]);
+const flags = new Set(["on", "drag", "cache", "fallback", "mirror_fallback"]);
 const enums = {
   direction: ["forward", "backward"], mode: PANEL_MODES, host_app: HOST_APPS, gpu_vendor: GPU_VENDORS, model_id: MODEL_IDS,
   requested: ["auto", "fast", "small", "quick", "recording"],
   model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
-  asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES,
+  asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES, fallback_reason: FALLBACK_REASONS,
   format: ["audio", "video", "image", "text", "application", "other"],
 };
 
@@ -492,7 +492,8 @@ export function reportError(stage, err, data = {}) {
   } catch {}
 }
 
-const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer", "compact"];
+const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer", "compact",
+  "mirror_fallback", "fallback_reason"];
 const CUMULATIVE = { verify_done: "verify_ms", decode_done: "decode_ms", session_created: "session_ms", first_infer: "first_infer_ms" };
 
 export function modelTimer(model_id, { backend, attempt } = {}) {

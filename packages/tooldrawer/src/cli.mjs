@@ -1,4 +1,4 @@
-import { measure } from "./core/diagnostics.mjs";
+import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
@@ -459,7 +459,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   const first = String(argv?.[0] ?? "").toLowerCase();
   const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
   const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
-  const run = () => executeCli(argv, io);
+  const run = () => trackDelivery(() => executeCli(argv, io));
   return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
 }
 
@@ -653,7 +653,7 @@ async function executeCli(argv, io) {
           const info = await prepareCache(target.cliName, {
             voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
           });
-          writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info }) :
+          writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info, ...deliveryFields() }) :
             `Ready for offline use — ${info.tool}${info.voice ? " (" + info.voice + ")" : ""}. Verified ${info.hashes.length} model files.`);
           return EXIT_CODES.OK;
         }
@@ -843,7 +843,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -910,7 +910,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
           writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
         } else if (format === "json") {
@@ -971,7 +971,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -1034,7 +1034,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -1092,7 +1092,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
           writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
         } else {
@@ -1166,7 +1166,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (cleaned.path || cleaned.outputPath) {
           writeOut(cleaned.path ?? cleaned.outputPath);
         } else {
@@ -1241,7 +1241,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
           writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
         } else if (format === "json") {
@@ -1306,7 +1306,7 @@ async function executeCli(argv, io) {
         });
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (quiet) {
           writeOut(cleaned.path);
         } else {
@@ -1353,7 +1353,7 @@ async function executeCli(argv, io) {
         const { imageInfo } = await import("./tools/image.mjs");
         const cleaned = sanitizeJson(await imageInfo({ inputPath: positionals[0], signal }));
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else {
           const lines = [
             `${cleaned.format} · ${cleaned.width}x${cleaned.height}${cleaned.pages > 1 ? ` · ${cleaned.pages} frames` : ""} · ${formatBytes(cleaned.bytes)}`,
@@ -1381,6 +1381,7 @@ async function executeCli(argv, io) {
         : err;
 
     const serialized = serializeError(normalizedErr);
+    noteFailure(normalizedErr);
     const exitCode = Number.isInteger(normalizedErr?.exitCode)
       ? normalizedErr.exitCode
       : Number.isInteger(serialized?.error?.exitCode)
@@ -1388,7 +1389,7 @@ async function executeCli(argv, io) {
         : EXIT_CODES.ERROR;
 
     if (jsonMode) {
-      writeOut(JSON.stringify(serialized));
+      writeOut(JSON.stringify({ ...serialized, ...deliveryFields({ failed: true }) }));
     } else {
       writeErr(`Error: ${serialized.error.message}`, false);
       if (serialized.error.hint) {

@@ -1,4 +1,5 @@
 import { deliverPostHogRaw } from "./observability.js";
+import { ERROR_CODES, FALLBACK_REASONS } from "../telemetry/vocab.js";
 
 const labels = {
   tool: ["speak","transcribe","cutout","clean-audio","ocr","redact","youtube","convert-image","image-info"],
@@ -10,12 +11,20 @@ const limits = {hits:1000, attempts:1000, bytes:2**32, download_ms:86400000, ms:
 
 // return_band is optional: packages up to 0.5.2 send the 11 keys without it.
 export const RETURN_BANDS = ["first","same_day","week","month","later","unknown"];
+// Optional fixed labels from newer packages: why a failed run failed, and why
+// a model download fell back to another path (src/telemetry/fallback.js).
+const optional = {return_band: RETURN_BANDS, err_code: ERROR_CODES, fallback_reason: FALLBACK_REASONS};
 
 export function validLocalEvent(row) {
   if (!row || typeof row !== "object" || Array.isArray(row)) return false;
-  const banded = Object.hasOwn(row, "return_band");
-  if (banded && !RETURN_BANDS.includes(row.return_band)) return false;
-  return Object.keys(row).length === (banded ? 12 : 11) &&
+  let extra = 0;
+  for (const [k, values] of Object.entries(optional)) {
+    if (!Object.hasOwn(row, k)) continue;
+    if (!values.includes(row[k])) return false;
+    extra++;
+  }
+  if (Object.hasOwn(row, "err_code") && row.ok !== false) return false;
+  return Object.keys(row).length === 11 + extra &&
     typeof row.ok === "boolean" && typeof row.version === "string" &&
     /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(row.version) &&
     Object.entries(labels).every(([k, values]) => values.includes(row[k])) &&
