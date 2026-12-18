@@ -5,7 +5,7 @@
 //   npm run loop:triage -- --mark <finding-id> wont_fix
 //   npm run loop:triage -- --exports <dir> [--out <dir>] [--release-repo <git dir>]
 //   npm run loop:triage -- --record <findings.json>   add findings from another source to the ledger
-//   npm run loop:triage -- --cohort audit --qa-run <current-run> [--baseline-run <run>]
+//   npm run loop:triage -- --cohort audit --qa-run <current-run> [--baseline-run <run>] [--source local|posthog] [--days N]
 //
 // Pull → find → repro → brief → remember. Each step is one of the agreed commands, run as a
 // subprocess. Every source with a credential is pulled: PostHog, Sentry and Cloudflare. A source
@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 import { validateFinding, SEVERITIES, LABEL } from "./contracts.mjs";
 import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf } from "./ledger.mjs";
 import { validQaRun } from "../../src/telemetry/qa-run.js";
+import { CAPTURE_ROOT, capturePath } from "./audit-cohort.mjs";
 
 // The ledger lives in ledger.mjs; these stay exported here for callers that import them from triage.
 export { readLedger, ledgerPath, recordFixRun, recordScoreTarget, FIX_VERDICTS, STATUSES, LEDGER_VERSION } from "./ledger.mjs";
@@ -180,20 +181,39 @@ export function plansById(json) {
 
 // ---- Audit cohort: synthetic audit traffic instead of a production pull ----
 
-// Steps for --cohort audit. "Pull" converts a captured audit run (scripts/loop/audit-cohort.mjs)
-// into the report's export shape; find and repro are the field steps unchanged.
-export function auditSteps({ currentRun, baselineRun, cwd = process.cwd(), runner = defaultRunner({ cwd }) } = {}) {
+// Steps for --cohort audit. "Pull" writes each named run in the report's export shape, from one of
+// two sources:
+//   local    a run captured by a local audit Worker: scripts/loop/audit-cohort.mjs export
+//   posthog  a run that went to production: npm run telemetry:pull -- audit-run --qa-run <id>
+// source "auto" (the default) reads a run locally when its capture exists and from PostHog when it
+// does not. Find and repro are the field steps unchanged. `sources` records which source each run
+// used.
+export const AUDIT_SOURCES = ["auto", "local", "posthog"];
+export function auditSteps({ currentRun, baselineRun, source = "auto", days, captureRoot = CAPTURE_ROOT,
+  cwd = process.cwd(), runner = defaultRunner({ cwd }) } = {}) {
+  if (!AUDIT_SOURCES.includes(source)) throw Error("--source takes " + AUDIT_SOURCES.slice(1).join(" or "));
   const exec = (args) => {
     const r = spawnSync(process.execPath, ["scripts/loop/audit-cohort.mjs", ...args], { cwd, encoding: "utf8" });
     return { status: r.status ?? 1, stdout: r.stdout || "", stderr: r.error ? r.error.message : r.stderr || "" };
   };
+  const root = join(cwd, captureRoot);
+  const sourceOf = run => source !== "auto" ? source : existsSync(capturePath(run, root)) ? "local" : "posthog";
+  const runs = [currentRun, baselineRun].filter(Boolean);
+  const sources = Object.fromEntries(runs.map(r => [r, sourceOf(r)]));
+  const needs = new Set(Object.values(sources));
   return {
     ...runner,
-    available: { ...runner.available, pull: () => existsSync(join(cwd, "scripts/loop/audit-cohort.mjs")), pullDataset: () => false },
+    sources,
+    available: { ...runner.available, pullDataset: () => false,
+      pull: () => (!needs.has("local") || existsSync(join(cwd, "scripts/loop/audit-cohort.mjs")))
+        && (!needs.has("posthog") || runner.available.pullDataset("audit-run")) },
     pull: (ds, out) => {
       const run = ds === "agent-current" ? currentRun : baselineRun;
       if (!run) { mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, JSON.stringify({ cohort: "audit", qa_runs: [], results: [] })); return { status: 0 }; }
-      return exec(["export", "--qa-run", run, "--out", out]);
+      const r = sources[run] === "local"
+        ? exec(["export", "--qa-run", run, "--out", out, "--capture", root])
+        : runner.pull("audit-run", out, ["--qa-run", run, ...(days ? ["--days", String(days)] : [])]);
+      return { ...r, detail: "run " + run + " from " + (sources[run] === "local" ? "local capture" : "PostHog") };
     },
   };
 }
@@ -354,7 +374,7 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     const r = steps.pull(ds, file(ds), ds.endsWith("-baseline") ? ["--allow-empty"] : []);
     if (r.status === NO_CREDENTIAL) { step("pull:" + ds, "skipped", "credential not set: " + tail(r.stderr)); posthog = false; skipped.push("posthog"); break; }
     if (r.status !== 0 || !existsSync(file(ds))) { step("pull:" + ds, "failed", tail(r.stderr)); return broken("Pull failed for " + ds + "."); }
-    step("pull:" + ds, "ok", rowsOf(file(ds)) === 0 ? "empty window: findings can only be new, never regressed" : undefined);
+    step("pull:" + ds, "ok", [r.detail, rowsOf(file(ds)) === 0 && "empty window: findings can only be new, never regressed"].filter(Boolean).join("; ") || undefined);
   }
   const pulledDiagnostics = [];
   for (const ds of posthog ? ["diagnostics-current", "diagnostics-baseline"] : []) {
@@ -606,6 +626,8 @@ function parse(argv) {
     else if (a === "--cohort") o.cohort = argv[++i];
     else if (a === "--qa-run") o.qaRun = argv[++i];
     else if (a === "--baseline-run") o.baselineRun = argv[++i];
+    else if (a === "--source") o.source = argv[++i];
+    else if (a === "--days") o.days = Number(argv[++i]);
     else throw Error("Unknown argument " + a);
   }
   if (o.cohort !== undefined && o.cohort !== "audit") throw Error("--cohort takes audit (field is the default)");
@@ -613,6 +635,10 @@ function parse(argv) {
   if (o.baselineRun !== undefined && !validQaRun(o.baselineRun)) throw Error("Invalid --baseline-run");
   if (o.cohort !== "audit" && (o.qaRun || o.baselineRun)) throw Error("--qa-run and --baseline-run need --cohort audit");
   if (o.cohort === "audit" && (o.exports || o.releaseRepo)) throw Error("--exports and --release-repo read field data; not with --cohort audit");
+  if (o.source !== undefined && (o.cohort !== "audit" || !["local", "posthog"].includes(o.source)))
+    throw Error("--source takes local or posthog, with --cohort audit (default: local when the run was captured here, else posthog)");
+  if (o.days !== undefined && (o.cohort !== "audit" || !(Number.isInteger(o.days) && o.days >= 1 && o.days <= 30)))
+    throw Error("--days takes 1 to 30, with --cohort audit: how far back the PostHog pull looks for the runs");
   return o;
 }
 
@@ -620,7 +646,7 @@ function print(r, json) {
   if (json) return console.log(JSON.stringify(r, null, 2));
   for (const s of r.steps) console.log(`${s.state === "ok" ? "ok " : s.state === "unavailable" || s.state === "skipped" ? "-- " : "!! "} ${s.step}: ${s.state === "unavailable" ? "step unavailable" : s.state}${s.detail ? " (" + s.detail + ")" : ""}`);
   console.log(`\n${r.findings} findings, ${r.regressed ?? 0} regressed, ${r.briefs.length} new briefs.` + (r.verified?.length ? ` Verified in field: ${r.verified.join(", ")}.` : ""));
-  if (r.cohort === "audit") console.log("Cohort: audit (QA runs " + r.qa_runs.join(", ") + "). Synthetic traffic, not field adoption.");
+  if (r.cohort === "audit") console.log("Cohort: audit (QA runs " + r.qa_runs.map(q => q + (r.sources?.[q] ? " from " + r.sources[q] : "")).join(", ") + "). Synthetic traffic, not field adoption.");
   if (r.ledger) console.log("Ledger: " + r.ledger);
   if (r.next.length) console.log("\nNext:\n" + r.next.map(n => "  " + n).join("\n"));
 }
@@ -628,7 +654,7 @@ function print(r, json) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let o;
   try { o = parse(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo] [--exports <dir>] [--out <dir>] [--release-repo <git dir>]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open\n       npm run loop:triage -- --record <findings.json>\n       npm run loop:triage -- --cohort audit --qa-run <id> [--baseline-run <id>] [--min-severity ...] [--json]");
+    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo] [--exports <dir>] [--out <dir>] [--release-repo <git dir>]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open\n       npm run loop:triage -- --record <findings.json>\n       npm run loop:triage -- --cohort audit --qa-run <id> [--baseline-run <id>] [--source local|posthog] [--days N] [--min-severity ...] [--json]");
     process.exit(EXIT.broken);
   }
   try {
@@ -656,8 +682,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       // Clear only the default folder; an --out folder is the caller's.
       const dir = o.out || "dist/loop/audit";
       if (!o.out) rmSync(dir, { recursive: true, force: true });
-      r = runTriage({ steps: auditSteps({ currentRun: o.qaRun, baselineRun: o.baselineRun }), ledger: auditLedgerPath(), out: dir,
+      const steps = auditSteps({ currentRun: o.qaRun, baselineRun: o.baselineRun, source: o.source, days: o.days });
+      r = runTriage({ steps, ledger: auditLedgerPath(), out: dir,
         telemetryDir: join(dir, "telemetry"), minSeverity: o.minSeverity, releaseOf: () => null, audit: { qaRuns } });
+      r.sources = steps.sources;
     } else {
       r = runTriage({ steps: defaultRunner(), ledger: ledgerPath(), minSeverity: o.minSeverity,
         ...(o.exports && { telemetryDir: o.exports, pull: false }), ...(o.out && { out: o.out }),
