@@ -31,6 +31,7 @@
     "package:plugin": "node scripts/package-plugin.mjs",
     "package:claude-review": "node scripts/package-claude-review.mjs",
     "bench:models": "node scripts/bench/run.mjs",
+    "score:collect": "node scripts/loop/collect.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",
     "report:funnel": "node scripts/analytics/funnel.mjs",
