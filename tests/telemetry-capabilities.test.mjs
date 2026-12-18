@@ -135,6 +135,9 @@ test("the CPU policy names its reason, first match first", async t => {
     [{ ...DESKTOP, userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)", platform: "iPad" }, "ipad"],
     [{ ...DESKTOP, userAgent: "Mozilla/5.0 (Linux; Android 14)", platform: "Linux armv8l" }, "mobile"],
     [{ ...DESKTOP, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X)", platform: "iPhone" }, "mobile"],
+    [{ ...DESKTOP, userAgent: "Mozilla/5.0 (X11; Linux x86_64)", platform: "Linux x86_64" }, "linux"],
+    [{ ...DESKTOP, userAgent: "Mozilla/5.0 (X11; CrOS x86_64 16093.0.0)", platform: "Linux x86_64" }, "linux"],
+    [{ ...DESKTOP, platform: "Linux aarch64" }, "linux"],
   ];
   for (const [nav, reason] of cases) {
     assert.equal(cpuPolicyReason(nav), reason, JSON.stringify(nav));
