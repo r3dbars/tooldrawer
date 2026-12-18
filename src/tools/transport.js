@@ -1,6 +1,7 @@
 import { el, line, button, scrollSafe } from "./controls.js";
 import { control, reportError } from "../ui/metrics.js";
 import { watchPlayback } from "./playback.js";
+import { formatTime as clock } from "../ui/components/clock.js";
 
 // Telemetry for the shared scrubber. Only positions, distances and timings,
 // never the media itself. One drag is one event, never one per pointermove.
@@ -80,10 +81,6 @@ export function playFailed(err, report = reportError) {
     if (err?.name === "NotAllowedError") err = { name: err.name, message: err.message, code: "autoplay_blocked" };
     report("playback", err);
   } catch { /* Best effort. */ }
-}
-
-function clock(seconds) {
-  return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
 export function waveform(data, bars = 120) {

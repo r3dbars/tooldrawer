@@ -9,6 +9,7 @@ import { selectForCopy } from "../../connectors.js";
 import { takeAudio } from "../handoff.js";
 import { startMetrics, metric, control, reportError } from "../metrics.js";
 import { classifyIntent } from "../../tools/intent-category.js";
+import { formatTime } from "../components/clock.js";
 import { rank } from "./rank.client.js";
 import { audioArt, compareArt } from "./visuals.client.js";
 import waves from "./waves.json";
@@ -352,7 +353,7 @@ function audioDemo(d, root) {
     scene?.update(elapsed, playing, waves[url()], cleaned);
     seek.value = (1000 * elapsed) / duration;
     seek.setAttribute("aria-valuetext", elapsed.toFixed(1) + " seconds of " + duration.toFixed(1));
-    clock.textContent = "0:" + String(Math.max(0, Math.round(duration - elapsed))).padStart(2, "0");
+    clock.textContent = formatTime(Math.round(duration - elapsed));
     lines.forEach((line, i) =>
       line.classList.toggle("lit", elapsed > 0 && (elapsed >= d.split ? 1 : 0) === i),
     );
