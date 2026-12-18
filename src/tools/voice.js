@@ -64,7 +64,7 @@ function fmt(s) {
   return fmtSec(wholeSec(s));
 }
 
-const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "decode_ms", "transfer_kb", "mirror_fallback", "compact", "threads"];
+const TIMING_KEYS = ["load_ms", "import_ms", "init_ms", "download_ms", "verify_ms", "decode_ms", "transfer_kb", "mirror_fallback", "compact", "threads", "fallback_reason"];
 
 function mulberry32(a) {
   a = ((a | 0) + 0x6d2b79f5) | 0;
@@ -246,7 +246,7 @@ export function createVoiceTool({
   function noteBackend(backend) {
     if (!backend || backend === knownBackend) return;
     knownBackend = backend;
-    setBackend(backend);
+    setBackend(backend, undefined, "voice");
   }
   // A seek by tap or key. A held key counts once, on its first press.
   function seekPress(name, from, repeat) {

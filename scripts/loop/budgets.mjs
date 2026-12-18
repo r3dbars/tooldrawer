@@ -1,0 +1,86 @@
+// Budgets: how far a score may move before `npm run score -- compare` calls it a change, and the
+// hard limits a value must meet regardless of the base. The first entry that matches a score wins,
+// so keep specific entries above general ones. See docs/agent-loop.md.
+//
+// Match fields (all optional; omitted matches anything). A string may use * as a wildcard; a
+// RegExp is tested as is; an array matches when any item does.
+//   check, tool, metric, unit   the score record's fields
+// Tolerance (the larger applies):
+//   abs    absolute change allowed, in the metric's unit (0.01 is one point of a ratio)
+//   rel    change allowed as a fraction of the base value (0.1 is 10%)
+// Limits the head value must meet on its own, even when the base failed them too:
+//   limits [{ op: ">=" | "<=" | ">" | "<", value }]
+// gate   where the number comes from: "swap" for the proposed swap gates in
+//        docs/model-benchmarks.md, "drift" for a guard set here, "default" for a fallback.
+//
+// Benchmark metrics use the names `scripts/bench/scorecard.mjs --budgets` derives from a
+// results.json: check bench.<task>; metrics wer, wer_<band>, cer, iou, alpha_mae,
+// aligned_gain_db_<band>, first_ms, repeat_ms, cold_bytes, rss_delta_mib. Rates are ratios.
+
+export const BUDGETS = [
+  // Proposed swap gates (docs/model-benchmarks.md, "Proposed swap gates").
+  { check: "bench.voice", metric: ["wer", "roundtrip_wer"], abs: 0.01, gate: "swap", why: "Round-trip WER within 1 percentage point of Kokoro" },
+  { check: "bench.voice", metric: "clipped_ratio", limits: [{ op: "<", value: 0.001 }], gate: "swap", why: "Under 0.1% clipped samples" },
+  { check: "bench.transcribe", metric: "wer*", abs: 0.01, gate: "swap", why: "Within 1 WER point per noise band" },
+  { check: "bench.ocr", metric: "cer*", abs: 0.005, gate: "swap", why: "CER within 0.5 points of baseline" },
+  { check: "bench.cutout", metric: "iou*", abs: 0.01, limits: [{ op: ">=", value: 0.95 }], gate: "swap", why: "Mean IoU at least 0.95; 0.01 drift guard against the base" },
+  { check: "bench.cutout", metric: "alpha_mae*", abs: 0.005, limits: [{ op: "<=", value: 0.03 }], gate: "swap", why: "Alpha MAE at most 0.03; 0.005 drift guard against the base" },
+  { check: "bench.cleanup", metric: "aligned_gain_db*", abs: 1, limits: [{ op: ">", value: 0 }], gate: "swap", why: "Positive aligned gain, at most 1 dB behind baseline" },
+  // Costs: no more than 10% regression on time, bytes or memory.
+  { unit: ["ms", "bytes", "mib"], rel: 0.1, gate: "swap", why: "No more than 10% regression on the other costs or peak memory" },
+  // Anything else must not move unless repeats show it is noise.
+  { gate: "default", why: "No budget: any change in the worse direction counts" },
+];
+
+// A swap candidate must cut median first time, repeat time or cold bytes by at least this much.
+export const SWAP_MIN_GAIN = 0.2;
+
+const KEYS = ["check", "tool", "metric", "unit", "abs", "rel", "limits", "gate", "why"];
+const OPS = [">=", "<=", ">", "<"];
+
+export function validateBudgets(list) {
+  if (!Array.isArray(list) || !list.length) throw Error("Invalid budgets: expected a non-empty array");
+  list.forEach((b, i) => {
+    const at = `budgets[${i}]`;
+    if (!b || typeof b !== "object") throw Error(`Invalid ${at}: not an object`);
+    const extra = Object.keys(b).filter(k => !KEYS.includes(k));
+    if (extra.length) throw Error(`Invalid ${at}: unknown keys ${extra.join(", ")}`);
+    for (const k of ["abs", "rel"]) if (b[k] != null && !(Number.isFinite(b[k]) && b[k] >= 0)) throw Error(`Invalid ${at}.${k}: expected a number >= 0`);
+    for (const k of ["check", "tool", "metric", "unit"]) {
+      for (const p of b[k] == null ? [] : [b[k]].flat()) if (typeof p !== "string" && !(p instanceof RegExp)) throw Error(`Invalid ${at}.${k}: expected a string or RegExp`);
+    }
+    if (b.limits != null) {
+      if (!Array.isArray(b.limits)) throw Error(`Invalid ${at}.limits: expected an array`);
+      for (const l of b.limits) if (!OPS.includes(l?.op) || !Number.isFinite(l.value)) throw Error(`Invalid ${at}.limits: expected { op, value }`);
+    }
+  });
+  return list;
+}
+
+const glob = p => p instanceof RegExp ? p : RegExp("^" + p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$");
+const fits = (pattern, value) => pattern == null || [pattern].flat().some(p => glob(p).test(value ?? "-"));
+
+// The first budget whose patterns match { check, tool, metric, unit }, or null.
+export function budgetFor(r, list = BUDGETS) {
+  return list.find(b => fits(b.check, r.check) && fits(b.tool, r.tool) && fits(b.metric, r.metric) && fits(b.unit, r.unit)) ?? null;
+}
+
+// The change a budget allows around a base value.
+export function budgetTolerance(budget, base) {
+  if (!budget) return 0;
+  return Math.max(budget.abs ?? 0, (budget.rel ?? 0) * Math.abs(base ?? 0));
+}
+
+export const meets = (value, { op, value: t }) =>
+  op === ">=" ? value >= t : op === "<=" ? value <= t : op === ">" ? value > t : op === "<" ? value < t : value === t;
+
+// Load budgets from a module path (exports BUDGETS or default), or the built-in list.
+export async function loadBudgets(path) {
+  if (!path) return validateBudgets(BUDGETS);
+  const { pathToFileURL } = await import("node:url");
+  const { resolve } = await import("node:path");
+  const mod = await import(pathToFileURL(resolve(path)).href);
+  return validateBudgets(mod.BUDGETS ?? mod.default);
+}
+
+validateBudgets(BUDGETS);

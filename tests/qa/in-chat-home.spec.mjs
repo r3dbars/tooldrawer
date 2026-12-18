@@ -872,19 +872,60 @@ test("@site @motion tabbing onto a rail stop shows that moment complete", async 
   expect((await events(page)).some(e => (e.type === "drag-start" || e.type === "type-start") && e.k === 1)).toBe(false);
 });
 
+async function settledDrawerList(page) {
+  const drawer = moment(page, "drawer");
+  const list = drawer.locator(".tdd-list");
+  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
+  await expect(drawer.locator(".frame.live")).toBeVisible();
+  // A height report can arrive between two browser calls. Read the position in
+  // the same frame that reports settled, on both sides of a reload.
+  let box;
+  await expect.poll(async () => {
+    box = await list.evaluate(el => window.tdStory.state().settled ? el.getBoundingClientRect().toJSON() : null);
+    return box;
+  }).not.toBeNull();
+  return { list, box };
+}
+
+test("@site @desktop @motion the drawer stays in place when the preceding panel grows", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#drawer");
+  const { list } = await settledDrawerList(page);
+  // Simulate a late height report from Image Upscaler. Check the first frame as well as
+  // the following frames so a jump that glides back into place still fails.
+  const { growth, shifts } = await list.evaluate(async el => {
+    const panel = document.querySelector('#thread .moment[data-tool="upscale"] .frame');
+    const frame = () => new Promise(requestAnimationFrame);
+    await frame();
+    const y = el.getBoundingClientRect().y;
+    const height = panel.offsetHeight;
+    panel.style.transition = "none";
+    panel.style.height = height + 80 + "px";
+    const shifts = [];
+    for (let i = 0; i < 3; i++) {
+      await frame();
+      shifts.push(Math.abs(el.getBoundingClientRect().y - y));
+    }
+    return { growth: panel.offsetHeight - height, shifts };
+  });
+  expect(growth).toBe(80);
+  expect(Math.max(...shifts)).toBeLessThan(2);
+});
+
 test("@site @desktop the drawer's list lets a passing wheel scroll the page, and scrolls itself once the visitor uses it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/#drawer");
-  const list = moment(page, "drawer").locator(".tdd-list");
-  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
-  const box = await list.boundingBox();
+  const { list, box } = await settledDrawerList(page);
   // The pointer rests where the list is and the page loads again under it, as when the story
   // scrolls the list under a still pointer: the wheel over the list moves the page, not the list.
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  const pointer = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.move(pointer.x, pointer.y);
   await page.reload();
-  await expect(list.locator(".tdd-item")).not.toHaveCount(0);
+  const { box: restored } = await settledDrawerList(page);
   // The page comes back where it was, give or take a few pixels of scroll restoration.
-  await expect.poll(async () => Math.abs((await list.boundingBox()).y - box.y)).toBeLessThan(8);
+  expect(Math.abs(restored.y - box.y)).toBeLessThan(8);
+  expect(await list.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), pointer)).toBe(true);
   const y0 = await page.evaluate(() => scrollY);
   await page.mouse.wheel(0, 100);
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(y0 + 50);

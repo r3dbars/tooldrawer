@@ -176,3 +176,17 @@ test("the outer page drops a compact value outside the fixed list", async t => {
   assert.equal(outer.compact, undefined);
   assert.doesNotMatch(JSON.stringify(log.entries), PRIVATE);
 });
+
+test("a download host switch inside the speech frame reaches the outer ready mark with its reason", async t => {
+  const log = capture(t);
+  const { outer } = await page(t, (worker) => {
+    worker.reply({ progress: { phase: "ready", gpu: false, transfer_kb: 900, mirror_fallback: true, fallback_reason: "mirror_http_5xx" } });
+    worker.reply({ result: { audio: new Float32Array(4), peaks: new Float32Array(2), sampleRate: 24000 } });
+  });
+  outer.setSmallModel(true);
+  await outer.run(voice);
+  const ready = log.loads().find(e => e.action === "ready");
+  assert.ok(ready, "the outer page records the frame's ready mark");
+  assert.equal(ready.fields.mirror_fallback, true);
+  assert.equal(ready.fields.fallback_reason, "mirror_http_5xx");
+});

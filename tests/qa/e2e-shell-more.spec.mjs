@@ -46,14 +46,21 @@ test("@e2e website: narrow menu, chapter navigation and footer", async ({ page }
   await page.locator(".menu-btn").click();
   await expect(page.locator("#nav")).toBeVisible();
   await link(page, "atelier.nav_privacy", "/privacy");
-  await page.locator('[data-chapter="5"]').first().click();
+  await page.locator('#pips a[data-k="5"]').tap();
   await expect(page.locator('.moment[data-tool="drawer"]')).toHaveClass(/\bon\b/);
   await page.locator('#pips a[data-k="2"]').tap();
   await expect(page.locator('.moment[data-tool="clean-audio"]')).toHaveClass(/\bon\b/);
   await link(page, "atelier.footer_compare", "/compare-apps");
   await page.locator(".peg-hint").click();
-  await reported("atelier.menu", "atelier.nav_privacy", "atelier.chapter_link", "atelier.pip",
-    "atelier.footer_compare", "atelier.footer_wave");
+  // Keep the homepage alive until the click report reaches the local collector.
+  await page.route("**/tools", async route => {
+    await reported("atelier.menu", "atelier.nav_privacy", "atelier.all_tools", "atelier.pip",
+      "atelier.footer_compare", "atelier.footer_wave");
+    await route.continue();
+  }, { times: 1 });
+  await page.getByRole("link", { name: "Browse all tools", exact: true }).click();
+  await expect(page).toHaveURL(/\/tools$/);
+  await expect(page.getByRole("searchbox")).toBeVisible();
 });
 
 test("@e2e website: browse from a search and carry the filter privately", async ({ page }) => {
@@ -105,6 +112,7 @@ test("@e2e website: setup links and recovering the URL when copy is blocked", as
     await link(page, "extras.add_open_" + host, url);
   }
   await modal.locator(".advanced summary").click();
+  await link(page, "extras.add_install", "/install");
   await link(page, "extras.add_app_lmstudio", /^lmstudio:/);
   await page.evaluate(() => {
     navigator.clipboard.writeText = async () => { throw new DOMException("", "NotAllowedError"); };
@@ -113,7 +121,8 @@ test("@e2e website: setup links and recovering the URL when copy is blocked", as
   await modal.locator('[data-copy="mcp"]').click();
   await expect(modal.getByText(/Copy blocked/)).toBeVisible();
   expect(await page.evaluate(() => getSelection().toString())).toBe(HOSTED_MCP_URL);
-  await reported("extras.add_open_claude", "extras.add_open_chatgpt", "extras.add_app_lmstudio", "extras.add_copy_blocked");
+  await reported("extras.add_open_claude", "extras.add_open_chatgpt", "extras.add_install",
+    "extras.add_app_lmstudio", "extras.add_copy_blocked");
 });
 
 test("@e2e website: classic previews, search reset and setup back to the drawer", async ({ page }) => {

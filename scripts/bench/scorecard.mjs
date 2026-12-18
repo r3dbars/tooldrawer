@@ -1,9 +1,27 @@
 // Regenerate the table without touching the network or reloading a model.
+//
+//   node scripts/bench/scorecard.mjs [results.json] [--budgets[=file.mjs]]
+//
+// --budgets checks each adapter against the shipped one for its task with the budgets in
+// scripts/loop/budgets.mjs (the proposed swap gates) and exits 1 when any fails.
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { loadBudgets, SWAP_MIN_GAIN } from "../loop/budgets.mjs";
+import { compareGroup, FAILING } from "../loop/score-cli.mjs";
 
-const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr"]);
+// Tool quality tasks: one short summary per case, "case value / case value".
+const pct = v => (100 * v).toFixed(1) + "%";
+const TOOL_TASKS = {
+  caption: ["Word p95 ms", s => (s.p95Ms == null ? "—" : Math.round(s.p95Ms)) + " (match " + pct(s.matchRate) + ")"],
+  spreadsheet: ["Cell F1", s => pct(s.f1) + " (exact rows " + pct(s.exactRowRate) + ")"],
+  "missing-receipts": ["Field F1", s => pct(s.f1)],
+  "blur-faces": ["Faces covered", s => s.covered + "/" + s.faces + " (IoU " + s.iou.toFixed(2) + ")"],
+  "translate-subtitles": ["chrF", s => s.chrf.toFixed(1)],
+  "transcribe-hard": ["WER", s => pct(s.rate)],
+  "cutout-hard": ["IoU", s => s.iou.toFixed(3) + " (boundary F " + s.boundaryF.toFixed(2) + ")"],
+};
+const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr", ...Object.keys(TOOL_TASKS)]);
 const BAD_ID_RE = /[|\r\n]/;
 const HEADER = [
   "| Task | Adapter | Cold bytes | First ms | Repeat ms | RSS Δ MiB | Quality |",
@@ -65,6 +83,13 @@ export function quality(row) {
   const len = scores.length;
   for (let i = 0; i < len; i++) {
     if (!isRecord(scores[i])) throw Error(`Invalid score entry [${i}] in ${ctx}`);
+  }
+
+  if (Object.hasOwn(TOOL_TASKS, task)) {
+    const [label, format] = TOOL_TASKS[task];
+    return label + " " + scores.map(item => {
+      try { return String(item.name).replace(BAD_ID_RE, " ") + " " + format(item); } catch { throw Error(`Invalid scores in ${ctx}`); }
+    }).join(" / ");
   }
 
   if (task === "cleanup") {
@@ -165,6 +190,73 @@ export function formatScorecard(report) {
   return lines.join("\n");
 }
 
+// The shipped adapter per task: the first id of each group in scripts/bench/run.mjs.
+export const SHIPPED = { voice: "kokoro", transcribe: "moonshine", ocr: "best-int", cutout: "ormbg", cleanup: "rnnoise" };
+const COSTS = [["first_ms", "firstMs", "ms"], ["repeat_ms", "medianMs", "ms"], ["cold_bytes", "coldBytes", "bytes"], ["rss_delta_mib", "deltaMiB", "mib"]];
+const band = name => String(name ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "case";
+
+// Named metrics for one benchmark row, in the units the budgets use (rates as ratios).
+export function benchMetrics(row) {
+  quality(row); // validates the scores
+  const { task, scores } = row, out = [];
+  const add = (metric, value, unit, better) => out.push({ metric, value, unit, better });
+  const pooled = items => items.reduce((a, s) => a + s.edits, 0) / items.reduce((a, s) => a + s.count, 0);
+  if (task === "voice") add("wer", pooled(scores.map(s => s.wer)), "ratio", "lower");
+  if (task === "ocr") add("cer", pooled(scores), "ratio", "lower");
+  if (task === "transcribe") for (const s of scores) add("wer_" + band(s.name), s.rate, "ratio", "lower");
+  if (task === "cleanup") for (const s of scores) add("aligned_gain_db_" + band(s.name), s.alignedGainDb, "db", "higher");
+  if (task === "cutout") {
+    add("iou", scores.reduce((a, s) => a + s.iou, 0) / scores.length, "ratio", "higher");
+    add("alpha_mae", scores.reduce((a, s) => a + s.alphaMAE, 0) / scores.length, "ratio", "lower");
+  }
+  for (const [metric, field, unit] of COSTS) add(metric, Number.isFinite(row[field]) ? row[field] : null, unit, "lower");
+  return out;
+}
+
+const group = (task, m) => ({ key: `bench.${task}|${m.metric}`, check: "bench." + task, tool: null, metric: m.metric, unit: m.unit,
+  better: m.better, n: 1, values: m.value === null ? [] : [m.value], median: m.value, sigma: null, threshold: null, verdict: "info" });
+
+// Check every row against the shipped adapter of its task. The shipped row is held to the
+// budget limits only. A candidate must also cut first time, repeat time or cold bytes by
+// SWAP_MIN_GAIN. Returns rows shaped like score compare rows, plus task and id.
+export function checkBudgets(report, budgets, shipped = SHIPPED) {
+  if (!isRecord(report) || !Array.isArray(report.results) || !report.results.length) throw Error("Invalid or empty benchmark results");
+  const rows = [];
+  for (const row of report.results) {
+    if (!isRecord(row) || row.error) throw Error(`Benchmark row ${row?.id ?? "?"} failed or is invalid`);
+    const base = report.results.find(r => r.task === row.task && r.id === shipped[row.task]);
+    const head = benchMetrics(row), baseMetrics = base ? benchMetrics(base) : head;
+    for (const m of head) {
+      const b = baseMetrics.find(x => x.metric === m.metric);
+      const r = compareGroup(b && group(row.task, b), group(row.task, m), budgets);
+      if (!FAILING.has(r.status) && base === row) r.reason = "";
+      if (!FAILING.has(r.status) && !base) r.reason = "no shipped row; limits only";
+      rows.push({ task: row.task, id: row.id, ...r });
+    }
+    if (base && base !== row) {
+      const gains = COSTS.slice(0, 3).map(([metric]) => {
+        const x = baseMetrics.find(m => m.metric === metric)?.value, y = head.find(m => m.metric === metric)?.value;
+        return x > 0 && y != null ? (x - y) / x : null;
+      });
+      const best = Math.max(...gains.filter(g => g !== null));
+      const ok = best >= SWAP_MIN_GAIN;
+      rows.push({ task: row.task, id: row.id, key: `bench.${row.task}|swap_gain`, metric: "swap_gain", unit: "ratio", better: "higher",
+        base: null, head: Number.isFinite(best) ? best : null, delta: null, tolerance: null, status: ok ? "improved" : "regressed",
+        reason: ok ? "" : `needs ${SWAP_MIN_GAIN * 100}% lower first time, repeat time or cold bytes` });
+    }
+  }
+  return rows;
+}
+
+export function formatBudgets(rows) {
+  const num = v => v == null ? "-" : Number.isInteger(v) ? String(v) : Math.abs(v) >= 1000 ? v.toFixed(0) : String(+v.toPrecision(4));
+  const lines = ["| Task | Adapter | Metric | Shipped | Adapter value | Tolerance | Status | Note |", "| --- | --- | --- | ---: | ---: | ---: | --- | --- |"];
+  for (const r of rows) lines.push(`| ${r.task} | ${r.id} | ${r.metric} | ${num(r.base)} | ${num(r.head)} | ${num(r.tolerance)} | ${r.status} | ${r.reason} |`);
+  const failed = [...new Set(rows.filter(r => FAILING.has(r.status)).map(r => r.id))];
+  lines.push("", failed.length ? `Budgets: FAIL (${failed.join(", ")})` : "Budgets: pass");
+  return lines.join("\n");
+}
+
 function isMain() {
   if (!process.argv[1]) return false;
   try {
@@ -175,7 +267,14 @@ function isMain() {
 }
 
 if (isMain()) {
-  const input = process.argv[2] ?? "dist/bench-" + (process.env.QA_PORT || 8978) + "/results.json";
+  const args = process.argv.slice(2);
+  const budgetArg = args.find(a => a === "--budgets" || a.startsWith("--budgets="));
+  const input = args.find(a => !a.startsWith("--")) ?? "dist/bench-" + (process.env.QA_PORT || 8978) + "/results.json";
   const report = JSON.parse(await readFile(input, "utf8"));
   console.log(formatScorecard(report));
+  if (budgetArg) {
+    const rows = checkBudgets(report, await loadBudgets(budgetArg.split("=")[1] || undefined));
+    console.log("\n" + formatBudgets(rows));
+    if (rows.some(r => FAILING.has(r.status))) process.exitCode = 1;
+  }
 }

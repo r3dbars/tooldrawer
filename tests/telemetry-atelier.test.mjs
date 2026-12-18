@@ -40,7 +40,7 @@ test("a press is counted once: labels tagged in markup are never also sent from 
   // pips and the footer wave keep their own script handlers and are not tagged.
   const chat = html["atelier/in-chat.html"];
   for (const sel of [/data-search[^>]*data-td-control/, /menu-btn[^>]*data-td-control/, /class="st"[^>]*data-td-control/,
-    /data-chapter[^>]*data-td-control/, /id="peg"[^>]*data-td-control/, /peg-hint[^>]*data-td-control/])
+    /<a [^>]*data-k=[^>]*data-td-control/, /id="peg"[^>]*data-td-control/, /peg-hint[^>]*data-td-control/])
     assert.doesNotMatch(chat, sel);
 });
 

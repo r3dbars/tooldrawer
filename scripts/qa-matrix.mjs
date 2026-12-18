@@ -1,5 +1,6 @@
 // Report only bounded synthetic evidence. Never forward titles, requests, traces or errors.
 import { randomUUID } from "node:crypto";
+import { validQaRun } from "../src/telemetry/qa-run.js";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { CONTROLS, CONTROL_SET } from "../src/telemetry/controls/index.js";
@@ -118,11 +119,13 @@ export function hourlyMatrix(report) {
   });
   return {rows};
 }
-export function eventsFor({rows,controls=[]},qa_suite,qa_build,qa_target) {
+// qa_run is the runner's QA run id when it has one (src/telemetry/qa-run.js), so
+// these receipts join the audit events that run sent; otherwise a fresh UUID.
+export function eventsFor({rows,controls=[]},qa_suite,qa_build,qa_target,run) {
   if (!rows.length || !["browser","hourly","protocol","stdio","quick","repeat","gpu","baseline","candidate","followup"].includes(qa_suite) ||
     !["mac_arm64","linux_arm64"].includes(qa_target) || !/^([a-f0-9]{40}|\d{1,4}\.\d{1,4}\.\d{1,4})$/.test(qa_build))
     throw Error("Invalid QA manifest");
-  const qa_run=randomUUID();
+  const qa_run=validQaRun(run)?run:randomUUID();
   const event=(name,fields)=>({uuid:randomUUID(),event:"tooldrawer_qa_"+name,properties:{
     distinct_id:qa_run,$process_person_profile:false,$geoip_disable:true,release:"local",synthetic:true,
     qa_run,qa_target,qa_build,qa_suite,...fields}});
@@ -152,7 +155,9 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   if (suite==="followup") matrix.controls=matrix.controls.filter(c=>c.observed);
   const target=process.platform==="darwin"?"mac_arm64":"linux_arm64";
   if (process.arch!=="arm64" || !["darwin","linux"].includes(process.platform)) throw Error("Unconfigured QA device");
-  const events=eventsFor(matrix,suite,build,target);
+  // A Playwright report keeps the run in config.metadata (tests/qa/playwright.config.mjs).
+  const reported=["protocol","stdio"].includes(suite)?undefined:JSON.parse(raw).config?.metadata?.qa_run;
+  const events=eventsFor(matrix,suite,build,target,validQaRun(reported)?reported:process.env.QA_RUN);
   writeFileSync(output,JSON.stringify(events,null,2)+"\n",{mode:0o600,flag:"wx"});
   console.log(JSON.stringify(events.at(-1).properties));
   if (flag==="--publish") await post(events);

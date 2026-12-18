@@ -68,6 +68,8 @@ addEventListener("message", (event) => {
       receipt.textContent = "The simulated chat could not read that file. Nothing was downloaded.";
       result = { isError: true };
     }
+  } else if (method === "ui/update-model-context" && params._meta?.["tooldrawer/run-outcome"]) {
+    // A run's status labels only. Keep the receipt about what the person shared.
   } else if (method === "ui/update-model-context") {
     const text = params.content?.find?.((part) => part?.type === "text")?.text;
     if (typeof text === "string" && text) {

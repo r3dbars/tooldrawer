@@ -2,10 +2,14 @@ import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
+import { currentQaRun } from "../scripts/loop/qa-run.mjs";
 
 const RAW_BASE = process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787";
 const BASE = RAW_BASE.replace(/\/+$/, "");
 const ORIGIN = new URL(BASE).origin;
+// Smoke traffic writes no product events, but every request still names this
+// QA run, so any log line it causes joins this run's output.
+const QA_RUN = currentQaRun();
 
 function assert(condition, message) {
   if (!condition) {
@@ -29,6 +33,7 @@ async function rpcResponse(method, params = {}, id = 1, extraHeaders = {}, path 
     headers: {
       "content-type": "application/json",
       "X-ToolDrawer-Probe": "smoke",
+      "X-ToolDrawer-QA-Run": QA_RUN,
       ...extraHeaders,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
@@ -44,7 +49,7 @@ async function rpc(method, ...args) {
 }
 
 async function getRoute(pathname) {
-  const res = await fetch(`${BASE}${pathname}`, { headers: { "X-ToolDrawer-Probe": "smoke" } });
+  const res = await fetch(`${BASE}${pathname}`, { headers: { "X-ToolDrawer-Probe": "smoke", "X-ToolDrawer-QA-Run": QA_RUN } });
   const text = await res.text();
   return { status: res.status, headers: res.headers, text };
 }
@@ -160,11 +165,41 @@ assert(health.ok === true, "/health ok !== true");
 assert(health.name === "tooldrawer", `/health name expected tooldrawer, got ${health.name}`);
 deepStrictEqual(health.tools?.slice().sort(), [...EXPECTED_TOOLS].sort(), "/health tools");
 deepStrictEqual(health.catalog?.live?.slice().sort(), [...TABS].sort(), "/health live catalog");
-for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp"]) {
+for (const route of ["/", ...TABS.map(tab => "/" + tab), "/docs", "/privacy", "/terms", "/llms.txt", "/health", "/mcp", "/api/status"]) {
   assert(health.routes?.includes(route), `/health missing route ${route}`);
 }
 assert(typeof health.slogan === "string" && health.slogan.length > 0, "/health missing slogan");
 console.log("Health OK:", health.name, health.version, `"${health.slogan}"`);
+
+// 1b. Status: release, pinned models and reporting switches, never secrets
+const statusRes = await getRoute("/api/status");
+assert(statusRes.status === 200, `/api/status returned ${statusRes.status}`);
+assert(statusRes.headers.get("cache-control") === "no-store", "/api/status must be no-store");
+const status = JSON.parse(statusRes.text);
+deepStrictEqual(Object.keys(status),
+  ["ok", "release", "app_build", "version", "mcp_editions", "tools", "models", "manifest_sha", "metrics", "checks"],
+  "/api/status keys");
+assert(status.ok === true, "/api/status ok !== true");
+assert(status.release === health.release, `/api/status release ${status.release} != /health ${health.release}`);
+assert(status.app_build === health.app_build, "/api/status app_build differs from /health");
+deepStrictEqual(status.mcp_editions.map(e => e.path), ["/mcp", "/mcp/claude"], "/api/status editions");
+assert(status.mcp_editions[0].tools === EXPECTED_TOOLS.length, "/api/status full edition tool count");
+assert(status.tools.live === TABS.length, "/api/status live tool count");
+const pinned = (await import("../src/tools/model-files.json", { with: { type: "json" } })).default;
+deepStrictEqual(status.models.map(m => m.id), Object.keys(pinned), "/api/status models");
+assert(status.manifest_sha === createHash("sha256").update(JSON.stringify(pinned)).digest("hex"),
+  "/api/status manifest_sha differs from this checkout's model lock");
+for (const key of ["app", "mcp", "posthog"]) {
+  assert(["on", "off"].includes(status.metrics?.[key]), `/api/status metrics.${key}`);
+}
+assert(status.checks?.mirror === "skipped", "/api/status must not check the mirror unless asked");
+assert(!/token|secret|key=|phc_|dsn/i.test(statusRes.text), "/api/status must not expose secrets");
+const mirrorRes = await getRoute("/api/status?check=mirror");
+assert([200, 429].includes(mirrorRes.status), `/api/status?check=mirror returned ${mirrorRes.status}`);
+if (mirrorRes.status === 200) {
+  assert(JSON.parse(mirrorRes.text).checks.mirror === "ok", "/api/status mirror check failed");
+}
+console.log("Status OK:", status.release, status.manifest_sha.slice(0, 12), "mirror", mirrorRes.status === 200 ? "ok" : "rate limited");
 
 // 2. llms.txt
 const llmsRes = await getRoute("/llms.txt");
@@ -512,6 +547,7 @@ async function launch(name, tab, args) {
   assertUiMeta(result, label, uiUri);
   assert(payload.tab === tab, `${label} expected tab ${tab}, got ${payload.tab}`);
   assert(payload.note?.includes("webUrl"), `${label} missing webUrl fallback instructions`);
+  assert(payload.note.includes("tooldrawer_run status"), `${label} should say a run outcome may follow`);
   const url = new URL(payload.webUrl);
   assert(url.origin === ORIGIN && url.pathname === "/" + tab, `${label} incorrect fallback ${url}`);
   if (tab !== "voice") {
@@ -706,4 +742,4 @@ const focusedCsp = (await focused("resources/list")).result.resources[0]._meta.u
 for (const domain of ["https://storage.googleapis.com", "https://i.ytimg.com"])
   assert(![...focusedCsp.connectDomains, ...focusedCsp.resourceDomains].includes(domain), `focused CSP must omit ${domain}`);
 assert((await getRoute("/claude/youtube")).status !== 200, "focused edition has no YouTube route");
-console.log("ALL TOOLDRAWER SMOKE CHECKS PASSED");
+console.log("ALL TOOLDRAWER SMOKE CHECKS PASSED (qa_run " + QA_RUN + ")");

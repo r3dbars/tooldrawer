@@ -404,6 +404,8 @@ async function runBuild() {
       });
       if (modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[name].gzip) entry.gzip = true;
     }
+    const q8Name = "onnx/model_quantized.onnx";
+    kokoroLocalFiles[q8Name].parts = modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[q8Name].parts;
     const kokoroLocalManifest = manifestPlugin(null, "kokoro-local", {
       stripExamplePrompt: false,
       customContents: `export default ${JSON.stringify({ "Kokoro-82M-v1.0-ONNX": { files: kokoroLocalFiles } })}`,
@@ -608,7 +610,7 @@ export function loadTool(id) {
       setup(build) {
         build.onResolve({ filter: /\/ui\/metrics\.js$/ }, () => ({ path: "frame-metrics", namespace: "frame-metrics" }));
         build.onLoad({ filter: /.*/, namespace: "frame-metrics" }, () => ({
-          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,modelTimer=()=>({mark:n,fail:n,done:n});",
+          contents: "const n=()=>{};export const metric=n,reportError=n,setBackend=n,onDiagnostic=()=>n,modelTimer=()=>({mark:n,fail:n,done:n});",
           loader: "js",
         }));
       },

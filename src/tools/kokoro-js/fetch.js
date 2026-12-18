@@ -49,12 +49,16 @@ export async function downloadModel(spec, signal, progress, load) {
   }
   if (offset !== bytes.length) throw withCode(Error("Model download incomplete"), "truncated");
   load?.mark("fetch_done", {bytes_mb:offset / 1e6, status:response.status, transfer:"stream"});
+  await verifyModel(bytes, spec, load);
+  return bytes;
+}
+
+async function verifyModel(bytes, spec, load) {
   const hashed = performance.now();
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
   if ("sha256-" + btoa(String.fromCharCode(...hash)) !== spec.options.integrity)
     throw tagError(withCode(Error("Model download integrity mismatch"), "hash_mismatch"), "model_verify");
   load?.mark("verify_done", {}, performance.now() - hashed);
-  return bytes;
 }
 
 // HTTP decoding precedes native integrity verification. Pin both representations
@@ -90,3 +94,48 @@ export async function verifiedAsset(spec, signal, load) {
   return bytes;
 }
 
+
+// Small immutable responses may survive in the HTTP cache of a fresh
+// scripts-only card. Native SRI checks each decoded part, including cache
+// hits, even when the sandbox has no Web Crypto. Never parse a partial file.
+export async function piecewiseModel(spec, parts, signal, progress, load) {
+  const size = 4 * 1024 * 1024;
+  const controller = new AbortController();
+  const abort = () => controller.abort(signal.reason);
+  signal?.throwIfAborted();
+  signal?.addEventListener("abort", abort, {once:true});
+  let next = 0, received = 0;
+  try {
+    if (parts.length !== Math.ceil(spec.bytes / size)) throw Error("Incomplete model manifest");
+    const bytes = new Uint8Array(spec.bytes);
+    async function lane() {
+      while (next < parts.length) {
+        controller.signal.throwIfAborted();
+        const i = next++, pin = parts[i], offset = i * size;
+        const hex = Array.from(atob(pin), c => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+        const part = await verifiedAsset({
+          url:"https://models.tooldrawer.app/v1/" + hex + ".bin.gz",
+          options:{integrity:"sha256-" + pin, credentials:"omit", cache:"force-cache"},
+          bytes:Math.min(size, spec.bytes - offset),
+        }, controller.signal);
+        controller.signal.throwIfAborted();
+        bytes.set(part, offset);
+        received += part.length;
+        progress?.({mb:received / 1e6});
+      }
+    }
+    await Promise.all(Array.from({length:4}, lane));
+    signal?.throwIfAborted();
+    load?.mark("fetch_done", {bytes_mb:received / 1e6, transfer:"parts"});
+    if (globalThis.crypto?.subtle) await verifyModel(bytes, spec, load);
+    signal?.throwIfAborted();
+    return bytes;
+  } catch (error) {
+    controller.abort();
+    signal?.throwIfAborted();
+    recordError("model_fetch", error, "kokoro", {fallback:true, transfer:"parts"});
+    return compressedModel(spec, signal, progress, load);
+  } finally {
+    signal?.removeEventListener("abort", abort);
+  }
+}

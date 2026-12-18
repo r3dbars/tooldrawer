@@ -1,0 +1,500 @@
+// Triage loop: production data to a fix plan in one command.
+//
+//   npm run loop:triage [-- --min-severity high|medium|low] [--json] [--demo]
+//   npm run loop:triage -- --mark <finding-id> fixed --commit <sha>
+//   npm run loop:triage -- --mark <finding-id> wont_fix
+//
+// Pull → find → repro → brief → remember. Each step is one of the agreed commands, run as a
+// subprocess. A step that is not in this checkout yet is reported as "unavailable", never skipped
+// silently. The runner writes local files only: it never opens issues, pushes, starts agents or
+// schedules anything. It prints the next commands and exits 0 when there is nothing new, 1 when it
+// wrote a brief for a new (or reopened) regression, and 2 when a step broke.
+//
+// Briefs and the ledger hold labels and numbers only, never event rows. See docs/agent-loop.md.
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rmSync } from "node:fs";
+import { spawnSync, execFileSync } from "node:child_process";
+import { join, dirname } from "node:path";
+import { pathToFileURL } from "node:url";
+import os from "node:os";
+import { validateFinding, SEVERITIES, LABEL } from "./contracts.mjs";
+
+export const LEDGER_VERSION = 1;
+export const STATUSES = ["open", "brief_written", "fixed_pending_release", "verified_in_field", "wont_fix"];
+export const EXIT = { clean: 0, new_findings: 1, broken: 2 };
+const SEV_RANK = { high: 3, medium: 2, low: 1 };
+const DAY = 86400000;
+
+export function ledgerPath(env = process.env) {
+  const home = env.TOOLDRAWER_LOOP_HOME || join(os.homedir(), ".local", "share", "tooldrawer-loop");
+  return join(home, "ledger.jsonl");
+}
+
+// ---- Ledger: append-only JSONL, last record per finding id wins. ----
+
+export function readLedger(file) {
+  const byId = new Map();
+  if (!existsSync(file)) return byId;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    let r;
+    try { r = JSON.parse(line); } catch { continue; }
+    if (r?.v !== LEDGER_VERSION || !LABEL.test(r.id || "") || !STATUSES.includes(r.status)) continue;
+    byId.set(r.id, r);
+  }
+  return byId;
+}
+
+function appendLedger(file, records) {
+  if (!records.length) return;
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, records.map(r => JSON.stringify(r)).join("\n") + "\n");
+}
+
+// Ledger entries copy only validated finding labels and numbers.
+function entry(prev, f, patch) {
+  const r = {
+    v: LEDGER_VERSION, id: f?.id ?? prev.id, status: prev?.status ?? "open",
+    metric: f?.metric ?? prev?.metric, cohort: f?.cohort ?? prev?.cohort ?? {},
+    severity: f?.severity ?? prev?.severity, first_seen: prev?.first_seen, last_seen: prev?.last_seen,
+    ...(prev?.brief && { brief: prev.brief }), ...(prev?.fix_commit && { fix_commit: prev.fix_commit }),
+    ...(prev?.release && { release: prev.release, release_at: prev.release_at }), ...(prev?.reopened && { reopened: prev.reopened }),
+    ...(prev?.verified && { verified: prev.verified }),
+    ...patch,
+  };
+  if (!STATUSES.includes(r.status)) throw Error("Unknown status " + r.status);
+  return r;
+}
+
+// Mark a finding by hand: fixed (needs the fix commit), wont_fix or open.
+export function markFinding({ ledger, id, status, commit, now = new Date() }) {
+  if (!LABEL.test(id || "")) throw Error("Expected a finding id");
+  const want = status === "fixed" ? "fixed_pending_release" : status;
+  if (!["fixed_pending_release", "wont_fix", "open"].includes(want)) throw Error("Mark as fixed, wont_fix or open");
+  if (want === "fixed_pending_release" && !/^[0-9a-f]{7,40}$/.test(commit || "")) throw Error("fixed needs --commit <sha>");
+  const prev = readLedger(ledger).get(id);
+  if (!prev) throw Error("No ledger entry for " + id);
+  const r = entry(prev, null, { status: want, marked: now.toISOString(),
+    ...(want === "fixed_pending_release" && { fix_commit: commit, release: undefined, release_at: undefined, verified: undefined }) });
+  for (const k of Object.keys(r)) if (r[k] === undefined) delete r[k];
+  appendLedger(ledger, [r]);
+  return r;
+}
+
+// ---- Releases: the earliest live-* tag that contains a commit. ----
+
+export function gitReleaseOf(commit, cwd = process.cwd()) {
+  try {
+    const tags = execFileSync("git", ["tag", "--contains", commit, "--list", "live-*",
+      "--format=%(creatordate:iso-strict) %(refname:short)"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      .split("\n").filter(Boolean).map(l => { const [at, tag] = l.split(" "); return { at, tag }; })
+      .filter(t => !Number.isNaN(Date.parse(t.at))).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    return tags[0] || null;
+  } catch { return null; }
+}
+
+// ---- Steps: detect, then run the agreed commands as subprocesses. ----
+
+function packageScripts(cwd) {
+  try { return JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")).scripts || {}; } catch { return {}; }
+}
+
+// True when an npm script exists and its node entry file mentions `needle` (a flag or dataset).
+function scriptMentions(cwd, name, needle) {
+  const cmd = packageScripts(cwd)[name];
+  if (!cmd) return false;
+  if (!needle) return true;
+  const file = cmd.match(/node\s+(\S+\.m?js)/)?.[1];
+  if (!file) return false;
+  try { return readFileSync(join(cwd, file), "utf8").includes(needle); } catch { return false; }
+}
+
+const tail = s => String(s || "").trim().split("\n").slice(-4).join(" | ").slice(0, 300);
+
+export function defaultRunner({ cwd = process.cwd(), timeout = 10 * 60000 } = {}) {
+  const exec = (cmd, args) => {
+    const r = spawnSync(cmd, args, { cwd, encoding: "utf8", timeout, maxBuffer: 64 * 1024 * 1024 });
+    return { status: r.status ?? 1, stdout: r.stdout || "", stderr: r.error ? r.error.message : r.stderr || "" };
+  };
+  const npm = (script, args) => exec(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "--silent", script, "--", ...args]);
+  return {
+    available: {
+      pull: () => scriptMentions(cwd, "telemetry:pull"),
+      pullDataset: ds => scriptMentions(cwd, "telemetry:pull", ds),
+      find: () => scriptMentions(cwd, "analytics:report", "--findings-out"),
+      repro: () => existsSync(join(cwd, "scripts/loop/repro.mjs")),
+      score: () => !!packageScripts(cwd).score,
+    },
+    pull: (dataset, out, extra = []) => npm("telemetry:pull", [dataset, "--out", out, ...extra]),
+    find: (current, baseline, out, diagnostics = []) => npm("analytics:report",
+      [current, baseline, "--findings-out", out, ...(diagnostics.length ? ["--diagnostics", ...diagnostics] : [])]),
+    repro: findings => exec(process.execPath, ["scripts/loop/repro.mjs", findings, "--json"]),
+  };
+}
+
+// ---- Repro plans: keep only labels, paths and our own commands. ----
+
+const SAFE = /^[A-Za-z0-9 _.:/=@,+#'"-]{1,200}$/;
+// Our own QA commands (repro.mjs builds them from the flow listing): npm scripts only, no shell operators.
+const COMMAND = /^(?:QA_[A-Z_]+=\S+ )*npm run (?:(?!\$\(|\$\{)[^\n\r`;&<>]){1,400}$/;
+export function sanitizePlan(plan) {
+  const out = {};
+  let dropped = 0;
+  for (const [k, v] of Object.entries(plan || {})) {
+    if (!LABEL.test(k)) { dropped++; continue; }
+    if (typeof v === "number" && Number.isFinite(v) || typeof v === "boolean") out[k] = v;
+    else if (typeof v === "string" && k === "command" && COMMAND.test(v)) out[k] = v;
+    else if (typeof v === "string" && SAFE.test(v) && !/[?&]\w+=/.test(v)) out[k] = v;
+    else if (Array.isArray(v) && v.length <= 20 && v.every(x => typeof x === "string" && SAFE.test(x))) out[k] = v;
+    else if (Array.isArray(v) && v.length <= 20 && v.every(x => x && typeof x === "object" && !Array.isArray(x))) {
+      const items = v.map(x => sanitizePlan(x));
+      dropped += items.reduce((t, i) => t + i.dropped, 0);
+      const kept = items.map(i => i.plan).filter(p => Object.keys(p).length);
+      if (kept.length) out[k] = kept;
+    }
+    else if (v && typeof v === "object" && !Array.isArray(v)) {
+      const inner = sanitizePlan(v);
+      dropped += inner.dropped;
+      if (Object.keys(inner.plan).length) out[k] = inner.plan;
+    } else if (v != null) dropped++;
+  }
+  return { plan: out, dropped };
+}
+
+// repro.mjs --json may print an array or {plans|repros|results: [...]}; items name the finding by
+// id, finding_id or finding.id.
+// Row count of a pulled export ({columns, results} or a plain array); null when unreadable.
+function rowsOf(path) {
+  try { const j = JSON.parse(readFileSync(path, "utf8")); return Array.isArray(j) ? j.length : Array.isArray(j?.results) ? j.results.length : null; }
+  catch { return null; }
+}
+
+export function plansById(json) {
+  const list = Array.isArray(json) ? json : json?.plans || json?.repros || json?.results || [];
+  const map = new Map();
+  for (const p of Array.isArray(list) ? list : []) {
+    const id = p?.finding_id ?? p?.id ?? (typeof p?.finding === "string" ? p.finding : p?.finding?.id);
+    if (typeof id !== "string" || !LABEL.test(id)) continue;
+    const { finding, finding_id, id: _, ...rest } = p;
+    map.set(id, sanitizePlan(rest));
+  }
+  return map;
+}
+
+// ---- Briefs ----
+
+const GUIDES = {
+  base: [["AGENTS.md", "how we build, where things are"], ["docs/agent-loop.md", "score and finding records, this loop"],
+    ["docs/telemetry.md", "Rules section first"], ["docs/browser-qa.md", "reproduce with synthetic input"],
+    ["docs/tool-quality.md", "quality checks before handoff"]],
+  runtime: [["docs/local-runtime-plan.md", "GPU or CPU, desktop or phone"], ["docs/device-qa.md", "device checks"],
+    ["docs/model-benchmarks.md", "browser benchmark for inference changes"]],
+  model: [["docs/model-delivery.md", "pinned files, cache and fallback"]],
+  mcp: [["docs/mcp-tools.md", "MCP tool and chat panel"], ["docs/host-acceptance.md", "host checks"]],
+  cli: [["docs/agent-cli.md", "CLI and local stdio MCP"]],
+  ui: [["docs/app-design.md", "before changing what people see"], ["docs/component-guide.md", "kit index before adding a control"]],
+};
+
+export function guidesFor(f) {
+  const c = f.cohort || {};
+  const out = [...GUIDES.base];
+  const add = list => list.forEach(g => out.some(o => o[0] === g[0]) || out.push(g));
+  if (c.backend || c.gpu_vendor || c.device_class || c.platform || c.os_major || c.browser) add(GUIDES.runtime);
+  if (c.model || c.model_rev || c.variant || c.stage === "load" || /load|download|cache/.test(f.metric)) add(GUIDES.model);
+  if (c.host_app || c.client || c.surface === "mcp") add(GUIDES.mcp);
+  if (c.surface === "cli") add(GUIDES.cli);
+  if (c.tool || c.surface === "panel" || c.surface === "web") add(GUIDES.ui);
+  return out;
+}
+
+const num = v => v == null ? "unknown" : Number.isInteger(v) ? String(v) : String(+v.toFixed(4));
+
+// The repro plan as steps a fixer can run: local commands first, then fleet, then what stays manual.
+function planText(p) {
+  const lines = [];
+  if (p.status) lines.push(`Coverage: **${p.status}**${p.status === "local" ? " (one local flow covers the whole cohort)" : ""}.`, "");
+  (p.local ?? []).forEach((l, i) => {
+    lines.push(`${i + 1}. ${l.title ?? l.flow ?? l.id ?? "flow"}${l.covers?.length ? " (covers " + l.covers.join(", ") + ")" : ""}${l.missing?.length ? "; not covered: " + l.missing.join(", ") : ""}`);
+    if (l.command) lines.push("", "   ```sh", "   " + l.command, "   ```");
+  });
+  if (p.port_note) lines.push("", p.port_note + ".");
+  if (p.fleet && typeof p.fleet === "object") lines.push("", "Fleet: `" + (p.fleet.command ?? JSON.stringify(p.fleet)) + "`");
+  for (const m of p.manual ?? []) lines.push("- Manual" + (m.needs ? " (" + m.needs + (m.device ? ", " + m.device : "") + ")" : "") + ": " + (typeof m === "string" ? m : m.why ?? m.reason ?? "") + (m.command ? " `" + m.command + "`" : "") + (m.doc ? " See " + m.doc + "." : ""));
+  for (const n of p.not_covered ?? []) lines.push("- Not covered: " + n);
+  return lines.length ? lines : Object.entries(p).map(([k, v]) => `- ${k}: \`${typeof v === "object" ? JSON.stringify(v) : v}\``);
+}
+
+export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } = {}) {
+  const c = Object.entries(f.cohort);
+  const towards = f.baseline == null || f.current == null ? "back to its baseline"
+    : f.current > f.baseline ? `back down to ${num(f.baseline)} or lower` : `back up to ${num(f.baseline)} or higher`;
+  const planLines = plan && Object.keys(plan.plan).length ? planText(plan.plan)
+    : Object.entries(f.repro || {}).map(([k, v]) => `- ${k}: \`${v}\``);
+  return [
+    `# Fix brief: ${f.id}`,
+    "",
+    `Field metric \`${f.metric}\` ${f.direction} for one cohort (severity ${f.severity}). Reproduce it, fix it in a worktree off \`dev\`, and prove the fix with scores. Do not push, merge, release or deploy.`,
+    "",
+    ...(note ? [note, ""] : []),
+    "## Finding",
+    "",
+    "| Field | Value |", "| --- | --- |",
+    ...c.map(([k, v]) => `| cohort.${k} | \`${v}\` |`),
+    `| metric | \`${f.metric}\` |`,
+    `| current | ${num(f.current)} (bounds ${num(f.lower)} to ${num(f.upper)}) |`,
+    `| baseline | ${num(f.baseline)} |`,
+    `| n | ${f.n} |`,
+    `| window | ${f.window.from} to ${f.window.to} |`,
+    `| severity, direction | ${f.severity}, ${f.direction} |`,
+    "",
+    "## Reproduce",
+    "",
+    ...(planLines.length ? planLines : ["- No repro mapping yet. Start from `npm run qa -- --list` and pick the flow for this cohort."]),
+    ...(planNote ? ["", planNote] : []),
+    "",
+    "Reproduce the reported action order with synthetic input and keep a regression test. Separate standalone browser evidence from simulated host, real client and production evidence.",
+    "",
+    "## Read first",
+    "",
+    ...guidesFor(f).map(([p, why]) => `- \`${p}\`: ${why}`),
+    "",
+    "## Verification bar",
+    "",
+    `1. Record scores on the base commit (where your branch left \`dev\`) and on your fix commit, then run \`npm run score -- compare <base> <head>\`${scoreAvailable ? "" : " (not in this checkout yet; record both runs' scores so it can compare them once it lands)"}.`,
+    `2. Must improve: the repro check above fails or is missing on base and passes on head${f.cohort.tool ? `, and scores for tool \`${f.cohort.tool}\` move toward the field baseline` : ""}.`,
+    "3. Must not regress: every other score key (check, tool, metric, host) holds or improves. A skipped score is not a pass.",
+    `4. In the field, \`${f.metric}\` for this cohort comes ${towards} in a window that starts after a release containing the fix. Only then does this loop mark it verified.`,
+    `5. After the fix lands on \`dev\`: \`npm run loop:triage -- --mark ${f.id} fixed --commit <sha>\`.`,
+    "",
+    "## Privacy rules",
+    "",
+    "- Telemetry sends fixed labels, counts and timings only. Never send or log user text, audio, files, transcripts, names, URLs or error messages in basic traffic.",
+    "- Use synthetic input, fictional names and example domains in tests, fixtures and commits.",
+    "- Keep telemetry exports, scores and reports in `dist/`, out of Git.",
+    "- This brief holds labels and numbers only. Do not paste event rows into issues, commits or PRs.",
+    "",
+  ].join("\n");
+}
+
+// ---- Orchestration ----
+
+const readJson = file => JSON.parse(readFileSync(file, "utf8"));
+
+// steps: { available: {pull, pullDataset, find, repro, score}, pull(ds, out), find(cur, base, out), repro(file) }
+// Each run returns { status, stdout, stderr }. Dependencies are injected so tests need no network.
+export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "dist/telemetry", minSeverity = "high",
+  now = new Date(), releaseOf = gitReleaseOf, settleDays = 7 } = {}) {
+  if (!SEVERITIES.includes(minSeverity)) throw Error("--min-severity must be one of " + SEVERITIES.join(", "));
+  const log = [];
+  const step = (name, state, detail) => log.push({ step: name, state, ...(detail && { detail }) });
+  const result = extra => ({ steps: log, ...extra });
+  const broken = why => result({ code: EXIT.broken, briefs: [], next: [why], findings: 0 });
+  const file = ds => join(telemetryDir, ds + ".json");
+
+  // 1. Pull
+  mkdirSync(telemetryDir, { recursive: true });
+  mkdirSync(out, { recursive: true });
+  for (const ds of ["agent-current", "agent-baseline"]) {
+    if (!steps.available.pull()) {
+      if (existsSync(file(ds))) { step("pull:" + ds, "unavailable", "telemetry:pull is not in this checkout; using existing " + file(ds)); continue; }
+      step("pull:" + ds, "unavailable", "telemetry:pull is not in this checkout and " + file(ds) + " is missing");
+      return broken("Step unavailable: npm run telemetry:pull. Add it (item 5) or place exports at " + file(ds) + ".");
+    }
+    // An empty baseline window is data (a new project or a quiet week), not a broken step.
+    const r = steps.pull(ds, file(ds), ds.endsWith("-baseline") ? ["--allow-empty"] : []);
+    if (r.status !== 0 || !existsSync(file(ds))) { step("pull:" + ds, "failed", tail(r.stderr)); return broken("Pull failed for " + ds + "."); }
+    step("pull:" + ds, "ok", rowsOf(file(ds)) === 0 ? "empty window: findings can only be new, never regressed" : undefined);
+  }
+  const pulledDiagnostics = [];
+  for (const ds of ["diagnostics-current", "diagnostics-baseline"]) {
+    if (!steps.available.pull() || !steps.available.pullDataset(ds)) { step("pull:" + ds, "unavailable", "dataset not offered"); continue; }
+    const r = steps.pull(ds, file(ds), ["--allow-empty"]);
+    step("pull:" + ds, r.status === 0 ? "ok" : "failed", r.status === 0 ? undefined : tail(r.stderr));
+    if (r.status !== 0) return broken("Pull failed for " + ds + ".");
+    pulledDiagnostics.push(file(ds));
+  }
+
+  // 2. Find
+  const findingsFile = join(out, "findings.json");
+  if (!steps.available.find()) {
+    step("find", "unavailable", "analytics:report has no --findings-out in this checkout");
+    return broken("Step unavailable: npm run analytics:report -- ... --findings-out (item 8).");
+  }
+  rmSync(findingsFile, { force: true });
+  const fr = steps.find(file("agent-current"), file("agent-baseline"), findingsFile,
+    pulledDiagnostics.length === 2 ? pulledDiagnostics : []);
+  if (fr.status !== 0 || !existsSync(findingsFile)) { step("find", "failed", tail(fr.stderr)); return broken("analytics:report failed."); }
+  let findings, invalid = 0;
+  try {
+    const raw = readJson(findingsFile).findings;
+    if (!Array.isArray(raw)) throw Error("findings is not a list");
+    findings = raw.filter(f => { try { validateFinding(f); return true; } catch { invalid++; return false; } });
+  } catch (e) { step("find", "failed", "unreadable findings file: " + e.message); return broken("Findings file is unreadable."); }
+  if (invalid) { step("find", "failed", invalid + " findings failed validateFinding"); return broken("analytics:report wrote invalid findings."); }
+  step("find", "ok", findings.length + " findings");
+
+  // 3. Repro
+  let plans = new Map(), planNote;
+  if (!steps.available.repro()) {
+    step("repro", "unavailable", "scripts/loop/repro.mjs is not in this checkout");
+    planNote = "Repro mapping step unavailable (scripts/loop/repro.mjs, item 16); the plan above is the finding's own repro hint.";
+  } else if (findings.length) {
+    const rr = steps.repro(findingsFile);
+    if (rr.status !== 0) { step("repro", "failed", tail(rr.stderr)); return broken("repro.mjs failed."); }
+    try { plans = plansById(JSON.parse(rr.stdout)); } catch { step("repro", "failed", "output is not JSON"); return broken("repro.mjs printed no JSON."); }
+    step("repro", "ok", plans.size + " plans");
+  } else step("repro", "ok", "nothing to reproduce");
+
+  // 4 and 5. Brief and remember
+  const known = readLedger(ledger);
+  const stamp = now.toISOString();
+  const regressed = findings.filter(f => f.direction === "regressed");
+  const seen = new Set(regressed.map(f => f.id));
+  const updates = [], briefs = [], next = [];
+  const writeBrief = (f, note) => {
+    const path = join(out, "briefs", f.id + ".md");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, renderBrief(f, { plan: plans.get(f.id), planNote, note, scoreAvailable: steps.available.score() }));
+    return path;
+  };
+
+  // A fix counts as live in the field once a release containing it went out before the current
+  // window started, so the whole window ran the fixed code.
+  const windowFrom = findings.length ? Math.min(...findings.map(f => Date.parse(f.window.from))) : now.getTime() - settleDays * DAY;
+  const releases = new Map();
+  for (const prev of known.values()) {
+    if (prev.status !== "fixed_pending_release") continue;
+    const rel = prev.release ? { tag: prev.release, at: prev.release_at } : releaseOf(prev.fix_commit);
+    releases.set(prev.id, rel ? { ...rel, live: Date.parse(rel.at) <= windowFrom } : null);
+  }
+  const relPatch = id => releases.get(id) ? { release: releases.get(id).tag, release_at: releases.get(id).at } : {};
+
+  for (const f of regressed) {
+    const prev = known.get(f.id);
+    const due = SEV_RANK[f.severity] >= SEV_RANK[minSeverity];
+    const base = { first_seen: prev?.first_seen ?? stamp, last_seen: stamp };
+    const status = prev?.status;
+    const fixFailed = status === "verified_in_field" || status === "fixed_pending_release" && releases.get(f.id)?.live;
+    const escalated = status === "brief_written" && SEV_RANK[f.severity] > SEV_RANK[prev.severity];
+    if (fixFailed) {
+      const note = `Reopened: a fix (${prev.fix_commit}) shipped in ${prev.release || releases.get(f.id)?.tag}, but this cohort still regressed afterwards.`;
+      const reopen = { ...base, reopened: stamp, fix_commit: undefined, release: undefined, release_at: undefined, verified: undefined };
+      if (due) {
+        const path = writeBrief(f, note);
+        briefs.push({ id: f.id, path, severity: f.severity, why: "reopened" });
+        updates.push(entry(prev, f, { ...reopen, status: "brief_written", brief: path }));
+      } else updates.push(entry(prev, f, { ...reopen, status: "open" }));
+    } else if (due && (!prev || status === "open" || escalated)) {
+      const path = writeBrief(f);
+      briefs.push({ id: f.id, path, severity: f.severity, why: escalated ? "escalated" : "new" });
+      updates.push(entry(prev, f, { ...base, status: "brief_written", brief: path }));
+    } else {
+      // Already briefed, waiting on a release, won't fix, or below the severity bar.
+      updates.push(entry(prev, f, { ...base, ...relPatch(f.id) }));
+    }
+  }
+
+  const pending = [];
+  for (const prev of known.values()) {
+    if (prev.status !== "fixed_pending_release" || seen.has(prev.id)) continue;
+    const rel = releases.get(prev.id);
+    if (rel?.live) updates.push(entry(prev, null, { ...relPatch(prev.id), status: "verified_in_field", verified: stamp }));
+    else {
+      pending.push({ ...prev, release: rel?.tag });
+      if (rel && !prev.release) updates.push(entry(prev, null, relPatch(prev.id)));
+    }
+  }
+  for (const u of updates) for (const k of Object.keys(u)) if (u[k] === undefined) delete u[k];
+  appendLedger(ledger, updates);
+
+  for (const b of briefs) next.push(`Start a fixer agent in a fresh worktree off dev with brief ${b.path} (${b.why}, ${b.severity}).`);
+  for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage -- --mark ${b.id} fixed --commit <sha>`);
+  for (const p of pending) next.push(p.release
+    ? `Waiting for a full field window after ${p.release} to verify ${p.id}.`
+    : `Waiting for a release that contains ${p.fix_commit} (${p.id}). Releases need Justin's OK.`);
+  const below = regressed.filter(f => SEV_RANK[f.severity] < SEV_RANK[minSeverity]).length;
+  if (below) next.push(`${below} regressed findings below ${minSeverity}; rerun with --min-severity ${minSeverity === "high" ? "medium" : "low"} to brief them.`);
+  return result({ code: briefs.length ? EXIT.new_findings : EXIT.clean, findings: findings.length, regressed: regressed.length,
+    briefs, next, ledger, verified: updates.filter(u => u.status === "verified_in_field").map(u => u.id) });
+}
+
+// ---- Demo: synthetic exports and findings, no network ----
+
+export function demoFindings(now = new Date()) {
+  const window = { from: new Date(now - 7 * DAY).toISOString(), to: now.toISOString() };
+  const prior = { from: new Date(now - 14 * DAY).toISOString(), to: window.from };
+  return [
+    { v: 1, id: "voice-run-failed-webgpu-iphone", metric: "run_failed_rate", cohort: { tool: "voice", backend: "webgpu", device_class: "phone", platform: "ios" },
+      current: 0.21, baseline: 0.04, lower: 0.14, upper: 0.29, n: 140, severity: "high", direction: "regressed", window,
+      repro: { qa_flow: "voice-quick", device_profile: "iphone-15", url_path: "/voice" } },
+    { v: 1, id: "transcribe-load-ms-chat-host", metric: "load_p95_ms", cohort: { tool: "transcribe", host_app: "chatgpt", surface: "mcp" },
+      current: 5400, baseline: 3900, lower: 4700, upper: 6100, n: 88, severity: "medium", direction: "regressed", window,
+      repro: { qa_flow: "transcribe-host", host_app: "chatgpt" } },
+    { v: 1, id: "redact-ready-rate-desktop", metric: "ready_rate", cohort: { tool: "redact", device_class: "desktop" },
+      current: 0.97, baseline: 0.93, lower: 0.95, upper: 0.98, n: 300, severity: "low", direction: "improved", window: prior },
+  ];
+}
+
+export async function demoSteps() {
+  const { example } = await import("../agent-report.mjs");
+  const exportOf = (count, failEvery) => Array.from({ length: count }, (_, i) => example().map(e =>
+    failEvery && i % failEvery === 0 && e.event === "td_run_finished" ? { ...e, properties: { ...e.properties, action: "failed", backend: "webgpu" } } : e)).flat();
+  return {
+    available: { pull: () => true, pullDataset: () => false, find: () => true, repro: () => false, score: () => false },
+    pull: (ds, out) => { writeFileSync(out, JSON.stringify(exportOf(20, ds === "agent-current" ? 4 : 0))); return { status: 0 }; },
+    find: (_cur, _base, out) => { writeFileSync(out, JSON.stringify({ findings: demoFindings() })); return { status: 0 }; },
+    repro: () => ({ status: 1, stderr: "not used" }),
+  };
+}
+
+// ---- CLI ----
+
+function parse(argv) {
+  const o = { minSeverity: "high", json: false, demo: false };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") o.json = true;
+    else if (a === "--demo") o.demo = true;
+    else if (a === "--min-severity") o.minSeverity = argv[++i];
+    else if (a === "--mark") { o.mark = argv[++i]; o.status = argv[++i]; }
+    else if (a === "--commit") o.commit = argv[++i];
+    else throw Error("Unknown argument " + a);
+  }
+  return o;
+}
+
+function print(r, json) {
+  if (json) return console.log(JSON.stringify(r, null, 2));
+  for (const s of r.steps) console.log(`${s.state === "ok" ? "ok " : s.state === "unavailable" ? "-- " : "!! "} ${s.step}: ${s.state === "unavailable" ? "step unavailable" : s.state}${s.detail ? " (" + s.detail + ")" : ""}`);
+  console.log(`\n${r.findings} findings, ${r.regressed ?? 0} regressed, ${r.briefs.length} new briefs.` + (r.verified?.length ? ` Verified in field: ${r.verified.join(", ")}.` : ""));
+  if (r.ledger) console.log("Ledger: " + r.ledger);
+  if (r.next.length) console.log("\nNext:\n" + r.next.map(n => "  " + n).join("\n"));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  let o;
+  try { o = parse(process.argv.slice(2)); } catch (e) {
+    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open");
+    process.exit(EXIT.broken);
+  }
+  try {
+    if (o.mark) {
+      const r = markFinding({ ledger: ledgerPath(), id: o.mark, status: o.status, commit: o.commit });
+      console.log(o.json ? JSON.stringify(r) : `${r.id}: ${r.status}`);
+      process.exit(0);
+    }
+    let r;
+    if (o.demo) {
+      // The demo starts from an empty ledger of its own and never touches the real one.
+      const dir = "dist/loop/demo";
+      rmSync(dir, { recursive: true, force: true });
+      r = runTriage({ steps: await demoSteps(), ledger: join(dir, "ledger.jsonl"), out: dir, telemetryDir: join(dir, "telemetry"),
+        minSeverity: o.minSeverity, releaseOf: () => null });
+      r.source = "synthetic";
+    } else r = runTriage({ steps: defaultRunner(), ledger: ledgerPath(), minSeverity: o.minSeverity });
+    print(r, o.json);
+    process.exit(r.code);
+  } catch (e) {
+    console.error("loop:triage: " + e.message);
+    process.exit(EXIT.broken);
+  }
+}

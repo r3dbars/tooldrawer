@@ -5,7 +5,7 @@ import { phonemes, groups } from "./english.js";
 import { packVoice } from "../voice-pcm.js";
 import lock from "../model-files.json" with { type: "json" };
 import { isAbort, loadRecorder, recordError, setTelemetrySink, tagError, withCode } from "./telemetry.js";
-import { compressedModel, downloadModel, mirrorSpec, verifiedAsset } from "./fetch.js";
+import { compressedModel, piecewiseModel, downloadModel, mirrorSpec, verifiedAsset } from "./fetch.js";
 
 export { compressedModel, downloadModel };
 
@@ -31,7 +31,7 @@ const assetLabel = name => name.startsWith("voices/") ? "voice" : name.startsWit
 
 // Only the weights pass `load`: their fetch, cache and verify stages make the
 // load timeline. Every asset tags its own failure with the asset label.
-async function fetchAsset(name, signal, progress, load) {
+async function fetchAsset(name, signal, progress, load, parts) {
   const spec = assetSpec(name);
   const key = "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/" + name;
   let missed = false;
@@ -41,7 +41,7 @@ async function fetchAsset(name, signal, progress, load) {
       () => {
         missed = true;
         load?.mark("cache_miss");
-        return loadAsset(name, spec, signal, progress, load);
+        return loadAsset(name, spec, signal, progress, load, parts);
       },
       name.startsWith("voices/") ? "kokoro-voices" : "transformers-cache");
     if (!missed) {
@@ -54,7 +54,7 @@ async function fetchAsset(name, signal, progress, load) {
   }
 }
 
-async function loadAsset(name, spec, signal, progress, load) {
+async function loadAsset(name, spec, signal, progress, load, parts) {
   if (name === "onnx/model_quantized.onnx") {
     const rebuilt = await cachedKokoroQ8(files[name].sha256, globalThis, signal);
     if (rebuilt) {
@@ -62,6 +62,8 @@ async function loadAsset(name, spec, signal, progress, load) {
       load?.mark("fetch_done", {bytes_mb:rebuilt.length / 1e6, transfer:"cache"});
       return rebuilt;
     }
+    if (parts && files[name].parts && "integrity" in Request.prototype)
+      return piecewiseModel(spec, files[name].parts, signal, progress, load);
   }
   if (files[name].gzip) return compressedModel(spec, signal, progress, load);
   if (progress) {
@@ -101,7 +103,7 @@ async function lexicon(signal) {
 
 // `report` is optional. When given, it receives bounded telemetry records
 // (see telemetry.js) for the page to forward. It never changes the result.
-export function createVoiceRuntime(synthesize, progress, signal, assets, report) {
+export function createVoiceRuntime(synthesize, progress, signal, assets, report, parts = false) {
   // Only the workerless card passes a retry map. Never retain a pending
   // promise (it belongs to the old signal), text, graph state or audio.
   async function asset(name, onProgress, load) {
@@ -114,7 +116,7 @@ export function createVoiceRuntime(synthesize, progress, signal, assets, report)
       }
       return kept;
     }
-    const value = name === "dictionary" ? await lexicon(signal) : await fetchAsset(name, signal, onProgress, load);
+    const value = name === "dictionary" ? await lexicon(signal) : await fetchAsset(name, signal, onProgress, load, parts);
     signal?.throwIfAborted();
     assets?.set(name, value);
     return value;

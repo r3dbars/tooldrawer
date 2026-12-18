@@ -5,8 +5,10 @@ import { classifyError, errorFields } from "../telemetry/vocab.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { assetBase } from "../tools/asset-base.js";
 import { remember } from "./recent-tools.js";
+import { setOutcomeSink, outcomeContext } from "./run-outcome.js";
 import { getIntentHelpers, loadIntentHelpers, getLibrary, loadLibrary } from "./app-extras.js";
 import { diagnostics } from "../tools/capabilities.js";
+import { watchCapabilities } from "../telemetry/capabilities.js";
 import { websiteApps, websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import {
@@ -163,11 +165,14 @@ async function sendSilentContext({ summary, structured }) {
   try {
     // Silent handoff: adds context for the model without posting a chat message.
     const formats = app.getHostCapabilities().updateModelContext;
-    const result = await app.updateModelContext({
+    const params = {
       ...(formats.text && { content: [{ type: "text", text: summary }] }),
       ...(formats.structuredContent && { structuredContent: structured }),
-    }, { timeout: 15000 });
+    };
+    const result = await app.updateModelContext(params, { timeout: 15000 });
     if (result.isError) hostFailed(null, { tool: state.activeTab });
+    // Each update replaces the panel's context, so a later run outcome keeps this share.
+    else state.shared = params;
     report(result.isError ? "context_failed" : "context_sent");
     return !result.isError;
   } catch (err) {
@@ -176,6 +181,19 @@ async function sendSilentContext({ summary, structured }) {
     return false;
   }
 }
+
+// How a run ended, as fixed labels (run-outcome.js). Silent where the host
+// cannot take model context; the result itself still needs Send to chat.
+async function sendRunOutcome(outcome) {
+  if (typeof __SITE_BUILD__ !== "undefined") return;
+  if (!canSendContext()) return;
+  const params = outcomeContext(outcome, app.getHostCapabilities().updateModelContext, state.shared);
+  if (!params) return;
+  try {
+    await app.updateModelContext(params, { timeout: 15000 });
+  } catch {}
+}
+if (typeof __SITE_BUILD__ === "undefined") setOutcomeSink(sendRunOutcome, { isTool: id => !!toolById(id) });
 
 // ---------- Routing (standalone only writes the URL) ----------
 function canWriteUrl() {
@@ -1192,6 +1210,8 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   app = host;
   const embedded = app && window.self !== window.top;
   startMetrics(embedded ? "panel" : "app", !!embedded);
+  // One capability snapshot per page, after the first reported tool open.
+  watchCapabilities();
   // Upgrade the static, no-script heading into the same switcher in both hosts.
   const heading = introEl.querySelector("h1");
   heading.replaceChildren(switchBtn);

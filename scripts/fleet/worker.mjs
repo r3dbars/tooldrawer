@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { cpus, totalmem, arch, platform, release } from "node:os";
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from "node:fs";
 import { hardwareGpu, playwrightArgs, score, selection } from "./plan.mjs";
+import { validQaRun } from "../../src/telemetry/qa-run.js";
 
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 const job = read("qa-run.json");
@@ -29,7 +30,9 @@ if (platform() === "linux") {
     .filter((line) => line.includes("Chipset Model:"))
     .map((line) => line.split(": ").pop());
 }
-const receipt = { ...job, hardware, started: new Date().toISOString(), status: "blocked", runs: [] };
+// This host's QA run ("<job qa_run>-<host>"), set by run.mjs. Playwright inherits it.
+const hostRun = validQaRun(process.env.QA_RUN) ? process.env.QA_RUN : undefined;
+const receipt = { ...job, host_qa_run: hostRun, hardware, started: new Date().toISOString(), status: "blocked", runs: [] };
 mkdirSync("dist", { recursive: true });
 const log = openSync("dist/worker.log", "a");
 function run(file, args, env = process.env) {
@@ -92,7 +95,10 @@ async function runSuite(seed) {
     result.status = "failed";
     result.missing.push("test list mismatch");
   }
-  return { ...result, selection: actual, seed, out, durationMs: Math.round(report.stats.duration) };
+  // The id the Playwright report recorded, so results and events join.
+  const qa_run = report.config?.metadata?.qa_run;
+  return { ...result, selection: actual, seed, out, durationMs: Math.round(report.stats.duration),
+    ...(validQaRun(qa_run) ? { qa_run } : {}) };
 }
 
 try {

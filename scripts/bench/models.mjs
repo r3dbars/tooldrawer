@@ -8,7 +8,7 @@ const wasm = { dtype: "q8", device: "wasm" };
 const { kitten, kittenAssets } = kittenRuntime();
 export { kittenAssets };
 
-async function ocr(fast) {
+async function ocr(fast, blocks) {
   const { default: tesseract } = await import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js");
   const hash = files.tesseract.files["eng.traineddata.gz"].sha256;
   const langPath = fast
@@ -20,7 +20,47 @@ async function ocr(fast) {
     }).then(resolve, reject);
   });
   await worker.setParameters({ preserve_interword_spaces: "1" });
-  return async input => (await worker.recognize(input)).data.text;
+  if (!blocks) return async input => (await worker.recognize(input)).data.text;
+  // Spreadsheet reads word boxes, as the app does for tables.
+  return async input => {
+    const { data } = await worker.recognize(input, {}, { text: true, blocks: true });
+    return { text: data.text, lines: (data.blocks || []).flatMap(b => b.paragraphs.flatMap(p => p.lines)) };
+  };
+}
+
+// Caption, Clip, Bleep and Edit Audio: Whisper word times with the app's own corrections
+// (alignTokenTimes, trimPauses), injected by run.mjs as window.appSpeech. One window only:
+// the fixtures stay under the app's 24-second window step.
+async function whisperWords(pipeline) {
+  const asr = await pipeline("automatic-speech-recognition", "Xenova/whisper-tiny.en",
+    { ...wasm, revision: files["whisper-tiny.en"].revision });
+  window.appSpeech.alignTokenTimes(asr.model);
+  return async input => {
+    if (input.length > 24 * 16000) throw Error("Caption fixture longer than one window");
+    const { chunks } = await asr(input, { return_timestamps: "word" });
+    const words = [];
+    for (const { text, timestamp: [s, e] } of chunks) {
+      if (s == null || !text.trim()) continue;
+      const end = Math.min(input.length / 16000, Math.max(s + 0.04, e ?? s + 0.4));
+      if (end > s) words.push({ start: s, end, text: text.trim() });
+    }
+    return window.appSpeech.trimPauses(words, input, 16000);
+  };
+}
+
+// Blur Faces: the app's MediaPipe detector, file and threshold, with its mask padding.
+async function faces() {
+  const root = cdn + "@mediapipe/tasks-vision@0.10.21/";
+  const { FilesetResolver, FaceDetector } = await import(root + "vision_bundle.mjs");
+  const fileset = await FilesetResolver.forVisionTasks(root + "wasm");
+  const bytes = new Uint8Array(await (await fetch("https://storage.googleapis.com/mediapipe-models/face_detector/" +
+    "blaze_face_short_range/float16/1/blaze_face_short_range.tflite")).arrayBuffer());
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)).toHex();
+  if (hash !== "b4578f35940bf5a1a655214a1cce5cab13eba73c1297cd78e1a04c2380b0152f") throw Error("Face model hash mismatch");
+  const model = await FaceDetector.createFromOptions(fileset, { baseOptions: { modelAssetBuffer: bytes }, minDetectionConfidence: 0.45 });
+  // Same padding as images() in src/tools/workflow-images.js (tests/tool-quality.test.mjs checks it).
+  return async input => model.detect(input).detections.map(({ boundingBox: b }) =>
+    [b.originX - b.width * 0.15, b.originY - b.height * 0.2, b.width * 1.3, b.height * 1.4]);
 }
 
 async function denoiser(legacy) {
@@ -61,10 +101,11 @@ async function denoiser(legacy) {
   };
 }
 
-export async function load(id) {
+export async function load(id, task) {
   if (id === "kitten08") return kitten(true);
   if (id === "kitten") return kitten();
-  if (id === "best-int" || id === "fast") return ocr(id === "fast");
+  if (id === "best-int" || id === "fast") return ocr(id === "fast", task === "spreadsheet");
+  if (id === "blazeface") return faces();
   if (id === "rnnoise" || id === "jitsi") return denoiser(id === "jitsi");
   installDelivery(files, self);
   if (id === "kokoro") {
@@ -75,10 +116,23 @@ export async function load(id) {
   const { pipeline, env } = await import(cdn + "@huggingface/transformers@4.3.2");
   env.allowLocalModels = false;
   env.backends.onnx.wasm.numThreads = 1;
+  if (id === "whisper-words") return whisperWords(pipeline);
+  if (id === "opus-mt") {
+    // Translate Subtitles: the pinned Marian Spanish to English model, one cue at a time.
+    const run = await pipeline("translation", "Xenova/opus-mt-es-en", { ...wasm, revision: "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480" });
+    return async cues => {
+      const out = [];
+      for (const text of cues) out.push((await run(text, { max_new_tokens: 160 }))[0].translation_text);
+      return out;
+    };
+  }
   if (id === "moonshine" || id === "whisper") {
     const asr = await pipeline("automatic-speech-recognition",
       id === "moonshine" ? "onnx-community/moonshine-tiny-ONNX" : "Xenova/whisper-tiny.en", wasm);
-    return async input => (await asr(input)).text;
+    if (id === "whisper") return async input => (await asr(input)).text;
+    // The app's Moonshine runtime stops after six tokens per whole second of audio
+    // (src/tools/moonshine-js/transcriber.js), which ends repetition loops early.
+    return async input => (await asr(input, { max_new_tokens: Math.max(1, Math.floor(input.length / 16000) * 6) })).text;
   }
   const cutout = await pipeline("background-removal", id === "modnet" ? "Xenova/modnet" : "onnx-community/ormbg-ONNX",
     id === "modnet" ? { ...wasm, revision: "fa2fa546052fba4c08921230a26cc69a333fca12" } : wasm);

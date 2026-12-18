@@ -16,7 +16,7 @@ async function openRedact(page, request, supportsDownload, delayed = false, sand
       if (event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
       const { id, method, params } = event.data;
       if (method === "ui/notifications/initialized") window.ready = true;
-      if (["ui/download-file", "ui/message", "ui/update-model-context"].includes(method))
+      if (["ui/download-file", "ui/message", "ui/update-model-context"].includes(method) && !params?._meta?.["tooldrawer/run-outcome"])
         window.exportsToHost.push({ method, params });
       if (id == null) return;
       const reply = { jsonrpc: "2.0", id };
@@ -30,7 +30,7 @@ async function openRedact(page, request, supportsDownload, delayed = false, sand
           window.finishHandshake = () => event.source.postMessage(reply, "*");
           return;
         }
-      } else if (method === "ui/update-model-context" && window.delayShare) {
+      } else if (method === "ui/update-model-context" && window.delayShare && !params?._meta?.["tooldrawer/run-outcome"]) {
         window.finishShare = () => event.source.postMessage({ ...reply, result: {} }, "*");
         return;
       } else if (method === "ui/open-link") {

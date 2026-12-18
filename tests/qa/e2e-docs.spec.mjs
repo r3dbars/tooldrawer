@@ -23,7 +23,7 @@ import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 
 const PROD = process.env.E2E_TARGET === "prod";
 const SITE = "https://tooldrawer.app";
-const AUDIT = { "X-ToolDrawer-Probe": "audit" };
+const AUDIT = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": process.env.QA_RUN };
 
 // Fictional content only. None of these may appear in any report.
 const PRIVATE = ["Quenby", "Marisol", "Wrenfield", "Tobias", "Ashdale", "Corwin", "Varnum", "Elspeth", "Pemberly",
@@ -189,7 +189,8 @@ async function openCard(page, request, sink, id, name) {
       const { method, params, id } = event.data;
       window.methods.push(method);
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
-      if (method === "ui/update-model-context") window.sent.push(params);
+      // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: "ChatGPT", version: "1" },

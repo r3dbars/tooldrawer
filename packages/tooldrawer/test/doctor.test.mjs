@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+import manifest from "../src/shared/model-files.json" with { type: "json" };
+import { runCli } from "../src/cli.mjs";
+import { EXIT_CODES } from "../src/core/errors.mjs";
+import {
+  MIN_NODE, compareModels, compareVersions, diskBand, formatDoctor, manifestDigest, modelRows, probePath,
+  resolveSite, runDoctor,
+} from "../src/core/doctor.mjs";
+
+const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
+const GB = 1024 ** 3;
+
+const okFs = (free = 50 * GB) => ({
+  mkdir: async () => {}, writeFile: async () => {}, unlink: async () => {},
+  statfs: async () => ({ bavail: free / 4096, bsize: 4096 }),
+});
+const statusBody = (over = {}) => ({
+  ok: true, release: "abc1234", version: "0.5.2", manifest_sha: manifestDigest(manifest),
+  models: Object.entries(modelRows(manifest)).map(([id, row]) => ({ id, ...row, mirror_path: "/v1/x.bin" })),
+  ...over,
+});
+// Fake network: HEAD to the model host, GET of the site's status.
+function fakeFetch({ mirror = 200, site = 200, body = statusBody(), calls = [] } = {}) {
+  return async (url, init = {}) => {
+    calls.push([String(url), init.method ?? "GET"]);
+    if (String(url).startsWith("https://models.tooldrawer.app/")) {
+      if (mirror === "down") throw new TypeError("fetch failed");
+      return new Response(null, { status: mirror });
+    }
+    if (site === "down") throw new TypeError("fetch failed");
+    return new Response(JSON.stringify(body), { status: site, headers: { "content-type": "application/json" } });
+  };
+}
+const allCached = async (key, file) => ({ path: "/cache/" + key + "/" + file, sha256: "a", source: "cache" });
+const options = (over = {}) => ({
+  version: "0.5.2", cacheDir: "/cache", fs: okFs(), fetch: fakeFetch(), findAsset: allCached,
+  findTesseract: async () => ({ path: "/cache/eng", sha256: "b", source: "cache" }),
+  nodeVersion: "22.3.0", platform: "darwin", arch: "arm64", site: "https://example.com", ...over,
+});
+
+describe("doctor checks", () => {
+  it("reports ready when every check passes", async () => {
+    const calls = [];
+    const report = await runDoctor(options({ fetch: fakeFetch({ calls }) }));
+    assert.equal(report.ok, true);
+    assert.equal(report.exitCode, EXIT_CODES.OK);
+    assert.deepEqual(report.problems, []);
+    const c = report.checks;
+    assert.deepEqual(Object.keys(c), ["node", "platform", "cache", "disk", "models", "network", "site"]);
+    assert.deepEqual(c.node, { status: "ok", version: "22.3.0", required: ">=" + MIN_NODE });
+    assert.deepEqual(c.disk, { status: "ok", free_band: "over_20gb" });
+    assert.equal(c.cache.writable, true);
+    assert.ok(c.models.tools.every(t => t.status === "ready" || t.status === "bundled"));
+    assert.deepEqual(c.models.tools.map(t => t.tool),
+      ["speak", "transcribe", "cutout", "ocr", "redact", "clean-audio", "convert-image", "image-info"]);
+    assert.equal(c.models.tools.find(t => t.tool === "speak").files, 3, "speak needs the model, tokenizer and default voice");
+    assert.equal(c.network.status, "ok");
+    assert.equal(c.site.status, "ok");
+    assert.equal(c.site.manifest_match, true);
+    assert.equal(c.site.release, "abc1234");
+    assert.deepEqual(calls, [
+      ["https://models.tooldrawer.app" + probePath(manifest), "HEAD"],
+      ["https://example.com/api/status", "GET"],
+    ]);
+    assert.match(formatDoctor(report), /\nOK$/);
+  });
+
+  it("makes no requests with --offline", async () => {
+    const calls = [];
+    const report = await runDoctor(options({ offline: true, fetch: fakeFetch({ calls }) }));
+    assert.equal(calls.length, 0);
+    assert.equal(report.checks.network.status, "skipped");
+    assert.equal(report.checks.site.status, "skipped");
+    assert.equal(report.ok, true);
+  });
+
+  it("fails with UNSUPPORTED on an old Node", async () => {
+    const report = await runDoctor(options({ nodeVersion: "18.19.0", offline: true }));
+    assert.equal(report.ok, false);
+    assert.equal(report.exitCode, EXIT_CODES.UNSUPPORTED);
+    assert.equal(report.checks.node.status, "fail");
+  });
+
+  it("warns on a platform without prebuilt runtimes", async () => {
+    const report = await runDoctor(options({ platform: "darwin", arch: "x64", offline: true }));
+    assert.equal(report.ok, true);
+    assert.equal(report.checks.platform.status, "warn");
+  });
+
+  it("fails with ERROR when the cache is not writable", async () => {
+    const fs = { ...okFs(), writeFile: async () => { throw Object.assign(Error("denied"), { code: "EACCES" }); } };
+    const report = await runDoctor(options({ fs, offline: true }));
+    assert.equal(report.exitCode, EXIT_CODES.ERROR);
+    assert.equal(report.checks.cache.status, "fail");
+    assert.equal(report.checks.cache.writable, false);
+  });
+
+  it("bands free disk and warns under 1 GB", async () => {
+    assert.equal(diskBand(512 * 1024 ** 2), "under_1gb");
+    assert.equal(diskBand(2 * GB), "1_5gb");
+    assert.equal(diskBand(10 * GB), "5_20gb");
+    assert.equal(diskBand(NaN), "unknown");
+    const low = await runDoctor(options({ fs: okFs(0.5 * GB), offline: true }));
+    assert.equal(low.checks.disk.status, "warn");
+    const unknown = await runDoctor(options({ fs: { ...okFs(), statfs: async () => { throw Error("no statfs"); } }, offline: true }));
+    assert.deepEqual(unknown.checks.disk, { status: "skipped", free_band: "unknown" });
+  });
+
+  it("warns about missing models and names the prepare command", async () => {
+    const findAsset = async (key, file) => file.startsWith("voices/") ? null : allCached(key, file);
+    const report = await runDoctor(options({ findAsset, findTesseract: async () => null, offline: true }));
+    assert.equal(report.ok, true);
+    assert.equal(report.checks.models.status, "warn");
+    const speak = report.checks.models.tools.find(t => t.tool === "speak");
+    assert.deepEqual([speak.status, speak.verified, speak.files], ["missing", 2, 3]);
+    assert.ok(report.problems.some(p => p.hint.includes("tooldrawer cache prepare speak")));
+    assert.ok(report.problems.some(p => p.hint.includes("tooldrawer cache prepare ocr")));
+  });
+
+  it("asks the asset lookup for compact Kokoro only for speak", async () => {
+    const seen = [];
+    await runDoctor(options({ offline: true, findAsset: async (key, file, opts) => (seen.push([key, opts.preferCompact]), allCached(key, file)) }));
+    assert.ok(seen.filter(([k]) => k === "Kokoro-82M-v1.0-ONNX").every(([, c]) => c === true));
+    assert.ok(seen.filter(([k]) => k !== "Kokoro-82M-v1.0-ONNX").every(([, c]) => c === false));
+  });
+
+  it("network failure is fatal only when models are missing", async () => {
+    const cached = await runDoctor(options({ fetch: fakeFetch({ mirror: "down", site: "down" }) }));
+    assert.equal(cached.checks.network.status, "warn");
+    assert.equal(cached.checks.site.status, "warn");
+    assert.equal(cached.exitCode, EXIT_CODES.OK);
+
+    const missing = await runDoctor(options({ findTesseract: async () => null, fetch: fakeFetch({ mirror: 503 }) }));
+    assert.equal(missing.checks.network.status, "fail");
+    assert.equal(missing.exitCode, EXIT_CODES.NETWORK);
+  });
+
+  it("a site pinning other models is a warning that names them", async () => {
+    const body = statusBody({ manifest_sha: "0".repeat(64) });
+    body.models[0] = { ...body.models[0], revision_short: "000000000000" };
+    body.models.pop();
+    body.models.push({ id: "new-model", revision_short: null, files: 1, bytes: 10 });
+    const report = await runDoctor(options({ fetch: fakeFetch({ body }) }));
+    assert.equal(report.ok, true);
+    assert.equal(report.checks.site.status, "warn");
+    assert.equal(report.checks.site.manifest_match, false);
+    const ids = Object.keys(manifest);
+    assert.deepEqual(report.checks.site.mismatches, [
+      { id: ids[0], field: "revision_short" },
+      { id: ids.at(-1), field: "missing_on_site" },
+      { id: "new-model", field: "missing_in_cli" },
+    ]);
+    assert.match(formatDoctor(report), /pins different models/);
+  });
+
+  it("an older site without /api/status is a warning", async () => {
+    const report = await runDoctor(options({ fetch: fakeFetch({ site: 404 }) }));
+    assert.equal(report.checks.site.status, "warn");
+    assert.match(report.problems[0].message, /no \/api\/status/);
+    assert.equal(report.exitCode, EXIT_CODES.OK);
+  });
+
+  it("helpers", () => {
+    assert.ok(compareVersions("20.10.0", MIN_NODE) === 0);
+    assert.ok(compareVersions("20.9.9", MIN_NODE) < 0);
+    assert.ok(compareVersions("24.0.0", MIN_NODE) > 0);
+    assert.deepEqual(compareModels(modelRows(manifest), statusBody().models), []);
+    assert.equal(resolveSite(""), "https://tooldrawer.app");
+    assert.equal(resolveSite("https://example.com/some/path"), "https://example.com");
+    assert.equal(resolveSite("http://localhost:9118"), "http://localhost:9118");
+    for (const bad of ["http://example.com", "ftp://example.com", "nonsense", "https://user:pw@example.com"]) {
+      assert.throws(() => resolveSite(bad), { code: "invalid_input" });
+    }
+  });
+
+  it("MIN_NODE matches the package engines field", async () => {
+    const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+    assert.equal(pkg.engines.node, ">=" + MIN_NODE);
+  });
+});
+
+describe("tooldrawer doctor command", () => {
+  const capture = () => {
+    let text = "";
+    return { stream: { write: s => { text += s; return true; } }, get text() { return text; } };
+  };
+
+  it("--json prints one report object and exits with its code", async () => {
+    const out = capture();
+    const code = await runCli(["doctor", "--json", "--site", "https://example.com"],
+      { stdout: out.stream, stderr: capture().stream, doctor: options({ site: undefined }) });
+    assert.equal(code, 0);
+    const report = JSON.parse(out.text);
+    assert.equal(report.ok, true);
+    assert.equal(report.checks.site.url, "https://example.com/api/status");
+    assert.equal(report.error, undefined);
+  });
+
+  it("--json failure keeps the shared error shape", async () => {
+    const out = capture();
+    const code = await runCli(["doctor", "--json", "--offline"],
+      { stdout: out.stream, stderr: capture().stream, doctor: options({ nodeVersion: "18.0.0" }) });
+    assert.equal(code, EXIT_CODES.UNSUPPORTED);
+    const report = JSON.parse(out.text);
+    assert.equal(report.ok, false);
+    assert.equal(report.error.code, "unsupported");
+    assert.equal(report.error.exitCode, EXIT_CODES.UNSUPPORTED);
+  });
+
+  it("rejects an unsafe --site as invalid input", async () => {
+    const out = capture();
+    const code = await runCli(["doctor", "--json", "--site", "http://example.com"], { stdout: out.stream, stderr: capture().stream });
+    assert.equal(code, EXIT_CODES.INPUT);
+    assert.equal(JSON.parse(out.text).error.code, "invalid_input");
+  });
+
+  it("is listed in help and suggested for common names", async () => {
+    const out = capture();
+    await runCli(["--help"], { stdout: out.stream });
+    assert.match(out.text, /doctor\s+Check Node/);
+    const help = capture();
+    assert.equal(await runCli(["help", "doctor"], { stdout: help.stream }), 0);
+    assert.match(help.text, /--offline/);
+    const err = capture();
+    assert.equal(await runCli(["health", "--json"], { stdout: err.stream, stderr: capture().stream }), EXIT_CODES.INPUT);
+    assert.equal(JSON.parse(err.text).error.details.suggestion, "doctor");
+  });
+
+  it("runs offline from the real binary against an empty cache", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "td-doctor-"));
+    try {
+      const { code, stdout } = await new Promise((resolve) => {
+        execFile(process.execPath, [BIN_PATH, "doctor", "--offline", "--json"],
+          { env: { ...process.env, TOOLDRAWER_CACHE_DIR: dir, TOOLDRAWER_DIAGNOSTICS: "0", QA_MODEL_DIR: dir }, cwd: dir, timeout: 30_000 },
+          (error, stdout) => resolve({ code: error ? error.code : 0, stdout }));
+      });
+      assert.equal(code, 0);
+      const report = JSON.parse(stdout);
+      assert.equal(report.checks.cache.dir, dir);
+      assert.equal(report.checks.cache.writable, true);
+      assert.equal(report.checks.network.status, "skipped");
+      assert.ok(["ok", "warn"].includes(report.checks.models.status));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("read-only cache lookups", () => {
+  it("find only verified files and never write", async () => {
+    const { findCachedAsset, findCachedTesseract } = await import("../src/core/assets.mjs");
+    const { writeFile, readdir } = await import("node:fs/promises");
+    const dir = await mkdtemp(path.join(os.tmpdir(), "td-doctor-cache-"));
+    const saved = { cache: process.env.TOOLDRAWER_CACHE_DIR, qa: process.env.QA_MODEL_DIR };
+    process.env.TOOLDRAWER_CACHE_DIR = dir;
+    process.env.QA_MODEL_DIR = dir;
+    try {
+      const file = manifest["Kokoro-82M-v1.0-ONNX"].files["config.json"];
+      assert.equal(await findCachedAsset("Kokoro-82M-v1.0-ONNX", "config.json"), null);
+      await writeFile(path.join(dir, file.sha256 + ".bin"), "x".repeat(file.bytes));
+      assert.equal(await findCachedAsset("Kokoro-82M-v1.0-ONNX", "config.json"), null, "wrong bytes are not verified");
+      await assert.rejects(findCachedAsset("Kokoro-82M-v1.0-ONNX", "nope.json"), { code: "invalid_input" });
+      assert.equal(await findCachedTesseract(), null);
+      assert.deepEqual(await readdir(dir), [file.sha256 + ".bin"], "lookups create nothing");
+    } finally {
+      for (const [k, v] of [["TOOLDRAWER_CACHE_DIR", saved.cache], ["QA_MODEL_DIR", saved.qa]]) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});

@@ -78,3 +78,26 @@ test("nothing is written when reporting is off", async t => {
   await assert.rejects(readFile(join(dir, REPORT_DAY_FILE)), {code:"ENOENT"});
   delete process.env.TOOLDRAWER_CACHE_DIR;
 });
+
+test("a QA runner's reports go out as audit rows for its run, and only in the strict format", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "td-qa-"));
+  t.after(() => rm(dir, {recursive:true, force:true}));
+  const saved = {...process.env};
+  t.after(() => { for (const k of ["TOOLDRAWER_CACHE_DIR","TOOLDRAWER_DIAGNOSTICS","TOOLDRAWER_QA_RUN","DO_NOT_TRACK"]) {
+    if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k];
+  } });
+  process.env.TOOLDRAWER_CACHE_DIR = dir;
+  process.env.TOOLDRAWER_DIAGNOSTICS = "1";
+  delete process.env.DO_NOT_TRACK;
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, options) => { sent.push({headers:options.headers, body:JSON.parse(options.body)}); return new Response(null,{status:204}); });
+  for (const [value, audit] of [["m4n5b6v7c8-m1linux", true], [undefined, false], ["Robin Example", false], ["abc", false]]) {
+    if (value === undefined) delete process.env.TOOLDRAWER_QA_RUN; else process.env.TOOLDRAWER_QA_RUN = value;
+    await measure("speak","0.4.1",null,false,async()=>0);
+    const {headers, body} = sent.pop();
+    assert.equal(headers["X-ToolDrawer-Probe"], audit ? "audit" : undefined, String(value));
+    assert.equal(headers["X-ToolDrawer-QA-Run"], audit ? value : undefined, String(value));
+    // The row itself never changes shape: the run rides only in the header.
+    assert.equal(Object.hasOwn(body, "qa_run"), false);
+  }
+});

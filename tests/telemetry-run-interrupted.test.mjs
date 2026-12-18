@@ -1,0 +1,401 @@
+// A run that took its tab down must look different from one the person left.
+// These tests drive src/ui/run-marker.js with a fake tab storage and clock, and
+// the real src/ui/metrics.js in a fake page with fake lifecycle events. No
+// request leaves the process: fetch is a recorder, and events go through the
+// real collector validation.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { RUN_MARKER_KEY, elapsedBand, navType, runMarkers } from "../src/ui/run-marker.js";
+import { eventSchema, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
+import { BASIC_EVENTS, BASIC_FIELD_SET, BASIC_OFF_KEY } from "../src/telemetry/basic.js";
+import { ELAPSED_BANDS, NAV_TYPES, RUN_MARK_STAGES } from "../src/telemetry/vocab.js";
+import { issueTicket } from "../src/worker/panel-ticket.js";
+
+const KEY = randomUUID();
+
+const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+
+const storage = () => {
+  const data = new Map();
+  return { data, getItem: k => data.get(k) ?? null, setItem: (k, v) => data.set(k, String(v)), removeItem: k => data.delete(k) };
+};
+
+// ---- The tab note on its own ----
+
+function notes(start = 1_000_000) {
+  const session = storage();
+  let t = start;
+  const m = runMarkers({ storage: () => session, now: () => t });
+  return { m, session, tick: ms => { t += ms; }, saved: () => JSON.parse(session.getItem(RUN_MARKER_KEY) ?? "null") };
+}
+
+test("a started run leaves a note of fixed labels that run_finished removes", () => {
+  const { m, saved, session } = notes();
+  const visit = randomUUID(), run = randomUUID();
+  m.start({ tool: "transcribe", run, visit, backend: "webgpu" });
+  assert.deepEqual(saved(), [{ tool: "transcribe", run, visit, stage: "work", at: 1_000_000, backend: "webgpu" }]);
+  m.note("transcribe", run, { stage: "load", model_id: "whisper" });
+  m.note("transcribe", run, { stage: "infer", heap_pct: 45 });
+  assert.equal(saved()[0].stage, "infer");
+  assert.equal(saved()[0].model_id, "whisper");
+  assert.equal(saved()[0].heap_pct, 45);
+  m.finish("transcribe", run);
+  assert.equal(session.getItem(RUN_MARKER_KEY), null);
+});
+
+test("an unfinished, unclosed run comes back once on the next load in the same visit", () => {
+  const { m, tick, session } = notes();
+  const visit = randomUUID(), run = randomUUID();
+  m.start({ tool: "transcribe", run, visit });
+  m.note("transcribe", run, { stage: "load", model_id: "whisper", backend: "wasm" });
+  m.note("transcribe", run, { hidden: true, heap_pct: 80 });
+  tick(42_000);
+  assert.deepEqual(m.recover(visit), [{ tool: "transcribe", run, stage: "load", elapsed_band: "under_1m", hidden: true,
+    model_id: "whisper", backend: "wasm", heap_pct: 80 }]);
+  assert.equal(session.getItem(RUN_MARKER_KEY), null, "recover removes every note");
+  assert.deepEqual(m.recover(visit), [], "reported once");
+});
+
+test("a closed run, another visit and a finished run report nothing", () => {
+  const { m } = notes();
+  const visit = randomUUID(), a = randomUUID(), b = randomUUID(), c = randomUUID();
+  m.start({ tool: "transcribe", run: a, visit });
+  m.note("transcribe", a, { closed: true });
+  m.start({ tool: "voice", run: b, visit: randomUUID() });
+  m.start({ tool: "ocr", run: c, visit });
+  m.finish("ocr", c);
+  assert.deepEqual(m.recover(visit), []);
+});
+
+test("a page restored from the back-forward cache reopens its run", () => {
+  const { m } = notes();
+  const visit = randomUUID(), run = randomUUID();
+  m.start({ tool: "transcribe", run, visit });
+  m.note("transcribe", run, { closed: true });
+  m.note("transcribe", run, { closed: false });
+  assert.equal(m.recover(visit).length, 1);
+});
+
+test("a new run of the same tool replaces its note and the list stays small", () => {
+  const { m, saved } = notes();
+  const visit = randomUUID();
+  const first = randomUUID(), second = randomUUID();
+  m.start({ tool: "transcribe", run: first, visit });
+  m.start({ tool: "transcribe", run: second, visit });
+  assert.deepEqual(saved().map(n => n.run), [second]);
+  for (const tool of ["a", "b", "c", "d", "e", "f"]) m.start({ tool, run: randomUUID(), visit });
+  assert.equal(saved().length, 4);
+});
+
+test("tampered or stale notes are dropped, and nothing but fixed labels comes back", () => {
+  const { m, session, tick } = notes();
+  const visit = randomUUID(), run = randomUUID();
+  const good = { tool: "transcribe", run, visit, stage: "load", at: 1_000_000 };
+  session.setItem(RUN_MARKER_KEY, JSON.stringify([
+    { ...good, model_id: "https://example.com/x", backend: "cuda", heap_pct: 900, extra: "private-cedar-7319" },
+    { ...good, tool: "Private Cedar notes.m4a" },
+    { ...good, run: "private-cedar-7319" },
+    { ...good, stage: "uploading my-file.wav" },
+    { ...good, at: 5_000_000 },
+  ]));
+  tick(1000);
+  const found = m.recover(visit);
+  assert.equal(found.length, 1);
+  assert.deepEqual(found[0], { tool: "transcribe", run, stage: "load", elapsed_band: "under_10s", hidden: false });
+  session.setItem(RUN_MARKER_KEY, "{not json");
+  assert.deepEqual(m.recover(visit), []);
+  session.setItem(RUN_MARKER_KEY, JSON.stringify([{ ...good, at: 1_000_000 - 2 * 86400000 }]));
+  assert.deepEqual(m.recover(visit), [], "older than a day");
+});
+
+test("no storage, throwing storage or a full quota degrade silently", () => {
+  const visit = randomUUID(), run = randomUUID();
+  const throwing = { getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("QuotaExceededError"); },
+    removeItem() { throw new Error("SecurityError"); } };
+  for (const s of [() => null, () => { throw new Error("SecurityError"); }, () => throwing]) {
+    const m = runMarkers({ storage: s });
+    assert.doesNotThrow(() => {
+      m.start({ tool: "transcribe", run, visit });
+      m.note("transcribe", run, { stage: "load", hidden: true });
+      m.finish("transcribe", run);
+      m.clear();
+    });
+    assert.deepEqual(m.recover(visit), []);
+  }
+});
+
+test("elapsed bands and navigation types are fixed labels", () => {
+  assert.deepEqual([0, 9999, 10000, 59999, 299999, 1799999, 1800000].map(elapsedBand),
+    ["under_10s", "under_10s", "under_1m", "under_1m", "under_5m", "under_30m", "over_30m"]);
+  assert.equal(elapsedBand(-1), undefined);
+  for (const b of [5, 20000, 100000, 600000, 4000000]) assert.ok(ELAPSED_BANDS.includes(elapsedBand(b)));
+  const perf = type => ({ getEntriesByType: () => [{ type }] });
+  assert.equal(navType(perf("reload")), "reload");
+  assert.equal(navType(perf("navigate")), "navigate");
+  assert.equal(navType(perf("back_forward")), "back_forward");
+  assert.equal(navType(perf("prerender")), "other");
+  assert.equal(navType({ getEntriesByType() { throw new Error("no"); } }), "other");
+  assert.equal(navType(undefined), "other");
+});
+
+// ---- The collector contract ----
+
+test("the collector accepts the run marks as basic events and nothing looser", () => {
+  for (const ev of ["run_hidden", "run_closed", "run_interrupted"]) assert.ok(BASIC_EVENTS.includes(ev), ev);
+  assert.ok(BASIC_FIELD_SET.has("elapsed_band"));
+  assert.deepEqual(eventSchema.actions.run_hidden, RUN_MARK_STAGES);
+  assert.deepEqual(eventSchema.actions.run_closed, RUN_MARK_STAGES);
+  assert.deepEqual(eventSchema.actions.run_interrupted, NAV_TYPES);
+  for (const s of RUN_MARK_STAGES) assert.ok(eventSchema.options.stage.includes(s), s);
+  const base = { tool: "transcribe", surface: "web", edition: "full", visit: randomUUID(), id: randomUUID(), basic: true };
+  const ok = { ...base, event: "run_interrupted", action: "reload", run: randomUUID(), stage: "load", elapsed_band: "under_1m",
+    hidden: true, model_id: "whisper", backend: "webgpu", heap_pct: 80 };
+  assert.equal(validEvent(ok), true);
+  assert.equal(validEvent({ ...base, event: "run_closed", action: "infer", run: randomUUID(), ms: 1234, hidden: false }), true);
+  for (const change of [{ run: undefined }, { action: "crashed" }, { stage: "private-cedar-7319" }, { elapsed_band: "42s" },
+    { tool: "constructor" }])
+    assert.equal(validEvent(JSON.parse(JSON.stringify({ ...ok, ...change }))), false, JSON.stringify(change));
+  const stripped = stripUnsafeFields({ ...ok, workflow: randomUUID() });
+  assert.equal("workflow" in stripped, false);
+});
+
+// ---- The real metrics.js in a fake page ----
+
+let instance = 0;
+async function page(t, { session = storage(), local = storage(), nav = "navigate", embedded = false, gpc } = {}) {
+  const posts = [];
+  const window = new EventTarget();
+  const doc = new EventTarget();
+  doc.visibilityState = "visible";
+  Object.assign(doc, { createElement: () => ({ append() {}, prepend() {}, addEventListener() {}, setAttribute() {}, style: {} }),
+    getElementById: () => null, querySelectorAll: () => [], body: { append() {}, prepend() {} } });
+  const real = globalThis.performance;
+  const perf = { now: () => real.now(), timeOrigin: real.timeOrigin, memory: { usedJSHeapSize: 812, jsHeapSizeLimit: 1000 },
+    getEntriesByType: type => type === "navigation" ? [{ type: nav, responseStart: 0 }] : [] };
+  const globals = {
+    self: { crossOriginIsolated: false, Worker() {} },
+    window, document: doc, performance: perf, innerWidth: 390,
+    localStorage: local, sessionStorage: session,
+    location: { search: "", origin: embedded ? "https://0123456789abcdef0123456789abcdef.claudemcpcontent.com" : "https://tooldrawer.app", protocol: "https:" },
+    navigator: { userAgent: UA, hardwareConcurrency: 6, deviceMemory: 4, maxTouchPoints: 5, onLine: true,
+      ...(gpc !== undefined && { globalPrivacyControl: gpc }) },
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      posts.push({ url, init, events: Array.isArray(body) ? body : body.events });
+      return new Response(null, { status: 202 });
+    },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    t.after(() => (old ? Object.defineProperty(globalThis, key, old) : delete globalThis[key]));
+  }
+  const m = await import(`../src/ui/metrics.js?interrupted=${++instance}`);
+  m.startMetrics("app", embedded);
+  const hide = () => { doc.visibilityState = "hidden"; doc.dispatchEvent(new Event("visibilitychange")); };
+  const show = () => { doc.visibilityState = "visible"; doc.dispatchEvent(new Event("visibilitychange")); };
+  const pagehide = () => window.dispatchEvent(new Event("pagehide"));
+  const sent = () => posts.flatMap(p => p.events);
+  const named = ev => sent().filter(e => e.event === ev);
+  return { m, posts, session, local, hide, show, pagehide, sent, named, nav: () => nav };
+}
+
+// Every event the fake page sent must pass the real collector unchanged.
+function collectorAccepts(events) {
+  for (const e of events) {
+    const copy = stripUnsafeFields(JSON.parse(JSON.stringify(e)));
+    assert.deepEqual(copy, JSON.parse(JSON.stringify(e)), "nothing stripped: " + e.event);
+    assert.equal(validEvent(copy), true, JSON.stringify(e));
+  }
+}
+
+test("website: a run cut off without pagehide is reported as run_interrupted on reload", async t => {
+  const session = storage();
+  let run;
+  {
+    const p = await page(t, { session });
+    p.m.opened("transcribe", "route");
+    p.m.begin("transcribe", "sample");
+    run = p.named("run_started")[0].run;
+    const timer = p.m.modelTimer("whisper", { backend: "webgpu" });
+    timer.mark("start");
+    timer.mark("fetch_start");
+    p.hide();
+    const hidden = p.named("run_hidden");
+    assert.equal(hidden.length, 1);
+    assert.equal(hidden[0].action, "load");
+    assert.equal(hidden[0].run, run);
+    assert.equal(hidden[0].model_id, "whisper");
+    assert.equal(hidden[0].heap_pct, 80);
+    assert.equal(hidden[0].basic, true);
+    assert.ok(p.posts.at(-1).init.keepalive, "the hidden mark leaves with keepalive right away");
+    p.show();
+    p.hide();
+    assert.equal(p.named("run_hidden").length, 1, "once per run");
+    collectorAccepts(p.sent());
+    // The browser kills the tab: no pagehide, no run_finished.
+  }
+  const p = await page(t, { session, nav: "reload" });
+  p.pagehide();
+  const found = p.named("run_interrupted");
+  assert.equal(found.length, 1);
+  const e = found[0];
+  assert.equal(e.action, "reload");
+  assert.equal(e.tool, "transcribe");
+  assert.equal(e.run, run);
+  assert.equal(e.stage, "load");
+  assert.equal(e.hidden, true);
+  assert.equal(e.model_id, "whisper");
+  assert.equal(e.backend, "webgpu");
+  assert.equal(e.heap_pct, 80);
+  assert.ok(ELAPSED_BANDS.includes(e.elapsed_band));
+  assert.equal(e.basic, true);
+  assert.equal(e.visit, p.named("page_viewed")[0].visit, "same visit");
+  collectorAccepts(p.sent());
+  assert.equal(session.getItem(RUN_MARKER_KEY), null);
+});
+
+test("website: closing or leaving mid-run sends run_closed and no later run_interrupted", async t => {
+  const session = storage();
+  {
+    const p = await page(t, { session });
+    p.m.opened("transcribe", "route");
+    p.m.begin("transcribe", "file");
+    p.m.inputGiven("transcribe", "file");
+    p.m.firstValue("transcribe", "first_words");
+    p.pagehide();
+    const closed = p.named("run_closed");
+    assert.equal(closed.length, 1);
+    assert.equal(closed[0].action, "output");
+    assert.equal(closed[0].hidden, false);
+    assert.ok(p.posts.some(post => post.init.keepalive && post.events.some(e => e.event === "run_closed")));
+    collectorAccepts(p.sent());
+  }
+  const p = await page(t, { session, nav: "reload" });
+  p.pagehide();
+  assert.deepEqual(p.named("run_interrupted"), []);
+});
+
+test("website: a finished run leaves no note and no marks", async t => {
+  const session = storage();
+  {
+    const p = await page(t, { session });
+    p.m.opened("transcribe", "route");
+    const done = p.m.begin("transcribe", "sample");
+    p.m.runStage("transcribe", "decode");
+    assert.equal(JSON.parse(session.getItem(RUN_MARKER_KEY))[0].stage, "decode");
+    done("ready");
+    assert.equal(session.getItem(RUN_MARKER_KEY), null);
+    p.hide();
+    p.pagehide();
+    assert.deepEqual([...p.named("run_hidden"), ...p.named("run_closed")], []);
+  }
+  const p = await page(t, { session, nav: "reload" });
+  p.pagehide();
+  assert.deepEqual(p.named("run_interrupted"), []);
+});
+
+test("website: model loads only move the stage forward and a tool can name its stage", async t => {
+  const session = storage();
+  const p = await page(t, { session });
+  p.m.opened("transcribe", "route");
+  p.m.begin("transcribe", "sample");
+  const stage = () => JSON.parse(session.getItem(RUN_MARKER_KEY))[0].stage;
+  assert.equal(stage(), "work");
+  const timer = p.m.modelTimer("whisper");
+  timer.mark("start");
+  assert.equal(stage(), "load");
+  timer.done();
+  assert.equal(stage(), "infer");
+  p.m.modelTimer("silero_vad").mark("start");
+  assert.equal(stage(), "infer", "a second load does not move it back");
+  p.m.runStage("transcribe", "output");
+  assert.equal(stage(), "output");
+  p.m.runStage("transcribe", "private-cedar-7319");
+  assert.equal(stage(), "output");
+  assert.doesNotMatch(session.getItem(RUN_MARKER_KEY), /private-cedar/);
+});
+
+test("website: a back-forward cache restore keeps the run unclosed", async t => {
+  const session = storage();
+  {
+    const p = await page(t, { session });
+    p.m.opened("transcribe", "route");
+    p.m.begin("transcribe", "sample");
+    p.pagehide();
+    const restored = new Event("pageshow");
+    restored.persisted = true;
+    globalThis.window.dispatchEvent(restored);
+  }
+  const p = await page(t, { session, nav: "reload" });
+  p.pagehide();
+  assert.equal(p.named("run_interrupted").length, 1);
+});
+
+test("website: a note from another visit or with reporting off is dropped, never sent", async t => {
+  const session = storage();
+  {
+    const p = await page(t, { session });
+    p.m.opened("transcribe", "route");
+    p.m.begin("transcribe", "sample");
+  }
+  // The visit ID expired: the next load gets a new one.
+  const prior = JSON.parse(session.getItem("td-metrics-v1"));
+  session.setItem("td-metrics-v1", JSON.stringify({ ...prior, time: Date.now() - 3_600_000 }));
+  {
+    const p = await page(t, { session, nav: "reload" });
+    p.pagehide();
+    assert.deepEqual(p.named("run_interrupted"), []);
+    assert.equal(session.getItem(RUN_MARKER_KEY), null);
+    p.m.begin("transcribe", "sample");
+  }
+  // GPC on the next load: basic is off, nothing is sent and the note is gone.
+  const p = await page(t, { session, nav: "reload", gpc: true });
+  p.pagehide();
+  assert.deepEqual(p.sent(), []);
+  assert.equal(session.getItem(RUN_MARKER_KEY), null);
+});
+
+test("website: turning basic off mid-run removes the note", async t => {
+  const session = storage(), local = storage();
+  const p = await page(t, { session, local });
+  p.m.opened("transcribe", "route");
+  p.m.begin("transcribe", "sample");
+  assert.ok(session.getItem(RUN_MARKER_KEY));
+  local.setItem(BASIC_OFF_KEY, "off");
+  globalThis.window.dispatchEvent(Object.assign(new Event("storage"), { key: BASIC_OFF_KEY }));
+  assert.equal(session.getItem(RUN_MARKER_KEY), null);
+});
+
+test("chat card: runs never touch web storage, and missing storage is silent", async t => {
+  const session = storage();
+  const touched = [];
+  const watched = { getItem: k => { touched.push(k); return session.getItem(k); },
+    setItem: (k, v) => { touched.push(k); session.setItem(k, v); }, removeItem: k => { touched.push(k); session.removeItem(k); } };
+  const p = await page(t, { session: watched, embedded: true });
+  p.m.opened("transcribe", "host");
+  p.m.connected("Claude", { downloadFile: {} });
+  p.m.acceptPanelTicket(await issueTicket(KEY, Date.now(), "claude"));
+  p.m.begin("transcribe", "file");
+  assert.equal(p.named("run_started").length, 1, "card diagnostics are on");
+  p.hide();
+  p.pagehide();
+  assert.equal(p.named("run_hidden").length, 1);
+  assert.equal(p.named("run_closed").length, 1);
+  assert.equal(p.named("run_closed")[0].surface, "panel");
+  assert.deepEqual(touched, [], "a card writes nothing to web storage");
+
+  // A website page whose sessionStorage getter throws, as in some partitioned frames.
+  const old = Object.getOwnPropertyDescriptor(globalThis, "sessionStorage");
+  const q = await page(t);
+  Object.defineProperty(globalThis, "sessionStorage", { configurable: true, get() { throw new Error("SecurityError"); } });
+  t.after(() => old && Object.defineProperty(globalThis, "sessionStorage", old));
+  assert.doesNotThrow(() => {
+    q.m.begin("transcribe", "sample");
+    q.m.runStage("transcribe", "infer");
+    q.hide();
+    q.pagehide();
+  });
+  assert.equal(q.named("run_hidden").length, 1, "marks still send without storage");
+});

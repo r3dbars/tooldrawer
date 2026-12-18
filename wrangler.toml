@@ -41,3 +41,15 @@ simple = { limit = 120, period = 60 }
 name = "EVENT_IP_LIMIT"
 namespace_id = "41207"
 simple = { limit = 300, period = 60 }
+
+# Workers Logs keep only the Worker's own log lines: a delivery failure's
+# destination and status class (docs/telemetry.md#delivery-failures). Invocation
+# logs (request URL, headers, client details) stay off and query strings are
+# redacted. Every line is a failure, so nothing is sampled away.
+[observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[observability.logs]
+invocation_logs = false

@@ -21,7 +21,8 @@ const ACTION_BY_EVENT = new Map(
 );
 export const ENVIRONMENT = "production";
 // Always sent, whatever the action (td_error's action is the failing stage).
-const ALWAYS = new Set(["td_issue", "td_error"]);
+// td_run_interrupted is the closest signal to a tab killed for memory.
+const ALWAYS = new Set(["td_issue", "td_error", "td_run_interrupted"]);
 // Never sent, even when the action reads "failed".
 const NEVER = new Set(["td_model_load", "td_panel", "td_control"]);
 

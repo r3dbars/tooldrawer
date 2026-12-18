@@ -39,11 +39,12 @@ function report(label, { top1, top3, total }) {
   console.log(`${label.padEnd(14)} top-1 ${rate(top1).padEnd(16)} top-3 ${rate(top3)}`);
 }
 
-function main() {
-  const { values } = parseArgs({ options: { check: { type: "boolean" }, holdout: { type: "boolean" }, verbose: { type: "boolean" } } });
+async function main() {
+  const { values } = parseArgs({ options: { check: { type: "boolean" }, holdout: { type: "boolean" }, verbose: { type: "boolean" }, scores: { type: "boolean" } } });
   const folder = values.holdout ? "holdout" : "queries";
   const fixtures = loadFixtures(folder);
   const combined = { top1: 0, top3: 0, total: 0 };
+  const tools = [];
   console.log(`Discovery benchmark (tests/${folder})`);
   for (const [id, queries] of fixtures) {
     const hits = { top1: 0, top3: 0, total: queries.length };
@@ -58,19 +59,27 @@ function main() {
       }
     }
     report(id, hits);
+    tools.push({ id, ...hits });
     for (const miss of misses) console.log(miss);
     combined.top1 += hits.top1;
     combined.top3 += hits.top3;
     combined.total += hits.total;
   }
   report("Combined", combined);
+  if (values.scores) {
+    // Score records for agent loops (docs/agent-loop.md). Written before the threshold check,
+    // so a failing run is recorded too; pass/fail below is unchanged.
+    const { fromDiscovery } = await import("../scripts/loop/collect.mjs");
+    const { appendScores } = await import("../scripts/loop/contracts.mjs");
+    console.log(`Scores: ${appendScores(fromDiscovery({ folder, tools, combined }))}`);
+  }
   if (values.check && (combined.top1 / combined.total < 0.90 || combined.top3 / combined.total < 0.95)) {
     throw new Error("Expected at least 90% first-choice matches and 95% in the first three.");
   }
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   console.error(`Discovery benchmark failed: ${error.message}`);
   process.exitCode = 1;

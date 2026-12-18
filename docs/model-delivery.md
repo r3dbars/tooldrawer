@@ -80,11 +80,11 @@ Order for one file, in `download()` in `delivery.js`:
 4. **Original mirror:** `v1/<sha256>.bin`.
 5. **Pinned source:** `https://huggingface.co/<repo>/resolve/<revision>/<file>`. Its bytes go through the same block checks.
 
-Hosts switch only before the response reaches the model loader. Once a stream is handed over, a later bad block fails the load rather than switching hosts, so a partial file is never saved. A failed load can be retried cleanly. `stats.mirror_fallback` records that a host switch happened.
+Hosts switch only before the response reaches the model loader. Once a stream is handed over, a later bad block fails the load rather than switching hosts, so a partial file is never saved. A failed load can be retried cleanly. `stats.mirror_fallback` records that a host switch happened, and `stats.fallback_reason` records why the first switch happened: `mirror_http_4xx`, `mirror_http_5xx`, `mirror_timeout`, `mirror_network`, `hash_mismatch`, `size_mismatch`, `truncated` or `other` (from status, code and error name only, never the message). Each worker that uses delivery sends both on its load's `ready` mark. See [Fallback reasons](telemetry.md#fallback-reasons).
 
 Other limits: the engine stops after 60 s without progress and each inference step has 90 s (`createEngine` in [`engine.js`](../src/tools/engine.js)). `cachedModel` waits at most 30 s for another tab's download lock, then loads on its own. `npm run models` runs three downloads at once. Its metadata HEADs time out after 10 s and retry up to 3 times. Full downloads time out after 300 s and never retry. A failed hash is never retried.
 
-OCR is different. `local-vision.js` gives Tesseract `v1/<sha256>` as its language path, then falls back to the jsDelivr `base`. Tesseract does not check the manifest hash in the browser; only `npm run models` does.
+OCR is different. `local-vision.js` gives Tesseract `v1/<sha256>` as its language path, then falls back to the jsDelivr `base`. That `fallback` mark carries a `fallback_reason` too. Tesseract does not check the manifest hash in the browser; only `npm run models` does.
 
 ## What not to do
 

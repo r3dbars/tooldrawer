@@ -1,4 +1,5 @@
 import { noisy } from "./metrics.mjs";
+import { toolFixtures } from "./tool-fixtures.mjs";
 
 const story = "A red kite flew across the sky. I could hear the ocean.";
 const prompts = [
@@ -59,6 +60,8 @@ function mug(pattern) {
 }
 
 export async function fixtures(task) {
+  const tool = await toolFixtures(task);
+  if (tool) return tool;
   if (task === "voice") return prompts.map((input, i) => ({ name: "sentence-" + i, input, reference: input }));
   if (task === "ocr") return [scan(1), scan(0.5)];
   if (task === "cutout") return [mug(false), mug(true)];

@@ -1,0 +1,216 @@
+# Agent loops
+
+An agent loop notices a metric move, finds who it affects, reproduces it, scores a fix against a baseline, keeps or reverts, and remembers the result. This page holds the shared contracts. Each piece of the loop reads and writes these shapes, so a loop never needs to know which script produced a number.
+
+## Score records
+
+`scripts/loop/contracts.mjs` defines one score per measured value. Build them with `score({...})`, which fills in the commit, dirty flag, environment and verdict. `appendScores()` writes them to `dist/scores/<commit>.jsonl`.
+
+| Field | Meaning |
+| --- | --- |
+| `check` | The gate or benchmark, such as `discovery`, `bench.transcribe`, `voice-gate` |
+| `tool` | Tool id, or null for app-wide values |
+| `metric` | What was measured, such as `top1_rate`, `wer_clean`, `p95_ms`, `passed` |
+| `value`, `unit` | A finite number, or null when the check could not measure |
+| `better` | `higher`, `lower` or `none` |
+| `threshold`, `verdict` | `{op, value}` and `pass`, `fail`, `info` (no threshold) or `skip` |
+| `commit`, `dirty`, `source`, `env`, `at` | Where and when the value came from |
+| `n`, `seed`, `run_id` | Sample count, seed and QA run, when known |
+
+Two scores measure the same thing when `scoreKey()` matches: check, tool, metric and host (or OS).
+
+## Scores from existing gates
+
+`npm run score:collect -- <kind> [file ...]` reads what a gate already wrote and appends scores at the commit that report describes (`--all` reads every default location, `--dry-run --json` prints without writing). Rerunning skips records already stored. A file that cannot be read or is malformed is named and fails the command; the other files are still stored. The discovery benchmark writes its own scores with `--scores`, which `npm run check` passes. Adapters live in `scripts/loop/collect.mjs`.
+
+| Gate and its output | `check` | `tool` | Metrics (`unit`, `better`) | Threshold |
+| --- | --- | --- | --- | --- |
+| `tests/discovery-bench.mjs --scores` | `discovery` | tool id, or null for all | `top1_rate`, `top3_rate`, `holdout_` prefix for `--holdout` (ratio, higher) | all tools: ≥ 0.90 and ≥ 0.95 |
+| `bench` · `dist/bench-<port>/results.json` (a fresh `npm run bench:models` appends the same scores itself) | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
+| `mcp-perf` · `dist/mcp-perf/<sha>.json` | `mcp-perf` | tool name for per-call rows | `module_init.median_ms`; `server.<endpoint>.<method>.{median_ms,p95_ms,cold_ms,gzip_bytes}`; `server.<endpoint>.call_<variant>.*` per tool; `tools_call.max_*`; `app.<app\|directory>.<rate>x.{ready_ms,median_fcp_ms,median_ready_ms,median_long_task_ms,not_ready}`; `voice\|transcribe.<run>.*_ms`, `.error` (all lower) | `not_ready <= 0`, `error == 0` |
+| `fleet` · `dist/fleet/<id>/summary.json`, or `hosts/*/report.json` | `fleet.<suite>` | null; `env.host` is the target, `env.os/arch/node` the host's own, `seed` per run, `run_id` the fleet id | `host_passed` (bool); `passed`, `failed`, `missing` (count); `duration_ms` | `host_passed == 1`, `passed >= total`, `failed`/`missing <= 0` |
+| `local-package` · `dist/local-package/report-<os>-<arch>.json` | `local-package` | package tool name (`speak`, `transcribe`, …), null for `cli`, `mcp`, `npm` | each perf key as reported, such as `speak.cli` (ms) or `speak.rtf` (x, lower); `checks_passed`, `checks_failed`, `checks_skipped` | each step's budget (`<=`), `checks_failed <= 0` |
+| `voice` · `dist/qa*/voice-<mode>.json` | `voice-qa` | `voice` | `<mode>.passed` (count, higher); bench: `bench.<phase>.{p50_ms,p95_ms}` for navigation, `warm.*` and `not_warm.*` (`play` is the whole play) | `passed >= required` |
+| `voice` with one quick, sweep and bench receipt | `voice-gate` | `voice` | `ok` (bool), `problems` (count) at HEAD, the same check as `npm run qa:voice:gate` | `ok == 1` |
+
+The local-package report does not record its commit, so its scores go to the checkout's HEAD (or `--commit`). mcp-perf files name a short SHA; the collector expands it when the commit is known locally.
+
+## Comparing two commits
+
+`npm run score -- compare <base> <head>` reads both commits' scores, matches them by `scoreKey()` and gives a verdict. It exits 0 to keep, 1 when any key regressed or went missing, and 2 on bad input such as an unknown ref or an invalid record. `--json` prints rows with stable fields `key`, `base`, `head`, `delta`, `tolerance` and `status`. `npm run score -- show [commit]` lists one commit's scores.
+
+A ref is a commit, a short sha, a git ref or a path to a `.jsonl` file. Add `:clean` or `:dirty` to compare a fix on a dirty tree with the clean commit under it, for example `HEAD:clean HEAD:dirty`.
+
+| Status | Meaning | Fails |
+| --- | --- | --- |
+| `regressed` | Moved the worse way beyond the tolerance, or the head fails its own threshold or a budget limit, even if the base failed too | yes |
+| `missing` | The base had a value and the head has none: the key is gone or the check skipped | yes |
+| `new` | Only the head has a value, and it meets its limits | no |
+| `changed` | Moved beyond the tolerance on a metric with no better direction | no |
+| `improved`, `unchanged` | Moved the better way, or stayed within the tolerance | no |
+
+Repeated records for one key at one commit are repeats. The comparison uses their median. The tolerance is the larger of the key's budget and three robust standard deviations of the difference (1.4826 × the median absolute deviation, pooled over both sides). A single record per side uses the budget alone. Budgets live in [`scripts/loop/budgets.mjs`](../scripts/loop/budgets.mjs). The first entry whose check, tool, metric and unit patterns match wins. Each entry gives an absolute or relative tolerance and optional hard limits. The proposed swap gates from [model benchmarks](model-benchmarks.md#proposed-swap-gates) are entries there. Times, bytes and memory may move 10%. Anything without a budget must not move the worse way. Pass `--budgets <file.mjs>` to try other budgets.
+
+## Score history and baselines
+
+`dist/` is wiped between runs, so `npm run score:history` keeps scores in a local store outside Git: `~/.local/share/tooldrawer-loop/scores/<commit>.jsonl`, or `$TOOLDRAWER_LOOP_HOME/scores`. The store is append-only. Identical records are dropped and nothing is ever deleted.
+
+| Command | Does |
+| --- | --- |
+| `score:history -- save [<commit> \| --all]` | Copies `dist/scores` into the store (default: HEAD). Exits 1 when there was nothing to save |
+| `score:history -- baseline [--baseline <sha\|tag>]` | Picks the newest `live-*` release tag reachable from HEAD (not HEAD itself), else `git merge-base HEAD origin/main`. Exits 1 when the baseline has no stored scores: a missing baseline is never a pass |
+| `score:history -- trend <check> <metric> [--tool x] [--host h] [--last N]` | The key's latest run per tool and host across the newest N commits on HEAD that have one, with the change from the previous one |
+| `score:history -- list` | Stored commits and record counts |
+
+Each takes `--json`. It never fetches, so run `git fetch --tags` first when the newest release matters. Scripts read a commit's scores with `loadScores(commit)` from `scripts/loop/history.mjs`, which merges `dist/scores` and the store and accepts short or full shas. Save after a gate run you may want to compare against later, and always on a release commit.
+
+## Fast check
+
+`npm run check:fast` runs one loop iteration in seconds to about a minute. It takes the files changed since the merge base with `origin/dev`, plus the working tree, and runs only the unit tests and checks that cover them. `npm run check` stays the gate before handoff.
+
+- A test covers a file when it imports it or names its path in a string, directly or through other files. A string naming a folder covers every file in it. The scan is cached in `dist/check-fast/graph.json`.
+- `CHECKS` in `scripts/check-fast.mjs` adds what imports cannot show: catalog and query files run the discovery bench, `src/worker/**` runs the Wrangler dry run and the MCP smoke against a local Worker, shared CLI files and `packages/tooldrawer/**` run the sync check and package tests, and `src/tools/model-files.json` runs the add-model check.
+- A change that reaches the UI build rebuilds it first. A change to `package.json`, the lockfile or `scripts/build-html.mjs` runs every unit test. `tests/loop-contracts.test.mjs` always runs.
+- It prints each choice and the reason, and lists changed files that nothing covers. Check those another way.
+- Options: `--dry-run` lists the plan, `--files a,b` pretends only those files changed, `--all` runs everything, `--base <ref>` compares with another ref, `--json` prints the plan and results as JSON, `--no-scores` skips recording.
+- Each run appends `check-fast` scores (`passed`, `failed`, `duration_ms`) to `dist/scores/<commit>.jsonl`. Each unit test file and each check counts as one step.
+
+## Findings
+
+A finding is one field cohort whose metric moved. `validateFinding()` checks it. Cohort keys come from `COHORT_KEYS` and every value is a telemetry label. `repro` names a QA flow, device profile, site path or host app so the next step can reproduce it.
+
+`npm run analytics:report` builds findings from what it already computes (`scripts/analytics/findings.mjs`) and prints them under `findings`. `--findings-out <file>` writes `{v, generated_at, window, baseline_window, findings}`. `--fail-on high|medium|low` exits 1 when any finding at or above that severity has direction `regressed`; the report still prints first.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Metric plus a hash of the cohort, so the same problem keeps the same id week to week |
+| `source` | The report section it came from: `regressions`, `runs`, `quality`, `demand`, `handoffs`, `journeys`, `performance`, `experiments`, `chatgpt_voice` |
+| `metric` | A rate where higher is worse (`failed_rate`, `unfinished_rate`, `unhelpful_rate`, `issue_rate.<check>`, `handoff_no_start_rate`, `search_no_follow_up_rate`, `voice_startup.<outcome>_rate`), a p95 in ms (`ms_p95.cold.uncached`), or a count (`discovery_miss.<category>`) |
+| `current`, `baseline` | The value in each window. For the experiment, current is treatment and baseline is control. Null when unknown |
+| `lower`, `upper` | Confidence bounds on the change (current minus baseline). Null when the report has no bound |
+| `n` | Runs, votes, offers or searches behind `current` |
+| `window` | First and last accepted event in the current export |
+| `repro` | `url_path` from the tool's page and `host_app` when the cohort names one. Mapping to a QA flow is left to the repro step |
+
+Directions:
+
+- `regressed`: the bound shows the metric got worse, a p95 rose past the latency threshold, or discovery misses in a category at least doubled.
+- `improved`: the bound shows it got better. Never a next step and never fails the gate.
+- `new`: a problem crossed the evidence threshold and the baseline did not have it (no baseline export, or none of that problem before). Never fails the gate.
+- `persistent`: a problem crossed the evidence threshold, the baseline had it too, and there is no measurable move (or fewer than 30 runs in a window to test one). Never fails the gate.
+- `gone`: a discovery miss category with at least three misses before and none now.
+
+Severity rule for rates, with `bound` the conservative end of the interval (the lower bound of a rise):
+
+- `high`: bound of at least 5 percentage points.
+- `medium`: bound of at least 1 point, or the rate at least doubled with the bound above zero.
+- `low`: any other bound above zero, and every rise that the regression screen found concentrated in one temporary group.
+
+The regression screen keeps its own Bonferroni-corrected one-sided bound. Other rate comparisons need 30 runs in each window and three problems, and use a two-sided 99% Newcombe interval. Latency needs 30 timings in each window, a p95 rise of 200 ms and 25%, and is `medium` at 50% or more, otherwise `low`, since it has no bound. A `new` or `persistent` finding is `medium` with ten or more problems at a rate of 10% or more, otherwise `low`. Only unfinished runs, negative votes, ChatGPT blocked playback and discovery misses are reported without a move, matching the report's earlier advice. Discovery misses are always `low`, because they have no denominator.
+
+The report's `next` lists data-health notes first (unconfirmed delivery, stale panels, no events, no linked starts), then one line per `regressed`, `new` or `persistent` finding in priority order.
+
+## Pulling production telemetry
+
+`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. Datasets: `agent-current`, `agent-baseline`, `funnel`, `sessions`, and `sentry-issues` and `cf-mcp` once their tokens exist. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty`, newest row older than `--max-age`), 2 credential not set. See [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
+
+```sh
+npm run telemetry:pull -- agent-current
+npm run telemetry:pull -- agent-baseline
+npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json
+```
+`npm run analytics:report` builds findings from what it already computes (`scripts/analytics/findings.mjs`) and prints them under `findings`. `--findings-out <file>` writes `{v, generated_at, window, baseline_window, findings}`. `--fail-on high|medium|low` exits 1 when any finding at or above that severity has direction `regressed`; the report still prints first.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Metric plus a hash of the cohort, so the same problem keeps the same id week to week |
+| `source` | The report section it came from: `regressions`, `runs`, `quality`, `demand`, `handoffs`, `journeys`, `performance`, `experiments`, `chatgpt_voice` |
+| `metric` | A rate where higher is worse (`failed_rate`, `unfinished_rate`, `unhelpful_rate`, `issue_rate.<check>`, `handoff_no_start_rate`, `search_no_follow_up_rate`, `voice_startup.<outcome>_rate`), a p95 in ms (`ms_p95.cold.uncached`), or a count (`discovery_miss.<category>`) |
+| `current`, `baseline` | The value in each window. For the experiment, current is treatment and baseline is control. Null when unknown |
+| `lower`, `upper` | Confidence bounds on the change (current minus baseline). Null when the report has no bound |
+| `n` | Runs, votes, offers or searches behind `current` |
+| `window` | First and last accepted event in the current export |
+| `repro` | `url_path` from the tool's page and `host_app` when the cohort names one. Mapping to a QA flow is left to the repro step |
+
+Directions:
+
+- `regressed`: the bound shows the metric got worse, a p95 rose past the latency threshold, or discovery misses in a category at least doubled.
+- `improved`: the bound shows it got better. Never a next step and never fails the gate.
+- `new`: a problem crossed the evidence threshold and the baseline did not have it (no baseline export, or none of that problem before). Never fails the gate.
+- `persistent`: a problem crossed the evidence threshold, the baseline had it too, and there is no measurable move (or fewer than 30 runs in a window to test one). Never fails the gate.
+- `gone`: a discovery miss category with at least three misses before and none now.
+
+Severity rule for rates, with `bound` the conservative end of the interval (the lower bound of a rise):
+
+- `high`: bound of at least 5 percentage points.
+- `medium`: bound of at least 1 point, or the rate at least doubled with the bound above zero.
+- `low`: any other bound above zero, and every rise that the regression screen found concentrated in one temporary group.
+
+The regression screen keeps its own Bonferroni-corrected one-sided bound. Other rate comparisons need 30 runs in each window and three problems, and use a two-sided 99% Newcombe interval. Latency needs 30 timings in each window, a p95 rise of 200 ms and 25%, and is `medium` at 50% or more, otherwise `low`, since it has no bound. A `new` or `persistent` finding is `medium` with ten or more problems at a rate of 10% or more, otherwise `low`. Only unfinished runs, negative votes, ChatGPT blocked playback and discovery misses are reported without a move, matching the report's earlier advice. Discovery misses are always `low`, because they have no denominator.
+
+The report's `next` lists data-health notes first (unconfirmed delivery, stale panels, no events, no linked starts), then one line per `regressed`, `new` or `persistent` finding in priority order.
+
+## Reproduce a finding
+
+`node scripts/loop/repro.mjs <findings.json> [--json] [--port 9116]` turns each finding into a ranked plan. It matches the cohort (tool, surface, host_app, backend, device_class, browser, platform) and the `repro` hint against the QA flow listing from `npm run qa -- --list --json`. Name a flow in `repro.qa_flow` by its listing label, such as `embedded` or `stress:roundtrip`, or by a tag.
+
+Each plan gives up to three local commands, each with what it covers and what it does not. A cohort on Linux or with a hardware GPU also gets a fleet command (`npm run qa:fleet -- <suite> <host>`). Some cohorts need hardware or clients the harness lacks: iOS or Safari, a real Android phone, a signed-in chat client, Windows, or a host with no simulated version. For those the plan says `not reproducible locally` and names the check in [device QA](device-qa.md) or [host acceptance](host-acceptance.md). `status` is `local` only when a flow covers the whole cohort with no manual step. Otherwise it is `partial`, `manual` or `none`. The harness is desktop Chrome with emulated viewports and simulated hosts, so a pass there is not a pass on the device.
+
+## Triage loop
+
+`npm run loop:triage` takes production data to a fix plan in one command. It runs the other loop commands as subprocesses, in order:
+
+1. **Pull**: `npm run telemetry:pull -- agent-current` and `agent-baseline` into `dist/telemetry/`, plus `diagnostics-current` and `diagnostics-baseline` when the pull script offers them.
+2. **Find**: `npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json --findings-out dist/loop/findings.json`. Every finding must pass `validateFinding()`.
+3. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows.
+4. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
+5. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting and status, so a finding is briefed once.
+
+If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. When find is missing, nothing can be judged and the run stops.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | No new regressions to brief. Known ones may still be open. |
+| 1 | It wrote at least one new, escalated or reopened brief. |
+| 2 | A required step was unavailable, failed or wrote invalid findings. |
+
+The runner writes local files only. It never opens issues, pushes, starts agents or schedules anything. It prints the next commands instead.
+
+### Statuses
+
+| Status | Set by | Meaning |
+| --- | --- | --- |
+| `open` | runner | Regressed, below the severity bar |
+| `brief_written` | runner | Briefed. Not briefed again unless severity rises |
+| `fixed_pending_release` | `--mark <id> fixed --commit <sha>` | Fix is on `dev`, waiting for the field |
+| `verified_in_field` | runner | A `live-*` release containing the fix went out before the current window began, and the cohort no longer regressed |
+| `wont_fix` | `--mark <id> wont_fix` | Tracked, never briefed |
+
+If a fixed or verified finding regresses again in a window that ran the fix, the runner reopens it and writes a new brief that says the fix did not hold. A release inside the current window does not count yet, because that window mixes old and new code.
+
+### Run it by hand
+
+```sh
+npm run loop:triage -- --demo                # synthetic data, no network, own ledger under dist/loop/demo
+npm run loop:triage                           # real data (needs the pull credentials of telemetry:pull)
+npm run loop:triage -- --min-severity medium --json
+npm run loop:triage -- --mark <finding-id> fixed --commit <sha>
+npm run loop:triage -- --mark <finding-id> wont_fix
+```
+
+For each new brief, start a fixer agent in a fresh worktree off `dev` and give it the brief. After the fix lands on `dev`, mark it fixed. Release it the usual way, with Justin's OK. Later runs move it to verified.
+
+### Scheduling it
+
+Today the loop runs only when someone starts it. A schedule would be new infrastructure, so it needs Justin's approval first:
+
+- **Cloud scheduled task**: a daily agent runs `npm run loop:triage` in a fresh checkout. It needs read-only telemetry credentials in that environment and a place to keep the ledger between runs, because a fresh checkout has no home folder state. When the run exits 1, it could start a fixer agent per brief.
+- **Worker cron**: a Cloudflare cron trigger runs only steps 1 and 2 and stores labels and counts. It cannot run Git, QA or agents, so a person or agent still runs the rest locally. It adds a hosted job and its storage.
+
+Either way the runner stays the same, and outward actions (issues, pushes, releases) stay with a person.
+
+## Rules
+
+- Records hold fixed labels and numbers only. No user text, file names, URLs with queries, error messages or names.
+- A missing measurement is `skip` or `fail`, never `pass`.
+- Scores and pulled telemetry stay out of Git (`dist/` is ignored).

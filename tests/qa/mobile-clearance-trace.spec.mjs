@@ -107,10 +107,11 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
     });
   }
 
-  test("homepage, directory and docs footers clear simulated floating bottom capsule on mobile", async ({ browser, baseURL }) => {
+  test("homepage, directory, docs, install and legal footers clear simulated floating bottom capsule on mobile", async ({ browser, baseURL }) => {
     for (const viewport of [
       { width: 320, height: 568 },
       { width: 390, height: 844 },
+      { width: 844, height: 390 },
     ]) {
       const ctx = await browser.newContext({ baseURL, viewport, isMobile: true, hasTouch: true, reducedMotion: "reduce" });
       const page = await ctx.newPage();
@@ -119,6 +120,10 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
           ["/", "footer.foot", "footer.foot .foot-base"],
           ["/tools", "footer", "footer a"],
           ["/docs", "footer.foot", "footer.foot .foot-links"],
+          ["/install", "footer.foot", "footer.foot p:last-child a"],
+          ["/privacy", "footer.foot", "footer.foot .foot-links"],
+          ["/terms", "footer.foot", "footer.foot .foot-links"],
+          ["/support", "footer.foot", "footer.foot .foot-links"],
         ]) {
           await page.goto(path, { waitUntil: "networkidle" });
           const res = await page.evaluate(
@@ -138,11 +143,16 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
             { footerSel, contentSel },
           );
           expect(res.footerPresent, `${path} footer present`).toBe(true);
-          expect(res.overflow, `${path} no horizontal overflow at ${viewport.width}`).toBeLessThanOrEqual(1);
-          expect(res.scrollPadBottom, `${path} scroll-padding-bottom at ${viewport.width}`).toBeGreaterThanOrEqual(108);
-          expect(res.clearance, `${path} bottom footer content clears pill at ${viewport.width}`).toBeGreaterThanOrEqual(
+          expect(res.overflow, `${path} no horizontal overflow at ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(1);
+          expect(res.scrollPadBottom, `${path} scroll-padding-bottom at ${viewport.width}x${viewport.height}`).toBeGreaterThanOrEqual(
+            viewport.height <= 520 ? 96 : 108,
+          );
+          expect(res.clearance, `${path} bottom footer content clears pill at ${viewport.width}x${viewport.height}`).toBeGreaterThanOrEqual(
             SIMULATED_PILL_HEIGHT,
           );
+          if (path === "/install" && viewport.width <= 390) {
+            expect(res.clearance, `/install footer link clears 112px+ at ${viewport.width}x${viewport.height}`).toBeGreaterThanOrEqual(112);
+          }
           if (path === "/") {
             const overlap = await page.evaluate(() => {
               const a = document.querySelector('footer.foot a[href^="mailto:"]').getBoundingClientRect();
@@ -176,6 +186,10 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
       await desktopPage.goto("/cutout", { waitUntil: "networkidle" });
       const cutoutPad = await desktopPage.evaluate(() => parseFloat(getComputedStyle(document.body).paddingBottom));
       expect(cutoutPad, "desktop /cutout keeps compact 32px bottom padding").toBe(32);
+
+      await desktopPage.goto("/install", { waitUntil: "networkidle" });
+      const installPad = await desktopPage.evaluate(() => parseFloat(getComputedStyle(document.querySelector("footer.foot")).paddingBottom));
+      expect(installPad, "desktop /install keeps compact 48px footer bottom padding").toBe(48);
     } finally {
       await desktopCtx.close();
     }

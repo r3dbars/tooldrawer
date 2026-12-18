@@ -636,6 +636,9 @@ function offOf(e, prevLast, V, ph) {
   }
   return off;
 }
+// Once the drawer has formed, anchor to it so panels loading above it can't
+// move it away from the pointer. Its own pan still follows the playhead.
+const drawerFormed = e => e === drawerEx && e.t >= e.beats.done;
 // Which exchange the window shows at ph, its offset, and the exchange that offset is measured
 // from (the one before it, while there is one: its foot is where the new one starts).
 function offAt(ph, V) {
@@ -650,7 +653,8 @@ function offAt(ph, V) {
     return { e, from: prev, off: lerp(before, offOf(e, before, V, ph), k) };
   }
   const prev = e.k > 0 ? demo[e.k - 1] : null;
-  return { e, from: prev || e, off: offOf(e, prev ? anchorsOf(prev, V).last : null, V, ph) };
+  const from = drawerFormed(e) ? e : prev || e;
+  return { e, from, off: offOf(e, prev ? anchorsOf(prev, V).last : null, V, ph) };
 }
 // How far the scroll is through an opened exchange's room, 0 to 1. It shares its room with the
 // next one opened.
@@ -703,7 +707,16 @@ function onScreen(e, margin = 0) {
   return g.frameBottom > VIEW.off - margin && g.frameTop < VIEW.off + V + margin;
 }
 
-new ResizeObserver(() => { G.dirty = true; kick(); }).observe(threadEl);
+new ResizeObserver(() => {
+  G.dirty = true;
+  // Correct the transform before paint. Waiting for the next animation frame would
+  // show the full height change for one frame, even with reduced motion.
+  if (drawerFormed(VIEW.e)) {
+    refreshGeometry();
+    drawView(VIEW.ph, pos(), 0, now());
+  }
+  kick();
+}).observe(threadEl);
 // The window's height without the composer's tray (the tray is the story's own, written each frame).
 new ResizeObserver(() => { const h = viewEl.clientHeight; if (h) { G.V0 = h + COMP.tray; G.epoch++; fitDrawer(); kick(); } }).observe(viewEl);
 // The drawer at the end rests whole inside the window, its search field below the title bar: on
@@ -2079,17 +2092,15 @@ function jumpTo(k, { instant = false } = {}) {
   kick();
 }
 function linkTo(ev) {
-  const a = ev.target.closest?.('a.st, a[data-k], a[data-chapter]');
+  const a = ev.target.closest?.('a.st, a[data-k]');
   if (!a || ev.defaultPrevented || ev.button > 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-  const k = +(a.dataset.chapter ?? a.dataset.k ?? a.closest('[data-k]')?.dataset.k);
+  const k = +a.closest('[data-k]')?.dataset.k;
   if (!demo[k]) return;
   ev.preventDefault();
-  // index: the moment (0-5). The rail and the window's pips are separate controls; any other
-  // a[data-chapter] is the hero's "All tools" link.
-  control(a.closest('#rail') ? "atelier.rail_stop" : a.closest('#pips') ? "atelier.pip" : "atelier.chapter_link", { index: k });
+  control(ev.currentTarget === railEl ? "atelier.rail_stop" : "atelier.pip", { index: k });
   jumpTo(k);
 }
-railEl?.addEventListener('click', (ev) => { if (ev.target.closest('a.st')) linkTo(ev); });
+railEl?.addEventListener('click', linkTo);
 pipsEl?.addEventListener('click', linkTo);
 // Tabbing onto a stop or a pip shows that moment complete, ready to use.
 function focusStop(ev) {
@@ -2104,7 +2115,6 @@ function focusStop(ev) {
 }
 railEl?.addEventListener('focusin', focusStop);
 pipsEl?.addEventListener('focusin', focusStop);
-document.addEventListener('click', (ev) => { if (!ev.target.closest?.('#rail, #pips') && ev.target.closest?.('a[data-chapter]')) linkTo(ev); });
 // Tabbing into an exchange brings it into the window, in the same task, so the focused control
 // is already in view when the browser checks.
 threadEl.addEventListener('focusin', (ev) => bringToView(exchanges.find((x) => x.el.contains(ev.target))));

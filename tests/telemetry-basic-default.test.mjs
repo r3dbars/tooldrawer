@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { collect, eventSchema, stripUnsafeFields, validEvent } from "../src/worker/observability.js";
 import { issueTicket } from "../src/worker/panel-ticket.js";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
-import { BASIC_FIELD_SET, BASIC_EVENTS, BASIC_HOST_ACTIONS, BASIC_OFF_KEY } from "../src/telemetry/basic.js";
+import { BASIC_FIELD_SET, BASIC_EVENTS, BASIC_HOST_ACTIONS, BASIC_LINK, BASIC_LINK_EVENTS, BASIC_OFF_KEY } from "../src/telemetry/basic.js";
 import { CONTROLS } from "../src/telemetry/controls/index.js";
 
 const SITE = "https://tooldrawer.app";
@@ -18,16 +18,20 @@ const KEY = randomUUID();
 
 // Pin the contract so a change to it is a visible, reviewed change.
 test("the basic contract is exactly this list", () => {
-  assert.deepEqual([...BASIC_EVENTS].sort(), ["error", "export", "host", "issue", "lifecycle", "model_load", "page_viewed",
-    "panel", "playback", "run_finished", "run_started", "tool_opened", "ttfv", "voice_load"]);
+  assert.deepEqual([...BASIC_EVENTS].sort(), ["capability", "error", "export", "host", "issue", "lifecycle", "model_load", "page_viewed",
+    "panel", "playback", "run_closed", "run_finished", "run_hidden", "run_interrupted", "run_started", "tool_opened", "ttfv",
+    "voice_load"]);
   assert.deepEqual([...BASIC_HOST_ACTIONS], ["connected", "failed", "launch_failed"]);
-  for (const banned of ["err_msg", "call_id", "voice_id", "chars", "chars_added", "chars_removed", "intent", "matches",
+  // The server's random call ID, on a card's run start and finish only.
+  assert.deepEqual([...BASIC_LINK], ["call_id"]);
+  assert.deepEqual([...BASIC_LINK_EVENTS], ["run_started", "run_finished"]);
+  for (const banned of ["err_msg", "voice_id", "chars", "chars_added", "chars_removed", "intent", "matches",
     "return_band", "workflow", "retry_of", "check", "items", "issues", "target", "experiment", "variant", "index", "count",
     "drag", "drag_ms", "requested", "model", "webview", "saveData", "mcp_family"])
     assert.equal(BASIC_FIELD_SET.has(banned), false, banned);
   // Every basic field is one the collector already knows.
   const known = new Set([...Object.keys(eventSchema.options), ...Object.keys(eventSchema.numeric), ...eventSchema.binary,
-    "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "app_build"]);
+    "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "load", "app_build", "call_id"]);
   for (const k of BASIC_FIELD_SET) assert.ok(known.has(k), k);
   assert.ok(LIVE.length >= 40, "the live catalog loads");
 });
@@ -175,6 +179,8 @@ function canaryFields() {
     retry_of: randomUUID(), drag: true, index: 3, count: 7 });
   return out;
 }
+// call_id is basic only when a tool result bound it to the run (see the call
+// link tests below). A caller's own UUID, as here, never goes out.
 const DETAILED_ONLY = ["err_msg", "call_id", "voice_id", "chars", "chars_added", "chars_removed", "control", "interaction",
   "intent", "query", "words", "matches", "workflow", "retry_of", "return_band", "drag", "index", "count", "webview"];
 
@@ -315,4 +321,132 @@ test("the collector enforces the basic contract on its own", async t => {
     body: JSON.stringify([panel]) });
   const res = await collect(req, { APP_METRICS: "on", PANEL_ORIGINS: CARD_ORIGIN }, { waitUntil() {} });
   assert.equal(res.status, 400);
+});
+
+test("a native test card flushes its signed audit ticket before switching to a personal call", async t => {
+  const p = await page(t, {embedded:true});
+  const audit = await issueTicket(KEY, Date.now(), "grok", {audit:true, parts:true});
+  const normal = await issueTicket(KEY, Date.now(), "grok");
+  p.m.acceptPanelTicket(audit);
+  assert.equal(p.m.testVoiceParts(), true);
+  p.m.opened("voice", "host");
+  p.m.acceptPanelTicket(normal);
+  assert.equal(p.m.testVoiceParts(), false);
+  p.m.opened("transcribe", "host");
+  p.flush();
+  assert.equal(p.posts[0].body.ticket, audit);
+  assert.equal(p.posts.at(-1).body.ticket, normal);
+});
+
+// ---- Basic call link: the server's random call ID on a card's run. ----
+
+// A card whose host result carried a server call ID, bound before the ticket
+// arrives, in the order src/ui/host-input.js uses.
+async function boundCard(t, id, call, opts) {
+  const p = await page(t, { ...opts, embedded: true });
+  p.m.opened("voice", "route");
+  p.m.connected("Claude", {});
+  p.m.opened(id, "host");
+  p.m.bindCall(id, call, false);
+  p.ticket = await issueTicket(KEY, Date.now(), "claude");
+  p.m.acceptPanelTicket(p.ticket);
+  return p;
+}
+const linked = sent => sent.filter(e => "call_id" in e);
+
+test("basic card: the bound server call ID rides on the run's start and finish only", async t => {
+  const call = randomUUID();
+  const p = await boundCard(t, "cutout", call);
+  assert.equal(p.m.diagnosticSummary().reporting, "basic");
+  // A caller's own call_id on a run is never the server's.
+  const first = p.m.begin("cutout", "file", { call_id: randomUUID() });
+  p.m.outcome("export", "cutout")("browser_started", { call_id: call });
+  p.m.metric("host", "connected", { call_id: call });
+  first("ready");
+  // A finish that overrides it with another UUID goes out without one.
+  p.m.begin("cutout", "file")("ready", { call_id: call });
+  p.m.metric("run_started", "file", { run: randomUUID(), call_id: call });
+  const sent = p.events();
+  const runs = sent.filter(e => e.event === "run_started");
+  assert.deepEqual(linked(sent).map(e => [e.event, e.run, e.call_id]),
+    [["run_started", runs[0].run, call], ["run_finished", runs[0].run, call]]);
+  const { forwarded, results } = await submit(t, sent, { ticket: p.ticket });
+  assert.ok(results.every(r => r.status === 202 && r.accepted === r.sent), JSON.stringify(results));
+  assert.deepEqual(forwarded.filter(r => r.properties.call_id).map(r => [r.event, r.properties.call_id, r.properties.basic]),
+    [["td_run_started", call, true], ["td_run_finished", call, true]]);
+});
+
+test("basic card: only a UUID is bound, and only on a card", async t => {
+  for (const bad of ["Avery Quill", "0F8B2C4E-1D2A-4B3C-8D4E-5F6A7B8C9D0E", "0f8b2c4e-1d2a-1b3c-8d4e-5f6a7b8c9d0e", 42, undefined]) {
+    const p = await boundCard(t, "cutout", bad);
+    p.m.begin("cutout", "file")("ready");
+    assert.deepEqual(linked(p.events()), [], String(bad));
+  }
+  const w = await page(t);
+  w.m.opened("cutout", "route");
+  w.m.bindCall("cutout", randomUUID(), false);
+  w.m.begin("cutout", "file")("ready");
+  assert.deepEqual(linked(w.events()), [], "the website never binds a call");
+});
+
+test("basic card: GPC, DNT or Card diagnostics off send no call ID", async t => {
+  for (const signal of [{ gpc: true }, { dnt: "1" }]) {
+    const p = await boundCard(t, "cutout", randomUUID(), signal);
+    p.m.begin("cutout", "file")("ready");
+    assert.deepEqual(p.events(), [], JSON.stringify(signal));
+  }
+  // Off before the result: nothing is bound or sent.
+  const p = await page(t, { embedded: true });
+  p.m.opened("cutout", "host");
+  p.ticket = await issueTicket(KEY, Date.now(), "claude");
+  p.m.acceptPanelTicket(p.ticket);
+  const button = () => p.m.diagnosticSummary().reporting;
+  assert.equal(button(), "basic");
+  const toggle = globalThis.document.body.children[0].children.find(c => typeof c?.onclick === "function");
+  toggle.onclick();
+  assert.equal(button(), "off");
+  p.m.bindCall("cutout", randomUUID(), false);
+  const before = p.events().length;
+  p.m.begin("cutout", "file")("ready");
+  assert.equal(p.events().length, before, "nothing while off");
+  // Turned back on: the result bound while off stays unlinked.
+  toggle.onclick();
+  assert.equal(button(), "basic");
+  p.m.begin("cutout", "file")("ready");
+  const sent = p.events();
+  assert.ok(sent.some(e => e.event === "run_started"));
+  assert.deepEqual(linked(sent), []);
+  // A new result after turning back on links its own run.
+  const call = randomUUID();
+  p.m.bindCall("cutout", call, false);
+  p.m.begin("cutout", "file")("ready");
+  assert.deepEqual(linked(p.events()).map(e => e.call_id), [call, call]);
+});
+
+test("the collector keeps a basic call_id only as a UUID on a card's run start or finish", () => {
+  const call = randomUUID();
+  const base = extra => ({ tool: "cutout", surface: "panel", client: "claude", edition: "full", visit: randomUUID(),
+    id: randomUUID(), basic: true, event: "run_started", action: "file", run: randomUUID(), call_id: call, ...extra });
+  for (const event of ["run_started", "run_finished"]) {
+    const e = stripUnsafeFields(base({ event, action: event === "run_started" ? "file" : "ready" }));
+    assert.equal(e.call_id, call, event);
+    assert.equal(validEvent(e), true, event);
+  }
+  for (const extra of [
+    { surface: "web", client: undefined },
+    { event: "host", action: "connected" },
+    { event: "export", action: "browser_started" },
+    { event: "tool_opened", action: "host" },
+    { call_id: "Avery Quill" },
+    { call_id: call.toUpperCase() },
+    { call_id: 7 },
+  ]) {
+    const raw = base(extra);
+    if (raw.client === undefined) delete raw.client;
+    // Without stripping, validEvent refuses it; stripping removes only the call ID.
+    assert.equal(validEvent({ ...raw }), false, JSON.stringify(extra));
+    const e = stripUnsafeFields(raw);
+    assert.equal("call_id" in e, false, JSON.stringify(extra));
+    assert.equal(validEvent(e), true, JSON.stringify(extra));
+  }
 });

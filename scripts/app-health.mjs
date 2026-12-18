@@ -1,10 +1,8 @@
 // Offline definitions for the live PostHog dashboards. Aggregate labels only.
-import { QA_WINDOWS, outsideQa } from "./voice-dashboard.mjs";
 import { TOOLS_CATALOG } from "../src/worker/catalog.js";
 import { pathToFileURL } from "node:url";
-import { NOT_DEBUG_SQL } from "./posthog-scope.mjs";
-const scope = `timestamp >= now() - INTERVAL 30 DAY AND properties.release != 'local'
-  AND properties.audit_release IS NULL AND ${NOT_DEBUG_SQL} AND ${outsideQa(QA_WINDOWS)}`;
+import { ADOPTION_SQL } from "./posthog-scope.mjs";
+const scope = `timestamp >= now() - INTERVAL 30 DAY AND ${ADOPTION_SQL}`;
 const tools = TOOLS_CATALOG.filter(t=>t.status==="live").map(t=>t.id);
 if (!tools.every(id=>/^[a-z0-9-]+$/.test(id))) throw Error("Unexpected tool ID");
 const usage = 2504998, mcp = 2505016, outcomes = 2505563;
@@ -61,8 +59,7 @@ export const health = [
 
 // Diagnostic insights for the td_error, td_model_load, td_panel and td_control events and the
 // $mcp_tool_call error fields. Definitions only: replay them with the PostHog connector.
-const within = days => `timestamp >= now() - INTERVAL ${days} DAY AND properties.release != 'local'
-  AND properties.audit_release IS NULL AND ${NOT_DEBUG_SQL} AND ${outsideQa(QA_WINDOWS)}`;
+const within = days => `timestamp >= now() - INTERVAL ${days} DAY AND ${ADOPTION_SQL}`;
 function insight(dashboard,name,days,description,query) {
   return {dashboards:[dashboard],name,description:`Last ${days} days. `+description,
     query:{kind:"DataVisualizationNode",source:{kind:"HogQLQuery",query}}};

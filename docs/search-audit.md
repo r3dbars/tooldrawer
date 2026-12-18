@@ -4,7 +4,7 @@
 
 ## Follow-up on the 18-tool catalog
 
-Local suggestions shipped in [3d26bb9](https://github.com/r3dbars/tooldrawer/commit/3d26bb9). On [935b443](https://github.com/r3dbars/tooldrawer/commit/935b443ca0dbc18215c3d291ba1e5674e83bbadd), a local Chrome run showed the intended tool for 214 of 250 searches on each surface, with two empty results each. The catalog ranked the intended tool first for 191 and in the first three for 219. The same 250 phrases now serve as regression cases for the original ten targets, even though all 18 tools compete for matches. These numbers measure local search behavior only.
+Local suggestions shipped in `3d26bb9`. On `935b443`, a local Chrome run showed the intended tool for 214 of 250 searches on each surface, with two empty results each. The catalog ranked the intended tool first for 191 and in the first three for 219. The same 250 phrases now serve as regression cases for the original ten targets, even though all 18 tools compete for matches. These numbers measure local search behavior only.
 
 ## Original ten-tool results
 

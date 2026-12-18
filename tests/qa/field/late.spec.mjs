@@ -19,7 +19,7 @@ test("@desktop @mcp @embedded late handshake preserves Voice edits when the resu
       if (event.source !== frame.contentWindow || event.data?.jsonrpc !== "2.0") return;
       const { method, params, id } = event.data;
       if (method === "ui/notifications/initialized") window.initialized = true;
-      if (method === "ui/update-model-context" || method === "ui/message") window.sent.push({ method, params });
+      if ((method === "ui/update-model-context" && !params?._meta?.["tooldrawer/run-outcome"]) || method === "ui/message") window.sent.push({ method, params });
       if (id == null) return;
       const reply = result => event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
       if (method === "ui/update-model-context" && window.dropSend) return;

@@ -8,6 +8,7 @@ import { gunzipSync } from "node:zlib";
 import { decodeKokoroCompact } from "../shared/kokoro-compact.js";
 import manifest from "../shared/model-files.json" with { type: "json" };
 import { inputError, networkError } from "./errors.mjs";
+import { coded, fallbackReasonOf, httpCode, nodeErrorCode } from "./reasons.mjs";
 import { withModelLock } from "./model-lock.mjs";
 import { atomicWriteFile, sha256 } from "./io.mjs";
 
@@ -106,25 +107,25 @@ async function downloadBufferImpl(
     } catch (err) {
       if (signal?.aborted) throw signal.reason ?? err;
       if (timedOut) {
-        throw networkError(
+        throw coded(networkError(
           `Timed out while downloading ${modelKey}/${fileName}.`,
           "Check your network connection and retry.",
           { url, modelKey, fileName },
-        );
+        ), "timeout");
       }
-      throw networkError(
+      throw coded(networkError(
         `Failed to download ${modelKey}/${fileName}: ${err?.message || err}`,
         "Check your network connection and retry.",
         { url, modelKey, fileName },
-      );
+      ), nodeErrorCode(err));
     }
 
     if (!response.ok) {
-      throw networkError(
+      throw coded(networkError(
         `Download failed with HTTP ${response.status} for ${modelKey}/${fileName}.`,
         "Check your connection or retry later.",
         { url, status: response.status, modelKey, fileName },
-      );
+      ), httpCode(response.status) ?? "fetch_failed", response.status);
     }
 
     const contentLength = Number(response.headers.get("content-length"));
@@ -160,17 +161,18 @@ async function downloadBufferImpl(
       await reader.cancel(err).catch(() => {});
       if (signal?.aborted) throw signal.reason ?? err;
       if (timedOut) {
-        throw networkError(
+        throw coded(networkError(
           `Download stalled for ${modelKey}/${fileName}.`,
           "Check your network connection and retry.",
           { url, modelKey, fileName },
-        );
+        ), "stalled");
       }
-      throw networkError(
+      const code = nodeErrorCode(err);
+      throw coded(networkError(
         `Interrupted download for ${modelKey}/${fileName}: ${err?.message || err}`,
         "Retry the command to resume a fresh download.",
         { url, modelKey, fileName },
-      );
+      ), code === "fetch_failed" ? "truncated" : code);
     }
 
     return Buffer.concat(chunks, loaded);
@@ -178,6 +180,75 @@ async function downloadBufferImpl(
     clearTimeout(timer);
     signal?.removeEventListener("abort", onCallerAbort);
   }
+}
+
+async function lookupCached(file, preferCompact, searchDirs) {
+  for (const dir of searchDirs) {
+    const standardPath = join(dir, `${file.sha256}.bin`);
+    const standardBytes = await readVerifiedFile(standardPath, {
+      expectedBytes: file.bytes,
+      expectedSha256: file.sha256,
+    });
+    if (standardBytes) {
+      return {
+        bytes: standardBytes,
+        path: standardPath,
+        sha256: file.sha256,
+        cached: true,
+        source: "cache",
+        fallbacks: [],
+      };
+    }
+
+    if (preferCompact && file.compact?.decoded) {
+      const compactPath = join(dir, `${file.compact.decoded}.bin`);
+      const compactBytes = await readVerifiedFile(compactPath, {
+        expectedSha256: file.compact.decoded,
+      });
+      if (compactBytes) {
+        return {
+          bytes: compactBytes,
+          path: compactPath,
+          sha256: file.compact.decoded,
+          cached: true,
+          source: "compact-cache",
+          fallbacks: [],
+        };
+      }
+    }
+  }
+  return null;
+}
+
+// Read-only check for `tooldrawer doctor`: is a verified copy of this file in
+// the cache or a fallback cache? Never downloads, copies or writes.
+export async function findCachedAsset(modelKey, fileName, { preferCompact = false } = {}) {
+  const file = manifest[modelKey]?.files?.[fileName];
+  if (!file) {
+    throw inputError(
+      `Unknown model asset: ${modelKey}/${fileName}`,
+      "Verify the model key and file path in the asset manifest.",
+      { modelKey, fileName },
+    );
+  }
+  const found = await lookupCached(file, preferCompact, getSearchDirs());
+  return found ? { path: found.path, sha256: found.sha256, source: found.source } : null;
+}
+
+// The same places ensureTesseractLangDir looks, read-only.
+export async function findCachedTesseract() {
+  const fileName = "eng.traineddata.gz";
+  const file = manifest.tesseract?.files?.[fileName];
+  if (!file) return null;
+  const expected = { expectedBytes: file.bytes, expectedSha256: file.sha256 };
+  const paths = [join(getCacheDir(), `tesseract-${file.sha256}`, fileName)];
+  for (const dir of getSearchDirs()) {
+    paths.push(join(dir, `${file.sha256}.bin`), join(dir, fileName), join(dir, `tesseract-${file.sha256}`, fileName));
+  }
+  for (const path of paths) {
+    if (await readVerifiedFile(path, expected)) return { path, sha256: file.sha256, source: "cache" };
+  }
+  return null;
 }
 
 export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args); }
@@ -199,49 +270,16 @@ async function fetchAssetImpl(
   const cacheDir = getCacheDir();
   const searchDirs = getSearchDirs();
 
-  const lookup = async () => {
-    for (const dir of searchDirs) {
-      const standardPath = join(dir, `${file.sha256}.bin`);
-      const standardBytes = await readVerifiedFile(standardPath, {
-        expectedBytes: file.bytes,
-        expectedSha256: file.sha256,
-      });
-      if (standardBytes) {
-        return {
-          bytes: standardBytes,
-          path: standardPath,
-          sha256: file.sha256,
-          cached: true,
-          source: "cache",
-        };
-      }
-
-      if (preferCompact && file.compact?.decoded) {
-        const compactPath = join(dir, `${file.compact.decoded}.bin`);
-        const compactBytes = await readVerifiedFile(compactPath, {
-          expectedSha256: file.compact.decoded,
-        });
-        if (compactBytes) {
-          return {
-            bytes: compactBytes,
-            path: compactPath,
-            sha256: file.compact.decoded,
-            cached: true,
-            source: "compact-cache",
-          };
-        }
-      }
-    }
-  };
+  const lookup = () => lookupCached(file, preferCompact, searchDirs);
   const cached = await lookup();
   if (cached) return cached;
 
   if (offline) {
-    throw networkError(
+    throw coded(networkError(
       "Model asset not found in local cache while --offline is set.",
       "Run once without --offline to download verified weights.",
       { modelKey, fileName, sha256: file.sha256 },
-    );
+    ), "offline");
   }
 
   return withModelLock(cacheDir, file.sha256, signal, async () => {
@@ -251,7 +289,12 @@ async function fetchAssetImpl(
   });
 }
 
+// Each fallback from one download path to the next keeps its fixed reason, so
+// a run can say why it did not use the compact or gzip file. Earlier failures
+// stay on the final error's details when every path fails.
 async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, onProgress, signal) {
+  const fallbacks = [];
+  const firstMirror = file.gzip ? "mirror_gzip" : "mirror";
   if (preferCompact && file.compact) {
     try {
       const compactUrl = `${MODEL_ORIGIN}/v1/${file.compact.sha256}.bin`;
@@ -266,22 +309,28 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
         compactBytes.length !== file.compact.bytes ||
         sha256(compactBytes) !== file.compact.sha256
       ) {
-        throw networkError(
+        throw coded(networkError(
           `Compact asset checksum mismatch for ${modelKey}/${fileName}.`,
           "Falling back to standard model download.",
-        );
+        ), compactBytes.length !== file.compact.bytes ? "size_mismatch" : "hash_mismatch");
       }
-      const decodedRaw = await decodeKokoroCompact(compactBytes);
+      let decodedRaw;
+      try {
+        decodedRaw = await decodeKokoroCompact(compactBytes);
+      } catch (err) {
+        throw coded(err instanceof Error ? err : new Error("Compact decode failed"),
+          nodeErrorCode(err) === "out_of_memory" ? "out_of_memory" : "decode_failed");
+      }
       const decoded = Buffer.from(
         decodedRaw.buffer,
         decodedRaw.byteOffset,
         decodedRaw.byteLength,
       );
       if (sha256(decoded) !== file.compact.decoded) {
-        throw networkError(
+        throw coded(networkError(
           `Decoded compact asset checksum mismatch for ${modelKey}/${fileName}.`,
           "Falling back to standard model download.",
-        );
+        ), "hash_mismatch");
       }
       const targetPath = join(cacheDir, `${file.compact.decoded}.bin`);
       await atomicWriteFile(targetPath, decoded);
@@ -291,10 +340,12 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
         sha256: file.compact.decoded,
         cached: false,
         source: "compact",
+        fallbacks,
       };
     } catch (err) {
       if (signal?.aborted) throw err;
-      // Fall through to standard download when compact download or decode fails.
+      // Fall through to the standard download, and say why.
+      fallbacks.push({ from: "compact", to: firstMirror, reason: fallbackReasonOf(err) });
     }
   }
 
@@ -322,16 +373,16 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
         try {
           data = gunzipSync(data);
         } catch (unzipErr) {
-          throw networkError(
+          throw coded(networkError(
             `Failed to decompress ${modelKey}/${fileName}: ${unzipErr?.message || unzipErr}`,
             "Retry the download.",
             { url: candidate.url, modelKey, fileName },
-          );
+          ), "decompress_failed");
         }
       }
 
       if (data.length !== file.bytes || sha256(data) !== file.sha256) {
-        throw networkError(
+        throw coded(networkError(
           `Downloaded asset failed integrity check for ${modelKey}/${fileName}.`,
           "Check your connection and retry.",
           {
@@ -340,7 +391,7 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
             actualBytes: data.length,
             expectedSha256: file.sha256,
           },
-        );
+        ), data.length !== file.bytes ? "size_mismatch" : "hash_mismatch");
       }
 
       const targetPath = join(cacheDir, `${file.sha256}.bin`);
@@ -351,21 +402,29 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
         sha256: file.sha256,
         cached: false,
         source: "network",
+        fallbacks,
       };
     } catch (err) {
       if (signal?.aborted) throw err;
       lastError = err;
+      if (candidate !== candidates.at(-1)) {
+        fallbacks.push({ from: candidate.gzip ? "mirror_gzip" : "mirror", to: "mirror", reason: fallbackReasonOf(err) });
+      }
     }
   }
 
-  throw (
-    lastError ??
+  const failure = lastError ??
     networkError(
       `Failed to download ${modelKey}/${fileName}.`,
       "Check your network connection and retry.",
       { modelKey, fileName },
-    )
-  );
+    );
+  // Keep why the earlier paths failed: fixed labels only.
+  if (fallbacks.length && failure && typeof failure === "object") {
+    failure.fallbacks = fallbacks;
+    if (failure.details && typeof failure.details === "object") failure.details = { ...failure.details, fallbacks };
+  }
+  throw failure;
 }
 
 export function ensureTesseractLangDir(...args) { return assetLookup(ensureTesseractLangDirImpl, args); }
@@ -395,6 +454,8 @@ async function ensureTesseractLangDirImpl({ offline = false, onProgress, signal 
       filePath: targetFilePath,
       sha256: file.sha256,
       cached: true,
+      source: "cache",
+      fallbacks: [],
     };
   }
 
@@ -416,24 +477,26 @@ async function ensureTesseractLangDirImpl({ offline = false, onProgress, signal 
           filePath: targetFilePath,
           sha256: file.sha256,
           cached: true,
+          source: "cache",
+          fallbacks: [],
         };
       }
     }
   }
 
   if (offline) {
-    throw networkError(
+    throw coded(networkError(
       "OCR language asset not found in local cache while --offline is set.",
       "Run once without --offline to download verified OCR weights.",
       { modelKey: "tesseract", fileName, sha256: file.sha256 },
-    );
+    ), "offline");
   }
 
   return withModelLock(cacheDir, file.sha256, signal, async () => {
     const filled = await readVerifiedFile(targetFilePath, {
       expectedBytes: file.bytes, expectedSha256: file.sha256,
     });
-    if (filled) return { langPath: langDir, filePath: targetFilePath, sha256: file.sha256, cached: true };
+    if (filled) return { langPath: langDir, filePath: targetFilePath, sha256: file.sha256, cached: true, source: "cache", fallbacks: [] };
     return downloadLanguage(tesseract, file, fileName, langDir, targetFilePath, onProgress, signal);
   });
 }
@@ -445,6 +508,7 @@ async function downloadLanguage(tesseract, file, fileName, langDir, targetFilePa
   }
 
   let lastError = null;
+  const fallbacks = [];
   for (const url of urls) {
     try {
       const data = await downloadBuffer(url, {
@@ -456,7 +520,7 @@ async function downloadLanguage(tesseract, file, fileName, langDir, targetFilePa
         headers: { "accept-encoding": "identity" },
       });
       if (data.length !== file.bytes || sha256(data) !== file.sha256) {
-        throw networkError(
+        throw coded(networkError(
           "Downloaded OCR language data failed integrity check.",
           "Check your connection and retry.",
           {
@@ -465,7 +529,7 @@ async function downloadLanguage(tesseract, file, fileName, langDir, targetFilePa
             actualBytes: data.length,
             expectedSha256: file.sha256,
           },
-        );
+        ), data.length !== file.bytes ? "size_mismatch" : "hash_mismatch");
       }
       await atomicWriteFile(targetFilePath, data);
       return {
@@ -473,21 +537,28 @@ async function downloadLanguage(tesseract, file, fileName, langDir, targetFilePa
         filePath: targetFilePath,
         sha256: file.sha256,
         cached: false,
+        source: "network",
+        fallbacks,
       };
     } catch (err) {
       if (signal?.aborted) throw err;
       lastError = err;
+      // The pinned mirror failed: say why before trying the language file's own source.
+      if (url !== urls.at(-1)) fallbacks.push({ from: "mirror", to: "origin", reason: fallbackReasonOf(err) });
     }
   }
 
-  throw (
-    lastError ??
+  const failure = lastError ??
     networkError(
       "Failed to download OCR language data.",
       "Check your network connection and retry.",
       { modelKey: "tesseract", fileName },
-    )
-  );
+    );
+  if (fallbacks.length && failure && typeof failure === "object") {
+    failure.fallbacks = fallbacks;
+    if (failure.details && typeof failure.details === "object") failure.details = { ...failure.details, fallbacks };
+  }
+  throw failure;
 }
 
 // A user-configured cache directory may also contain unrelated files.

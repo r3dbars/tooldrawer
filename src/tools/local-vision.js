@@ -1,6 +1,8 @@
 import { el, line, button, save, scrollSafe } from "./controls.js";
 import { infer, executionBlocked } from "./inference.js";
 import { control, modelTimer, reportError, setBackend } from "../ui/metrics.js";
+import { classifyError, errorStatus, mirrorReason } from "../telemetry/vocab.js";
+import { modelLabels } from "../telemetry/vocab.js";
 import { claim, keep, prepareEngine } from "./warm.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 
@@ -315,7 +317,8 @@ async function loadOCR(engine, tool, signal, prepared) {
     load.mark(s, { tool, ...extra });
   };
   try {
-    load = engine.timer = modelTimer("ocr", { backend: "wasm", attempt: 1 });
+    // Tesseract's integer "best_int" English file, pinned in the manifest.
+    load = engine.timer = modelTimer("ocr", { backend: "wasm", attempt: 1, ...modelLabels("tesseract", "q8", "tesseract.js@6.0.1") });
     mark("start");
     const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
     signal.throwIfAborted();
@@ -361,7 +364,8 @@ async function loadOCR(engine, tool, signal, prepared) {
         if (loading) {
           // The pinned copy failed. Record why, then try the library's own source.
           reportOnce("model_fetch", error, { tool, model_id: "ocr", backend: "wasm", attempt: 1, fallback: true });
-          load.mark("fallback", { tool, attempt: 2 });
+          load.mark("fallback", { tool, attempt: 2, fallback: true,
+            fallback_reason: mirrorReason(classifyError(error), errorStatus(error)) });
           marked.clear();
           marked.add("start");
           return loadLanguage(models.tesseract.base);
@@ -375,7 +379,7 @@ async function loadOCR(engine, tool, signal, prepared) {
     await timed(engine.worker.setParameters({ preserve_interword_spaces: "1" }));
     signal.throwIfAborted();
     load.done({ tool });
-    setBackend("wasm");
+    setBackend("wasm", undefined, tool);
     // A worker that crashes while idle is never handed to another job.
     engine.worker.worker?.addEventListener?.("error", () => (engine.broken = true));
   } catch (error) {

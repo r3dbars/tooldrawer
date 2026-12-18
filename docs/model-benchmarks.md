@@ -15,7 +15,7 @@ QA_PORT=8978 npm run bench:models -- --run all
 QA_PORT=8978 node scripts/bench/scorecard.mjs
 ```
 
-Replace `all` with one or more of `voice transcribe ocr cutout cleanup`. Voice now runs three adapters: `kokoro`, `kitten` and `kitten08` (KittenTTS Nano 0.8 int8, added after the December 11 table). Voice includes Moonshine grading. Without `--run` the command only prints usage. `QA_PORT` defaults to 8978 here, so it does not clash with browser QA on 8937. No server or account is needed. Playwright intercepts the loopback origin, loads synthetic fixtures locally and downloads public model and runtime files over HTTPS. No input goes to a hosted inference service.
+Replace `all` with one or more of `voice transcribe ocr cutout cleanup`, or the [tool quality tasks](#tool-quality-metrics) `caption spreadsheet missing-receipts blur-faces translate-subtitles transcribe-hard cutout-hard`. Voice now runs three adapters: `kokoro`, `kitten` and `kitten08` (KittenTTS Nano 0.8 int8, added after the December 11 table). Voice includes Moonshine grading. Without `--run` the command only prints usage. `QA_PORT` defaults to 8978 here, so it does not clash with browser QA on 8937. No server or account is needed. Playwright intercepts the loopback origin, loads synthetic fixtures locally and downloads public model and runtime files over HTTPS. No input goes to a hosted inference service.
 
 Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
 
@@ -61,6 +61,59 @@ Measured December 11, 2026 (Chicago) on a shared Apple M5 Max, macOS 27, Chrome 
 - **Quality** uses the [synthetic fixtures](../scripts/bench/fixtures.mjs). Each pair must match input SHA-256s. Voice uses three prompts, 24 kHz mono at default speed, resampled to 16 kHz for a separate Moonshine pass after timing. Word error rate (WER) pools edits over 25 words, ignoring case, punctuation and digit formatting for three and twelve. It cannot judge naturalness or separate synthesis errors from recognizer errors. Transcribe uses the same 12 words of [Kokoro narration](../public/examples/story.mp4) clean and with seeded white noise at 10 and 0 dB signal-to-noise ratio (SNR). No word timestamps requested.
 - OCR character error rate (CER) preserves punctuation and case, collapses whitespace and pools the same invoice at 480 and 240 px. Cutout averages foreground intersection over union (IoU at alpha ≥128) and absolute alpha error (0–1) for a drawn mug against plain and striped backgrounds. Cleanup uses the narration at 48 kHz and the two noise levels. SNR gain compares to the clean waveform, without fitting gain. After the app's one-frame flush, also test 0, 10 and 20 ms residual delays over a common window excluding the final 20 ms.
 
+## Tool quality metrics
+
+The first five tasks have continuous metrics, but on fixtures the shipped models already ace (0% WER, IoU 0.999). Most other tools only had pass/fail sample checks. These tasks add a metric to four more tools, a fifth that shares the OCR adapter, and a harder held-out tier for Transcribe and Cutout so a score has room to move. Every run appends [score records](agent-loop.md#score-records) to `dist/scores/<commit>.jsonl`: check `bench.<task>` for the shipped adapter, with the thresholds in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs), and `bench.<task>.<adapter>` for a candidate, without them. A failed row records `completed` as fail and each gate as skip.
+
+| Task | Tool (also covers) | Input, built at run time | Metric ([quality.mjs](../scripts/bench/quality.mjs)) |
+| --- | --- | --- | --- |
+| `caption` | Caption (Clip, Bleep, Edit Audio) | 30 words, each synthesized alone by Kokoro in four voices, trimmed to its sound and placed after a seeded gap; clean and 10 dB | Word timing: words aligned by text, then mean and p95 absolute start and end offset in ms, and the share of words found |
+| `spreadsheet` | Spreadsheet | A typed purchase table with fictional merchants; clean, and dense (12 rows, 15 px, stripes, grain) | Cell precision, recall and F1 after aligning rows in order, and exact-row rate |
+| `missing-receipts` | Missing Receipts | Four receipts each, clean and small and grainy | The same cell scores on the merchant, date and total the tool extracts |
+| `blur-faces` | Blur Faces | The Blur Faces sample's cartoon face drawn at seeded places, sizes, skin and hair tones: one face, a group of four, six small tilted faces | Faces covered (95% of the skin oval under a mask) and mask IoU |
+| `translate-subtitles` | Translate Subtitles | 24 Spanish cues with English references in [translate-es-en.json](../scripts/bench/references/translate-es-en.json): everyday, and hard (numbers, idioms, two-line cues) | Corpus chrF (sacreBLEU's default definition, 0–100) |
+| `transcribe-hard` | Transcribe | The shipped voice samples joined into 27–55 s clips: two voices at 5 dB white noise, four voices under 3 dB babble, two small-model voices at 0 dB. Cut near pauses with the app's `speechCuts` | WER per clip and pooled |
+| `cutout-hard` | Cutout | A subject with 160–220 hair-like strokes 1–3 px wide, on plain and busy ground | IoU, alpha MAE and boundary F-score (2 px tolerance) |
+
+The Caption adapter uses the app's own `alignTokenTimes` and `trimPauses` and its padding of Whisper's word ends. Spreadsheet and Missing Receipts score the app's `tableRows` and `receipt` on the OCR output. Blur Faces uses the app's detector file, threshold and box padding; a test checks that they still match [workflow-images.js](../src/tools/workflow-images.js). The Moonshine adapter now stops at six tokens per second of audio, like the app's runtime; that left the earlier Transcribe scores unchanged.
+
+Measured December 18, 2026 on the shared Apple M5 Max, macOS 27, Chrome 159, application base `8b97679`, `QA_PORT=9117`, under load from other work. Shipped adapter first. Two earlier runs that day gave the same quality numbers.
+
+| Task | Adapter | Cold bytes | First ms | Repeat ms | Quality |
+| --- | --- | ---: | ---: | ---: | --- |
+| caption | whisper-words | 29703283 | 7257 | 1464 | 87% / 90% of words found; mean error 171 / 190 ms; p95 741 / 726 ms (clean / 10 dB) |
+| spreadsheet | best-int | 4120484 | 1353 | 240 | Cell F1 1.00 clean, 0.83 dense (exact rows 100% / 38%) |
+| spreadsheet | fast | 5279562 | 2371 | 143 | Cell F1 1.00 clean, 0.78 dense (exact rows 100% / 46%) |
+| missing-receipts | best-int | 4120388 | 1715 | 373 | Field F1 1.00 clean, 0.52 small |
+| missing-receipts | fast | 5279575 | 927 | 223 | Field F1 1.00 clean, 0.96 small |
+| blur-faces | blazeface | 2346050 | 970 | 10 | Faces covered 1/1, 2/4, 0/6; IoU 0.56, 0.29, 0 |
+| translate-subtitles | opus-mt | 119029185 | 15214 | 1233 | chrF 83.9 everyday, 75.5 hard |
+| transcribe-hard | moonshine | 25850668 | 4260 | 1200 | WER 13.9% / 72.2% / 141.7%, 75.0% pooled |
+| transcribe-hard | whisper | 29703478 | 5773 | 2627 | WER 1.4% / 282.6% / 72.2% |
+| cutout-hard | ormbg | 35102705 | 12110 | 7935 | IoU 0.989 / 0.840, boundary F 1.00 / 0.70, MAE 0.010 / 0.049 (plain / busy) |
+| cutout-hard | modnet | 11508138 | 4515 | 918 | IoU 0.063 / 0.271, boundary F 0.22 / 0.35 |
+
+What this shows:
+
+- **Caption timing is coarse.** Whisper's word spans run edge to edge, so each word absorbs the 60–240 ms pause next to it. `trimPauses` only trims pauses of 150 ms or more. The largest errors come after a misheard word: "wait for me. The quiet owl" became "wait for the quiet snow", and "quiet" took over the missing word's time.
+- **Blur Faces misses small faces.** The short-range detector found the 300 px face but only two of four faces 110–190 px tall, and none of six 50–90 px tilted faces. A missed face is a privacy miss, so this is the first place to look for a better detector or a second pass.
+- **Receipt fields need Fast.** On small, grainy receipts the shipped English model got 52% of merchant, date and total fields right and Fast 96%. On the dense table, the shipped model was slightly ahead (0.83 vs 0.78).
+- **Noise and many voices break both recognizers.** Under babble or 0 dB noise, Moonshine and Whisper repeat a phrase until the token limit, so WER passes 100%. Moonshine's six-tokens-per-second cap does not stop a loop inside a 25 s chunk.
+- **Thin strokes on a busy background are hard for OR-MBG.** It kept every stroke on plain ground (boundary F 1.00) but lost half of the boundary on a checkered one.
+
+The tool tasks download about 270 MB, plus about 100 MB of Kokoro to synthesize the caption words; fixture building is outside the cold-byte count. Synthetic inputs are a screen, not a field result. The caption words are synthesized one at a time, so they are cleaner than running speech. The faces are cartoons. Treat the thresholds as regression floors measured on these fixtures, not quality targets. The same limits apply as above: models load on a blank page, not through the app's worker, delivery or compact files.
+
+### Adding a metric to a tool
+
+`npm run new-tool` adds a `todo` entry to `TOOL_METRICS` and a stub at `scripts/bench/references/<id>.json`. [tests/tool-quality.test.mjs](../tests/tool-quality.test.mjs) fails until the entry has:
+
+1. A reference built from a seed. Commit only generators, text or small JSON. Draw images and synthesize audio at run time. No evaluation audio, images or weights in Git. Use fictional names and example domains.
+2. A task in `groups` in [run.mjs](../scripts/bench/run.mjs), an adapter in [models.mjs](../scripts/bench/models.mjs), cases in [tool-fixtures.mjs](../scripts/bench/tool-fixtures.mjs), a scorer in `toolScore` in [browser.mjs](../scripts/bench/browser.mjs) and the metric names in [scores.mjs](../scripts/bench/scores.mjs).
+3. `tasks`, `reference`, its shipped adapter in `SHIPPED`, and a threshold measured on the shipped model. If there is no sensible gate yet, set `info` to the reason instead.
+4. A harder tier the shipped model does not ace.
+
+Tools without a metric are listed in `PENDING`. That list should only shrink.
+
 ## Inventory and source checks
 
 The original ten tools in this benchmark share six model families. OCR applies to images and rendered pages. Extract can read embedded PDF text directly. Caption and Clip need Whisper word timestamps even if Transcribe uses another model. Weight revisions and digests for shipped ONNX files are in the [delivery manifest](../src/tools/model-files.json). Candidate versions are pinned in the [adapters](../scripts/bench/models.mjs).
@@ -77,6 +130,8 @@ The original ten tools in this benchmark share six model families. OCR applies t
 These are upstream declarations. Before redistribution, verify notices and transitive dependencies, especially the [Apache-licensed phonemizer wrapper](https://cdn.jsdelivr.net/npm/phonemizer@1.2.1/package.json) around [GPL-3.0 eSpeak NG](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING). No weights or third-party runtimes are vendored by this benchmark.
 
 ## Proposed swap gates
+
+The numeric gates below live in [`scripts/loop/budgets.mjs`](../scripts/loop/budgets.mjs). Change them there, not here. `node scripts/bench/scorecard.mjs <results.json> --budgets` checks every adapter against the shipped one for its task and exits 1 when any fails. `npm run score -- compare` applies the same budgets to score records ([agent loops](agent-loop.md#comparing-two-commits)). Listening votes, device flows and license review still need a person.
 
 Treat missing evidence as a hold. Re-run paired trials in alternating order on iPhone Safari and Android Chrome, at least five cold and five repeat runs per model per device. Verify the [device flows](device-qa.md), including export and handoff, with no crashes, failed loads or extra network destinations for user data. Require redistribution review, at least 20% lower median first time, repeat time or cold bytes, and no more than 10% regression on the other costs or peak memory. Use at least 30 distinct synthetic or openly licensed inputs per task, including long, noisy or difficult cases.
 

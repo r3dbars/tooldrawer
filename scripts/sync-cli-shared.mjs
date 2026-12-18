@@ -23,6 +23,7 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/formats.js", "packages/tooldrawer/src/shared/formats.js"],
   ["src/youtube.js", "packages/tooldrawer/src/shared/youtube-url.js"],
   ["src/tools/pasted-captions.js", "packages/tooldrawer/src/shared/pasted-captions.js"],
+  ["src/telemetry/fallback.js", "packages/tooldrawer/src/shared/fallback.js"],
   ["LICENSE", "packages/tooldrawer/LICENSE"],
 ]);
 

@@ -1,5 +1,5 @@
 // Read a bounded PostHog export locally. No credentials, network or model access.
-import { readFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 import { exportQuery, connectorRows, normalizePropertiesFast, KEY_KIND_MAP, coerceString } from "./analytics/export.mjs";
@@ -18,6 +18,10 @@ import { quality } from "./analytics/quality.mjs";
 import { navigation } from "./analytics/navigation.mjs";
 import { eventSchema } from "../src/worker/observability.js";
 import { isDiagnostic } from "./analytics/diagnostic-events.mjs";
+import { diagnosticsSummary } from "./analytics/diagnostics-summary.mjs";
+import { isTestRow, isTestTraffic } from "./posthog-scope.mjs";
+import { diagnosticFindings } from "./analytics/diagnostics-summary.mjs";
+import { findings as buildFindings, nextSteps, failing, findingsFile, takeFindingFlags, windowOf } from "./analytics/findings.mjs";
 
 // Diagnostic events (errors, model loading, panel, controls) are not run steps, so they never
 // count as accepted rows here.
@@ -72,7 +76,7 @@ function rows(input) {
         const distinct_id = colPlan.didIdx >= 0 ? row[colPlan.didIdx] : undefined;
         const rel = colPlan.relIdx >= 0 ? row[colPlan.relIdx] : undefined;
         const auditRel = colPlan.auditIdx >= 0 ? row[colPlan.auditIdx] : undefined;
-        if (!allowed.has(event) || auditRel || typeof uuid !== "string" || !uuid ||
+        if (!allowed.has(event) || isTestRow(rel, auditRel, undefined, timestamp) || typeof uuid !== "string" || !uuid ||
             typeof distinct_id !== "string" || !distinct_id || typeof timestamp !== "string" ||
             seen.has(uuid)) continue;
         if (rel !== lastValidRelease) {
@@ -109,7 +113,7 @@ function rows(input) {
     const { uuid, event, timestamp, distinct_id } = row;
     let p = row.properties ?? row;
     if (typeof p === "string") p = JSON.parse(p);
-    if (!allowed.has(event) || !p || p.audit_release ||
+    if (!allowed.has(event) || !p || isTestTraffic(p, timestamp) ||
         typeof uuid !== "string" || !uuid || typeof timestamp !== "string" ||
         typeof distinct_id !== "string" || !distinct_id || seen.has(uuid)) continue;
     const rel = p.release;
@@ -131,7 +135,7 @@ function rows(input) {
   return { events, skipped: data.length - events.length };
 }
 
-export function report(current, baseline, {build} = {}) {
+export function report(current, baseline, {build, diagnostics} = {}) {
   const { events, skipped } = rows(current);
   const previous = baseline ? rows(baseline) : null;
   const runs = scoreRuns(events);
@@ -158,29 +162,32 @@ export function report(current, baseline, {build} = {}) {
   }
   const panels = build == null ? null : panelVersions(events, build);
   const chatgpt_voice = panels?.matching ?? voiceSummary(events);
+  const trial = experiments(events);
+  // Structured findings (scripts/analytics/findings.mjs). `next` keeps data-health notes first,
+  // then one line per actionable finding.
+  const findingsBase = buildFindings({ events, baseline: previous?.events ?? null, regression, runs, quality: results,
+    demand, handoffs: funnel, journeys: activity, performance, experiments: trial, chatgpt_voice });
+  const fw = windowOf(events);
+  const findings = [...findingsBase, ...(diagnostics && fw ? diagnosticFindings(diagnostics, fw) : [])];
   const next = [];
   if (missing) next.push("Check collector availability and rejected batches. Clients could not confirm delivery of " + missing + " events.");
   if (panels?.stale_or_unknown.runs)
     next.push("Check the ChatGPT tool refresh and retest in a new conversation. " + panels.stale_or_unknown.runs + " runs had a missing or different panel build. Overall totals include them.");
-  if (chatgpt_voice.blocked_without_start) next.push("Reproduce ChatGPT Read Aloud playback. " + chatgpt_voice.blocked_without_start + " ready runs reported blocked playback without a start. Check cached panels and the audio context.");
   if (!events.length) next.push("No eligible events. Check the window, release and delivery before interpreting traffic.");
   if (funnel.offered && !funnel.run_started)
     next.push("No linked panel starts. Verify consent, collector origin, call IDs and host delivery before investigating abandonment.");
-  for (const r of (regression?.regressions ?? []).slice(0, 5)) next.push(r.advice);
-  for (const r of runs.rows.filter(r => r.unknown >= 3))
-    next.push(`Check ${r.tool} on ${r.surface} for ${r.unknown} unmatched starts. Exclude cutoff effects, duplicate endings and delivery loss before reproducing interruption.`);
-  for (const r of results.feedback.filter(r => r.unhelpful >= 3))
-    next.push(`Reproduce ${r.tool} with synthetic inputs. Compare ${r.unhelpful} negative votes out of ${r.total} with output checks and export outcomes.`);
-  for (const r of demand.comparison.filter(r => r.total >= 3).slice(0,3))
-    next.push(`Review ${r.category} discovery misses with synthetic queries across editions, including unsupported arguments and unavailable tools.`);
+  for (const f of (diagnostics?.flags ?? []).filter(f => f.advice).slice(0, 3)) next.push(f.advice);
+  next.push(...nextSteps(findings));
   if (!next.length) next.push("No priority crossed the evidence threshold. Check coverage before changing defaults.");
   return {
-    coverage: { accepted: events.length, skipped, baseline:previous?.events.length ?? null, baseline_skipped:previous?.skipped ?? null },
+    coverage: { accepted: events.length, skipped, baseline:previous?.events.length ?? null, baseline_skipped:previous?.skipped ?? null,
+      window:windowOf(events), baseline_window:previous ? windowOf(previous.events) : null },
     next,
     unconfirmed_events: missing,
     voice: { outcomes: voiceOutcomes(events), coverage: voiceCoverage(events), latency: voiceLatency(events) },
     chatgpt_voice, chatgpt_panels:panels, clients, journeys:activity, handoffs:funnel, runs, quality:results, performance,
-    demand, navigation:navigation(events), experiments:experiments(events), regression,
+    demand, navigation:navigation(events), experiments:trial, regression, findings,
+    ...(diagnostics && { diagnostics }),
     interpretation:[
       "A session ID groups requests. A visit ID groups opt-in reports. Neither identifies a person.",
       "Panel offers, observed starts, completed steps, explicit feedback and save acknowledgments answer different questions.",
@@ -219,14 +226,27 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(exportQuery(args[1] === "--baseline"));
       process.exit(0);
     }
+    // Last: --diagnostics current.json [baseline.json], the separate aggregate from diagnostics-summary.mjs.
+    const d = args.indexOf("--diagnostics");
+    const diagFiles = d < 0 ? [] : args.splice(d).slice(1);
+    if (d >= 0 && !(diagFiles.length && diagFiles.length <= 2 && diagFiles.every(f => !f.startsWith("--")))) throw Error();
+    const diagnostics = diagFiles.length ? diagnosticsSummary(await read(diagFiles[0]), diagFiles[1] ? await read(diagFiles[1]) : undefined) : undefined;
+    const flags = takeFindingFlags(args);
     const build = args.at(-2) === "--build" ? args.pop() : undefined;
     if (build !== undefined) args.pop();
     if (args.length > 2 || args.includes("--build") || !args.length) throw Error();
     const demo = input === "--demo";
-    const result = report(demo ? example() : await read(input), args[1] ? await read(args[1]) : undefined, {build});
+    const current = demo ? example() : await read(input), baseline = args[1] ? await read(args[1]) : undefined;
+    const result = report(current, baseline, {build, diagnostics});
     console.log(JSON.stringify({ source:demo ? "synthetic" : "export", ...result }, null, 2));
+    if (flags.out) await writeFile(flags.out, JSON.stringify(findingsFile(result.findings, result.coverage), null, 2) + "\n");
+    const failed = flags.failOn ? failing(result.findings, flags.failOn) : [];
+    if (failed.length) {
+      console.error(`agent-report: ${failed.length} regressed finding(s) at or above ${flags.failOn}: ` + failed.map(f => f.id).join(", "));
+      process.exitCode = 1;
+    }
   } catch {
-    console.error("Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD]. Use complete JSON event arrays up to 200,000 rows per window.");
+    console.error("Usage: npm run analytics:report -- --demo | current.json [baseline.json] [--build APP_BUILD] [--findings-out FILE] [--fail-on high|medium|low] [--diagnostics current.json [baseline.json]] (diagnostics last). Use complete JSON event arrays up to 200,000 rows per window.");
     process.exitCode = 1;
   }
 }

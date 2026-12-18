@@ -4,6 +4,18 @@
 
 const round = (value, step) => Math.round(value / step) * step
 
+// The JavaScript heap as a coarse share of its limit, in steps of 5. Only
+// where the browser exposes performance.memory; undefined elsewhere.
+export function heapPct(env = globalThis) {
+  try {
+    const mem = env.performance?.memory
+    const used = mem?.usedJSHeapSize
+    const limit = mem?.jsHeapSizeLimit
+    if (used > 0 && limit > 0) return Math.min(100, round((used / limit) * 100, 5))
+  } catch {}
+  return undefined
+}
+
 export function watchPressure(env = globalThis) {
   let longTasks = 0
   let blockedMs = 0
@@ -47,12 +59,8 @@ export function watchPressure(env = globalThis) {
   const stop = () => {
     if (result) return { ...result }
     result = {}
-    try {
-      const mem = env.performance?.memory
-      const used = mem?.usedJSHeapSize
-      const limit = mem?.jsHeapSizeLimit
-      if (used > 0 && limit > 0) result.heap_pct = Math.min(100, round((used / limit) * 100, 5))
-    } catch {}
+    const heap = heapPct(env)
+    if (heap !== undefined) result.heap_pct = heap
     if (longSupported) {
       result.long_tasks = Math.min(longTasks, 100)
       result.blocked_ms = round(Math.min(blockedMs, 600000), 50)

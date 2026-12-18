@@ -1,6 +1,8 @@
 import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
-import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES } from "../telemetry/vocab.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES, FALLBACK_REASONS, gpuReason } from "../telemetry/vocab.js";
+import { modelLabels } from "../telemetry/vocab.js";
+import { cpuPolicyReason, gpuVendor, noteBackend, relayedAdapter, requestAdapterOnce, softwareAdapter } from "../telemetry/capabilities.js";
 
 const gpuCache = new WeakMap();
 const HF = "https://huggingface.co/onnx-community/";
@@ -10,7 +12,6 @@ const SMALL = "onnx/model_quantized.onnx";
 const FULL = "onnx/model.onnx";
 const CACHE = "transformers-cache";
 const MOBILE = /Android|iPhone|iPad|iPod/;
-const FALSE = Promise.resolve(false);
 const QUOTA = "QuotaExceededError";
 const connMsg = s => s + " Check your connection and try again.";
 const localMsg = s => "The local " + s;
@@ -44,27 +45,20 @@ export const failureCode = err => safe(() => {
   if (code === "fetch_failed" && err?.name === "VoiceLoadError" && classifyError({ message: err.message }) === "unknown") return "unknown";
   return code;
 }) || "unknown";
-const VENDORS = [[/apple/, "apple"], [/nvidia/, "nvidia"], [/\bamd\b|\bati\b|advanced micro/, "amd"], [/intel/, "intel"],
-  [/qualcomm|adreno/, "qualcomm"], [/\barm\b|mali/, "arm"], [/imagination|img-tec|powervr/, "imagination"],
-  [/google|swiftshader/, "google"], [/microsoft|\bwarp\b/, "microsoft"]];
 // Bucket adapter.info.vendor into GPU_VENDORS. Never the raw string.
-export function gpuVendor(info) {
-  const v = String(info?.vendor || "").toLowerCase();
-  for (const [re, label] of VENDORS) if (re.test(v)) return label;
-  return "other";
-}
+export { gpuVendor };
 let vendor;
 let webgpuNoted = false;
 // A device that could use WebGPU but cannot. Record the expected CPU/WASM
 // fallback once per page as `model_load:fallback` (never `td_error`, so
 // capability fallbacks do not alert Sentry), relayed outward from the speech
-// frame when running inside one.
-function noteWebGPU(code, message, raw, sink) {
+// frame when running inside one. `who` names the tool and model that asked.
+function noteWebGPU(code, message, raw, sink, who = {}) {
   if (webgpuNoted) return;
   webgpuNoted = true;
   const err = raw ?? { name: "NotSupportedError", message, code };
   const fields = {
-    model_id: "kokoro",
+    model_id: MODEL_IDS.includes(who.model_id) ? who.model_id : "other",
     backend: "wasm",
     fallback: true,
     err_name: errorName(err),
@@ -73,7 +67,7 @@ function noteWebGPU(code, message, raw, sink) {
   };
   safe(() => sink
     ? sink(fields)
-    : metric("model_load", "fallback", { tool: "voice", ...fields }));
+    : metric("model_load", "fallback", { ...(who.tool && { tool: who.tool }), ...fields }));
 }
 
 // Extra workers for the rest of a long clip. Desktop-class
@@ -84,34 +78,29 @@ export const helperCount = (left, n = navigator) =>
 
 // Q8 Moonshine measured faster on WASM. The voice player can use a hardware
 // adapter on iPhone. Keep restricted frames and other mobile devices on CPU.
-function supportsFastVoice(allowIPhoneGPU, sink) {
+// Resolves {gpu, reason}: reason is a CPU_REASONS label when gpu is false.
+// The adapter request is shared with the page's capability report
+// (src/telemetry/capabilities.js), so the page never asks twice.
+function voiceBackend(allowIPhoneGPU, sink, who) {
   const n = navigator, gpu = n.gpu;
-  const policy = deferVoiceDownload() ||
-      (n.deviceMemory && n.deviceMemory < 8) ||
-      (MOBILE.test(n.userAgent) && !(allowIPhoneGPU && /iPhone/.test(n.userAgent))) ||
-      (n.platform === "MacIntel" && n.maxTouchPoints > 1);
+  const policy = cpuPolicyReason(n, { allowIPhoneGPU });
   if (!gpu) {
     vendor ??= "none";
-    if (!policy) noteWebGPU("webgpu_unavailable", "WebGPU unavailable", null, sink);
+    if (!policy) noteWebGPU("webgpu_unavailable", "WebGPU unavailable", null, sink?.fallback, who);
+    return Promise.resolve({ gpu: false, reason: policy || "no_webgpu" });
   }
-  if (!gpu || policy) return FALSE;
+  if (policy) return Promise.resolve({ gpu: false, reason: policy });
   return gpuCache.get(gpu) ?? gpuCache.set(gpu, (async () => {
-    let timer;
     try {
-      const adapter = await Promise.race([
-        gpu.requestAdapter(),
-        new Promise(r => { timer = later(r, 1500); }),
-      ]);
-      const software = !!adapter && !!(adapter.info?.isFallbackAdapter || adapter.isFallbackAdapter);
+      const { adapter, probe } = await requestAdapterOnce(gpu, { ...who, sink: sink?.capability });
+      const software = softwareAdapter(adapter);
       if (adapter) vendor = safe(() => gpuVendor(adapter.info)) || "other";
       if (!adapter || software) noteWebGPU("webgpu_no_adapter",
-        software ? "Only a fallback WebGPU adapter" : adapter === null ? "No WebGPU adapter" : "WebGPU adapter request timed out", null, sink);
-      return !!adapter && !software;
+        software ? "Only a fallback WebGPU adapter" : probe === "null" ? "No WebGPU adapter" : "WebGPU adapter request timed out", null, sink?.fallback, who);
+      return !!adapter && !software ? { gpu: true } : { gpu: false, reason: "no_adapter" };
     } catch (error) {
-      noteWebGPU(null, null, error, sink);
-      return false;
-    } finally {
-      clear(timer);
+      noteWebGPU(null, null, error, sink?.fallback, who);
+      return { gpu: false, reason: "no_adapter" };
     }
   })()).get(gpu);
 }
@@ -208,6 +197,15 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   const modelOf = input => MODEL_IDS.includes(modelId) ? modelId
     : voice ? (input?.quick ? "kitten" : "kokoro") : kind === "transcribe" ? "moonshine" : "other";
   const backendOf = (gpu, input) => gpu && !input?.quick ? "webgpu" : "wasm";
+  // Which pinned file, weights and library a load uses (engine-runtime.js:
+  // Kokoro FP32 on the GPU and Q8 on the CPU through kokoro-js, Moonshine Q8
+  // through Transformers; kitten.js for quick voices).
+  const labelsOf = (input, gpu) => safe(() => {
+    const model = modelOf(input);
+    return model === "kokoro" ? modelLabels("Kokoro-82M-v1.0-ONNX", gpu ? "fp32" : "q8", "kokoro-js@1.2.1")
+      : model === "moonshine" ? modelLabels("moonshine-tiny-ONNX", "q8", "@huggingface/transformers@4.3.2")
+      : model === "kitten" ? modelLabels(null, null, "onnxruntime-web@1.22.0") : {};
+  }) || {};
   const note = message => safe(() => relay(message));
   function report(stage, error, fields) {
     safe(() => relay
@@ -216,9 +214,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         code: failureCode(error), status: errorStatus(error), msg: scrubMessage(error?.message) } })
       : reportError(stage, error, withTool(fields)));
   }
-  function timer(model_id, backend, attempt) {
+  function timer(model_id, backend, attempt, labels) {
     if (!relay) {
-      const t = modelTimer(model_id, { backend, attempt });
+      const t = modelTimer(model_id, { backend, attempt, ...labels });
       return { mark: (stage, extra) => t.mark(stage, withTool(extra)), done: extra => t.done(withTool(extra)),
         fail: (error, stage, extra) => t.fail(error, stage, withTool(extra)) };
     }
@@ -231,7 +229,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     safe(() => {
       if (ready) return void (load = null);
       if (!timing || !timed || load) return;
-      load = timer(modelOf(input), backendOf(gpu, input), attemptNo);
+      load = timer(modelOf(input), backendOf(gpu, input), attemptNo, labelsOf(input, gpu));
       loadReady = false;
       phase = "model_fetch";
       started = !frame && !input?.quick;
@@ -243,6 +241,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       phase = "model_infer";
       if (!load || loadReady) return;
       loadReady = true;
+      if (extra?.compact === "used") extra = { ...extra, model_variant: "compact" };
       load.done(extra);
     });
   }
@@ -278,12 +277,23 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       const extra = {};
       for (const k of ["backend", "attempt", "bytes_mb", "cache", "fallback"]) if (f[k] !== undefined) extra[k] = f[k];
       if (ASSET_KINDS.includes(f.asset)) extra.asset = f.asset;
+      if (f.mirror_fallback === true) extra.mirror_fallback = true;
+      if (FALLBACK_REASONS.includes(f.fallback_reason)) extra.fallback_reason = f.fallback_reason;
       // A relay frame's ready note names the file that served the model.
       if (COMPACT_OUTCOMES.includes(f.compact)) extra.compact = f.compact;
-      if (typeof f.backend === "string" && !relay) setBackend(f.backend, GPU_VENDORS.includes(f.gpu_vendor) ? f.gpu_vendor : undefined);
+      // A frame's note settles the backend, and with it the weight file.
+      if (typeof f.backend === "string") Object.assign(extra, labelsOf(input, f.backend === "webgpu"));
+      if (typeof f.backend === "string" && !relay) setBackend(f.backend, GPU_VENDORS.includes(f.gpu_vendor) ? f.gpu_vendor : undefined, toolName);
       const e = data.err && typeof data.err === "object" ? data.err : null;
       const error = e && { name: typeof e.name === "string" ? e.name : "Error", message: typeof e.msg === "string" ? e.msg : "",
         code: e.code, status: e.status };
+      // A frame's adapter summary and backend choice, under this engine's tool.
+      if (data.kind === "capability") {
+        const named = { ...f, ...(toolName && { tool: toolName }) };
+        if (data.stage === "backend") noteBackend(named);
+        else if (data.stage === "adapter") relayedAdapter(named);
+        return;
+      }
       if (data.kind === "model_load" && MODEL_STAGES.includes(data.stage)) {
         if (data.stage === "fetch_done" || data.stage === "session_created") phase = "model_session";
         if (data.stage === "ready") return void loaded(extra);
@@ -393,6 +403,11 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
           const extra = {};
           if (event.transfer_kb > 0) extra.cache = false;
           if (COMPACT_OUTCOMES.includes(event.compact)) extra.compact = servedBy = event.compact;
+          // A download host failed and the backup served the file: say why.
+          if (event.mirror_fallback === true) {
+            extra.mirror_fallback = true;
+            extra.fallback_reason = FALLBACK_REASONS.includes(event.fallback_reason) ? event.fallback_reason : "other";
+          }
           loaded(Object.keys(extra).length ? extra : undefined);
         }
         // Opaque iPhone cards without Web Crypto use native fetch integrity.
@@ -489,15 +504,35 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   }
 
   let generation = 0;
-  let capability;
+  let capability, decision, cpuWhy, smallChosen = false;
   // A load started by preload() before its job's audio was ready. run() takes
   // over its progress, including the ready event if the load already finished.
   let listener, loadedEvent, preloadError;
   // In a relay frame the missing-WebGPU note travels as a model_load fallback
   // (the engine runs on the CPU instead), so the outer engine records it on
   // its own and never as an error or failure of the load in progress.
-  const canAccelerate = () => capability ??= voice ? supportsFastVoice(allowIPhoneGPU && !frame,
-    relay ? fields => note({ type: "td", kind: "model_load", stage: "fallback", fields }) : undefined) : FALSE;
+  // Its adapter summary and backend choice travel as capability notes.
+  const capabilityNote = stage => fields => note({ type: "td", kind: "capability", stage, fields });
+  const decide = () => decision ??= voice
+    ? voiceBackend(allowIPhoneGPU && !frame, relay ? {
+      fallback: fields => note({ type: "td", kind: "model_load", stage: "fallback", fields }),
+      capability: capabilityNote("adapter"),
+    } : undefined, withTool({ model_id: modelOf() }))
+    // Q8 Moonshine measured faster on WASM, so speech never asks for a GPU.
+    : Promise.resolve({ gpu: false, reason: "cpu_only" });
+  const canAccelerate = () => capability ??= decide().then(d => { cpuWhy = d.reason; return d.gpu; });
+  // Record where this run's model goes and why the CPU when it does, once
+  // per tool, model and backend per page. A frame reports its own choice.
+  function chosen(input, gpuFailed = false) {
+    safe(() => {
+      if (frame) return;
+      const backend = backendOf(useGPU, input);
+      const cpu_reason = backend === "webgpu" ? undefined : gpuFailed ? "gpu_failed"
+        : !voice || input?.quick ? "cpu_only" : smallChosen ? "small_model" : cpuWhy || "policy_other";
+      noteBackend(withTool({ model_id: modelOf(input), backend, cpu_reason, ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }) }),
+        relay ? capabilityNote("backend") : undefined);
+    });
+  }
   const cancel = () => {
     generation++;
     warming = listener = loadedEvent = preloadError = null;
@@ -509,6 +544,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       cancel();
       reset();
       useGPU = small ? false : undefined;
+      smallChosen = !!small;
     },
     get ready() { return ready; },
     get compact() { return ready ? servedBy : undefined; },
@@ -602,7 +638,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (pending) throw err(busy);
         useGPU = supported;
       }
-      if (!frame && !relay) safe(() => setBackend(backendOf(useGPU, input), vendor));
+      if (!frame && !relay) safe(() => setBackend(backendOf(useGPU, input), vendor, toolName));
+      chosen(input);
       if (!ready) tell("loading");
       try {
         return await attempt(input, useGPU, onProgress, 1, useGPU);
@@ -612,11 +649,13 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (!retriesOnCpu(e)) throw e;
         useGPU = false;
         safe(() => {
-          if (!frame && !relay) setBackend("wasm", vendor);
+          if (!frame && !relay) setBackend("wasm", vendor, toolName);
           if (!timing) return;
-          if (!load || loadReady) { load = timer(modelOf(input), "wasm", 2); loadReady = false; }
-          load.mark("fallback", { backend: "wasm", attempt: 2, fallback: true });
+          if (!load || loadReady) { load = timer(modelOf(input), "wasm", 2, labelsOf(input, false)); loadReady = false; }
+          load.mark("fallback", { backend: "wasm", attempt: 2, fallback: true, ...labelsOf(input, false),
+            fallback_reason: gpuReason(failureCode(originals.get(e) ?? e), e?.stage === "model_infer") });
         });
+        chosen(input, true);
         tell("fallback");
         return attempt(input, false, onProgress, 2);
       }

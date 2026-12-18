@@ -273,3 +273,23 @@ test("@telemetry @transcribe a transcript run after Voice reports its own CPU ba
   for (const e of run) expect(e, e.event).toMatchObject({ backend: "wasm", run: run[0].run });
   verify(events, "panel");
 });
+
+test("@telemetry @voice one capability snapshot per page, and Voice says where it ran and why", async ({ page }) => {
+  const events = await capture(page);
+  await page.addInitScript(() => localStorage.setItem("td-metrics-v1", "on"));
+  await page.goto("/voice");
+  await expect(page.locator("#v-playBtn")).toBeVisible();
+  await expect.poll(() => events.some(e => e.event === "capability" && e.action === "snapshot"), { timeout: 15000 }).toBe(true);
+  await page.locator("#v-playBtn").click();
+  await expect.poll(() => events.some(e => e.event === "capability" && e.action === "backend"), { timeout: 120000 }).toBe(true);
+  const snapshots = events.filter(e => e.event === "capability" && e.action === "snapshot");
+  expect(snapshots).toHaveLength(1);
+  expect(snapshots[0]).toMatchObject({ wasm_simd: true, rec_audio: true, rec_webm: true, canvas_stream: true });
+  expect(["lt1g", "1g", "10g", "100g", undefined]).toContain(snapshots[0].storage_band);
+  const [choice] = events.filter(e => e.event === "capability" && e.action === "backend");
+  expect(choice).toMatchObject({ tool: "voice", model_id: "kokoro" });
+  if (choice.backend !== "webgpu") expect(typeof choice.cpu_reason).toBe("string");
+  // Voice asks for an adapter only when policy allows the GPU, and at most once.
+  expect(events.filter(e => e.event === "capability" && e.action === "adapter").length).toBeLessThanOrEqual(1);
+  verify(events, "web");
+});

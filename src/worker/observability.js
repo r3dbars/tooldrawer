@@ -5,9 +5,18 @@ import { TOOLS_CATALOG } from "./catalog.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
   HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
+  FALLBACK_REASONS,
+  CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS,
 } from "../telemetry/vocab.js";
+import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
+import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
-import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
+import { BASIC_FIELD_SET, BASIC_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
+import { validQaRun } from "../telemetry/qa-run.js";
+
+// The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
+// by the router only on audit traffic. Never present on real traffic.
+export const auditRun = env => env?.PROBE === "audit" && validQaRun(env.PROBE_RUN) ? env.PROBE_RUN : undefined;
 
 const live = TOOLS_CATALOG.filter((t) => t.status === "live");
 const ids = new Set(["home", ...live.map((t) => t.id)]);
@@ -271,6 +280,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
         first,
         env.PROBE === "audit" ? "audit-" + rel : rel,
         batch ? "batch" : "single",
+        ...(auditRun(env) ? [auditRun(env)] : []),
       ],
       doubles: [elapsed, count, response?.status || 500],
     });
@@ -312,6 +322,7 @@ export function observeDiscovery(env, path, method, host, tool) {
         "none",
         env.PROBE === "audit" ? "audit-" + rel : rel,
         method,
+        ...(auditRun(env) ? [auditRun(env)] : []),
       ],
       doubles: [0, 0, 0],
     });
@@ -355,7 +366,7 @@ const actions = {
     "cache_clear", "cache_failed", "favorite", "unfavorite", "recent_clear",
     "tour_start", "tour_replay", "setup_host", "install_open", "library_filter",
     "tab_request", "tab_denied", "tab_missing_audio", "tab_started", "tab_failed",
-    "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "picker_cancel",
+    "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "mic_capture", "picker_cancel",
   ],
   host: [
     "connected",
@@ -375,6 +386,12 @@ const actions = {
   tool_opened: ["route", "switch", "host", "library"],
   run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "prefill", "captions"],
   run_finished: ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"],
+  // A run still active when the page was hidden or closed (action: last
+  // stage), and one the next load found unfinished and unclosed (action: how
+  // that page loaded). See src/ui/run-marker.js.
+  run_hidden: RUN_MARK_STAGES,
+  run_closed: RUN_MARK_STAGES,
+  run_interrupted: NAV_TYPES,
   export: [
     "requested",
     "browser_started",
@@ -410,6 +427,8 @@ const actions = {
   control: CONTROLS,
   // Time to first value: input to the first useful result, one per input.
   ttfv: TTFV_STAGES,
+  // Device capability bands: one snapshot, one adapter summary, backend choices.
+  capability: CAPABILITY_ACTIONS,
 };
 const options = {
   intent: intentCategories,
@@ -436,6 +455,8 @@ const options = {
   direction: ["forward","backward"],
   // Compact Kokoro weights: used, cached (served from browser storage), or why the original was downloaded.
   compact: COMPACT_OUTCOMES,
+  // Why a load switched to a backup host, file or backend. See src/telemetry/fallback.js.
+  fallback_reason: FALLBACK_REASONS,
   platform: ["mac", "windows", "ios", "android", "linux", "other"],
   surface: ["web", "panel"],
   edition: ["full", "focused"],
@@ -460,6 +481,18 @@ const options = {
   transfer: TRANSFER_KINDS,
   ttfv_stage: TTFV_STAGES,
   input_kind: INPUT_KINDS,
+  // Exactly which pinned model file, weight variant and library version ran a
+  // load. Generated labels only (src/telemetry/model-labels.js).
+  model_rev: MODEL_REV_LABELS,
+  model_variant: MODEL_VARIANTS,
+  runtime: RUNTIMES,
+  elapsed_band: ELAPSED_BANDS,
+  // td_capability bands and reasons.
+  cpu_reason: CPU_REASONS,
+  gpu_buf: GPU_LIMIT_BANDS,
+  gpu_bind: GPU_LIMIT_BANDS,
+  gpu_probe: GPU_PROBES,
+  storage_band: STORAGE_BANDS,
 };
 const binary = new Set([
   "basic",
@@ -476,6 +509,9 @@ const binary = new Set([
   "sample",
   "saveData",
   "on", "drag", "online", "webview", "debug",
+  // td_capability flags.
+  "wasm_simd", "wasm_threads", "sab", "persisted", "rec_audio", "rec_mp4", "rec_webm", "canvas_stream",
+  "gpu_adapter", "gpu_fallback", "gpu_f16", "gpu_subgroups",
 ]);
 const numeric = {
   items: 1000000, issues: 1000000, rank: 1000, words: 1000000, cues: 1000000, status: 599,
@@ -614,7 +650,7 @@ const RULE_ERR_MSG = -5;
 const fieldRules = new Map();
 // Signed, collector-only fields need a serializer entry but must not be
 // accepted as fields submitted by the browser.
-const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":']]);
+const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":'], ["qa_run", '"qa_run":']]);
 for (const [key, list] of Object.entries(options)) {
   if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
   for (const v of list) {
@@ -639,6 +675,9 @@ fieldRules.set("run", RULE_UUID);
 fieldRules.set("workflow", RULE_UUID);
 fieldRules.set("retry_of", RULE_UUID);
 fieldRules.set("call_id", RULE_CALL_ID);
+// A random ID for one model load, shared by its stages and the tool's runs.
+fieldRules.set("load", RULE_UUID);
+keyJsonPrefix.set("load", '"load":');
 // A scrubbed developer error message. Only on detailed `error` events.
 fieldRules.set("err_msg", RULE_ERR_MSG);
 // Validated upfront before the own-key loop:
@@ -674,12 +713,17 @@ function errMsgAllowed(e, value) {
 // Basic diagnostics are on by default, so the collector enforces their
 // contract (src/telemetry/basic.js) itself: a basic event loses every field
 // outside the basic list, and validEvent rejects a basic event of any other
-// type.
+// type. A basic call_id survives only as a UUID on a card's run start or
+// finish; anywhere else it is stripped like any other non-basic field.
 export function stripUnsafeFields(e) {
   if (!e || typeof e !== "object") return e;
   if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
-  if (e.basic === true)
+  if (e.basic === true) {
     for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
+    if (Object.hasOwn(e, "call_id") &&
+        (e.surface !== "panel" || !BASIC_LINK_EVENTS.includes(e.event) || !isUuidV4(e.call_id)))
+      delete e.call_id;
+  }
   return e;
 }
 
@@ -699,6 +743,7 @@ export function validEvent(e) {
     (ev === "control" && e.basic) ||
     // Defaults stay narrow even if stripUnsafeFields was skipped.
     (e.basic === true && (!basicEvent(ev, e.action) || Object.keys(e).some(k => !BASIC_FIELD_SET.has(k)))) ||
+    (e.basic === true && Object.hasOwn(e, "call_id") && !BASIC_LINK_EVENTS.includes(ev)) ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.
@@ -794,6 +839,7 @@ function buildSentryBodyTrusted(dsn, e, environment, releaseJson) {
   if (e.browser !== undefined) tags += (tags ? "," : "") + '"browser":"' + e.browser + '"';
   if (e.model !== undefined) tags += (tags ? "," : "") + '"model":"' + e.model + '"';
   if (e.client !== undefined) tags += (tags ? "," : "") + '"client":"' + e.client + '"';
+  if (e.qa_run !== undefined) tags += (tags ? "," : "") + '"qa_run":"' + e.qa_run + '"';
   return (
     '{"event_id":"' +
     event_id +
@@ -857,6 +903,7 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
       browser: e.browser,
       model: e.model,
       client: e.client,
+      qa_run: e.qa_run,
     },
   };
   return (
@@ -870,7 +917,7 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
   );
 }
 
-const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "backend", "model_id", "host_app", "platform", "browser", "app_build", "status"];
+const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "backend", "model_id", "host_app", "platform", "browser", "app_build", "status", "qa_run"];
 
 // A `td_error` event grouped by tool, stage and reason. The scrubbed message
 // goes in `extra`, never in a tag, the message or the fingerprint.
@@ -912,9 +959,33 @@ function buildSentryErrorBody(dsn, e, environment, release) {
 function sentryWorthy(e) {
   const ev = e.event;
   if (ev === "issue" || ev === "error") return true;
+  // A run the next load found unfinished: the closest signal to a tab killed for memory.
+  if (ev === "run_interrupted") return true;
   if (ev === "model_load" || ev === "control" || ev === "panel") return false;
   const act = e.action;
   return act === "failed" || act === "timeout" || act === "blocked";
+}
+
+// Delivery failures per destination and fixed class, summarised at most once a
+// minute as `td_delivery_failures` (see flushDeliveryFailures). Log lines carry
+// the destination and a status or class only, never a body, URL or message.
+export const DELIVERY_FAILURE_KINDS = ["3xx", "4xx", "5xx", "timeout", "transport", "build"];
+const deliveryFailures = new Map();
+let deliveryWindowStart = 0;
+
+function deliveryFailed(service, kind, status) {
+  try {
+    console.warn("Telemetry delivery failed", service, status === undefined ? kind : status);
+    if (!deliveryFailures.size) deliveryWindowStart = Date.now();
+    const key = (service === "sentry" ? "sentry_" : "posthog_") + kind;
+    deliveryFailures.set(key, Math.min((deliveryFailures.get(key) || 0) + 1, 1000000));
+  } catch {
+    /* Counting never changes delivery. */
+  }
+}
+
+function statusClass(status) {
+  return status >= 500 ? "5xx" : status >= 400 ? "4xx" : "3xx";
 }
 
 async function sendTelemetry(service, url, body, send) {
@@ -927,9 +998,9 @@ async function sendTelemetry(service, url, body, send) {
       redirect: "manual",
       signal: AbortSignal.timeout(3500),
     });
-    if (!r.ok) console.warn("Telemetry delivery failed", service, r.status);
+    if (!r.ok) deliveryFailed(service, statusClass(r.status), r.status);
   } catch (err) {
-    console.warn("Telemetry delivery failed", service, err?.name === "TimeoutError" ? "timeout" : "transport");
+    deliveryFailed(service, err?.name === "TimeoutError" ? "timeout" : "transport");
   }
 }
 
@@ -979,7 +1050,7 @@ export function sendPostHog(env, events, send = fetch) {
     }
     body = JSON.stringify({ api_key: token, batch });
   } catch {
-    console.warn("Telemetry delivery failed", "posthog", "transport");
+    deliveryFailed("posthog", "build");
     return RESOLVED;
   }
   return sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
@@ -1111,7 +1182,7 @@ function forwardTrusted(env, events) {
       const body = serializeTrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
       phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, fetch);
     } catch {
-      console.warn("Telemetry delivery failed", "posthog", "transport");
+      deliveryFailed("posthog", "build");
     }
   }
 
@@ -1138,7 +1209,7 @@ function forwardTrusted(env, events) {
           if (!jobs) jobs = phJob ? [phJob] : [];
           jobs.push(sendTelemetry("sentry", dsn.endpoint, body, fetch));
         } catch {
-          console.warn("Telemetry delivery failed", "sentry", "transport");
+          deliveryFailed("sentry", "build");
         }
       }
     }
@@ -1165,7 +1236,7 @@ export function forward(env, events, send = fetch) {
       const body = serializeUntrustedBatch(token, events, isAudit ? "local" : release, isAudit, auditRelease);
       phJob = sendTelemetry("posthog", region === "us" ? POSTHOG_US_URL : POSTHOG_EU_URL, body, send);
     } catch {
-      console.warn("Telemetry delivery failed", "posthog", "transport");
+      deliveryFailed("posthog", "build");
     }
   }
 
@@ -1190,7 +1261,7 @@ export function forward(env, events, send = fetch) {
           if (!jobs) jobs = phJob ? [phJob] : [];
           jobs.push(sendTelemetry("sentry", dsn.endpoint, body, send));
         } catch {
-          console.warn("Telemetry delivery failed", "sentry", "transport");
+          deliveryFailed("sentry", "build");
         }
       }
     }
@@ -1262,7 +1333,7 @@ function isAllowedCardOrigin(requestUrl, rawPanelOrigins, origin) {
 // Server-side failures and collector rejections. Fixed labels only: never a
 // URL, path, query string, header value, request body or error message.
 
-// Where a Worker exception happened. MCP routes report through mcp-analytics.
+// Where a Worker failure happened. MCP calls also report through mcp-analytics.
 export const SERVER_ROUTES = [
   "home", "page", "tool_page", "directory", "asset", "sample", "health", "discovery",
   "events", "panel_events", "youtube", "live_panel", "compare", "mcp", "other",
@@ -1281,7 +1352,7 @@ export function serverRoute(pathname) {
   if (pathname === "/mcp" || pathname === "/mcp/claude") return "mcp";
   if (pathname === "/live-api/panel") return "live_panel";
   if (pathname === "/compare-apps") return "compare";
-  if (pathname === "/health") return "health";
+  if (pathname === "/health" || pathname === "/api/status") return "health";
   if (pathname.startsWith("/examples/")) return "sample";
   if (discoveryRoutes.has(pathname) || pathname.startsWith("/.well-known/") || pathname.endsWith(".md")) return "discovery";
   if (sitePages.has(pathname)) return "page";
@@ -1293,14 +1364,45 @@ export function serverRoute(pathname) {
 
 const SERVER_EVENT_WINDOW_MS = 60000;
 const SERVER_EVENT_MAX_PER_WINDOW = 20;
-const serverErrorKeys = new Map();
-let serverWindowStart = 0;
-let serverWindowSent = 0;
+
+// One send per key per minute, at most 20 sends a minute, per isolate. Returns
+// the repeats folded in since the key last sent, or -1 to stay quiet.
+function makeThrottle() {
+  return { keys: new Map(), windowStart: 0, sent: 0 };
+}
+function throttle(t, key, now) {
+  if (now - t.windowStart >= SERVER_EVENT_WINDOW_MS) {
+    t.windowStart = now;
+    t.sent = 0;
+  }
+  let slot = t.keys.get(key);
+  if (slot && now - slot.last < SERVER_EVENT_WINDOW_MS) {
+    slot.repeats = Math.min(slot.repeats + 1, 1000000);
+    return -1;
+  }
+  if (t.sent >= SERVER_EVENT_MAX_PER_WINDOW) {
+    if (slot) slot.repeats = Math.min(slot.repeats + 1, 1000000);
+    return -1;
+  }
+  if (!slot) {
+    if (t.keys.size >= 64) t.keys.clear();
+    slot = { last: 0, repeats: 0 };
+    t.keys.set(key, slot);
+  }
+  const repeats = slot.repeats;
+  slot.last = now;
+  slot.repeats = 0;
+  t.sent++;
+  return repeats;
+}
+const serverPostHogThrottle = makeThrottle();
+const serverSentryThrottle = makeThrottle();
 
 function phRelease(env) {
   const isAudit = env.PROBE === "audit";
   const props = { release: isAudit ? "local" : env.RELEASE_SHA || "local" };
   if (isAudit && env.RELEASE_SHA !== undefined) props.audit_release = env.RELEASE_SHA;
+  if (auditRun(env)) props.qa_run = auditRun(env);
   return props;
 }
 
@@ -1327,6 +1429,40 @@ function serverPostHogOn(env) {
     Boolean(env.POSTHOG_PROJECT_TOKEN) && (env.POSTHOG_REGION === "us" || env.POSTHOG_REGION === "eu");
 }
 
+// Worker failures go to Sentry only when a release switch is on, so a local
+// `wrangler dev` with secrets stays quiet. Smoke probes never send.
+function serverSentryOn(env) {
+  return (env.APP_METRICS === "on" || env.MCP_POSTHOG === "on" || env.MCP_METRICS === "on") &&
+    typeof env.SENTRY_DSN === "string" && env.SENTRY_DSN !== "" && env.PROBE !== "smoke";
+}
+
+// A Sentry envelope for a Worker-side event. Every value is a fixed label or a
+// number: no URL, path, query, header, body or error message.
+function serverSentryBody(env, message, level, fingerprint, tags, extra) {
+  const dsn = parseSentryDsn(env.SENTRY_DSN);
+  if (!dsn) return;
+  const isAudit = env.PROBE === "audit";
+  const event_id = stripHyphens(crypto.randomUUID());
+  const item = {
+    event_id,
+    platform: "javascript",
+    logger: "worker",
+    timestamp: Date.now() / 1000,
+    level,
+    environment: isAudit ? "audit" : env.RELEASE_SHA ? "production" : "development",
+    release: env.RELEASE_SHA || "local",
+    message,
+    fingerprint,
+    tags: { runtime: "worker", ...tags },
+    extra,
+  };
+  return '{"event_id":"' + event_id + '","dsn":' + dsn.hrefJson + '}\n{"type":"event"}\n' + JSON.stringify(item) + "\n";
+}
+
+function sendServerSentry(env, ctx, body) {
+  if (body) keep(ctx, sendTelemetry("sentry", parseSentryDsn(env.SENTRY_DSN).endpoint, body, fetch));
+}
+
 function keep(ctx, job) {
   try {
     if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(job);
@@ -1335,57 +1471,115 @@ function keep(ctx, job) {
   }
 }
 
-// Record one Worker exception on a non-MCP route. Cloudflare Analytics Engine
-// gets every occurrence (sampled by Cloudflare); PostHog gets at most one per
-// route, name, code and status per minute per isolate, carrying how many
-// repeats were folded in, and at most 20 events per minute per isolate.
-export function observeServerError(env, ctx, route, err, status = 500) {
+// Record one Worker failure: an exception (`kind` "thrown") or a 5xx a route
+// returned (`kind` "returned", no error, err_name "none"). Cloudflare Analytics
+// Engine gets every occurrence (sampled by Cloudflare). PostHog and Sentry each
+// get at most one per route, name, code and status per minute per isolate,
+// carrying how many repeats were folded in, and at most 20 a minute per
+// isolate. MCP calls are already recorded per call in Analytics Engine and
+// PostHog, so an MCP failure goes to Sentry only.
+export function observeServerError(env, ctx, route, err, status = 500, kind = "thrown") {
   if (!env || env.PROBE === "smoke") return;
   try {
     const r = SERVER_ROUTE_SET.has(route) ? route : "other";
-    const err_name = errorName(err);
-    const err_code = classifyError(err);
+    const returned = kind === "returned";
     const s = Number.isInteger(status) && status >= 100 && status <= 599 ? status : 500;
+    const err_name = returned ? "none" : errorName(err);
+    const err_code = returned ? classifyError({ status: s }) : classifyError(err);
     const usage = env.MCP_USAGE;
-    if (env.MCP_METRICS === "on" && usage) {
+    if (r !== "mcp" && env.MCP_METRICS === "on" && usage) {
       const rel = env.RELEASE_SHA || "local";
       usage.writeDataPoint({
         indexes: ["server"],
         blobs: ["server_error", r, "none", err_code, err_name, "none", "none", "none",
-          env.PROBE === "audit" ? "audit-" + rel : rel, "error"],
+          env.PROBE === "audit" ? "audit-" + rel : rel, "error", ...(auditRun(env) ? [auditRun(env)] : [])],
         doubles: [0, 0, s],
       });
     }
-    if (!serverPostHogOn(env)) return;
     const now = Date.now();
-    if (now - serverWindowStart >= SERVER_EVENT_WINDOW_MS) {
-      serverWindowStart = now;
-      serverWindowSent = 0;
-    }
     const key = (env.PROBE === "audit" ? "a|" : "p|") + r + "|" + err_name + "|" + err_code + "|" + s;
-    let slot = serverErrorKeys.get(key);
-    if (slot && now - slot.last < SERVER_EVENT_WINDOW_MS) {
-      slot.repeats = Math.min(slot.repeats + 1, 1000000);
-      return;
+    if (r !== "mcp" && serverPostHogOn(env)) {
+      const repeats = throttle(serverPostHogThrottle, key, now);
+      if (repeats >= 0) {
+        keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
+          route: r, err_name, err_code, status: s, repeats,
+        })));
+      }
     }
-    if (serverWindowSent >= SERVER_EVENT_MAX_PER_WINDOW) {
-      if (slot) slot.repeats = Math.min(slot.repeats + 1, 1000000);
-      return;
+    if (serverSentryOn(env)) {
+      const repeats = throttle(serverSentryThrottle, key, now);
+      if (repeats >= 0) {
+        sendServerSentry(env, ctx, serverSentryBody(env,
+          "td_server_error " + r + " " + err_name + " " + s, "error",
+          [r, err_name, String(s)],
+          { route: r, err_name, err_code, status: String(s), kind: returned ? "returned" : "thrown" },
+          { repeats }));
+      }
     }
-    if (!slot) {
-      if (serverErrorKeys.size >= 64) serverErrorKeys.clear();
-      slot = { last: 0, repeats: 0 };
-      serverErrorKeys.set(key, slot);
-    }
-    const repeats = slot.repeats;
-    slot.last = now;
-    slot.repeats = 0;
-    serverWindowSent++;
-    keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_server_error", {
-      route: r, err_name, err_code, status: s, repeats,
-    })));
   } catch {
     /* Failure reporting must never change the response. */
+  }
+}
+
+// A 5xx a route returned rather than threw.
+export function observeServerResponse(env, ctx, route, status) {
+  observeServerError(env, ctx, route, undefined, status, "returned");
+}
+
+// A snapshot of delivery failures not yet summarised, for tests and debugging.
+export function deliveryFailureStats() {
+  return Object.fromEntries(deliveryFailures);
+}
+
+// Send the delivery-failure summary at least a minute after its first count.
+// PostHog gets it when configured. When PostHog itself failed, Sentry gets a
+// copy too, so an outage of one destination shows up in the other. A failed
+// summary is counted again and reported next minute. Per isolate: an evicted
+// isolate loses its last counts.
+function flushDeliveryFailures(env, ctx) {
+  if (!deliveryFailures.size || env.PROBE) return;
+  const now = Date.now();
+  const elapsed = now - deliveryWindowStart;
+  if (elapsed < SERVER_EVENT_WINDOW_MS) return;
+  const props = Object.fromEntries(deliveryFailures);
+  props.window_s = Math.min(Math.round(elapsed / 1000), 86400);
+  deliveryFailures.clear();
+  try {
+    if (serverPostHogOn(env)) keep(ctx, deliverPostHogRaw(env, serverPostHogBody(env, "td_delivery_failures", props)));
+  } catch {
+    /* Never block a request. */
+  }
+  try {
+    let posthogFailed = false;
+    for (const k of Object.keys(props)) if (k.startsWith("posthog_")) posthogFailed = true;
+    if (posthogFailed && serverSentryOn(env)) {
+      sendServerSentry(env, ctx, serverSentryBody(env, "td_delivery_failures posthog", "warning",
+        ["td_delivery_failures", "posthog"], { destination: "posthog" }, props));
+    }
+  } catch {
+    /* Never block a request. */
+  }
+}
+
+// True when a per-isolate summary is waiting, so the Worker can skip the flush
+// call on the hot path.
+export function pipelineCountsPending() {
+  return deliveryFailures.size > 0 || rejectCounts.size > 0;
+}
+
+// Flush the per-isolate pipeline summaries from any request, not only from
+// collector traffic, so a quiet collector still reports. Never throws.
+export function flushPipelineCounts(env, ctx) {
+  if (!env) return;
+  try {
+    flushRejects(env, ctx);
+  } catch {
+    /* Never block a request. */
+  }
+  try {
+    flushDeliveryFailures(env, ctx);
+  } catch {
+    /* Never block a request. */
   }
 }
 
@@ -1533,21 +1727,38 @@ export async function collect(request, env, ctx, card = false) {
     // A page that learned it is an audit probe marks its events, because a report
     // sent while the page closes can lose the probe header. Like the header, the
     // mark only moves reports out of adoption counts. It is never forwarded.
-    let audit = false;
+    let audit = ticket?.audit === true;
+    // A page may also mark the QA run it belongs to. Like the probe mark it is
+    // removed before validation; the collector re-adds a checked run below.
+    const runMarks = new Map();
     for (const e of events)
-      if (e && typeof e === "object" && Object.hasOwn(e, "probe")) {
-        if (e.probe === "audit") audit = true;
-        delete e.probe;
+      if (e && typeof e === "object") {
+        if (Object.hasOwn(e, "probe")) {
+          if (e.probe === "audit") audit = true;
+          delete e.probe;
+        }
+        if (Object.hasOwn(e, "qa_run")) {
+          runMarks.set(e, e.qa_run);
+          delete e.qa_run;
+        }
       }
     if (audit && !env.PROBE) env = Object.assign(Object.create(env), { PROBE: "audit" });
+    // A QA run id rides only on audit traffic. The signed ticket wins, then the
+    // request header, then the page's mark. A run id on real traffic, or a
+    // malformed one, is refused: the request with the header, or the marked event.
+    const runHeader = request.headers.get("X-ToolDrawer-QA-Run");
+    const probed = audit || !!env.PROBE;
+    if (runHeader !== null && (!probed || !validQaRun(runHeader))) return reject(env, ctx, card, "schema", 400, headers);
+    const batchRun = env.PROBE === "audit" ? ticket?.qa_run || runHeader || undefined : undefined;
     const accepted = [];
     let stripped = 0, basicStripped = 0;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
       // Basic card diagnostics need a signed ticket. Basic website events come
       // only from the same origin, like detailed ones.
+      const mark = runMarks.get(e);
       if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) &&
-          (e.basic !== true || !panel || card)) {
+          (e.basic !== true || !panel || card) && (mark === undefined || (probed && validQaRun(mark)))) {
         const hadMsg = Object.hasOwn(e, "err_msg"), before = Object.keys(e).length;
         stripUnsafeFields(e);
         const lostMsg = hadMsg && !Object.hasOwn(e, "err_msg");
@@ -1556,6 +1767,9 @@ export async function collect(request, env, ctx, card = false) {
         if (validEvent(e)) {
           // Collector-only field. Never trust a family supplied by the panel.
           if (ticket?.family) e.mcp_family = ticket.family;
+          // Collector-only too: the run is set here, from audit traffic only.
+          const run = env.PROBE === "audit" ? batchRun || mark : undefined;
+          if (run) e.qa_run = run;
           accepted.push(e);
         }
       }
@@ -1574,6 +1788,10 @@ export async function collect(request, env, ctx, card = false) {
     if (env.PROBE === "audit") {
       headers["Access-Control-Expose-Headers"] += ", X-ToolDrawer-Probe";
       headers["X-ToolDrawer-Probe"] = "audit";
+      if (batchRun) {
+        headers["Access-Control-Expose-Headers"] += ", X-ToolDrawer-QA-Run";
+        headers["X-ToolDrawer-QA-Run"] = batchRun;
+      }
     }
     ctx.waitUntil(schemaStringsSafe ? forwardTrusted(env, accepted) : forward(env, accepted));
     try {
@@ -1581,7 +1799,12 @@ export async function collect(request, env, ctx, card = false) {
     } catch {
       /* Never block a report. */
     }
-    return new Response(null, { status: 202, headers });
+    // HTTP 202 is not a null-body status; return a minimal JSON body instead of
+    // an empty 0-byte body so Chromium (issue 371021302) does not emit spurious
+    // Network.loadingFailed / net::ERR_ABORTED on empty Cache-Control: no-store
+    // 202 responses. The client drains the body to EOF with arrayBuffer().
+    headers["Content-Type"] = "application/json";
+    return new Response("{}", { status: 202, headers });
   } catch {
     return reject(env, ctx, card, "schema", 400, headers);
   }

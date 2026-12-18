@@ -18,7 +18,7 @@ import { readFile } from "node:fs/promises";
 // real /mcp, and reports go to the real collectors.
 const PROD = process.env.E2E_PROD === "1";
 const PROD_BASE = "https://tooldrawer.app";
-const AUDIT = { "X-ToolDrawer-Probe": "audit" };
+const AUDIT = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": process.env.QA_RUN };
 if (PROD) test.use({ baseURL: PROD_BASE });
 
 // Never sent: the file name, the search words, or the extension.
@@ -246,7 +246,7 @@ async function record(page) {
           // The simulated card is a ChatGPT one: send its sandbox origin, which the
           // card collector accepts with a ticket.
           const card = /\/api\/panel-events$/.test(req.url()) ? { origin: "https://tooldrawer-app.web-sandbox.oaiusercontent.com" } : {};
-          const res = await route.fetch({ headers: { ...req.headers(), ...card, "x-tooldrawer-probe": "audit" } });
+          const res = await route.fetch({ headers: { ...req.headers(), ...card, "x-tooldrawer-probe": "audit", "x-tooldrawer-qa-run": process.env.QA_RUN } });
           report.status = res.status();
           report.accepted = Number(res.headers()["x-accepted-events"] ?? 0);
           return await route.fulfill({ response: res });
@@ -310,7 +310,8 @@ async function card(page, request, id, mcpName) {
       const { method, params, id } = event.data;
       window.methods.push(method);
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
-      if (method === "ui/update-model-context") window.sent.push(params);
+      // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (method === "ui/open-link") window.opened.push(params.url);
       if (id == null) return;
       const result = method === "ui/initialize" ? {

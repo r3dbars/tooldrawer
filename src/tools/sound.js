@@ -14,6 +14,7 @@ import { recordCaptions } from "./video.js";
 import { watchPlayback } from "./playback.js";
 import { shortenPauses } from "./pauses.js";
 import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
+import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
 import { actionKey } from "../ui/components/controls.js";
 
@@ -162,11 +163,13 @@ export async function mono(file, rate) {
     throw reported(error);
   }
 }
+// firstDenoise: the fresh load's ID until its first frame is timed.
 let noiseModel, firstDenoise = false;
+const DENOISE_LABELS = modelLabels(null, null, "@shiguredo/rnnoise-wasm@2025.1.5");
 // The module fetch is the download; Rnnoise.load() compiles and starts the bundled Wasm.
 async function loadNoiseModel() {
   const url = "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js";
-  const timer = modelTimer("denoise", { backend: "wasm" });
+  const timer = modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS });
   let stage = "model_fetch";
   try {
     timer.mark("start", { tool: CLEAN });
@@ -177,7 +180,7 @@ async function loadNoiseModel() {
     const model = await Rnnoise.load();
     timer.mark("session_created");
     timer.done();
-    firstDenoise = true;
+    firstDenoise = timer.load || true;
     return model;
   } catch (error) {
     timer.fail(error, stage, { tool: CLEAN });
@@ -203,7 +206,8 @@ async function denoise(ctx, pcm, model) {
   // thread with the page around it (a scroll, a story), which must not stall while it works.
   let slice = performance.now();
   // Time the first frame after a fresh load on its own, apart from decoding the file.
-  let first = firstDenoise ? modelTimer("denoise", { backend: "wasm" }) : null;
+  let first = firstDenoise ? modelTimer("denoise", { backend: "wasm", ...DENOISE_LABELS,
+    load: typeof firstDenoise === "string" ? firstDenoise : undefined }) : null;
   firstDenoise = false;
   try {
     // Pinned Shiguredo 2025.1.5 delays speech by 960 samples at 48 kHz.

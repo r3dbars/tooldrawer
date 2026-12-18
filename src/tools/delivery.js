@@ -1,8 +1,10 @@
 // Serialized into dedicated workers. Keep the libraries' original Cache Storage
 // keys, so switching hosts never invalidates previously downloaded models.
 // Optional stats accumulate download_ms (network wait), verify_ms, transfer_kb
-// and mirror_fallback across downloads. A file with a compact entry also sets
-// stats.compact to "used" or the reason it fell back to the original file.
+// and mirror_fallback across downloads. A host switch also sets
+// stats.fallback_reason to why the first one happened (a FALLBACK_REASONS
+// value). A file with a compact entry also sets stats.compact to "used" or the
+// reason it fell back to the original file.
 // decode is the compact decoder, or a string naming why compact files are off.
 export function installDelivery(lock, scope, stats, fromCache, decode) {
   let storage;
@@ -263,6 +265,18 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     }
   }
 
+  // Why a host failed, as a FALLBACK_REASONS label (src/telemetry/fallback.js
+  // mirrorReason gives the same answers). Reads only status, code and name.
+  function hostFailure(error) {
+    const status = Number.isInteger(error?.status) ? error.status : 0, code = error?.code;
+    if (status >= 500) return "mirror_http_5xx";
+    if (status >= 400) return "mirror_http_4xx";
+    if (code === "hash_mismatch" || code === "size_mismatch" || code === "truncated") return code;
+    if (code === "timeout" || error?.name === "AbortError" || error?.name === "TimeoutError") return "mirror_timeout";
+    if (error?.name === "TypeError" || error?.name === "NetworkError") return "mirror_network";
+    return "other";
+  }
+
   async function transfer(file, targets, reuse) {
     for (const target of targets) {
       const controller = new AbortController();
@@ -287,7 +301,10 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
       } catch (error) {
         controller.abort();
         if (target === targets[targets.length - 1]) throw error;
-        if (stats) stats.mirror_fallback = true;
+        if (stats) {
+          stats.mirror_fallback = true;
+          stats.fallback_reason ??= hostFailure(error);
+        }
       } finally {
         clearTimeout(timeout);
       }

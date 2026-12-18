@@ -138,6 +138,11 @@ export function plan(o) {
   }
 
   add("src/worker/observability.js", "after", "  check: [\n", `    ${q(o.snake + "_results")},\n`, "quality check name");
+  files.push({ file: `scripts/bench/references/${o.id}.json`, content: t.referenceStub(o), why: "quality metric reference stub" });
+  add("scripts/bench/tool-metrics.mjs", "after", "export const TOOL_METRICS = {\n",
+    `  // ${todo}: build the reference fixture, add a bench task in scripts/bench/run.mjs, then set tasks and thresholds.
+  ${q(o.id)}: { todo: true, tasks: [], reference: ${q("scripts/bench/references/" + o.id + ".json")}, thresholds: {} },
+`, "quality metric slot");
   add("src/ui/atelier/icons.json", "after", "{\n", `  ${q(o.id)}: ${q(t.atelierIcon)},\n`, "site search icon stub");
   add("tests/catalog.test.mjs", "before", "};\n\ntest(\"each live tool has one direct MCP call",
     `  ${o.snake}: ${q(o.id)},\n`, "catalog calls");

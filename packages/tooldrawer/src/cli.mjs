@@ -1,4 +1,4 @@
-import { measure } from "./core/diagnostics.mjs";
+import { deliveryFields, measure, noteFailure, trackDelivery } from "./core/diagnostics.mjs";
 import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
@@ -219,6 +219,7 @@ function mainHelpText() {
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
     "  cache         Prepare verified models for offline use, inspect or clear the cache",
+    "  doctor        Check Node, the cache, model files and the model host",
     "  help [cmd]    Show general help or help for a specific command",
     "",
     "Global Options:",
@@ -423,6 +424,23 @@ const COMMAND_HELP = {
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
   ].join("\n"),
+
+  doctor: [
+    "Usage: tooldrawer doctor [--json] [--offline] [--site <url>]",
+    "",
+    "Check that this machine can run the local tools: Node version, OS and CPU,",
+    "a writable model cache, free disk, verified model files per tool, the model",
+    "host, and whether the site's /api/status pins the same models as this CLI.",
+    "Read-only: it never downloads models or reads your files.",
+    "",
+    "Options:",
+    "  --offline     Skip the model host and site checks",
+    "  --site <url>  Site to compare with (default: TOOLDRAWER_SITE or https://tooldrawer.app)",
+    "  --json        Emit the report as JSON only to stdout",
+    "",
+    "Exit codes: 0 ready (warnings allowed), 1 cache not writable, 3 model host",
+    "unreachable with models missing, 4 Node too old.",
+  ].join("\n"),
 };
 
 function formatHumanList() {
@@ -441,7 +459,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
   const first = String(argv?.[0] ?? "").toLowerCase();
   const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
   const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
-  const run = () => executeCli(argv, io);
+  const run = () => trackDelivery(() => executeCli(argv, io));
   return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
 }
 
@@ -635,7 +653,7 @@ async function executeCli(argv, io) {
           const info = await prepareCache(target.cliName, {
             voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
           });
-          writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info }) :
+          writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info, ...deliveryFields() }) :
             `Ready for offline use — ${info.tool}${info.voice ? " (" + info.voice + ")" : ""}. Verified ${info.hashes.length} model files.`);
           return EXIT_CODES.OK;
         }
@@ -695,6 +713,40 @@ async function executeCli(argv, io) {
             ? `Did you mean \`tooldrawer cache prepare ${prepareTarget.cliName}\`?`
             : "Use `tooldrawer cache status`, `tooldrawer cache clear` or `tooldrawer cache prepare <tool>`.",
         );
+      }
+
+      case "doctor": {
+        const { values } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: false,
+          options: {
+            offline: { type: "boolean" },
+            site: { type: "string" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.doctor);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const { runDoctor, formatDoctor, resolveSite } = await import("./core/doctor.mjs");
+        const site = resolveSite(values.site ?? process.env.TOOLDRAWER_SITE);
+        const report = await runDoctor({ ...io.doctor, offline: Boolean(values.offline), site, version: VERSION });
+        if (jsonMode) {
+          const failed = report.problems.find((p) => p.status === "fail");
+          const error = failed
+            ? { error: { code: failed.check === "node" ? "unsupported" : failed.check === "network" ? "network_error" : "error",
+                message: failed.message, hint: failed.hint, exitCode: report.exitCode } }
+            : {};
+          writeOut(JSON.stringify({ ...report, ...error }));
+        } else {
+          writeOut(formatDoctor(report));
+        }
+        return report.exitCode;
       }
 
       case "mcp": {
@@ -791,7 +843,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -858,7 +910,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
           writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
         } else if (format === "json") {
@@ -919,7 +971,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -982,7 +1034,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else {
           const outPath = cleaned.path ?? cleaned.outputPath ?? "";
           if (quiet) {
@@ -1040,7 +1092,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
           writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
         } else {
@@ -1114,7 +1166,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (cleaned.path || cleaned.outputPath) {
           writeOut(cleaned.path ?? cleaned.outputPath);
         } else {
@@ -1189,7 +1241,7 @@ async function executeCli(argv, io) {
 
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (values.out) {
           writeOut(cleaned.path ?? cleaned.outputPath ?? values.out);
         } else if (format === "json") {
@@ -1254,7 +1306,7 @@ async function executeCli(argv, io) {
         });
         const cleaned = sanitizeJson(result);
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else if (quiet) {
           writeOut(cleaned.path);
         } else {
@@ -1301,7 +1353,7 @@ async function executeCli(argv, io) {
         const { imageInfo } = await import("./tools/image.mjs");
         const cleaned = sanitizeJson(await imageInfo({ inputPath: positionals[0], signal }));
         if (jsonMode) {
-          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+          writeOut(JSON.stringify({ ok: true, ...cleaned, ...deliveryFields() }));
         } else {
           const lines = [
             `${cleaned.format} · ${cleaned.width}x${cleaned.height}${cleaned.pages > 1 ? ` · ${cleaned.pages} frames` : ""} · ${formatBytes(cleaned.bytes)}`,
@@ -1329,6 +1381,7 @@ async function executeCli(argv, io) {
         : err;
 
     const serialized = serializeError(normalizedErr);
+    noteFailure(normalizedErr);
     const exitCode = Number.isInteger(normalizedErr?.exitCode)
       ? normalizedErr.exitCode
       : Number.isInteger(serialized?.error?.exitCode)
@@ -1336,7 +1389,7 @@ async function executeCli(argv, io) {
         : EXIT_CODES.ERROR;
 
     if (jsonMode) {
-      writeOut(JSON.stringify(serialized));
+      writeOut(JSON.stringify({ ...serialized, ...deliveryFields({ failed: true }) }));
     } else {
       writeErr(`Error: ${serialized.error.message}`, false);
       if (serialized.error.hint) {

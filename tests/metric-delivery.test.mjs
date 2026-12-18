@@ -75,6 +75,58 @@ test("ordinary pages never send the mark and ?td_probe=0 clears it", async t => 
   assert.equal(sessionStorage.getItem("td-probe"), null);
 });
 
+test("?td_qa_run= with an audit probe puts that run on every report; it never rides without the probe", async t => {
+  const run = "r4t5y6u7i8";
+  const requests = page(t, { search: "?td_probe=audit&td_qa_run=" + run });
+  const { startMetrics, begin } = await import("../src/ui/metrics.js?qa-run-url");
+  startMetrics("app");
+  begin("voice", "script")("ready");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  const events = requests.flat();
+  assert.ok(events.length >= 2);
+  for (const e of events) assert.deepEqual([e.probe, e.qa_run], ["audit", run], e.event);
+  assert.ok(events.every(e => { const { qa_run, ...rest } = e; return validEvent(stripped(rest)); }));
+  assert.equal(sessionStorage.getItem("td-qa-run"), run);
+});
+
+test("a malformed or unprobed QA run is ignored, and ?td_probe=0 clears the run too", async t => {
+  for (const [search, key] of [["?td_qa_run=r4t5y6u7i8", "qa-run-bare"], ["?td_probe=audit&td_qa_run=Robin%20Example", "qa-run-bad"]]) {
+    const requests = page(t, { search });
+    const { startMetrics, begin } = await import("../src/ui/metrics.js?" + key);
+    startMetrics("app");
+    begin("voice", "script")("ready");
+    window.dispatchEvent(new Event("pagehide"));
+    await tick();
+    assert.ok(requests.flat().every(e => e.qa_run === undefined), search);
+    assert.equal(sessionStorage.getItem("td-qa-run"), null, search);
+  }
+  page(t, { search: "?td_probe=0" });
+  sessionStorage.setItem("td-probe", "audit");
+  sessionStorage.setItem("td-qa-run", "r4t5y6u7i8");
+  const { startMetrics } = await import("../src/ui/metrics.js?qa-run-off");
+  startMetrics("app");
+  assert.equal(sessionStorage.getItem("td-qa-run"), null);
+});
+
+test("a probe reply that names its run marks later reports with that run", async t => {
+  const run = "o1p2a3s4d5-m5";
+  const requests = page(t, {
+    reply: n => new Response(null, { status: 202, headers: n === 1 ? { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run } : {} }),
+  });
+  const { startMetrics, begin } = await import("../src/ui/metrics.js?qa-run-echo");
+  startMetrics("app");
+  const finish = begin("voice", "script");
+  await tick();
+  assert.ok(requests[0].every(e => e.qa_run === undefined));
+  finish("ready");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  const closing = requests.slice(1).flat();
+  assert.ok(closing.length);
+  for (const e of closing) assert.deepEqual([e.probe, e.qa_run], ["audit", run], e.event);
+});
+
 test("a busy collector gets a second, later retry before a batch counts as lost", async t => {
   const statuses = [429, 429, 202];
   const requests = page(t, { reply: n => new Response(null, { status: statuses[n - 1] ?? 202 }) });
@@ -276,4 +328,79 @@ test("end-to-end collector integration: a stale card across a deploy causes at m
   begin("voice", "script");
   await settle();
   assert.deepEqual(statuses, [403, 202]);
+});
+
+test("collector 202 carries a minimal JSON body and metrics.js drains every reply to EOF without calling body.cancel()", async t => {
+  const { issueTicket } = await import("../src/worker/panel-ticket.js");
+  const { collect } = await import("../src/worker/observability.js");
+  const key = "cd".repeat(32);
+  const ticket = await issueTicket(key, Date.now(), "openai");
+  const origin = "https://mcp-endpoint-3da28b88c7427c8a7884cee6973cfb50.web-sandbox.oaiusercontent.com";
+  const env = { APP_METRICS: "on", PROBE: "smoke", MCP_SESSION_KEY: key };
+
+  // Verify the Worker contract directly: 202 + non-empty JSON body + no-store + X-Accepted-Events.
+  const directReq = new Request("https://tooldrawer.app/api/panel-events", {
+    method: "POST",
+    headers: { origin, "content-type": "text/plain" },
+    body: JSON.stringify({
+      ticket,
+      events: [{
+        tool: "voice", client: "openai", basic: true, elapsed_ms: 10,
+        view_id: crypto.randomUUID(), seq: 1, id: crypto.randomUUID(),
+        visit: crypto.randomUUID(), event: "page_viewed", action: "panel",
+        surface: "panel", edition: "full",
+      }],
+    }),
+  });
+  const directRes = await collect(directReq, env, { waitUntil() {} }, true);
+  assert.equal(directRes.status, 202);
+  assert.equal(directRes.headers.get("content-type"), "application/json");
+  assert.equal(directRes.headers.get("cache-control"), "no-store");
+  assert.equal(directRes.headers.get("x-accepted-events"), "1");
+  assert.equal(await directRes.text(), "{}");
+
+  // Verify metrics.js drains 202, 429 retry, and 403 replies via arrayBuffer() (never body.cancel()),
+  // and does not count an accepted 202 as lost if draining rejects mid-unload.
+  const replies = [];
+  let cancelCalls = 0;
+  const statuses = [202, 202, 403];
+  const { calls } = panelPage(t, {
+    origin,
+    reply: n => {
+      const status = statuses[n - 1] ?? 202;
+      const res = new Response("{}", {
+        status,
+        headers: { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Accepted-Events": "1" },
+      });
+      const origCancel = res.body?.cancel?.bind(res.body);
+      if (res.body && origCancel) {
+        res.body.cancel = (...args) => { cancelCalls++; return origCancel(...args); };
+      }
+      if (n === 2) {
+        // Simulate unload abort during body drain after 202 was already accepted.
+        res.arrayBuffer = () => Promise.reject(new DOMException("aborted", "AbortError"));
+      }
+      replies.push(res);
+      return res;
+    },
+  });
+  const { startMetrics, connected, acceptPanelTicket, begin } = await import("../src/ui/metrics.js?drain-eof");
+  startMetrics("panel", true);
+  connected("ChatGPT", {});
+  acceptPanelTicket(ticket);
+  begin("voice", "script");
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].bodyUsed, true, "202 response body drained to EOF");
+  assert.equal(cancelCalls, 0, "never calls response.body.cancel()");
+
+  // Second batch: drain rejects after 202; next batch must NOT report missing_events.
+  begin("voice", "script");
+  await new Promise(resolve => setTimeout(resolve, 10));
+  begin("voice", "script");
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].body.events[0].missing_events, undefined, "drain error after 202 does not count events as lost");
+  assert.equal(replies[2].bodyUsed, true, "403 response body drained to EOF");
+  assert.equal(cancelCalls, 0, "never calls response.body.cancel() on error responses");
 });

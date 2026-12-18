@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { verifyClip } from "../tests/qa/verify-clip.mjs";
 import { pathToFileURL } from "node:url";
+import { currentQaRun } from "./loop/qa-run.mjs";
 
 const origin = "https://tooldrawer.app";
 const driver = "http://127.0.0.1:51962";
@@ -24,6 +25,8 @@ async function release() {
 async function run() {
   assert(process.env.QA_IPHONE_UDID, "Set QA_IPHONE_UDID for the paired physical iPhone");
   const build = await release();
+  // One QA run per session: the pages mark it on every report and the receipt keeps it.
+  const qaRun = currentQaRun();
   const {sessionId, capabilities} = await command("/session", { capabilities: { alwaysMatch: {
     browserName: "safari", platformName: "iOS", "safari:useSimulator": false,
     "safari:deviceUDID": process.env.QA_IPHONE_UDID,
@@ -66,24 +69,27 @@ async function run() {
   try {
     assert.equal(capabilities.platformName.toLowerCase(), "ios");
     assert.notEqual(capabilities["safari:useSimulator"], true);
-    await session("/url", { url: origin + "/privacy?td_probe=audit" });
+    await session("/url", { url: origin + "/privacy?td_probe=audit&td_qa_run=" + qaRun });
     assert(await js(`return location.origin === "${origin}" && /iPhone/.test(navigator.userAgent)
       && navigator.maxTouchPoints > 0 && sessionStorage.getItem("td-probe") === "audit"
+      && sessionStorage.getItem("td-qa-run") === "${qaRun}"
       && !navigator.globalPrivacyControl && navigator.doNotTrack !== "1" && window.doNotTrack !== "1"
       && !localStorage.getItem("td-metrics-v1") && !localStorage.getItem("td-basic-v1")`),
       "Requires fresh iPhone automation storage and no privacy opt-out");
     await js('document.querySelector("#usage-choice").click()');
     await until('localStorage.getItem("td-metrics-v1") === "on"');
-    await session("/url", { url: origin + "/?classic=1&tour=1&td_probe=audit" });
+    await session("/url", { url: origin + "/?classic=1&tour=1&td_probe=audit&td_qa_run=" + qaRun });
     await js(`
       window.receipts = [];
       const send = window.fetch.bind(window);
       window.fetch = async (url, options) => {
         if (url !== "/api/events") return send(url, options);
         const events = JSON.parse(options.body);
-        if (!events.every(e => e.probe === "audit")) throw Error("Missing audit marker");
-        const res = await send(url, {...options, headers: {...options.headers, "X-ToolDrawer-Probe":"audit"}});
+        if (!events.every(e => e.probe === "audit" && e.qa_run === "${qaRun}")) throw Error("Missing audit marker");
+        const res = await send(url, {...options, headers: {...options.headers, "X-ToolDrawer-Probe":"audit",
+          "X-ToolDrawer-QA-Run":"${qaRun}"}});
         if (res.status === 202 && res.headers.get("X-ToolDrawer-Probe") === "audit" &&
+            res.headers.get("X-ToolDrawer-QA-Run") === "${qaRun}" &&
             Number(res.headers.get("X-Accepted-Events")) === events.length)
           for (const e of events) if (e.surface === "web" && e.event === "control")
             receipts.push({id:e.id, action:e.action});
@@ -115,7 +121,7 @@ async function run() {
     assert.deepEqual(events.map(e => e.action), actions);
     assert.equal(new Set(events.map(e => e.id)).size, actions.length);
     assert.equal(await release(), build);
-    return { build, surface: "physical-iphone-safari", version: capabilities.browserVersion, clip, events };
+    return { build, qa_run: qaRun, surface: "physical-iphone-safari", version: capabilities.browserVersion, clip, events };
   } finally {
     await session("", undefined, "DELETE");
   }

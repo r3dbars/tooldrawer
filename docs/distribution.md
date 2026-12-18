@@ -8,7 +8,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 
 - Check [production health](https://tooldrawer.app/health), the [install page](https://tooldrawer.app/install), and the [server card](https://tooldrawer.app/mcp/server-card) after publishing.
 - npm 0.5.0 provides nine tools. Use Node 20.10 or newer. The 0.5.0 package metadata understates the minimum by one minor version.
-- The GitHub repository is private. Its homepage and topics are set, but signed-out visitors cannot view the source.
+- The public source is [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer), a mirror of the released commit. Development stays in the private `r3dbars/tooldrawer-dev`.
 - Verify the registry after publishing. Claude and ChatGPT require separate submissions and account verification.
 
 ## Listing copy
@@ -37,23 +37,27 @@ The Claude focused listing needs different copy because it excludes narration an
 
 ## GitHub
 
-A private repository blocks most discovery. The `repository.url` in `server.json` and npm points signed-out visitors to a 404. awesome-mcp-servers accepts only public repositories, and Glama claims repositories through a file at the repository root.
+Public since December 18, 2026. [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer) holds one clean commit per release, so the `repository.url` in `server.json` and npm now opens for signed-out visitors. Development, pull requests and release tags stay in the private `r3dbars/tooldrawer-dev`. The two repositories share no history.
 
-Decide one of these first:
+The public repository refuses every branch except `main`, every tag, and any push that is not a fast-forward of `main`. This stops a stale clone from publishing the private history. Do not loosen those rules or add the public repository as a remote of a development checkout.
 
-1. **Make the repository public.** Before that, check the history for secrets, model weights and real user data, as [AGENTS.md](../AGENTS.md#privacy-and-repo-hygiene) requires. Then apply the settings below.
-2. **Keep it private.** Remove `repository` from `server.json` and `packages/tooldrawer/package.json` in the next release so listings stop linking to a 404. List ToolDrawer as a remote server only, and skip awesome-mcp-servers.
-
-Prepared settings. The owner runs this after deciding on visibility:
+Update the mirror after a release, only when Justin asks:
 
 ```sh
-gh repo edit r3dbars/tooldrawer \
-  --homepage https://tooldrawer.app \
-  --description "Local AI tools for chat and the terminal: voiceovers, transcripts, cleaner audio, cutouts and redaction on your device. Hosted MCP connector, web app and npx CLI. No account or API key." \
-  --add-topic mcp,mcp-server,model-context-protocol,mcp-apps,local-ai,on-device-ai,webgpu,text-to-speech,speech-to-text,transcription,background-removal,ocr,redaction,noise-reduction,kokoro,cli
+sha=$(git rev-parse origin/main)                      # the released commit, in the development checkout
+cd <public checkout> && git pull --ff-only
+git rm -rq . && git -C <development checkout> archive "$sha" | tar -x -C .
+gitleaks dir --redact .                               # then search for names that must stay private
+git add -A && git commit -m "ToolDrawer <version>" && git push origin main
 ```
 
-The description is 185 characters. GitHub allows 350 and 20 topics. Add a 1280 × 640 social preview under Settings → General with the drawer logo and "Give your AI a tool drawer." The README opening already serves as the landing text.
+Keep the list of names to search for outside Git. Author the commit with a GitHub no-reply address. Fix anything the scan finds in the development repository first, release again, then mirror.
+
+Still open:
+
+- `.github/workflows/publish-cli.yml` runs only in a repository named `r3dbars/tooldrawer`, which is now the mirror. Before the next CLI release, decide whether to publish from the mirror or to point the workflow and npm's trusted publisher at `tooldrawer-dev`.
+- Commit links in older notes point at development commits and do not open in the mirror.
+- Add a 1280 × 640 social preview under Settings → General with the drawer logo and "Give your AI a tool drawer."
 
 ## Official MCP Registry
 
@@ -62,7 +66,7 @@ The registry stores metadata only. It checks that the publisher controls the `io
 `.github/workflows/publish-mcp.yml` publishes on manual dispatch from `main`. It checks that `/health` reports the workflow's commit, that `/mcp/server-card` matches `server.json` and that npm has the version with the right `mcpName`. It downloads `mcp-publisher` 1.8.36 with a pinned SHA-256, which matches the official checksum file. It signs in with GitHub OIDC and publishes with `--skip-existing`.
 
 1. Commit the 0.5.0 version bump and the workflow to `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card says 0.5.0.
-2. In GitHub, open Actions → **Publish ToolDrawer to the MCP Registry** → Run workflow on `main`. Private repositories have a limited allowance of free Actions minutes. This run takes under a minute.
+2. In GitHub, open Actions → **Publish ToolDrawer to the MCP Registry** → Run workflow on `main`. Run it in `r3dbars/tooldrawer-dev`, where `main` is the released commit. This run takes under a minute.
 3. Verify the listing from a signed-out shell:
 
    ```sh
@@ -90,12 +94,12 @@ Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
 | 4 | [Docker MCP Catalog](https://github.com/docker/mcp-registry) | Docker Desktop MCP Toolkit users | Remote | Pull request with `servers/tooldrawer/` | [Entry ready](listings/docker-mcp-registry/servers/tooldrawer/), passes the catalog validator | Test in Docker Desktop, then open the pull request |
 | 5 | Goose and LM Studio links | Desktop agent and local-model users | Remote, local | App deeplinks for web pages and docs | [Links ready](listings/install-links.md) | Use in docs or listings. The site already has the LM Studio remote link |
 | 6 | [mcpservers.org](https://mcpservers.org/submit) | Directory browsers | Remote | Web form, free review in about two weeks | [Copy ready](listings/README.md#mcpserversorg) | Submit with the free plan |
-| 7 | [mcp.so](https://mcp.so/submit) | Directory browsers | Remote | Web form that reads a public GitHub README | [Copy ready](listings/README.md#mcpso) | Check whether a website URL is accepted while the repository is private |
+| 7 | [mcp.so](https://mcp.so/submit) | Directory browsers | Remote | Web form that reads a public GitHub README | [Copy ready](listings/README.md#mcpso) | Paid only since December 18, 2026 ($69 or $99). Needs Justin's approval |
 | 8 | [PulseMCP](https://www.pulsemcp.com/) | Newsletter and directory readers | Remote, local | Mirrors the official registry | Nothing to prepare | Look for the entry by hand a week after publishing |
 | 9 | VS Code gallery, Windsurf (now Devin Desktop) | Editor users browsing built-in MCP lists | Remote, local | Read MCP registries. GitHub's registry draws from the official one | Not listed yet. No request path | Recheck after each release |
 | 10 | LobeHub, MCP Market, cursor.directory | Directory browsers | Remote | Submit buttons; two blocked automated access | Shared copy only | Optional. Check by hand |
-| — | [Cline marketplace](https://github.com/cline/mcp-marketplace) | Cline users | Local | GitHub issue with a repository URL and a 400 × 400 PNG | Reason drafted | Blocked while the repository is private |
-| — | [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-servers) | GitHub readers | Local | Pull request; public repository and Glama backlink required | — | Blocked while the repository is private |
+| — | [Cline marketplace](https://github.com/cline/mcp-marketplace) | Cline users | Local | GitHub issue with a repository URL and a 400 × 400 PNG | [Reason drafted](listings/README.md#cline-marketplace) | Justin tests the install in Cline, then file the issue |
+| — | [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-servers) | GitHub readers | Local | Pull request; public repository and Glama backlink required | [Steps](listings/README.md#awesome-mcp-servers) | Wait for the Glama server page, add its badge to the README, then open the pull request |
 | — | Smithery | Was a large registry; now part of Arcade | Remote | Publishing docs returned "Not found" | — | Hold until current docs exist |
 
 ## After each listing goes live

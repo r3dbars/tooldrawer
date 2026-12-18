@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
+import { validQaRun, withHost } from "../../src/telemetry/qa-run.js";
 
 const quick = ["craft-fuzz", "craft-switch", "craft-failure", "stress/no-worker", "site-search-parity"];
 const audio = ["stress/roundtrip", "stress/transcribe-stop", "stress/storage", "stress/burst"];
@@ -143,9 +144,22 @@ export function hardwareGpu(adapter) {
   return adapter?.fallback === false && !/swiftshader|llvmpipe|software/i.test(JSON.stringify(adapter));
 }
 
+// The QA run one host uses: the job's id plus a suffix from the host alias, or
+// "host<n>" when the alias has too few letters or digits to name it.
+export function hostQaRun(run, target, index = 0) {
+  try {
+    return withHost(run, target);
+  } catch {
+    return withHost(run, "host" + index);
+  }
+}
+
 export function validateReceipt(job, r, exit) {
   if (!r || !Object.entries(job).every(([key, value]) => r[key] === value))
     throw Error("Receipt is for different inputs");
+  if (job.qa_run !== undefined && r.host_qa_run !== undefined &&
+      !(validQaRun(r.host_qa_run) && r.host_qa_run.startsWith(job.qa_run + "-")))
+    throw Error("Receipt is for a different QA run");
   if (!["passed", "failed", "blocked"].includes(r.status) || !Array.isArray(r.runs) || !r.hardware?.os)
     throw Error("Invalid receipt");
   if (r.status !== "passed") return r;

@@ -227,7 +227,9 @@ test("phase 3 additions: names, codes, models, backends, asset and transfer labe
   assert.equal(v.MAX_MSG, scrub.MAX_MSG);
   assert.doesNotMatch(await readFile(new URL("../src/telemetry/scrub.js", import.meta.url), "utf8"), /^\s*import\b/m);
   for (const name of ["FrameDenied", "VoiceHandshakeError", "VoiceSynthesisError"]) assert.ok(ERROR_NAMES.includes(name), name);
-  assert.deepEqual(ERROR_CODES.slice(-5), ["webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable"]);
+  // Appended codes keep their order; later appends follow them.
+  const appended = ERROR_CODES.indexOf("webgl_unavailable");
+  assert.deepEqual(ERROR_CODES.slice(appended, appended + 6), ["webgl_unavailable", "webgl_context_lost", "seek_failed", "lookup_blocked", "video_unavailable", "invalid_input"]);
   for (const id of ["yamnet", "ner", "translate", "diarize", "handwriting", "face"]) assert.ok(MODEL_IDS.includes(id), id);
   assert.equal(MODEL_IDS.at(-1), "other");
   assert.ok(v.BACKENDS.includes("webgl"));

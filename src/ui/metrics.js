@@ -2,13 +2,18 @@
 // tool arguments, media or user identifiers. Detailed reports require opt-in.
 import { directoryBuild } from "../edition.js";
 
-import { watchPressure } from "./pressure.js";
+import { heapPct, watchPressure } from "./pressure.js";
+import { navType, runMarkers } from "./run-marker.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES } from "../telemetry/vocab.js";
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES, FALLBACK_REASONS,
+  RUN_MARK_STAGES } from "../telemetry/vocab.js";
+import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
-import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
+import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
+import { validQaRun } from "../telemetry/qa-run.js";
+import { runEnded, resultSaved, OUTCOME_NOTICE } from "./run-outcome.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
 const ERROR_NAME_SET = new Set(ERROR_NAMES);
@@ -25,7 +30,14 @@ let queue = [],
   capabilities;
 let seq = 0, viewId, interactions, viewStart;
 const activeRuns = new Map();
+// Active runs by tool, for run_hidden, run_closed and the tab note that lets
+// the next load report run_interrupted. Cards never touch web storage.
+const live = new Map();
+const markers = runMarkers({ storage: () => panel ? null : globalThis.sessionStorage });
 const runs = new Map(), workflows = new Map();
+// Runs that began bound to a server call: run ID -> that call's random ID.
+// Basic reports send a call ID only when it matches here. Memory only.
+const runCalls = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
 let binding, epoch, lost = 0, held, consented;
 // Per-view send budgets, error dedupe, run context and the local-only log.
@@ -34,10 +46,16 @@ let clientName = "", debug = false;
 // Audit probes mark their reports so a page closing without the probe header
 // still stays out of adoption counts. Set by ?td_probe=audit on the website or
 // by the collector's reply to a probe request. Kept for this tab only.
-let probe = false;
-function markProbe() {
+// A probe may also name its QA run (?td_qa_run= with ?td_probe=audit, or the
+// collector's reply), so every later report joins that run. Only with the mark.
+let probe = false, qaRun;
+function markProbe(run) {
   probe = true;
-  if (!panel) try { sessionStorage.setItem("td-probe", "audit"); } catch {}
+  if (validQaRun(run)) qaRun = run;
+  if (!panel) try {
+    sessionStorage.setItem("td-probe", "audit");
+    if (qaRun) sessionStorage.setItem("td-qa-run", qaRun);
+  } catch {}
 }
 const callLifetime = 30 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -51,8 +69,16 @@ const basicAllowed = () => {
 const consentCurrent = () => panel || (basic ? basicAllowed() && !detailedOn() : detailedOn());
 export const reporting = id => !!visit && !basic && (!id || runs.has(id));
 
+// Basic card diagnostics start when this card's first ticket arrives, just
+// after the result that carried it is bound. A card that has not been turned
+// off and sends no GPC or DNT signal keeps that binding, in memory, so basic
+// run events can carry the server's random call ID. Off cards keep none.
+const basicLink = () => basic ? !!visit : !visit && !consented && !privacySignal();
+
 export function bindCall(id, call, accepted) {
-  binding = reporting() && panel && id && call ? { id, call } : undefined;
+  // Only the server's random call ID: a UUID, never anything else.
+  binding = panel && id && typeof call === "string" && uuid.test(call) && (reporting() || basicLink())
+    ? { id, call } : undefined;
   // Before the panel's first opt-in, keep only an accepted Voice result's random
   // call ID, in memory. Nothing is reported unless consent follows; then begin()
   // links the first Voice run to it.
@@ -125,8 +151,12 @@ const canSend = () => {
   return true;
 };
 
+// A native QA connector can select a test transfer without any custom headers.
+// Only the collector can verify the signature and classify its reports.
+export const testVoiceParts = () => !!activePanelTicket() && panelTicket.includes(".audit.parts.");
+
 export function acceptPanelTicket(value) {
-  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:parts\.)?(?:qa-[a-z0-9]{10}(?:-[a-z0-9]{2,16})?\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
   if (rejectedTickets.has(value)) return;
   if (value === panelTicket) {
     showDiagnostics();
@@ -153,7 +183,8 @@ function flush(keepalive = false) {
     if (panel && (basic || hadTicket) && !ticket) return;
     while (events.length) {
       const batch = events.splice(0, 8);
-      while (batch.length > 1 && JSON.stringify(batch).length > (ticket ? 8056 : 8192)) events.unshift(batch.pop());
+      const limit = ticket ? 8192 - JSON.stringify({ticket, events:[]}).length + 2 : 8192;
+      while (batch.length > 1 && JSON.stringify(batch).length > limit) events.unshift(batch.pop());
       const active = visit;
       // Keepalive is reserved for unload/hide flushes (pagehide / hidden).
       // Routine in-session fetches avoid Chromium's browser-process keepalive
@@ -170,20 +201,27 @@ function flush(keepalive = false) {
       // Retry explicit pre-ingest refusals. An ambiguous network failure
       // might already have reached the Worker, so never replay that batch.
       const failed = () => { if (active === visit) lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0); };
+      // Drain every collector reply to EOF (never body.cancel(), which causes
+      // Chromium to emit Network.loadingFailed / net::ERR_ABORTED, and never
+      // leave a Cache-Control: no-store 202 body unconsumed in Blink's pipe).
+      const drain = (r) => r?.arrayBuffer?.().catch(() => {});
       send(keepalive).then(async response => {
         // A refusal before ingest is safe to resend: once soon, and once more
         // after the rate window has moved on if the collector is still busy.
         for (const wait of [1500, 15000 + Math.random() * 5000]) {
           if (![429,503].includes(response.status) || (wait > 1500 && response.status !== 429)) break;
+          await drain(response);
           await new Promise(resolve => setTimeout(resolve, wait));
           if (active !== visit || !consentCurrent() || (ticket && panelTicket !== ticket)) return;
           response = await send(false);
         }
-        if (response.headers?.get("X-ToolDrawer-Probe") === "audit") markProbe();
+        if ((!ticket || !ticket.includes(".audit.")) && response.headers?.get("X-ToolDrawer-Probe") === "audit")
+          markProbe(response.headers.get("X-ToolDrawer-QA-Run"));
         if (response.status === 401 || response.status === 403) {
           if (ticket) rejectPanelTicket(ticket);
           else if (active === visit) collectorBlocked = true;
           failed();
+          await drain(response);
           return;
         }
         if (!response.ok) failed();
@@ -191,6 +229,7 @@ function flush(keepalive = false) {
           const n = response.headers?.get("X-Accepted-Events");
           if (n != null && +n < batch.length) lost += batch.length - n;
         }
+        await drain(response);
       }).catch(failed);
     }
   } catch {
@@ -255,6 +294,7 @@ function enable(on) {
   lost = errors = seq = 0;
   collectorBlocked = false;
   activeRuns.clear();
+  live.clear();
   queue = [];
   binding = undefined;
   if (!on) held = undefined;
@@ -265,10 +305,12 @@ function enable(on) {
   spent.clear();
   recent.clear();
   runs.clear();
+  runCalls.clear();
   globalThis.document?.querySelectorAll?.(".td-feedback").forEach(el => el.remove());
   workflows.clear();
   if (!on) {
     if (!panel) try { sessionStorage.removeItem(key); } catch {}
+    markers.clear();
     return;
   }
   try {
@@ -298,14 +340,16 @@ function enable(on) {
 }
 
 export function metric(event, action, data = {}) {
+  // The local log shows the same tool context (backend, load) that is sent.
+  data = withToolContext(event, action, data);
   record(event, action, data, send(event, action, data));
 }
 
 // Queue one event. Returns whether it was queued for this consent period.
 function send(event, action, data) {
+  data = withToolContext(event, action, data);
   if (!visit || !canSend()) return false;
   try {
-    if (context.backend || context.gpu_vendor) data = { ...context, ...data };
     // Every event carries its offset into the view, so a timeline needs no batch time.
     const elapsed_ms = Math.min(86400000, Math.max(0, Math.round(performance.now() - viewStart)));
     // An independent allowlist keeps new fields and interaction events opt-in.
@@ -325,6 +369,11 @@ function send(event, action, data) {
       };
       keep("tool", data.tool);
       for (const k of BASIC_DATA) keep(k, data[k]);
+      // The server's random call ID joins a card's run to its $mcp_tool_call.
+      // Card run events only, and only in UUID form.
+      if (panel && BASIC_LINK_EVENTS.includes(event) && typeof data.call_id === "string" && uuid.test(data.call_id) &&
+          runCalls.get(data.run) === data.call_id)
+        fields.call_id = data.call_id;
       for (const k of BASIC_DEVICE) keep(k, device[k]);
       if (!fields.cores) delete fields.cores;
       if (!fields.ram) delete fields.ram;
@@ -336,6 +385,7 @@ function send(event, action, data) {
       ...data,
       debug: debug || undefined,
       probe: probe ? "audit" : undefined,
+      qa_run: probe && qaRun ? qaRun : undefined,
       missing_events: lost ? Math.min(10000, lost) : undefined,
       view_id: viewId, seq: ++seq,
       id: newId(),
@@ -393,7 +443,8 @@ export function diagnosticSummary() {
     platform: d.platform,
     browser: d.browser,
     os_major: d.os_major,
-    backend: context.backend,
+    // Local only: the current tool's backend, else the last one any tool set.
+    backend: toolContext.get(tool)?.backend ?? lastBackend,
     gpu_vendor: context.gpu_vendor,
     reporting: !visit ? "off" : basic ? "basic" : "detailed",
     debug,
@@ -417,14 +468,17 @@ const caps = {
   attempt: 10, load_ms: 86400000, fetch_ms: 86400000, verify_ms: 86400000, decode_ms: 86400000, session_ms: 86400000,
   first_infer_ms: 86400000,
 };
-const flags = new Set(["on", "drag", "cache", "fallback"]);
+const flags = new Set(["on", "drag", "cache", "fallback", "mirror_fallback"]);
 const enums = {
   direction: ["forward", "backward"], mode: PANEL_MODES, host_app: HOST_APPS, gpu_vendor: GPU_VENDORS, model_id: MODEL_IDS,
   requested: ["auto", "fast", "small", "quick", "recording"],
   model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
-  asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES,
+  asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES, fallback_reason: FALLBACK_REASONS,
   format: ["audio", "video", "image", "text", "application", "other"],
 };
+// Generated model labels: an unknown string still says a label was sent.
+const modelLabelSets = { model_rev: MODEL_REV_LABELS, model_variant: MODEL_VARIANTS, runtime: RUNTIMES };
+const LOAD_LABELS = Object.keys(modelLabelSets);
 
 // Keep only allowlisted keys with the expected shape. Drops anything else.
 function clean(data, keys) {
@@ -435,7 +489,8 @@ function clean(data, keys) {
     if (v === undefined || v === null) continue;
     if (k in caps) { if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(caps[k], Math.max(0, Math.round(v))); }
     else if (flags.has(k)) { if (typeof v === "boolean") out[k] = v; }
-    else if (k === "run") { if (runId(v)) out[k] = v; }
+    else if (k === "run" || k === "load") { if (runId(v)) out[k] = v; }
+    else if (k in modelLabelSets) { if (typeof v === "string" && v) out[k] = modelLabelSets[k].includes(v) ? v : "other"; }
     else if (k === "backend") { const b = backendLabel(v); if (b) out[k] = b; }
     else if (k === "voice_id") { if (typeof v === "string") out[k] = VOICE_IDS.includes(v) ? v : "other"; }
     else if (k in enums) { if (enums[k].includes(v)) out[k] = v; }
@@ -450,15 +505,72 @@ function backendLabel(v) {
   return v === "js" ? "javascript" : v === "webgl2" ? "webgl" : BACKENDS.includes(v) ? v : "other";
 }
 
-export function setBackend(backend, gpu_vendor) {
+// Per-tool model context. One card or page can run several tools, so the
+// backend and the latest model load belong to a tool, never to the page.
+// gpu_vendor describes the device and stays page-wide.
+const toolContext = new Map(), modelLoads = new Map();
+let lastBackend;
+function noteBackend(id, backend) {
+  toolState(toolOf(id)).backend = lastBackend = backend;
+}
+// Events that name the tool's latest load when they do not carry their own.
+const LOAD_EVENTS = new Set(["run_finished", "ttfv", "error"]);
+const toolOf = id => typeof id === "string" && label.test(id) ? id : tool;
+function toolState(id) {
+  let state = toolContext.get(id);
+  if (!state) {
+    toolContext.set(id, state = {});
+    if (toolContext.size > 64) toolContext.delete(toolContext.keys().next().value);
+  }
+  return state;
+}
+
+// A model_load event joins its load (a new one on `start`, or the open load of
+// that tool and model) and updates the tool's context. Other events take the
+// tool's backend, and run endings, first values and model errors its load.
+function withToolContext(event, action, data) {
+  try {
+    const state = toolState(toolOf(data?.tool));
+    let out = data;
+    if (event === "model_load") {
+      const key = toolOf(data.tool) + "|" + data.model_id;
+      const load = runId(data.load) ? data.load : (action !== "start" && modelLoads.get(key)) || newId();
+      modelLoads.set(key, load);
+      if (modelLoads.size > 64) modelLoads.delete(modelLoads.keys().next().value);
+      if (state.load !== load) {
+        state.load = load;
+        for (const k of LOAD_LABELS) delete state[k];
+      }
+      for (const k of LOAD_LABELS) if (data[k]) state[k] = data[k];
+      if (backendLabel(data.backend)) noteBackend(data.tool, backendLabel(data.backend));
+      if (data.load !== load) out = { ...data, load };
+    } else {
+      const fill = {};
+      if (data.backend === undefined && state.backend) fill.backend = state.backend;
+      if (data.load === undefined && state.load && LOAD_EVENTS.has(event) &&
+          (event !== "error" || String(action).startsWith("model_"))) fill.load = state.load;
+      if (Object.keys(fill).length) out = { ...fill, ...data };
+    }
+    if (out.gpu_vendor === undefined && context.gpu_vendor) out = { ...out, gpu_vendor: context.gpu_vendor };
+    return out;
+  } catch {
+    return data;
+  }
+}
+
+// The backend a tool's model runs on. `id` defaults to the current tool.
+export function setBackend(backend, gpu_vendor, id) {
   try {
     const b = backendLabel(backend);
-    if (b) context.backend = b;
+    if (b) noteBackend(id, b);
     if (gpu_vendor !== undefined) context.gpu_vendor = GPU_VENDORS.includes(gpu_vendor) ? gpu_vendor : "other";
   } catch {}
 }
 
-const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms", "asset", "transfer", "format", "bytes_mb"];
+// An error names its load only. The load's labels are on its td_model_load
+// events, which keeps eight full detailed errors under the 8 KiB batch.
+const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms", "asset", "transfer", "format", "bytes_mb",
+  "load"];
 
 export function reportError(stage, err, data = {}) {
   try {
@@ -474,22 +586,30 @@ export function reportError(stage, err, data = {}) {
     const online = globalThis.navigator?.onLine;
     if (typeof online === "boolean") fields.online = online;
     const { err_msg, ...bounded } = local;
-    const out = { ...fields, ...bounded, ...(reporting() && err_msg && stage !== "host" ? { err_msg } : {}) };
+    const out = withToolContext("error", stage, { ...fields, ...bounded, ...(reporting() && err_msg && stage !== "host" ? { err_msg } : {}) });
     const sent = !!visit && spend("error", 25) && send("error", stage, out);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
   } catch {}
 }
 
-const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer", "compact"];
+const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer", "compact",
+  "mirror_fallback", "fallback_reason"];
 const CUMULATIVE = { verify_done: "verify_ms", decode_done: "decode_ms", session_created: "session_ms", first_infer: "first_infer_ms" };
 
-export function modelTimer(model_id, { backend, attempt } = {}) {
-  const base = clean({ model_id: MODEL_IDS.includes(model_id) ? model_id : "other", backend, attempt }, ["model_id", "backend", "attempt"]);
+// labels: model_rev, model_variant and runtime (see modelLabels in vocab.js).
+// Every stage of one timer carries the same random `load` ID (timer.load). A
+// timer for a later stage of an earlier load passes that load's ID.
+export function modelTimer(model_id, { backend, attempt, load, ...labels } = {}) {
+  const base = clean({ model_id: MODEL_IDS.includes(model_id) ? model_id : "other", backend, attempt, ...labels },
+    ["model_id", "backend", "attempt", ...LOAD_LABELS]);
+  try { base.load = runId(load) ? load : newId(); } catch {}
   const start = now(), totals = {};
   let last = start, fetchStart, state = "open";
   const emit = (stage, extra, more) => {
     const t = now();
-    Object.assign(base, clean(extra, ["backend", "attempt"]));
+    // A stage can settle the backend, attempt or file variant (a compact
+    // Kokoro file is only known when the model is ready).
+    Object.assign(base, clean(extra, ["backend", "attempt", ...LOAD_LABELS]));
     // A stage the caller timed itself (for example in a Worker) keeps that time.
     const own = typeof extra?.ms === "number" && Number.isFinite(extra.ms) && extra.ms >= 0;
     const fields = { ...clean(extra, LOAD_KEYS), ...base, ms: Math.min(86400000, Math.round(own ? extra.ms : t - last)) };
@@ -499,7 +619,7 @@ export function modelTimer(model_id, { backend, attempt } = {}) {
     if (stage === "cache_hit" || stage === "cache_miss") totals.cache = stage === "cache_hit";
     if (["ready", "failed", "cancelled"].includes(stage)) totals.load_ms = Math.round(t - start);
     last = t;
-    const out = { ...fields, ...clean(totals, Object.keys(totals)), ...more };
+    const out = withToolContext("model_load", stage, { ...fields, ...clean(totals, Object.keys(totals)), ...more });
     noteLoad(stage, out);
     const sent = !!visit && spend("model_load", 80) && send("model_load", stage, out);
     record("model_load", stage, out, sent);
@@ -526,6 +646,7 @@ export function modelTimer(model_id, { backend, attempt } = {}) {
       } catch {}
     },
     done(extra) { mark("ready", extra); },
+    load: base.load,
   };
 }
 
@@ -545,7 +666,7 @@ export function panelEvent(action, data) {
   try {
     if (!PANEL_ACTIONS.includes(action)) return;
     const fields = clean(data, ["mode", "host_app", "handshake_ms", "backend", "gpu_vendor", "ms", "on"]);
-    if (fields.backend) context.backend = fields.backend;
+    if (fields.backend) noteBackend(tool, fields.backend);
     if (fields.gpu_vendor) context.gpu_vendor = fields.gpu_vendor;
     if (!fields.host_app) fields.host_app = currentHostApp();
     const sent = !!visit && spend("panel", 60) && send("panel", action, fields);
@@ -565,6 +686,8 @@ const TTFV_KEYS = ["model_id", "backend", "cache", "transfer", "run"];
 function noteLoad(stage, out) {
   try {
     if (stage === "ready") readyModels.add(out.model_id);
+    if (live.size) noteRun(out.tool ?? tool, { model_id: out.model_id, backend: out.backend,
+      stage: stage === "ready" || stage === "first_infer" ? "infer" : LOAD_MARKS.has(stage) ? "load" : undefined }, out.run, true);
     if (!armed.size || !["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "session_created", "ready"].includes(stage)) return;
     for (const entry of armed.values()) {
       entry.cold = true;
@@ -576,6 +699,75 @@ function noteLoad(stage, out) {
 }
 
 const toolLabel = id => typeof id === "string" && label.test(id) ? id : tool;
+
+// ---- Runs that stop without run_finished. Fixed labels only. ----
+
+const LOAD_MARKS = new Set(["start", "fetch_start", "fetch_done", "cache_hit", "cache_miss", "verify_done", "decode_done",
+  "session_created", "fallback"]);
+// Update an active run's stage, model or backend. forward: only move the
+// stage later in RUN_MARK_STAGES (automatic notes from loads and results).
+function noteRun(id, fields, run, forward = false) {
+  try {
+    const r = live.get(id);
+    if (!r || (run && r.run !== run)) return;
+    let changed = false;
+    const stage = fields.stage;
+    if (RUN_MARK_STAGES.includes(stage) && stage !== r.stage &&
+        (!forward || RUN_MARK_STAGES.indexOf(stage) > RUN_MARK_STAGES.indexOf(r.stage))) {
+      r.stage = stage;
+      changed = true;
+    }
+    if (MODEL_IDS.includes(fields.model_id) && fields.model_id !== r.model_id) { r.model_id = fields.model_id; changed = true; }
+    const backend = backendLabel(fields.backend);
+    if (backend && backend !== r.backend) { r.backend = backend; changed = true; }
+    if (changed) markers.note(id, r.run, { stage: r.stage, model_id: r.model_id, backend: r.backend });
+  } catch {}
+}
+
+// A tool names the stage its active run reached: work, load, read, decode,
+// infer or output. Model loads and first values update it on their own.
+export function runStage(id, stage) {
+  noteRun(toolLabel(id), { stage });
+}
+
+// The page was hidden (run_hidden) or is closing (run_closed) while runs are
+// active. Once per run each. Basic and detailed, like run_finished.
+function markRuns(event) {
+  try {
+    if (!live.size) return;
+    const flag = event === "run_hidden" ? "hidden" : "closed";
+    const heap_pct = heapPct();
+    let sent = false;
+    for (const [id, r] of live) {
+      if (r[flag]) continue;
+      r[flag] = true;
+      markers.note(id, r.run, { [flag]: true, heap_pct });
+      const fields = { tool: id, run: r.run, ms: Math.min(86400000, Math.max(0, Math.round(now() - r.start))),
+        ...(r.model_id && { model_id: r.model_id }), ...(r.backend && { backend: r.backend }),
+        ...(heap_pct !== undefined && { heap_pct }), ...(flag === "closed" && { hidden: !!r.hidden }) };
+      if (visit && spend("run_mark", 40)) { metric(event, r.stage, fields); sent = true; }
+    }
+    // A hidden page may be frozen or killed before the batch timer fires.
+    if (sent && flag === "hidden") flush(true);
+  } catch {}
+}
+
+// A page restored from the back-forward cache keeps running its runs.
+function reopenRuns() {
+  for (const [id, r] of live) if (r.closed) { r.closed = false; markers.note(id, r.run, { closed: false }); }
+}
+
+// On load, report runs from this visit that this tab left unfinished and
+// unclosed: the page died without pagehide. Action: how this page loaded.
+function recoverRuns() {
+  try {
+    if (panel) return;
+    const found = markers.recover(visit);
+    if (!visit || !found.length) return;
+    const action = navType();
+    for (const r of found) if (spend("run_mark", 40)) metric("run_interrupted", action, r);
+  } catch {}
+}
 
 // The person gave input to `id` (kind: INPUT_KINDS). keep: a retry of the
 // same input keeps a clock that has not produced a value yet. awaits: the one
@@ -610,8 +802,9 @@ export function firstValue(id, stage, extra = {}) {
       return;
     }
     armed.delete(id);
+    noteRun(id, { stage: "output" }, undefined, true);
     if (!TTFV_STAGES.includes(stage)) stage = "other";
-    const fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
+    let fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
     const warm = typeof extra?.warm === "boolean" ? extra.warm : entry.cold ? false : entry.warmBefore ? true : undefined;
     if (warm !== undefined) fields.warm = warm;
     if (warm) delete fields.cache;
@@ -619,6 +812,7 @@ export function firstValue(id, stage, extra = {}) {
     if (!fields.run) delete fields.run;
     if (entry.setup_ms !== undefined) fields.setup_ms = entry.setup_ms;
     Object.assign(fields, { ttfv_ms: elapsed(), ttfv_stage: stage, input_kind: entry.kind });
+    fields = withToolContext("ttfv", stage, fields);
     const sent = !!visit && spend("ttfv", 100) && send("ttfv", stage, fields);
     record("ttfv", stage, fields, sent);
   } catch {}
@@ -634,9 +828,17 @@ export function startMetrics(page, embedded = false) {
     else if (flag === "0") localStorage.removeItem("td-debug");
     debug = localStorage.getItem("td-debug") === "1";
     const audit = new URLSearchParams(globalThis.location?.search || "").get("td_probe");
-    if (audit === "audit") sessionStorage.setItem("td-probe", "audit");
-    else if (audit === "0") sessionStorage.removeItem("td-probe");
+    const run = new URLSearchParams(globalThis.location?.search || "").get("td_qa_run");
+    if (audit === "audit") {
+      sessionStorage.setItem("td-probe", "audit");
+      if (validQaRun(run)) sessionStorage.setItem("td-qa-run", run);
+    } else if (audit === "0") {
+      sessionStorage.removeItem("td-probe");
+      sessionStorage.removeItem("td-qa-run");
+    }
     probe = sessionStorage.getItem("td-probe") === "audit";
+    const kept = sessionStorage.getItem("td-qa-run");
+    qaRun = probe && validQaRun(kept) ? kept : undefined;
   } catch {}
   if (!panel) {
     // Detailed reports need opt-in. Otherwise basic diagnostics run unless
@@ -666,9 +868,16 @@ export function startMetrics(page, embedded = false) {
     });
   }
   window.addEventListener("pagehide", () => {
+    markRuns("run_closed");
     if (globalThis.document?.addEventListener) metric("lifecycle","exit");
     flush(true);
   });
+  window.addEventListener("pageshow", e => { if (e.persisted) reopenRuns(); });
+  try {
+    globalThis.document?.addEventListener?.("visibilitychange", () => {
+      if (globalThis.document.visibilityState === "hidden") markRuns("run_hidden");
+    });
+  } catch {}
   for (const event of ["error", "unhandledrejection"])
     window.addEventListener(event, e => {
       const stage = event === "error" ? "script" : "promise";
@@ -676,6 +885,7 @@ export function startMetrics(page, embedded = false) {
       if (errors <= 3) reportError(stage, event === "error" ? e?.error ?? e?.message : e?.reason);
     });
   metric("page_viewed", page, visit && !panel && !basic ? { return_band: returnBand(localStorage) } : {});
+  recoverRuns();
   if (debug && !panel && globalThis.document?.body) diagnosticsDisclosure(document.body);
 }
 
@@ -725,9 +935,13 @@ function syncPanelControls() {
 }
 
 function setPanelReporting(on, limited = false) {
+  // Basic starting on its own for this card keeps the result it just bound.
+  // Turning reports back on, or opting in to detailed, starts unlinked.
+  const keep = on && limited && !visit && !consented ? binding : undefined;
   basic = on && limited;
   consented ||= !on;
   enable(on);
+  if (keep && visit) binding = keep;
   syncPanelControls();
   if (on && !visit && diagnosticStatus) diagnosticStatus.textContent = "Couldn’t start diagnostics in this card.";
   metric("page_viewed", "panel");
@@ -748,7 +962,7 @@ function showDiagnostics() {
   diagnosticButton.onclick = () => setPanelReporting(!visit, true);
   diagnosticStatus = document.createElement("div");
   diagnosticStatus.setAttribute("role","status");
-  details.append(" On by default unless your browser sends Global Privacy Control or Do Not Track. This card sends the tool, run and save outcomes with timings, model loading steps, playback state, error types and codes, and device, browser and host app categories to ToolDrawer, PostHog and Sentry, grouped by random IDs for this card. Never your text, files, filenames, error messages or which buttons you press. Detailed usage is a separate opt-in.", diagnosticButton, diagnosticStatus);
+  details.append(" On by default unless your browser sends Global Privacy Control or Do Not Track. This card sends the tool, run and save outcomes with timings, model loading steps, playback state, error types and codes, and device, browser and host app categories to ToolDrawer, PostHog and Sentry, grouped by random IDs for this card. Run reports also carry the random ID ToolDrawer’s server created for the request that opened this card. Never your text, files, filenames, error messages or which buttons you press. Detailed usage is a separate opt-in.", diagnosticButton, diagnosticStatus);
   syncPanelControls();
   const panels = document.getElementById("tool-panels");
   if (panels) panels.before(details);
@@ -769,6 +983,10 @@ export function offerPanelMetrics(settings) {
   label.append(box, panelDisclosure);
   settings.append(label);
   diagnosticsDisclosure(settings);
+  // What the chat learns when a run ends (run-outcome.js). Nothing reaches ToolDrawer.
+  const told = document.createElement("p");
+  told.textContent = OUTCOME_NOTICE;
+  settings.append(told);
 }
 
 export function opened(id, action) {
@@ -815,13 +1033,22 @@ export function begin(id, action, data = {}) {
   const age = held && Date.now() - held.time;
   const late = !basic && held && !binding && id === "voice" && tool === id && age >= 0 && age < callLifetime && held.call;
   held = undefined;
-  if (!visit) return () => {};
+  // The chat that opened the panel learns how the run ended (run-outcome.js),
+  // with or without reporting. Fixed labels only.
+  const began = performance.now();
+  let ended = false;
+  const tell = (result, info, err) => {
+    if (ended) return;
+    ended = true;
+    runEnded(id, result, { ms: performance.now() - began, info, err });
+  };
+  if (!visit) return tell;
   const active = visit;
   let run;
   try {
     run = newId();
   } catch {
-    return () => {};
+    return tell;
   }
   const stop = watchPressure();
   observers.add(stop);
@@ -830,18 +1057,27 @@ export function begin(id, action, data = {}) {
   const call_id = late || (binding?.id === id ? binding.call : undefined);
   bindCall();
   runs.set(id, run);
+  if (call_id) {
+    if (runCalls.size >= 64) runCalls.delete(runCalls.keys().next().value);
+    runCalls.set(run, call_id);
+  }
   if ((!retry_of && action !== "step") || !workflows.has(id)) workflows.set(id, run);
   data = { ...data, retry_of, call_id, workflow: workflows.get(id) };
   activeRuns.set(id, {run, workflow:data.workflow});
   const start = performance.now();
+  live.set(id, { run, start, stage: "work" });
+  markers.start({ tool: id, run, visit, backend: context.backend });
   // Queue just before run_started so the start flushes both unless the batch fills.
   if (late) metric("host", "linked", { tool: id, call_id, run });
   metric("run_started", action, { ...data, tool: id, run });
   let done = false;
   return (result, info = {}, err) => {
+    tell(result, info, err);
     if (done || active !== visit) return;
     done = true;
     if (activeRuns.get(id)?.run === run) activeRuns.delete(id);
+    if (live.get(id)?.run === run) live.delete(id);
+    markers.finish(id, run);
     observers.delete(stop);
     if (runs.get(id) === run && ["failed", "timeout", "blocked"].includes(result)) failed.set(id, run);
     const problem =
@@ -886,7 +1122,13 @@ export function outcome(event, id = tool) {
   const run = runs.get(id),
     workflow = workflows.get(id),
     active = visit;
+  let format;
   return (action, data) => {
+    // A finished save marks the run's outcome saved (run-outcome.js).
+    if (event === "export") {
+      if (typeof data?.format === "string") format = data.format;
+      if (action === "browser_started" || action === "host_confirmed") resultSaved(id, format);
+    }
     if (active === visit) metric(event, action, { tool: id, run, workflow, ...data });
   };
 }

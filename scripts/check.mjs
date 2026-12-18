@@ -10,8 +10,8 @@ run("npm", "run", "build:ui");
 run("npm", "test");
 run("node", "scripts/add-model.mjs", "--check");
 run("node", "scripts/sync-cli-shared.mjs", "--check");
-run("node", "tests/discovery-bench.mjs", "--check");
-run("node", "tests/discovery-bench.mjs", "--check", "--holdout");
+run("node", "tests/discovery-bench.mjs", "--check", "--scores");
+run("node", "tests/discovery-bench.mjs", "--check", "--holdout", "--scores");
 run("node", "tests/metrics-smoke.mjs");
 run("wrangler", "deploy", "--dry-run");
 

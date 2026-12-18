@@ -19,7 +19,7 @@ import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 
 const PROD = process.env.E2E_PROD === "1";
 const SITE = "https://tooldrawer.app";
-const PROBE = { "X-ToolDrawer-Probe": "audit" };
+const PROBE = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": process.env.QA_RUN };
 // A verified ChatGPT panel origin (docs/telemetry.md), for detailed card reports
 // sent before a ticket arrives.
 const PANEL_ORIGIN = "https://tooldrawer-app.web-sandbox.oaiusercontent.com";
@@ -167,7 +167,8 @@ async function connect(page, request) {
       const { method, params, id } = event.data;
       window.methods.push(method);
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
-      if (method === "ui/update-model-context") window.sent.push(params);
+      // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: "Claude", version: "1" },
@@ -1101,10 +1102,15 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       if (failure.stage instanceof RegExp) expect(error.action).toMatch(failure.stage);
       else expect(error.action).toBe(failure.stage);
       if (failure.code) expect.soft(error.err_code, "fixed error code").toBe(failure.code);
-      expect(basic.some(e => "call_id" in e || "err_msg" in e || e.event === "control")).toBe(false);
+      expect(basic.some(e => "err_msg" in e || e.event === "control")).toBe(false);
+      // The server's random call ID rides only on this card's run start and
+      // finish, and only as the value the tool result carried.
+      const call = result._meta["tooldrawer/call"];
+      expect(basic.filter(e => "call_id" in e).every(e => ["run_started", "run_finished"].includes(e.event) && e.call_id === call)).toBe(true);
+      expect.soft(mine.some(e => e.event === "run_started" && e.call_id === call), "first run joins its tool call").toBe(true);
       noLeaks(spec, basic, collector.rows);
       checkBatches(collected.batches);
-      if (collector.rows) expect(collector.rows.filter(r => r.event.startsWith("td_") && r.event !== "td_collector_rejects")
+      if (collector.rows) expect(collector.rows.filter(r => r.event.startsWith("td_") && r.event !== "td_collector_rejects" && r.event !== "td_delivery_failures")
         .every(r => r.properties.basic === true)).toBe(true);
       await attach("panel-basic.json", basic);
 

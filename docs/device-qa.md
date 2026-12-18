@@ -73,7 +73,7 @@ Transcribe runs Moonshine in plain JavaScript there (`src/tools/moonshine-js/`).
 - [ ] Ask Grok to transcribe audio so it opens the ToolDrawer Transcribe card. Tap **Try an 11-second sample**. The transcript must read “And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.” Record the time from tap to transcript, cold and again warm.
 - [ ] During the cold run, note whether the card stays responsive (scrolling, Cancel) and whether the page reloads on its own. A reload is a memory crash.
 - [ ] **Choose audio** with a synthetic recording of about 20 seconds. Check the words and the replay.
-- [ ] **Record** a short synthetic phrase. If the card cannot use the microphone, the message must say so (“Microphone recording is unavailable in this host” or “Microphone access blocked”) and Choose audio must still work. Record which one appeared.
+- [ ] **Record** a short synthetic phrase. On iPhone the card blocks the microphone, so Record must say it uses the camera to capture sound and open the system camera in video mode. Record about 5 seconds, tap Use Video and check the transcript. Tap Record again: it must open the camera directly. On desktop, a blocked microphone must say so and Choose audio must still work.
 - [ ] Repeat the sample on Grok Bot desktop (blob worker). Its reports should show `backend: javascript` and `model_id: moonshine`.
 
 ## Repeat per browser and build

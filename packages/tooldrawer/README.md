@@ -82,6 +82,7 @@ npx -y tooldrawer image-info photo.webp --json
   npx -y tooldrawer schema speak
   ```
 - **Predictable exit codes:** `0` ok, `1` runtime error, `2` invalid input, `3` network/offline cache miss, `4` unsupported format/environment.
+- **Health check:** `npx -y tooldrawer doctor --json` checks Node, OS and CPU, a writable cache, free disk, verified model files per tool, the model host and whether `https://tooldrawer.app/api/status` pins the same models. It is read-only and never downloads models. `--offline` skips the two network checks, and `--site <url>` (or `TOOLDRAWER_SITE`) picks another site. Exit `0` means ready, even with warnings such as missing models. `4` means Node is too old, `1` that the cache can't be written, and `3` that the model host is unreachable while models are missing.
 - **Offline mode:** Every tool command accepts `--offline`. Model-backed commands fail immediately rather than downloading uncached weights, and `youtube` refuses URL lookups (pasted captions still work).
 - **Did you mean:** An unknown command such as `voice`, `remove-bg` or `speech-to-text` fails with exit `2` and a hint naming the right command (`error.details.suggestion` in `--json` mode). It never runs a tool.
 
@@ -154,7 +155,7 @@ openclaw mcp probe
 ## Model cache & privacy guarantees
 
 - **Local execution, zero uploads:** `speak`, `transcribe`, `cutout`, `clean-audio`, `ocr`, `redact`, `convert-image` and `image-info` run entirely on your machine. Your text, audio, images, and PDFs never leave your device.
-- **Only explicit YouTube lookups touch the network:** `youtube` / `youtube_transcript` fetches public caption tracks directly from YouTube only when given a URL or video ID. Using `--paste` or `--paste-file` runs 100% offline.
+- **Only explicit YouTube lookups touch the network:** `youtube` / `youtube_transcript` fetches public caption tracks directly from YouTube only when given a URL or video ID. Using `--paste` or `--paste-file` runs 100% offline. Apart from model downloads, the only other requests come from `tooldrawer doctor`: a `HEAD` to the model host and a `GET` of the site's `/api/status`. They send no data, and `--offline` skips them.
 - **Verified content-addressed cache:** On first run, each model downloads only its pinned weights from `models.tooldrawer.app` (no other mirror), verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
   - Override the cache directory with `TOOLDRAWER_CACHE_DIR` (or `XDG_CACHE_HOME`).
   - Override the default MCP speech output directory (`~/Downloads/ToolDrawer`) with `TD_SPEECH_DIR`.
@@ -210,10 +211,15 @@ the local MCP server to send one anonymous summary per tool attempt to
 https://tooldrawer.app/api/local-events. Remove the setting to stop.
 `--offline`, MCP offline requests and `DO_NOT_TRACK=1` suppress reporting.
 Reports include the command, CLI or MCP, recognized MCP client family, OS,
-package version, success, elapsed time, asset cache hits, network attempts,
-downloaded bytes and download time, and a coarse return band (`first`,
-`same_day`, `week`, `month`, `later`). For the band, reporting keeps only the
+package version, success, a fixed error code when a run fails (such as
+`http_503` or `invalid_input`), a fixed reason when a model download fell
+back to another path (such as `mirror_http_5xx`), elapsed time, asset cache
+hits, network attempts, downloaded bytes and download time, and a coarse
+return band (`first`, `same_day`, `week`, `month`, `later`). For the band, reporting keeps only the
 UTC day number of the last reported run in a `report-day` file in the cache
 directory; delete it at any time. They exclude arguments, file names,
 contents, output, raw client names and persistent identifiers. The endpoint
 receives the network address as part of the connection. Counts measure runs.
+Test runners that also set `TOOLDRAWER_QA_RUN` to a ToolDrawer QA run id (ten lowercase
+letters or digits, optionally `-` and a host label) send their reports marked
+as audit traffic for that run, so they never count as usage.

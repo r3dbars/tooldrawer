@@ -14,7 +14,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
-import { plan, validateReceipt, playwrightArgs, selection } from "./plan.mjs";
+import { plan, validateReceipt, playwrightArgs, selection, hostQaRun } from "./plan.mjs";
+import { newQaRun } from "../../src/telemetry/qa-run.js";
 
 const args = process.argv.slice(2);
 const { targets, ...options } = plan(args.filter(arg => arg !== "--dry-run"));
@@ -72,6 +73,9 @@ const list = execFileSync(
 );
 const job = {
   id,
+  // One QA run id per fleet job. Each host adds its own suffix (hostQaRun), and
+  // its Playwright run, receipt and any audit events carry "<qa_run>-<host>".
+  qa_run: newQaRun(),
   ...options,
   selection: selection(JSON.parse(list)),
   commit: git("rev-parse", "HEAD"),
@@ -102,15 +106,19 @@ mkdir -p "$HOME/.cache/tooldrawer-qa"
 cd "$HOME/.cache/tooldrawer-qa"
 mkdir ${id}
 cd ${id}`;
-const bootstrap = `set -eu
+// QA_RUN is a validated label (lowercase letters, digits and one dash), safe to inline.
+const bootstrapFor = (run) => `set -eu
 umask 077
+export QA_RUN=${run} TOOLDRAWER_QA_RUN=${run}
 cat > inputs.tar.gz
 node -e 'if(require("node:crypto").createHash("sha256").update(require("node:fs").readFileSync("inputs.tar.gz")).digest("hex")!=="${sha}")process.exit(1)'
 tar -xzf inputs.tar.gz
 exec node scripts/fleet/worker.mjs`;
 
-async function dispatch(target) {
+async function dispatch(target, index) {
   const local = target === "local";
+  const run = hostQaRun(job.qa_run, target, index);
+  const bootstrap = bootstrapFor(run);
   const dir = base + "/hosts/" + target;
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const linked = local && !options.fresh;
@@ -140,6 +148,7 @@ async function dispatch(target) {
   const fd = openSync(archive, "r");
   const proc = spawn(linked ? process.execPath : local ? "sh" : "ssh", args, {
     cwd: dir,
+    env: { ...process.env, QA_RUN: run, TOOLDRAWER_QA_RUN: run },
     stdio: [linked ? "ignore" : fd, "pipe", "pipe"],
   });
   closeSync(fd);
@@ -163,8 +172,8 @@ async function dispatch(target) {
   return validateReceipt(job, JSON.parse(stdout), exit);
 }
 const results = await Promise.all(
-  targets.map(async (target) => {
-    const receipt = await dispatch(target).catch((error) => ({ status: "blocked", reason: error.message }));
+  targets.map(async (target, index) => {
+    const receipt = await dispatch(target, index).catch((error) => ({ status: "blocked", reason: error.message }));
     writeFileSync(base + "/hosts/" + target + "/report.json", json(receipt));
     console.log(
       target,

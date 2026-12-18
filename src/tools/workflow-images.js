@@ -5,6 +5,7 @@ import { infer } from "./inference.js";
 import { raster, png, scanFiles } from "./local-vision.js";
 import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
+import { modelLabels } from "../telemetry/vocab.js";
 import { claim, keep } from "./warm.js";
 
 // Telemetry: fixed image_tools.* labels, counts and positions only. Never a
@@ -400,8 +401,8 @@ export async function images(ctx, files) {
   } else if (faces) {
     try {
       t(() => {
-        setBackend("wasm");
-        timer = modelTimer("detect", { backend: "wasm" });
+        setBackend("wasm", undefined, ctx.tool.id);
+        timer = modelTimer("detect", { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-vision@0.10.21") });
         timer.mark("start", { tool: ctx.tool.id });
         timer.mark("fetch_start", { tool: ctx.tool.id });
       });

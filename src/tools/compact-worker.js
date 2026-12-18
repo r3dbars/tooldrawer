@@ -13,7 +13,7 @@ export function compactScript(type, models) {
   const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
   // Delivery hashes every block, so it needs a secure context.
   return `const delivered = self.crypto?.subtle ? ${names} : null;
-    if (delivered) (${installDelivery.toString()})(${lock}, self, undefined, undefined, ${decodeKokoroCompact.toString()});
+    if (delivered) (${installDelivery.toString()})(${lock}, self, self.tdDelivery = {}, undefined, ${decodeKokoroCompact.toString()});
     (${compactWorker.toString()})(delivered);`;
 }
 
@@ -118,7 +118,10 @@ export function compactWorker(delivered) {
           loaded = null;
           throw e;
         });
-        if (!prepare) self.postMessage({ loaded: true, cache: !fetched });
+        // A delivery host switch says why (a fixed FALLBACK_REASONS label).
+        const net = self.tdDelivery;
+        if (!prepare) self.postMessage({ loaded: true, cache: !fetched,
+          ...(net?.mirror_fallback && { fallback_reason: net.fallback_reason || "other" }) });
       }
       if (prepare) return;
       stage = "model_infer";

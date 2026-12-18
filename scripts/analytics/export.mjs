@@ -1,6 +1,6 @@
 // Generate a narrow HogQL projection. Exclude free-form properties and person data.
 // Fetch one more row than the scorer accepts so a full window can't be silently cut.
-import { outsideQa, QA_WINDOWS } from "../voice-dashboard.mjs";
+import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { MAX_EVENTS } from "./handoffs.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
@@ -11,25 +11,55 @@ const keys = [
   "$mcp_session_id", "$mcp_client_name", "$mcp_tool_name", "$mcp_is_error", "$mcp_error_type",
   "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
   "silent", "check", "items", "issues", "experiment", "variant", "return_band", "processed_s", "audio_s",
-  "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "compact", "threads",
+  "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "compact", "threads", "fallback_reason",
+  // Cohort dimensions for regressions (COHORT_KEYS). All basic diagnostics; browser, client,
+  // backend and model are above, and model is detailed only.
+  "host_app", "platform", "device_class", "os_major", "gpu_vendor",
   ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
 ];
 
-export function exportQuery(previous = false) {
+// The seven-day windows and test-traffic exclusions of the weekly export, one clause per line.
+// Other weekly queries (scripts/analytics/diagnostics-summary.mjs) share them so both windows match.
+export function exportScope(previous = false) {
+  return [
+    ADOPTION_SQL,
+    "timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
+    "timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
+  ];
+}
+
+// A keyset cursor: the timestamp and uuid of the last row of the previous page.
+export const CURSOR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?$/;
+export const CURSOR_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Options for paged pulls (scripts/telemetry-pull.mjs):
+//   after  { timestamp, uuid } of the last row already fetched; rows strictly after it follow
+//   limit  rows per page, at most MAX_EVENTS + 1
+//   count  return one row with the window's total row count instead of the rows
+export function exportQuery(previous = false, { after, limit = MAX_EVENTS + 1, count = false } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_EVENTS + 1) throw Error("Export page size out of range");
+  if (after && !(CURSOR_TIMESTAMP.test(after.timestamp ?? "") && CURSOR_UUID.test(after.uuid ?? "")))
+    throw Error("Invalid export cursor");
+  if (after && count) throw Error("A count covers the whole window");
   // Diagnostic events (td_error, td_model_load, td_panel, td_control) feed no report module and
   // td_control is high volume, so they would only use up the bounded export.
   const events = ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)]
     .filter(name => !isDiagnostic(name));
+  const ts = after && "toDateTime('" + after.timestamp + "')", id = after && "toUUID('" + after.uuid + "')";
+  const from = "toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY";
+  const to = "toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : "");
   return [
-    "SELECT uuid, timestamp, distinct_id, event,",
-    keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
+    ...(count ? ["SELECT count() AS `rows`, toString(" + from + ") AS window_from, toString(" + to + ") AS window_to"] : [
+      "SELECT uuid, timestamp, distinct_id, event,",
+      keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
+    ]),
     "FROM events",
     "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
-    "  AND properties.release != 'local' AND properties.audit_release IS NULL",
-    "  AND (properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
-    "  AND timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
-    "  AND timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
-    "ORDER BY timestamp, uuid LIMIT " + (MAX_EVENTS + 1),
+    ...exportScope(previous).slice(0, 1).map(clause => "  AND " + clause),
+    "  AND timestamp >= " + from,
+    "  AND timestamp < " + to,
+    ...(after ? ["  AND (timestamp > " + ts + " OR (timestamp = " + ts + " AND uuid > " + id + "))"] : []),
+    ...(count ? [] : ["ORDER BY timestamp, uuid LIMIT " + limit]),
   ].join("\n");
 }
 

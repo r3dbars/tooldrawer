@@ -18,7 +18,8 @@ import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 import { COMPACT_OUTCOMES } from "../../src/telemetry/vocab.js";
 
 const PROD = process.env.E2E_PROD === "1";
-const AUDIT = PROD ? { "x-tooldrawer-probe": "audit" } : undefined;
+// The QA run id (set by tests/qa/playwright.config.mjs) rides on every audit request.
+const AUDIT = PROD ? { "x-tooldrawer-probe": "audit", "x-tooldrawer-qa-run": process.env.QA_RUN } : undefined;
 // Claude serves a card from its own frame origin, listed in PANEL_ORIGINS. The
 // simulated frame lives on the test page's origin, so card reports are
 // replayed with Claude's origin, as the real frame would send them.
@@ -322,7 +323,8 @@ async function host(page, request) {
       const { method, params, id } = event.data;
       window.methods.push(method);
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
-      if (method === "ui/update-model-context") window.sent.push(params);
+      // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: "Claude", version: "1" },

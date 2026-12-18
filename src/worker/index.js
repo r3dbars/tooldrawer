@@ -1,10 +1,11 @@
 import { localEvents } from "./local-events.js";
 import { issueTicket } from "./panel-ticket.js";
+import { validQaRun } from "../telemetry/qa-run.js";
 import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
-import { collect, observeDiscovery, observeRpc, observeServerError, serverRoute, tagReply } from "./observability.js";
+import { collect, flushPipelineCounts, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeResponse } from "./youtube.js";
@@ -28,6 +29,8 @@ import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { guides } from "../guides.js";
+import MODEL_FILES from "../tools/model-files.json" with { type: "json" };
+import { buildStatus, createMirrorCheck, manifestSha, mirrorProbePath, modelSummaries } from "./status.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -471,6 +474,14 @@ function howToOpen(tool) {
 }
 
 const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
+// The panel reports how a run ended (src/ui/run-outcome.js). Kept before the CLI hint.
+const RUN_OUTCOME_NOTE = " When a run in the panel ends, hosts that accept model context get a tooldrawer_run status: ok, failed or cancelled, a time band and whether it was saved. It never holds the person's text or files.";
+function withRunOutcome(note) {
+  if (typeof note !== "string") return note;
+  return note.endsWith(LOCAL_CLI_NOTE)
+    ? note.slice(0, -LOCAL_CLI_NOTE.length) + RUN_OUTCOME_NOTE + LOCAL_CLI_NOTE
+    : note + RUN_OUTCOME_NOTE;
+}
 
 function localCliFor(toolId, focused = false) {
   if (focused && !DIRECTORY_ID_SET.has(toolId)) return undefined;
@@ -575,6 +586,7 @@ function getDefaultLaunchEntry(origin, focused, tool) {
       note: localCli ? baseNote + LOCAL_CLI_NOTE : baseNote,
     };
   }
+  payload.note = withRunOutcome(payload.note);
   const resultObj = {
     content: [{ type: "text", text: JSON.stringify(payload) }],
     structuredContent: payload,
@@ -589,7 +601,13 @@ function getDefaultLaunchEntry(origin, focused, tool) {
   return entry;
 }
 
-function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
+function buildLiveToolPayload(...args) {
+  const payload = buildLivePanelPayload(...args);
+  if (payload) payload.note = withRunOutcome(payload.note);
+  return payload;
+}
+
+function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
     const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);
@@ -1218,7 +1236,7 @@ const HEALTH_TOTAL = CATALOG_LIST.length;
 const HEALTH_ROUTES = [
   ...publicPaths, "/robots.txt", "/sitemap.xml", "/tools.json", "/llms.txt", "/llms-full.txt",
   "/.well-known/ai-catalog.json", "/mcp/server-card", "/.well-known/agent-skills/index.json",
-  "/health", "/mcp", "/mcp/claude", "/support",
+  "/health", "/mcp", "/mcp/claude", "/support", "/api/status",
 ];
 const ROBOTS_RULES = ["Googlebot", "Bingbot", "OAI-SearchBot", "ChatGPT-User", "Claude-SearchBot", "Claude-User", "*"]
   .map(agent => "User-agent: " + agent)
@@ -1521,26 +1539,89 @@ async function getHealthJsonBytes(origin, release) {
   return boundedSet(healthCache, key, bytes);
 }
 
+const STATUS_HEADERS = {
+  "content-type": "application/json",
+  "cache-control": "no-store",
+  "x-content-type-options": "nosniff",
+  ...CORS_HEADER_OBJ,
+};
+const STATUS_MODELS = modelSummaries(MODEL_FILES);
+let statusManifestSha;
+const statusMirror = createMirrorCheck({ fetch: (...args) => fetch(...args), path: mirrorProbePath(MODEL_FILES) });
+
+// Live facts for agents: release, tool counts, pinned models and reporting
+// switches. `?check=mirror` adds one shared, cached HEAD to the model mirror,
+// rate limited per address like the collector.
+async function statusResponse(request, url, env, isHead) {
+  let mirror;
+  if (url.searchParams.get("check") === "mirror") {
+    const limiter = env?.EVENT_IP_LIMIT || env?.EVENT_LIMIT;
+    const ip = request.headers.get("CF-Connecting-IP") || "local";
+    if (limiter && !(await limiter.limit({ key: "status|" + ip })).success) {
+      return new Response(isHead ? null : JSON.stringify({ ok: false, error: { code: "rate_limited" } }),
+        { status: 429, headers: STATUS_HEADERS });
+    }
+    mirror = await statusMirror();
+  }
+  statusManifestSha ??= manifestSha(MODEL_FILES);
+  const body = buildStatus({
+    release: env?.RELEASE_SHA || "local",
+    appBuild: APP_BUILD,
+    version: SERVER_INFO.version,
+    editions: [{ path: "/mcp", tools: TOOLS.length }, { path: "/mcp/claude", tools: directoryTools.length }],
+    live: HEALTH_LIVE_IDS.length,
+    total: HEALTH_TOTAL,
+    models: STATUS_MODELS,
+    manifestSha: await statusManifestSha,
+    env,
+    mirror,
+  });
+  return new Response(isHead ? null : JSON.stringify(body), { status: body.ok ? 200 : 503, headers: STATUS_HEADERS });
+}
+
+// Probe-scoped env for reporting outside route(), which scopes its own: the
+// probe header, or the audit query a native host's QA connector sends to MCP.
+function reportingEnv(request, env) {
+  let probe = request.headers.get("X-ToolDrawer-Probe");
+  if (probe !== "smoke" && probe !== "audit") {
+    const url = new URL(request.url);
+    probe = (url.pathname === "/mcp" || url.pathname === "/mcp/claude") && url.searchParams.get("td_probe") === "audit"
+      ? "audit" : undefined;
+  }
+  if (!probe) return env;
+  // An audit probe may name its QA run (X-ToolDrawer-QA-Run, or td_qa_run on a native connector's MCP URL).
+  const url = new URL(request.url);
+  const run = request.headers.get("X-ToolDrawer-QA-Run") ?? url.searchParams.get("td_qa_run");
+  return Object.assign(Object.create(env || null), { PROBE: probe }, probe === "audit" && validQaRun(run) ? { PROBE_RUN: run } : {});
+}
+
 const worker = {
-  // Record a bounded category for an exception on a non-MCP route, then let it
-  // propagate exactly as before. MCP failures are recorded by mcp-analytics.
+  // Record a bounded category for an exception on any route, then let it
+  // propagate exactly as before. A returned 5xx is recorded too, except on
+  // YouTube, which reports its own unexpected failures and treats a blocked
+  // lookup as a known outcome. Reporting never changes the response.
   async fetch(request, env, ctx) {
+    let response;
     try {
-      return await route(request, env, ctx);
+      response = await route(request, env, ctx);
     } catch (err) {
       try {
-        const kind = serverRoute(new URL(request.url).pathname);
-        if (kind !== "mcp") {
-          const probe = request.headers.get("X-ToolDrawer-Probe");
-          const scoped = probe === "smoke" || probe === "audit"
-            ? Object.assign(Object.create(env || null), { PROBE: probe }) : env;
-          observeServerError(scoped, ctx, kind, err, 500);
-        }
+        observeServerError(reportingEnv(request, env), ctx, serverRoute(new URL(request.url).pathname), err, 500);
       } catch {
         /* Reporting must never replace the original failure. */
       }
       throw err;
     }
+    try {
+      if (response.status >= 500) {
+        const kind = serverRoute(new URL(request.url).pathname);
+        if (kind !== "youtube") observeServerResponse(reportingEnv(request, env), ctx, kind, response.status);
+      }
+      if (pipelineCountsPending()) flushPipelineCounts(reportingEnv(request, env), ctx);
+    } catch {
+      /* Reporting must never change the response. */
+    }
+    return response;
   },
 };
 
@@ -1558,6 +1639,10 @@ async function route(request, env, ctx) {
     if (probe === "smoke" || probe === "audit") {
       env = Object.assign(Object.create(env || null), { PROBE: probe });
     }
+    // A QA runner may name its run (src/telemetry/qa-run.js). Kept only on audit
+    // traffic and only in the strict format; anything else is ignored here.
+    const qaRun = request.headers.get("X-ToolDrawer-QA-Run");
+    if (probe === "audit" && validQaRun(qaRun)) env.PROBE_RUN = qaRun;
 
     // Only these four short homepage samples are routed through the Worker.
     if ((method === "GET" || method === "HEAD") &&
@@ -1574,6 +1659,13 @@ async function route(request, env, ctx) {
 
     if (pathname === "/mcp" || pathname === "/mcp/claude") {
       if (method === "POST") {
+        // Native hosts may only support configuring a connector URL. Scope
+        // this opt-in to MCP, with the explicit smoke/audit header taking priority.
+        if (!env?.PROBE && url.searchParams.get("td_probe") === "audit")
+          env = Object.assign(Object.create(env || null), { PROBE: "audit" });
+        // The same connector URL may name its QA run with ?td_qa_run=.
+        if (env?.PROBE === "audit" && !env.PROBE_RUN && validQaRun(url.searchParams.get("td_qa_run")))
+          env = Object.assign(Object.create(env), { PROBE_RUN: url.searchParams.get("td_qa_run") });
         const origin = url.origin;
         let cachedHostHint;
         const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
@@ -1586,11 +1678,19 @@ async function route(request, env, ctx) {
           if (metricsOn) observeRpc(env, request, { method: "parse_error" }, response, 0, getHostHint());
           return response;
         }
+        // JSON-RPC needs an object or a batch array; a bare null, number or string is an invalid request.
+        const invalid = m => m === null || typeof m !== "object";
+        if (invalid(body)) {
+          const response = jsonRpcError(null, -32600, "Invalid Request");
+          if (metricsOn) observeRpc(env, request, { method: "invalid_request" }, response, 0, getHostHint());
+          return response;
+        }
         const focused = pathname === "/mcp/claude";
         const analytics = env?.MCP_POSTHOG === "on"
           ? await mcpAnalytics(env, ctx, request, body, focused ? directoryTools : TOOLS, SERVER_INFO, getHostHint())
           : undefined;
         async function measured(message, batch = false) {
+          if (invalid(message)) return jsonRpcError(null, -32600, "Invalid Request");
           const start = metricsOn || analytics ? Date.now() : 0;
           const callId = analytics && crypto.randomUUID();
           let response;
@@ -1598,7 +1698,11 @@ async function route(request, env, ctx) {
           try {
             const ref = callId && {id:callId};
             if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
-              try { ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family); }
+              try {
+                ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family, {
+                  audit: env.PROBE === "audit", parts: url.searchParams.get("td_parts") === "1", run: env.PROBE_RUN,
+                });
+              }
               catch { /* Reporting must never prevent a launch. */ }
             }
             response = await handleRpc(message, origin, pathname, getHostHint, ref);
@@ -1690,6 +1794,9 @@ async function route(request, env, ctx) {
           const payload = await getHealthJsonBytes(url.origin, env?.RELEASE_SHA || "local");
           return new Response(isHead ? null : payload, JSON_CORS_INIT);
         }
+
+        case "/api/status":
+          return statusResponse(request, url, env, isHead);
 
         case "/robots.txt":
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request));

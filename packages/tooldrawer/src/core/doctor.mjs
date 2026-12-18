@@ -1,0 +1,268 @@
+// `tooldrawer doctor`: can this machine run the local tools right now, and do
+// the CLI and the website pin the same models? Every check is read-only. The
+// only requests are one HEAD to the model host and one GET of the site's
+// /api/status; both are skipped with --offline. Nothing about the person's
+// files is read or sent.
+import { createHash } from "node:crypto";
+import { mkdir, statfs, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import manifestFile from "../shared/model-files.json" with { type: "json" };
+import { MODEL_ORIGIN, findCachedAsset, findCachedTesseract, getCacheDir } from "./assets.mjs";
+import { EXIT_CODES, inputError } from "./errors.mjs";
+import { PREPARE_TARGETS } from "./prepare.mjs";
+
+export const MIN_NODE = "20.10.0";
+export const DEFAULT_SITE = "https://tooldrawer.app";
+// Platforms with prebuilt ONNX Runtime and sharp binaries.
+export const SUPPORTED_PLATFORMS = ["darwin-arm64", "linux-x64", "linux-arm64", "win32-x64", "win32-arm64"];
+const GB = 1024 ** 3;
+const DEFAULT_VOICE_FILE = "voices/af_heart.bin";
+
+// SHA-256 of the lock's compact JSON; /api/status reports the same digest.
+export function manifestDigest(manifest = manifestFile) {
+  return createHash("sha256").update(JSON.stringify(manifest)).digest("hex");
+}
+
+export function compareVersions(a, b) {
+  const pa = String(a).split(".").map(n => parseInt(n, 10) || 0);
+  const pb = String(b).split(".").map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) - (pb[i] ?? 0);
+  return 0;
+}
+
+export function diskBand(freeBytes) {
+  if (!Number.isFinite(freeBytes) || freeBytes < 0) return "unknown";
+  if (freeBytes < GB) return "under_1gb";
+  if (freeBytes < 5 * GB) return "1_5gb";
+  if (freeBytes < 20 * GB) return "5_20gb";
+  return "over_20gb";
+}
+
+// https only, except a local dev server.
+export function resolveSite(raw = process.env.TOOLDRAWER_SITE) {
+  const value = String(raw ?? "").trim() || DEFAULT_SITE;
+  let url;
+  try { url = new URL(value); } catch { url = null; }
+  const local = url && url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  if (!url || !(url.protocol === "https:" || local) || url.username || url.password) {
+    throw inputError(`Invalid site "${value}".`, "Use an https:// address, or http://localhost:<port> for a local dev server.");
+  }
+  return url.origin;
+}
+
+// Model rows in the same shape /api/status reports, for comparison.
+export function modelRows(manifest = manifestFile) {
+  return Object.fromEntries(Object.entries(manifest).map(([id, model]) => {
+    const files = Object.values(model.files || {});
+    return [id, {
+      revision_short: typeof model.revision === "string" ? model.revision.slice(0, 12) : null,
+      files: files.length,
+      bytes: files.reduce((n, f) => n + f.bytes, 0),
+    }];
+  }));
+}
+
+export function compareModels(local, remote) {
+  const mismatches = [];
+  const theirs = new Map((Array.isArray(remote) ? remote : []).filter(m => m && typeof m.id === "string").map(m => [m.id, m]));
+  for (const [id, mine] of Object.entries(local)) {
+    const other = theirs.get(id);
+    if (!other) { mismatches.push({ id, field: "missing_on_site" }); continue; }
+    for (const field of ["revision_short", "files", "bytes"]) {
+      if (other[field] !== mine[field]) mismatches.push({ id, field });
+    }
+  }
+  for (const id of theirs.keys()) if (!Object.hasOwn(local, id)) mismatches.push({ id, field: "missing_in_cli" });
+  return mismatches;
+}
+
+// The smallest pinned object on the mirror, the same one /api/status probes.
+export function probePath(manifest = manifestFile) {
+  let best = null;
+  for (const model of Object.values(manifest)) {
+    for (const [name, file] of Object.entries(model.files || {})) if (!best || file.bytes < best[1].bytes) best = [name, file];
+  }
+  return "/v1/" + best[1].sha256 + (best[0].endsWith(".gz") ? "/" + best[0] : ".bin");
+}
+
+// Which verified model files each tool needs, by tool. Bundled tools need none.
+function modelPlan() {
+  return [
+    ...Object.entries(PREPARE_TARGETS).map(([tool, [key, ...files]]) =>
+      ({ tool, model: key, files: tool === "speak" ? [...files, DEFAULT_VOICE_FILE] : files })),
+    { tool: "ocr", model: "tesseract", files: ["eng.traineddata.gz"] },
+    { tool: "redact", model: "tesseract", files: ["eng.traineddata.gz"] },
+  ];
+}
+
+async function timed(fn, now) {
+  const start = now();
+  try { return { value: await fn(), ms: Math.round(now() - start) }; }
+  catch (error) { return { error, ms: Math.round(now() - start) }; }
+}
+
+export async function runDoctor({
+  offline = false,
+  site = DEFAULT_SITE,
+  version = null,
+  fetch: fetchImpl = globalThis.fetch,
+  fs = { mkdir, writeFile, unlink, statfs },
+  cacheDir = getCacheDir(),
+  findAsset = findCachedAsset,
+  findTesseract = findCachedTesseract,
+  manifest = manifestFile,
+  nodeVersion = process.versions.node,
+  platform = process.platform,
+  arch = process.arch,
+  timeoutMs = 5000,
+  now = () => performance.now(),
+} = {}) {
+  const problems = [];
+  const note = (check, status, message, hint = null) => problems.push({ check, status, message, hint });
+
+  // Node
+  const nodeOk = compareVersions(nodeVersion, MIN_NODE) >= 0;
+  const node = { status: nodeOk ? "ok" : "fail", version: nodeVersion, required: ">=" + MIN_NODE };
+  if (!nodeOk) note("node", "fail", `Node ${nodeVersion} is older than ${MIN_NODE}.`, "Install Node 20.10 or newer.");
+
+  // Platform
+  const platformOk = SUPPORTED_PLATFORMS.includes(platform + "-" + arch);
+  const platformCheck = { status: platformOk ? "ok" : "warn", os: platform, arch };
+  if (!platformOk) note("platform", "warn", `${platform} ${arch} has no prebuilt ONNX Runtime; model tools may not start.`,
+    "Image tools still work. Model tools need " + SUPPORTED_PLATFORMS.join(", ") + ".");
+
+  // Cache directory
+  const cache = { status: "ok", dir: cacheDir, writable: false };
+  try {
+    await fs.mkdir(cacheDir, { recursive: true });
+    const probe = join(cacheDir, `.doctor-${process.pid}-${Date.now()}.tmp`);
+    await fs.writeFile(probe, "", { mode: 0o600 });
+    await fs.unlink(probe);
+    cache.writable = true;
+  } catch {
+    cache.status = "fail";
+    note("cache", "fail", "The model cache is not writable.", "Set TOOLDRAWER_CACHE_DIR to a writable folder.");
+  }
+
+  // Free disk, as a band
+  let freeBytes = NaN;
+  try {
+    const info = await fs.statfs(cache.writable ? cacheDir : join(cacheDir, ".."));
+    freeBytes = Number(info.bavail) * Number(info.bsize);
+  } catch { /* Reported as unknown. */ }
+  const band = diskBand(freeBytes);
+  const disk = { status: band === "unknown" ? "skipped" : band === "under_1gb" ? "warn" : "ok", free_band: band };
+  if (band === "under_1gb") note("disk", "warn", "Less than 1 GB free for model files.", "Free some space before the first download.");
+
+  // Verified model files per tool
+  const tools = [];
+  const tesseractFound = await findTesseract().catch(() => null);
+  for (const plan of modelPlan()) {
+    let verified = 0;
+    for (const file of plan.files) {
+      const found = plan.model === "tesseract"
+        ? tesseractFound
+        : await findAsset(plan.model, file, { preferCompact: plan.tool === "speak" }).catch(() => null);
+      if (found) verified++;
+    }
+    tools.push({ tool: plan.tool, model: plan.model, status: verified === plan.files.length ? "ready" : "missing",
+      files: plan.files.length, verified });
+  }
+  for (const tool of ["clean-audio", "convert-image", "image-info"]) tools.push({ tool, model: null, status: "bundled", files: 0, verified: 0 });
+  const missing = tools.filter(t => t.status === "missing");
+  const models = { status: missing.length ? "warn" : "ok", tools };
+  for (const t of missing) {
+    note("models", "warn", `${t.tool}: ${t.verified} of ${t.files} model files verified in the cache.`,
+      `Run \`tooldrawer cache prepare ${t.tool}\` to download and verify them now.`);
+  }
+
+  // Model host
+  const network = { status: "skipped", host: new URL(MODEL_ORIGIN).host, ms: null };
+  if (!offline) {
+    const result = await timed(async () => {
+      const res = await fetchImpl(MODEL_ORIGIN + probePath(manifest),
+        { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
+      if (res.status !== 200) throw Error("HTTP " + res.status);
+    }, now);
+    network.ms = result.ms;
+    if (result.error) {
+      network.status = missing.length ? "fail" : "warn";
+      note("network", network.status, `Could not reach ${network.host}.`,
+        missing.length ? "Check your connection; missing models cannot download." : "Cached tools still work offline.");
+    } else {
+      network.status = "ok";
+    }
+  }
+
+  // The site's /api/status against this CLI's pinned models
+  const siteCheck = { status: "skipped", url: site + "/api/status", release: null, version: null,
+    manifest_match: null, mismatches: [] };
+  if (!offline) {
+    const result = await timed(async () => {
+      const res = await fetchImpl(siteCheck.url, { headers: { accept: "application/json" }, redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs) });
+      if (res.status !== 200 && res.status !== 503) throw Object.assign(Error("HTTP " + res.status), { status: res.status });
+      return res.json();
+    }, now);
+    const body = result.value;
+    if (result.error || !body || typeof body !== "object" || !Array.isArray(body.models)) {
+      siteCheck.status = "warn";
+      note("site", "warn", result.error?.status === 404 ? `${site} has no /api/status yet.` : `Could not read ${siteCheck.url}.`,
+        "This does not affect local tools.");
+    } else {
+      siteCheck.release = typeof body.release === "string" ? body.release : null;
+      siteCheck.version = typeof body.version === "string" ? body.version : null;
+      siteCheck.manifest_match = body.manifest_sha === manifestDigest(manifest);
+      siteCheck.mismatches = siteCheck.manifest_match ? [] : compareModels(modelRows(manifest), body.models);
+      siteCheck.status = siteCheck.manifest_match ? "ok" : "warn";
+      if (!siteCheck.manifest_match) {
+        note("site", "warn", `${site} pins different model files than this CLI` +
+          (siteCheck.mismatches.length ? ` (${[...new Set(siteCheck.mismatches.map(m => m.id))].join(", ")}).` : "."),
+          "Update the CLI with `npm install -g tooldrawer@latest`, or the site is mid-release.");
+      }
+    }
+  }
+
+  // The first failure decides the exit code: an old Node, then the cache, then the network.
+  const failed = problems.find(p => p.status === "fail");
+  const exitCode = !failed ? EXIT_CODES.OK
+    : failed.check === "node" ? EXIT_CODES.UNSUPPORTED
+      : failed.check === "network" ? EXIT_CODES.NETWORK : EXIT_CODES.ERROR;
+  return {
+    ok: !failed,
+    version,
+    exitCode,
+    checks: { node, platform: platformCheck, cache, disk, models, network, site: siteCheck },
+    problems,
+  };
+}
+
+const MARK = { ok: "ok  ", warn: "warn", fail: "FAIL", skipped: "skip" };
+const BAND_TEXT = { under_1gb: "under 1 GB", "1_5gb": "1-5 GB", "5_20gb": "5-20 GB", over_20gb: "over 20 GB", unknown: "unknown" };
+
+export function formatDoctor(report) {
+  const c = report.checks;
+  const line = (status, text) => `[${MARK[status] ?? status}] ${text}`;
+  const lines = [`tooldrawer doctor${report.version ? " v" + report.version : ""}`, ""];
+  lines.push(line(c.node.status, `Node ${c.node.version} (needs ${c.node.required})`));
+  lines.push(line(c.platform.status, `${c.platform.os} ${c.platform.arch}`));
+  lines.push(line(c.cache.status, `Cache ${c.cache.dir} ${c.cache.writable ? "is writable" : "is not writable"}`));
+  lines.push(line(c.disk.status, `Free disk: ${BAND_TEXT[c.disk.free_band] ?? c.disk.free_band}`));
+  for (const t of c.models.tools) {
+    const status = t.status === "missing" ? "warn" : "ok";
+    lines.push(line(status, t.status === "bundled" ? `${t.tool}: bundled, nothing to download`
+      : `${t.tool}: ${t.verified} of ${t.files} model files verified`));
+  }
+  lines.push(line(c.network.status, c.network.status === "skipped" ? `Model host ${c.network.host}: skipped (--offline)`
+    : `Model host ${c.network.host}${c.network.status === "ok" ? " reachable" : " unreachable"} (${c.network.ms} ms)`));
+  lines.push(line(c.site.status, c.site.status === "skipped" ? `Site status: skipped (--offline)`
+    : c.site.manifest_match === true ? `${c.site.url} pins the same models (release ${c.site.release})`
+      : c.site.manifest_match === false ? `${c.site.url} pins different models` : `${c.site.url} unavailable`));
+  const hints = report.problems.filter(p => p.hint);
+  if (hints.length) {
+    lines.push("");
+    for (const p of hints) lines.push(`${p.message} ${p.hint}`);
+  }
+  lines.push("", report.ok ? "OK" : "Not ready");
+  return lines.join("\n");
+}
