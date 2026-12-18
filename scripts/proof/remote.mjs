@@ -21,7 +21,7 @@
 // exits 1 with the SSH reason and stores no report, because no proof ran.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -147,6 +147,12 @@ const git = (...a) => execFileSync("git", a, { cwd: ROOT, encoding: "utf8", maxB
 function pack(dir) {
   const files = git("ls-files", "-z").split("\0").filter(Boolean).filter(f => existsSync(join(ROOT, f)) || lstatSafe(join(ROOT, f)));
   const real = realpathSync(ROOT);
+  // A digest of the file names and contents, stable across runs (the archive's own changes with gzip times).
+  const source = createHash("sha256");
+  for (const f of [...files].sort()) {
+    const st = lstatSync(join(ROOT, f));
+    source.update(f).update("\0").update(createHash("sha256").update(st.isSymbolicLink() ? "link:" + readlinkSync(join(ROOT, f)) : readFileSync(join(ROOT, f))).digest());
+  }
   for (const f of files) {
     if (/(^|\/)\.(env|dev\.vars)(\.|$)/.test(f)) throw Error("Refusing to send " + f);
     let p;
@@ -159,7 +165,7 @@ function pack(dir) {
   // macOS tar would add extended attributes that GNU tar on a Linux host warns about.
   const quiet = process.platform === "darwin" ? ["--no-xattrs", "--no-mac-metadata"] : [];
   execFileSync("tar", [...quiet, "-czf", archive, "-C", ROOT, "-T", list], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
-  return { archive, files: files.length, sha: createHash("sha256").update(readFileSync(archive)).digest("hex") };
+  return { archive, files: files.length, source: source.digest("hex"), sha: createHash("sha256").update(readFileSync(archive)).digest("hex") };
 }
 function lstatSafe(p) { try { return lstatSync(p); } catch { return null; } }
 
@@ -215,7 +221,7 @@ export async function remoteMain(argv, { log = console.error, outBase = join(ROO
   const commit = git("rev-parse", "HEAD"), dirty = !!git("status", "--porcelain");
   let packed;
   try { packed = pack(work); } catch (e) { log("Could not pack the checkout: " + e.message); return 2; }
-  log("packed " + packed.files + " files at " + commit.slice(0, 12) + (dirty ? " with local edits" : "") + ", sha256 " + packed.sha.slice(0, 12));
+  log("packed " + packed.files + " files at " + commit.slice(0, 12) + (dirty ? " with local edits" : "") + ", source " + packed.source.slice(0, 12));
   const args = ["--only", chosen.map(p => p.id).join(","), ...o.pass];
   const keep = join(loopHome(), "proofs");
   mkdirSync(keep, { recursive: true });
@@ -236,8 +242,8 @@ export async function remoteMain(argv, { log = console.error, outBase = join(ROO
       log("[" + label + "] BLOCKED: " + reason + ". Log: " + join(work, label + ".log"));
       return { label, status: "blocked", reason };
     }
-    // The host ran a throwaway commit of the same files; record the controller's commit and the archive digest.
-    Object.assign(report, { host: label, commit, dirty, source_sha256: packed.sha, files: packed.files });
+    // The host ran a throwaway commit of the same files; record this checkout's commit and the source digest.
+    Object.assign(report, { host: label, commit, dirty, source_sha256: packed.source, files: packed.files });
     const name = stampFree(report.stamp, label, outBase, keep);
     mkdirSync(join(outBase, name), { recursive: true });
     const json = JSON.stringify(report, null, 2) + "\n";
