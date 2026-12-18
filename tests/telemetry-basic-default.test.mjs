@@ -158,8 +158,9 @@ test("every live tool on the website sends tool_opened and run events by default
   }
 });
 
-const CANARY = "Avery Quill private-cedar-7319 /Users/avery/notes.txt https://example.test/?q=secret";
-const CANARY_RE = /Avery|Quill|cedar|7319|notes\.txt|example\.test|secret/i;
+// "kq7x" has letters outside hex, so a random UUID or a number never matches it.
+const CANARY = "Avery Quill private-cedar-kq7x /Users/avery/notes.txt https://example.test/?q=secret";
+const CANARY_RE = /Avery|Quill|cedar|kq7x|notes\.txt|example\.test|secret/i;
 // Every field name a caller might pass, content-ish values included.
 function canaryFields() {
   const out = {};
