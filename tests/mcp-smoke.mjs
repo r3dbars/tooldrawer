@@ -668,6 +668,12 @@ const focusedUri = focusedHome._meta.ui.resourceUri;
 assert(focusedUri.startsWith("ui://tooldrawer/claude-"), "focused resource");
 const focusedApp = (await focused("resources/read", { uri: focusedUri })).result.contents[0];
 assert(focusedApp.text.includes("<script") && Buffer.byteLength(focusedApp.text) < 535000, "focused app HTML");
+// A Claude host that cached tools/list before a deploy rereads the older URI.
+const staleFocused = (await focused("resources/read", { uri: "ui://tooldrawer/claude-deadbeef.html" })).result.contents[0];
+assert(staleFocused.uri === "ui://tooldrawer/claude-deadbeef.html" && staleFocused.text === focusedApp.text,
+  "Older focused resource failed to refresh on reread");
+for (const uri of [uiUri, "ui://pocketgpu/app.html", "ui://tooldrawer/claude-x.html"])
+  assert((await focused("resources/read", { uri })).error?.code === -32602, `focused server must not serve ${uri}`);
 for (const call of [{ name: "read_aloud" }, { name: "open_tool", arguments: { tool_id: "voice" } }])
   assert((await focused("tools/call", call)).error?.code === -32602, "focused server must reject narration");
 // The Claude directory edition reaches no third-party caption service.

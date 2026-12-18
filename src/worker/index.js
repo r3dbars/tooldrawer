@@ -868,6 +868,10 @@ async function getResourceEntry(origin, pathname, host, focused) {
   return boundedSet(resourceMetaCache, key, entry, MAX_ORIGINS * 3);
 }
 
+// The focused edition only serves its own panel. A host that cached tools/list
+// before a deploy rereads an older claude-<hash> URI and gets the current panel.
+const FOCUSED_UI_URI_RE = /^ui:\/\/tooldrawer\/claude-[0-9a-f]{1,64}\.html$/;
+
 function isSupportedUiUri(uri) {
   if (!uri) return false;
   const normalized = String(uri);
@@ -1139,7 +1143,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
 
     case "resources/read": {
       const uri = params?.uri;
-      if (focused ? uri !== directoryUri : !isSupportedUiUri(uri)) {
+      if (focused ? typeof uri !== "string" || !FOCUSED_UI_URI_RE.test(uri) : !isSupportedUiUri(uri)) {
         return jsonRpcError(id, -32602, `Unknown resource: ${uri}`);
       }
       const host = focused ? "claude" : getHostHint();
