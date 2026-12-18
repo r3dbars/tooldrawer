@@ -345,7 +345,7 @@ The client API is in [src/ui/metrics.js](../src/ui/metrics.js). Every call is be
 | `td_panel` | Yes | Never | `panelEvent(action, data)` | 60 |
 | `td_control` | No, rejected | Never | `control(id, data)` or `data-td-control` | 400 total, 80 per ID |
 | `td_ttfv` | Yes | Never | `inputGiven()` and `firstValue()` | 100 |
-| `td_run_hidden`, `td_run_closed`, `td_run_interrupted` | Yes | Never | Automatic from `begin()`; `runStage(id, stage)` | Once per run each, 40 in all |
+| `td_run_hidden`, `td_run_closed`, `td_run_interrupted` | Yes | `td_run_interrupted` only, grouped by surface, tool, page load type and last stage | Automatic from `begin()`; `runStage(id, stage)` | Once per run each, 40 in all |
 | `td_capability` | Yes | Never | [capabilities.js](../src/telemetry/capabilities.js) | One `snapshot` and one `adapter` per page; one `backend` per tool, model and backend |
 | `td_server_error` | Worker only | Never | Worker | 20 per minute per isolate |
 | `td_collector_rejects` | Worker only | Never | Worker | One summary per minute per isolate |

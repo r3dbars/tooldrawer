@@ -474,6 +474,14 @@ function howToOpen(tool) {
 }
 
 const LOCAL_CLI_NOTE = " For headless coding agents with terminal access, run localCli instead.";
+// The panel reports how a run ended (src/ui/run-outcome.js). Kept before the CLI hint.
+const RUN_OUTCOME_NOTE = " When a run in the panel ends, hosts that accept model context get a tooldrawer_run status: ok, failed or cancelled, a time band and whether it was saved. It never holds the person's text or files.";
+function withRunOutcome(note) {
+  if (typeof note !== "string") return note;
+  return note.endsWith(LOCAL_CLI_NOTE)
+    ? note.slice(0, -LOCAL_CLI_NOTE.length) + RUN_OUTCOME_NOTE + LOCAL_CLI_NOTE
+    : note + RUN_OUTCOME_NOTE;
+}
 
 function localCliFor(toolId, focused = false) {
   if (focused && !DIRECTORY_ID_SET.has(toolId)) return undefined;
@@ -578,6 +586,7 @@ function getDefaultLaunchEntry(origin, focused, tool) {
       note: localCli ? baseNote + LOCAL_CLI_NOTE : baseNote,
     };
   }
+  payload.note = withRunOutcome(payload.note);
   const resultObj = {
     content: [{ type: "text", text: JSON.stringify(payload) }],
     structuredContent: payload,
@@ -592,7 +601,13 @@ function getDefaultLaunchEntry(origin, focused, tool) {
   return entry;
 }
 
-function buildLiveToolPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
+function buildLiveToolPayload(...args) {
+  const payload = buildLivePanelPayload(...args);
+  if (payload) payload.note = withRunOutcome(payload.note);
+  return payload;
+}
+
+function buildLivePanelPayload(tool, args, origin, focused, resolvedVoice, resolvedYtId) {
   if (tool.id === "voice") {
     const text = typeof args.text === "string" ? args.text : "";
     const voice = resolvedVoice !== undefined ? resolvedVoice : (normalizeVoice(args.voice) ?? DEFAULT_VOICE);

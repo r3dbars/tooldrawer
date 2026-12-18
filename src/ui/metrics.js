@@ -13,6 +13,7 @@ import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
 import { validQaRun } from "../telemetry/qa-run.js";
+import { runEnded, resultSaved, OUTCOME_NOTICE } from "./run-outcome.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
 const ERROR_NAME_SET = new Set(ERROR_NAMES);
@@ -982,6 +983,10 @@ export function offerPanelMetrics(settings) {
   label.append(box, panelDisclosure);
   settings.append(label);
   diagnosticsDisclosure(settings);
+  // What the chat learns when a run ends (run-outcome.js). Nothing reaches ToolDrawer.
+  const told = document.createElement("p");
+  told.textContent = OUTCOME_NOTICE;
+  settings.append(told);
 }
 
 export function opened(id, action) {
@@ -1028,13 +1033,22 @@ export function begin(id, action, data = {}) {
   const age = held && Date.now() - held.time;
   const late = !basic && held && !binding && id === "voice" && tool === id && age >= 0 && age < callLifetime && held.call;
   held = undefined;
-  if (!visit) return () => {};
+  // The chat that opened the panel learns how the run ended (run-outcome.js),
+  // with or without reporting. Fixed labels only.
+  const began = performance.now();
+  let ended = false;
+  const tell = (result, info, err) => {
+    if (ended) return;
+    ended = true;
+    runEnded(id, result, { ms: performance.now() - began, info, err });
+  };
+  if (!visit) return tell;
   const active = visit;
   let run;
   try {
     run = newId();
   } catch {
-    return () => {};
+    return tell;
   }
   const stop = watchPressure();
   observers.add(stop);
@@ -1058,6 +1072,7 @@ export function begin(id, action, data = {}) {
   metric("run_started", action, { ...data, tool: id, run });
   let done = false;
   return (result, info = {}, err) => {
+    tell(result, info, err);
     if (done || active !== visit) return;
     done = true;
     if (activeRuns.get(id)?.run === run) activeRuns.delete(id);
@@ -1107,7 +1122,13 @@ export function outcome(event, id = tool) {
   const run = runs.get(id),
     workflow = workflows.get(id),
     active = visit;
+  let format;
   return (action, data) => {
+    // A finished save marks the run's outcome saved (run-outcome.js).
+    if (event === "export") {
+      if (typeof data?.format === "string") format = data.format;
+      if (action === "browser_started" || action === "host_confirmed") resultSaved(id, format);
+    }
     if (active === visit) metric(event, action, { tool: id, run, workflow, ...data });
   };
 }
