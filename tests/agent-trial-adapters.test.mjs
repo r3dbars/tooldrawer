@@ -176,6 +176,7 @@ test("the write sandbox allows writes only under the given folders", () => {
 });
 
 test("the isolation check reads tool names from a listing", () => {
-  const names = namesIn("**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n**tooldrawer-local**\n- speak\n- tooldrawer-local_clean_audio");
-  for (const n of ["read_aloud", "find_tool", "speak", "clean_audio"]) assert.ok(names.includes(n), n);
+  const text = "**tooldrawer**\n- tooldrawer_read_aloud\n- mcp__tooldrawer__find_tool\n- mcp__tooldrawer__extract\n**tooldrawer-local**\n- speak\n- tooldrawer-local_clean_audio\n- mcp__tooldrawer_local__ocr";
+  assert.deepEqual(namesIn(text, ["read_aloud", "find_tool", "extract", "spreadsheet"]), ["read_aloud", "find_tool", "extract"]);
+  assert.deepEqual(namesIn(text), ["speak", "clean_audio", "ocr"]);
 });
