@@ -9,6 +9,38 @@
     "source": "github"
   },
   "websiteUrl": "https://tooldrawer.app",
+  "icons": [
+    {
+      "src": "https://tooldrawer.app/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"],
+      "theme": "light"
+    },
+    {
+      "src": "https://tooldrawer.app/icon-dark-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"],
+      "theme": "dark"
+    },
+    {
+      "src": "https://tooldrawer.app/favicon.png",
+      "mimeType": "image/png",
+      "sizes": ["96x96"],
+      "theme": "light"
+    },
+    {
+      "src": "https://tooldrawer.app/favicon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"],
+      "theme": "light"
+    },
+    {
+      "src": "https://tooldrawer.app/icon-dark.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"],
+      "theme": "dark"
+    }
+  ],
   "remotes": [
     {
       "type": "streamable-http",

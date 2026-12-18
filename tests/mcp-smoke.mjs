@@ -375,7 +375,12 @@ console.log(`OpenAI challenge route OK (status ${challengeRes.status})`);
 // 5. MCP initialize
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} }, 1);
 assert(init.serverInfo?.name === "tooldrawer", `serverInfo.name expected tooldrawer, got ${init.serverInfo?.name}`);
+assert(init.serverInfo?.title === "ToolDrawer", `serverInfo.title expected ToolDrawer, got ${init.serverInfo?.title}`);
 assert(init.serverInfo?.version === "0.5.2", `serverInfo.version expected 0.5.2, got ${init.serverInfo?.version}`);
+assert(init.serverInfo?.websiteUrl === "https://tooldrawer.app", `serverInfo.websiteUrl mismatch: ${init.serverInfo?.websiteUrl}`);
+assert(Array.isArray(init.serverInfo?.icons) && init.serverInfo.icons.length >= 4, "serverInfo.icons must advertise light and dark icons");
+assert(init.serverInfo.icons.some((i) => i.theme === "light" && i.mimeType === "image/png"), "serverInfo.icons missing light PNG");
+assert(init.serverInfo.icons.some((i) => i.theme === "dark" && i.mimeType === "image/png"), "serverInfo.icons missing dark PNG");
 assert(init.protocolVersion === "2025-06-18", "Supported revision should be preserved");
 const unknown = await rpc("initialize", { protocolVersion: "2099-01-01", capabilities: {} });
 assert(unknown.protocolVersion === "2025-06-18", "Unknown revisions must negotiate a supported fallback");

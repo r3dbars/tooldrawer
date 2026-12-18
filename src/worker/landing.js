@@ -414,6 +414,10 @@ const HEAD_P2 = `/">
 const HEAD_P3 = `${shareImage}">
 <meta property="og:image:alt" content="${ESC_SHARE_ALT}">
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="`;
+
+const HEAD_P4 = `${shareImage}">
+<meta name="twitter:image:alt" content="${ESC_SHARE_ALT}">
 <link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tools and MCP schemas">
 <link rel="alternate" type="text/plain" href="/llms.txt" title="ToolDrawer for agents">
 <meta name="twitter:title" content="${ESC_OG_TITLE}">
@@ -729,6 +733,8 @@ export function landingHead(site, simple = false) {
     HEAD_P2 +
     escSite +
     HEAD_P3 +
+    escSite +
+    HEAD_P4 +
     ld
   );
 }

@@ -24,6 +24,7 @@ import { renderToolsPage } from "./tools-page.js";
 import { renderLandingPage } from "./landing.js";
 import { BRAND, TOOLS_CATALOG, searchCatalog, getToolById } from "./catalog.js";
 import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, cardResponse } from "./discovery.js";
+import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { guides } from "../guides.js";
@@ -32,7 +33,10 @@ const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const SERVER_INFO = {
   name: "tooldrawer",
+  title: serverCard.title,
   version: "0.5.2",
+  websiteUrl: serverCard.websiteUrl,
+  icons: serverCard.icons,
 };
 
 const CSP_CONFIG = {

@@ -31,6 +31,8 @@ test("MCP Registry exposes the hosted connector and local npm stdio package with
   }
   assert.deepEqual(serverCard.remotes, [{ type: "streamable-http", url: HOSTED_MCP_URL }]);
   assert.deepEqual(serverCard.packages, server.packages);
+  assert.ok(Array.isArray(server.icons) && server.icons.length >= 4);
+  assert.deepEqual(serverCard.icons, server.icons);
 });
 
 test("the site, plugins, CLI and lockfiles advertise the same version", () => {
