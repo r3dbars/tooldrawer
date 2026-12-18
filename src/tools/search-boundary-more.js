@@ -4,7 +4,7 @@
 // a fixed id, a plain message that starts "ToolDrawer can't", related tools
 // in `instead`, and a test over the lowercased words of the request.
 
-const boundaryDataFile = "xlsx?|xls|csv|tsv|json|xml|yaml|vcf|vcard|docx?|odt|rtf|epub|mobi|html|ods|numbers";
+const boundaryDataFile = "xlsx?|xls|csv|tsv|json|xml|yaml|vcf|vcard|docx?|odt|rtf|epub|mobi|html|ods|numbers|markdown";
 
 export const moreBoundaryRules = [
   {
@@ -18,7 +18,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't convert file formats.",
     instead: [],
     test: (q) => {
-      const pair = q.match(new RegExp(String.raw`\b(${boundaryDataFile})(?: (?:files?|ebooks?|books?|documents?|workbooks?|resumes?))? (?:in)?to (?:an? )?(${boundaryDataFile}|pdf)\b`));
+      const pair = q.match(new RegExp(String.raw`\b(${boundaryDataFile})(?: (?:files?|ebooks?|books?|documents?|workbooks?|resumes?|contacts?)){0,2} (?:in)?to (?:an? )?(${boundaryDataFile}|pdf)\b`));
       return Boolean(pair && pair[1] !== pair[2]);
     },
   },
@@ -28,7 +28,7 @@ export const moreBoundaryRules = [
     instead: [],
     test: (q) =>
       /\b(?:pdfs?|documents?|contract|agreement|pages)\b/.test(q) &&
-      /\b(?:split|rotate|reorder|rearrange|unlock|locked|encrypt|decrypt|password|page numbers?|number the pages|e ?sign|sign (?:the |a |my |this )?(?:pdf|document|contract|agreement|form)|(?:add|insert|put) (?:\w+ ){0,3}signature|(?:delete|remove|insert|extract) (?:\w+ ){0,2}pages?|watermark)\b/.test(q) &&
+      /\b(?:split (?:the |this |a |my )?(?:\w+ )?pdfs?|split (?:\w+ ){0,3}into (?:separate|individual|single) (?:files|pages|pdfs)|rotate|reorder|rearrange|unlock|locked|encrypt|decrypt|password|(?:add|insert|put) (?:\w+ ){0,2}page numbers?|number the pages|bates|e ?sign|sign (?:the |a |my |this )?(?:pdf|document|contract|agreement|form)|(?:add|insert|put) (?:\w+ ){0,3}signature|(?:delete|remove|insert|extract) (?:\w+ ){0,2}pages?|watermark)\b/.test(q) &&
       !/\b(?:redact|black out|hide|mask|cover|blur|listen\w*|hear|aloud|audio|narrat\w*|wav|mp3|commute)\b/.test(q),
   },
   {
@@ -36,7 +36,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't resize, crop, filter or retouch photos.",
     instead: [],
     test: (q) =>
-      /\b(?:resiz\w*|crop|rotate|flip|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
+      /\b(?:resiz\w*|crop|rotate|flip|colori[sz]e|red ?eye|filters?|luts?|presets?|colou?r grad\w*|vintage (?:filter|look|effect|preset)|watermark\w*|collage|face ?swap|swap (?:\w+ )?faces|age filter|look (?:\d+ years )?(?:older|younger)|whiten|smooth (?:\w+ )?skin|skin retouch\w*|replace (?:\w+ ){0,3}sky|sky replac\w*|meme|text overlay|straighten (?:\w+ )?horizon|horizon)\b/.test(q) &&
       /\b(?:photos?|pictures?|pics?|images?|jpe?g|png|webp|selfies?|portraits?|landscape)\b/.test(q) &&
       !/\b(?:white ?board|board|product|listing|shop|store|marketplace|square|corners|upscal\w*|enlarge|bigger|larger|\d ?x|double|triple|times|pdfs?|figures?|charts?|exhibits|tables|graphs|transparent|background|cut ?out|isolate|sticker)\b/.test(q),
   },
@@ -69,7 +69,7 @@ export const moreBoundaryRules = [
     message: "ToolDrawer can't write, summarize or proofread text.",
     instead: [],
     test: (q) =>
-      /\b(?:summari[sz]\w*|summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
+      /\b(?:summari[sz]\w*|(?:write|give|make|create) (?:me )?an? (?:\w+ )?summary|bullet points|action items|tl ?dr|proofread\w*|grammar|spell ?check\w*|spelling (?:mistakes|errors)|paraphrase|rewrite|write (?:a|an|me|my) (?:\w+ ){0,3}(?:letter|email|essay|post|poem|story|bio|caption for|reply)|draft (?:a|an) (?:email|letter|reply|post))\b/.test(q) &&
       !/\b(?:themes?|counts?|survey|feedback|reviews|responses|aloud|out loud|by ear|listen|hear|read (?:it|this|my) (?:\w+ )?(?:to me|back)|so (?:i|we|they) can (?:\w+ ){0,2}summari[sz]e|restore)\b/.test(q),
   },
   {

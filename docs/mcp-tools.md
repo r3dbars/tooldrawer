@@ -29,7 +29,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
    - `calls` in [tests/catalog.test.mjs](../tests/catalog.test.mjs).
    - `FILE_DRAWERS` in [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs), with `fields: ["text"]` if it takes text.
    - Drawers only: `calls` in [tests/qa/embedded.spec.mjs](../tests/qa/embedded.spec.mjs), with the label and first button name. Workflows are added from `workflow-list.js`.
-   - Ten unique discovery phrases each in `tests/<set>/<id>.json` for every set in [tests/discovery-bench.mjs](../tests/discovery-bench.mjs) (`queries`, `holdout`, `holdout-v2`, `adversarial-dev`, `adversarial`). The bench fails on a missing file. See [search measurement](search-measurement.md).
+   - Ten unique discovery phrases each in `tests/<set>/<id>.json` for every set in [tests/discovery-bench.mjs](../tests/discovery-bench.mjs) (`DISCOVERY_SETS`). The bench fails on a missing file. Then rebuild the `find_tool` word model with `node scripts/build-search-model.mjs`. See [search measurement](search-measurement.md).
 5. **Focused Claude build (optional).** Add the id to `directoryIds` in [src/edition.js](../src/edition.js) only if it belongs in the Claude directory edition. If it uses a model from the lock file, add it to the matching `anyInDir([...])` list near `dirModels` in [scripts/build-html.mjs](../scripts/build-html.mjs). Then update the focused list at the end of [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs). Never add narration or other speech generation there (see [connector submission](connector-submission.md#claude)).
 6. **Rebuild and run the tests.**
 

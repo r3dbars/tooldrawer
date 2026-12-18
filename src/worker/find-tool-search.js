@@ -8,9 +8,13 @@ import { searchCatalog, getToolById, TOOLS_CATALOG } from "./catalog.js";
 import * as jobTerms from "../tools/search-terms.js";
 import { rankByModel } from "../tools/search-model.js";
 
-// How much more likely, in log terms, the model's first choice must be than its
-// second before it overrules the ranker.
+// How much more likely, in log terms, the model's first choice must be than the
+// ranker's before it overrules the ranker. Short requests give the model few
+// words to go on, so it needs a wider lead there.
 const MODEL_MARGIN = 3;
+const SHORT_WORDS = 4;
+const SHORT_MARGIN = 5;
+const LEAD_WEIGHT = 0.2;
 const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
 const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => [t.id, t]));
 
@@ -29,11 +33,17 @@ function search(query, scope, rank) {
   if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;
   if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
 
-  const ranked = rank(query).filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])));
-  if (ranked.length < 2) return result;
-  const [best, second] = ranked;
   const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
-  if (best.id === current || best.score - second.score <= MODEL_MARGIN) return result;
+  // A ranker pick far ahead of its runner-up came from a strong rule; trust it more.
+  const margin = (query.trim().split(/\s+/).length <= SHORT_WORDS ? SHORT_MARGIN : MODEL_MARGIN) + LEAD_WEIGHT * (result.lead ?? 0);
+  const ranked = rank(query)
+    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
+    // The ranker's own pick keeps a head start: the model must beat it by the margin.
+    .map((r) => ({ id: r.id, score: r.id === current ? r.score + margin : r.score }))
+    .sort((a, b) => b.score - a.score);
+  if (ranked.length < 2) return result;
+  const [best] = ranked;
+  if (best.id === current) return result;
 
   if (best.id === "unsupported") {
     return { ...result, liveMatches: [], upcomingMatches: [], boundary: { ...NO_TOOL, instead: [] } };

@@ -359,7 +359,13 @@ export function searchCatalog(query, scope, jobTerms) {
       .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
       .map((r) => r.entry);
 
-  return { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon") };
+  const result = { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon") };
+  if (jobTerms) {
+    // How far the first live tool leads the second, for find_tool's word model.
+    const [first = 0, second = 0] = scored.filter((r) => r.entry.status === "live").map((r) => r.score).sort((a, b) => b - a);
+    result.lead = first - second;
+  }
+  return result;
 }
 
 // The frozen catalog is indexed once. The first entry matching a key wins, as

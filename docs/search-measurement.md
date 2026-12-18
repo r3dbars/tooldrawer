@@ -26,14 +26,17 @@ RESULTS_PLACEHOLDER
 
 ### How find_tool ranks
 
-`find_tool` calls `searchTools` in [src/worker/find-tool-search.js](../src/worker/find-tool-search.js). It adds the job vocabulary in [src/tools/search-terms.js](../src/tools/search-terms.js) to the catalog ranker in [src/worker/catalog.js](../src/worker/catalog.js):
+`find_tool` calls `searchTools` in [src/worker/find-tool-search.js](../src/worker/find-tool-search.js). It adds the job vocabulary in [src/tools/search-terms.js](../src/tools/search-terms.js) and a word model to the catalog ranker in [src/worker/catalog.js](../src/worker/catalog.js):
 
 1. Misspelled key terms are read as meant ("transcibe", "backgroud"), except real words one letter away.
 2. Jobs no tool can finish get an `unsupported` label: the rules in [search-boundary.js](../src/tools/search-boundary.js) and, for `find_tool` only, [search-boundary-more.js](../src/tools/search-boundary-more.js).
 3. Each tool scores the words that point to its job: the input named, the result wanted, actions and trade words. A more specific tool's signal lowers its general sibling ("Spanish SRT to English" goes to Translate Subtitles, not Caption).
 4. A request of two or more words where no tool shows evidence of its job, only shared words such as "photo" or "pdf", gets `unsupported: "no-tool"`.
+5. A word model gives a second opinion: naive Bayes over the request's words and word pairs, counted from the training sets by `scripts/build-search-model.mjs` into `src/tools/search-model.generated.js`. It replaces the ranker's first choice only when it rates its own pick clearly higher than the ranker's, by a margin that grows for short requests and for ranker picks far ahead of their runner-up. It can also turn a weak match into `no-tool`, or a `no-tool` into a tool, but never overrules a named unsupported rule. After changing a training set or adding a tool, run `node scripts/build-search-model.mjs`; `npm run check` fails while the model is stale.
 
-The website search box and in-app suggestions use the lighter rankers in [rank.client.js](../src/ui/atelier/rank.client.js) and `catalog.js` without the job vocabulary, to keep the browser bundles and the self-contained chat panel within their size budgets. They share the rules in `search-boundary.js`.
+The word model learns from the same kind of synthetic requests the sets hold, so it measures well on them. Real agent traffic may phrase things differently; the [monthly checks below](#monthly-chatgpt-and-claude-discovery-check) and `find_tool` telemetry are the outside view.
+
+The website search box and in-app suggestions use the lighter rankers in [rank.client.js](../src/ui/atelier/rank.client.js) and `catalog.js` without the job vocabulary or the word model, to keep the browser bundles and the self-contained chat panel within their size budgets. They share the rules in `search-boundary.js`.
 
 The [250-query discovery audit](search-audit.md) records a separate test of longer requests, including quote checks, silence removal and clipping. It includes the original results and a browser recheck after the catalog expanded.
 

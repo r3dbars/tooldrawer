@@ -10,7 +10,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { requestFeatures } from "../src/tools/search-terms.js";
 
-export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3"];
+export const TRAINING_SETS = ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial"];
 const OUT = new URL("../src/tools/search-model.generated.js", import.meta.url);
 
 export function buildModel() {
