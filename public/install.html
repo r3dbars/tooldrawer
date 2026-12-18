@@ -7,7 +7,7 @@
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="light dark">
 <title>Install ToolDrawer for your coding agent</title>
-<meta name="description" content="Copy one command to add ToolDrawer's seven local tools to Claude Code, Codex, Gemini CLI, VS Code, Cursor, Windsurf, OpenClaw or your terminal. No account, no API key, no uploads.">
+<meta name="description" content="Copy one command to add ToolDrawer's nine local tools to Claude Code, Codex, Gemini CLI, VS Code, Cursor, Windsurf, OpenClaw or your terminal. No account, no API key, no uploads.">
 <link rel="canonical" href="https://tooldrawer.app/install">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -23,10 +23,10 @@
 
 <main id="main">
   <section class="intro" aria-labelledby="title">
-    <h1 id="title">Give your coding agent seven local tools</h1>
+    <h1 id="title">Give your coding agent nine local tools</h1>
     <p class="lede">Copy one command. Your agent can then speak, transcribe, cut out backgrounds, clean audio, read text from images, redact private details and fetch YouTube captions. Everything runs on your computer.</p>
     <ul class="facts" aria-label="Release facts">
-      <li><strong>tooldrawer 0.4.2</strong></li>
+      <li><strong>tooldrawer 0.5.0</strong></li>
       <li>Node.js 20.10 or newer</li>
       <li>No account or API key</li>
       <li>ToolDrawer processes files locally</li>
@@ -85,7 +85,7 @@
     }
   }
 }</code></pre></div>
-      <p class="check">Open Copilot Chat in Agent mode. ToolDrawer's seven tools appear in the tools list.</p>
+      <p class="check">Open Copilot Chat in Agent mode. ToolDrawer's nine tools appear in the tools list.</p>
       <p class="tested">Follows VS Code's MCP configuration reference as of December 18, 2026.</p>
     </section>
 
@@ -100,8 +100,8 @@
     }
   }
 }</code></pre></div>
-      <p class="check">Open Cursor Settings, then MCP. <code>tooldrawer-local</code> shows a green dot and seven tools.</p>
-      <p class="tested">Matches the setup published with tooldrawer 0.4.2.</p>
+      <p class="check">Open Cursor Settings, then MCP. <code>tooldrawer-local</code> shows a green dot and nine tools.</p>
+      <p class="tested">Matches the setup published with tooldrawer 0.5.0.</p>
     </section>
 
     <section class="panel" id="windsurf" data-client="Windsurf" aria-labelledby="h-windsurf">
@@ -115,7 +115,7 @@
     }
   }
 }</code></pre></div>
-      <p class="check">Refresh the MCP list in Cascade. <code>tooldrawer-local</code> appears with seven tools.</p>
+      <p class="check">Refresh the MCP list in Cascade. <code>tooldrawer-local</code> appears with nine tools.</p>
       <p class="tested">Follows the Cascade MCP docs as of December 18, 2026.</p>
     </section>
 
@@ -134,7 +134,7 @@
       <p class="check">The reply includes <code>"redactedText":"Email [redacted] or call [redacted]"</code>.</p>
       <p>For any other MCP client, register this stdio command:</p>
       <div class="code"><pre id="cmd-stdio"><code>npx -y tooldrawer mcp</code></pre></div>
-      <p class="tested">Tested with tooldrawer 0.4.2 on Node.js 26 on December 18, 2026.</p>
+      <p class="tested">Tested with tooldrawer 0.5.0 on Node.js 26 on December 18, 2026.</p>
     </section>
   </section>
 
@@ -163,6 +163,8 @@
           <tr><th scope="row">Read Text (OCR)</th><td><code>ocr</code></td><td><code>ocr</code></td><td>3 MB</td></tr>
           <tr><th scope="row">Redact</th><td><code>redact</code></td><td><code>redact</code></td><td>3 MB for images, none for text</td></tr>
           <tr><th scope="row">YouTube Transcript</th><td><code>youtube_<wbr>transcript</code></td><td><code>youtube</code></td><td>None</td></tr>
+          <tr><th scope="row">Convert Image</th><td><code>convert_<wbr>image</code></td><td><code>convert-<wbr>image</code></td><td>None</td></tr>
+          <tr><th scope="row">Image Info</th><td><code>image_<wbr>info</code></td><td><code>image-<wbr>info</code></td><td>None</td></tr>
         </tbody>
       </table>
     </div>

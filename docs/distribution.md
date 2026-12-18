@@ -7,7 +7,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 ## Release verification
 
 - Check [production health](https://tooldrawer.app/health), the [install page](https://tooldrawer.app/install), and the [server card](https://tooldrawer.app/mcp/server-card) after publishing.
-- npm 0.4.2 provides seven tools. The checkout includes two additional image commands for the next npm release.
+- npm 0.5.0 provides nine tools. Use Node 20.10 or newer. The 0.5.0 package metadata understates the minimum by one minor version.
 - The GitHub repository is private. Its homepage and topics are set, but signed-out visitors cannot view the source.
 - Verify the registry after publishing. Claude and ChatGPT require separate submissions and account verification.
 
@@ -27,7 +27,7 @@ Use the same name and links everywhere. Fit each field to its limit. Run `node -
 >
 > Files you choose in a ToolDrawer panel are processed on your device. Models download once on first use. Your chat provider receives what you type in chat, and ToolDrawer's server receives tool arguments such as text sent for narration. No ToolDrawer account, API key or subscription is required.
 >
-> Use the hosted connector at `https://tooldrawer.app/mcp`, the web app at `https://tooldrawer.app`, or run seven tools on local files with `npx -y tooldrawer`.
+> Use the hosted connector at `https://tooldrawer.app/mcp`, the web app at `https://tooldrawer.app`, or run nine tools on local files with `npx -y tooldrawer`.
 
 **Links** · [Install](https://tooldrawer.app/install) · [Website](https://tooldrawer.app/) · [Guide](https://tooldrawer.app/docs) · [Support](https://tooldrawer.app/support) · hello@tooldrawer.app · [Privacy](https://tooldrawer.app/privacy) · [Terms](https://tooldrawer.app/terms) · [npm](https://www.npmjs.com/package/tooldrawer)
 
@@ -61,7 +61,7 @@ The registry stores metadata only. It checks that the publisher controls the `io
 
 `.github/workflows/publish-mcp.yml` publishes on manual dispatch from `main`. It checks that `/health` reports the workflow's commit, that `/mcp/server-card` matches `server.json` and that npm has the version with the right `mcpName`. It downloads `mcp-publisher` 1.8.36 with a pinned SHA-256, which matches the official checksum file. It signs in with GitHub OIDC and publishes with `--skip-existing`.
 
-1. Commit the 0.4.2 version bump and the workflow to `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card says 0.4.2.
+1. Commit the 0.5.0 version bump and the workflow to `dev`, then release with `npm run release` once Justin approves. The workflow refuses to run until the live server card says 0.5.0.
 2. In GitHub, open Actions → **Publish ToolDrawer to the MCP Registry** → Run workflow on `main`. Private repositories have a limited allowance of free Actions minutes. This run takes under a minute.
 3. Verify the listing from a signed-out shell:
 

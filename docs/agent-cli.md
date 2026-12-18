@@ -1,6 +1,6 @@
 # ToolDrawer CLI & Local MCP for Coding Agents
 
-`tooldrawer` gives coding agents seven published media and document tools in one package: Text to Speech, Speech to Text, Background Remover, Clean Audio, OCR, Redact, and YouTube Transcripts. Models download once from ToolDrawer's zero-egress R2 mirror, verify against SHA-256 hashes, and run on your machine with no account and no API key.
+`tooldrawer` gives coding agents nine published media and document tools in one package: Text to Speech, Speech to Text, Background Remover, Clean Audio, OCR, Redact, YouTube Transcripts, Convert Image, and Image Info. Models download once from ToolDrawer's zero-egress R2 mirror, verify against SHA-256 hashes, and run on your machine with no account and no API key.
 
 ## Four ways agents use ToolDrawer
 
@@ -107,7 +107,7 @@ Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hi
 
 ## The 6 local apps (7 MCP tools)
 
-The published 0.4.2 stdio MCP server exposes seven tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, and `youtube_transcript`.
+The published 0.5.0 stdio MCP server exposes nine tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
@@ -331,7 +331,7 @@ The CLI shares code and models with the web app only through `src/shared/`. `scr
 6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Wrap model calls in `enqueueInference`. Pick `WRITE_LOCAL_ANNOTATIONS`, `READ_LOCAL_ANNOTATIONS` or `READ_NETWORK_ANNOTATIONS`.
 7. **Let people prepare it offline.** Add the model files to `targets` in `src/core/prepare.mjs` and the tool name to its error text and the `cache` help.
 8. **Export it** from `src/index.mjs`.
-9. **Update the counts and lists.** `mcp` help in `src/cli.mjs` and the catalog header say "7 tools". Also update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
+9. **Update the counts and lists.** `mcp` help in `src/cli.mjs` and the catalog header say "9 tools". Also update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
 10. **Wire headless discovery.** Add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md`. No test checks `localCli`, so run the command it names yourself.
 11. **Test with real output.** Add an end-to-end case to `test/e2e.test.mjs` that checks the file itself (audio length, pixels, text), not only `ok: true`. Run the commands below.
 
@@ -363,7 +363,7 @@ None of the package tests run in `npm run check`. Run them yourself before hando
 
 ### Versions and publishing
 
-- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.4.2` only if `package.json` cannot be read.
+- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.5.0` only if `package.json` cannot be read.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
 - The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.
 - Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.

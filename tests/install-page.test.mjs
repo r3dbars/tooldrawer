@@ -26,8 +26,8 @@ const pre = (id) => {
 };
 
 // Published release these commands were run against on December 18, 2026.
-const RELEASE = "0.4.2";
-// `npx -y tooldrawer@0.4.2 list --json` on that date.
+const RELEASE = "0.5.0";
+// `npx -y tooldrawer@0.5.0 list --json` on that date.
 const PUBLISHED_TOOLS = [
   { mcpName: "speak", cliName: "speak" },
   { mcpName: "transcribe", cliName: "transcribe" },
@@ -36,6 +36,8 @@ const PUBLISHED_TOOLS = [
   { mcpName: "ocr", cliName: "ocr" },
   { mcpName: "redact", cliName: "redact" },
   { mcpName: "youtube_transcript", cliName: "youtube" },
+  { mcpName: "convert_image", cliName: "convert-image" },
+  { mcpName: "image_info", cliName: "image-info" },
 ];
 const CLIENTS = ["claude-code", "codex", "gemini", "vscode", "cursor", "windsurf", "openclaw", "cli"];
 const STDIO = { command: "npx", args: ["-y", "tooldrawer", "mcp"] };
@@ -157,7 +159,7 @@ test("release and tool list match the published package", () => {
     assert.ok(local, `${tool.mcpName} is still in the catalog`);
     assert.equal(local.cliName, tool.cliName);
   }
-  assert.match(html, /seven local tools/i);
+  assert.match(html, /nine local tools/i);
 });
 
 test("tab keys wrap and jump like a native tab list", () => {

@@ -54,14 +54,13 @@ npx -y tooldrawer redact --text "Email jane@example.com or call 555-019-2834" --
 npx -y tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format vtt -o captions.vtt --json
 npx -y tooldrawer youtube --paste-file raw-captions.txt --no-timestamps --json
 
-# From the package checkout after npm ci (these commands require a newer build than 0.4.2)
 # 7. Convert Image (format, size, and private metadata removed by default)
-node bin/tooldrawer.mjs convert-image photo.jpg --format webp --width 1600 -o photo.webp --json
-node bin/tooldrawer.mjs convert-image logo.png -o logo.jpg --bg white --quality 90 --json
-node bin/tooldrawer.mjs convert-image photo.jpg --width 1080 --height 1080 --fit cover -o square.jpg --json
+npx -y tooldrawer convert-image photo.jpg --format webp --width 1600 -o photo.webp --json
+npx -y tooldrawer convert-image logo.png -o logo.jpg --bg white --quality 90 --json
+npx -y tooldrawer convert-image photo.jpg --width 1080 --height 1080 --fit cover -o square.jpg --json
 
 # 8. Image Info (check size, orientation, and whether GPS/camera details are present)
-node bin/tooldrawer.mjs image-info photo.webp --json
+npx -y tooldrawer image-info photo.webp --json
 ```
 
 `convert-image` always writes a new file (`<name>-converted.<ext>` by default) and refuses to overwrite its input. It applies EXIF rotation to the pixels and removes EXIF (including GPS location), XMP, IPTC and the color profile unless you pass `--keep-metadata`. It re-reads the encoded file before writing and stops if any metadata remains. Images are not enlarged unless you pass `--enlarge`. Animated GIF and WebP keep their frames when the output is GIF or WebP; other formats keep the first frame and report `framesDropped`. HEIC/HEIF input is not supported (exit code `4`); export it as JPEG first.

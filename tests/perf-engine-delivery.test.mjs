@@ -249,7 +249,7 @@ test("capabilities diagnostics format stays unchanged", () => {
   const text = diagnostics(false, true);
   const lines = text.split("\n");
   assert.equal(lines.length, 6);
-  assert.equal(lines[0], "ToolDrawer 0.4.2");
+  assert.equal(lines[0], "ToolDrawer 0.5.0");
   assert.match(lines[1], /^View: (MCP|browser|embedded)$/);
   assert.match(lines[2], /^WebAssembly: (available|blocked)$/);
   assert.match(lines[3], /^Cache API: (present|unavailable)$/);

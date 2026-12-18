@@ -1,6 +1,6 @@
 {
   "name": "tooldrawer",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "mcpName": "io.github.r3dbars/tooldrawer",
   "description": "Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents: TTS, transcription, background removal, audio cleanup, OCR/redaction, image conversion and inspection, and YouTube captions.",
   "license": "MIT",
