@@ -74,7 +74,7 @@ async function pressSetup(page) {
     await (await popup).close();
   }
   await guide.getByRole("button", { name: "Copy URL", exact: true }).click();
-  await guide.locator("summary").click();
+  await guide.locator(".terminal summary").click();
   for (const name of ["Claude Code", "Codex CLI", "Gemini CLI"])
     await guide.getByRole("button", { name: "Copy " + name + " command" }).click();
 }

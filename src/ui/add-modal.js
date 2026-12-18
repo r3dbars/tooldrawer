@@ -2,7 +2,7 @@
 import markup from "./add-modal.html" with { type: "text" };
 import { control, reportError } from "./metrics.js";
 import { closest } from "./closest.js";
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
+import { HOSTED_MCP_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
 
 const MCP_NAME = "tooldrawer";
 function moveThumb(seg, noAnim = false, thumbEl) {
@@ -43,18 +43,8 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
   const b64json = (obj) => btoa(JSON.stringify(obj));
 
   const HOSTS = {
-    claude: {
-      name: "Claude",
-      settings: CLAUDE_CONNECTORS_URL,
-      action: "Connect Claude",
-      ...SETUP.claude,
-    },
-    chatgpt: {
-      name: "ChatGPT",
-      settings: CHATGPT_PLUGINS_URL,
-      action: "Open ChatGPT",
-      ...SETUP.chatgpt,
-    },
+    claude: { name: "Claude", settings: SETUP.claude.href, ...SETUP.claude },
+    chatgpt: { name: "ChatGPT", settings: SETUP.chatgpt.href, ...SETUP.chatgpt },
   };
 
   const COPY_ICON =
@@ -75,8 +65,9 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     hostPanel.innerHTML = `
       <a class="hw-btn primary wide" style="margin-top:12px" href="${escapeHtml(h.settings)}" target="_blank" rel="noopener noreferrer" data-open-host data-td-control="extras.add_open_${modalHost}">${escapeHtml(h.action)} ${OUT_ICON}</a>
       <p class="step-tx" role="status"></p>
-      <p class="step-tx" style="margin-top:12px"><span>${escapeHtml(h.steps)}</span></p>
-      <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(firstRun(modalHost, toolById(state.activeTab)))}</span></p>`;
+      <p class="step-tx" style="margin-top:12px"><span>${escapeHtml(h.steps.join(" "))}</span></p>
+      <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(h.phone)}</span></p>
+      <p class="step-tx" style="margin-top:8px"><span>${escapeHtml(firstRun(modalHost, toolById(state.activeTab), { mention: false }))}</span></p>`;
     hostStatusEl = hostPanel.querySelector('[role="status"]');
   }
 

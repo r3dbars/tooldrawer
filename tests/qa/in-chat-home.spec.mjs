@@ -920,10 +920,10 @@ test("@site @connect setup offers exactly ChatGPT, Claude, Copy URL and Terminal
   await expect(guide.getByRole("heading", { name: "Add to your AI" })).toBeInViewport();
   // Everything a visitor can reach before opening Terminal commands, in page order.
   const controls = guide.locator("a, button, summary").filter({ visible: true });
-  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Terminal commands"]);
+  await expect(controls).toHaveText(["Add to ChatGPT", "Add to Claude", "Copy URL", "Setup steps", "Terminal commands"]);
   await expect.poll(() => guide.evaluate(el => el.hero.labels.map(label => label.text))).toEqual(["ChatGPT", "Claude"]);
   // Terminal commands still holds the command-line clients.
-  await guide.locator("summary").click();
+  await guide.locator(".terminal summary").click();
   await expect(guide.locator(".commands").locator("a, button")).toHaveText([...CLI_COMMANDS.map(() => "Copy"), "Add to LM Studio"]);
   // The two buttons are one balanced pair, side by side and the same size, at desktop and phone widths.
   for (const width of [1440, 390]) {
@@ -1014,8 +1014,18 @@ test("@site @connect direct setup links and terminal commands use the hosted con
   await expect(link("Claude")).toBeInViewport();
   await expect(link("Claude")).toHaveAttribute("href", CLAUDE_CONNECTORS_URL);
   await expect(link("ChatGPT")).toHaveAttribute("href", CHATGPT_PLUGINS_URL);
+  // A setup link opens that host's steps, including where phones fit in.
+  const steps = id => guide.locator(`[data-how="${id}"]`);
+  await expect(guide.locator(".how")).toHaveAttribute("open", "");
+  await expect(steps("claude")).toHaveAttribute("data-current", "");
+  await expect(steps("claude")).toContainText("Keep No sign-in");
+  await expect(steps("claude")).toContainText("iPhone and Android");
+  await expect(steps("chatgpt")).toContainText("Add custom MCP server");
+  await expect(steps("chatgpt")).toContainText("can’t add custom servers");
   const popup = page.waitForEvent("popup");
   await link("ChatGPT").click();
+  await expect(steps("chatgpt")).toHaveAttribute("data-current", "");
+  await expect(steps("claude")).not.toHaveAttribute("data-current", "");
   const host = await popup;
   await expect(host).toHaveURL(CHATGPT_PLUGINS_URL);
   await host.close();
@@ -1023,8 +1033,8 @@ test("@site @connect direct setup links and terminal commands use the hosted con
   await page.evaluate(() => window.copied = "");
   await guide.getByRole("button", { name: "Copy URL", exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.copied)).toBe(HOSTED_MCP_URL);
-  await expect(guide.locator("details")).not.toHaveAttribute("open", "");
-  await guide.locator("summary").press("Enter");
+  await expect(guide.locator(".terminal")).not.toHaveAttribute("open", "");
+  await guide.locator(".terminal summary").press("Enter");
   for (const {name,cmd} of CLI_COMMANDS) {
     await guide.getByRole("button", {name:"Copy " + name + " command"}).click();
     await expect.poll(() => page.evaluate(() => window.copied)).toBe(cmd);
