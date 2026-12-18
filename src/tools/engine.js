@@ -1,6 +1,6 @@
 import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
-import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS } from "../telemetry/vocab.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS, COMPACT_OUTCOMES } from "../telemetry/vocab.js";
 
 const gpuCache = new WeakMap();
 const HF = "https://huggingface.co/onnx-community/";
@@ -182,6 +182,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   let worker, direct, pending, useGPU, runtimeModule, compact;
   let directQueue = Promise.resolve();
   let ready = false;
+  // Which Kokoro file served the loaded model (COMPACT_OUTCOMES), from its
+  // ready event. A warm run reports it, since its own run never loads.
+  let servedBy;
   let idleTimer, warming, frameAssets;
   // The timer of the current cold load. It survives a GPU to CPU retry.
   // A frame or the compact voice may time itself; then "start" waits for its
@@ -199,6 +202,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     worker?.terminate();
     worker = direct = runtimeModule = compact = null;
     ready = false;
+    servedBy = undefined;
   }
 
   const modelOf = input => MODEL_IDS.includes(modelId) ? modelId
@@ -274,6 +278,8 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       const extra = {};
       for (const k of ["backend", "attempt", "bytes_mb", "cache", "fallback"]) if (f[k] !== undefined) extra[k] = f[k];
       if (ASSET_KINDS.includes(f.asset)) extra.asset = f.asset;
+      // A relay frame's ready note names the file that served the model.
+      if (COMPACT_OUTCOMES.includes(f.compact)) extra.compact = f.compact;
       if (typeof f.backend === "string" && !relay) setBackend(f.backend, GPU_VENDORS.includes(f.gpu_vendor) ? f.gpu_vendor : undefined);
       const e = data.err && typeof data.err === "object" ? data.err : null;
       const error = e && { name: typeof e.name === "string" ? e.name : "Error", message: typeof e.msg === "string" ? e.msg : "",
@@ -386,7 +392,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
           // so it carries which file served the model.
           const extra = {};
           if (event.transfer_kb > 0) extra.cache = false;
-          if (typeof event.compact === "string") extra.compact = event.compact;
+          if (COMPACT_OUTCOMES.includes(event.compact)) extra.compact = servedBy = event.compact;
           loaded(Object.keys(extra).length ? extra : undefined);
         }
         // Opaque iPhone cards without Web Crypto use native fetch integrity.
@@ -505,6 +511,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
       useGPU = small ? false : undefined;
     },
     get ready() { return ready; },
+    get compact() { return ready ? servedBy : undefined; },
     get execution() { return direct ? "main" : worker ? (frame ? "bridge" : "worker") : "unknown"; },
     get backend() { return useGPU ? "WebGPU" : "WASM"; },
     // Only load fully cached weights. Neither voice nor speech needs threads,

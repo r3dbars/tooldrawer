@@ -6,7 +6,7 @@ import { Forecast, SpeechQueue } from "./voice-stream.mjs";
 import { setupSpeedKey } from "../ui/tape-keys.js";
 import { assignExperiment } from "../ui/assignment.js";
 import { reporting, begin, metric, outcome, rememberArtifact, restoreArtifact, bindCall, control, reportError, setBackend, inputGiven, firstValue } from "../ui/metrics.js";
-import { ERROR_STAGES, classifyError, editShape } from "../telemetry/vocab.js";
+import { ERROR_STAGES, COMPACT_OUTCOMES, classifyError, editShape } from "../telemetry/vocab.js";
 import { voiceFrame } from "./voice-frame.js";
 import { encodeWav } from "./encode-wav.js";
 export { encodeWav };
@@ -1491,8 +1491,9 @@ export function createVoiceTool({
     };
     const loadReport = outcome("voice_load", "voice");
     let loading = false, milestone = 0;
-    function loadEvent(action, pct) {
-      loadReport(action, {ms:Math.round(performance.now()-start), mb:stats.mb || undefined, load_pct:pct, backend:stats.backend});
+    function loadEvent(action, pct, compact) {
+      loadReport(action, {ms:Math.round(performance.now()-start), mb:stats.mb || undefined, load_pct:pct, backend:stats.backend,
+        compact:COMPACT_OUTCOMES.includes(compact) ? compact : undefined});
     }
     let compute = 0;
     const key = takeKeyFor(curVoice.id, raw);
@@ -1601,7 +1602,7 @@ export function createVoiceTool({
             if (event.phase !== "ready" && pct > milestone) loadEvent("progress", milestone = pct);
           }
           if (event.phase === "ready") {
-            if (loading) loadEvent("ready", 100);
+            if (loading) loadEvent("ready", 100, event.compact);
             loading = false;
             resumed = performance.now();
             for (const k of TIMING_KEYS) if (event[k] != null) stats[k] = event[k];
@@ -1792,7 +1793,11 @@ export function createVoiceTool({
         stats.stall_ms += stall_ms;
         stallGap(stall_ms);
       }
+      // A warm run never sees a ready event, so take the file that served
+      // the loaded Kokoro model from the engine.
+      const compact = clips || voice.quick ? undefined : stats.compact ?? engine.compact;
       finish("ready",{...stats,...continuity(),model:clips ? "recording" : voice.quick ? "quick" : model,
+        compact:COMPACT_OUTCOMES.includes(compact) ? compact : undefined,
         backend:!compute ? "other" : restricted ? (grok() ? "javascript" : stats.backend || "other") : engine.backend.toLowerCase(),
         execution:compute ? engine.execution : "unknown",
         // Percent of real time. Only fresh, uninterrupted synthesis has a comparable denominator.

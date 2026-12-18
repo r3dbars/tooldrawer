@@ -5,7 +5,7 @@ import { directoryBuild } from "../edition.js";
 import { watchPressure } from "./pressure.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
-  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES } from "../telemetry/vocab.js";
+  BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
@@ -422,7 +422,7 @@ const enums = {
   direction: ["forward", "backward"], mode: PANEL_MODES, host_app: HOST_APPS, gpu_vendor: GPU_VENDORS, model_id: MODEL_IDS,
   requested: ["auto", "fast", "small", "quick", "recording"],
   model: ["device", "auto", "fast", "small", "quick", "recording", "cached", "moonshine", "other"],
-  asset: ASSET_KINDS, transfer: TRANSFER_KINDS,
+  asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES,
   format: ["audio", "video", "image", "text", "application", "other"],
 };
 

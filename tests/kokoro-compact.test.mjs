@@ -219,7 +219,38 @@ test("the compact outcome is part of default diagnostics", async () => {
 
 test("the model ready report carries the compact outcome", () => {
   const engine = readFileSync(new URL("../src/tools/engine.js", import.meta.url), "utf8");
-  assert.match(engine, /extra\.compact = event\.compact/);
+  assert.match(engine, /extra\.compact = servedBy = event\.compact/);
   const metrics = readFileSync(new URL("../src/ui/metrics.js", import.meta.url), "utf8");
   assert.match(metrics, /const LOAD_KEYS = \[[^\]]*"compact"/);
+});
+
+test("one list of compact outcomes serves the page and the collector", async () => {
+  const { COMPACT_OUTCOMES } = await import("../src/telemetry/vocab.js");
+  const { eventSchema } = await import("../src/worker/observability.js");
+  assert.equal(eventSchema.options.compact, COMPACT_OUTCOMES);
+  // Every reason delivery and the runtime can set is on the list.
+  const delivery = readFileSync(new URL("../src/tools/delivery.js", import.meta.url), "utf8");
+  for (const value of ["used", "off", "memory", "hash", "download", "decode", "size"]) {
+    assert.ok(COMPACT_OUTCOMES.includes(value), value);
+    if (!["download", "decode", "size"].includes(value)) assert.match(delivery, new RegExp(`"${value}"`));
+  }
+  assert.match(delivery, /let stage = "download"/);
+  assert.match(delivery, /stage = "decode"/);
+  assert.match(delivery, /stage = "size"/);
+});
+
+test("a cached Kokoro load reports cached even in a worker started for a quick voice", () => {
+  const runtime = readFileSync(new URL("../src/tools/engine-runtime.js", import.meta.url), "utf8");
+  // createRuntime's `compact` is the Kitten runtime, not the Kokoro decoder.
+  assert.match(runtime, /model = await compact\(true, note\)\.kitten/);
+  const rule = runtime.match(/if \(hit && voice[^)]*\) stats\.compact = "cached"/)?.[0];
+  assert.ok(rule, "cached rule present");
+  assert.doesNotMatch(rule, /compact &&|!compact/);
+});
+
+test("Voice reports the compact outcome on its load and on warm runs", () => {
+  const voice = readFileSync(new URL("../src/tools/voice.js", import.meta.url), "utf8");
+  assert.match(voice, /loadEvent\("ready", 100, event\.compact\)/);
+  assert.match(voice, /stats\.compact \?\? engine\.compact/);
+  assert.match(voice, /compact:COMPACT_OUTCOMES\.includes\(compact\) \? compact : undefined/);
 });

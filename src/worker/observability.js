@@ -4,7 +4,7 @@ import { intentCategories } from "../tools/intent-category.js";
 import { TOOLS_CATALOG } from "./catalog.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
-  HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
+  HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
 } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
@@ -435,7 +435,7 @@ const options = {
   device_class: ["iphone","ipad","android","computer","other"],
   direction: ["forward","backward"],
   // Compact Kokoro weights: used, cached (served from browser storage), or why the original was downloaded.
-  compact: ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory"],
+  compact: COMPACT_OUTCOMES,
   platform: ["mac", "windows", "ios", "android", "linux", "other"],
   surface: ["web", "panel"],
   edition: ["full", "focused"],
