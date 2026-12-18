@@ -1146,7 +1146,9 @@ export function createTranscribeTool({
       showError(busyNote);
       return;
     }
-    void transcribe(file, file.name || (captureInput.accept === "video/*" ? "recording.mov" : "recording.m4a"), "mic");
+    // iOS names a capture with a long generated id; show it as a recording.
+    const ext = file.name.match(/\.(\w{2,4})$/)?.[1]?.toLowerCase() || (captureInput.accept === "video/*" ? "mov" : "m4a");
+    void transcribe(file, `recording.${ext}`, "mic");
   };
   fileInput.oncancel = () => {
     clearTimeout(pickerTimer);
