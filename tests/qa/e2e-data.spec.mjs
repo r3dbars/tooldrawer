@@ -9,7 +9,7 @@
 // Every report batch is forwarded through the real collector: in process with
 // in-memory sinks by default, or to https://tooldrawer.app tagged as an audit
 // probe when E2E_PROD=1 (see tests/qa/e2e-prod.config.mjs).
-import { readFile } from "node:fs/promises";
+import { readFile, appendFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { test, expect, rpc, download, localMedia } from "./fixture.mjs";
 import { intercepted } from "./capture-metrics.mjs";
@@ -65,15 +65,25 @@ async function memoryWorker() {
   return { rows, sentry, post };
 }
 
-// Production: the same payload, tagged as an audit probe.
+// Production: the same payload, tagged as an audit probe. The collector allows
+// 60 requests a minute per address, fewer than one test sends, so wait out a
+// 429 here rather than lose the batch. `limited` counts those waits.
 function productionSink() {
-  return {
-    rows: null, sentry: null,
-    post: (path, body, headers = {}) => fetch(SITE + path, {
-      method: "POST", headers: { "content-type": "application/json", "user-agent": "tooldrawer-qa", ...PROBE, ...headers },
-      body: typeof body === "string" ? body : JSON.stringify(body),
-    }),
+  const sink = {
+    rows: null, sentry: null, limited: 0,
+    async post(path, body, headers = {}) {
+      for (let attempt = 0; ; attempt++) {
+        const res = await fetch(SITE + path, {
+          method: "POST", headers: { "content-type": "application/json", "user-agent": "tooldrawer-qa", ...PROBE, ...headers },
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        });
+        if (res.status !== 429 || attempt >= 20) return res;
+        sink.limited++;
+        await new Promise(resolve => setTimeout(resolve, 5000));
+      }
+    },
   };
+  return sink;
 }
 
 async function sink() {
@@ -93,25 +103,47 @@ async function toolCall(collector, name, args = {}) {
 // Capture every report the page sends and forward it through the collector the
 // page addressed. Returns the events and the per-batch collector verdicts.
 async function reports(page, collector) {
-  const events = [], batches = [];
+  const events = [], batches = [], seen = new Set();
+  let pending = 0;
+  // The public site's CDN adds its own page-performance beacon. Keep QA visits out of it.
+  if (PROD) await page.context().route(/\/cdn-cgi\/rum/, route => {
+    intercepted.add(route.request());
+    return route.fulfill({ status: 204 });
+  });
   const cors = { "access-control-allow-origin": "*", "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type" };
   await page.route(/\/api\/(panel-)?events$/, async route => {
     const req = route.request();
     if (req.method() !== "POST") return route.fulfill({ status: 204, headers: cors });
     intercepted.add(req);
+    pending++;
     expect(req.headers().cookie).toBeUndefined();
     expect(req.headers().referer).toBeUndefined();
     const card = new URL(req.url()).pathname === "/api/panel-events";
     const raw = req.postData();
     const payload = JSON.parse(raw);
     const list = card ? payload.events : payload;
-    events.push(...list.map(e => ({ ...e, _ticket: !!payload.ticket })));
+    // A page retries a refused batch once with the same event IDs.
+    for (const e of list) {
+      if (!events.some(known => known.id === e.id)) events.push({ ...e, _ticket: !!payload.ticket });
+      seen.add(e.id);
+    }
     const res = await collector.post(card ? "/api/panel-events" : "/api/events", raw,
       card ? { "content-type": "text/plain", origin: "null" } : { origin: list[0]?.surface === "panel" ? PANEL_ORIGIN : SITE });
-    batches.push({ card, sent: list.length, status: res.status, accepted: Number(res.headers.get("x-accepted-events") ?? -1) });
+    batches.push({ card, ids: list.map(e => e.id), sent: list.length, status: res.status,
+      accepted: Number(res.headers.get("x-accepted-events") ?? -1) });
+    // With E2E_IDS_FILE, keep each delivered event's random ID and labels so a
+    // later PostHog query can confirm arrival one event at a time.
+    if (process.env.E2E_IDS_FILE && res.status === 202)
+      await appendFile(process.env.E2E_IDS_FILE, list.map(e => JSON.stringify({
+        id: e.id, event: e.event, action: e.action, tool: e.tool, surface: e.surface, basic: !!e.basic,
+        test: test.info().title.split(" ").slice(0, 4).join(" "),
+      }) + "\n").join(""));
+    pending--;
     await route.fulfill({ status: res.status, headers: cors });
   });
-  return { events, batches };
+  // Every event ID ever sent, and a wait for batches still being forwarded.
+  const idle = () => expect.poll(() => pending, { timeout: 120_000 }).toBe(0);
+  return { events, batches, seen, idle };
 }
 
 // ---------------------------------------------------------------------------
@@ -415,7 +447,12 @@ const TOOLS = {
       const layout = t.panel.getByRole("combobox", { name: "Layout" });
       await layout.selectOption("table");
       await layout.selectOption("receipts");
-      await t.pick(await receiptImages(t.page));
+      const images = await receiptImages(t.page);
+      await t.pick(images);
+      await t.click("Cancel");
+      await expect(t.panel.locator(".readout .note")).toHaveText(/^Stopped/);
+      await t.click("Start over");
+      await t.pick(images);
       await t.ready();
       const rows = t.panel.locator("table tr");
       const before = await rows.count();
@@ -443,7 +480,7 @@ const TOOLS = {
       expect(csv.at(-1).at(-1)).toBe("98.76");
       if (t.surface === "panel") expect(parseCsv(Buffer.from((await t.send()).csv))).toEqual(csv);
     },
-    controls: ["studio.layout", "studio.pick", "documents.sheet_cell_edit", "documents.sheet_add_row", "documents.sheet_add_column",
+    controls: ["studio.layout", "studio.pick", "studio.cancel", "documents.sheet_cell_edit", "documents.sheet_add_row", "documents.sheet_add_column",
       "documents.sheet_remove_row", "documents.sheet_undo_delete", "documents.sheet_remove_column", "documents.sheet_source_toggle",
       "documents.sheet_save_csv"],
     panelControls: ["documents.sheet_send"],
@@ -947,12 +984,18 @@ async function controlsSeen(collected, want) {
     { timeout: 30_000 }).toEqual([]);
 }
 
+// Every captured event reached the collector in a batch it fully accepted.
 function checkBatches(batches) {
   expect(batches.length).toBeGreaterThan(0);
+  const accepted = new Set();
   for (const b of batches) {
+    if (b.status === 429) continue;
     expect(b.status, JSON.stringify(b)).toBe(202);
     expect(b.accepted, JSON.stringify(b)).toBe(b.sent);
+    for (const id of b.ids) accepted.add(id);
   }
+  const all = batches.flatMap(b => b.ids);
+  expect(all.filter(id => !accepted.has(id)), "events the collector never accepted").toEqual([]);
 }
 
 function checkTtfv(mine, inputKind) {
@@ -1001,7 +1044,7 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       const error = mine.find(e => e.event === "error");
       if (failure.stage instanceof RegExp) expect(error.action).toMatch(failure.stage);
       else expect(error.action).toBe(failure.stage);
-      if (failure.code) expect(error.err_code).toBe(failure.code);
+      if (failure.code) expect.soft(error.err_code, "fixed error code").toBe(failure.code);
       expect(error.err_name).toBeTruthy();
       expect(error).not.toHaveProperty("err_msg");
       expect(mine.some(e => e.event === "run_finished" && ["failed", "timeout"].includes(e.action))).toBe(true);
@@ -1019,6 +1062,8 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       await controlsSeen(collected, want);
       const detailed = collected.events.splice(0);
       const dmine = checkCommon(detailed, { id, surface: "web", basic: false });
+      if (spec.controls.includes("studio.cancel"))
+        expect(dmine.some(e => e.event === "run_finished" && e.action === "cancelled"), "cancelled run").toBe(true);
       for (const c of spec.controls) expect(detailed.find(e => e.event === "control" && e.action === c)?.tool, c).toBe(id);
       checkExport(dmine, "web");
       expect(detailed.some(e => e.visit === basic[0].visit), "basic and detailed visits never share an ID").toBe(false);
@@ -1053,7 +1098,7 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       const error = mine.find(e => e.event === "error");
       if (failure.stage instanceof RegExp) expect(error.action).toMatch(failure.stage);
       else expect(error.action).toBe(failure.stage);
-      if (failure.code) expect(error.err_code).toBe(failure.code);
+      if (failure.code) expect.soft(error.err_code, "fixed error code").toBe(failure.code);
       expect(basic.some(e => "call_id" in e || "err_msg" in e || e.event === "control")).toBe(false);
       noLeaks(spec, basic, collector.rows);
       checkBatches(collected.batches);
@@ -1066,13 +1111,13 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       await app.getByRole("button", { name: "Turn off diagnostics" }).click();
       await expect(app.getByText("Diagnostics off", { exact: true })).toBeVisible();
       await page.waitForTimeout(700);
-      const before = collected.batches.length;
-      collected.events.splice(0);
+      await collected.idle();
+      const before = new Set(collected.seen);
       await t.click("Start over");
       await spec.main(t);
       await page.waitForTimeout(1500);
-      expect(collected.events).toEqual([]);
-      expect(collected.batches.length).toBe(before);
+      await collected.idle();
+      expect([...collected.seen].filter(id => !before.has(id)), "reports after the off switch").toEqual([]);
     });
 
     test(`@e2e @mcp @telemetry ${id} chat panel: every control with detailed reports`, async ({ page, request }) => {
@@ -1092,6 +1137,8 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       await page.waitForTimeout(700);
       const detailed = collected.events.splice(0);
       const mine = checkCommon(detailed, { id, surface: "panel", basic: false });
+      if (spec.controls.includes("studio.cancel"))
+        expect(mine.some(e => e.event === "run_finished" && e.action === "cancelled"), "cancelled run").toBe(true);
       for (const c of want) expect(detailed.find(e => e.event === "control" && e.action === c)?.tool, c).toBe(id);
       checkExport(mine, "panel");
       checkTtfv(mine, spec.inputKind);

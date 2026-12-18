@@ -156,6 +156,12 @@ The fixtures test output formats, control flow and specific content. They do not
 
 For the per-host acceptance matrix, see [ToolDrawer inside Claude and ChatGPT](host-acceptance.md).
 
+## Data and text tools end to end
+
+Run `npm run qa -- e2e-data.spec.mjs` for Spreadsheet, Pull the Charts, Note Sorter, What Changed?, Compare Estimates, Clean Contacts, Wrong Client Check, Fit This Thread, Support Ticket, Feedback, Dumpling Double and Whiteboard Rescue. Each tool runs on its page and in a simulated chat panel with a signed reporting ticket. The tests press every control in the catalog, check the saved CSV, TXT, PNG, ZIP or GIF, force one failure, and read the reports: basic by default with time to first value, start and finish pairs, fixed error codes, detailed control IDs, the off switches, GPC and DNT, and no input text. Each batch goes through the real collector in memory.
+
+`E2E_PROD=1 npx playwright test --config=tests/qa/e2e-prod.config.mjs` runs the same flows against the public site and sends each batch and MCP call as an `audit` probe. The public collector allows 60 requests a minute per address, so the run waits out 429s. Set `E2E_IDS_FILE` to a path under `dist/` to keep the delivered event IDs, then look them up in PostHog by `uuid` with `audit_release` set. A forced-failure code check fails until the deployed release includes the fix it checks.
+
 ## Lab checks on a development worker
 
 Run `npm run qa:lab` with the same prerequisites as the full browser suite. The 14 checks cover seven simulated chat layouts, first results, audio editing and export, CPU speech transcription, and YouTube navigation. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
