@@ -262,6 +262,7 @@ npm run loop:triage -- --min-severity medium --json
 npm run loop:triage -- --mark <finding-id> fixed --commit <sha>
 npm run loop:triage -- --mark <finding-id> wont_fix
 npm run loop:triage -- --exports <dir> --out <dir> --release-repo <git dir>
+npm run loop:triage -- --cohort audit --qa-run <id> --baseline-run <id>   # synthetic audit traffic, see "Audit traffic"
 ```
 
 - `--exports <dir>` skips the pull and reads `agent-current.json` and `agent-baseline.json` (and both diagnostics files, when present) from that folder: exports pulled earlier, or synthetic ones. A missing PostHog export stops the run with exit 2. `sentry-issues.json` and `cf-mcp.json` are read when present, with their `.meta.json`; a missing one skips that source without a network call.
@@ -553,6 +554,68 @@ Both run in `~/.local/share/tooldrawer-loop/runner`, a detached worktree at `ori
 The prompts end with the same rules: run only the listed commands, report labels, ids, counts, exit codes and links only, and never merge, approve, push to `dev` or `main`, tag, release, deploy, publish, post, open issues, change secrets or send traffic to production. `loop:auto` comes from the hill-climb work; until it is on `dev`, the weekly task reports "step unavailable".
 
 After approval, create each task with `scheduleTaskArgs(task)`, then record it with `node scripts/loop/schedule-packet.mjs --mark-scheduled daily-triage,weekly-auto-fix` (writes `schedule.json` in the loop home, so the status page stops listing the packet). To stop, pause or delete the task in T3 Code, or call `schedule_task` with `enabled: false`.
+
+## Audit traffic
+
+Real use is thin (about a dozen runs a week), so the field side of the loop also learns from synthetic audit traffic. `npm run loop:audit-traffic` drives a Worker with realistic sessions under a fixed budget. Every request carries the audit mark and one QA run id, so the rows land in the audit cohort and adoption never counts them. `loop:triage --cohort audit` then builds findings from those rows with the same `findings.mjs` logic as field data.
+
+```sh
+npm run loop:audit-traffic -- --seed 7                                   # clean build: the baseline run
+npm run loop:audit-traffic -- --seed 8 --fault mcp-error:redact:0.5      # planted fault: the current run
+npm run loop:triage -- --cohort audit --qa-run <current> --baseline-run <baseline> --min-severity medium
+node scripts/loop/audit-cohort.mjs scope --qa-run <baseline> --qa-run <current>   # exclusion proof
+```
+
+### What a run sends
+
+| Session | Requests | What it does |
+| --- | --- | --- |
+| `mcp` | 8 | `initialize` (a fixed client label), `notifications/initialized`, `tools/list`, `find_tool` with a synthetic query, then `read_aloud`, `transcribe_audio`, `redact` and `cutout` in a seeded order. Only `read_aloud` takes an argument: a fictional sentence |
+| `site` | 3 | A homepage, tools or privacy page and two tool pages, as HTML |
+| `browser` | 1 navigation | A tool page in headless Chrome, desktop or phone viewport. The page's own basic reports reach the collector. Requests to any other origin (model mirror, fonts) are aborted, so no model is downloaded and no tool runs |
+
+The default mix is 34 `mcp`, 4 `site` and 2 `browser` sessions (`--mix mcp=..,site=..,browser=..`), about 286 requests. `--seed` fixes the plan. `--dry-run` prints it without sending anything.
+
+### Budget
+
+Caps are checked before every request. A value above a hard cap is refused, not clamped. A spent cap stops the run where it is, and the receipt says which cap stopped it (`stopped_by`).
+
+| Cap | Default | Hard cap |
+| --- | --- | --- |
+| Sessions per run (`--sessions`) | 40 | 40 |
+| Requests per second (`--rps`), also as a per-minute cap | 2 | 2 |
+| Bytes up and down (`--max-mb`) | 25 MB | 50 MB |
+| Wall time (`--max-minutes`) | 10 | 20 |
+
+Browser subrequests are counted in the bytes and the receipt (`subrequests`) but are not spaced one by one; the page decides them.
+
+### The audit mark
+
+`send()` adds `X-ToolDrawer-Probe: audit` and `X-ToolDrawer-QA-Run: <id>` to every request and `?td_probe=audit&td_qa_run=<id>` to every URL, and refuses (exit 2) to send anything without both. A caller cannot override the headers. Browser sessions set the same headers on every request and open the page with the same query. The run id is `QA_RUN`, `--qa-run`, or a new one.
+
+### Targets
+
+- **Default, `--target local`.** The command takes a heavy-job slot, starts `wrangler dev` on port 9183 with `scripts/loop/audit-worker.js` as the entry, and a sink on port 9173. That entry wraps the real Worker and sends every PostHog batch to the sink instead of PostHog (Sentry deliveries are dropped). It refuses every request without a loopback `AUDIT_SINK`, so it can never reach a real project. The sink writes each accepted, validated event to `dist/audit-traffic/<qa_run>/events.jsonl`; the run's `receipt.json` sits beside it. The Worker, Chrome and the slot are released when the run ends.
+- **A loopback URL**, such as `http://127.0.0.1:8787`, drives a Worker you started yourself. Nothing is captured unless that Worker has a sink.
+- **Production** is refused unless the target is exactly `https://tooldrawer.app` and `--i-have-owner-ok` is given. Only the owner gives that OK. Any other host is refused.
+
+### A planted fault
+
+`--fault mcp-error:<mcp tool>[:share]` plants a fault in the local audit build only: that share of the tool's audit-marked `tools/call` requests returns a JSON-RPC internal error (-32603), and the Worker's own telemetry records it like a real failure. The fault reaches the Worker through `DEV_FAULT` (`src/worker/dev-fault.js`), a module-private symbol: no Wrangler var, secret or request can name it, and the only code that sets it is the audit entry, which is never `main` in `wrangler.toml`. `tests/audit-traffic.test.mjs` checks both. `--fault` with any other target is refused.
+
+### Triage on the audit cohort
+
+`npm run loop:triage -- --cohort audit --qa-run <current> [--baseline-run <baseline>]` replaces the pull step with `node scripts/loop/audit-cohort.mjs export`. It keeps only audit rows of the named runs (`isAuditTraffic` in `scripts/posthog-scope.mjs`: `release=local` with `audit_release`, plus a matching `qa_run`). The report drops test traffic by design, so each kept row's `release` becomes its `audit_release`, the commit the audit build ran, and the audit mark is removed. The export is marked `{cohort: "audit", qa_runs}` and stays in `dist/loop/audit/telemetry/`. Find and repro are the field steps unchanged. Without a baseline run, nothing can regress; findings can only be new.
+
+Every finding from it gets `traffic: "audit"` and `qa_runs`, and an id prefixed `audit-`, so it never shares a ledger entry, brief or fix branch with a field finding. The findings file is `dist/loop/audit/findings.json`. Each brief opens with a **Cohort: audit** banner and has a `cohort` row, and its verification bar reruns the audit traffic instead of waiting for a field window. The audit ledger is `audit-ledger.jsonl` next to the field ledger. Mark an audit finding with `--cohort audit --mark <id> ...`. The field ledger and field exports are never read or written.
+
+### Exclusion
+
+Audit rows carry `release=local`, `audit_release` and `qa_run`. `node scripts/loop/audit-cohort.mjs scope --qa-run <id>` runs the one adoption rule (`isTestTraffic`) over a run's captured rows and exits 1 unless it drops all of them. In PostHog the same rows fail `ADOPTION_SQL` (`release != 'local' AND audit_release IS NULL`), and `qaRunQuery(<id>)` selects them.
+
+### Production volume
+
+Production runs need the owner's OK and are not scheduled. The PR that added this command carries an owner packet with the exact command, volume, what it touches and how to stop it.
 
 ## Rules
 
