@@ -163,6 +163,12 @@ test("each failing gate stops the run before any push", () => {
       writeFileSync(join(o.cwd, "rate.txt"), "0.9\n");
       return { status: 0 };
     } })],
+    // The gates run from the fix's tree: a fix that redefines check:fast or edits the benchmark is refused.
+    ["gate-files", fakeDeps({ agent: o => {
+      writeFileSync(join(o.cwd, "package.json"), JSON.stringify({ scripts: { "check:fast": "true" } }));
+      writeFileSync(join(o.cwd, "rate.txt"), "0.9\n");
+      return { status: 0 };
+    } })],
   ];
   for (const [step, deps] of cases) {
     const ctx = setup();
@@ -270,7 +276,10 @@ test("the fixer's settings deny pushes, gh, network and edits outside the worktr
   assert.deepEqual(s.sandbox.network.allowedDomains, []);
   assert.ok(s.permissions.allow.includes("Bash(node tests/*)"));
   assert.ok(s.permissions.allow.includes("Bash(npm run check:fast *)"));
-  assert.ok(GATE_PATHS.includes("scripts/loop/"));
+  for (const p of ["scripts/loop/", "package.json", "package-lock.json", "tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/"])
+    assert.ok(GATE_PATHS.includes(p), p);
+  for (const d of ["Edit(//w/t/package.json)", "Edit(//w/t/tests/discovery-bench.mjs)", "Edit(//w/t/tests/holdout/**)"])
+    assert.ok(s.permissions.deny.includes(d), d);
   assert.match(fixerPrompt({ brief: "B", worktree: "/w/t", base: "abc1234def", repro: REPRO, scores: DEFAULT_SCORES, id: ID }), /refuses any fix/);
 });
 

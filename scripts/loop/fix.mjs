@@ -25,8 +25,12 @@ export const APPROVAL_LABEL = "needs-owner-approval";
 export const DEFAULT_MODEL = "claude-opus-5-5";
 // Scores both sides always record: cheap, deterministic, and they cover tool discovery.
 export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node tests/discovery-bench.mjs --scores --holdout"];
-// The gate itself. A fix that edits these could pass by weakening the check, so it is refused.
-export const GATE_PATHS = ["scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/"];
+// The gate itself. A fix that edits these could pass by weakening the check, so it is refused. The
+// gates run from the fix's own tree, so this includes the npm scripts that define check:fast and the
+// repro (package.json), the lockfile, and what the default scores measure (the discovery benchmark
+// and its query sets).
+export const GATE_PATHS = ["scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
+  "package.json", "package-lock.json", "tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/"];
 
 // ---- The fixer's permission set ----
 
@@ -313,7 +317,7 @@ export function runFix(opts, deps = defaultDeps()) {
   if (summary.head === summary.base) return revert("change", "the agent changed nothing");
   const changed = deps.git(headDir, "diff", "--name-only", summary.base, summary.head).split("\n").filter(Boolean);
   summary.changed = changed.length;
-  const gate = changed.filter(f => GATE_PATHS.some(p => f.startsWith(p)));
+  const gate = changed.filter(f => GATE_PATHS.some(p => p.endsWith("/") ? f.startsWith(p) : f === p));
   if (gate.length) return revert("gate-files", "the fix edits the gate: " + gate.join(", "));
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
 
