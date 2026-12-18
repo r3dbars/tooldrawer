@@ -71,9 +71,12 @@ export const TOOL_METRICS = {
   cutout: {
     tasks: ["cutout", "cutout-hard"], reference: "scripts/bench/references.mjs",
     // Measured: hair IoU 0.989 and boundary F 1.00 on plain ground; 0.840 and 0.70 on a busy one.
+    // false_holes counts holes cut through the subject (enclosedHoles in quality.mjs): the cartoon
+    // dog's dark eyes and nose must stay solid. OR-MBG keeps them; BiRefNet lite opens all three.
     thresholds: {
       cutout: { iou: { op: ">=", value: 0.95 } },
-      "cutout-hard": { "boundary_f.hair": { op: ">=", value: 0.95 }, "iou.hair-busy": { op: ">=", value: 0.8 } },
+      "cutout-hard": { "boundary_f.hair": { op: ">=", value: 0.95 }, "iou.hair-busy": { op: ">=", value: 0.8 },
+        "false_holes.pet-flat": { op: "<=", value: 0 } },
     },
   },
   upscale: {

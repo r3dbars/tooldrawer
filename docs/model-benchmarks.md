@@ -73,7 +73,7 @@ The first five tasks have continuous metrics, but on fixtures the shipped models
 | `blur-faces` | Blur Faces | The Blur Faces sample's cartoon face drawn at seeded places, sizes, skin and hair tones: one face, a group of four, six small tilted faces | Faces covered (95% of the skin oval under a mask) and mask IoU |
 | `translate-subtitles` | Translate Subtitles | 24 Spanish cues with English references in [translate-es-en.json](../scripts/bench/references/translate-es-en.json): everyday, and hard (numbers, idioms, two-line cues) | Corpus chrF (sacreBLEU's default definition, 0–100) |
 | `transcribe-hard` | Transcribe | The shipped voice samples joined into 27–55 s clips: two voices at 5 dB white noise, four voices under 3 dB babble, two small-model voices at 0 dB. Cut near pauses with the app's `speechCuts` | WER per clip and pooled |
-| `cutout-hard` | Cutout | A subject with 160–220 hair-like strokes 1–3 px wide, on plain and busy ground | IoU, alpha MAE and boundary F-score (2 px tolerance) |
+| `cutout-hard` | Cutout | A subject with 160–220 hair-like strokes 1–3 px wide, on plain and busy ground, and a flat cartoon dog with dark eyes and nose | IoU, alpha MAE, boundary F-score (2 px tolerance) and false holes: holes cut through the subject, gated at 0 on the dog |
 | `upscale` | Image Upscaler | Shapes and lines of text drawn at 720 × 540, then shrunk to 240 × 180 by averaging each 3 × 3 block; text-heavy and shape-heavy | PSNR on luminance against the drawing, and its gain in dB over the smooth 3× enlargement the panel starts from (3 px border left out) |
 | `trace` | Trace My Toy | A toy of flat ellipses on plain paper, and faded into a grainy gradient with a soft shadow, slightly out of focus | Line precision, recall and F-score (3 px tolerance) of the ink at the panel's default Detail against the borders between colours |
 | `speaker-turns` | Who Said What | 12 turns of phrases cut at pauses from the shipped voice samples: a male and a female voice, and two similar female voices at 10 dB white noise | Speaker accuracy: the share of speech, in 10 ms frames, whose A/B label in the panel is right (0.25 s collar at turn edges, A and B may swap) |
@@ -170,6 +170,27 @@ Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heav
 - **q8 WASM with cross-origin isolation.** Two threads take 5.4 s and four take 2.9 s, with byte-identical masks. This needs COOP and COEP headers on the site, which chat hosts may not allow in the embedded panel.
 - **WebGPU.** q8 takes 10.7 s because `ConvInteger` falls back to the CPU. FP32 takes 62–82 ms and FP16 51–57 ms after a first run of about 470 ms. Mask IoU against q8 is 0.998–0.9999, with a maximum alpha difference of 12–22 and 108 on one ambiguous synthetic image.
 - **A float graph rebuilt from the shipped q8 weights.** Replacing each `DynamicQuantizeLinear`, `ConvInteger`, `Cast` and `Mul` chain with a `Conv` on dequantized weights keeps the 44 MB download. It takes 63–93 ms on WebGPU, unchanged on WASM, and uses about 176 MB of weights in memory. IoU against q8 is 0.9984–0.99999, with a maximum alpha difference of 5–9 and 104 on the same ambiguous image. WASM produces the same mask, so the difference comes from dropping activation quantization, not from the GPU. Shipping it needs the WebGPU runtime build, a WASM fallback and checks on phones.
+
+## Background Remover model candidates
+
+Measured December 18, 2026 on the shared M5 Max. The question: can a better model fix the holes the shipped OR-MBG cuts through a dog's eyes, within a download a phone can take?
+
+**Held-out set.** 22 public-domain and CC0 photos from Wikimedia Commons with no identifiable people: dark-eyed dogs and cats on beds, rugs and floors, fur, mugs with handles, chairs, bikes, a glass of water, a product shot and a bike locked to a street stand. One more photo (a golden retriever on a rug, where OR-MBG cuts out both eyes) was used to find the defect and is reported apart. Reference masks come from BiRefNet (full size, fp16), checked by eye; this favors the BiRefNet family, so the hole counts and crops matter more than IoU. The photos, masks and scripts stay outside Git.
+
+**False holes** (`enclosedHoles` in `scripts/bench/quality.mjs`): a clear region enclosed by the subject where at least half the reference is subject, at least 0.05% of the subject's area. A mug handle or the gap between spokes is clear in the reference too, so it does not count.
+
+| Model (license) | Download, gzip | IoU vs reference | Boundary F | False holes (photos with any) | Runs in a browser tab |
+| --- | ---: | ---: | ---: | --- | --- |
+| OR-MBG q8 (Apache-2.0), shipped | 30.2 MB | 0.761 | 0.640 | 37 (7 of 22) | Yes, 8.2 s on a 12 MP photo (WASM, one thread) |
+| BiRefNet lite fp16 (MIT) | 82.2 MB | 0.934 | 0.896 | 2 (2 of 22, thin gaps) | Not tried; 11.6 GB peak in Node |
+| BiRefNet lite, int8 weights | 41.1 MB | 0.935 | 0.897 | 2 | No: crashed on WASM and WebGPU; 10.4 GB peak in Node |
+| BiRefNet lite, 4-bit MatMul, block 32 | 32.1 MB | 0.935 | 0.899 | 1 | No: crashed on WASM |
+| MODNet q8 (Apache-2.0) | 5.2 MB | 0.339 | 0.314 | 17 (7 of 22) | Yes; portraits only |
+
+- **BiRefNet lite is much better on photos.** It keeps the retriever's eyes (OR-MBG: 2 false holes, 0.72% of the dog), keeps mug bodies solid where OR-MBG clears a third of a white mug, and drops the bed, ground and railing that OR-MBG keeps. Paired against fp16 on the held-out photos, the int8 copy ties (mean IoU change +0.0017, 95% interval −0.0012 to +0.0046, 5th percentile −0.0003).
+- **But it does not fit in a tab.** Its input is fixed at 1024 × 1024, and the deformable convolutions in its first decoder block build 784 MiB intermediate tensors. ONNX Runtime peaks at 10.4 GB in Node with the memory arena off (12.9 GB with it), against 1.07 GB for OR-MBG. In Chrome 159 on a 12 MP photo the page crashed with the int8 file on WASM (4 GB limit) and on WebGPU, and with the 4-bit file on WASM. The fp16 file runs the same graph and was not tried in Chrome. Shrinking the weights does not change this.
+- **It opens flat cartoon features.** On a flat drawn dog (the `pet-flat` fixture), BiRefNet lite cut out both eyes and the nose on white, grey, blue and rug backdrops; OR-MBG and full-size BiRefNet kept them. The fixture now gates `false_holes` at 0.
+- **OR-MBG's eye holes are fragile.** They appear on the original 1321 × 2049 retriever photo but not when the same photo is resized to 640–1400 px, and no synthetic drawing reproduced them, so the bench cannot gate them yet.
 
 ## Repeat runs and first downloads
 
