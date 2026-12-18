@@ -8,6 +8,7 @@ import { appendShare, el, line, button, select, editor, playFile, save } from ".
 import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
+import { watchPlayback } from "./playback.js";
 import { shortenPauses } from "./pauses.js";
 import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
@@ -624,6 +625,7 @@ function captions(ctx, file, rows, duration) {
   ctx.measure?.("caption_rows", rows.length, badTimes(rows, duration));
   const video = file.type.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(file.name);
   const player = playFile(ctx, file, video);
+  watchPlayback(player, ctx.tool.id);
   const list = el("div", "quotes"),
     track = player.addTextTrack("captions", "English", "en");
   arrows(list);
@@ -712,6 +714,7 @@ function captions(ctx, file, rows, duration) {
             job.signal.throwIfAborted();
             const ext = blob.type.includes("mp4") ? "mp4" : "webm";
             const rendered = playFile(job, blob, true);
+            watchPlayback(rendered, ctx.tool.id);
             rendered.onplay = () => player.pause();
             result.append(
               rendered,

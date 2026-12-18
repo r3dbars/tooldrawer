@@ -804,6 +804,16 @@ export function begin(id, action, data = {}) {
   };
 }
 
+// Playback of a tool's own media player, pinned to that tool and its latest
+// run. Basic and detailed. At most 150 per tool in a view.
+export function mediaPlayback(id = tool) {
+  return (action, data) => {
+    try {
+      if (visit && spend("playback:" + id, 150)) metric("playback", action, { tool: id, run: runs.get(id), workflow: workflows.get(id), ...data });
+    } catch {}
+  };
+}
+
 export function outcome(event, id = tool) {
   const run = runs.get(id),
     workflow = workflows.get(id),

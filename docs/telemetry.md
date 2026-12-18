@@ -612,6 +612,7 @@ For a daily review, count distinct observed starts by release, tool, surface, so
 
 * Text to Speech reports requested and final model when available, warm state, GPU fallback, execution path, first segment time, compute time, sentence count, reuse and output seconds. Split recordings and cached audio from fresh synthesis. A mixed take's full duration includes reused segments.
 * For Read Aloud, use [the Voice verification runbook](voice-verification.md) and the weekly report's `chatgpt_voice` counts. Group by release, visit and run. A stream can start before a take is ready. A ready run without playback may be save-only. `web_audio` and `stream` observe clock advance in the new code. On release 372c42f streaming measured scheduling and reported on completion. `media` means the browser accepted Play. None proves audibility. Keep timed starts separate from blocks, recoveries and the ChatGPT `paused`, `resumed`, `replayed`, `seek`, `speed` and `ended` actions. A control action may include `rate_pct` (125 means 1.25×). Old panels can report controls as extra starts even when the Worker has been upgraded.
+* The media players in Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio, Find Sound, Audiobook chapters and Clean Audio send basic `td_playback` with `player: media` from the element's own events ([playback.js](../src/tools/playback.js)). `started` is the first `playing` of a source, then `resumed`, or `replayed` after `ended`. `started`, `resumed` and `replayed` carry `ms` from the play request. `paused` skips the pause at the end and a player being cleared. `seek` is one report per burst (a drag, arrow keys, native controls or a tapped time), 800 ms after the last move, with `direction` and `jump_s`. Moving the playhead before the first play sends nothing. `stalled` and `recovered` (with `stall_ms`) come from `waiting` and the next `playing`. `speed` follows a rate change. Every report has rounded `position_s` and `rate_pct`, and the tool's latest `run`. At most 150 per tool per view. Clip pauses itself at the end of a range, which reports `paused`. These players never report `blocked`. A rejected play is a `td_error` at stage `playback`.
 * Transcribe reports decoding and model stages, source seconds, processed seconds, completed and empty chunks and compute time. Sum processed_ms once per run and divide by 60,000 for observed minutes. The dashboard uses processed_s rounded per run. Pasted and fetched captions have no local inference minutes. Processed audio can be silent.
 * GPU availability indicates the WebGPU API exists. Backend is the selected runtime. Neither establishes exact GPU hardware, VRAM, utilization or operator placement. Browser major version, OS family and major version, host app, rounded RAM and core counts, viewport band, touch, isolation, data saver and Worker support help narrow regressions. Missing or zero capability data can mean unavailable.
 
@@ -661,6 +662,7 @@ Start with the question you want to answer. A server request, a control press an
 | Did they customize speech? | Text to Speech reports voice previews and changes, sample selection, edits and model choices in `td_audio_control`, and per press in `td_control` (`voice.*`). Voice changes count once per picker opening and typing once per editing session. Use `td_playback` for speech playback, seeks and speed changes during playback. |
 | Did they check the transcript? | Speech to Text reports recording controls and original audio play, pause, seek and end. `documents.review_player_*` controls add positions and drag shape. A pause can come from the operating system. Check `td_action_taken` for copy and `td_export` for TXT. |
 | Did they compare the result and keep it? | Clean Audio reports playback controls, changes of track, pause shortening, undo and the version chosen for export or transcription. `save_clean` records a press. Check the matching `td_export` for the download outcome. |
+| Did they listen to a clip, caption or edit? | Caption, Clip, Clip Proof, Speaker Turns, Bleep and Edit Audio send `td_playback` (`player: media`) at the basic level: starts, pauses, seeks and ends of their own players, joined by `run`. Detailed reports add the `player.*` and `video.*` presses. |
 
 The [allowed labels](../src/worker/observability.js) contain no typed text, transcript, audio, filename or link. Detailed controls require opt-in. Basic diagnostics exclude them. An action before a run can lack a run ID. Generic `td_interaction` events can cover the same gesture, so keep them out of control counts. A Clean Audio play press records intent. Speech to Text observes the player event. Neither proves someone heard the audio.
 
@@ -764,6 +766,7 @@ Client budgets per view:
 | `td_control` | 400 total, 80 per ID |
 | `td_panel` | 60 (`theme` 6 and `resize` 12 per page) |
 | `td_ttfv` | 100 |
+| `td_playback` from tool media players | 150 per tool |
 | `td_issue` window errors | 3 |
 
 What is never captured: typed or pasted text, transcripts, audio, images, file contents, filenames, links, search words, voice names from the system, button text, chat content, raw argument values, response bodies, raw error strings in basic reports, stacks, cookies, account IDs or IP addresses in payloads. No session replay.
@@ -773,8 +776,8 @@ Known gaps:
 * `backend_chosen` and `context_limit` panel actions are never emitted.
 * The Audiobook narrator reports as tool `voice`. Speech to Text engines send no `tool` on their model events unless the caller passes one.
 * `/compare-apps` and the inline homepage scripts have no metrics module, so their failures are not reported.
-* Native video controls on Takes and Caption, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
-* The shared audio strip in Clip, Clip Proof and Speaker Turns sends `player.*` controls in detailed reports only. It sends no `td_playback`, so basic reports do not show playback in those tools.
+* Native video controls on Takes, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
+* Media player `td_playback` cannot tell a person's pause from one the app makes, such as Clip stopping at the end of a range or one player pausing when another starts.
 * A fast session, such as several saves in a row in one card, can still get a 429 twice and lose that batch. Many cards behind one shared address share the 300-a-minute address cap.
 * Mirror failures that fall back to the backup model host are only a stats flag. The mirror's reason is dropped.
 * A browser download blocked silently by a sandbox (no exception) cannot be detected.
