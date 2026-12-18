@@ -2099,6 +2099,7 @@ for (const [host,client,stripped,audit = false] of [["Grok Bot","grok",false,tru
     params:{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"Cursor",version:"1"}}});
   const result = await worker.offer(radio, {"Mcp-Session-Id":init.headers.get("Mcp-Session-Id")});
   const ticket = result._meta["tooldrawer/report"];
+  const call = result._meta["tooldrawer/call"];
   if (stripped) delete result._meta;
 
   const frame = page.frameLocator("iframe");
@@ -2163,7 +2164,7 @@ for (const [host,client,stripped,audit = false] of [["Grok Bot","grok",false,tru
   expect(rows.filter(r=>r.event==="td_host" && r.properties.action==="connected")).toHaveLength(1);
   expect(rows.some(r=>r.event==="td_interaction")).toBe(false);
   expect(rows.length).toBeGreaterThan(2);
-  expect(rows.every(r=>r.properties.client===client && r.properties.mcp_family==="cursor" && r.properties.basic === true && !r.properties.call_id && !r.properties.voice_id && ["chrome","safari","firefox","edge","other"].includes(r.properties.browser) && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
+  expect(rows.every(r=>r.properties.client===client && r.properties.mcp_family==="cursor" && r.properties.basic === true && (!r.properties.call_id || (!stripped && r.properties.call_id === call && ["td_run_started","td_run_finished"].includes(r.event))) && !r.properties.voice_id && ["chrome","safari","firefox","edge","other"].includes(r.properties.browser) && r.properties.surface==="panel" && r.properties.platform==="ios" && r.properties.device_class==="iphone" && typeof r.properties.gpu==="boolean")).toBe(true);
   for (const {properties} of worker.rows) {
     expect(properties.release).toBe(audit ? "local" : "a".repeat(40));
     expect(properties.audit_release).toBe(audit ? "a".repeat(40) : undefined);
@@ -2292,7 +2293,11 @@ test("@voice @mcp @telemetry a ChatGPT card sends basic diagnostics by default: 
   for (const action of ["mount","handshake_ok","mode"]) expect(panel).toContain(action);
   expect(events.find(e=>e.event==="panel"&&e.action==="handshake_ok")).toMatchObject({host_app:expect.any(String),handshake_ms:expect.any(Number)});
   expect(events.find(e=>e.event==="panel"&&e.action==="mode")).toMatchObject({mode:expect.any(String)});
-  expect(events.some(e=>"call_id" in e || "err_msg" in e || "voice_id" in e)).toBe(false);
+  expect(events.some(e=>"err_msg" in e || "voice_id" in e)).toBe(false);
+  // Only the Worker's random call ID, and only on the run's start and finish.
+  const call = result._meta["tooldrawer/call"];
+  expect(events.filter(e=>"call_id" in e).every(e=>["run_started","run_finished"].includes(e.event) && e.call_id===call)).toBe(true);
+  expect(events.some(e=>e.event==="run_started" && e.call_id===call), "the run joins its tool call").toBe(true);
   expect(JSON.stringify(events)).not.toMatch(/windowsill|tiny radio|Nova|af_nova/i);
 
   // The collector accepts every one of them through the ticketed endpoint.
