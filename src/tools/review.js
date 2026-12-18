@@ -211,7 +211,7 @@ export async function openReview(ctx, file, example) {
     const inputs = [...a, ...b].map((r) => r.value);
     if (thread) inputs.unshift(second.value);
     if (!compare && second.value.length > 500)
-      throw Error("Keep your question or client name under 500 characters.");
+      throw failure("Keep your question or client name under 500 characters.", "too_large");
     const vectors = await infer(job, type, inputs);
     job.signal.throwIfAborted();
     const out = editor("", "Reviewed excerpts");

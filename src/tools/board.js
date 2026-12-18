@@ -378,7 +378,7 @@ export function rectify(src, points, dst, clean) {
     const [a, b] = p[(i + 1) % 4],
       [c, d] = p[(i + 2) % 4];
     if ((a - x) * (d - y) - (b - y) * (c - x) < 4)
-      throw Error("Keep corners in clockwise order with space between them.");
+      throw Object.assign(Error("Keep corners in clockwise order with space between them."), { code: "bad_format" });
     return Math.hypot(a - x, b - y);
   });
   const [[x, y], [a, b], [c, d], [e, f]] = p;

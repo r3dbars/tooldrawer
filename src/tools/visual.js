@@ -7,6 +7,8 @@ import { claim, keep, prepare } from "./warm.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
 
 const note = (text) => el("span", "note", text);
+// The message stays the person's guidance. err.code is a fixed reason for diagnostics.
+const coded = (message, code) => Object.assign(Error(message), { code });
 const clamp = (v) => Math.max(0, Math.min(1, v));
 function surface(w, h) {
   const c = el("canvas", "visual-photo");
@@ -385,7 +387,7 @@ async function charts(ctx, file) {
     empty = 0;
   await session(ctx, (infer) =>
     readPDF(file, ctx, async (page, num) => {
-      if (num > 30) throw Error("Choose a PDF with up to 30 pages.");
+      if (num > 30) throw coded("Choose a PDF with up to 30 pages.", "too_large");
       pages = num;
       const c = await raster(page, true);
       try {
@@ -411,14 +413,14 @@ async function charts(ctx, file) {
             )
           )
             continue;
-          if (cards.length >= 50) throw Error("More than 50 figures. Try a shorter PDF.");
+          if (cards.length >= 50) throw coded("More than 50 figures. Try a shorter PDF.", "too_large");
           found.push([left, top, w, h]);
           const crop = surface(w, h);
           crop.getContext("2d").drawImage(c, left, top, w, h, 0, 0, w, h);
           const blob = await png(crop, true),
             name = "page-" + num + "-" + kind.toLowerCase() + "-" + (cards.length + 1) + ".png";
           bytes += blob.size;
-          if (bytes > 48 * 1024 * 1024) throw Error("Large figures exceed 48 MB. Try a shorter PDF.");
+          if (bytes > 48 * 1024 * 1024) throw coded("Large figures exceed 48 MB. Try a shorter PDF.", "too_large");
           files[name] = blob;
           const img = el("img", "visual-photo");
           img.alt = kind + " on page " + num;
@@ -441,7 +443,7 @@ async function charts(ctx, file) {
     }),
   );
   ctx.measure?.("charts_pages_without_figures", pages, empty);
-  if (!cards.length) throw Error("No figures found. Try a PDF with larger charts or tables.");
+  if (!cards.length) throw coded("No figures found. Try a PDF with larger charts or tables.", "empty_input");
   const all = button("Save all as ZIP", () =>
     ctx.run(async (job) => {
       const { zipSync } = await import("https://cdn.jsdelivr.net/npm/fflate@0.8.2/esm/browser.js").catch((error) => {

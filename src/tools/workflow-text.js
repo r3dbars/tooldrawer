@@ -172,7 +172,9 @@ function estimates(ctx, pages) {
         .flatMap((p) => p.text.split("\n").map((text) => ({ p, text: text.trim() })))
         .filter((l) => l.text);
       if (!items.length || items.length + lines.length > 320)
-        throw Error("Enter some items and keep the comparison below 320 lines.");
+        throw Object.assign(Error("Enter some items and keep the comparison below 320 lines."), {
+          code: items.length ? "too_large" : "empty_input",
+        });
       const vectors = await infer(job, "cluster", [...items, ...lines.map((l) => l.text)]);
       job.signal.throwIfAborted();
       const matches = new Map();
@@ -273,7 +275,8 @@ function assemble(ctx, pages) {
   );
 }
 export async function feedback(ctx, file) {
-  if (file.size > 2_000_000) throw Error("Choose a smaller survey. You can group up to 120 replies at a time.");
+  if (file.size > 2_000_000)
+    throw Object.assign(Error("Choose a smaller survey. You can group up to 120 replies at a time."), { code: "too_large" });
   const text = await file.text();
   if (!/\.csv$/i.test(file.name) && file.type !== "text/csv") {
     const notes = noteLines(text);
@@ -500,7 +503,8 @@ function search(ctx, pages) {
   );
 }
 export async function textWorkflow(ctx, pages) {
-  if (!pages.some((p) => p.text.trim())) throw Error("No readable words. Try a clearer page.");
+  if (!pages.some((p) => p.text.trim()))
+    throw Object.assign(Error("No readable words. Try a clearer page."), { code: "empty_input" });
   switch (ctx.tool.id) {
     case "private-copy":
       return privateCopy(ctx, pages);

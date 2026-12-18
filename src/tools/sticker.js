@@ -145,7 +145,7 @@ async function expressions(ctx, file) {
       video.preload = "auto";
       await waitFor(video, "loadeddata", ctx.signal, () => (video.src = ctx.url(file)), ctx);
       if (!Number.isFinite(video.duration) || video.duration <= 0)
-        throw Error("Choose a saved clip with a known duration.");
+        throw Object.assign(Error("Choose a saved clip with a known duration."), { code: "bad_format" });
       src = video;
     } else src = await raster(file);
     const c = el("canvas"),
@@ -177,7 +177,7 @@ async function expressions(ctx, file) {
     ctx.measure?.("expression_frames", seq.length, seq.filter(s => !s).length);
     const first = seq.find(Boolean);
     stage = "run";
-    if (!first) throw Error("No face found. Try a brighter, front-facing selfie.");
+    if (!first) throw Object.assign(Error("No face found. Try a brighter, front-facing selfie."), { code: "empty_input" });
     let last = first;
     return seq.map((s) => (last = s || last));
   } catch (err) {

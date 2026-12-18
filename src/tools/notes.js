@@ -17,11 +17,15 @@ function watchEdits(area, id) {
   } catch {}
 }
 
+// The message stays the person's guidance. err.code is a fixed reason for diagnostics.
+const coded = (message, code) => Object.assign(Error(message), { code });
+
 export function noteLines(text) {
-  if (text.length > 30000) throw Error("Use up to 30,000 characters per list.");
+  if (text.length > 30000) throw coded("Use up to 30,000 characters per list.", "too_large");
   const notes = text.split(/\r\n?|\n/).map(s => s.trim()).filter(Boolean);
-  if (notes.length < 2 || notes.length > 120) throw Error("Use 2 to 120 notes, one per line.");
-  if (notes.some(note => note.length > 1000)) throw Error("Split notes longer than 1,000 characters across lines.");
+  if (notes.length < 2 || notes.length > 120)
+    throw coded("Use 2 to 120 notes, one per line.", notes.length < 2 ? "empty_input" : "too_large");
+  if (notes.some(note => note.length > 1000)) throw coded("Split notes longer than 1,000 characters across lines.", "too_large");
   return notes;
 }
 
@@ -75,7 +79,7 @@ export function groupedText(notes, groups) {
 
 export async function sortNotes(ctx, file) {
   if (file.size > 120000 || (!/\.(txt|md|markdown)$/i.test(file.name) && !file.type.startsWith("text/")))
-    throw Error("Choose a small TXT or Markdown list, or paste your notes.");
+    throw coded("Choose a small TXT or Markdown list, or paste your notes.", file.size > 120000 ? "too_large" : "unsupported_format");
   const source = editor(await file.text(), "Source notes");
   const hint = el("div", "note", "One English note per line. Keep 2 to 120 notes, including repeats.");
   const go = button("Group notes", () => ctx.run(analyze), true);
