@@ -72,3 +72,29 @@ for (const endpoint of ["/mcp", "/mcp/claude"]) {
     assert.deepEqual(overlaps, [], "near siblings not told apart");
   });
 }
+
+test("the judge scores a tool as the median of its runs and records the spread", async () => {
+  const { medianRun } = await import("../scripts/tool-grade/judge.mjs");
+  const run = (tdqs, flag = false) => ({ name: "clip", tdqs, scores: { purpose_clarity: Math.round(tdqs) }, annotation_contradiction: flag });
+  const three = medianRun([run(4.6), run(4.2), run(4.5, true)]);
+  assert.equal(three.tdqs, 4.5);
+  assert.deepEqual(three.runs, [4.6, 4.2, 4.5]);
+  assert.equal(three.spread, 0.4);
+  assert.equal(three.annotation_contradiction, false, "one run of three is not a majority");
+  // With only two cached runs the lower one counts, so a partial run never flatters.
+  assert.equal(medianRun([run(4.6), run(4.4)]).tdqs, 4.4);
+});
+
+test("the judge prompt fills every placeholder, including ones that contain braces", async () => {
+  const { toolMessage } = await import("../scripts/tool-grade/judge.mjs");
+  // The published template's placeholders, in the same forms.
+  const template = 'TOOL NAME: {name}\nTITLE: {title | "null"}\n"{description}"\n<input-schema>\n{inputSchema JSON | "{}"}\n</input-schema>\n' +
+    '<output-schema>\n{outputSchema JSON | "None provided"}\n</output-schema>\n{annotations JSON | "None provided"}\n' +
+    '- {paramCount} {requiredParamCount} {schemaDescriptionCoverage}% {paramsWithEnums} {hasNestedObjects}\n{sibling tool names, one per line | "None"}';
+  const t = tool("redact", "Cover names with solid boxes. Call with {} to open the panel.", { text: { type: "string", description: "Optional text already in chat." } });
+  const message = toolMessage(template, t, ["private_copy"]);
+  assert.match(message, /"text": \{\n\s+"type": "string"/, "the input schema reaches the judge");
+  assert.doesNotMatch(message, /\{(?:inputSchema|outputSchema|annotations) JSON/);
+  assert.match(message, /None provided/, "no output schema says so");
+  assert.match(message, /Call with \{\} to open/, "braces inside the description stay");
+});
