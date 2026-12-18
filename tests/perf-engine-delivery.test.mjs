@@ -81,7 +81,7 @@ test("delivery rejects single-bit corruption across block boundaries and oversiz
   }
 });
 
-test("delivery header fast paths preserve exact Headers semantics for probes, duplicates, auth and empty headers", async () => {
+test("delivery header fast paths keep exact Headers semantics and never pass manifest URLs through", async () => {
   const data = Buffer.from("voice");
   const passthroughs = [];
   const scope = {
@@ -103,11 +103,13 @@ test("delivery header fast paths preserve exact Headers semantics for probes, du
   }
   assert.equal(passthroughs.length, 0);
 
-  // Duplicate range header or authorization must pass through
-  assert.equal(await scope.fetch(TEST_URL, { headers: { range: "bytes=0-0", Range: "bytes=1-2" } }), "passthrough");
-  assert.equal(await scope.fetch(TEST_URL, { headers: { Range: "bytes=0-0", Authorization: "Bearer tok" } }), "passthrough");
-  assert.equal(await scope.fetch(TEST_URL, { headers: new Headers({ Range: "bytes=0-0", Authorization: "Bearer tok" }) }), "passthrough");
-  assert.equal(passthroughs.length, 3);
+  // A combined range is a partial request: refused, never sent unverified.
+  await assert.rejects(scope.fetch(TEST_URL, { headers: { range: "bytes=0-0", Range: "bytes=1-2" } }), { code: "not_supported" });
+  // Credentials cannot change pinned bytes, so a probe with them is still a probe.
+  for (const headers of [{ Range: "bytes=0-0", Authorization: "Bearer tok" }, new Headers({ Range: "bytes=0-0", Authorization: "Bearer tok" })]) {
+    assert.equal((await scope.fetch(TEST_URL, { headers })).headers.get("content-length"), "5");
+  }
+  assert.equal(passthroughs.length, 0);
 
   // Empty plain object, empty Headers, and undefined headers download verified bytes
   for (const headers of [undefined, {}, new Headers()]) {

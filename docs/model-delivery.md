@@ -63,7 +63,9 @@ Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Age
 | Decoded compact responses carry `x-tooldrawer-decoded: <decoded sha256>`. That header follows them into Cache Storage. Readers that expect the original file must skip entries with it. | `respond` in `delivery.js`; `kokoro-patch.js`; `tests/kokoro-compact.test.mjs` ("the Q8 rebuild skips a decoded FP32 entry") |
 | Displayed Kokoro sizes match the compact byte counts. | `tests/kokoro-compact.test.mjs` ("visible Kokoro sizes") |
 | `installDelivery`, `decodeKokoroCompact` and `cachedKokoroQ8` are serialized into workers with `toString()`. They must not import anything or use outer variables. | `tests/kokoro-compact.test.mjs` ("built chat and speech-frame bundles keep the decoder source self-contained") |
-| Probes (`Range: bytes=0-0`) and warm-ups never download weights. Requests with other headers, a signal, or a non-GET method pass through untouched. | `tests/delivery.test.mjs` |
+| Probes (`Range: bytes=0-0` or `HEAD`) and warm-ups never download weights. No request for a manifest URL reaches the network unverified: other headers are ignored, a signal cancels only that caller's transfer, and other methods or ranges fail with `not_supported`. | `tests/delivery.test.mjs` ("no request for a manifest URL reaches the network unverified") |
+| Without Web Crypto, manifest files fail with `not_supported` instead of loading unverified. The direct (no-worker) runtime installs delivery regardless. | `scope.fetch` in `delivery.js`; `directRuntime` in `engine-runtime.js`; `tests/runtime-timing.test.mjs` |
+| Concurrent callers share a small file's verified bytes, never a stream. Each gets its own body. | `scope.fetch`/`respond` in `delivery.js`; `tests/coalesce.test.mjs` |
 | An early transfer starts only on an explicit load of a multi-block file that is not cached. | `startTransfer`; `tests/delivery.test.mjs` ("no speculative transfer...") |
 | Only the first mirror attempt may use the HTTP cache, and only when Cache Storage is blocked. Retries use `no-store`. | `download`/`transfer` in `delivery.js`; `tests/delivery.test.mjs` ("denied storage...") |
 | Failure messages carry a fixed `code`, contain the word "download", and never include URLs or file names. | comment in `delivery.js`; `tests/telemetry-delivery.test.mjs` |
@@ -79,6 +81,8 @@ Order for one file, in `download()` in `delivery.js`:
 3. **Gzip mirror**, if `gzip` is set: `v1/<sha256>.bin.gz`.
 4. **Original mirror:** `v1/<sha256>.bin`.
 5. **Pinned source:** `https://huggingface.co/<repo>/resolve/<revision>/<file>`. Its bytes go through the same block checks.
+
+The last host is tried once more, after 500 ms, when it answers 5xx or the request fails or times out before its headers. A 404 or bad bytes is not retried. Each attempt has 12 s for its headers, so four attempts stay inside the engine's 60 s stall limit. When every host fails, the error reported is the most severe one (`hash_mismatch`, then `size_mismatch`, then `truncated`, then the latest network or HTTP error). A header timeout reports `timeout`. A caller's signal cancels the transfer without trying another host.
 
 Hosts switch only before the response reaches the model loader. Once a stream is handed over, a later bad block fails the load rather than switching hosts, so a partial file is never saved. A failed load can be retried cleanly. `stats.mirror_fallback` records that a host switch happened.
 
