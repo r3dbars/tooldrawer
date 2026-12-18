@@ -59,6 +59,15 @@ const CSP_CONFIG = {
   ],
 };
 
+// The focused Claude edition loads runtimes from jsDelivr and models from
+// models.tooldrawer.app with a pinned Hugging Face fallback. It needs neither
+// MediaPipe's Google Cloud Storage models nor YouTube thumbnails.
+const FOCUSED_DROPPED_DOMAINS = new Set(["https://storage.googleapis.com", "https://i.ytimg.com"]);
+const FOCUSED_CSP_CONFIG = {
+  connectDomains: CSP_CONFIG.connectDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
+  resourceDomains: CSP_CONFIG.resourceDomains.filter(d => !FOCUSED_DROPPED_DOMAINS.has(d)),
+};
+
 const TOOL_ANNOTATIONS = {
   readOnlyHint: true,
   destructiveHint: false,
@@ -268,6 +277,12 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
   .map(t => {
     if (t.name === "find_tool") return t;
     const entry = { ...t, _meta: directoryMeta };
+    if (t.name === "transcribe_audio") {
+      // The focused edition has no YouTube lookup, so it takes no video link.
+      const { youtube_url, ...properties } = t.inputSchema.properties;
+      entry.description = t.description.replace(/ For YouTube links use youtube_transcript\.$/, "");
+      entry.inputSchema = { ...t.inputSchema, properties };
+    }
     if (t.name === "open_tool") {
       entry.description = "Open ToolDrawer with tool_id home to browse, or open a document or transcription tool from find_tool.";
       entry.inputSchema = { ...t.inputSchema, properties: {
@@ -790,12 +805,13 @@ function resourceHost(request) {
 
 async function buildUiMeta(origin, pathname, host) {
   const mcpUrl = origin + pathname;
+  const csp = pathname === "/mcp/claude" ? FOCUSED_CSP_CONFIG : CSP_CONFIG;
   const meta = {
     prefersBorder: true,
     csp: {
       ...(pathname === "/mcp" && { frameDomains: ["https://tooldrawer.app"] }),
-      connectDomains: [...new Set([...CSP_CONFIG.connectDomains, "https://tooldrawer.app", origin])],
-      resourceDomains: [...new Set([...CSP_CONFIG.resourceDomains, "https://tooldrawer.app", origin])],
+      connectDomains: [...new Set([...csp.connectDomains, "https://tooldrawer.app", origin])],
+      resourceDomains: [...new Set([...csp.resourceDomains, "https://tooldrawer.app", origin])],
     },
     permissions: {
       microphone: {},

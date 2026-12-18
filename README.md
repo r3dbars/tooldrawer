@@ -23,7 +23,7 @@ For YouTube, open [YouTube Transcript](https://tooldrawer.app/youtube), paste a 
 
 In Transcribe and Extract, **Check a quote** highlights a matching passage and flags differences in spacing or quotation marks. Matching is case-sensitive. Verify the passage against the original recording or document because transcription and OCR can introduce errors.
 
-For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The library supports search, favorites and recent tools. Use the logo to return to it. The focused directory candidate at `https://tooldrawer.app/mcp/claude` uses the same protocol with 17 tools plus search and routing. Public directory approval is separate from hosting.
+For “Open ToolDrawer”, call `open_tool` with `{"tool_id":"home"}`. The library supports search, favorites and recent tools. Use the logo to return to it. The focused directory candidate at `https://tooldrawer.app/mcp/claude` uses the same protocol with 16 tools plus search and routing. Public directory approval is separate from hosting.
 
 ### File tools
 

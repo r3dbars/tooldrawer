@@ -8,7 +8,7 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 - Every live tool has one direct MCP call. Its name is the tool id with `-` changed to `_`. Two more calls exist: `find_tool` returns text only, and `open_tool` opens any tool by `tool_id`.
 - A call returns no result yet. It returns `structuredContent` with `tab`, `webUrl` and `note`, plus `_meta.ui.resourceUri`. The host then shows the panel. The person chooses files in the panel and the work runs on their device.
 - There is one panel for all tools. It is a single HTML resource, `ui://tooldrawer/app-<hash>.html`, built from [src/ui/embedded.js](../src/ui/embedded.js) by [scripts/build-html.mjs](../scripts/build-html.mjs). The panel reads `tab` and switches to that tool. The focused endpoint serves a smaller build, `ui://tooldrawer/claude-<hash>.html`.
-- Today: 44 live tools and 46 calls on `/mcp`; 17 tools and 19 calls on `/mcp/claude`.
+- Today: 44 live tools and 46 calls on `/mcp`; 16 tools and 18 calls on `/mcp/claude`.
 
 ## Steps
 

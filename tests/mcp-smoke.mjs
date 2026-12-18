@@ -525,12 +525,11 @@ async function expectInvalidParams(name, args, reason) {
   assert(rejected.error?.code === -32602 && !("result" in rejected), `${name} must reject ${reason} with -32602`);
 }
 await expectInvalidParams("transcribe_audio", { youtube_url: "https://fixture.invalid/abcDE123_-4" }, "a non-YouTube link");
-for (const path of ["/mcp", "/mcp/claude"]) {
+{
   const result = await rpc("tools/call", {
     name: "transcribe_audio", arguments: { youtube_url: "https://youtu.be/abcDE123_-4?si=drop-me" },
-  }, 1, {}, path);
-  const prefix = path === "/mcp" ? "" : "/claude";
-  assert(result.structuredContent.webUrl === ORIGIN + prefix + "/youtube#youtube=abcDE123_-4", "Video prefill URL");
+  });
+  assert(result.structuredContent.webUrl === ORIGIN + "/youtube#youtube=abcDE123_-4", "Video prefill URL");
   assert(!JSON.stringify(result).includes("drop-me"), "Remove video tracking parameters");
 }
 await expectInvalidParams("read_aloud", {}, "missing text");
@@ -647,7 +646,7 @@ for (const tab of TABS) {
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [
-  "transcribe_audio", "youtube_transcript", "extract", "spreadsheet", "redact", "compare", "client_check",
+  "transcribe_audio", "extract", "spreadsheet", "redact", "compare", "client_check",
   "fit_thread", "cluster", "clean_contacts", "missing_receipts", "find_source", "private_copy",
   "support_ticket", "compare_estimates", "feedback", "fill_forms", "open_tool", "find_tool",
 ].sort());
@@ -659,4 +658,17 @@ const focusedApp = (await focused("resources/read", { uri: focusedUri })).result
 assert(focusedApp.text.includes("<script") && Buffer.byteLength(focusedApp.text) < 535000, "focused app HTML");
 for (const call of [{ name: "read_aloud" }, { name: "open_tool", arguments: { tool_id: "voice" } }])
   assert((await focused("tools/call", call)).error?.code === -32602, "focused server must reject narration");
+// The Claude directory edition reaches no third-party caption service.
+for (const call of [
+  { name: "youtube_transcript" },
+  { name: "open_tool", arguments: { tool_id: "youtube" } },
+  { name: "transcribe_audio", arguments: { youtube_url: "https://youtu.be/abcDE123_-4" } },
+]) assert((await focused("tools/call", call)).error?.code === -32602, "focused server must reject YouTube lookups");
+const focusedTools = (await focused("tools/list")).result.tools;
+assert(!JSON.stringify(focusedTools).toLowerCase().includes("youtube"), "focused tool list must not mention YouTube");
+assert(focusedTools.every(tool => tool.annotations?.openWorldHint === false), "focused tools are closed-world");
+const focusedCsp = (await focused("resources/list")).result.resources[0]._meta.ui.csp;
+for (const domain of ["https://storage.googleapis.com", "https://i.ytimg.com"])
+  assert(![...focusedCsp.connectDomains, ...focusedCsp.resourceDomains].includes(domain), `focused CSP must omit ${domain}`);
+assert((await getRoute("/claude/youtube")).status !== 200, "focused edition has no YouTube route");
 console.log("ALL TOOLDRAWER SMOKE CHECKS PASSED");

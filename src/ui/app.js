@@ -212,7 +212,7 @@ function initialTab() {
   if (q && toolById(q)) return { id: q, explicit: true };
   if (directoryBuild && location.pathname === "/claude/home") return { id: "home", explicit: true };
   const byPath = toolByPath(directoryBuild ? location.pathname.replace(/^\/claude/, "") : location.pathname);
-  if (byPath?.id === "transcribe" && validVideoId(new URLSearchParams(location.hash.slice(1)).get("youtube"))) {
+  if (!directoryBuild && byPath?.id === "transcribe" && validVideoId(new URLSearchParams(location.hash.slice(1)).get("youtube"))) {
     history.replaceState(history.state, "", location.pathname.replace(/transcribe\/?$/, "youtube") + location.search + location.hash);
     return { id: "youtube", explicit: true };
   }

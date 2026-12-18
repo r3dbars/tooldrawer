@@ -27,6 +27,7 @@
     "qa:voice": "node scripts/voice-qa.mjs",
     "qa:report": "playwright show-report dist/qa/html",
     "package:plugin": "node scripts/package-plugin.mjs",
+    "package:claude-review": "node scripts/package-claude-review.mjs",
     "bench:models": "node scripts/bench/run.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs"
