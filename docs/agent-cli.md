@@ -19,7 +19,7 @@ The checkout also provides `convert-image` (`convert_image` in MCP) and `image-i
 
 ## Setup for coding agents (local stdio MCP)
 
-Requires Node.js 20.9 or later.
+Requires Node.js 20.10 or later.
 
 ### Claude Code
 

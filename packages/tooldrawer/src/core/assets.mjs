@@ -1,16 +1,15 @@
 import { assetLookup, download } from "./diagnostics.mjs";
-import { readFileSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { lstat, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { decodeKokoroCompact } from "../shared/kokoro-compact.js";
+import manifest from "../shared/model-files.json" with { type: "json" };
 import { inputError, networkError } from "./errors.mjs";
 import { withModelLock } from "./model-lock.mjs";
 import { atomicWriteFile, sha256 } from "./io.mjs";
-
-const manifest = JSON.parse(readFileSync(new URL("../shared/model-files.json", import.meta.url), "utf8"));
 
 export const MODEL_ORIGIN = "https://models.tooldrawer.app";
 

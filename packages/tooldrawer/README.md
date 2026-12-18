@@ -18,7 +18,7 @@ Run nine everyday media, image and document tools directly on your machine—no 
 | `convert-image` | `convert_image` | sharp (libvips, bundled) | 0 MB |
 | `image-info` | `image_info` | sharp (libvips, bundled) | 0 MB |
 
-Requires Node.js >= 20.9. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `flac`, `mp4`) use system `ffmpeg` when installed; WAV files work natively with zero extra dependencies.
+Requires Node.js >= 20.10. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `flac`, `mp4`) use system `ffmpeg` when installed; WAV files work natively with zero extra dependencies.
 
 ---
 
