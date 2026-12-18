@@ -222,7 +222,7 @@ function replaceSpecialAscii(match) {
 // letter, "Dr." was read as "drive", "Mr." ended a sentence and "$5" lost its unit. Rules follow the
 // web runtime's normalizer. No lookbehind: older iOS WebKit rejects it.
 const SPOKEN_TEST_RE = /\d|[$£€°]|\b(?:Dr|Mrs?|Ms)\./;
-const YEAR_RE = /(^|[^\d,.$£€])(1[1-9]|20)(\d\d)(s?)(?!\d|,\d|\.\d)/g;
+const YEAR_RE = /(^|[^\d,.$£€])(1[1-9]|20)(\d\d)(s?)(?!\d|\.\d)/g;
 const GROUPED_RE = /\d{1,3}(?:,\d{3})+(?!\d)/g;
 const MONEY_RE = /([$£€])\s?(\d+(?:\.\d+)?)(?:\s(hundred|thousand|million|billion|trillion)\b)?/gi;
 const TIME_RE = /\b(\d{1,2}):([0-5]\d)\b(?!:\d)/g;

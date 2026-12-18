@@ -17,7 +17,8 @@ test("Grok Voice converts English and bounds long phoneme sequences without drop
 test("CPU voice and the CLI say ordinals, money, times, years and titles as words", () => {
   // Unknown words are spelled letter by letter, so "3rd" used to become
   // "threerd" and was spelled out, and "Dr." was the dictionary's "drive".
-  const dict = { dr: "D R AY1 V", doctor: "D AA1 K T ER0", mr: "M IH1 S T ER0", third: "TH ER1 D", seven: "S EH1 V AH0 N" };
+  const dict = { dr: "D R AY1 V", doctor: "D AA1 K T ER0", mr: "M IH1 S T ER0", third: "TH ER1 D", seven: "S EH1 V AH0 N",
+    b: "B IY1", x: "EH1 K S", ten: "T EH1 N", twelve: "T W EH1 L V", three: "TH R IY1" };
   const says = (text, words) => assert.equal(phonemes(text, dict), phonemes(words, dict), text);
   says("March 3rd, the 21st and 100th day.", "March third, the twenty first and one hundredth day.");
   says("Gate B12, 10x, MP3", "Gate B twelve, ten x, MP three");
@@ -31,6 +32,10 @@ test("CPU voice and the CLI say ordinals, money, times, years and titles as word
   assert.equal(phonemes("7 p.m. Third", dict), "sˈɛvən pi ɛm. θˈɜːɹd");
   // Plain words, decimals and lowercase titles keep their old reading.
   says("Main Dr. is 3.14 long. I am 3 amps.", "Main dr. is three point fourteen long. I am three amps.");
+  says("It ran 1990.5 km.", "It ran one thousand nine hundred ninety point five km.");
+  says("In 2010, 1,999 people paid $1.01.", "In twenty ten, one thousand nine hundred ninety nine people paid one dollar and one cent.");
+  // A stray marker character in pasted text is skipped, never read as a phoneme span.
+  assert.equal(phonemes("third\u0002 seven", dict), "θˈɜːɹd sˈɛvən");
 });
 
 test("Kokoro CPU convolution respects integer zero points and zero padding", () => {
