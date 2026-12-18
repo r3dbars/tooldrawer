@@ -172,6 +172,9 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     const page = injectAppRouteMeta(gen.STANDALONE_HTML, route, "https://tooldrawer.app");
     assert.ok(page.includes('<body class="standalone">'));
     assert.ok(page.includes('id="tool-guide"'));
+    // The font starts downloading with the page instead of after tools.css.
+    const preload = page.indexOf('<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin>');
+    assert.ok(preload > 0 && preload < page.indexOf("/tools.css"), "tool pages should preload Inter before tools.css");
     assert.ok(!page.includes("<!--TOOL_GUIDE-->"));
   }
 });
