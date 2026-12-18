@@ -6,6 +6,7 @@ import { readPDF, raster, png } from "./local-vision.js";
 import { infer } from "./inference.js";
 import { groupNotes, groupedText, noteLines } from "./notes.js";
 import { narrate } from "./sound.js";
+import { passagesOf, rankPassages, searchPhrase } from "./passage-search.js";
 import { control, reportError } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 
@@ -380,33 +381,12 @@ function search(ctx, pages) {
   const query = trackEdits(field("Search for words or ask a question"), "text_tools.search_query_edit", () => ({ tool })),
     list = el("div", "wf-list"),
     out = el("div");
-  // Overlap adjacent chunks so a match across a boundary remains quotable.
-  // Lowercase each passage once, not on every search.
-  const passages = [],
-    lower = [];
-  for (const p of pages) {
-    for (let i = 0; i < p.text.length; i += 540) {
-      const text = p.text.slice(i, i + 640).trim();
-      if (text) {
-        passages.push({ ...p, text });
-        lower.push(text.toLowerCase());
-      }
-      if (i + 640 >= p.text.length) break;
-    }
-  }
+  // Overlapping passages, each lowercased once (passage-search.js).
+  const { passages, lower } = passagesOf(pages);
   let vectors;
   const find = async (job, semantic) => {
-    const q = query.value.toLowerCase().trim();
+    const q = searchPhrase(query.value);
     if (!q) throw Error("Enter a search phrase.");
-    const terms =
-      q
-        .match(/[\p{L}\d]+/gu)
-        ?.filter(
-          (w) =>
-            !["which", "of", "these", "is", "what", "the", "in", "and", "to", "a", "my", "does", "where"].includes(
-              w,
-            ),
-        ) || [];
     let target;
     if (semantic) {
       if (passages.length > 250)
@@ -418,19 +398,7 @@ function search(ctx, pages) {
       );
       [target] = await infer(job, "cluster", [q]);
     }
-    const ranked = passages
-      .map((p, i) => {
-        const s = lower[i];
-        const score = semantic
-          ? vectors[i].reduce((sum, v, j) => sum + v * target[j], 0)
-          : s.includes(q)
-            ? 2
-            : terms.filter((t) => s.includes(t)).length / Math.max(terms.length, 1);
-        return { ...p, score };
-      })
-      .filter((p) => p.score >= (semantic ? 0.35 : 0.4))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 25);
+    const ranked = rankPassages(passages, lower, q, semantic ? { vectors, target } : {});
     job.measure?.(semantic ? "search_related" : "search_words", passages.length, ranked.length ? 0 : 1);
     const selection = new Map();
     list.replaceChildren(

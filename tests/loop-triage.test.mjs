@@ -14,7 +14,7 @@ const finding = (over = {}) => ({ v: 1, id: "voice-run-failed-phone", metric: "r
   n: 140, severity: "high", direction: "regressed", window: WINDOW, repro: { qa_flow: "voice-quick", url_path: "/voice" }, ...over });
 
 // Injected step runners: record calls, write the files the real commands would write.
-function fakeSteps({ findings = [finding()], available = {}, fail = {}, reproOut, rows = [] } = {}) {
+function fakeSteps({ findings = [finding()], available = {}, fail = {}, reproOut, rows = [], window } = {}) {
   const calls = [];
   return {
     calls,
@@ -23,7 +23,7 @@ function fakeSteps({ findings = [finding()], available = {}, fail = {}, reproOut
     find: (cur, base, out) => {
       calls.push(["find", cur, base]);
       if (fail.find) return { status: 1, stderr: "bad" };
-      writeFileSync(out, JSON.stringify({ findings: typeof findings === "function" ? findings() : findings }));
+      writeFileSync(out, JSON.stringify({ ...(window && { window }), findings: typeof findings === "function" ? findings() : findings }));
       return { status: 0 };
     },
     repro: file => { calls.push(["repro", file]); return fail.repro ? { status: 1, stderr: "x" } : { status: 0, stdout: JSON.stringify(reproOut ?? []) }; },
@@ -111,8 +111,23 @@ test("pull: false reads exports already in the folder and never pulls", () => {
   r = run(ctx, steps, { pull: false });
   assert.equal(r.code, EXIT.new_findings);
   assert.ok(!steps.calls.some(c => c[0] === "pull"));
-  assert.deepEqual(r.steps.filter(s => s.step.startsWith("pull:")).map(s => s.state), ["skipped", "skipped", "skipped", "skipped"]);
+  assert.deepEqual(r.steps.filter(s => s.step.startsWith("pull:")).map(s => s.state), ["skipped", "skipped", "skipped", "skipped", "skipped", "skipped"]);
   assert.match(r.steps[0].detail, /using existing/);
+  // Edge exports absent: each edge source is skipped with no network call, and not as a missing credential.
+  assert.deepEqual(r.steps.filter(s => /^pull:(sentry-issues|cf-mcp)$/.test(s.step)).map(s => s.detail.replace(/ at .*/, "")), ["no export", "no export"]);
+  assert.deepEqual(r.skipped ?? [], []);
+});
+
+test("pull: false reads edge exports already in the folder with their readers and never pulls", () => {
+  const ctx = setup();
+  const steps = edgeSteps({ findings: { sentry: [sentryFinding()], cloudflare: [edgeFinding()] } });
+  mkdirSync(ctx.telemetryDir, { recursive: true });
+  for (const ds of ["agent-current", "agent-baseline", "sentry-issues", "cf-mcp"]) writeFileSync(join(ctx.telemetryDir, ds + ".json"), "[]");
+  const r = run(ctx, steps, { pull: false });
+  assert.equal(r.code, EXIT.new_findings);
+  assert.ok(!steps.calls.some(c => c[0] === "pull"));
+  assert.deepEqual(steps.calls.filter(c => c[0] === "read").map(c => c[1]), ["sentry", "cloudflare"]);
+  assert.deepEqual(r.briefs.map(b => b.id).sort(), ["mcp.tools_call.error_rate-0123456789ab", "sentry-issue-101", "voice-run-failed-phone"]);
 });
 
 test("optional diagnostics datasets are pulled only when offered", () => {
@@ -211,6 +226,21 @@ test("a fix is verified only after a full field window past its release", () => 
   assert.equal(e.status, "brief_written");
   assert.equal(e.fix_commit, undefined);
   assert.equal(e.first_seen, NOW.toISOString());
+});
+
+test("a quiet window that started before the release does not verify the fix, however late triage runs", () => {
+  const ctx = setup();
+  run(ctx, fakeSteps());
+  markFinding({ ledger: ctx.ledger, id: "voice-run-failed-phone", status: "fixed", commit: "abc1234" });
+  const mid = { tag: "live-20261214-abc1234", at: "2026-12-14T00:00:00Z" };
+  // No findings at all; the report's window (Dec 11 to 18) started before the Dec 14 release.
+  // Triage runs on Dec 30, long after the release.
+  const r = run(ctx, fakeSteps({ findings: [], window: WINDOW }), { releaseOf: () => mid, now: new Date("2026-12-30T00:00:00Z") });
+  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "fixed_pending_release");
+  assert.deepEqual(r.verified, []);
+  // The next report's window starts after the release: verified.
+  run(ctx, fakeSteps({ findings: [], window: { from: "2026-12-15T00:00:00Z", to: "2026-12-22T00:00:00Z" } }), { releaseOf: () => mid });
+  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "verified_in_field");
 });
 
 test("a fix whose release covers the whole window but still regresses is reopened", () => {
@@ -330,4 +360,97 @@ test("a brief keeps the repro plan's runnable QA commands and drops shell tricks
   assert.ok(brief.includes(good));
   assert.ok(brief.includes("npm run verify:connectors -- claude iphone"));
   assert.ok(!brief.includes("curl"));
+});
+
+// Edge sources: fake pulls that exit like telemetry:pull (0 pulled, 1 failed, 2 no credential) and
+// fake readers that write their findings file.
+const EDGE_WINDOW = { from: "2026-12-17T00:00:00Z", to: "2026-12-18T00:00:00Z" };
+const sentryFinding = (over = {}) => ({ v: 1, id: "sentry-issue-101", source: "sentry", metric: "sentry.new_issue_events_per_day",
+  cohort: { tool: "voice", err_code: "gpu_lost", release: "abc1234" }, current: 40, baseline: 0, lower: 23, upper: 59, n: 40,
+  severity: "high", direction: "regressed", window: EDGE_WINDOW, repro: { url_path: "/voice" }, ...over });
+const edgeFinding = (over = {}) => ({ v: 1, id: "mcp.tools_call.error_rate-0123456789ab", source: "edge", metric: "mcp.tools_call.error_rate",
+  cohort: { surface: "mcp", tool: "transcribe", client: "claude" }, current: 0.2, baseline: 0.01, lower: 0.1, upper: 0.3, n: 200,
+  severity: "high", direction: "regressed", window: EDGE_WINDOW, repro: { host_app: "claude" }, ...over });
+
+function edgeSteps({ posthog = 0, sentry = 0, cloudflare = 0, findings = {}, readers = true } = {}) {
+  const base = fakeSteps({ available: { pullDataset: ds => ["sentry-issues", "cf-mcp"].includes(ds) } });
+  const status = { "agent-current": posthog, "agent-baseline": posthog, "sentry-issues": sentry, "cf-mcp": cloudflare };
+  const pull = base.pull;
+  return {
+    ...base,
+    available: { ...base.available, read: () => readers },
+    pull: (ds, out, extra) => {
+      if (status[ds] === 2) { base.calls.push(["pull", ds]); return { status: 2, stderr: `telemetry:pull ${ds} failed: token not set: export X or add the Keychain item y` }; }
+      if (status[ds] === 1) { base.calls.push(["pull", ds]); return { status: 1, stderr: "Sentry events 500" }; }
+      if (ds in { "sentry-issues": 1, "cf-mcp": 1 }) { base.calls.push(["pull", ds]); writeFileSync(out, JSON.stringify({ columns: ["period"], results: [["current"]] })); return { status: 0 }; }
+      return pull(ds, out, extra);
+    },
+    read: (source, file, out) => {
+      base.calls.push(["read", source]);
+      writeFileSync(out, JSON.stringify({ findings: findings[source] ?? [] }));
+      return { status: 0 };
+    },
+  };
+}
+
+test("triage pulls every source with a credential and briefs Sentry and MCP regressions", () => {
+  const ctx = setup();
+  const steps = edgeSteps({ findings: { sentry: [sentryFinding()], cloudflare: [edgeFinding()] } });
+  const r = run(ctx, steps);
+  assert.equal(r.code, EXIT.new_findings);
+  assert.deepEqual(steps.calls.filter(c => c[0] === "pull").map(c => c[1]), ["agent-current", "agent-baseline", "sentry-issues", "cf-mcp"]);
+  assert.deepEqual(r.briefs.map(b => b.id).sort(), ["mcp.tools_call.error_rate-0123456789ab", "sentry-issue-101", "voice-run-failed-phone"]);
+  const merged = JSON.parse(readFileSync(join(ctx.out, "findings.json"), "utf8")).findings;
+  assert.equal(merged.length, 3);
+  const brief = readFileSync(join(ctx.out, "briefs", "sentry-issue-101.md"), "utf8");
+  assert.match(brief, /Source: Sentry error events in production, issue `101`/);
+  assert.match(readFileSync(join(ctx.out, "briefs", "mcp.tools_call.error_rate-0123456789ab.md"), "utf8"), /Cloudflare Analytics Engine/);
+  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").source, "sentry");
+});
+
+test("a missing token skips that source with its reason, and the others still brief", () => {
+  const ctx = setup();
+  const steps = edgeSteps({ posthog: 2, cloudflare: 2, findings: { sentry: [sentryFinding()] } });
+  const r = run(ctx, steps);
+  assert.equal(r.code, EXIT.new_findings);
+  assert.deepEqual(r.skipped, ["posthog", "cloudflare"]);
+  const skippedSteps = r.steps.filter(s => s.state === "skipped").map(s => s.step);
+  assert.deepEqual(skippedSteps, ["pull:agent-current", "pull:cf-mcp"]);
+  assert.ok(r.steps.every(s => s.state !== "skipped" || /credential not set/.test(s.detail)));
+  assert.ok(!steps.calls.some(c => c[0] === "find"), "no PostHog report without its export");
+  assert.deepEqual(r.briefs.map(b => b.id), ["sentry-issue-101"]);
+  assert.match(r.next.at(-1), /Skipped for lack of a credential: posthog, cloudflare/);
+
+  const none = run(setup(), edgeSteps({ posthog: 2, sentry: 2, cloudflare: 2 }));
+  assert.equal(none.code, EXIT.broken);
+  assert.match(none.next[0], /No source had a credential/);
+});
+
+test("a failed edge source is named and exits 2, while other sources still brief", () => {
+  const ctx = setup();
+  const r = run(ctx, edgeSteps({ sentry: 1, findings: { cloudflare: [edgeFinding()] } }));
+  assert.equal(r.code, EXIT.broken);
+  assert.deepEqual(r.failed, ["sentry-issues"]);
+  assert.equal(r.briefs.length, 2);
+  assert.ok(r.next.some(n => /The sentry-issues source failed this run/.test(n)));
+
+  const bad = run(setup(), edgeSteps({ findings: { sentry: [sentryFinding({ cohort: { title: "free text" } })] } }));
+  assert.equal(bad.code, EXIT.broken);
+  assert.match(bad.steps.find(s => s.step === "find:sentry").detail, /failed validateFinding/);
+  assert.ok(!bad.briefs.some(b => b.id === "sentry-issue-101"));
+
+  const noReader = run(setup(), edgeSteps({ readers: false }));
+  assert.equal(noReader.steps.find(s => s.step === "find:sentry").state, "unavailable");
+});
+
+test("a fixed finding is not verified in a run where its source was skipped", () => {
+  const ctx = setup();
+  run(ctx, edgeSteps({ findings: { sentry: [sentryFinding()] } }));
+  markFinding({ ledger: ctx.ledger, id: "sentry-issue-101", status: "fixed", commit: "abc1234" });
+  const releaseOf = () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" });
+  const skipped = run(ctx, edgeSteps({ sentry: 2 }), { releaseOf });
+  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "fixed_pending_release");
+  assert.ok(skipped.next.some(n => /Could not check sentry-issue-101: its source \(sentry\) did not run/.test(n)));
+  run(ctx, edgeSteps(), { releaseOf });
+  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
 });

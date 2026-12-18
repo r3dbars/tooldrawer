@@ -830,6 +830,16 @@ async function finish() {
   const reportPath = path.resolve(options.report ?? defaultReport);
   await mkdir(path.dirname(reportPath), { recursive: true });
   await writeFile(reportPath, JSON.stringify(report, null, 2));
+  // Score records (docs/agent-loop.md) for the checkout this ran in, pass or fail.
+  try {
+    const { fromLocalPackage } = await import("./loop/collect.mjs");
+    const { gitState } = await import("./loop/contracts.mjs");
+    const { writeGateScores } = await import("./loop/gate-scores.mjs");
+    writeGateScores("local-package", fromLocalPackage(report, { git: gitState(REPO_ROOT) }), { log });
+  } catch (error) {
+    log(`Scores not written: ${error.message}`);
+    failed = true;
+  }
   const summary = markdownSummary();
   log(`\n${summary}`);
   log(`Report: ${reportPath}`);

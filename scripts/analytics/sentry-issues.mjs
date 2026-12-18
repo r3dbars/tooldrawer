@@ -1,0 +1,93 @@
+// Turn the sentry-issues export (npm run telemetry:pull -- sentry-issues) into shared findings:
+// Sentry issues that are new or spiking in the current window against the baseline before it.
+//
+//   npm run analytics:sentry -- dist/telemetry/sentry-issues.json [--findings-out f] [--fail-on high] [--json]
+//
+// The export holds error event counts per issue, level, release and fixed tags; never titles,
+// messages, culprits or stack frames. Findings keep labels and counts only. See docs/telemetry.md.
+import { pathToFileURL } from "node:url";
+import { countChange, makeFinding, readerCli, label, toolPath, MIN_COUNT } from "./edge-findings.mjs";
+
+// Tags the Worker sets on every Sentry event it builds. Each is a fixed telemetry label.
+export const SENTRY_TAGS = ["runtime", "tool", "surface", "stage", "err_code", "host_app", "backend"];
+export const SENTRY_COLUMNS = ["period", "issue_id", "level", "release", ...SENTRY_TAGS, "events"];
+// A tag value names the issue's cohort when it covers this share of the issue's current events.
+export const DOMINANT = 0.9;
+// A spike must also at least multiply the baseline rate by this much.
+export const SPIKE_RATIO = 1.5;
+// Severity cut-offs on the lower bound of the rise, in events per day.
+export const HIGH_PER_DAY = 25;
+export const MEDIUM_PER_DAY = 5;
+const LEVEL_RANK = { debug: 0, info: 1, warning: 2, error: 3, fatal: 4 };
+const NOT_A_RELEASE = new Set(["local"]);
+
+export function sentrySeverity({ lower, isNew, level }) {
+  let s = lower >= HIGH_PER_DAY || (isNew && lower >= MEDIUM_PER_DAY) ? "high"
+    : lower >= MEDIUM_PER_DAY || isNew ? "medium" : "low";
+  if (s === "high" && (LEVEL_RANK[level] ?? 3) < LEVEL_RANK.error) s = "medium";
+  return s;
+}
+
+function dominant(rows, key, total) {
+  const by = new Map();
+  for (const r of rows) {
+    const v = label(r[key]);
+    if (v) by.set(v, (by.get(v) ?? 0) + r.events);
+  }
+  for (const [v, n] of by) if (n >= DOMINANT * total) return v;
+  return null;
+}
+
+// read(readPulled(file)) → { findings, summary, window, baseline_window }
+export function sentryFindings({ rows, skipped = 0, window, days, baseline_days }) {
+  const issues = new Map();
+  let currentEvents = 0, baselineEvents = 0;
+  for (const raw of rows) {
+    const id = typeof raw.issue_id === "string" && /^\d{1,20}$/.test(raw.issue_id) ? raw.issue_id : null;
+    const events = Number(raw.events);
+    if (!id || !Number.isFinite(events) || events < 0 || !["current", "baseline"].includes(raw.period)) { skipped++; continue; }
+    const issue = issues.get(id) ?? { id, c: 0, b: 0, rows: [], level: null };
+    if (raw.period === "current") {
+      issue.c += events; currentEvents += events;
+      issue.rows.push({ ...raw, events });
+      if ((LEVEL_RANK[raw.level] ?? -1) > (LEVEL_RANK[issue.level] ?? -1)) issue.level = raw.level;
+    } else { issue.b += events; baselineEvents += events; }
+    issues.set(id, issue);
+  }
+  const ctx = { window, out: [], ids: new Set(), invalid: 0 };
+  const hasBaseline = baselineEvents > 0;
+  for (const issue of issues.values()) {
+    if (issue.c < MIN_COUNT) continue;
+    const cohort = {};
+    for (const k of ["release", ...SENTRY_TAGS]) {
+      const v = dominant(issue.rows, k, issue.c);
+      if (v && !(k === "release" && NOT_A_RELEASE.has(v))) cohort[k] = v;
+    }
+    const isNew = issue.b === 0;
+    const ch = countChange(issue.c, days, issue.b, baseline_days);
+    const common = { id: "sentry-issue-" + issue.id, source: "sentry", cohort, n: issue.c,
+      metric: isNew ? "sentry.new_issue_events_per_day" : "sentry.issue_events_per_day",
+      repro: { url_path: toolPath(cohort.tool), host_app: cohort.host_app } };
+    if (!hasBaseline) {
+      // Nothing in the baseline window at all: a comparison would call everything new.
+      makeFinding(ctx, { ...common, current: ch.current, baseline: null, direction: "new",
+        severity: ch.current >= 10 ? "medium" : "low" });
+    } else if (ch.lower > 0 && ch.current >= SPIKE_RATIO * ch.baseline) {
+      makeFinding(ctx, { ...common, ...ch, direction: "regressed", severity: sentrySeverity({ lower: ch.lower, isNew, level: issue.level }) });
+    } else if (isNew) {
+      makeFinding(ctx, { ...common, ...ch, direction: "new", severity: "low" });
+    }
+  }
+  return {
+    findings: ctx.out,
+    window: { from: window.from, to: window.to },
+    baseline_window: { from: window.baseline_from, to: window.baseline_to },
+    summary: { window: `${window.from} to ${window.to}`, issues: [...issues.values()].filter(i => i.c > 0).length, current_events: currentEvents,
+      baseline_events: baselineEvents, rows_skipped: skipped, findings: ctx.out.length, invalid: ctx.invalid },
+  };
+}
+
+const USAGE = "Usage: npm run analytics:sentry -- <sentry-issues.json> [--findings-out file] [--fail-on high|medium|low] [--json]";
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = readerCli(process.argv.slice(2), { usage: USAGE, read: sentryFindings });
+}

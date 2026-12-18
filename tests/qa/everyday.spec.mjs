@@ -120,8 +120,11 @@ test("@upscale @error an oversized image never starts the model or silently shri
 test("@upscale @mobile sample improves fidelity to the original drawer artwork", async ({ page }) => {
   await page.goto("/upscale");
   const panel = page.getByRole("main");
-  await panel.getByText("Try a sample").click();
+  await panel.getByText("Try a sample").focus();
+  await page.keyboard.press("Enter");
   await expect(panel.getByText("Save PNG")).toBeVisible({ timeout: 115000 });
+  // The pressed button is gone; focus moves to the result, not the page body.
+  await expect(panel.locator(".enlargement")).toBeFocused();
   // The opaque sample keeps the plain well.
   await expect(panel.locator(".enlargement")).not.toHaveClass(/\balpha\b/);
   const canvas = panel.locator("canvas");

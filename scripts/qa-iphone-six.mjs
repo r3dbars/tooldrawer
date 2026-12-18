@@ -93,7 +93,7 @@ const HOOKS = {
 
 // Installed on every tool page before the first tap. Catches each Save without the iOS
 // download sheet and checks that every report the page sends carries the audit mark.
-const CAPTURE = qaRun => `(() => {
+export const CAPTURE = qaRun => `(() => {
   if (window.__six) return;
   const six = window.__six = { saves: [], reports: { batches: 0, events: 0, unmarked: 0, accepted: 0 } };
   const click = HTMLAnchorElement.prototype.click;
@@ -253,7 +253,7 @@ export function upscaleStats(out, input, scale = 3) {
 
 // ---- The phone run.
 
-const ms = t => Math.round(performance.now() - t);
+export const ms = t => Math.round(performance.now() - t);
 
 async function runTools(env = process.env) {
   const only = env.IPHONE_SIX_ONLY ? env.IPHONE_SIX_ONLY.split(",").filter(Boolean) : null;
@@ -303,8 +303,10 @@ async function runTools(env = process.env) {
 
 // Mark the tab as an audit probe for this QA run and opt in to detailed reports, unless the
 // browser signals GPC or Do Not Track, which the run respects.
-async function auditMark(s, qaRun, optIn = true) {
+export async function auditMark(s, qaRun, optIn = true) {
   await s.navigate(ORIGIN + "/privacy?td_probe=audit&td_qa_run=" + qaRun);
+  // The page stores the mark from its own script, which can run just after navigation returns.
+  await s.until(`sessionStorage.getItem("td-qa-run") === ${JSON.stringify(qaRun)}`, 10000).catch(() => {});
   const state = await s.js(`return { marked: sessionStorage.getItem("td-probe") === "audit" && sessionStorage.getItem("td-qa-run") === ${JSON.stringify(qaRun)},
     iphone: /iPhone/.test(navigator.userAgent) && navigator.maxTouchPoints > 0,
     opt_out: !!navigator.globalPrivacyControl || navigator.doNotTrack === "1" || window.doNotTrack === "1" }`);
@@ -317,7 +319,7 @@ async function auditMark(s, qaRun, optIn = true) {
   return { ...state, detailed };
 }
 
-async function openTool(s, tool, qaRun, hook) {
+export async function openTool(s, tool, qaRun, hook) {
   await s.navigate(ORIGIN + "/" + tool + "?td_probe=audit&td_qa_run=" + qaRun);
   await s.until(`document.readyState === "complete" && document.querySelector('main[data-panel="${tool}"]:not([hidden])')`, 60000);
   await s.js("return " + CAPTURE(qaRun));
@@ -325,7 +327,7 @@ async function openTool(s, tool, qaRun, hook) {
 }
 
 // Tap the visible button in the tool whose text starts with `label`.
-async function tapButton(s, tool, label, timeoutMs = 20000) {
+export async function tapButton(s, tool, label, timeoutMs = 20000) {
   const find = `[...document.querySelectorAll('main[data-panel="${tool}"] button')].find(b => b.getClientRects().length && !b.disabled
     && b.textContent.trim().startsWith(${JSON.stringify(label)}))`;
   await s.until(find, timeoutMs, 500);
@@ -334,7 +336,7 @@ async function tapButton(s, tool, label, timeoutMs = 20000) {
 }
 
 // Wait for the n-th save, then copy its bytes out of the page in slices.
-async function takeSave(s, n, timeoutMs) {
+export async function takeSave(s, n, timeoutMs) {
   await s.until(`window.__six.saves.length > ${n} && !window.__six.saves[${n}].pending`, timeoutMs, 500);
   const meta = await s.js(`const e = window.__six.saves[${n}]; return { name: e.name, type: e.type, size: e.size, error: e.error }`);
   if (meta.error) throw Error("save failed: " + meta.error);
@@ -350,15 +352,15 @@ async function takeSave(s, n, timeoutMs) {
   return { ...meta, bytes };
 }
 
-function keep(outDir, tool, file) {
+export function keep(outDir, tool, file) {
   if (!outDir) return null;
   const path = join(outDir, tool + "-" + file.name.replace(/[^\w.-]+/g, "_"));
   writeFileSync(path, file.bytes);
   return path;
 }
 
-const backend = s => s.js('return document.querySelector("[data-backend]")?.dataset.backend || null');
-const COLD = 6 * 60000; // first use downloads the model over the phone's network
+export const backend = s => s.js('return document.querySelector("[data-backend]")?.dataset.backend || null');
+export const COLD = 6 * 60000; // first use downloads the model over the phone's network
 
 const FLOWS = {
   async voice({ s, row, qaRun, outDir, hook }) {

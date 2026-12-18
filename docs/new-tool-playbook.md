@@ -173,7 +173,7 @@ Host setup and connector checks are in [docs/host-acceptance.md](host-acceptance
 
 - [ ] Only on the owner's explicit request (see AGENTS.md).
 
-**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` checks that npm has the `tooldrawer` package version, runs `scripts/models.mjs --verify` and `npm run check`, then prints the exact publish command. The publish step pushes `main`, deploys, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site and tags `live-*`. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
+**What exists.** [scripts/release.mjs](../scripts/release.mjs). `npm run release` on a clean, pushed `dev` checks that npm has the `tooldrawer` package version, runs `scripts/models.mjs --verify` and `npm run check`, refuses when the candidate's stored scores are worse than the last release's or a required check is missing ([release gate](agent-loop.md#release-gate)), then prints the exact publish command. The publish step pushes `main`, deploys, runs [tests/mcp-smoke.mjs](../tests/mcp-smoke.mjs) against the live site and tags `live-*`. Signed-in host checks stay manual: `npm run verify:connectors -- --status`.
 
 **Files to touch.** None. Upload new mirror objects before the release, or `--verify` fails.
 

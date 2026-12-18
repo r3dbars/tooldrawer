@@ -31,6 +31,10 @@ export const BUDGETS = [
   { check: "bench.blur-faces", metric: "face_recall*", abs: 0, gate: "drift", why: "Never find fewer faces" },
   { check: "bench.blur-faces", metric: "iou*", abs: 0.01, gate: "drift", why: "Box IoU drift guard; padded boxes are a weak proxy" },
   { check: "bench.blur-faces", metric: "repeat_ms", abs: 100, limits: [{ op: "<=", value: 100 }], gate: "drift", why: "Under 100 ms a photo" },
+  // Agent trials (docs/agent-trials.md): real agents vary run to run. Five points on 60 tasks is
+  // three tasks, inside the spread of repeat runs.
+  { check: "agents-trial", metric: "*false_use_rate", abs: 0.05, limits: [{ op: "<=", value: 0.05 }], gate: "drift", why: "False use at most 5% on can't-do tasks" },
+  { check: "agents-trial", abs: 0.05, gate: "drift", why: "Agent runs vary; five points either way is noise" },
   // Costs: no more than 10% regression on time, bytes or memory.
   { unit: ["ms", "bytes", "mib"], rel: 0.1, gate: "swap", why: "No more than 10% regression on the other costs or peak memory" },
   // Anything else must not move unless repeats show it is noise.

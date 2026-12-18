@@ -21,7 +21,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "acorn";
-import { appendScores, score } from "./loop/contracts.mjs";
+import { score } from "./loop/contracts.mjs";
+import { writeGateScores } from "./loop/gate-scores.mjs";
 
 const posix = path.posix;
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -495,7 +496,7 @@ async function main() {
   const counted = steps.filter(s => !s.summary);
   const failed = counted.filter(s => !s.ok).map(s => s.name);
   let scoreFile = null;
-  if (opts.scores) scoreFile = appendScores(runScores(steps, duration));
+  if (opts.scores) scoreFile = writeGateScores("check-fast", runScores(steps, duration)).files[0] ?? null;
   if (opts.json) console.log(JSON.stringify({ ...summary, steps, failed, duration_ms: duration, scores: scoreFile }, null, 2));
   else {
     console.log(`\ncheck:fast ${failed.length ? "FAILED" : "passed"}: ${counted.length - failed.length}/${counted.length} steps in ${(duration / 1000).toFixed(1)}s` +

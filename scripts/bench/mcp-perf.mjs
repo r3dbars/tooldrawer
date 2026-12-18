@@ -97,6 +97,12 @@ mkdirSync(dirname(out), { recursive: true });
 writeFileSync(out, JSON.stringify(report, null, 1) + "\n");
 print(report);
 console.log(`\nWrote ${out}`);
+// Score records (docs/agent-loop.md) at the full commit this measured.
+{
+  const { fromMcpPerf } = await import("../loop/collect.mjs");
+  const { writeGateScores } = await import("../loop/gate-scores.mjs");
+  writeGateScores("mcp-perf", fromMcpPerf(report, { commit: git("rev-parse", "HEAD") || undefined }), { log: console.log });
+}
 
 function print(r) {
   console.log(`MCP perf  ${r.meta.sha}${r.meta.dirty ? " (dirty)" : ""}  ${r.meta.branch}  ${r.meta.date}  node ${r.meta.node}  ${r.meta.cpu}`);

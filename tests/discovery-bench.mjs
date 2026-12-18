@@ -117,7 +117,7 @@ async function main() {
   const { values } = parseArgs({
     options: {
       check: { type: "boolean" }, holdout: { type: "boolean" }, set: { type: "string" },
-      verbose: { type: "boolean" }, scores: { type: "boolean" }, quiet: { type: "boolean" },
+      verbose: { type: "boolean" }, scores: { type: "boolean" }, "no-scores": { type: "boolean" }, quiet: { type: "boolean" },
     },
   });
   const folder = values.set ?? (values.holdout ? "holdout" : "queries");
@@ -140,12 +140,13 @@ async function main() {
     for (const line of misses.get("unsupported") ?? []) console.log(line);
   }
   report("Combined", result.combined);
-  if (values.scores) {
-    // Score records for agent loops (docs/agent-loop.md). Written before the threshold check,
-    // so a failing run is recorded too; pass/fail below is unchanged.
+  if (!values["no-scores"]) {
+    // Score records for agent loops (docs/agent-loop.md). Written by default (--scores is kept for
+    // older callers) and before the threshold check, so a failing run is recorded too.
     const { fromDiscovery } = await import("../scripts/loop/collect.mjs");
-    const { appendScores } = await import("../scripts/loop/contracts.mjs");
-    console.log(`Scores: ${appendScores(fromDiscovery(result, { thresholds: DISCOVERY_SETS[folder] }))}`);
+    const { writeGateScores } = await import("../scripts/loop/gate-scores.mjs");
+    const records = fromDiscovery(result, { thresholds: DISCOVERY_SETS[folder] });
+    console.log(`Scores: ${writeGateScores("discovery", records).files.join(", ") || "already stored"}`);
   }
   const min = DISCOVERY_SETS[folder];
   const { top1, top3, total } = result.combined;
