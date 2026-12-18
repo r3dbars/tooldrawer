@@ -53,6 +53,36 @@ Stop only the driver you started. The script requests physical iOS Safari, check
 
 Match each receipt ID to exactly one PostHog `td_control` UUID with the same action, `surface=web`, `release=local` and `audit_release` equal to the receipt build. Allow for ingestion delay. A collector acknowledgment alone leaves delivery unverified. Keep receipts outside Git. Touch accuracy, hearing the result and reopening a file from Files are separate checks. The script suppresses the system download.
 
+`scripts/qa-iphone.mjs` and the six-tool proof below share `scripts/iphone-safari.mjs`. Set `QA_SAFARIDRIVER_URL` to point either one at a driver on another port.
+
+## Six homepage tools on a physical iPhone
+
+`npm run proof -- --only iphone-six` runs Text to Speech, Speech to Text, Background Remover, Audio Enhancer, Image Upscaler and YouTube Transcript on the phone in Safari against https://tooldrawer.app. Each tool uses its own page and its built-in sample. YouTube uses a known public video. Each tap is a trusted activation, and each result is saved with the tool's own Save. The page catches the saved file before iOS shows a download sheet. The Mac then checks it:
+
+| Tool | Checked in the saved file |
+| --- | --- |
+| Text to Speech | 16-bit mono 24 kHz WAV, a duration that fits the script, audible levels, and the script's words in a local transcription (WER ≤ 0.2) |
+| Speech to Text | Sample transcript WER ≤ 0.15, in the TXT and on screen |
+| Background Remover | PNG at the photo's size, transparent corners, plausible clear and solid fractions, no backdrop color in the subject |
+| Audio Enhancer | Clean WAV as long as the input, not silent, speech level kept, noise floor at least 10 dB under the original |
+| Image Upscaler | Exactly 3× the input, and shrunk back it matches the input (PSNR ≥ 30 dB) |
+| YouTube Transcript | Expected phrases, ≥ 30 lines, last line after 3:00 |
+
+Set up the phone as for the check above, and leave it unlocked with Safari able to open. Then run:
+
+```sh
+npm ci --prefix packages/tooldrawer        # once: the local transcriber for the voice check
+export QA_IPHONE_UDID=<paired id>          # never commit it or put it in a receipt
+npm run proof -- --only iphone-six
+npm run proof -- --mutate-only --only iphone-six
+```
+
+The proof starts its own `safaridriver -p 51963` and stops only that process. Set `QA_SAFARIDRIVER_URL` to use a driver that is already running. Only one session can drive the phone at a time. If the phone is locked or Remote Automation is off, the session is refused and the proof fails with the driver's message. Unlock the phone and run it again.
+
+The run marks its tab with `td_probe=audit` and a QA run id. It opts in to detailed reports only when the browser sends neither GPC nor Do Not Track. It holds back any report without the audit mark and counts it. A check fails on any unmarked report. Production cannot be patched, so each mutation injects a script into the tool page before the first tap. The script zeroes the WAV PCM, encodes blank canvases, or keeps only the first word of each model or caption result. Each one must fail its tool's output checks.
+
+The receipt (`dist/proof/<stamp>/iphone-six/receipt.json`) records each tool's pass or fail, the step where it stopped, time from tap to saved file, `data-backend` where the tool exposes it, the production release before and after the run, and the iOS version. The saved files sit next to the receipt, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-six.mjs`; `IPHONE_SIX_ONLY=voice,cutout` runs a subset.
+
 ## Grok Bot article playback on a physical iPhone
 
 Use a synthetic article of at least 1,200 words with distinct opening, middle and closing lines. Record the app build, iOS version, release, voice, cold or warm start and time to first audible word. Keep the phone and account details private.

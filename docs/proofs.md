@@ -18,6 +18,12 @@ npm run proof -- --mutate-only --only hill-climb
 
 A proof that cannot run, such as the phone proof with no phone attached, fails. It is never skipped as a pass.
 
+## Proofs
+
+| Proof | Needs | What it proves |
+| --- | --- | --- |
+| `iphone-six` | `iphone`, `production`, `network` | The six homepage tools run on the paired physical iPhone in Safari against production. It checks each saved WAV, PNG or TXT, and has one in-page mutation per tool. Setup: [device QA](device-qa.md#six-homepage-tools-on-a-physical-iphone) |
+
 ## Reports
 
 Each run writes `dist/proof/<UTC stamp>/report.json` and `report.md`, plus each proof's own files under `dist/proof/<stamp>/<proof id>/`. A copy of the JSON goes to `~/.local/share/tooldrawer-loop/proofs/<stamp>.json` (or `$TOOLDRAWER_LOOP_HOME/proofs`), outside Git, so the history survives `dist/` being wiped. Reports hold labels, numbers and local paths only.
