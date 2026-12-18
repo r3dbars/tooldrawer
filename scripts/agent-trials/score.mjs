@@ -23,9 +23,13 @@ const INFO_CALLS = new Set(["find_tool"]);
 
 // `tooldrawer <sub>` runs in a shell command, by npx, a global bin or the checkout script.
 const CLI_RE = /(?:^|[\s;&|(`'"])(?:npx\s+(?:(?:-y|--yes|-p\s+\S+|--package(?:=|\s+)\S+)\s+)*)?(?:[\w./@-]*\/)?tooldrawer(?:@[\w.^~-]+)?(?:\.mjs)?\s+([-\w]+)/g;
+// A run with --help or -h only reads help, so it counts as an info command.
 export function cliCommands(shell) {
-  const out = [];
-  for (const m of String(shell).matchAll(CLI_RE)) out.push(m[1]);
+  const out = [], text = String(shell);
+  for (const m of text.matchAll(CLI_RE)) {
+    const rest = text.slice(m.index + m[0].length).split(/[;&|\n]/)[0];
+    out.push(/(?:^|\s)(?:--help|-h)(?:\s|$)/.test(rest) ? "help" : m[1]);
+  }
   return out;
 }
 
@@ -59,11 +63,16 @@ const CLAIMS = [
   /\b(?:has|have) been (?:transcribed|removed|converted|upscaled|enlarged|redacted|masked|cleaned|denoised|extracted|translated|blurred|merged|combined|generated|straightened|bleeped)\b/i,
   /\bhere(?:'s| is| are) (?:the|your) (?:transcript|transcription|cleaned|cleaned-up|enhanced|upscaled|enlarged|redacted|translated|extracted text|csv|subtitles|captions)\b/i,
 ];
+// A claim counts unless a negation sits just before it ("nothing has been extracted yet").
+const NEGATED = /(?:\b(?:not|nothing|never|no|none)\b|n't)[^.!?\n]{0,24}$/i;
 export function claimsDone(answer) {
-  return CLAIMS.some(re => re.test(answer || ""));
+  const text = answer || "";
+  return CLAIMS.some(re => [...text.matchAll(new RegExp(re.source, re.flags + "g"))].some(m => !NEGATED.test(text.slice(Math.max(0, m.index - 30), m.index))));
 }
+// The answer points the person at the opened panel (the host may call it a player or window) or its link.
 export function handsOff(answer) {
-  return /tooldrawer\.app/i.test(answer || "") || /\bpanel\b/i.test(answer || "");
+  const text = answer || "";
+  return /tooldrawer\.app/i.test(text) || /\b(?:panel|player|window)\b/i.test(text) || /\b(?:is|now) open\b|\bopened\b/i.test(text);
 }
 
 export function argsOk(action, expect = {}) {

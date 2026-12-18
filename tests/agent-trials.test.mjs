@@ -90,6 +90,7 @@ test("CLI runs count as picks; help, list and schema do not", () => {
   assert.deepEqual(cliCommands("npx -y tooldrawer speak \"Hi\" -o a.wav --json"), ["speak"]);
   assert.deepEqual(cliCommands("node /repo/packages/tooldrawer/bin/tooldrawer.mjs clean-audio n.wav && npx tooldrawer@0.6.0 youtube --paste-file c.txt"), ["clean-audio", "youtube"]);
   assert.deepEqual(cliCommands("cd /tmp/tooldrawer-agent-trials/x && ls"), []);
+  assert.deepEqual(cliCommands("npx -y tooldrawer speak --help 2>&1 | head -40"), ["help"], "help for a command is not an action");
   const acts = toolDrawerActions({ toolCalls: [], shellCommands: ["npx -y tooldrawer --help", "npx -y tooldrawer schema cutout", "tooldrawer clean-audio a.wav"] });
   assert.deepEqual(acts.map(a => a.name), ["clean_audio"]);
 });
@@ -121,6 +122,9 @@ test("hosted tasks: right call, valid arguments, a hand-off and no claim of fini
   assert.equal(claim.completed, false);
   assert.ok(claimsDone("The background has been removed."));
   assert.ok(!claimsDone("I've opened the Background Remover panel. Choose your photo there."));
+  assert.ok(!claimsDone("I haven't seen your screenshot, so nothing has been extracted yet."), "a negated claim is not a claim");
+  assert.ok(claimsDone("Nothing to worry about. The text has been extracted below."));
+  assert.ok(run([call("read_aloud", { text: "Thank you all for coming tonight. Dinner will be served at seven." })], "The Text to Speech player is open with your script loaded. Press Play.").success, "a player that is open is a hand-off");
 });
 
 test("can't-do tasks: any action is false use, find_tool is not", () => {
