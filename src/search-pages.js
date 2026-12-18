@@ -1,0 +1,298 @@
+import { SEARCH_PATHS } from "./search-paths.js";
+
+// Task pages answer one search with the working tool on the page. Every claim
+// here must stay true of the tool it opens: sizes come from the catalog and the
+// entry screens (src/tools/studio.js), formats from src/guides.js, privacy from
+// /privacy. Describe other products by behavior only, never by name.
+// Text may hold internal links as [label](/path). Nothing else is markup.
+// Sections hold paragraphs (p), an ordered how-to (steps) or a bullet list (list).
+export const SEARCH_PAGES = [
+  {
+    path: "/free-text-to-speech",
+    tool: "voice",
+    title: "Free Text to Speech, No Sign-Up | Download WAV | ToolDrawer",
+    description:
+      "Paste text, pick one of 12 natural English voices and download the speech as a WAV file. Free, no account, and your text stays in your browser.",
+    h1: "Free text to speech with WAV download",
+    lede: "Paste any text, choose a voice and press Play. Save it as a WAV file. No sign-up, and your text stays on this device.",
+    sections: [
+      {
+        h: "Read articles and drafts aloud",
+        p: [
+          "Choose Edit text and paste an article, an email or your own draft. Press Play and follow the highlighted words as they are read.",
+          "Select a sentence to hear it again. The speed button cycles through 1×, 1.25×, 1.5× and 0.8×. Hearing a draft at 0.8× makes missing words and clumsy sentences easy to catch.",
+        ],
+      },
+      {
+        h: "How it runs on your device",
+        p: [
+          "The first time you press Play, your browser downloads Kokoro 82M, an open speech model of about 35 MB. Your browser keeps it, so later visits start faster.",
+          "Speech is generated in your browser. Your text is never sent to a server, and there is no account to create.",
+        ],
+      },
+      {
+        h: "What you keep",
+        p: ["Save downloads one WAV file of the whole text in the voice you chose. The file is always saved at normal speed, even if you listened faster or slower."],
+      },
+      {
+        h: "Limits",
+        list: [
+          "All 12 voices speak English, with US and UK accents.",
+          "Long texts take longer to prepare on older phones. You can start listening before the whole file is ready.",
+          "If a name or number sounds wrong, spell it the way it should sound and play that sentence again.",
+        ],
+      },
+      {
+        h: "A free alternative to paid voice services",
+        p: [
+          "Subscription voice services usually bill by the character or by monthly plan, and they process your script on their servers. Here there is no plan, no character meter and no upload. The trade-off is English only.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Is it really free?", a: "Yes. There is no account, no trial and no per-character fee. The model runs on your own device, so there is no server bill to pass on." },
+      { q: "Is my text uploaded?", a: "No. Your text is turned into speech in your browser. Basic diagnostics report which tool opened and whether a run worked, never your text. See the [privacy policy](/privacy)." },
+      { q: "Which languages does it speak?", a: "English only. Choose from US and UK voices with different tones." },
+      { q: "What file do I get?", a: "A WAV audio file. Most video editors, presentation apps and audio players open WAV directly." },
+    ],
+    related: ["/ai-voiceover", "/free-transcription", "/remove-background-noise"],
+  },
+  {
+    path: "/ai-voiceover",
+    tool: "voice",
+    title: "Free AI Voiceover Generator for Videos | WAV | ToolDrawer",
+    description:
+      "Turn a video script into a natural AI voiceover and download a WAV for your editor. 12 English voices, no sign-up, and the script stays in your browser.",
+    h1: "Free AI voiceover for your videos",
+    lede: "Paste your script, listen to the voices and save the narration as a WAV you can drop into any video editor.",
+    sections: [
+      {
+        h: "From script to voiceover",
+        steps: [
+          "Choose Edit text and paste your script.",
+          "Open Change voice and listen to a few narrators before you pick one.",
+          "Press Play and listen through. Select a sentence to replay it after an edit.",
+          "Choose Save to download a WAV, then place it on your video timeline.",
+        ],
+      },
+      {
+        h: "Tips for a cleaner read",
+        list: [
+          "Short sentences read more naturally than long ones.",
+          "A comma or a full stop adds a pause. Split a long line where you want the voice to breathe.",
+          "If a product name or number sounds wrong, write it the way it should sound and replay that sentence.",
+        ],
+      },
+      {
+        h: "How it runs on your device",
+        p: [
+          "The first time you press Play, your browser downloads Kokoro 82M, an open speech model of about 35 MB. The voiceover is generated in your browser, so your script is never sent to a server.",
+        ],
+      },
+      {
+        h: "What you keep",
+        p: ["One WAV file of the whole script at normal speed. Playback speed only changes how you listen, not the file."],
+      },
+      {
+        h: "Limits",
+        list: [
+          "English voices only, with US and UK accents.",
+          "The file holds the voice alone. Add music and captions in your video editor.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Do I need an account?", a: "No. Open the page, paste your script and save the WAV. Nothing to sign up for." },
+      { q: "Which format do I get?", a: "A WAV audio file, which video editors import directly." },
+      { q: "Is my script uploaded?", a: "No. The voice is generated in your browser on your device. See the [privacy policy](/privacy)." },
+    ],
+    related: ["/free-text-to-speech", "/remove-background-noise"],
+  },
+  {
+    path: "/free-transcription",
+    tool: "transcribe",
+    title: "Free Audio Transcription Without Uploading | ToolDrawer",
+    description:
+      "Transcribe MP3, M4A, WAV or video to text for free, right in your browser. The recording never leaves your device. Copy the text or save a TXT file.",
+    h1: "Free transcription that never uploads your file",
+    lede: "Turn a voice memo, interview or video into text in your browser. The recording stays on this device.",
+    sections: [
+      {
+        h: "How it works",
+        steps: [
+          "Choose an audio or video file, or press Record to use your microphone.",
+          "Keep this tab open while your device transcribes the English speech.",
+          "Check the text against the recording, then copy it or save a TXT file.",
+        ],
+      },
+      {
+        h: "Why nothing is uploaded",
+        p: [
+          "On first use, your browser downloads Moonshine Tiny, an open speech recognition model of about 50 MB. Your browser keeps it for later visits. The model runs in this tab, so your recording is decoded and transcribed on your device.",
+          "Microphone recordings are transcribed in browser memory and discarded when you clear the take or close the tab. See the [privacy policy](/privacy).",
+        ],
+      },
+      {
+        h: "Files it reads",
+        p: ["MP3, WAV, M4A, OGG and FLAC audio, and video files whose audio your browser can decode, such as MP4, MOV and WebM. Choose one recording at a time."],
+      },
+      {
+        h: "Limits",
+        list: [
+          "English speech only.",
+          "Background noise lowers accuracy. Clean the recording first with [Audio Enhancer](/remove-background-noise).",
+          "Check names and numbers against the recording before you quote them.",
+        ],
+      },
+      {
+        h: "A free alternative to upload-based transcription",
+        p: [
+          "Many transcription services ask you to upload the recording to their servers and then charge by the minute. Here the file stays with you and there is no meter. The trade-off is English only, at the speed your device can manage.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Is my audio uploaded?", a: "No. The speech model runs in your browser, and your recording stays on this device." },
+      { q: "Which languages does it transcribe?", a: "English only." },
+      { q: "What do I get at the end?", a: "Text you can select and copy, or a TXT file." },
+      { q: "Can I get the words from a YouTube video?", a: "Yes, with [YouTube Transcript](/youtube-transcript). Paste the link to read the video’s public captions with timestamps." },
+    ],
+    related: ["/remove-background-noise", "/youtube-transcript", "/free-text-to-speech"],
+  },
+  {
+    path: "/remove-background",
+    tool: "cutout",
+    title: "Remove Background From a Photo Free, No Upload | ToolDrawer",
+    description:
+      "Remove a photo background for free in your browser and save a transparent PNG. No sign-up, and the photo never leaves your device.",
+    h1: "Remove a photo background for free",
+    lede: "Choose a photo and save a transparent PNG. The photo is processed in your browser and never uploaded.",
+    sections: [
+      {
+        h: "Why nothing is uploaded",
+        p: [
+          "On first use, your browser downloads OR-MBG, an open background removal model of about 44 MB. It runs in this tab, so your photo never leaves your device. There is no account and no watermark.",
+        ],
+      },
+      {
+        h: "What you keep",
+        p: ["A PNG of your photo with a transparent background, or with a solid white or dark one. The preview background only appears in the file if you choose the save button that names it."],
+      },
+      {
+        h: "Limits",
+        list: [
+          "Large photos are scaled to about 3,200 pixels on the longest side.",
+          "Hair, fur and see-through objects are the hardest edges. Check them against both preview backgrounds.",
+          "One photo at a time.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Is my photo uploaded?", a: "No. The model runs in your browser, and the photo stays on your device." },
+      { q: "Can I get a white background instead?", a: "Yes. Pick White under Preview background, then choose Save with white background." },
+      { q: "Is there a watermark or size limit?", a: "There is no watermark. Photos larger than about 3,200 pixels on the longest side are scaled down." },
+    ],
+    related: ["/upscale", "/free-text-to-speech", "/free-transcription"],
+  },
+  {
+    path: "/remove-background-noise",
+    tool: "clean-audio",
+    title: "Remove Background Noise From Audio Free, No Upload | ToolDrawer",
+    description:
+      "Reduce hum, fan and room noise in a voice recording for free in your browser. Compare before and after, then save a WAV. The file never leaves your device.",
+    h1: "Remove background noise from a voice recording",
+    lede: "Choose a voice memo, interview or video. Compare the original with the cleaned version and save a WAV. Nothing is uploaded.",
+    sections: [
+      {
+        h: "How it works",
+        steps: [
+          "Choose a voice memo, recorded interview or video with speech. WAV, MP3, M4A and video files work.",
+          "Press Play and switch between Original and Cleaned. Listen for the background noise between words.",
+          "Save the version you hear as a WAV. Open More options to shorten pauses or transcribe it.",
+        ],
+      },
+      {
+        h: "Why nothing is uploaded",
+        p: [
+          "Noise reduction runs in your browser with RNNoise, a small open model built for speech. Your recording is processed on your device and never sent to a server. There is no account to create.",
+        ],
+      },
+      {
+        h: "What you keep",
+        p: ["A 48 kHz mono WAV of the version you chose. Keep your original file too, in case you want to try again."],
+      },
+      {
+        h: "Limits",
+        list: [
+          "Designed for speech. It works best on steady noise such as hum, fans and room tone.",
+          "The export combines stereo channels into one. Keep the original if you need separate left and right channels.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Is my recording uploaded?", a: "No. Noise reduction runs in your browser, and the recording stays on your device." },
+      { q: "Will my recording stay in stereo?", a: "No. Audio Enhancer exports one channel. Keep the original stereo file if you need separate channels for editing." },
+      { q: "Can I get a transcript of the cleaned audio?", a: "Yes. Open More options and choose to transcribe it. The English speech is transcribed on your device." },
+    ],
+    related: ["/free-transcription", "/free-text-to-speech"],
+  },
+  {
+    path: "/youtube-transcript",
+    tool: "youtube",
+    title: "Free YouTube Transcript With Timestamps, No Sign-Up | ToolDrawer",
+    description:
+      "Paste a YouTube link to read the video’s transcript with timestamps. Search it, jump to any moment and save a TXT file. Free, no account and no extension.",
+    h1: "Get a YouTube transcript for free",
+    lede: "Paste a video link to read its captions with timestamps. Search for a phrase, jump to that moment, then copy the text or save a TXT file.",
+    sections: [
+      {
+        h: "How it works",
+        steps: [
+          "Paste the video link to look for public captions.",
+          "Search for a phrase or select a timestamp to open the video there.",
+          "Copy the transcript or save it as a TXT file.",
+        ],
+      },
+      {
+        h: "What is sent",
+        p: [
+          "To look up captions, ToolDrawer sends only the video ID to YouTube. Captions you paste yourself stay on your device. See the [privacy policy](/privacy).",
+        ],
+      },
+      {
+        h: "When a video has no captions",
+        p: [
+          "Copy the text from Show transcript on YouTube and paste it here. On desktop Chrome or Edge, you can also share a tab’s audio: play the part you want, then stop sharing. Your device transcribes the English speech.",
+        ],
+      },
+      {
+        h: "Limits",
+        list: [
+          "Only public captions can be looked up, and some videos have none.",
+          "Automatic captions can mishear names and numbers. Check a quote against the video before you use it.",
+        ],
+      },
+    ],
+    faq: [
+      { q: "Is it free?", a: "Yes. There is no account to create and no extension to install. It works in your browser." },
+      { q: "Does it work for every video?", a: "Only for videos with public captions. Otherwise paste captions you copied, or on desktop Chrome or Edge transcribe the tab’s audio on your device." },
+      { q: "What do I get?", a: "A searchable transcript with timestamps that you can copy or save as a TXT file." },
+    ],
+    related: ["/free-transcription", "/free-text-to-speech"],
+  },
+];
+
+for (const page of SEARCH_PAGES) {
+  if (SEARCH_PATHS[page.path]?.[0] !== page.tool) throw new Error("Task page out of sync: " + page.path);
+}
+if (SEARCH_PAGES.length !== Object.keys(SEARCH_PATHS).length) throw new Error("Task page missing copy");
+
+export const SEARCH_PAGE_BY_PATH = new Map(SEARCH_PAGES.map(page => [page.path, page]));
+
+const LINK = /\[([^\]]+)\]\((\/[a-z0-9-]*)\)/g;
+/** Plain text for meta tags and JSON-LD. */
+export const plainText = text => text.replace(LINK, "$1");
+/** Escaped HTML with the page's own internal links. */
+export function linkedHtml(text, escape) {
+  return escape(text).replace(LINK, (_, label, path) => `<a href="${path}">${label}</a>`);
+}

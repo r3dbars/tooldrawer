@@ -11,6 +11,7 @@ import { diagnostics } from "../tools/capabilities.js";
 import { watchCapabilities } from "../telemetry/capabilities.js";
 import { websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
+import { searchPageTool } from "../search-paths.js";
 import {
   TOOL_REGISTRY,
   TOOL_CATEGORIES,
@@ -237,6 +238,9 @@ function initialTab() {
     return { id: "youtube", explicit: true };
   }
   if (byPath) return { id: byPath.id, explicit: true };
+  // A task page (src/search-paths.js) opens its tool without changing the address.
+  const task = !directoryBuild && toolById(searchPageTool(location.pathname));
+  if (task) return { id: task.id, explicit: true };
   return { id: TOOL_REGISTRY[0].id, explicit: false };
 }
 
@@ -535,7 +539,7 @@ function syncSwitcher(tabId) {
       button.setAttribute("aria-pressed", String(button.dataset.voiceMode === tabId));
   }
   switchNameEl.textContent = def.label;
-  introEl.querySelector("h1").setAttribute("aria-label", def.label);
+  introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = narration || audioTool ? "" : def.blurb + ".";
   switchIconEl.innerHTML = site && tabId === "transcribe" ? transcriptIcon : toolIcon(def.id);
   const ready = drawerTools.length;
@@ -875,7 +879,7 @@ function showLibrary() {
   panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
   switchNameEl.textContent = "All tools";
   switchIconEl.replaceChildren();
-  introEl.querySelector("h1").setAttribute("aria-label", "All tools");
+  introEl.querySelector("h1, h2").setAttribute("aria-label", "All tools");
   introEl.querySelector("p").textContent = "";
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
   setStatusHtml("<b>On device</b> · Free");
@@ -1157,7 +1161,7 @@ function setupStandalone(installAddDialog) {
     syncTitle(id);
   });
 
-  if (toolByPath(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
+  if (toolByPath(window.location.pathname) || searchPageTool(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
     syncTitle(state.activeTab);
   }
   if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
@@ -1212,7 +1216,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   // One capability snapshot per page, after the first reported tool open.
   watchCapabilities();
   // Upgrade the static, no-script heading into the same switcher in both hosts.
-  const heading = introEl.querySelector("h1");
+  const heading = introEl.querySelector("h1, h2");
   heading.replaceChildren(switchBtn);
   appEl.querySelector(".hd").append(introEl);
   introEl.hidden = false;

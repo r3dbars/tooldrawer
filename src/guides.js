@@ -2,6 +2,7 @@ import { websiteApps } from "./website.js";
 import { workflowGuides } from "./workflow-guides.js";
 import { examples } from "./examples.js";
 import { DRAWERS } from "./tools/drawers.js";
+import { searchPagesFor } from "./search-paths.js";
 
 // The model behind each tool. The entry screen speaks plainly about privacy
 // and download size; the technical name lives here, in How it works.
@@ -577,6 +578,8 @@ export function renderGuide(id) {
     const key = related[i];
     relatedHtml += `<a href="/${key}">${escapeHtml(guides[key].linkText)}</a>`;
   }
+  // Task pages for this tool: plain links, so they load their own page.
+  for (const [path, text] of searchPagesFor(id)) relatedHtml += `<a href="${path}">${escapeHtml(text)}</a>`;
   const html = `<h2>${escapeHtml(heading)}</h2>
     <dl><div><dt>Input</dt><dd>${escapeHtml(input)}</dd></div>
       <div><dt>Output</dt><dd>${escapeHtml(output)}</dd></div>${MODELS[id] ? `
@@ -599,7 +602,9 @@ export function updateGuide(guide, id, name) {
   const { title, description, url, image, schema } = pageData(id, new URL(canonical.href).origin);
   document.title = title;
   canonical.href = url;
-  document.querySelector('link[type="text/markdown"]').href = url + ".md";
+  // Task pages have no Markdown twin of their own.
+  const markdown = document.querySelector('link[type="text/markdown"]');
+  if (markdown) markdown.href = url + ".md";
   document.querySelector('meta[name="description"]').content = description;
   for (const [key, value] of [["title", title], ["description", description], ["url", url], ["image", image], ["image:alt", "ToolDrawer " + name + " icon"]]) {
     document.querySelector('meta[property="og:' + key + '"]').content = value;
