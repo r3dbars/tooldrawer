@@ -67,6 +67,8 @@ test("task pages render a self-canonical page with the working tool mounted", as
     assert.ok(at.every(i => i !== -1), page.path + " has every part");
     assert.deepEqual([...at].sort((a, b) => a - b), at, page.path + " parts in order");
     assert.ok(html.includes('<body class="standalone">'));
+    assert.equal((html.match(/<h1[\s>]/g) || []).length, 1, page.path + " has one h1");
+    assert.ok(html.includes(`<h2>${websiteApps[page.tool]}</h2>`), page.path + " switcher heading is an h2");
     assert.ok(html.includes(`aria-label="Switch tool. ${websiteApps[page.tool]} is open."`));
     for (const { h } of page.sections) assert.ok(html.includes(`<h2>${h}</h2>`), h);
     // The guide keeps links to the tool's other task pages, never to itself.

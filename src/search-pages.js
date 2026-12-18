@@ -176,7 +176,7 @@ export const SEARCH_PAGES = [
       },
       {
         h: "What you keep",
-        p: ["A PNG at the size you chose, with a transparent background, or with a solid white or dark one. The preview background only appears in the file if you choose the save button that names it."],
+        p: ["A PNG of your photo with a transparent background, or with a solid white or dark one. The preview background only appears in the file if you choose the save button that names it."],
       },
       {
         h: "Limits",

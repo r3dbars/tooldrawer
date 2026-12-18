@@ -499,7 +499,9 @@ export function renderSearchPage(html, pathname, origin) {
     ? buildToolHead(meta, escapeHtml(site), jsonEscapeFragment(site))
     : buildToolHead(meta, site, site);
   const { hero, article } = searchBody(page);
-  let out = rendered.replace(toolHead, () => searchHead(page, tool, site));
+  // One h1 per page: the search headline. The tool switcher heading steps down to h2.
+  let out = rendered.replace(toolHead, () => searchHead(page, tool, site))
+    .replace(meta.h1Tag, () => "<h2" + meta.h1Tag.slice(3, -5) + "</h2>");
   const intro = out.indexOf('<div class="intro" id="intro"');
   if (intro !== -1) out = out.slice(0, intro) + hero + out.slice(intro);
   const guide = out.indexOf(meta.guideBlock);

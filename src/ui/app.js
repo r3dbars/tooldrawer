@@ -539,7 +539,7 @@ function syncSwitcher(tabId) {
       button.setAttribute("aria-pressed", String(button.dataset.voiceMode === tabId));
   }
   switchNameEl.textContent = def.label;
-  introEl.querySelector("h1").setAttribute("aria-label", def.label);
+  introEl.querySelector("h1, h2").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = narration || audioTool ? "" : def.blurb + ".";
   switchIconEl.innerHTML = site && tabId === "transcribe" ? transcriptIcon : toolIcon(def.id);
   const ready = drawerTools.length;
@@ -879,7 +879,7 @@ function showLibrary() {
   panelsEl.querySelectorAll("main[data-panel]").forEach(p => p.hidden = p.dataset.panel !== "home");
   switchNameEl.textContent = "All tools";
   switchIconEl.replaceChildren();
-  introEl.querySelector("h1").setAttribute("aria-label", "All tools");
+  introEl.querySelector("h1, h2").setAttribute("aria-label", "All tools");
   introEl.querySelector("p").textContent = "";
   switchBtn.setAttribute("aria-label", "Switch tool. All tools are open.");
   setStatusHtml("<b>On device</b> · Free");
@@ -1216,7 +1216,7 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   // One capability snapshot per page, after the first reported tool open.
   watchCapabilities();
   // Upgrade the static, no-script heading into the same switcher in both hosts.
-  const heading = introEl.querySelector("h1");
+  const heading = introEl.querySelector("h1, h2");
   heading.replaceChildren(switchBtn);
   appEl.querySelector(".hd").append(introEl);
   introEl.hidden = false;
