@@ -17,7 +17,7 @@ There are three independent kinds of evidence. A client can read the catalog wit
 | --- | --- | --- |
 | When and how did an MCP client use ToolDrawer? | Cloudflare Analytics Engine, `tooldrawer_mcp` | Discovery request, initialization, search, routing, protocol result, resource read and server failures. Includes automation and probes. |
 | Did a panel or website visit lead to a result? | PostHog, `td_*` | Basic diagnostics, on by default on the website and in signed cards, plus opted-in detailed activity. Follow one random visit and run ID. |
-| Which failures recur after a release? | Sentry, ToolDrawer project | Grouped error categories by tool, surface, stage and release. No stack or raw error string. Detailed reports may add a scrubbed, bounded `err_msg` in the Sentry `extra`. Basic reports never do. |
+| Which failures recur after a release? | Sentry, ToolDrawer project | Grouped error categories by tool, surface, stage and release. No stack or raw error string. Detailed reports may add a scrubbed, bounded `err_msg` in the Sentry `extra`. Basic reports never do. Worker failures arrive tagged `runtime: worker` ([Server failures](#server-failures)). |
 
 ## Enable independently
 
@@ -25,7 +25,7 @@ All three switches in [wrangler.toml](../wrangler.toml) default to `off` locally
 
 * `MCP_METRICS=on` writes bounded operational data to the Cloudflare `MCP_USAGE` binding. This is independent of the browser reports.
 * `MCP_POSTHOG=on` sends native PostHog protocol events through the same Worker. This requires the PostHog settings below and works independently of Cloudflare counts and client reports. A separate random secret `MCP_SESSION_KEY` of at least 32 characters enables signed, short-lived session grouping and card reporting tickets. A missing key leaves only request-level grouping and no card diagnostics.
-* `APP_METRICS=on` enables `POST /api/events` and `POST /api/panel-events`. Set the project ingestion token as `POSTHOG_PROJECT_TOKEN`, and `POSTHOG_REGION` to `us` or `eu`. Set `SENTRY_DSN` to the ToolDrawer browser project DSN. Each destination can work alone. Use Worker secrets for the keys. OAuth grants administration access and stays out of the Worker.
+* `APP_METRICS=on` enables `POST /api/events` and `POST /api/panel-events`. Set the project ingestion token as `POSTHOG_PROJECT_TOKEN`, and `POSTHOG_REGION` to `us` or `eu`. Set `SENTRY_DSN` to the ToolDrawer browser project DSN. The Worker also sends its own failures there when any of the three switches is on. Each destination can work alone. Use Worker secrets for the keys. OAuth grants administration access and stays out of the Worker.
 * Local overrides belong in ignored `.dev.vars`. Use the same variable names. Keep live delivery off during ordinary QA. Production changes follow the repository release process and require approval.
 * The unsigned collector rejects cross-origin reports unless `PANEL_ORIGINS` lists the exact HTTPS origin, comma-separated with no spaces. The two pinned Claude domains are derived from the exact MCP URLs. ChatGPT sent its panel preflight from `https://tooldrawer-app.web-sandbox.oaiusercontent.com` during a signed-in test on 2026-12-14. Confirm delivery separately in each host. Only allow origins verified in actual panel requests. Only the signed collector accepts opaque origins. Avoid wildcard permissions.
 * A visit uses a random ID. There is no reliable count of people or installations. A single random call ID can link a server offer to an opted-in panel result when the host preserves tool metadata. It carries no content or account identity.
@@ -120,7 +120,7 @@ Every `$mcp_*` event also carries:
 
 `$mcp_initialize` adds `requested_protocol` (`2025-03-26`, `2025-06-18`, `2025-11-25`, `other` or `none`, before fallback), `cap_roots`, `cap_sampling`, `cap_experimental`, `cap_extensions` (presence only) and `client_info` (a client name string was sent). `$mcp_protocol_version` stays the negotiated value.
 
-`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. Workers freeze the clock during pure CPU work, so most calls read 0 ms in production. Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` keeps its existing bounded values.
+`$mcp_duration_ms` wraps the whole handler, including ticket issuance. Every reply is fully buffered, so there is no separate time-to-first-byte. Workers freeze the clock during pure CPU work, so most calls read 0 ms in production. See [Worker clock](#worker-clock). Body parsing and session checks happen before the timer starts. The server never sends an error message, since messages can echo arguments. `$mcp_error_message` keeps its existing bounded values.
 
 ### Sessions and call links
 
@@ -254,16 +254,20 @@ ORDER BY hour DESC, requests DESC
 
 ### Server failures
 
-An exception on any non-MCP route is recorded, then rethrown unchanged. YouTube caption lookups record unexpected failures and still answer 503. Each occurrence writes one row with `index1 = 'server'`:
+A Worker failure on any route is recorded. An exception is rethrown unchanged. A 5xx that a route returns is recorded with `err_name = none` and `err_code` from the status (`http_502`, `http_503` and so on), and the reply is unchanged. YouTube caption lookups record unexpected failures themselves and still answer 503. A blocked or busy lookup is a known outcome and is not a server failure. Three sinks:
+
+* **Cloudflare Analytics Engine**: every occurrence on a non-MCP route, one row with `index1 = 'server'` (below).
+* **PostHog** [`td_server_error`](#td_server_error): non-MCP routes, rate limited.
+* **Sentry**: every route, including `/mcp`, rate limited the same way. MCP calls already have their own Analytics Engine row and PostHog `$mcp_*` event, so an MCP failure adds only the Sentry issue.
 
 | Column | Value |
 | --- | --- |
 | `blob1` | `server_error` |
-| `blob2` | Route category: `home`, `page`, `tool_page`, `directory`, `asset`, `sample`, `health` (`/health` and `/api/status`), `discovery`, `events`, `panel_events`, `youtube`, `live_panel`, `compare`, `other`. The path itself is never kept. |
-| `blob4`, `blob5` | `err_code`, `err_name` |
+| `blob2` | Route category: `home`, `page`, `tool_page`, `directory`, `asset`, `sample`, `health` (`/health` and `/api/status`), `discovery`, `events`, `panel_events`, `youtube`, `live_panel`, `compare`, `mcp`, `other`. The path itself is never kept. |
+| `blob4`, `blob5` | `err_code`, `err_name` (`none` for a returned 5xx) |
 | `blob3`, `blob6`–`blob8` | `none` |
 | `blob9`, `blob10` | Release (`audit-<sha>` for audit probes), `error` |
-| `double3` | HTTP status: 500 for a thrown error, 503 for YouTube |
+| `double3` | HTTP status: 500 for a thrown error, the returned status otherwise, 503 for YouTube |
 
 ```sql
 SELECT blob2 AS route, blob5 AS err_name, blob4 AS err_code, double3 AS status, sum(_sample_interval) AS n
@@ -273,7 +277,33 @@ WHERE index1 = 'server' AND blob1 = 'server_error' AND blob9 NOT LIKE 'audit-%'
 GROUP BY route, err_name, err_code, status ORDER BY n DESC
 ```
 
-Smoke probes write nothing. A 5xx that a route returns rather than throws is not recorded. Server failures do not go to Sentry, because the DSN belongs to the browser project.
+Smoke probes write nothing.
+
+#### Worker failures in Sentry
+
+The Worker builds the same envelope as client events, with no Sentry SDK. It sends one when `SENTRY_DSN` is set and `APP_METRICS`, `MCP_POSTHOG` or `MCP_METRICS` is on, so a local `wrangler dev` with secrets stays quiet. The DSN is the browser project's, so filter on `runtime:worker`.
+
+| Field | Value |
+| --- | --- |
+| `fingerprint` | `[route, err_name, status]`, such as `["discovery", "TypeError", "500"]` |
+| `message` | `td_server_error <route> <err_name> <status>` |
+| `tags` | `runtime: worker`, `route`, `err_name`, `err_code`, `status`, `kind` (`thrown` or `returned`) |
+| `extra` | `repeats`: occurrences folded in since the last send for that key |
+| `release`, `environment` | `RELEASE_SHA` (or `local`); `production`, `audit` for audit probes, `development` without a release |
+
+Each isolate sends one event per route, name, code and status per minute and at most 20 per minute, like `td_server_error`. No URL, path, query, header, body, stack or error message is sent, scrubbed or not: a Worker error can echo request content, and the route, name, code and status are enough to group it.
+
+#### Delivery failures
+
+A failed send to PostHog or Sentry is counted per destination and class: `3xx` (refused redirect), `4xx`, `5xx`, `timeout` (3.5 s), `transport` (connection failed) and `build` (the payload or DSN could not be prepared). Keys are `posthog_<class>` and `sentry_<class>`. At least a minute after the first count, the next request on any route sends the counts as [`td_delivery_failures`](#td_delivery_failures) to PostHog. When any `posthog_*` count is in it, Sentry also gets a `warning` with fingerprint `["td_delivery_failures", "posthog"]`, tag `destination: posthog` and the counts in `extra`, so a PostHog outage shows up in Sentry and a Sentry outage shows up in PostHog. A summary that also fails is counted for the next minute. Counts are per isolate: an evicted isolate loses up to a minute. Probe requests never flush. The same request also flushes [`td_collector_rejects`](#td_collector_rejects), so a quiet collector still reports.
+
+#### Workers Logs
+
+[wrangler.toml](../wrangler.toml) enables Workers Logs with invocation logs off and query strings redacted. The only lines left are the Worker's own: `Telemetry delivery failed <posthog|sentry> <status or class>`. Every line marks a failure, so the head sampling rate is 1: sampling would drop exactly the lines worth reading, and normal requests log nothing. An uncaught exception still appears in Cloudflare's own exception record. `tests/observability-worker-failures.test.mjs` fails if a new `console.*` call appears in `src/worker/`. Keep log arguments to fixed labels and numbers.
+
+#### Worker clock
+
+Inside a Worker, `Date.now()` and `performance.now()` advance only when the isolate waits on I/O, as a timing side-channel defense. Pure CPU work reads as 0 ms. `$mcp_duration_ms` and `double1` are therefore honest wall time across awaited I/O, but most MCP handlers do no I/O, so they read about 0. The routes with real I/O (YouTube lookups, sample clips, assets) are not timed yet. They need no new clock: `Date.now()` read on each side of the `await` gives the upstream wait. Nothing reports that number today. Use browser timings for perceived delay.
 
 ## Event catalog
 
@@ -290,6 +320,7 @@ The client API is in [src/ui/metrics.js](../src/ui/metrics.js). Every call is be
 | `td_ttfv` | Yes | Never | `inputGiven()` and `firstValue()` | 100 |
 | `td_server_error` | Worker only | Never | Worker | 20 per minute per isolate |
 | `td_collector_rejects` | Worker only | Never | Worker | One summary per minute per isolate |
+| `td_delivery_failures` | Worker only | When PostHog failed | Worker | One summary per minute per isolate |
 
 The older events (`td_page_viewed`, `td_run_started`, `td_playback`, `td_export`, `td_host` and others) are described under [Product and reliability views](#product-and-reliability-views).
 
@@ -405,7 +436,7 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 
 ### `td_server_error`
 
-Sent by the Worker when `APP_METRICS` or `MCP_POSTHOG` is on with a token. Properties: `route` (the categories above), `err_name`, `err_code`, `status`, `repeats` (occurrences folded in since the last send), `release` and `audit_release`. `distinct_id` is `tooldrawer-worker`. Person profiles and GeoIP are off. Each isolate sends one event per route, name, code and status per minute, and at most 20 per minute. No URL, query, body, header or message.
+Sent by the Worker when `APP_METRICS` or `MCP_POSTHOG` is on with a token, for non-MCP routes. Properties: `route` (the categories above), `err_name` (`none` for a returned 5xx), `err_code`, `status`, `repeats` (occurrences folded in since the last send), `release` and `audit_release`. `distinct_id` is `tooldrawer-worker`. Person profiles and GeoIP are off. Each isolate sends one event per route, name, code and status per minute, and at most 20 per minute. No URL, query, body, header or message.
 
 ### `td_collector_rejects`
 
@@ -423,6 +454,10 @@ Counts of refused reports, so silent loss shows up. Keys are `web_<reason>` for 
 | `config` | 503, rate limiter missing in a release |
 
 Also `dropped_events` (single events dropped from an accepted batch), `msg_stripped` (`err_msg` removed) and `basic_stripped` (basic events that lost non-basic fields). `window_s` is the seconds since the first count. A summary goes out on the first collector request at least 60 seconds after the first count, then the counts reset. An idle or evicted isolate can lose its last minute. Probe requests and feature-off 404s are never counted.
+
+### `td_delivery_failures`
+
+Counts of failed sends from the Worker to PostHog and Sentry, keyed `posthog_<class>` and `sentry_<class>` with classes `3xx`, `4xx`, `5xx`, `timeout`, `transport` and `build`, plus `window_s`. `distinct_id` is `tooldrawer-worker`. See [Delivery failures](#delivery-failures).
 
 ## Error vocabulary
 

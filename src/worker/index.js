@@ -4,7 +4,7 @@ import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
 import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } from "./mcp-analytics.js";
-import { collect, observeDiscovery, observeRpc, observeServerError, serverRoute, tagReply } from "./observability.js";
+import { collect, flushPipelineCounts, observeDiscovery, observeRpc, observeServerError, observeServerResponse, pipelineCountsPending, serverRoute, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
 import { youtubeResponse } from "./youtube.js";
@@ -1563,26 +1563,45 @@ async function statusResponse(request, url, env, isHead) {
   return new Response(isHead ? null : JSON.stringify(body), { status: body.ok ? 200 : 503, headers: STATUS_HEADERS });
 }
 
+// Probe-scoped env for reporting outside route(), which scopes its own: the
+// probe header, or the audit query a native host's QA connector sends to MCP.
+function reportingEnv(request, env) {
+  let probe = request.headers.get("X-ToolDrawer-Probe");
+  if (probe !== "smoke" && probe !== "audit") {
+    const url = new URL(request.url);
+    probe = (url.pathname === "/mcp" || url.pathname === "/mcp/claude") && url.searchParams.get("td_probe") === "audit"
+      ? "audit" : undefined;
+  }
+  return probe ? Object.assign(Object.create(env || null), { PROBE: probe }) : env;
+}
+
 const worker = {
-  // Record a bounded category for an exception on a non-MCP route, then let it
-  // propagate exactly as before. MCP failures are recorded by mcp-analytics.
+  // Record a bounded category for an exception on any route, then let it
+  // propagate exactly as before. A returned 5xx is recorded too, except on
+  // YouTube, which reports its own unexpected failures and treats a blocked
+  // lookup as a known outcome. Reporting never changes the response.
   async fetch(request, env, ctx) {
+    let response;
     try {
-      return await route(request, env, ctx);
+      response = await route(request, env, ctx);
     } catch (err) {
       try {
-        const kind = serverRoute(new URL(request.url).pathname);
-        if (kind !== "mcp") {
-          const probe = request.headers.get("X-ToolDrawer-Probe");
-          const scoped = probe === "smoke" || probe === "audit"
-            ? Object.assign(Object.create(env || null), { PROBE: probe }) : env;
-          observeServerError(scoped, ctx, kind, err, 500);
-        }
+        observeServerError(reportingEnv(request, env), ctx, serverRoute(new URL(request.url).pathname), err, 500);
       } catch {
         /* Reporting must never replace the original failure. */
       }
       throw err;
     }
+    try {
+      if (response.status >= 500) {
+        const kind = serverRoute(new URL(request.url).pathname);
+        if (kind !== "youtube") observeServerResponse(reportingEnv(request, env), ctx, kind, response.status);
+      }
+      if (pipelineCountsPending()) flushPipelineCounts(reportingEnv(request, env), ctx);
+    } catch {
+      /* Reporting must never change the response. */
+    }
+    return response;
   },
 };
 

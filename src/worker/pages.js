@@ -787,7 +787,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
 
     <h2>8. Infrastructure</h2>
     <p>The static web shell and stateless MCP endpoint (<code>`,
-    `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report or caption lookup fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, and counts rejected reports by reason. These records never include the address, query, request content or error message.</p>
+    `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report, caption lookup or MCP request fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, sends that category to Sentry, and counts rejected reports and failed report deliveries by reason. Cloudflare keeps the server’s own log lines, which name only where a report failed to go and its status. These records never include the address, query, request content or error message.</p>
 
     <h2>9. Contact</h2>
     <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>

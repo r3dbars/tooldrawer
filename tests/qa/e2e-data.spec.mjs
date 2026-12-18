@@ -1104,7 +1104,7 @@ for (const [id, spec] of Object.entries(TOOLS)) {
       expect(basic.some(e => "call_id" in e || "err_msg" in e || e.event === "control")).toBe(false);
       noLeaks(spec, basic, collector.rows);
       checkBatches(collected.batches);
-      if (collector.rows) expect(collector.rows.filter(r => r.event.startsWith("td_") && r.event !== "td_collector_rejects")
+      if (collector.rows) expect(collector.rows.filter(r => r.event.startsWith("td_") && r.event !== "td_collector_rejects" && r.event !== "td_delivery_failures")
         .every(r => r.properties.basic === true)).toBe(true);
       await attach("panel-basic.json", basic);
 
