@@ -44,6 +44,10 @@ const ALLOWED = {
   "scripts/voice-probe.mjs": ["local_js"],
   // A lookup tool whose --release, --no-local and --debug flags select traffic by hand.
   "scripts/analytics/sessions.mjs": ["local_js", "debug_js"],
+  // The live proof counts test traffic straight from PostHog with its own rule, so a change to the
+  // shared filter shows up as a mismatch instead of moving both sides at once. One of its
+  // mutations quotes the shared filter to remove part of it.
+  "scripts/proof/proofs/live-detection.mjs": ["local_sql", "audit_sql", "debug_sql", "qa_span_sql", "local_js"],
 };
 
 function files(dir) {
