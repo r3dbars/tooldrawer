@@ -34,12 +34,12 @@ test("generated bundle stays inside its size budget", { skip: !fs.existsSync(gen
   // their public/in-chat source (wrangler.toml run_worker_first).
   // Measured 51,909 and 12,576 bytes gzipped.
   const assets = gen.DESIGN?.assets;
-  if (assets) {
-    for (const [file, limit] of [["/in-chat/page.js", 60_000], ["/in-chat/add-to-ai.js", 14_500]]) {
-      const { data } = assets[file];
-      assert.ok(gzip(data) < limit, `${file} is ${kb(gzip(data))} gzipped, over the ${limit} byte budget`);
-      assert.ok(!/\n {2,}\S/.test(data), `${file} should be served minified`);
-    }
+  assert.ok(assets, "html.generated.js should carry the DESIGN site assets");
+  for (const [file, limit] of [["/in-chat/page.js", 60_000], ["/in-chat/add-to-ai.js", 14_500]]) {
+    assert.ok(assets[file], `${file} should be in the generated site assets`);
+    const { data } = assets[file];
+    assert.ok(gzip(data) < limit, `${file} is ${kb(gzip(data))} gzipped, over the ${limit} byte budget`);
+    assert.ok(!/\n {2,}\S/.test(data), `${file} should be served minified`);
   }
 });
 
