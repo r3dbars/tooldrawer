@@ -11,6 +11,7 @@ import {
   getDefaultEnvironment,
 } from "@modelcontextprotocol/sdk/client/stdio.js";
 import sharp from "sharp";
+import { LOCAL_TOOLS } from "../src/catalog.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -217,6 +218,19 @@ describe("tooldrawer stdio MCP server", () => {
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, EXPECTED_TOOLS, `Unexpected MCP tool list (stderr:\n${stderrOutput})`);
     for (const tool of tools) {
+      const entry = LOCAL_TOOLS.find(t => t.mcpName === tool.name);
+      assert.ok(entry, tool.name + " missing from local catalog");
+      const expected = entry.jsonSchema.input;
+      const actual = tool.inputSchema;
+      assert.deepEqual(Object.keys(actual.properties).sort(), Object.keys(expected.properties).sort(), tool.name);
+      assert.deepEqual([...(actual.required ?? [])].sort(), [...(expected.required ?? [])].sort(), tool.name);
+      for (const [key, field] of Object.entries(expected.properties)) {
+        for (const constraint of ["minimum", "maximum", "enum"]) {
+          if (field[constraint] !== undefined) {
+            assert.deepEqual(actual.properties[key][constraint], field[constraint], tool.name + "." + key + "." + constraint);
+          }
+        }
+      }
       assert.equal(tool.inputSchema?.type, "object", `${tool.name} must have an object inputSchema`);
       assert.ok(tool.description && tool.description.length > 0, `${tool.name} needs a description`);
     }

@@ -2,6 +2,10 @@
 
 One command sends the same set of application files, synthetic tests and starting seed to each selected computer. Each runs its own loopback-only Worker and isolated browser. The command exits unsuccessfully if any computer is blocked or any run fails. A passing local run cannot stand in for a remote one.
 
+## Preview a run
+
+Run `npm run qa:fleet -- audio local lab-mac --repeat 2 --dry-run` to print the targets, seeds and Playwright arguments without packaging files, opening a network connection or starting a test. The preview validates the plan only. Replace the example host with an approved alias before running a real job.
+
 ## Start with one computer
 
 Use Node 24, npm, Bun, Wrangler and Google Chrome. Run `npm ci` in the controller checkout once. Run these from the project root.

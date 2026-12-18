@@ -16,7 +16,13 @@ import {
 import { resolve } from "node:path";
 import { plan, validateReceipt, playwrightArgs, selection } from "./plan.mjs";
 
-const { targets, ...options } = plan(process.argv.slice(2));
+const args = process.argv.slice(2);
+const { targets, ...options } = plan(args.filter(arg => arg !== "--dry-run"));
+if (args.includes("--dry-run")) {
+  const seeds = Array.from({ length: options.repeat }, (_, i) => (options.seed + i) >>> 0);
+  console.log(JSON.stringify({ dryRun: true, targets, seeds, options, playwright: playwrightArgs(options) }, null, 2));
+  process.exit(0);
+}
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const id = new Date().toISOString().replace(/[-:.]/g, "") + "-" + randomUUID().slice(0, 8);
 const base = "dist/fleet/" + id;

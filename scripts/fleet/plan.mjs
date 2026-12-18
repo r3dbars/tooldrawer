@@ -139,6 +139,10 @@ export function score(report, exit, suite) {
   };
 }
 
+export function hardwareGpu(adapter) {
+  return adapter?.fallback === false && !/swiftshader|llvmpipe|software/i.test(JSON.stringify(adapter));
+}
+
 export function validateReceipt(job, r, exit) {
   if (!r || !Object.entries(job).every(([key, value]) => r[key] === value))
     throw Error("Receipt is for different inputs");
@@ -163,9 +167,12 @@ export function validateReceipt(job, r, exit) {
     throw Error("Incomplete passing receipt");
   if (
     job.suite === "gpu" &&
-    (r.hardware.adapter?.fallback !== false ||
+    (!hardwareGpu(r.hardware.adapter) ||
       r.runs.some((v) => v.inference?.backend !== "webgpu" || v.inference.audio?.ok !== true))
   )
     throw Error("No GPU proof");
+  if (["audio", "stress", "sweep"].includes(job.suite) &&
+      r.runs.some(v => v.inference?.backend !== "wasm" || v.inference.audio?.ok !== true))
+    throw Error("No verified audio inference");
   return r;
 }

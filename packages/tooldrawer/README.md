@@ -132,7 +132,8 @@ gemini mcp add tooldrawer npx -y tooldrawer mcp
 - **Verified content-addressed cache:** On first run, each model downloads only its pinned weights from `models.tooldrawer.app` (with upstream Hugging Face / jsDelivr fallback), verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
   - Override the cache directory with `TOOLDRAWER_CACHE_DIR` (or `XDG_CACHE_HOME`).
   - Override the default MCP speech output directory (`~/Downloads/ToolDrawer`) with `TD_SPEECH_DIR`.
-  - Inspect or clear the cache at any time:
+  - Use `tooldrawer cache prepare speak --voice af_heart` or `tooldrawer cache prepare transcribe` to verify and stage weights before working offline. You can also prepare `cutout`, `ocr` and `redact`. Add `--offline` to require cached assets or `--no-compact` for standard Q8 speech weights.
+  - Local server processes sharing a cache coordinate downloads. Close active runs before clearing. These commands list or remove only model files in the current manifest from the configured directory:
     ```bash
     npx -y tooldrawer cache status --json
     npx -y tooldrawer cache clear --json

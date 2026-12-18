@@ -264,6 +264,11 @@ tooldrawer youtube "https://youtu.be/<video-id>" --format srt -o captions.srt --
 
 ## Model caching and SHA-256 verification
 
+Use `tooldrawer cache prepare speak --voice af_heart` to prepare one voice before going offline. Add `--no-compact` to require the standard Q8 model. Prepare `transcribe`, `cutout`, `ocr` or `redact` by name. Clean Audio uses a bundled runtime. Fetching YouTube captions requires a connection. The [local runtime test plan](local-runtime-plan.md) includes a speech and transcription walkthrough.
+
+Local processes with the same cache directory take turns downloading each missing model. Each reader verifies the bytes. A cancelled waiter leaves the active download alone. A crashed owner can leave a lock for up to 90 seconds. Cache status and clearing cover files named by the current manifest. Unrelated files, old revisions, in-progress downloads and other cache directories stay in place. Finish current commands before clearing to avoid repopulating the cache.
+
+
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
 - **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading.
 - **Zero-egress R2 mirror**: missing weights download from `https://models.tooldrawer.app/v1/<sha256>.bin(.gz)` against the pinned manifest in `packages/tooldrawer/src/shared/model-files.json`. Every file's byte size and SHA-256 digest are verified before being atomically written to cache and loaded into ONNX Runtime or Tesseract.

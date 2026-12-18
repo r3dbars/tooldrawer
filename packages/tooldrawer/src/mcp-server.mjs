@@ -190,7 +190,9 @@ const READ_NETWORK_ANNOTATIONS = Object.freeze({
 });
 
 export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
-  const server = new McpServer({ name: "tooldrawer", version });
+  const server = new McpServer({ name: "tooldrawer", version }, {
+    instructions: "Use these tools for files on this computer. Choose a hosted panel for interactive review or when the file is on another device. Only pass a local path when the user has chosen that file.",
+  });
   const defaultSpeechDir = resolve(
     speechDir || process.env.TD_SPEECH_DIR || join(homedir(), "Downloads", "ToolDrawer"),
   );
@@ -379,7 +381,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         chunkSec: z
           .number()
           .min(5)
-          .max(60)
+          .max(30)
           .optional()
           .describe("Chunk duration in seconds for long recordings (default 25)."),
         offline: z

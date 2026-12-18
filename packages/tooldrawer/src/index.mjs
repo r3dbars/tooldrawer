@@ -16,3 +16,4 @@ export {
   unsupportedError,
   serializeError,
 } from "./core/errors.mjs";
+export { prepareCache } from "./core/prepare.mjs";

@@ -41,3 +41,10 @@ test("a phone mask keeps the space before it", () => {
     "Call [redacted] or [redacted], not [redacted].");
   assert.equal(mask("Call +1 312-555-0144 now"), "Call [redacted] now");
 });
+
+test("invoice recipient labels are masked while ordinary delivery directions survive", () => {
+  const lines = ["Ship to: Rowan Pell", "BILL TO # Jay Sample", "Ship to the main gate", "Total $35"];
+  assert.equal(mask(lines.join("\n")), "[redacted]\n[redacted]\nShip to the main gate\nTotal $35");
+  const boxes = lines.map(text => ({ text }));
+  assert.deepEqual(maskedLines(boxes), boxes.slice(0, 2));
+});
