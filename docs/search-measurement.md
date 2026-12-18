@@ -59,6 +59,15 @@ The website search box and in-app suggestions use the lighter rankers in [rank.c
 
 The [250-query discovery audit](search-audit.md) records a separate test of longer requests, including quote checks, silence removal and clipping. It includes the original results and a browser recheck after the catalog expanded.
 
+## Task pages
+
+Task pages answer one common search with the working tool on the page: `/free-text-to-speech`, `/ai-voiceover`, `/free-transcription`, `/remove-background`, `/remove-background-noise` and `/youtube-transcript`. Each opens one of the six website tools under its own title, description, headline and self-canonical URL. The tool sits under the headline. Below it come short notes on how the tool runs on the device, what the person keeps and its limits, then questions with FAQPage JSON-LD. The sitemap, `llms.txt`, `/tools.json` (`taskPages`), `/tools` and the matching tool guides link to them.
+
+- Paths and link text live in [`src/search-paths.js`](../src/search-paths.js), which the app reads to open the right tool. The copy lives in [`src/search-pages.js`](../src/search-pages.js). [`tests/search-pages.test.mjs`](../tests/search-pages.test.mjs) checks routes, canonicals, order, JSON-LD and cross-links.
+- Add a page only for a website tool, and only when the page can do the job the search asks for. Image Upscaler has no page: it accepts images up to 0.6 MP, so most people searching for an upscaler would arrive with photos it refuses.
+- Every claim must stay true of the tool: model sizes from the catalog and entry screens, formats from the guides, privacy from `/privacy`. Describe other products by behavior only. Answer only questions with real answers.
+- In Search Console, inspect the task pages alongside the four launch URLs and record their queries separately.
+
 ## Launch day
 
 1. Confirm ownership of `tooldrawer.app` in Google Search Console and Bing Webmaster Tools. Check that both can read the [sitemap](https://tooldrawer.app/sitemap.xml).
