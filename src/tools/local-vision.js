@@ -156,7 +156,7 @@ function release(canvas) {
   canvas.width = canvas.height = 0;
 }
 
-export async function raster(source, opaque = false, validateSize) {
+export async function raster(source, opaque = false, validateSize, { maxSide = 3200 } = {}) {
   if (!source) {
     const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
     reportOnce("input_decode", fault("bad_format", "EncodingError"), {}, e);
@@ -174,7 +174,7 @@ export async function raster(source, opaque = false, validateSize) {
       throw e;
     }
     validateSize?.(width, height);
-    const scale = Math.min(pdf ? 2 : 1, 3200 / Math.max(width, height));
+    const scale = Math.min(pdf ? 2 : 1, maxSide / Math.max(width, height));
     canvas.width = Math.ceil(width * scale);
     canvas.height = Math.ceil(height * scale);
     const c = canvas.getContext("2d");
@@ -553,7 +553,10 @@ async function flatten(pic, color) {
   }
 }
 export async function cutout(ctx, file) {
-  const original = await raster(file);
+  // Keep a 12 MP phone photo at full size. 4096 px also stays inside the
+  // largest canvas Safari allows.
+  let source;
+  const original = await raster(file, false, (w, h) => (source = { w, h }), { maxSide: 4096 });
   if (ctx.signal.aborted) {
     release(original);
     ctx.signal.throwIfAborted();
@@ -684,8 +687,11 @@ export async function cutout(ctx, file) {
   const saves = line(tag(button("Save transparent PNG", () => save(blob, "cutout.png"), true), "vision.cutout_save_transparent"), exportButton);
   saves.setAttribute("role", "group");
   saves.setAttribute("aria-label", "Save");
+  // Say so when a photo larger than 4096 px was reduced.
+  const reduced = width < source.w ? [el("div", "note", `Saved at ${width} × ${height}. Your photo is ${source.w} × ${source.h}.`)] : [];
   ctx.show(
     stage,
+    ...reduced,
     line("Cutout", slide, reveal),
     backgrounds,
     saves,

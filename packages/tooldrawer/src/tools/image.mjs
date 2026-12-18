@@ -18,7 +18,7 @@ const EXTENSIONS = { jpeg: "jpg", png: "png", webp: "webp", avif: "avif", tiff: 
 const ANIMATED_OUTPUTS = new Set(["gif", "webp"]);
 const LOSSY = new Set(["jpeg", "webp", "avif", "tiff"]);
 const DECODE_HINT = "Provide a JPEG, PNG, WebP, AVIF, TIFF, GIF or SVG image.";
-const HEIC_HINT = "HEIC needs a codec this package does not bundle. Export the photo as JPEG first (on a Mac: Preview → File → Export), then convert that.";
+const HEIC_HINT = "HEIC needs a codec this package does not bundle. Export the photo as JPEG first (on a Mac: Preview → File → Export) and use that file.";
 const HEIC_BRANDS = /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)/;
 
 function normalizeFormat(raw, label) {
@@ -126,14 +126,21 @@ function describeMetadata(meta) {
   };
 }
 
+// A plain "unsupported" error for a HEIC photo sharp cannot decode, or null.
+export function heicError(err, absInput, head) {
+  const message = String(err?.message || err);
+  if ((head && HEIC_BRANDS.test(head.toString("latin1", 4, 12))) || /heif|heic|not been built in/i.test(message))
+    return unsupportedError("HEIC/HEIF photos cannot be decoded here.", HEIC_HINT, { path: absInput });
+  return null;
+}
+
 async function decodeMetadata(buffer, absInput) {
   try {
     return await sharp(buffer, { failOn: "error" }).metadata();
   } catch (err) {
     const message = String(err?.message || err);
-    if (HEIC_BRANDS.test(buffer.toString("latin1", 4, 12)) || /heif|heic|not been built in/i.test(message)) {
-      throw unsupportedError("HEIC/HEIF photos cannot be decoded here.", HEIC_HINT, { path: absInput });
-    }
+    const heic = heicError(err, absInput, buffer);
+    if (heic) throw heic;
     throw inputError(`Could not read image: ${message}`, DECODE_HINT, { path: absInput });
   }
 }

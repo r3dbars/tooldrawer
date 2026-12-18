@@ -201,7 +201,25 @@ export function inference(model, photo, align) {
       if (photo) {
         self.postMessage({ status: "Separating subject…" });
         // Decode once: the pipeline reads its input twice.
-        const [image] = await pipe([await RawImage.read(input)]);
+        const raw = await RawImage.read(input);
+        // A PNG that is already transparent keeps its own alpha. Copy it
+        // first: the pipeline converts the image to RGB in place.
+        let own = null;
+        if (raw.channels === 4) {
+          own = new Uint8Array(raw.width * raw.height);
+          for (let i = 0; i < own.length; i++) own[i] = raw.data[i * 4 + 3];
+          if (own.every((a) => a === 255)) own = null;
+        }
+        const [image] = await pipe([raw]);
+        if (own && own.length !== image.width * image.height) own = null;
+        // The pipeline truncates its mask, so a solid subject stops at 254
+        // and the background keeps a faint 1 to 4. Make both exact.
+        const px = image.data, step = image.channels === 4 && px ? 4 : 0;
+        for (let i = 3, j = 0; step && i < px.length; i += step, j++) {
+          let a = px[i] < 5 ? 0 : px[i] > 250 ? 255 : px[i];
+          if (own) a = Math.round((a * own[j]) / 255);
+          px[i] = a;
+        }
         self.postMessage({ result: await image.toBlob("image/png") });
       } else {
         // One overlapping window of a longer recording, starting at sample
