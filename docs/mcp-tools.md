@@ -41,9 +41,12 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 7. **Update the MCP snapshot.** [tests/mcp-snapshot.test.mjs](../tests/mcp-snapshot.test.mjs) hashes every reply, header and analytics payload into [tests/fixtures/mcp-responses.json](../tests/fixtures/mcp-responses.json).
 
    ```sh
-   MCP_SNAPSHOT_DUMP=dist/mcp-before.txt node --test tests/mcp-snapshot.test.mjs   # optional: full replies to read
+   MCP_SNAPSHOT_DUMP=dist/mcp-before.txt node --test tests/mcp-snapshot.test.mjs   # optional: full replies, dumped before the change
+   MCP_SNAPSHOT_BASE=dist/mcp-before.txt node --test tests/mcp-snapshot.test.mjs   # optional: failures as a line diff against that dump
    UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs
    ```
+
+   A failure lists every changed case. Without `MCP_SNAPSHOT_BASE` it prints the new reply, since the fixture keeps only hashes.
 
    Only update after the build. Without `src/worker/html.generated.js` the test is skipped and passes. Commit the fixture with the change that caused it. A changed hash you did not expect is a bug, not a snapshot to refresh. Rebuilding the panel alone does not change the hashes.
 8. **Run the panel in simulated hosts.**

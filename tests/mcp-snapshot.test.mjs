@@ -2,10 +2,15 @@
 // and analytics payload is hashed after normalizing random ids, clocks and
 // build hashes. Regenerate after an intended change:
 //   UPDATE_MCP_SNAPSHOT=1 node --test tests/mcp-snapshot.test.mjs
+// The fixture keeps only hashes. To read a failure as a diff, dump the replies
+// at a commit that passes, then point the failing run at that dump:
+//   MCP_SNAPSHOT_DUMP=dist/mcp-before.txt node --test tests/mcp-snapshot.test.mjs
+//   MCP_SNAPSHOT_BASE=dist/mcp-before.txt node --test tests/mcp-snapshot.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { formatDump, lineDiff, parseDump } from "./helpers.mjs";
 
 const generatedUrl = new URL("../src/worker/html.generated.js", import.meta.url);
 const snapshotUrl = new URL("./fixtures/mcp-responses.json", import.meta.url);
@@ -177,7 +182,7 @@ test("MCP replies and analytics payloads match the recorded snapshot", { skip: !
   const entries = await transcript();
   const hashes = Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, createHash("sha256").update(v).digest("hex").slice(0, 24)]));
   if (process.env.MCP_SNAPSHOT_DUMP) {
-    writeFileSync(process.env.MCP_SNAPSHOT_DUMP, Object.entries(entries).map(([k, v]) => "### " + k + "\n" + v).join("\n\n"));
+    writeFileSync(process.env.MCP_SNAPSHOT_DUMP, formatDump(entries));
   }
   if (process.env.UPDATE_MCP_SNAPSHOT === "1") {
     writeFileSync(snapshotUrl, JSON.stringify(hashes, null, 1) + "\n");
@@ -185,7 +190,23 @@ test("MCP replies and analytics payloads match the recorded snapshot", { skip: !
   }
   const expected = JSON.parse(readFileSync(snapshotUrl, "utf8"));
   assert.deepEqual(Object.keys(hashes), Object.keys(expected), "case list changed; rerun with UPDATE_MCP_SNAPSHOT=1 if intended");
-  for (const key of Object.keys(expected)) {
-    assert.equal(hashes[key], expected[key], `${key} changed; rerun with UPDATE_MCP_SNAPSHOT=1 if intended.\n${entries[key].slice(0, 4000)}`);
-  }
+  const changed = Object.keys(expected).filter((key) => hashes[key] !== expected[key]);
+  if (changed.length) assert.fail(describeChanges(changed, entries));
 });
+
+// Every changed case at once, as a diff against MCP_SNAPSHOT_BASE when given,
+// otherwise as the new reply text.
+function describeChanges(changed, entries) {
+  const base = process.env.MCP_SNAPSHOT_BASE ? parseDump(readFileSync(process.env.MCP_SNAPSHOT_BASE, "utf8")) : {};
+  const shown = changed.slice(0, 20).map((key) => {
+    const body = key in base ? lineDiff(base[key], entries[key]) : entries[key].slice(0, 4000);
+    return "### " + key + (key in base ? " (diff against MCP_SNAPSHOT_BASE)" : " (new reply)") + "\n" + body;
+  });
+  return [
+    `${changed.length} MCP replies changed; rerun with UPDATE_MCP_SNAPSHOT=1 if intended.`,
+    process.env.MCP_SNAPSHOT_BASE ? "" : "For a diff, dump a passing commit with MCP_SNAPSHOT_DUMP=<file> and rerun with MCP_SNAPSHOT_BASE=<file>.",
+    ...shown,
+    changed.length > shown.length ? `…and ${changed.length - shown.length} more: ${changed.slice(shown.length).join(", ")}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
