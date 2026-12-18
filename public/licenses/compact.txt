@@ -68,7 +68,7 @@ Dumpling Double — Google MediaPipe Face Landmarker (Apache-2.0)
 https://huggingface.co/litert-community/MediaPipe-FaceLandmarker
 https://github.com/google-ai-edge/mediapipe
 
-Who Said What — pyannote segmentation
+Who Said What — pyannote segmentation (MIT)
 https://huggingface.co/onnx-community/pyannote-segmentation-3.0/tree/733a93b6473d019a773298e08cefa686894b1854
 https://huggingface.co/pyannote/segmentation-3.0
 
@@ -76,7 +76,7 @@ Read Handwriting — TrOCR Small
 https://huggingface.co/Xenova/trocr-small-handwritten/tree/02bea33ca09a70e2e2d91140a7e6e1a729606a5b
 https://huggingface.co/microsoft/trocr-small-handwritten
 
-Translate Subtitles — OPUS-MT Spanish to English
+Translate Subtitles — OPUS-MT Spanish to English (Apache-2.0)
 https://huggingface.co/Xenova/opus-mt-es-en/tree/eadfd7c658a9d8929ac3b8e996b68a68e2c7d480
 https://huggingface.co/Helsinki-NLP/opus-mt-es-en
 
