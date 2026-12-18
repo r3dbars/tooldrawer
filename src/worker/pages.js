@@ -1,6 +1,7 @@
 import { pageData, renderGuide } from "../guides.js";
 import { HOSTED_MCP_URL, CLI_COMMANDS, SETUP, listed } from "../connectors.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
+import { websiteCatalog } from "./site-tools.js";
 import { websiteApps } from "../website.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 import * as build from "./html.generated.js";
@@ -44,15 +45,12 @@ const ESC_SHARE_ALT = escapeHtml(shareImageAlt);
 // Precompute catalog partitions and path lookup once at module load.
 const CATALOG = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG.filter(Boolean) : [];
 const LIVE_TOOLS = [];
-const UPCOMING_TOOLS = [];
 const LIVE_BY_PATH = new Map();
 for (let i = 0; i < CATALOG.length; i++) {
   const tool = CATALOG[i];
   if (tool.status === "live") {
     LIVE_TOOLS.push(tool);
     if (!LIVE_BY_PATH.has(tool.path)) LIVE_BY_PATH.set(tool.path, tool);
-  } else if (tool.status === "soon") {
-    UPCOMING_TOOLS.push(tool);
   }
 }
 
@@ -539,17 +537,15 @@ ${SHELL_STYLE_TO_TOPBAR}${navLinks}</nav>
 }
 
 function renderCatalogCard(tool) {
-  const isLive = tool.status === "live";
   const href = typeof tool.path === "string" && tool.path.startsWith("/") ? tool.path : `/${tool.id}`;
   const meta = [tool.model, tool.size].filter(Boolean).map(escapeHtml).join(" &middot; ");
   return `<div class="card">
         <div class="card-head">
           <span class="tag">${escapeHtml(tool.mcpToolName || tool.id)}</span>
-          <span class="availability">${isLive ? "Ready now" : "Coming soon"}</span>
         </div>
-        <h3>${isLive ? `<a href="${escapeHtml(href)}">${escapeHtml(tool.fullName || tool.name)}</a>` : escapeHtml(tool.fullName || tool.name)}</h3>
+        <h3><a href="${escapeHtml(href)}">${escapeHtml(websiteApps[tool.id])}</a></h3>
         <p>${escapeHtml(tool.tagline || tool.description || "")}</p>
-        ${isLive && tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
+        ${tool.examplePrompt ? `<p class="prompt">"${escapeHtml(tool.examplePrompt)}"</p>` : ""}
         ${meta ? `<p class="meta">${meta}</p>` : ""}
       </div>`;
 }
@@ -572,7 +568,7 @@ function setupSteps(host) {
     <p>${escapeHtml(limits)}</p>`;
 }
 
-const DOCS_CARDS_HTML = [...LIVE_TOOLS, ...UPCOMING_TOOLS].map(renderCatalogCard).join("\n      ");
+const DOCS_CARDS_HTML = websiteCatalog.map(renderCatalogCard).join("\n      ");
 const DOCS_CLI_HTML = CLI_COMMANDS.map(({ name, cmd }) => `<h3>${name}</h3>${copyBlock(cmd, "command")}`).join("");
 
 export const renderDocsPage = makeOriginPageRenderer({
@@ -627,6 +623,8 @@ export const renderDocsPage = makeOriginPageRenderer({
     <h2>How local model caching works</h2>
     <p>Your browser downloads the model a tool needs and can reuse it on later visits. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
 
+    <h2>Terminals, coding agents and personal agents</h2>
+    <p>Use the <a href="/install">local package</a> for files on your computer. It can generate speech, transcribe audio, remove backgrounds, enhance audio, enlarge images and fetch YouTube captions.</p>
     <h2>Other MCP clients</h2>
     <p>In Cursor, VS Code, LM Studio or a terminal client, add the URL above with Streamable HTTP and no authentication. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
     ${DOCS_CLI_HTML}

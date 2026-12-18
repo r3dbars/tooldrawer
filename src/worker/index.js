@@ -37,7 +37,7 @@ const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const SERVER_INFO = {
   name: "tooldrawer",
   title: serverCard.title,
-  version: "0.5.2",
+  version: "0.6.0",
   websiteUrl: serverCard.websiteUrl,
   icons: serverCard.icons,
 };
@@ -687,7 +687,7 @@ function getFindAllCached(origin, focused) {
   if (liveMatches.length > 0) {
     note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
-    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   } else {
     note = `No ToolDrawer tool matches yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${focused ? origin + "/claude/home" : origin + "/#drawer"}.`;
   }
@@ -737,11 +737,11 @@ function buildFindToolPayload(query, origin, focused) {
 
   let note;
   if (boundary) {
-    note = `${boundary.message} No ToolDrawer tool does this job, so readyNow is empty. Tell the user plainly${instead.length ? " and offer the tool in instead only for the related job it describes" : ""}. Browse ${drawerLink} for everything ToolDrawer can do.`;
+    note = `${boundary.message} No ToolDrawer tool does this job, so readyNow is empty. Tell the user plainly${instead.length ? " and offer the tool in instead only for the related job it describes" : ""}. Browse tools at ${drawerLink}.`;
   } else if (liveMatches.length > 0) {
     note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
-    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${drawerLink}.`;
+    note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. Browse tools at ${drawerLink}.`;
   } else {
     note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
   }

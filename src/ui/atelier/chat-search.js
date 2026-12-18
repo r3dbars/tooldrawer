@@ -15,18 +15,8 @@ function ensureSearchData() {
   if (tools) return Promise.resolve(tools);
   if (!searchDataP) {
     const src = dialog.dataset.src;
-    searchDataP = (src ? import(src) : Promise.resolve({ tools: [], symbols: "" }))
-      .then(({ tools: loaded, symbols }) => {
-        if (symbols) {
-          const defs = document.querySelector("body > svg defs");
-          if (defs) {
-            const tpl = document.createElement("template");
-            tpl.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg">${symbols}</svg>`;
-            for (const sym of [...tpl.content.firstChild.children]) {
-              if (!document.getElementById(sym.id)) defs.append(sym);
-            }
-          }
-        }
+    searchDataP = (src ? import(src) : Promise.resolve({ tools: [] }))
+      .then(({ tools: loaded }) => {
         tools = loaded || [];
         return tools;
       })

@@ -17,9 +17,9 @@ Requires Node.js 20.10 or later. Add this to the client's MCP settings:
 }
 ```
 
-The server runs nine tools on local files: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. Models download once on first use and cache in `~/.cache/tooldrawer`. Files stay on the computer.
+The server runs ten tools on local files: `speak`, `transcribe`, `cutout`, `clean_audio`, `upscale`, `ocr`, `redact`, `youtube_transcript`, `convert_image` and `image_info`. Models download once on first use and cache in `~/.cache/tooldrawer`. Files stay on the computer.
 
-To check the install, list the server's tools and confirm all nine appear. The first start can take a minute while `npx` fetches the package.
+To check the install, list the server's tools and confirm all ten appear. The first start can take a minute while `npx` fetches the package.
 
 The same tools run without an MCP client:
 

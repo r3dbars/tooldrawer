@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { websiteApps } from "../src/website.js";
 import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import { copyText, idFromHash, moveIndex } from "../public/install/logic.js";
 import { AGENT_COMMANDS, CHATGPT_PLUGINS_URL, CLAUDE_CONNECTORS_URL, FILE_PRIVACY, HOSTED_MCP_URL, SETUP } from "../src/connectors.js";
@@ -27,13 +28,14 @@ const pre = (id) => {
 };
 
 // Published release these commands were run against on December 18, 2026.
-const RELEASE = "0.5.2";
-// `npx -y tooldrawer@0.5.2 list --json` on that date.
+const RELEASE = "0.6.0";
+// `npx -y tooldrawer@0.6.0 list --json` on that date.
 const PUBLISHED_TOOLS = [
   { mcpName: "speak", cliName: "speak" },
   { mcpName: "transcribe", cliName: "transcribe" },
   { mcpName: "cutout", cliName: "cutout" },
   { mcpName: "clean_audio", cliName: "clean-audio" },
+  { mcpName: "upscale", cliName: "upscale" },
   { mcpName: "ocr", cliName: "ocr" },
   { mcpName: "redact", cliName: "redact" },
   { mcpName: "youtube_transcript", cliName: "youtube" },
@@ -47,7 +49,7 @@ const COMMANDS = {
   "cmd-codex": "codex mcp add tooldrawer-local -- npx -y tooldrawer mcp",
   "cmd-gemini": "gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp",
   "cmd-openclaw": `openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60`,
-  "cmd-cli": 'npx -y tooldrawer redact --text "Email ana@example.com or call 555-019-2834" --json',
+  "cmd-cli": 'npx -y tooldrawer youtube --paste "0:00 The train arrives at nine." --format text',
   "cmd-stdio": "npx -y tooldrawer mcp",
 };
 
@@ -140,12 +142,21 @@ test("editor config files register the same stdio server", () => {
   assert.match(html, /~\/\.config\/devin\/mcp_config\.json/);
 });
 
-test("first results are fast and say what to expect", () => {
-  assert.match(pre("ask-redact"), /^Use ToolDrawer to redact "Email ana@example\.com or call 555-019-2834"\.$/);
-  assert.match(html, /Email \[redacted\] or call \[redacted\]/);
+test("first results use the homepage tools and say what to expect", () => {
+  assert.ok(html.includes("[00:00] The train arrives at nine."));
   assert.match(pre("ask-speak"), /hello\.wav/);
-  assert.match(html, /example\.com/);
-  assert.doesNotMatch(html, /@(?!example\.com)[a-z0-9-]+\.(?:com|net|org|io)\b/i, "only example addresses");
+  assert.match(html, /Image Upscaler<\/th><td><code>upscale<\/code>/);
+});
+
+test("all six homepage tools have CLI and stdio commands in the checkout", () => {
+  const rows = [...html.matchAll(/<tr><th scope="row">([^<]+)<\/th>/g)];
+  assert.deepEqual(rows.map(m => m[1]), Object.values(websiteApps));
+  assert.deepEqual(LOCAL_TOOLS.slice(0, rows.length).map(t => t.title), Object.values(websiteApps));
+  for (const id of Object.keys(websiteApps)) {
+    const cli = id === "voice" ? "speak" : id;
+    const local = LOCAL_TOOLS.find(t => t.cliName === cli);
+    assert.equal(local?.mcpName, id === "youtube" ? "youtube_transcript" : cli.replaceAll("-", "_"));
+  }
 });
 
 test("release and tool list match the published package", () => {
@@ -153,7 +164,8 @@ test("release and tool list match the published package", () => {
   const rows = [...html.replace(/<wbr>/g, "").matchAll(/<tr><th scope="row">[^<]+<\/th><td><code>([\w-]+)<\/code><\/td><td><code>([\w-]+)<\/code><\/td>/g)];
   assert.deepEqual(
     rows.map((m) => [m[1], m[2]]),
-    PUBLISHED_TOOLS.map((tool) => [tool.mcpName, tool.cliName])
+    PUBLISHED_TOOLS.filter(t => ["speak", "transcribe", "cutout", "clean-audio", "upscale", "youtube"].includes(t.cliName))
+      .map((tool) => [tool.mcpName, tool.cliName])
   );
   // The checkout may hold tools newer than the release, never fewer or renamed ones.
   for (const tool of PUBLISHED_TOOLS) {
@@ -161,7 +173,7 @@ test("release and tool list match the published package", () => {
     assert.ok(local, `${tool.mcpName} is still in the catalog`);
     assert.equal(local.cliName, tool.cliName);
   }
-  assert.match(html, /nine local tools/i);
+  assert.match(html, /ten local tools/i);
 });
 
 test("tab keys wrap and jump like a native tab list", () => {

@@ -44,13 +44,13 @@ function seededQueries(seed = 0xb186199) {
 
 test("@craft seeded search agrees on home, directory and tool switcher", async ({ page }) => {
   const cases = seededQueries(Number(process.env.QA_SEED ?? 0xb186199));
-  expect(siteTools).toHaveLength(44);
+  expect(siteTools).toHaveLength(6);
   for (const { path, open, input, hit } of surfaces) {
     await page.goto(path);
     await open?.(page);
     const box = page.locator(input);
-    await box.fill("spreadsheet");
-    await expect(page.locator(hit + ":visible").first()).toContainText(/spreadsheet/i);
+    await box.fill("youtube");
+    await expect(page.locator(hit + ":visible").first()).toContainText(/youtube/i);
     const hits = await box.evaluate(
       (el, { hit, queries }) =>
         queries.map((q) => {

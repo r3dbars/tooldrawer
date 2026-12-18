@@ -4,7 +4,7 @@
 
 Image conversion and inspection require version 0.5.0 or later. For published setup instructions, see [Install ToolDrawer](https://tooldrawer.app/install).
 
-Run nine everyday media, image and document tools directly on your machine—no accounts, no cloud keys, and no file uploads:
+Run ten everyday media, image and document tools directly on your machine—no accounts, no cloud keys, and no file uploads:
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -12,9 +12,10 @@ Run nine everyday media, image and document tools directly on your machine—no 
 | `transcribe` | `transcribe` | Moonshine-Tiny (quantized ONNX) | ~21 MB gzip |
 | `cutout` | `cutout` | OR-MBG (quantized ONNX) | ~30 MB gzip |
 | `clean-audio` | `clean_audio` | RNNoise (WASM, bundled) | 0 MB |
+| `upscale` | `upscale` | Super Resolution 10 (ONNX) | 240 KB |
+| `youtube` | `youtube_transcript` | Public YouTube captions + local parser | 0 MB |
 | `ocr` | `ocr` | Tesseract 4 English | ~3 MB |
 | `redact` | `redact` | Tesseract 4 English + PII matcher | ~3 MB (0 MB for plain text) |
-| `youtube` | `youtube_transcript` | Public YouTube captions + local parser | 0 MB |
 | `convert-image` | `convert_image` | sharp (libvips, bundled) | 0 MB |
 | `image-info` | `image_info` | sharp (libvips, bundled) | 0 MB |
 
@@ -69,6 +70,14 @@ npx -y tooldrawer image-info photo.webp --json
 
 ---
 
+### Image Upscaler
+
+Use a still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total. The default PNG is three times as wide and tall. Set `--width` for a smaller export and `--detail` from 0 to 100 to adjust the enhancement (default 50). Transparency is preserved.
+
+```sh
+tooldrawer upscale photo.jpg -o enlarged.png --json
+```
+
 ## Agent-first CLI ergonomics
 
 - **Strict `--json` stdout:** Pass `--json` on any command to guarantee `stdout` contains **only** valid JSON:
@@ -96,7 +105,7 @@ Start the local stdio MCP server with:
 npx -y tooldrawer mcp
 ```
 
-It exposes 9 tools (`speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, `image_info`), serializes heavy ONNX/WASM/OCR calls safely on an internal queue, returns `structuredContent` + JSON text + `file://` `resource_link` entries for written files, and keeps up to 32 recent `speak` takes in session memory for `takeId` revisions without overwriting prior WAVs.
+It exposes 10 tools (`speak`, `transcribe`, `upscale`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, `image_info`), serializes heavy ONNX/WASM/OCR calls safely on an internal queue, returns `structuredContent` + JSON text + `file://` `resource_link` entries for written files, and keeps up to 32 recent `speak` takes in session memory for `takeId` revisions without overwriting prior WAVs.
 
 ### Claude Code
 
@@ -154,12 +163,12 @@ openclaw mcp probe
 
 ## Model cache & privacy guarantees
 
-- **Local execution, zero uploads:** `speak`, `transcribe`, `cutout`, `clean-audio`, `ocr`, `redact`, `convert-image` and `image-info` run entirely on your machine. Your text, audio, images, and PDFs never leave your device.
+- **Local execution, zero uploads:** `speak`, `transcribe`, `upscale`, `cutout`, `clean-audio`, `ocr`, `redact`, `convert-image` and `image-info` run entirely on your machine. Your text, audio, images, and PDFs never leave your device.
 - **Only explicit YouTube lookups touch the network:** `youtube` / `youtube_transcript` fetches public caption tracks directly from YouTube only when given a URL or video ID. Using `--paste` or `--paste-file` runs 100% offline. Apart from model downloads, the only other requests come from `tooldrawer doctor`: a `HEAD` to the model host and a `GET` of the site's `/api/status`. They send no data, and `--offline` skips them.
-- **Verified content-addressed cache:** On first run, each model downloads only its pinned weights from `models.tooldrawer.app` (no other mirror), verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
+- **Verified content-addressed cache:** Image Upscaler downloads the [pinned Super Resolution 10 model](https://huggingface.co/onnxmodelzoo/super-resolution-10/tree/395472c4b6b92f788357237983d83fd913cfe7e3) (Apache-2.0) from Hugging Face. Other models come from `models.tooldrawer.app`. ToolDrawer verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
   - Override the cache directory with `TOOLDRAWER_CACHE_DIR` (or `XDG_CACHE_HOME`).
   - Override the default MCP speech output directory (`~/Downloads/ToolDrawer`) with `TD_SPEECH_DIR`.
-  - Use `tooldrawer cache prepare speak --voice af_heart` or `tooldrawer cache prepare transcribe` to verify and stage weights before working offline. You can also prepare `cutout`, `ocr` and `redact`. Add `--offline` to require cached assets or `--no-compact` for standard Q8 speech weights.
+  - Use `tooldrawer cache prepare speak --voice af_heart` or `tooldrawer cache prepare transcribe` to verify and stage weights before working offline. You can also prepare `upscale`, `cutout`, `ocr` and `redact`. Add `--offline` to require cached assets or `--no-compact` for standard Q8 speech weights.
   - Local server processes sharing a cache coordinate downloads. Close active runs before clearing. These commands list or remove only model files in the current manifest from the configured directory:
     ```bash
     npx -y tooldrawer cache status --json
@@ -175,6 +184,7 @@ import {
   speak,
   transcribe,
   cutout,
+  upscale,
   cleanAudio,
   extractText,
   redact,

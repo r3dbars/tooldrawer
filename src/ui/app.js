@@ -9,11 +9,12 @@ import { setOutcomeSink, outcomeContext } from "./run-outcome.js";
 import { getIntentHelpers, loadIntentHelpers, getLibrary, loadLibrary } from "./app-extras.js";
 import { diagnostics } from "../tools/capabilities.js";
 import { watchCapabilities } from "../telemetry/capabilities.js";
-import { websiteApps, websiteIcon } from "../website.js";
+import { websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import {
   TOOL_REGISTRY,
   TOOL_CATEGORIES,
+  startingTools,
   toolById,
   toolByPath,
   toolInCategory,
@@ -499,9 +500,9 @@ function applyQueryPrefill(route) {
 }
 
 // ---------- Tool switcher + Tool Drawer sheet ----------
-// Show the six featured apps until a search or an explicit request for all tools.
+// Site search, offline filtering and reset share the same six choices.
 const site = typeof __SITE_BUILD__ !== "undefined";
-const drawerTools = site ? Object.keys(websiteApps).map(toolById) : TOOL_REGISTRY;
+const drawerTools = site ? startingTools : TOOL_REGISTRY;
 const drawerTool = id => drawerTools.find(t => t.id === id);
 const voiceModes = document.getElementById("voiceModes");
 const hasVoiceModes = drawerTool("voice") && drawerTool("audiobook");
@@ -537,7 +538,7 @@ function syncSwitcher(tabId) {
   introEl.querySelector("h1").setAttribute("aria-label", def.label);
   introEl.querySelector("p").textContent = narration || audioTool ? "" : def.blurb + ".";
   switchIconEl.innerHTML = site && tabId === "transcribe" ? transcriptIcon : toolIcon(def.id);
-  const ready = TOOL_REGISTRY.length;
+  const ready = drawerTools.length;
   switchBtn.setAttribute(
     "aria-label",
     `Switch tool. ${def.label} is open. ${ready} ${ready === 1 ? "tool" : "tools"} ready.`
@@ -581,7 +582,7 @@ if (typeof __SITE_BUILD__ !== "undefined" && switchBtn) {
 }
 
 function renderDrawerCats() {
-  drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => !site || c.id === "all" || drawerTools.some(t => t.category === c.id)).map(
+  drawerCats.innerHTML = TOOL_CATEGORIES.filter(c => directoryBuild || c.id === "all" || startingTools.some(t => t.category === c.id)).map(
     (c) =>
       `<button type="button" class="dr-cat" data-cat="${escapeHtml(c.id)}" aria-pressed="false">${escapeHtml(
         c.label
@@ -592,14 +593,14 @@ function renderDrawerCats() {
 function syncDrawerCats() {
   const q = state.drawerQuery.trim();
   let suggested = null;
-  if (site && !q) drawerMatches = state.showAll ? TOOL_REGISTRY : drawerTools;
+  if (!q) drawerMatches = startingTools;
   else if (typeof __SITE_BUILD__ !== "undefined" && searchPending) drawerMatches = [];
   else if (typeof __SITE_BUILD__ !== "undefined" && searchSite) {
     const found = searchSite(q);
     drawerMatches = found.map(toolById).filter(Boolean);
     // The site ranking falls back to loose matches itself; show them as suggestions.
     if (found.suggested) suggested = drawerMatches;
-  } else drawerMatches = TOOL_REGISTRY.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
+  } else drawerMatches = drawerTools.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
   const helpers = getIntentHelpers();
   state.suggestions = suggested ||
     (!site && !drawerMatches.length && helpers ? helpers.fallbackTools(q).map(drawerTool).filter(Boolean) : []);
@@ -716,7 +717,6 @@ function fitDrawer() {
 function openDrawer(opener = document.activeElement) {
   if (state.drawerOpen || state.modalOpen || !drawerEl) return;
   state.drawerOpen = true;
-  state.showAll = false;
   loadSearch();
   if (!getIntentHelpers()) {
     loadIntentHelpers().then(() => {
@@ -734,7 +734,7 @@ function openDrawer(opener = document.activeElement) {
   state.suggestions = [];
   state.drawerCat = "all";
   drawerSearch.value = "";
-  state.drawerKb = Math.max(0, drawerTools.findIndex((t) => t.id === state.activeTab));
+  state.drawerKb = Math.max(0, startingTools.findIndex((t) => t.id === state.activeTab));
   syncDrawerCats();
   renderDrawerList();
   syncDrawerBrowse();
@@ -910,7 +910,7 @@ function setupDrawer() {
   if (!drawerEl || !switchBtn) return;
   if (typeof __SITE_BUILD__ !== "undefined") {
     drawerBrowse.addEventListener("click", e => browseTools(e, drawerSearch.value));
-    drawerSearch.placeholder = "Search all " + TOOL_REGISTRY.length + " tools";
+    drawerSearch.placeholder = "Search " + drawerTools.length + " tools";
   }
   if (switchKbdEl) switchKbdEl.textContent = SHORTCUT_LABEL;
   drawerSheet.tabIndex = -1;
@@ -979,7 +979,6 @@ function setupDrawer() {
     if (closest(e.target, "[data-drawer-reset]")) {
       control("app.drawer_show_all");
       tick(true);
-      state.showAll = true;
       resetDrawerFilters();
       drawerSearch.focus({ preventScroll: true });
       return;

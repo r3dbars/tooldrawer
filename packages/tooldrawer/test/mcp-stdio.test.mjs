@@ -25,6 +25,7 @@ const EXPECTED_TOOLS = [
   "redact",
   "speak",
   "transcribe",
+  "upscale",
   "youtube_transcript",
 ];
 
@@ -216,8 +217,9 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 9 expected MCP tools with valid input schemas", async () => {
+  it("lists all 10 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
+    assert.deepEqual(tools.map(t => t.name), LOCAL_TOOLS.map(t => t.mcpName));
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, EXPECTED_TOOLS, `Unexpected MCP tool list (stderr:\n${stderrOutput})`);
     for (const tool of tools) {
@@ -307,6 +309,18 @@ describe("tooldrawer stdio MCP server", () => {
 
     const savedSrt = await readFile(srtPath, "utf8");
     assert.match(savedSrt, /kite/i);
+  });
+
+  it("upscales a transparent image with the requested width and detail", async () => {
+    const inputPath = path.join(tmpDir, "small.png");
+    await sharp({ create: { width: 60, height: 40, channels: 4, background: "#ffff0080" } }).png().toFile(inputPath);
+    const { data } = await callToolOk(client, "upscale", { inputPath, width: 150, detail: 75 });
+    assert.equal(data.tool, "upscale");
+    const png = await readFile(data.path);
+    assert.equal(data.sha256, sha256Hex(png));
+    const { info, data: rgba } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height, data.detail], [150, 100, 75]);
+    assert.equal(rgba[3], 128);
   });
 
   it("runs cutout on a synthetic PNG", async () => {

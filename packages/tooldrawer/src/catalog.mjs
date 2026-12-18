@@ -1,4 +1,4 @@
-// Static catalog of ToolDrawer's local tools (9 CLI commands / MCP tools).
+// Static catalog of ToolDrawer's local tools.
 // Kept dependency-free so `tooldrawer list` and `tooldrawer schema` start instantly.
 
 export const LOCAL_TOOLS = Object.freeze([
@@ -289,6 +289,130 @@ export const LOCAL_TOOLS = Object.freeze([
     }),
   }),
   Object.freeze({
+    id: "upscale",
+    cliName: "upscale",
+    mcpName: "upscale",
+    title: "Image Upscaler",
+    model: "Super Resolution 10 (ONNX)",
+    approxSize: "240 KB",
+    summary: "Enlarge a small image up to 3× locally and save a PNG with transparency.",
+    input: "Still image up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+    output: "PNG file, dimensions, detail, bytes and SHA-256.",
+    exampleCli: "tooldrawer upscale photo.jpg -o enlarged.png --json",
+    jsonSchema: Object.freeze({
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["inputPath"],
+        properties: {
+          inputPath: { type: "string", minLength: 1, description: "Local image path." },
+          outputPath: { type: "string", minLength: 1, description: "Destination PNG. Defaults to <name>-upscaled.png." },
+          width: { type: "integer", minimum: 1, maximum: 3072, description: "Export width, up to 3× the original (default)." },
+          detail: { type: "integer", minimum: 0, maximum: 100, default: 50 },
+          offline: { type: "boolean", default: false, description: "Use only cached model files." },
+        },
+      },
+      output: {
+        type: "object",
+        properties: {
+          tool: { type: "string", const: "upscale" },
+          inputPath: { type: "string" },
+          path: { type: "string" },
+          width: { type: "integer" },
+          height: { type: "integer" },
+          detail: { type: "integer" },
+          bytes: { type: "integer" },
+          sha256: { type: "string" },
+        },
+        required: ["path", "width", "height", "detail", "bytes", "sha256"],
+      },
+    }),
+  }),
+  Object.freeze({
+    id: "youtube",
+    cliName: "youtube",
+    mcpName: "youtube_transcript",
+    title: "YouTube Transcript",
+    model: "Public YouTube captions + local parser",
+    approxSize: "0 MB",
+    summary: "Fetch public YouTube captions by URL/video ID or parse pasted YouTube transcripts offline.",
+    input: "YouTube URL or 11-character video ID, or pasted caption text / file (--paste, --paste-file).",
+    output: "Transcript text, timed cues, video metadata, and optional TXT/JSON/SRT/VTT file.",
+    exampleCli: "tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format srt -o captions.srt --json",
+    jsonSchema: Object.freeze({
+      input: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          url: {
+            type: "string",
+            minLength: 1,
+            description: "YouTube video URL or 11-character video ID.",
+          },
+          paste: {
+            type: "string",
+            minLength: 1,
+            description: "Pasted YouTube transcript text to parse locally without network calls.",
+          },
+          pasteFile: {
+            type: "string",
+            minLength: 1,
+            description: "Path to a local file containing pasted YouTube transcript text.",
+          },
+          outputPath: {
+            type: "string",
+            minLength: 1,
+            description: "Optional file path to save the transcript.",
+          },
+          format: {
+            type: "string",
+            enum: ["json", "text", "srt", "vtt"],
+            default: "text",
+            description: "Output transcript format.",
+          },
+          timestamps: {
+            type: "boolean",
+            default: true,
+            description: "Include timestamps in text output.",
+          },
+        },
+      },
+      output: {
+        type: "object",
+        properties: {
+          tool: { type: "string", const: "youtube" },
+          source: { type: "string", enum: ["youtube", "paste"] },
+          videoId: { type: ["string", "null"] },
+          url: { type: ["string", "null"] },
+          title: { type: ["string", "null"] },
+          language: { type: ["string", "null"] },
+          automatic: { type: ["boolean", "null"] },
+          cueCount: { type: "integer" },
+          outputPath: { type: ["string", "null"], description: "Saved file path when outputPath is provided." },
+          text: { type: "string" },
+          plainText: { type: "string" },
+          srt: { type: "string" },
+          vtt: { type: "string" },
+          bytes: { type: ["integer", "null"] },
+          sha256: { type: ["string", "null"] },
+          cues: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                start: { type: "number" },
+                end: { type: "number" },
+                text: { type: "string" },
+              },
+              required: ["start", "text"],
+            },
+          },
+        },
+        required: ["text"],
+      },
+    }),
+  }),
+  Object.freeze({
     id: "ocr",
     cliName: "ocr",
     mcpName: "ocr",
@@ -427,90 +551,6 @@ export const LOCAL_TOOLS = Object.freeze([
           bytes: { type: "integer" },
           sha256: { type: "string" },
         },
-      },
-    }),
-  }),
-  Object.freeze({
-    id: "youtube",
-    cliName: "youtube",
-    mcpName: "youtube_transcript",
-    title: "YouTube Transcript",
-    model: "Public YouTube captions + local parser",
-    approxSize: "0 MB",
-    summary: "Fetch public YouTube captions by URL/video ID or parse pasted YouTube transcripts offline.",
-    input: "YouTube URL or 11-character video ID, or pasted caption text / file (--paste, --paste-file).",
-    output: "Transcript text, timed cues, video metadata, and optional TXT/JSON/SRT/VTT file.",
-    exampleCli: "tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format srt -o captions.srt --json",
-    jsonSchema: Object.freeze({
-      input: {
-        type: "object",
-        additionalProperties: false,
-        properties: {
-          url: {
-            type: "string",
-            minLength: 1,
-            description: "YouTube video URL or 11-character video ID.",
-          },
-          paste: {
-            type: "string",
-            minLength: 1,
-            description: "Pasted YouTube transcript text to parse locally without network calls.",
-          },
-          pasteFile: {
-            type: "string",
-            minLength: 1,
-            description: "Path to a local file containing pasted YouTube transcript text.",
-          },
-          outputPath: {
-            type: "string",
-            minLength: 1,
-            description: "Optional file path to save the transcript.",
-          },
-          format: {
-            type: "string",
-            enum: ["json", "text", "srt", "vtt"],
-            default: "text",
-            description: "Output transcript format.",
-          },
-          timestamps: {
-            type: "boolean",
-            default: true,
-            description: "Include timestamps in text output.",
-          },
-        },
-      },
-      output: {
-        type: "object",
-        properties: {
-          tool: { type: "string", const: "youtube" },
-          source: { type: "string", enum: ["youtube", "paste"] },
-          videoId: { type: ["string", "null"] },
-          url: { type: ["string", "null"] },
-          title: { type: ["string", "null"] },
-          language: { type: ["string", "null"] },
-          automatic: { type: ["boolean", "null"] },
-          cueCount: { type: "integer" },
-          outputPath: { type: ["string", "null"], description: "Saved file path when outputPath is provided." },
-          text: { type: "string" },
-          plainText: { type: "string" },
-          srt: { type: "string" },
-          vtt: { type: "string" },
-          bytes: { type: ["integer", "null"] },
-          sha256: { type: ["string", "null"] },
-          cues: {
-            type: "array",
-            items: {
-              type: "object",
-              properties: {
-                start: { type: "number" },
-                end: { type: "number" },
-                text: { type: "string" },
-              },
-              required: ["start", "text"],
-            },
-          },
-        },
-        required: ["text"],
       },
     }),
   }),

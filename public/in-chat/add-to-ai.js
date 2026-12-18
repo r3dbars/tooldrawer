@@ -676,6 +676,7 @@ summary::-webkit-details-marker{display:none}
 summary::after{content:"";border:solid currentColor;border-width:0 1.5px 1.5px 0;width:6px;height:6px;transform:rotate(45deg);margin-bottom:3px}
 details[open] summary::after{transform:rotate(225deg);margin-bottom:-3px}
 summary:hover{color:var(--text)}
+.local{font-size:14px;line-height:1.5;color:var(--mid);margin:0 0 12px}
 .commands{display:grid;gap:8px}
 .hosts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 [data-how]{border:1px solid var(--line2);border-radius:14px;background:var(--panel);padding:14px 16px;font-size:14px;line-height:1.5;color:var(--mid)}
@@ -752,9 +753,10 @@ class TdAddToAi extends HTMLElement {
           <div class="url address">${row("url",MCP_URL,"URL")}<div role="status"></div><span class="feedback" aria-live="polite"></span></div>
           <div class="next">${steps("chatgpt","ChatGPT")}${steps("claude","Claude")}</div>
           <p class="private"><b>Keep files private.</b> ${FILE_PRIVACY}</p>
-          <details class="terminal"><summary>${ICON_TERM}Coding agents</summary>
+          <details class="terminal"><summary>${ICON_TERM}Coding agents, personal agents and CLI</summary>
+            <p class="local">Run all six tools on local files from your terminal or agent. For agents that accept a remote MCP server, use the URL above to open panels or get browser links.</p>
             <div class="commands">${AGENT_COMMANDS.map(c => row(c.id,c.cmd,c.name + " command")).join("")}
-            <a class="all" href="${INSTALL_PATH}">All agents and editors${ICON_OUT}</a>
+            <a class="all" href="${INSTALL_PATH}">Terminal, OpenClaw and more editors${ICON_OUT}</a>
             ${link("lmstudio","LM Studio","")}</div>
           </details>
         </section>`;

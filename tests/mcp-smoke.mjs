@@ -1,3 +1,4 @@
+import { websiteApps } from "../src/website.js";
 import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
 import { deepStrictEqual } from "node:assert";
@@ -389,7 +390,7 @@ for (const [route, marker] of [
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
     for (const cli of CLI_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
-    for (const toolName of EXPECTED_TOOLS) {
+    for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "youtube_transcript"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }
     const findCard = page.text.split('class="card"').find(card => card.includes(">find_tool<"));
@@ -412,7 +413,7 @@ console.log(`OpenAI challenge route OK (status ${challengeRes.status})`);
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} }, 1);
 assert(init.serverInfo?.name === "tooldrawer", `serverInfo.name expected tooldrawer, got ${init.serverInfo?.name}`);
 assert(init.serverInfo?.title === "ToolDrawer", `serverInfo.title expected ToolDrawer, got ${init.serverInfo?.title}`);
-assert(init.serverInfo?.version === "0.5.2", `serverInfo.version expected 0.5.2, got ${init.serverInfo?.version}`);
+assert(init.serverInfo?.version === "0.6.0", `serverInfo.version expected 0.6.0, got ${init.serverInfo?.version}`);
 assert(init.serverInfo?.websiteUrl === "https://tooldrawer.app", `serverInfo.websiteUrl mismatch: ${init.serverInfo?.websiteUrl}`);
 assert(Array.isArray(init.serverInfo?.icons) && init.serverInfo.icons.length >= 4, "serverInfo.icons must advertise light and dark icons");
 assert(init.serverInfo.icons.some((i) => i.theme === "light" && i.mimeType === "image/png"), "serverInfo.icons missing light PNG");
@@ -702,12 +703,11 @@ assertUiMeta(home, "open_tool(home)", uiUri);
 assert(home.structuredContent.tab === "home", "full library");
 deepStrictEqual(JSON.parse(home.content[0].text), home.structuredContent);
 assert(home.structuredContent.note.includes("webUrl"), "Explain the fallback when the panel is unavailable");
-assert(home.structuredContent.webUrl === ORIGIN + "/tools", "Open the complete library");
+assert(home.structuredContent.webUrl === ORIGIN + "/tools", "Open the website library");
 const library = await getRoute(new URL(home.structuredContent.webUrl).pathname);
 assert(library.status === 200, "Library fallback must load");
-for (const tab of TABS) {
-  assert(library.text.includes(`href="/${tab}"`), `Library fallback missing /${tab}`);
-}
+deepStrictEqual([...library.text.matchAll(/<a class="tool" href="\/([^"]+)"/g)].map(m => m[1]),
+  Object.keys(websiteApps), "Library fallback lists exactly the homepage tools in order");
 const focused = (method, params) => rpcResponse(method, params, 1, {}, "/mcp/claude");
 const list = (await focused("tools/list")).result.tools.map(tool => tool.name);
 deepStrictEqual(list.sort(), [

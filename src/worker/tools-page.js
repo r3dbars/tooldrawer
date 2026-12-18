@@ -1,34 +1,24 @@
 import { iconLinks, shareImage, shareImageAlt, siteName } from "../brand.js";
-import { websiteApps, websiteIcon } from "../website.js";
+import { websiteIcon } from "../website.js";
 import { siteTools } from "./site-tools.js";
 import * as build from "./html.generated.js";
 
 const escape = value => String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
-const featured = Object.keys(websiteApps);
-const order = tool => featured.includes(tool.id) ? featured.indexOf(tool.id) : featured.length;
-// Built on the first /tools render. The name sort uses ICU collation, whose
-// first use costs several milliseconds of Worker startup on every isolate.
 let parts;
 function pageParts() {
   if (parts) return parts;
-  const tools = siteTools.slice()
-    .sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
-  const cards = tools.map((t, idx) => {
-    const name = t.name;
-    const imgAttrs = idx >= 6 ? ' loading="lazy" decoding="async" fetchpriority="low"' : ' decoding="async"';
-    return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}"><img width="62" height="62" src="${websiteIcon(t.id)}" alt=""${imgAttrs}><div><h2>${escape(name)}</h2><p>${escape(t.tagline)}</p></div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M5 19 18 6M6 6h12v12"/></svg></a>`;
+  const cards = siteTools.map(t => {
+    return `<a class="tool" href="${escape(t.path)}" data-tool="${escape(t.id)}" data-category="${escape(t.category)}"><img width="62" height="62" src="${websiteIcon(t.id)}" alt="" decoding="async"><div><h2>${escape(t.name)}</h2><p>${escape(t.tagline)}</p></div><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M5 19 18 6M6 6h12v12"/></svg></a>`;
   }).join("");
-  const categories = ["All", ...new Set(tools.map(t => t.category))];
   return parts = {
     cards,
     rankCode: String(build.DESIGN?.rank || "").replaceAll("</script", "<\\/script"),
     toolData: JSON.stringify(siteTools).replaceAll("<", "\\u003c"),
-    filters: categories.map(category => `<button type="button" aria-pressed="${category === "All"}">${escape(category)}</button>`).join(""),
   };
 }
 
 export function renderToolsPage(origin) {
-  const { cards, rankCode, toolData, filters } = pageParts();
+  const { cards, rankCode, toolData } = pageParts();
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -36,7 +26,7 @@ export function renderToolsPage(origin) {
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin fetchpriority="high">
 <title>All tools | ToolDrawer</title>
-<meta name="description" content="Browse free tools for audio, images, text and privacy. Pick a tool and open it in your browser.">
+<meta name="description" content="Browse free tools for audio and images. Pick a tool and open it in your browser.">
 <link rel="canonical" href="${escape(origin)}/tools">
 <meta property="og:image" content="${escape(origin)}${shareImage}">
 <meta property="og:image:alt" content="${escape(shareImageAlt)}">
@@ -51,7 +41,7 @@ ${iconLinks}
 <div class="title"><h1>All tools</h1>
 <label hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
 <input type="search" autocomplete="off" placeholder="Search tools" aria-label="Search tools" aria-controls="tools" spellcheck="false"></label></div>
-<div class="filters" role="group" aria-label="Filter tools" hidden>${filters}<output aria-live="polite"></output></div>
+<div class="filters" hidden><output aria-live="polite"></output></div>
 <div id="tools" class="grid">${cards}</div>
 <div id="empty" hidden><p>No matching tools.</p><button type="button">Show all tools</button></div>
 </main>
@@ -62,28 +52,23 @@ ${rankCode}
 const catalog = JSON.parse(document.getElementById('tool-data').textContent);
 const input = document.querySelector('input');
 const filters = document.querySelector('.filters');
-const buttons = [...filters.querySelectorAll('button')];
 const grid = document.getElementById('tools');
 const cards = [...grid.querySelectorAll('.tool')];
 const byId = new Map(cards.map(card => [card.dataset.tool, card]));
 const empty = document.querySelector('#empty');
 const emptyText = empty.querySelector('p');
-function filter(active) {
-  const selected = active || filters.querySelector('[aria-pressed=true]');
-  for (const button of buttons) button.setAttribute('aria-pressed', String(button === selected));
-  const all = selected === buttons[0];
+function filter() {
   const query = input.value.trim();
   let order, suggested = false, limit = null;
   if (query) {
-    const pool = catalog.filter(t => all || t.category === selected.textContent);
-    const found = rank(pool, query, { suggest: true });
+    const found = rank(catalog, query, { suggest: true });
     // A job no tool can finish says so, then shows any related tool.
     limit = found.boundary || null;
     suggested = !!found.suggested;
-    const shown = limit ? pool.filter(t => limit.instead.includes(t.id)) : found;
+    const shown = limit ? catalog.filter(t => limit.instead.includes(t.id)) : found;
     order = shown.map(t => byId.get(t.id)).filter(Boolean);
   } else {
-    order = cards.filter(card => all || card.dataset.category === selected.textContent);
+    order = cards;
   }
   const visible = new Set(order);
   for (const card of cards) card.hidden = !visible.has(card);
@@ -92,9 +77,8 @@ function filter(active) {
   emptyText.textContent = limit ? limit.message : 'No matching tools.';
   filters.querySelector('output').textContent = limit ? limit.message : visible.size + (suggested ? ' suggested' : '') + (visible.size === 1 ? ' tool' : ' tools');
 }
-for (const button of buttons) button.onclick = () => filter(button);
 input.oninput = () => filter();
-empty.querySelector('button').onclick = () => { input.value = ''; filter(buttons[0]); input.focus(); };
+empty.querySelector('button').onclick = () => { input.value = ''; filter(); input.focus(); };
 window.addEventListener('pageshow', () => filter());
 if (location.hash === '#find') {
   let query = '';
@@ -110,9 +94,6 @@ if (location.hash === '#find') {
 }
 input.parentElement.hidden = filters.hidden = false;
 filter();
-window.addEventListener('load', () => {
-  for (const img of grid.querySelectorAll('img[loading="lazy"]')) img.loading = 'eager';
-}, { once: true });
 </script>
 </body></html>`;
 }

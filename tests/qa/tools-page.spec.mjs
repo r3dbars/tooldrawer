@@ -2,7 +2,7 @@ import { test, expect } from "./fixture.mjs";
 import { TOOLS_CATALOG } from "../../src/worker/catalog.js";
 import { websiteApps } from "../../src/website.js";
 
-const live = TOOLS_CATALOG.filter(t => t.status === "live");
+const live = TOOLS_CATALOG.filter(t => t.status === "live" && Object.hasOwn(websiteApps, t.id));
 
 test("@site @mobile all tools is reachable after the demos, from the homepage and from a tool", async ({ page }) => {
   await page.goto("/#show-upscale");
@@ -30,7 +30,7 @@ test("@site @mobile all tools is reachable after the demos, from the homepage an
   await expect(page).toHaveURL("/tools");
 });
 
-test("@site all tools lists every live tool, with flat artwork, working search and category filters", async ({ page }) => {
+test("@site directory lists just the six homepage tools with flat artwork and search", async ({ page }) => {
   await page.goto("/tools");
   const cards = page.locator(".tool:visible");
   await expect(cards).toHaveCount(live.length);
@@ -53,12 +53,8 @@ test("@site all tools lists every live tool, with flat artwork, working search a
     await page.setViewportSize({width, height: 844});
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   }
-  for (const category of new Set(live.map(t => t.category))) {
-    await page.getByRole("button", { name: category, exact: true }).click();
-    expect((await cards.evaluateAll(nodes => nodes.map(n => n.pathname))).sort())
-      .toEqual(live.filter(t => t.category === category).map(t => t.path).sort());
-  }
-  await page.getByRole("button", { name: "All", exact: true }).click();
+  expect(await cards.evaluateAll(nodes => nodes.map(n => n.dataset.tool))).toEqual(Object.keys(websiteApps));
+  await expect(page.getByRole("group", { name: "Filter tools" })).toHaveCount(0);
   const search = page.getByRole("searchbox");
   await search.fill("remove background");
   await expect(page.locator('[href="/cutout"]')).toBeVisible();

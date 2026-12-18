@@ -11,9 +11,9 @@ import { suggestCommand } from "./suggest.mjs";
 const VERSION = (() => {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.5.2";
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.6.0";
   } catch {
-    return "0.5.2";
+    return "0.6.0";
   }
 })();
 
@@ -215,7 +215,7 @@ function mainHelpText() {
     rows,
     "",
     "Utility & Agent Commands:",
-    "  mcp           Start the local stdio MCP server (9 tools)",
+    `  mcp           Start the local stdio MCP server (${LOCAL_TOOLS.length} tools)`,
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
     "  cache         Prepare verified models for offline use, inspect or clear the cache",
@@ -231,6 +231,7 @@ function mainHelpText() {
     "Examples:",
     '  tooldrawer speak "Build passed." -v "warm female" -o done.wav --json',
     "  tooldrawer transcribe meeting.wav --format srt -o meeting.srt --json",
+    "  tooldrawer upscale photo.jpg -o enlarged.png --json",
     "  tooldrawer cutout photo.jpg --bg transparent --trim -o subject.png --json",
     "  tooldrawer clean-audio memo.wav --shorten-pauses -o clean.wav --json",
     "  tooldrawer ocr scan.png --json",
@@ -274,6 +275,19 @@ const COMMAND_HELP = {
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  upscale: [
+    "Usage: tooldrawer upscale <file> [options]",
+    "",
+    "Enlarge a still image up to 3×. Choose up to 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+    "  -o, --out <file>     Save PNG (default <name>-upscaled.png)",
+    "  --width <px>         Export width up to 3× the original (default), preserving aspect ratio",
+    "  --detail <0-100>     Strength of added detail (default 50)",
+    "  --offline            Use only cached model files",
+    "  --json               Print result metadata as JSON",
+    "  -q, --quiet          Suppress progress and print only the output path",
     "  -h, --help           Show this help",
   ].join("\n"),
 
@@ -397,15 +411,14 @@ const COMMAND_HELP = {
   mcp: [
     "Usage: tooldrawer mcp",
     "",
-    "Start ToolDrawer's stdio MCP server exposing 9 local tools:",
-    "  speak, transcribe, cutout, clean_audio, ocr, redact, youtube_transcript,",
-    "  convert_image, image_info",
+    `Start ToolDrawer's stdio MCP server exposing ${LOCAL_TOOLS.length} local tools:`,
+    "  " + LOCAL_TOOLS.map(t => t.mcpName).join(", "),
   ].join("\n"),
 
   list: [
     "Usage: tooldrawer list [--json]",
     "",
-    "List all 9 local commands/MCP tools with model, size, and example invocation.",
+    "List all local commands/MCP tools with model, size, and example invocation.",
   ].join("\n"),
 
   schema: [
@@ -418,7 +431,7 @@ const COMMAND_HELP = {
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
     "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--offline] [--json]",
-    "Prepare one of speak, transcribe, cutout, clean-audio, ocr or redact.",
+    "Prepare one of speak, transcribe, cutout, upscale, clean-audio, ocr or redact.",
     "convert-image and image-info need no download.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
@@ -920,6 +933,56 @@ async function executeCli(argv, io) {
         } else {
           writeOut(cleaned.text ?? cleaned.formatted ?? "");
         }
+        return EXIT_CODES.OK;
+      }
+
+      case "upscale": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            detail: { type: "string" },
+            width: { type: "string" },
+            offline: { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP.upscale);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+
+        if (positionals.length === 0) {
+          throw inputError("Missing image file path.", "Usage: tooldrawer upscale <file>");
+        }
+        if (positionals.length > 1) {
+          throw inputError("Expected a single image file path.", "Quote paths that contain spaces.");
+        }
+
+        const detail = parseFiniteNumber(values.detail, "--detail", { min: 0, max: 100, integer: true });
+        const width = parseFiniteNumber(values.width, "--width", { min: 1, max: 3072, integer: true });
+        const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
+
+        const { upscale } = await import("./tools/upscale.mjs");
+        const result = await upscale({
+          inputPath: positionals[0],
+          outputPath: values.out,
+          width,
+          detail,
+          offline: Boolean(values.offline),
+          signal,
+          onProgress,
+        });
+
+        if (jsonMode) writeOut(JSON.stringify({ ok: true, ...result, ...deliveryFields() }));
+        else if (quiet) writeOut(result.path);
+        else writeOut(`${result.path}\n${result.width}x${result.height} · ${formatBytes(result.bytes)}`);
         return EXIT_CODES.OK;
       }
 

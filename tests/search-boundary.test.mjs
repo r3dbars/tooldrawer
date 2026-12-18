@@ -11,7 +11,7 @@ import { searchBoundary } from "../src/tools/search-boundary.js";
 const mcp = (q) => searchCatalog(q).liveMatches.map((t) => t.id);
 const web = (q) => rank(siteTools, q, { suggest: true }).map((t) => t.id);
 
-// Plain requests from a live search review. Each must put this tool first on both surfaces.
+// Plain requests from a live search review. Each must put this tool first in every catalog that includes it.
 const natural = {
   "clean up a voice memo": "clean-audio",
   "remove background noise from my recording": "clean-audio",
@@ -25,9 +25,10 @@ const natural = {
 };
 
 for (const [query, id] of Object.entries(natural)) {
-  test(`"${query}" ranks ${id} first in find_tool and site search`, () => {
+  test(`"${query}" ranks ${id} first where available`, () => {
     assert.equal(mcp(query)[0], id, `find_tool got [${mcp(query)}]`);
-    assert.equal(web(query)[0], id, `site search got [${web(query)}]`);
+    if (siteTools.some(t => t.id === id)) assert.equal(web(query)[0], id);
+    else assert.ok(!web(query).includes(id));
   });
 }
 

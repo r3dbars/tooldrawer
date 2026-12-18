@@ -6,8 +6,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="color-scheme" content="light dark">
-<title>Install ToolDrawer for your coding agent</title>
-<meta name="description" content="Copy one command to add ToolDrawer's nine local tools to Claude Code, Codex, Gemini CLI, VS Code, Cursor, Windsurf, OpenClaw or your terminal. No account, no API key, no uploads.">
+<title>Install ToolDrawer for your terminal or agent</title>
+<meta name="description" content="Copy one command to add ToolDrawer's ten local tools to Claude Code, Codex, Gemini CLI, VS Code, Cursor, Windsurf, OpenClaw or your terminal. No account, no API key, no uploads.">
 <link rel="canonical" href="https://tooldrawer.app/install">
 <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
@@ -28,10 +28,10 @@
 
 <main id="main">
   <section class="intro" aria-labelledby="title">
-    <h1 id="title">Give your coding agent nine local tools</h1>
-    <p class="lede">Copy one command. Your agent can then speak, transcribe, cut out backgrounds, clean audio, read text from images, redact private details and fetch YouTube captions. Everything runs on your computer.</p>
+    <h1 id="title">Run ToolDrawer from your terminal or agent</h1>
+    <p class="lede">Create voiceovers, transcribe recordings, remove backgrounds, clean up audio, enlarge photos or get YouTube captions. Your files stay on your computer.</p>
     <ul class="facts" aria-label="Release facts">
-      <li><strong>tooldrawer 0.5.2</strong></li>
+      <li><strong>tooldrawer 0.6.0</strong></li>
       <li>Node.js 20.10 or newer</li>
       <li>No account or API key</li>
       <li>ToolDrawer processes files locally</li>
@@ -91,7 +91,7 @@
     }
   }
 }</code></pre></div>
-      <p class="check">Open Copilot Chat in Agent mode. ToolDrawer's nine tools appear in the tools list.</p>
+      <p class="check">Open Copilot Chat in Agent mode. ToolDrawer's ten tools appear in the tools list.</p>
       <p class="tested">Follows VS Code's MCP configuration reference as of December 18, 2026.</p>
     </section>
 
@@ -106,8 +106,8 @@
     }
   }
 }</code></pre></div>
-      <p class="check">Open Cursor Settings, then MCP. <code>tooldrawer-local</code> shows a green dot and nine tools.</p>
-      <p class="tested">Matches the setup published with tooldrawer 0.5.2.</p>
+      <p class="check">Open Cursor Settings, then MCP. <code>tooldrawer-local</code> shows a green dot and ten tools.</p>
+      <p class="tested">Matches the setup published with tooldrawer 0.6.0.</p>
     </section>
 
     <section class="panel" id="windsurf" data-client="Windsurf" aria-labelledby="h-windsurf">
@@ -121,7 +121,7 @@
     }
   }
 }</code></pre></div>
-      <p class="check">Refresh the MCP list in Cascade. <code>tooldrawer-local</code> appears with nine tools.</p>
+      <p class="check">Refresh the MCP list in Cascade. <code>tooldrawer-local</code> appears with ten tools.</p>
       <p class="tested">Follows the Cascade MCP docs as of December 18, 2026.</p>
     </section>
 
@@ -135,27 +135,24 @@
 
     <section class="panel" id="cli" data-client="Terminal" aria-labelledby="h-cli">
       <h3 id="h-cli">Terminal, scripts and other agents</h3>
-      <p>Run any tool directly. This one needs no model download and answers in a few seconds.</p>
-      <div class="code"><pre id="cmd-cli"><code>npx -y tooldrawer redact --text "Email ana@example.com or call 555-019-2834" --json</code></pre></div>
-      <p class="check">The reply includes <code>"redactedText":"Email [redacted] or call [redacted]"</code>.</p>
+      <p>Try YouTube Transcript with a pasted caption. This works offline after installation.</p>
+      <div class="code"><pre id="cmd-cli"><code>npx -y tooldrawer youtube --paste "0:00 The train arrives at nine." --format text</code></pre></div>
+      <p class="check">Look for <samp>[00:00] The train arrives at nine.</samp></p>
       <p>For any other MCP client, register this stdio command:</p>
       <div class="code"><pre id="cmd-stdio"><code>npx -y tooldrawer mcp</code></pre></div>
-      <p class="tested">Tested with tooldrawer 0.5.2 on Node.js 26 on December 18, 2026.</p>
+      <p class="tested">Image Upscaler requires tooldrawer 0.6.0 or later.</p>
     </section>
   </section>
 
   <section class="step" aria-labelledby="step-2">
     <h2 id="step-2"><span class="num" aria-hidden="true">2</span>Get your first result</h2>
     <p>Restart your agent if it was open. Then ask it:</p>
-    <div class="code"><pre id="ask-redact"><code>Use ToolDrawer to redact "Email ana@example.com or call 555-019-2834".</code></pre></div>
-    <p class="check">You should see <samp>Email [redacted] or call [redacted]</samp>. No model download is needed.</p>
-    <p>Then try a tool that writes a file:</p>
     <div class="code"><pre id="ask-speak"><code>Use ToolDrawer to say "Hello from ToolDrawer." and save it as hello.wav.</code></pre></div>
     <p class="check">The first run downloads the 35 MB voice model once and checks its SHA-256. Play <code>hello.wav</code> to hear it.</p>
   </section>
 
   <section class="step" aria-labelledby="step-3">
-    <h2 id="step-3"><span class="num" aria-hidden="true">3</span>What your agent can use</h2>
+    <h2 id="step-3"><span class="num" aria-hidden="true">3</span>Choose a tool</h2>
     <div class="table-wrap" tabindex="0" role="region" aria-labelledby="step-3">
       <table>
         <thead>
@@ -166,15 +163,12 @@
           <tr><th scope="row">Speech to Text</th><td><code>transcribe</code></td><td><code>transcribe</code></td><td>21 MB</td></tr>
           <tr><th scope="row">Background Remover</th><td><code>cutout</code></td><td><code>cutout</code></td><td>30 MB</td></tr>
           <tr><th scope="row">Audio Enhancer</th><td><code>clean_<wbr>audio</code></td><td><code>clean-audio</code></td><td>None</td></tr>
-          <tr><th scope="row">Read Text (OCR)</th><td><code>ocr</code></td><td><code>ocr</code></td><td>3 MB</td></tr>
-          <tr><th scope="row">Redact</th><td><code>redact</code></td><td><code>redact</code></td><td>3 MB for images, none for text</td></tr>
+          <tr><th scope="row">Image Upscaler</th><td><code>upscale</code></td><td><code>upscale</code></td><td>240 KB</td></tr>
           <tr><th scope="row">YouTube Transcript</th><td><code>youtube_<wbr>transcript</code></td><td><code>youtube</code></td><td>None</td></tr>
-          <tr><th scope="row">Convert Image</th><td><code>convert_<wbr>image</code></td><td><code>convert-<wbr>image</code></td><td>None</td></tr>
-          <tr><th scope="row">Image Info</th><td><code>image_<wbr>info</code></td><td><code>image-<wbr>info</code></td><td>None</td></tr>
         </tbody>
       </table>
     </div>
-    <p class="note">Models download once to <code>~/.cache/tooldrawer</code>. YouTube links request public captions. Optional usage reporting is off by default. Run <code>npx -y tooldrawer list --json</code> to see every tool and its options.</p>
+    <p class="note">Image Upscaler gets its model from Hugging Face. Models download once to <code>~/.cache/tooldrawer</code>. YouTube links request public captions. Optional usage reporting is off by default. Run <code>npx -y tooldrawer list --json</code> to see every tool and its options.</p>
   </section>
 
   <section class="step" id="chat-apps" aria-labelledby="chat-title">

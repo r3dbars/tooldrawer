@@ -12,14 +12,12 @@ const expected = {
   "remove background": ["cutout"],
   "clean up audio": ["clean-audio"],
   "make my photo bigger": ["upscale"],
-  spreadsheet: ["spreadsheet"],
-  redact: ["redact"],
   voiceover: ["voice"],
-  captions: ["caption", "transcribe", "youtube"],
+  captions: ["transcribe", "youtube"],
   "remove noise": ["clean-audio"],
   upscale: ["upscale"],
   transcirbe: ["transcribe"],
-  spreadsheeet: ["spreadsheet"],
+  "youtube transcript": ["youtube"],
 };
 
 for (const [query, top] of Object.entries(expected)) {

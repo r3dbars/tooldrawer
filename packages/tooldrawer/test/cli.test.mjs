@@ -103,6 +103,7 @@ describe("tooldrawer CLI contract", () => {
       "speak",
       "transcribe",
       "cutout",
+      "upscale",
       "clean-audio",
       "ocr",
       "redact",
@@ -133,7 +134,7 @@ describe("tooldrawer CLI contract", () => {
     const data = parseCleanJsonStdout(res.stdout, "list --json");
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
-    assert.ok(data.tools.length >= 9, `expected at least 9 tools, got ${data.tools.length}`);
+    assert.ok(data.tools.length >= 10, `expected at least 10 tools, got ${data.tools.length}`);
 
     const names = new Set(
       data.tools.flatMap((t) =>
@@ -142,7 +143,7 @@ describe("tooldrawer CLI contract", () => {
           : [t.id, t.cliName, t.mcpName, t.name, t.command].filter(Boolean),
       ),
     );
-    for (const expected of ["speak", "transcribe", "cutout", "clean-audio", "ocr", "redact", "youtube", "convert-image", "image-info"]) {
+    for (const expected of ["speak", "transcribe", "upscale", "cutout", "clean-audio", "ocr", "redact", "youtube", "convert-image", "image-info"]) {
       assert.ok(names.has(expected), `list --json should include "${expected}"`);
     }
   });
@@ -152,7 +153,7 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(allRes.code, 0, allRes.stderr);
     const allSchema = parseCleanJsonStdout(allRes.stdout, "schema");
     const allSerialized = JSON.stringify(allSchema);
-    for (const tool of ["speak", "transcribe", "cutout", "ocr", "redact", "youtube", "convert-image", "image-info"]) {
+    for (const tool of ["speak", "transcribe", "upscale", "cutout", "ocr", "redact", "youtube", "convert-image", "image-info"]) {
       assert.ok(allSerialized.includes(tool), `schema should include "${tool}"`);
     }
 
@@ -193,6 +194,8 @@ describe("tooldrawer CLI contract", () => {
     const cases = [
       { label: "unknown command", args: ["definitely-not-a-command", "--json"] },
       { label: "speak missing text", args: ["speak", "--json"] },
+      { label: "invalid detail", args: ["upscale", "photo.png", "--detail", "101", "--json"] },
+      { label: "invalid width", args: ["upscale", "photo.png", "--width", "10.5", "--json"] },
       { label: "invalid chunk duration", args: ["transcribe", "audio.wav", "--chunk-sec", "31", "--json"] },
       { label: "invalid cache target", args: ["cache", "prepare", "bad", "--json"] },
       { label: "transcribe missing file", args: ["transcribe", "--json"] },
@@ -231,6 +234,7 @@ describe("tooldrawer CLI contract", () => {
       ["transcibe", "transcribe"],
       ["background-remover", "cutout"],
       ["remove-bg", "cutout"],
+      ["image-upscaler", "upscale"],
       ["audio-enhancer", "clean-audio"],
       ["extract", "ocr"],
       ["youtube-transcript", "youtube"],
@@ -278,7 +282,7 @@ describe("tooldrawer CLI contract", () => {
 
   it("accepts --offline on every tool command", async () => {
     const missing = path.join(tmpDir, "missing-input.bin");
-    for (const command of ["transcribe", "cutout", "clean-audio", "ocr", "redact", "convert-image", "image-info"]) {
+    for (const command of ["transcribe", "upscale", "cutout", "clean-audio", "ocr", "redact", "convert-image", "image-info"]) {
       const res = await runCli([command, missing, "--offline", "--json"]);
       const payload = assertValidJsonError(res, `${command} --offline`);
       assert.match(payload.error.message, /not found/i, `${command}: --offline must parse, then fail on the file`);

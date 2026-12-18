@@ -7,7 +7,7 @@ Per-host acceptance and the Claude and ChatGPT portals are in [directory submiss
 ## Release verification
 
 - Check [production health](https://tooldrawer.app/health), the [install page](https://tooldrawer.app/install), and the [server card](https://tooldrawer.app/mcp/server-card) after publishing.
-- npm 0.5.0 provides nine tools. Use Node 20.10 or newer. The 0.5.0 package metadata understates the minimum by one minor version.
+- npm 0.6.0 provides ten tools. Use Node 20.10 or newer. The 0.5.0 package metadata understates the minimum by one minor version.
 - The public source is [r3dbars/tooldrawer](https://github.com/r3dbars/tooldrawer), a mirror of the released commit. Development stays in the private `r3dbars/tooldrawer-dev`.
 - Verify the registry after publishing. Claude and ChatGPT require separate submissions and account verification.
 
@@ -27,7 +27,7 @@ Use the same name and links everywhere. Fit each field to its limit. Run `node -
 >
 > Files you choose in a ToolDrawer panel are processed on your device. Models download once on first use. Your chat provider receives what you type in chat, and ToolDrawer's server receives tool arguments such as text sent for narration. No ToolDrawer account, API key or subscription is required.
 >
-> Use the hosted connector at `https://tooldrawer.app/mcp`, the web app at `https://tooldrawer.app`, or run nine tools on local files with `npx -y tooldrawer`.
+> Use the hosted connector at `https://tooldrawer.app/mcp`, the web app at `https://tooldrawer.app`, or run ten tools on local files with `npx -y tooldrawer`.
 
 **Links** · [Install](https://tooldrawer.app/install) · [Website](https://tooldrawer.app/) · [Guide](https://tooldrawer.app/docs) · [Support](https://tooldrawer.app/support) · hello@tooldrawer.app · [Privacy](https://tooldrawer.app/privacy) · [Terms](https://tooldrawer.app/terms) · [npm](https://www.npmjs.com/package/tooldrawer)
 

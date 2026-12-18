@@ -1,0 +1,69 @@
+import { stat } from "node:fs/promises";
+import ort from "onnxruntime-node";
+import sharp from "sharp";
+import { fetchAsset } from "../core/assets.mjs";
+import { inputError } from "../core/errors.mjs";
+import { atomicWriteFile, ensureReadableFile, resolveOutputPath, sha256 } from "../core/io.mjs";
+import { PREPARE_TARGETS } from "../core/prepare.mjs";
+import { upscaleTiles } from "../shared/upscale-tiles.js";
+
+async function readImage(path) {
+  if ((await stat(path)).size > 12e6) throw inputError("Choose an image up to 12 MB.");
+  const invalid = () => inputError("Choose a single still image up to 1,024 pixels per side and 600,000 pixels total.");
+  const image = sharp(path, { limitInputPixels: 600000, failOn: "error" });
+  const meta = await image.metadata().catch(() => { throw invalid(); });
+  if (meta.pages > 1 || Math.max(meta.width, meta.height) > 1024 ||
+      !["jpeg", "png", "webp", "tiff", "heif", "gif"].includes(meta.format)) throw invalid();
+  const { data, info } = await image.autoOrient().toColourspace("srgb").ensureAlpha().raw()
+    .toBuffer({ resolveWithObject: true }).catch(() => { throw invalid(); });
+  // Canvas discards hidden color. Keep it out of neighboring detail here too.
+  for (let k = 0; k < data.length; k += 4) if (!data[k + 3]) data.fill(0, k, k + 3);
+  return { rgb: data, width: info.width, height: info.height };
+}
+
+export async function upscale({
+  inputPath, outputPath, width, detail = 50, offline = false, signal, onProgress,
+} = {}) {
+  signal?.throwIfAborted();
+  if (!Number.isInteger(detail) || detail < 0 || detail > 100) throw inputError("Detail must be an integer from 0 to 100.");
+  const input = await ensureReadableFile(inputPath);
+  const path = resolveOutputPath(input, outputPath, "png", "-upscaled");
+  if (path === input || !/\.png$/i.test(path)) throw inputError("Choose a separate .png output file.");
+  const source = await readImage(input);
+  const w = source.width * 3, h = source.height * 3;
+  if (width === undefined) width = w;
+  if (!Number.isInteger(width) || width < 1 || width > w) throw inputError(`Width must be an integer from 1 to ${w}.`);
+  const height = Math.max(1, Math.round(width * h / w));
+  const [key, file] = PREPARE_TARGETS.upscale;
+  const asset = await fetchAsset(key, file, { offline, onProgress, signal });
+  signal?.throwIfAborted();
+  const session = await ort.InferenceSession.create(asset.bytes, { executionProviders: ["cpu"], logSeverityLevel: 3 });
+  let luma;
+  try {
+    luma = await upscaleTiles(source, ort, session, (tile, total) => {
+      signal?.throwIfAborted();
+      onProgress?.({ stage: "inference", message: "Enlarging image", progress: (tile - 1) / total });
+    });
+  } finally {
+    await session.release();
+  }
+  signal?.throwIfAborted();
+  const base = await sharp(source.rgb, { raw: { width: source.width, height: source.height, channels: 4 } })
+    .resize(w, h, { fit: "fill" }).raw().toBuffer();
+  const rgba = new Uint8ClampedArray(base.buffer, base.byteOffset, base.byteLength);
+  // Match the panel's Detail slider. Preserve interpolated color and alpha.
+  const strength = detail / 100;
+  for (let i = 0, k = 0; i < luma.length; i++, k += 4) {
+    const y = 0.299 * rgba[k] + 0.587 * rgba[k + 1] + 0.114 * rgba[k + 2];
+    const delta = (luma[i] - y) * rgba[k + 3] / 255 * strength;
+    rgba[k] += delta;
+    rgba[k + 1] += delta;
+    rgba[k + 2] += delta;
+  }
+  const image = sharp(base, { raw: { width: w, height: h, channels: 4 } });
+  if (width !== w) image.resize(width, height, { fit: "fill" });
+  const png = await image.png().toBuffer();
+  signal?.throwIfAborted();
+  await atomicWriteFile(path, png);
+  return { tool: "upscale", inputPath: input, path, width, height, detail, bytes: png.length, sha256: sha256(png) };
+}

@@ -54,11 +54,12 @@ test("@e2e website: narrow menu, chapter navigation and footer", async ({ page }
   await page.locator(".peg-hint").click();
   // Keep the homepage alive until the click report reaches the local collector.
   await page.route("**/tools", async route => {
-    await reported("atelier.menu", "atelier.nav_privacy", "atelier.all_tools", "atelier.pip",
+    await reported("atelier.menu", "atelier.nav_privacy", "atelier.nav_tools", "atelier.pip",
       "atelier.footer_compare", "atelier.footer_wave");
     await route.continue();
   }, { times: 1 });
-  await page.getByRole("link", { name: "Browse all tools", exact: true }).click();
+  await page.locator(".menu-btn").click();
+  await page.locator('[data-td-control="atelier.nav_tools"]').click();
   await expect(page).toHaveURL(/\/tools$/);
   await expect(page.getByRole("searchbox")).toBeVisible();
 });

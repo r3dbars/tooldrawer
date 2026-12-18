@@ -15,9 +15,9 @@ const MAX_TAKES = 32;
 const DEFAULT_VERSION = (() => {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.5.2";
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.6.0";
   } catch {
-    return "0.5.2";
+    return "0.6.0";
   }
 })();
 
@@ -229,7 +229,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }
   }
 
-  // 1. speak (Kokoro-82M local English TTS with takeId revision reuse)
+  // speak (Kokoro-82M local English TTS with takeId revision reuse)
   server.registerTool(
     "speak",
     {
@@ -365,7 +365,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }),
   );
 
-  // 2. transcribe (Moonshine-Tiny local English STT)
+  // transcribe (Moonshine-Tiny local English STT)
   server.registerTool(
     "transcribe",
     {
@@ -417,7 +417,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }),
   );
 
-  // 3. cutout (OR-MBG local background removal)
+  // cutout (OR-MBG local background removal)
   server.registerTool(
     "cutout",
     {
@@ -477,7 +477,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }),
   );
 
-  // 4. clean_audio (RNNoise WASM denoising + optional pause shortening)
+  // clean_audio (RNNoise WASM denoising + optional pause shortening)
   server.registerTool(
     "clean_audio",
     {
@@ -531,7 +531,88 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }),
   );
 
-  // 5. ocr (Tesseract 4 English text extraction)
+  // upscale (Super Resolution 10)
+  server.registerTool(
+    "upscale",
+    {
+      title: "Image Upscaler",
+      description: "Enlarge a small local image up to 3× and save a PNG with transparency. Maximum 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+      inputSchema: z.strictObject({
+        inputPath: z.string().trim().min(1).describe("Path to a local still image."),
+        outputPath: z.string().trim().min(1).optional().describe("Destination PNG. Defaults to <name>-upscaled.png."),
+        width: z.number().int().min(1).max(3072).optional().describe("Width in pixels, up to 3× the original (default)."),
+        detail: z.number().int().min(0).max(100).optional().describe("Strength of added detail (default 50)."),
+        offline: z.boolean().optional().describe("Use only cached model files."),
+      }),
+      annotations: WRITE_LOCAL_ANNOTATIONS,
+    },
+    measured("upscale", async (args, { signal }) => {
+      const { upscale } = await import("./tools/upscale.mjs");
+      return enqueueInference(async () => toolReply(await upscale({ ...args, signal }), "image/png"), signal);
+    }),
+  );
+
+  // youtube_transcript (Public YouTube captions or offline pasted caption parsing)
+  server.registerTool(
+    "youtube_transcript",
+    {
+      title: "YouTube Transcript",
+      description:
+        "Fetch public captions for a YouTube URL or 11-character video ID, or parse pasted YouTube transcript text offline. Supports text, json, srt, and vtt output.",
+      inputSchema: z.strictObject({
+        url: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("YouTube video URL or 11-character video ID. Makes a direct public caption lookup."),
+        paste: z
+          .string()
+          .min(1)
+          .optional()
+          .describe("Pasted YouTube transcript text to parse locally without network requests."),
+        pasteFile: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Path to a local file containing pasted YouTube transcript text."),
+        outputPath: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Optional output file path to write the transcript."),
+        format: z
+          .enum(["json", "text", "srt", "vtt"])
+          .optional()
+          .describe("Output format: text (default), json, srt, or vtt."),
+        timestamps: z
+          .boolean()
+          .optional()
+          .describe("Include timestamps in text output (default true)."),
+      }),
+      annotations: READ_NETWORK_ANNOTATIONS,
+    },
+    measured("youtube", async (args, { signal }) => {
+      if (!args.url && !args.paste && !args.pasteFile) {
+        throw inputError("Provide a YouTube url/video ID, paste text, or pasteFile path.");
+      }
+      const { youtubeTranscript } = await import("./tools/youtube.mjs");
+      const result = await youtubeTranscript({
+        url: args.url,
+        paste: args.paste,
+        pasteFile: args.pasteFile,
+        outputPath: args.outputPath,
+        format: args.format,
+        timestamps: args.timestamps,
+        signal,
+      });
+      return await toolReply(result, mimeForTranscriptFormat(args.format));
+    }),
+  );
+
+  // ocr (Tesseract 4 English text extraction)
   server.registerTool(
     "ocr",
     {
@@ -571,7 +652,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }),
   );
 
-  // 6. redact (Local PII detection + text or flattened image/PDF redaction)
+  // redact (Local PII detection + text or flattened image/PDF redaction)
   server.registerTool(
     "redact",
     {
@@ -646,67 +727,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }),
   );
 
-  // 7. youtube_transcript (Public YouTube captions or offline pasted caption parsing)
-  server.registerTool(
-    "youtube_transcript",
-    {
-      title: "YouTube Transcript",
-      description:
-        "Fetch public captions for a YouTube URL or 11-character video ID, or parse pasted YouTube transcript text offline. Supports text, json, srt, and vtt output.",
-      inputSchema: z.strictObject({
-        url: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("YouTube video URL or 11-character video ID. Makes a direct public caption lookup."),
-        paste: z
-          .string()
-          .min(1)
-          .optional()
-          .describe("Pasted YouTube transcript text to parse locally without network requests."),
-        pasteFile: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Path to a local file containing pasted YouTube transcript text."),
-        outputPath: z
-          .string()
-          .trim()
-          .min(1)
-          .optional()
-          .describe("Optional output file path to write the transcript."),
-        format: z
-          .enum(["json", "text", "srt", "vtt"])
-          .optional()
-          .describe("Output format: text (default), json, srt, or vtt."),
-        timestamps: z
-          .boolean()
-          .optional()
-          .describe("Include timestamps in text output (default true)."),
-      }),
-      annotations: READ_NETWORK_ANNOTATIONS,
-    },
-    measured("youtube", async (args, { signal }) => {
-      if (!args.url && !args.paste && !args.pasteFile) {
-        throw inputError("Provide a YouTube url/video ID, paste text, or pasteFile path.");
-      }
-      const { youtubeTranscript } = await import("./tools/youtube.mjs");
-      const result = await youtubeTranscript({
-        url: args.url,
-        paste: args.paste,
-        pasteFile: args.pasteFile,
-        outputPath: args.outputPath,
-        format: args.format,
-        timestamps: args.timestamps,
-        signal,
-      });
-      return await toolReply(result, mimeForTranscriptFormat(args.format));
-    }),
-  );
-
-  // 8. convert_image (sharp: convert, resize, remove metadata into a new file)
+  // convert_image (sharp: convert, resize, remove metadata into a new file)
   server.registerTool(
     "convert_image",
     {
@@ -755,7 +776,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     }),
   );
 
-  // 9. image_info (sharp: format, size and which private metadata an image carries)
+  // image_info (sharp: format, size and which private metadata an image carries)
   server.registerTool(
     "image_info",
     {

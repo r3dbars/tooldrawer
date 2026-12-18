@@ -33,7 +33,7 @@
 //
 // Exit codes: 0 all checks passed, 1 a check failed, 2 bad arguments.
 // No publishing, no secrets: the only network use is `npm install` and the
-// public model mirror.
+// public model sources.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { appendFile, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
@@ -484,7 +484,7 @@ async function main() {
       `const main = await import(${JSON.stringify(packedPkg.name)});`,
       `const mcp = await import(${JSON.stringify(packedPkg.name + "/mcp")});`,
       `const cli = await import(${JSON.stringify(packedPkg.name + "/cli")});`,
-      "const fns = ['runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
+      "const fns = ['upscale','runCli','createMcpServer','prepareCache','listCache','clearCache'].filter((k) => typeof main[k] !== 'function');",
       "if (fns.length) throw new Error('missing exports: ' + fns.join(', '));",
       "if (typeof mcp.startMcpServer !== 'function' || typeof cli.runCli !== 'function') throw new Error('subpath exports are incomplete');",
       "console.log(JSON.stringify({ tools: main.LOCAL_TOOLS.length }));",
@@ -591,10 +591,23 @@ async function main() {
     const cacheStatus = await check("models", "every cached file matches its SHA-256", verifyCache, { critical: true });
     report.package.cache = { files: cacheStatus.fileCount, bytes: cacheStatus.totalBytes };
 
-    await check("models", "downloads contact only the model mirror", async () => {
-      const hosts = new Set((await readNetLog(netLog)).filter((e) => e.mode === "observe").map((e) => hostOf(e.target)).filter(Boolean));
+    await check("models", "downloads contact only pinned model hosts", async () => {
+      const log = (await readNetLog(netLog)).filter(e => e.mode === "observe");
+      // Only the upscaler has no mirror. Allow its pinned fetch and CDN redirect
+      // for that process alone. All other downloads still require the mirror.
+      const origins = JSON.parse(await readFile(path.join(dirs.project, "node_modules/tooldrawer/src/core/origin-models.json"), "utf8"));
+      const model = origins["super-resolution-10"];
+      const url = `https://huggingface.co/${model.repo}/resolve/${model.revision}/super-resolution-10.onnx`;
+      const upstream = new Set(log.filter(e => e.kind === "fetch" && e.target === url).map(e => e.pid));
+      const hosts = new Set(log.map(e => hostOf(e.target)).filter(Boolean));
       report.network.observed = [...hosts];
-      const unexpected = [...hosts].filter((host) => !allowedHosts.has(host));
+      const unexpected = log.filter(e => {
+        const host = hostOf(e.target);
+        if (allowedHosts.has(host)) return false;
+        if (!upstream.has(e.pid)) return true;
+        if (e.kind === "fetch") return e.target !== url;
+        return host !== "huggingface.co" && !host.endsWith(".cdn.hf.co");
+      }).map(e => hostOf(e.target));
       if (unexpected.length) throw new Error(`Unexpected hosts: ${unexpected.join(", ")}. Allowed: ${[...allowedHosts].join(", ")}.`);
       return [...hosts];
     });

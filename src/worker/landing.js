@@ -6,7 +6,8 @@ import { websiteApps, websiteIcon } from "../website.js";
 import { hero, navigation, shortcuts, welcome } from "./showcase.js";
 import { STORY_HTML, HOME_VERSION } from "./html.generated.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, wordmarkSvg } from "../brand.js";
-import { BRAND, TOOLS_CATALOG } from "./catalog.js";
+import { BRAND } from "./catalog.js";
+import { websiteCatalog } from "./site-tools.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
@@ -296,11 +297,9 @@ html.is-dragging .drop-veil{display:grid}
 
 // ---------- Static fragments (computed once at module load) ----------
 
-const LIVE_TOOLS = Object.entries(websiteApps).map(([id, name]) => {
-  const tool = TOOLS_CATALOG.find(t => t.id === id && t.status === "live");
-  if (!tool) throw new Error("Missing website app " + id);
-  return { ...tool, name, tags: [...tool.tags, tool.name] };
-});
+const LIVE_TOOLS = websiteCatalog.map(tool => ({
+  ...tool, name: websiteApps[tool.id], tags: [...tool.tags, tool.name],
+}));
 const DEEP_LINKS = deepLinks(HOSTED_MCP_URL);
 
 const TITLE = "ToolDrawer | Free AI tools for audio and images";
@@ -581,7 +580,7 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
 
 // The homepage's <td-add-to-ai> without JavaScript: the same four parts in the same order.
 const noScriptSteps = host => `<ol>${SETUP[host].steps.map(step => `<li>${esc(step)}</li>`).join("")}</ol><p>${esc(SETUP[host].phone)} ${esc(SETUP[host].limits)}</p>`;
-export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p><a href="${esc(SETUP.chatgpt.href)}">Add to ChatGPT</a> · <a href="${esc(SETUP.claude.href)}">Add to Claude</a></p><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>ChatGPT</h3>${noScriptSteps("chatgpt")}<h3>Claude</h3>${noScriptSteps("claude")}<p><b>Keep files private.</b> ${esc(FILE_PRIVACY)}</p><h3>Coding agents</h3><ul>${AGENT_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${INSTALL_PATH}">All agents and editors</a></li><li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
+export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p><a href="${esc(SETUP.chatgpt.href)}">Add to ChatGPT</a> · <a href="${esc(SETUP.claude.href)}">Add to Claude</a></p><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>ChatGPT</h3>${noScriptSteps("chatgpt")}<h3>Claude</h3>${noScriptSteps("claude")}<p><b>Keep files private.</b> ${esc(FILE_PRIVACY)}</p><h3>Coding agents, personal agents and CLI</h3><p>Run all six tools on local files from your terminal or agent.</p><ul>${AGENT_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${INSTALL_PATH}">All agents and editors</a></li><li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
 
 const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
   </div>

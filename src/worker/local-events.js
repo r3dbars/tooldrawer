@@ -3,7 +3,7 @@ import { ERROR_CODES, FALLBACK_REASONS } from "../telemetry/vocab.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 
 const labels = {
-  tool: ["speak","transcribe","cutout","clean-audio","ocr","redact","youtube","convert-image","image-info"],
+  tool: ["speak","transcribe","upscale","cutout","clean-audio","ocr","redact","youtube","convert-image","image-info"],
   os: ["linux","darwin","win32","other"],
   surface: ["cli","stdio"],
   agent: ["terminal","claude-code","claude","codex","cursor","gemini","vscode","windsurf","openclaw","t3","other"],

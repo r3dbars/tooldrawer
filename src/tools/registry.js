@@ -1,5 +1,5 @@
 import { websiteApps } from "../website.js";
-import { inEdition } from "../edition.js";
+import { inEdition, directoryBuild } from "../edition.js";
 import { DRAWERS, FORMER_NAMES } from "./drawers.js";
 import { intentFor } from "./intent.js";
 import { mountDrawer } from "./studio.js";
@@ -97,6 +97,10 @@ if (typeof __SITE_BUILD__ !== "undefined") {
 export function toolById(id) {
   return TOOL_REGISTRY.find((t) => t.id === id) || null;
 }
+
+// The regular chat panel and site start with the same six. The separate
+// directory edition has its own allowlist and cannot offer the same set.
+export const startingTools = directoryBuild ? TOOL_REGISTRY : Object.keys(websiteApps).map(toolById);
 
 export function toolByPath(pathname) {
   const clean = String(pathname || "/").replace(/\/+$/, "").toLowerCase();

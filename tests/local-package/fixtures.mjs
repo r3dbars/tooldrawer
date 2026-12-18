@@ -31,11 +31,12 @@ import {
   upsample2x,
 } from "./checks.mjs";
 
-// The seven tools every release must keep. More may be added.
+// The tools every release must keep. More may be added.
 export const REQUIRED_TOOLS = Object.freeze([
   "speak",
   "transcribe",
   "cutout",
+  "upscale",
   "clean_audio",
   "ocr",
   "redact",
@@ -135,6 +136,14 @@ function invoicePdf(ctx) {
 async function rgba(ctx, bytes) {
   const { data, info } = await ctx.sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   return { info, at: (x, y) => [...data.subarray((y * info.width + x) * 4, (y * info.width + x) * 4 + 4)] };
+}
+
+async function assertEnlargedMug(ctx, bytes, width) {
+  const img = await rgba(ctx, bytes);
+  assert.equal(img.info.width, width);
+  assert.equal(img.info.height, width);
+  assert.ok(img.at(10, 10)[0] > 230, "Light backdrop was lost");
+  assert.ok(img.at(width / 2, width / 2)[0] < 80, "Dark mug was lost");
 }
 
 async function assertCutout(ctx, bytes) {
@@ -326,6 +335,27 @@ export const FIXTURES = Object.freeze([
       assert.equal(wav.sampleRate, 48000);
       assert.ok(wav.sampleCount < samples.length);
       assertResourceLink(reply, "audio/wav");
+    },
+  },
+  {
+    cliName: "upscale",
+    mcpName: "upscale",
+    offlineMiss: async (ctx) => ["upscale", await mugPng(ctx), "--offline", "--json"],
+    async cli(ctx) {
+      const out = path.join(ctx.dir, "enlarged.png");
+      const { json } = await ctx.cli(["upscale", await mugPng(ctx), "-o", out, "--offline", "--json"]);
+      assert.equal(json.tool, "upscale");
+      assert.equal(json.detail, 50);
+      await assertEnlargedMug(ctx, await readWritten(json, out), 1536);
+    },
+    async mcp(ctx) {
+      const out = path.join(ctx.dir, "mcp-enlarged.png");
+      const reply = await ctx.mcp("upscale", {
+        inputPath: await mugPng(ctx), outputPath: out, width: 768, detail: 75, offline: true,
+      });
+      assert.equal(reply.data.detail, 75);
+      await assertEnlargedMug(ctx, await readWritten(reply.data, out), 768);
+      assertResourceLink(reply, "image/png");
     },
   },
   {

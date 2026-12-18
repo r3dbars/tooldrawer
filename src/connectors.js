@@ -87,6 +87,7 @@ export const LOCAL_CLI_EXAMPLES = Object.freeze({
   transcribe: "npx -y tooldrawer transcribe ./recording.wav --format srt --json",
   cutout: "npx -y tooldrawer cutout ./photo.png -o cutout.png --json",
   "clean-audio": "npx -y tooldrawer clean-audio ./noisy.wav -o clean.wav --json",
+  upscale: "npx -y tooldrawer upscale ./photo.png -o enlarged.png --json",
   extract: "npx -y tooldrawer ocr ./screenshot.png --json",
   redact: "npx -y tooldrawer redact ./screenshot.png -o redacted.png --json",
   youtube: 'npx -y tooldrawer youtube "https://www.youtube.com/watch?v=VIDEO_ID" --json',
@@ -107,6 +108,8 @@ export function firstRun(host, tool, { mention = true } = {}) {
   if (tool.id === "voice")
     return prefix + "Ask “Open ToolDrawer Text to Speech to make a voiceover.” Choose a sample and press Play. Select WAV to save the audio.";
   const action = {
+    upscale: "Choose a small image, compare Original and Enhanced, then choose Save PNG.",
+    youtube: "Paste a public YouTube link or copied captions, then save the transcript.",
     cutout: "Try a sample, then choose Save transparent PNG.",
     spreadsheet: "Select receipts together, check the totals, then choose Save CSV.",
     caption: "Try a sample, edit a line, then choose Save SRT.",

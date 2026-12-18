@@ -1,3 +1,4 @@
+import { upscaleTiles } from "./upscale-tiles.js";
 import { installDelivery } from "./delivery.js";
 import { decodeKokoroCompact } from "./kokoro-compact.js";
 
@@ -8,6 +9,7 @@ const DELIVERED = { erase: "migan" };
 
 // The worker program for a compact tool. models is the loaded manifest, or null.
 export function compactScript(type, models) {
+  if (type === "upscale") return `(${compactWorker.toString()})(null, ${upscaleTiles.toString()});`;
   const key = DELIVERED[type], entry = key && models?.[key];
   if (!entry) return "(" + compactWorker.toString() + ")()";
   const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
@@ -21,7 +23,7 @@ export function compactScript(type, models) {
 // A worker serves one model. It keeps the session for later jobs of its tool,
 // and a prepare message loads only weights already in Cache Storage.
 // delivered lists the files that installDelivery serves for this worker.
-export function compactWorker(delivered) {
+export function compactWorker(delivered, enlargeTiles) {
   let loaded;
   self.onmessage = async ({ data }) => {
     if (!data) return;
@@ -127,33 +129,8 @@ export function compactWorker(delivered) {
       stage = "model_infer";
       const { ort, session, tokenizer, labels } = model;
       if (type === "upscale") {
-        // The graph fixes the input at 224 square. Replicate the outer edge
-        // and discard a halo wider than the CNN receptive radius on every tile.
-        const { width, height, rgb } = input;
-        const halo = 8, step = 224 - 2 * halo;
-        const tile = new Float32Array(224 * 224);
-        const result = new Uint8ClampedArray(width * height * 9);
-        const total = Math.ceil(width / step) * Math.ceil(height / step);
-        let done = 0;
-        for (let y = 0; y < height; y += step) {
-          for (let x = 0; x < width; x += step) {
-            tell("Enlarging · " + (done + 1) + " of " + total, done++ / total);
-            for (let j = 0; j < 224; j++) {
-              const row = Math.min(height - 1, Math.max(0, y + j - halo)) * width;
-              for (let i = 0; i < 224; i++) {
-                const k = 4 * (row + Math.min(width - 1, Math.max(0, x + i - halo)));
-                tile[j * 224 + i] = (0.299 * rgb[k] + 0.587 * rgb[k + 1] + 0.114 * rgb[k + 2]) / 255;
-              }
-            }
-            const { output } = await session.run({ input: new ort.Tensor("float32", tile, [1, 1, 224, 224]) });
-            for (let j = 0; j < 3 * Math.min(step, height - y); j++) {
-              const start = (j + halo * 3) * 672 + halo * 3;
-              const offset = (3 * y + j) * width * 3 + x * 3;
-              for (let i = 0; i < 3 * Math.min(step, width - x); i++)
-                result[offset + i] = output.data[start + i] * 255;
-            }
-          }
-        }
+        const result = await enlargeTiles(input, ort, session, (tile, total) =>
+          tell("Enlarging · " + tile + " of " + total, (tile - 1) / total));
         self.postMessage({ result }, [result.buffer]);
         return;
       }

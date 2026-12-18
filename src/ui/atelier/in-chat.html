@@ -38,15 +38,13 @@
   <div class="story" id="chat-story">
     <div class="side">
       <div class="lede">
-        <h1>Free AI tools <span class="soft">for audio, images and documents.</span></h1>
-        <p class="lede-copy">Every tool runs in your browser, so your files stay on your device. No account needed. Use them right here, or add them to ChatGPT or Claude.</p>
+        <h1>Free AI tools <span class="soft">for audio and images.</span></h1>
+        <p class="lede-copy">Open a tool here or in chat. Your files stay on your device. No account needed.</p>
+        <nav class="tool-shortcuts" aria-label="Start with one"><!--cards--></nav>
         <div class="cta">
-          <a class="btn btn-primary" href="/tools" data-td-control="atelier.all_tools">Browse all tools</a>
           <a class="btn btn-ghost" href="#add" data-td-control="atelier.add_hero">Add to ChatGPT or Claude</a>
           <button type="button" data-search aria-label="Search tools" aria-haspopup="dialog" class="search-btn">Search tools</button>
         </div>
-        <p class="start-h" id="startTitle">Start with one</p>
-        <nav class="tool-shortcuts" aria-labelledby="startTitle"><!--cards--></nav>
       </div>
       <nav class="rail" id="rail" aria-label="In this chat">
         <p class="rail-h">In this chat</p>
@@ -56,7 +54,7 @@
           <li class="stop" data-k="2"><a class="st" href="#m-clean-audio"><span class="pip" aria-hidden="true"></span><span>Audio Enhancer</span></a><div class="more"><div><p class="ask">Can you take the background noise out?</p><p class="d">Take the background noise out of a recording.</p><a data-td-control="atelier.rail_open_tool" href="/clean-audio">Use your audio <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="3"><a class="st" href="#m-cutout"><span class="pip" aria-hidden="true"></span><span>Background Remover</span></a><div class="more"><div><p class="ask">Can you remove the background?</p><p class="d">Remove the background and save a transparent PNG.</p><a data-td-control="atelier.rail_open_tool" href="/cutout">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
           <li class="stop" data-k="4"><a class="st" href="#m-upscale"><span class="pip" aria-hidden="true"></span><span>Image Upscaler</span></a><div class="more"><div><p class="ask">Can you make this sharper?</p><p class="d">Enlarge a small photo to three times its size.</p><a data-td-control="atelier.rail_open_tool" href="/upscale">Use your photo <span aria-hidden="true">→</span></a></div></div></li>
-          <li class="stop" data-k="5"><a class="st" href="#drawer"><span class="pip" aria-hidden="true"></span><span>All tools</span></a><div class="more"><div><p class="ask">What else is in the drawer?</p><p class="d">{{count}} tools. Search them, or ask for one by name.</p><a data-td-control="atelier.rail_open_tool" href="/tools">See all tools <span aria-hidden="true">→</span></a></div></div></li>
+          <li class="stop" data-k="5"><a class="st" href="#drawer"><span class="pip" aria-hidden="true"></span><span>All tools</span></a><div class="more"><div><p class="ask">Which tools can I use?</p><p class="d">{{count}} tools. Search them, or ask for one by name.</p><a data-td-control="atelier.rail_open_tool" href="/tools">See all tools <span aria-hidden="true">→</span></a></div></div></li>
         </ol>
         <p class="rail-note"><i aria-hidden="true"></i><span>Files you open stay on your device. The first run downloads the model, so later runs are faster.</span></p>
       </nav>
@@ -167,7 +165,7 @@
         <div class="ex">
           <div class="you">
             <span class="who">You</span>
-            <p class="bubble">What else is in the drawer?</p>
+            <p class="bubble">Which tools can I use?</p>
           </div>
           <div class="ai">
             <div class="ai-head"><span class="avatar" aria-hidden="true"><svg><use href="#i-ai"/></svg></span><span class="who">Your AI</span><span class="typing" aria-hidden="true"><i></i><i></i><i></i></span></div>
@@ -218,7 +216,7 @@
       <div class="qa">
         <details>
           <summary>Where do my files go?<span class="pm" aria-hidden="true"></span></summary>
-          <p>Files you open inside a tool stay on your device. The tools on this page run in your browser, so a file you drop here is processed in this tab. In a chat, ToolDrawer’s server gets the text your assistant sends to a tool. To keep a draft private, paste it directly into the tool.</p>
+          <p>Files you open inside a tool stay on your device. For captions, ToolDrawer sends the video ID to YouTube. In a chat, ToolDrawer’s server gets the text your assistant sends to a tool. To keep a draft private, paste it directly into the tool.</p>
         </details>
         <details>
           <summary>Why is it slower the first time?<span class="pm" aria-hidden="true"></span></summary>

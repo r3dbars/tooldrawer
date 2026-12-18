@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { upscale } from "../src/tools/upscale.mjs";
 import { youtubeTranscript } from "../src/tools/youtube.mjs";
 
 const BIN_PATH = fileURLToPath(new URL("../bin/tooldrawer.mjs", import.meta.url));
@@ -219,7 +220,7 @@ async function createInvoicePngWithExif(filePath) {
     .toFile(filePath);
 }
 
-describe("tooldrawer end-to-end verification (all 6 local apps)", () => {
+describe("tooldrawer end-to-end verification", () => {
   let tmpDir;
   let kiteWavPath;
   let kiteWavParsed;
@@ -430,6 +431,49 @@ describe("tooldrawer end-to-end verification (all 6 local apps)", () => {
       shortParsed.sampleCount < totalSamples,
       `Expected fewer samples after pause shortening (${shortParsed.sampleCount} vs ${totalSamples})`,
     );
+  });
+
+  it("upscale enhances edges across tiles and preserves transparent pixels", async () => {
+    const inputPath = path.join(tmpDir, "blocks.png");
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="237" height="219">
+      <rect x="10" y="10" width="97" height="209" fill="#dc5925"/>
+      <rect x="107" y="10" width="130" height="209" fill="#386c86"/>
+    </svg>`;
+    await sharp(Buffer.from(svg)).png().toFile(inputPath);
+    const result = await runCliJson(["upscale", inputPath, "--detail", "100", "--json"]);
+    assert.equal(result.path, path.join(tmpDir, "blocks-upscaled.png"));
+    assert.deepEqual([result.width, result.height, result.detail], [711, 657, 100]);
+    const png = await readFile(result.path);
+    assert.equal(sha256Hex(png), result.sha256);
+    const { data, info } = await sharp(png).raw().toBuffer({ resolveWithObject: true });
+    assert.deepEqual([info.width, info.height, info.channels], [711, 657, 4]);
+    assert.equal(data[3], 0);
+    assert.ok(data[(100 * 711 + 100) * 4] > 190);
+    const blue = data.subarray(-4);
+    assert.ok(blue[2] > blue[0] + 50 && blue[3] === 255);
+    const patch = await sharp(png).extract({ left: 612, top: 612, width: 26, height: 26 }).extractChannel(0).raw().toBuffer();
+    assert.ok(Math.max(...patch) - Math.min(...patch) < 10, "tile seams in flat color");
+    const plain = await upscale({ inputPath, outputPath: path.join(tmpDir, "plain.png"), detail: 0, offline: true });
+    const edge = image => sharp(image).extract({ left: 312, top: 160, width: 18, height: 1 }).raw().toBuffer();
+    assert.notDeepEqual(await edge(plain.path), await edge(png), "detail must affect edge pixels");
+    const resized = await upscale({ inputPath, width: 300, offline: true });
+    const exported = await sharp(resized.path).metadata();
+    assert.deepEqual([exported.width, exported.height], [300, 277]);
+  });
+
+  it("upscale rejects oversized or invalid images, bad sizes and overwriting the source", async () => {
+    const inputPath = path.join(tmpDir, "original.png");
+    for (const [width, height] of [[1025, 1], [800, 751]]) {
+      await sharp({ create: { width, height, channels: 3, background: "white" } }).png().toFile(inputPath);
+      await assert.rejects(upscale({ inputPath, offline: true }), { code: "invalid_input" });
+    }
+    await writeFile(inputPath, "invalid");
+    await assert.rejects(upscale({ inputPath, offline: true }), { code: "invalid_input" });
+    await sharp({ create: { width: 10, height: 20, channels: 3, background: "blue" } }).png().toFile(inputPath);
+    const original = await readFile(inputPath);
+    for (const options of [{ width: 31 }, { detail: -1 }, { outputPath: inputPath }, { outputPath: inputPath + ".jpg" }])
+      await assert.rejects(upscale({ inputPath, ...options, offline: true }), { code: "invalid_input" });
+    assert.deepEqual(await readFile(inputPath), original);
   });
 
   it("4. cutout (OR-MBG ONNX): removes background to transparent PNG and supports --bg white --square 256", async () => {

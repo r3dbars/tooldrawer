@@ -55,8 +55,8 @@ test("@craft home search shows the first result for a query", async ({ page }) =
   // Each phrase has a different top match, so every trial must repaint.
   const phrases = [
     ["remove background", "cutout"],
-    ["spreadsheet", "spreadsheet"],
-    ["redact", "redact"],
+    ["youtube", "youtube"],
+    ["transcribe", "transcribe"],
     ["make my photo bigger", "upscale"],
   ];
   await page.goto("/");
