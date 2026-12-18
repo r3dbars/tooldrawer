@@ -136,8 +136,8 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       if (!startTransfer) return;
       const hit = !(stats.transfer_kb > 0);
       mark(note, hit ? "cache_hit" : "cache_miss");
-      // A cached original Kokoro file wins before delivery runs, so say so
-      // instead of leaving compact empty.
+      // A cached model (decoded compact or original) wins before delivery
+      // runs, so say so instead of leaving compact empty.
       if (hit && voice && !compact && stats.compact === undefined) stats.compact = "cached";
     }
     function flush(t) {

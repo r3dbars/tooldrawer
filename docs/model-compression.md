@@ -265,7 +265,7 @@ The compact file is served from `https://models.tooldrawer.app/v1/<compact.sha25
 4. On success it returns the bytes with the header `x-tooldrawer-decoded: <decoded sha>`. The model loader saves them in Cache Storage (`transformers-cache`) under the usual Hugging Face key, so the next visit doesn't download anything.
 5. On any failure it records why and falls through to the normal path: `.bin.gz`, then the original `.bin`, then Hugging Face.
 
-The reason goes in `stats.compact`. It is one of `used`, `cached` (a cached original file was reused, so delivery never ran), `guard`, `off`, `download`, `hash`, `decode`, `size` or `memory`. The allowed list is in [`src/worker/observability.js`](../src/worker/observability.js), so add any new reason there too. `decode_ms` is recorded on success.
+The reason goes in `stats.compact`. It is one of `used`, `cached` (the model came from browser storage, either an earlier decoded compact file or a saved original, so nothing downloaded), `guard`, `off`, `download`, `hash`, `decode`, `size` or `memory`. The allowed list is in [`src/worker/observability.js`](../src/worker/observability.js), so add any new reason there too. `decode_ms` is recorded on success.
 
 Rules that live only in code comments or tests:
 
