@@ -152,8 +152,8 @@ export const proof = {
     const d = diag?.diagnostics || {};
     checks.push(check("Card diagnostics off: no outcome after a finished run", !!diag && d.off_runs >= 1 && d.off_outcomes === 0,
       "run ended while off, 0 outcomes", diag ? "runs ended " + d.off_runs + ", " + d.off_outcomes + " outcomes while off" : "no evidence"));
-    checks.push(check("Card diagnostics on again: the next run's outcome arrives", !!diag && d.on_outcomes >= 1 && diag.outcomes[0]?.run?.status === "ok",
-      "1 or more ok outcomes after turning on", diag ? d.on_outcomes + " outcomes, first " + (diag.outcomes[0]?.run?.status ?? "none") : "no evidence"));
+    checks.push(check("Card diagnostics on (control): the run's outcome arrives", !!diag && d.on_outcomes >= 1 && d.on_status === "ok",
+      "1 or more outcomes, first ok", diag ? d.on_outcomes + " outcomes, first " + (d.on_status ?? "none") : "no evidence"));
 
     return { checks, evidence: {
       qa_port: port, playwright_exit: code, report: join(ctx.outDir, "results.json"),

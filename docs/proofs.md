@@ -205,7 +205,7 @@ Runs the real Playwright spec [`tests/qa/run-outcome.spec.mjs`](../tests/qa/run-
 - A host that takes text and structured context gets `voice ok audio saved no` with a valid time band once the run ends. The text is exactly the fixed sentence for those labels, and a save through the host turns it to `saved yes`. The person's Send stays a separate share.
 - Every outcome in every case has only the documented keys, label values from the fixed lists, and none of the script's words. Its structured content holds nothing beyond the outcome and an earlier share's keys.
 - A structured-only host gets Background Remover's failed run with a fixed `err_code` and no text.
-- A host without model context gets no `ui/update-model-context` or `ui/message` after a finished run. Global Privacy Control sends no outcome. Card diagnostics off sends no outcome, and turning it back on brings the next run's outcome.
+- A host without model context gets no `ui/update-model-context` or `ui/message` after a finished run. Global Privacy Control sends no outcome. A card turned to Card diagnostics off sends no outcome, while a card with it on (the control) does.
 
 The "nothing sent" cases wait until the run has finished (the WAV can be saved) plus the 250 ms coalescing, so they prove nothing would have arrived.
 

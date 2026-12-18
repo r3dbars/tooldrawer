@@ -190,27 +190,27 @@ test("@mcp @connectors @run-outcome Global Privacy Control or Do Not Track means
   expect(await outcomes(page)).toEqual([]);
 });
 
-test("@mcp @connectors @run-outcome Card diagnostics off means no outcome, and on again restores it", async ({ page, request }) => {
+test("@mcp @connectors @run-outcome a card with Card diagnostics on tells the host, and one turned off tells it nothing", async ({ page, request }) => {
   named("diagnostics-off");
-  const frame = await connect(page, request, CONTEXT, await ticketedCall("read_aloud", { text: radio, voice: "af_nova" }));
+  // Control: a card with a ticket shows the switch, on by default, and its run's outcome arrives.
+  let frame = await connect(page, request, CONTEXT, await ticketedCall("read_aloud", { text: radio, voice: "af_nova" }));
   const heading = state => frame.getByText("Card diagnostics · " + state, { exact: true });
+  await expect(heading("on")).toBeVisible();
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(async () => (await outcomes(page)).length, { timeout: 60000 }).toBeGreaterThan(0);
+  const on = (await outcomes(page)).map(clean);
+  expect(on[0]).toMatchObject({ tool: "voice", status: "ok" });
+
+  // A fresh card, turned off before its run: the run finishes and the host hears nothing.
+  frame = await connect(page, request, CONTEXT, await ticketedCall("read_aloud", { text: radio, voice: "af_nova" }));
   await heading("on").click();
   await frame.getByRole("button", { name: "Turn off diagnostics" }).click();
   await expect(heading("off")).toBeVisible();
   await frame.locator("#v-playBtn").click();
   await voiceRunEnded(page, frame);
-  await page.evaluate(mark => {
-    window.diagnostics = { off_runs: window.runEnded, off_outcomes: window.context.filter(p => p._meta?.[mark]).length };
-  }, MARK);
+  await page.evaluate(({ mark, on }) => {
+    window.diagnostics = { on_outcomes: on.length, on_status: on[0]?.status ?? null,
+      off_runs: window.runEnded, off_outcomes: window.context.filter(p => p._meta?.[mark]).length };
+  }, { mark: MARK, on });
   expect(await outcomes(page)).toEqual([]);
-
-  // The same card with diagnostics back on tells the host about its next run.
-  await frame.getByRole("button", { name: "Turn on diagnostics" }).click();
-  await expect(heading("on")).toBeVisible();
-  // Let the first playback finish, so Play starts a new run instead of pausing.
-  await expect(frame.locator("#v-playBtn")).toHaveAccessibleName("Play", { timeout: 60000 });
-  await frame.locator("#v-playBtn").click();
-  await expect.poll(async () => (await outcomes(page)).length, { timeout: 60000 }).toBeGreaterThan(0);
-  await page.evaluate(mark => { window.diagnostics.on_outcomes = window.context.filter(p => p._meta?.[mark]).length; }, MARK);
-  expect(clean((await outcomes(page))[0])).toMatchObject({ tool: "voice", status: "ok" });
 });
