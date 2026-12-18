@@ -33,7 +33,7 @@ npm run qa:fleet -- sweep local qa-linux qa-mac --workers 3
 npm run qa:fleet -- quick qa-linux --seed 825 --repeat 3
 ```
 
-The final command runs seeds 825, 826 and 827 until a failure. Replay a failure using its recorded seed, the same inputs and the same suite. Seeds affect generated searches, tool order and history navigation. Use 1–8 workers per machine and 1–50 rounds. Start with one worker for memory-constrained devices. Use `--headed` only in an available graphical session. The SSH transport disables display forwarding.
+The final command runs seeds 825, 826 and 827 until a failure. Replay a failure using its recorded seed, the same inputs and the same suite. Seeds affect generated searches, tool order and history navigation. Use 1–8 workers per machine (default 2) and 1–50 rounds (default 1). Pass `--workers 1` on memory-constrained devices. Each round picks a free loopback port, so fleet runs do not clash with a local `npm run qa` on 8937 ([worker.mjs](../scripts/fleet/worker.mjs)). Use `--headed` only in an available graphical session. The SSH transport disables display forwarding.
 
 ## What is covered
 

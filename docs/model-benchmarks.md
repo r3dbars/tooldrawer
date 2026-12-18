@@ -15,9 +15,17 @@ QA_PORT=8978 npm run bench:models -- --run all
 QA_PORT=8978 node scripts/bench/scorecard.mjs
 ```
 
-Replace `all` with one or more of `voice transcribe ocr cutout cleanup`. Voice includes Moonshine grading. Without `--run` the command only prints usage. No server or account is needed. Playwright intercepts the loopback origin, loads synthetic fixtures locally and downloads public model and runtime files over HTTPS. No input goes to a hosted inference service.
+Replace `all` with one or more of `voice transcribe ocr cutout cleanup`. Voice now runs three adapters: `kokoro`, `kitten` and `kitten08` (KittenTTS Nano 0.8 int8, added after the December 11 table). Voice includes Moonshine grading. Without `--run` the command only prints usage. `QA_PORT` defaults to 8978 here, so it does not clash with browser QA on 8937. No server or account is needed. Playwright intercepts the loopback origin, loads synthetic fixtures locally and downloads public model and runtime files over HTTPS. No input goes to a hosted inference service.
 
-Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. The offline suite tests metrics and inventory only.
+Allow about 300 MB of network traffic for all pairs. Candidates run serially, each in a disposable Chrome instance with a 180 s deadline. Avoid other benchmarks during the run. Inspect `dist/bench-8978/results.json` for raw trials, input hashes, transcripts, scores and environment. Each run replaces that port's report. Errors cause a nonzero exit. `scorecard.mjs` also exits nonzero on a report with missing or nonfinite scores. The offline suite tests metrics and inventory only.
+
+### What the benchmark cannot measure
+
+`bench:models` does not use the app's model loading. [run.mjs](../scripts/bench/run.mjs) serves a blank page and loads each model through the adapters in [models.mjs](../scripts/bench/models.mjs), on the page rather than in the app's worker. Kokoro, for example, comes from `kokoro-js` on a CDN, and Kitten, OCR and RNNoise have their own loaders. The adapters call the app's `installDelivery` without its compact decoder, so the compact files listed in [model-files.json](../src/tools/model-files.json) are never used.
+
+So **cold bytes cannot show savings from compact or gzip delivery**. Treat the column as upstream bytes for the adapter, not what a user downloads. A compact Kokoro change measured the same 65.9 MB in this benchmark before and after, while the app's own download fell from about 301 MB to 32 MB. To measure delivery, test through the app: [kokoro-compact.spec.mjs](../tests/qa/kokoro-compact.spec.mjs) checks the compact download and its fallback, and the [gzip delivery benchmark](#gzip-delivery-benchmark) times transfers. Use `bench:models` for quality and compute time only.
+
+A lossy model (quantized, pruned or re-encoded) also needs more than this small fixture set. Judge it on held-out inputs that were not used to tune it, compared pair by pair with the shipped file. See [model compression](model-compression.md).
 
 ## Measurements
 
@@ -47,7 +55,7 @@ Measured December 11, 2026 (Chicago) on a shared Apple M5 Max, macOS 27, Chrome 
 
 ### How to read the numbers
 
-- **Scope.** Model calls in desktop Chrome with touch and a 390 × 844 mobile viewport, WebGPU hidden and no cross-origin isolation. WASM runs single-threaded. All ten adapters completed this profile. Standalone UI, playback, export, word timing, chat hosts, WebGPU, physical iOS and Android remain untested here. No battery estimate without reliable per-workload instrumentation.
+- **Scope.** Model calls in desktop Chrome with touch and a 390 × 844 mobile viewport, WebGPU hidden and no cross-origin isolation. WASM runs single-threaded. All ten adapters in the December 11 run completed this profile. Standalone UI, playback, export, word timing, chat hosts, WebGPU, physical iOS and Android remain untested here. No battery estimate without reliable per-workload instrumentation.
 - **First** starts just before library import and ends at the first whole sentence of PCM, transcript, OCR text, alpha plane or cleaned clip. Fixture construction and decoding are excluded. **Repeat** is the median of three more inferences on that input with the loaded model. It excludes UI take caches and page reloads. **Cold** sums Playwright HTTPS response body bytes through first output, including runtime, weights and voice. Origins, compression and network conditions vary. One cold trial per candidate is directional.
 - **Memory** is the increase over pre-load renderer RSS, summed across this Chrome instance's renderers via CDP and `ps`, sampled about every 125 ms through the extra quality cases. Sampling can miss short peaks, counts shared pages and excludes other processes. Do not interpret desktop RSS as a phone memory limit.
 - **Quality** uses the [synthetic fixtures](../scripts/bench/fixtures.mjs). Each pair must match input SHA-256s. Voice uses three prompts, 24 kHz mono at default speed, resampled to 16 kHz for a separate Moonshine pass after timing. Word error rate (WER) pools edits over 25 words, ignoring case, punctuation and digit formatting for three and twelve. It cannot judge naturalness or separate synthesis errors from recognizer errors. Transcribe uses the same 12 words of [Kokoro narration](../public/examples/story.mp4) clean and with seeded white noise at 10 and 0 dB signal-to-noise ratio (SNR). No word timestamps requested.

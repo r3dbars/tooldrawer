@@ -2,6 +2,63 @@
 
 Use this guide to apply the [ToolDrawer design philosophy](app-design.md). Start with the controls the app already has. Share the behavior people expect to carry from one tool to another. Let each tool decide what the person needs to see.
 
+For the full path from idea to shipped tool, see the [new tool playbook](new-tool-playbook.md).
+
+## Kit
+
+Reach for these before writing a control. Paths are from the repo root. Each piece works on phone and desktop, on the website and in the chat panel, unless the row says otherwise.
+
+### The panel shell
+
+| Piece | Where | Use it when | API |
+| --- | --- | --- | --- |
+| Tool entry | `src/tools/drawers.js`, `src/tools/workflow-list.js` | Every new file tool. One entry feeds the switcher, the site, MCP discovery and routes. | `drawer(id, name, category, model, tagline, keywords, examplePrompt, accept, pick, formats)`. Add `size`, `multiple`, `visual` or `workflow` as needed. |
+| Registry | `src/tools/registry.js` | Only for a tool with its own panel, like Text to Speech or Transcribe. | `{ id, mcpToolName, label, path, model, size, mount }` in `TOOL_REGISTRY`. |
+| Drawer shell | `src/tools/studio.js` | Default for file tools. You get the file picker, Try a sample, drop and paste routing, Cancel, Retry, Start over, the status line and URL cleanup for free. | `mountDrawer(tool, options)`. Your code receives `ctx`. |
+| Job context | `ctx` from `mountDrawer` | Inside your tool function. | `ctx.status(text, fraction?)`, `ctx.show(...nodes)`, `ctx.url(blob)`, `ctx.cleanup(fn)`, `ctx.signal`, `ctx.run(work)` for a later step, `ctx.measure(check, items, issues)`. |
+| Mount contract | `src/ui/app.js` (`def.mount`) | A custom panel. The shell calls these hooks if they exist. | Return `{ onActivate, onDeactivate, dispose, acceptFiles, applyInput({ text }), onHostConnected, onHashChange }`. |
+| Workflow steps | `src/tools/workflows.js`, `src/tools/workflow-kit.js` | Multi-file or multi-step tools with `workflow: true`. Each step reports its own failure once. | `runWorkflow(ctx, files, sample)`. Helpers: `note`, `field`, `check`, `report(ctx, text, review)`, `ordered(rows, render)`, `downloadBatch(job, items, name)`. |
+| Warm model | `src/tools/warm.js` and the `warm` table in `studio.js` | A model that should start loading when the panel opens. Skipped on slow connections and data saver. | `prepare(key, spawn, message)`, `claim(key)`, `keep(key, worker)`, `release(key)`. |
+
+### Controls and output
+
+| Piece | Where | Use it when | API |
+| --- | --- | --- | --- |
+| Element helpers | `src/tools/controls.js` | Drawer rows and buttons. | `el(tag, class, text)`, `button(label, fn, primary)`, `line(...nodes)` for a row, `select(label, options)`, `editor(text, label)`. |
+| Save a file | `src/tools/controls.js` | Every download. It counts the export, handles chat hosts that save for us and shows Saved or Download started. | `save(blob, name)` |
+| Copy, Save TXT, Send to chat | `src/tools/controls.js` | Any text result in a drawer. Handles Copied, a blocked clipboard and a late host connection. | `actions(ctx, textarea, name)` returns `{ bar, resetFeedback }`. Use `appendShare(ctx, bar, button)` for another Send button. |
+| Text result with review gate | `src/tools/workflow-kit.js` | Editable text people should check before it leaves. | `report(ctx, text, review)` |
+| Slider and picker safety | `src/tools/controls.js` | Any range input. Any reused file input. | `scrollSafe(input)`, `resetPicker(input)` |
+| Follow the current word | `src/tools/controls.js` | Text that tracks playback. Never fights a swipe. | `const follow = followWords(scroller); follow(wordNode)` |
+| Media player | `src/tools/transport.js` | Playback in a drawer, with scrub, clock, speed and waveform. Used by Clean Audio, Clip, Caption and the audio workflows. | `transport(media, plot, { speed, compact, onTime })`, `audioStrip(media, samples, name, onTime)` |
+| Plain player | `src/tools/controls.js` | A quick native player for a result. | `playFile(ctx, blob, video)` |
+| Images and PDFs | `src/tools/local-vision.js` | Decode an image, read PDF pages, encode a PNG, run OCR. | `raster(source)`, `png(canvas)`, `readPDF(file, ctx, visit)`, `scanFiles(ctx, files, visit)` |
+| File formats | `src/tools/formats.js`, `src/tools/encode-wav.js` | CSV, SRT, VTT, timestamps, WAV. | `csv(rows)`, `subtitles(rows, vtt)`, `timestamp(seconds)`, `encodeWav(chunks, sampleRate)` |
+| Open in the browser | `src/tools/controls.js` | When a chat host blocks something. Gives one working way forward. | `options.browserLink()` inside a drawer. |
+
+### Keys, progress and review (the speech-app pack)
+
+These carry the physical key feel. Text to Speech and Transcribe use most of them. Clean Audio uses `actionKey` for its intake. Other drawers still use `button` and `line`.
+
+| Piece | Where | Use it when | API |
+| --- | --- | --- | --- |
+| Action key | `src/ui/components/controls.js` | One leading action with the held-key feel. | `actionKey(label, { primary })`. Bind `click` once. Put it in a `.transport.td-keys` row. |
+| Playback keys | `src/ui/components/controls.js` | Play, speed and Save WAV for generated audio. | `playbackKeys(prefix)`, then pass the `prefix-speed` button to `setupSpeedKey(button)` from `src/ui/tape-keys.js`. |
+| File and record keys | `src/ui/components/controls.js` | Choose file plus microphone. | `inputKeys(prefix, label)` |
+| Text exports | `src/ui/components/controls.js` | Copy and Download TXT with on-button confirmation. | `textExports(prefix, label, { share, compact })`, then `flashDone(button, status)` on success. |
+| Progress | `src/ui/components/controls.js` | Measured work with Cancel. | `progressPanel(prefix)` or `progressTrack(prefix)`, then `setProgressFill(fill, percent, readout)`. |
+| Recovery | `src/ui/components/controls.js` | A failure where the input survived. | `recovery(prefix, message, retryLabel)` |
+| Original audio | `src/ui/components/review.js` | Let people hear the source beside the result. | `reviewPlayer(prefix)`, `bindReviewPlayer(node, onError)` returns `{ load, waveform, clearAudio }`. |
+| Header | `src/ui/components/header.js` | Built once by the shell. Do not add another. | `toolSwitch`, `soundSwitch` |
+| Key feel and sound | `src/ui/tape-keys.js`, `src/ui/sfx.js` | Installed once by the shell for every `[data-key]` button. | `setupSpeedKey(button)`, `tick()`, `cue(kind)` |
+
+### Things a new tool must also touch
+
+- **WASM tools.** If your tool needs WebAssembly, add its `id` to the list in `canOpen` in `src/tools/studio.js`. Tools missing from that list are treated as safe to run where WASM is blocked.
+- **Dispatch.** A non-workflow drawer needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. A workflow needs one in `openWorkflow` in `src/tools/workflows.js`.
+- **Samples.** Add the sample to `src/tools/examples.js` or the `samples` switch in `src/tools/workflows.js`. Text tools with a paste box are listed in `studio.js`.
+- **Command menu.** A save button appears in the command menu only if its label matches the `SAVE` pattern in `src/ui/craft/actions.js`. Prefer an existing label such as `Save PNG`.
+
 ## Run the component gallery
 
 Run `npm run components` and open `/components.html` on the local URL Wrangler prints. The gallery uses the app stylesheet and shared controls. It lives in `dist/component-preview` and stays out of the deployed assets. Restart the command after changing a template or gallery script.
@@ -79,7 +136,7 @@ Use 44 × 44 CSS pixels as the default hit area for custom touch controls. A sma
 
 1. **Keep both builds in view.** [The build script](../scripts/build-html.mjs) includes the base styles and theme in chat. The site adds the craft layer. Put shared color roles, spacing, key sizes and focus rules where both builds receive them. Preserve contrast in light and dark themes. Check the embedded size budget.
 2. **Extend the existing keys.** [Key behavior](../src/ui/tape-keys.js), [sounds](../src/ui/sfx.js) and [transport styles](../src/ui/atelier/transport.css) already carry much of the feel. Use the shared key roles for color and sound. Keep IDs for events and accessibility. Keep one owner for each sound.
-3. **Keep processing local to the tool.** [Voice](../src/tools/voice.js) streams newly generated speech. [Transcribe](../src/tools/transcribe.js) replays a source file. Reuse the seek, clock and accessibility behavior from [media controls](../src/tools/transport.js) where the timelines agree. Keep each engine responsible for what is actually playable.
+3. **Keep processing local to the tool.** [Voice](../src/tools/voice.js) streams newly generated speech. [Transcribe](../src/tools/transcribe.js) replays a source file. The file tools share seek, clock and speed from [media controls](../src/tools/transport.js). Text to Speech keeps its own player. Transcribe uses `reviewPlayer`. Reuse the shared one where the timelines agree. Keep each engine responsible for what is actually playable.
 4. **Use the existing save and clipboard helpers** in [controls](../src/tools/controls.js). The browser can block a download after the app requests it. Report only what the app can confirm. Reopen the file in testing and check its contents.
 
 ## How a change earns wider use

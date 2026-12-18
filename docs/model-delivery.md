@@ -1,0 +1,113 @@
+# Model delivery
+
+How ToolDrawer gets model files to the browser, checks them and keeps them. For making files smaller, see [model compression](model-compression.md).
+
+## Summary
+
+- [`src/tools/model-files.json`](../src/tools/model-files.json) is the manifest. It pins each file's source revision, byte size, SHA-256 and one SHA-256 per 4 MiB block.
+- Files are served from the public R2 bucket `tooldrawer-models` at `https://models.tooldrawer.app/v1/<sha256>.bin`. The key is the lowercase hex SHA-256 of the original file. Objects never change.
+- A file with a `gzip` size is first requested as `<sha256>.bin.gz`. The browser decodes it, and the decoded bytes are checked against the original hashes.
+- A file with a `compact` entry (only the two Kokoro weight files) is first downloaded in a smaller lossy format, decoded in the worker and checked against a pinned decoded hash.
+- If the preferred copy fails, the next one is tried: compact, then gzip, then the original R2 object, then the pinned Hugging Face revision.
+- [`src/tools/delivery.js`](../src/tools/delivery.js) (`installDelivery`) does all of this by replacing `fetch` inside model workers. The model libraries still save files in Cache Storage under their usual `.../resolve/main/<file>` keys.
+
+Not every model uses this manifest. The tools in [`compact-worker.js`](../src/tools/compact-worker.js) (cluster, upscale, trace, erase, compare, fit-thread, client-check, private-copy) load pinned Hugging Face revisions directly with no hash check. [`visual-model.js`](../src/tools/visual-model.js), [`kitten.js`](../src/tools/kitten.js) and [`cached-model.js`](../src/tools/cached-model.js) (`modelBytes`) carry their own pinned digests. This document covers the manifest path.
+
+## Adding a model
+
+Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Agents do not run Wrangler.
+
+1. **Pin the source.** Choose a Hugging Face repo and a 40-character commit, not `main`. Confirm the license allows redistribution. Add the license under `public/licenses/` and a source link in the README's "Serving model files" section.
+2. **Download the exact files** from `https://huggingface.co/<repo>/resolve/<commit>/<path>` into a scratch folder outside the repo.
+3. **Compute each manifest entry.** Run this for each file:
+
+   ```bash
+   node --input-type=module -e '
+   import { createHash } from "node:crypto"; import { readFileSync } from "node:fs"; import { gzipSync } from "node:zlib";
+   const data = readFileSync(process.argv[1]); const parts = [];
+   for (let i = 0; i < data.length; i += 4194304) parts.push(createHash("sha256").update(data.subarray(i, i + 4194304)).digest("base64"));
+   console.log(JSON.stringify({ bytes: data.length, parts, sha256: createHash("sha256").update(data).digest("hex") }, null, 2));
+   console.log("gzip saves", data.length - gzipSync(data, { level: 9 }).length);' path/to/file
+   ```
+
+4. **Decide on gzip.** Add a gzip copy only if it saves at least 32 KiB (README rule; not enforced in code). Skip files that are already compressed. Set `gzip` to the byte size of the exact `.gz` object you will upload.
+5. **Add the entry** to `model-files.json`:
+
+   ```json
+   "my-model-ONNX": {
+     "revision": "<40-char commit>",
+     "repo": "OrgName/my-model-ONNX",
+     "files": {
+       "onnx/model_quantized.onnx": { "bytes": 0, "parts": ["..."], "sha256": "...", "gzip": 0 }
+     }
+   }
+   ```
+
+   Omit `repo` when it is `onnx-community/<key>`. File names are the paths inside the repo, exactly as the library requests them.
+6. **Upload (with approval).** Upload new objects before the manifest change reaches any user. Never overwrite or delete an existing key: open tabs still use it.
+   - `v1/<sha256>.bin`: the original bytes. `Cache-Control: public, max-age=31536000, immutable`.
+   - `v1/<sha256>.bin.gz`: the gzip copy, keyed by the **original** hash. Add `Content-Encoding: gzip` and `Cache-Control: public, max-age=31536000, immutable, no-transform`.
+   - The bucket must answer anonymous cross-origin GET and HEAD with `Access-Control-Allow-Origin: *`. Use multipart upload for files above the Wrangler CLI limit. Keep the r2.dev URL disabled.
+7. **Sync the CLI copy:** `node scripts/sync-cli-shared.mjs`. It copies the manifest to `packages/tooldrawer/src/shared/model-files.json`. Check with `node scripts/sync-cli-shared.mjs --check`.
+8. **Wire the worker.** Pass the model's manifest entry to `installDelivery` before the library loads (see `workerScript` in [`inference.js`](../src/tools/inference.js) and `makeWorker` in [`engine-runtime.js`](../src/tools/engine-runtime.js)). The library must request `https://huggingface.co/<repo>/resolve/main/<file>`; only those URLs are intercepted.
+9. **Verify:**
+
+   ```bash
+   node scripts/models.mjs --verify   # sizes, CORS and cache headers of every object (HEAD)
+   npm run models                     # downloads the preferred copies, checks every block and file hash
+   npm run models -- --cache          # same, and keeps the files in dist/qa-models/
+   npm run check
+   ```
+
+   Then load the tool in a browser and check its output with a realistic sample ([browser QA](browser-qa.md)). For inference changes also run the browser benchmark (README, "Audio performance").
+
+## Rules
+
+| Rule | Where it is enforced |
+| --- | --- |
+| Every manifest file has `bytes`, `sha256` (64 lowercase hex) and `parts`. | `scripts/models.mjs` (`assert.match(sha256, ...)`); `delivery.js` at load time |
+| `parts.length` must equal `ceil(bytes / 4 MiB)`. Each part is base64 SHA-256 of one 4 MiB block. | `checkedBody` in `delivery.js` throws `truncated` otherwise; `scripts/models.mjs`; `tests/delivery.test.mjs` |
+| Mirror keys are `v1/<sha256>.bin`, `v1/<sha256>.bin.gz`, and `v1/<sha256>/eng.traineddata.gz` for OCR. | `delivery.js`, `scripts/models.mjs`, `local-vision.js` |
+| Every block is hashed as it arrives. A bad block, short body, extra bytes or missing EOF fails the download. | `checkedBody`; `tests/delivery.test.mjs` ("reject incomplete, altered or oversized streams") |
+| A stalled network read fails after 12 s of no data. Hashing time does not count. | `inactivityMs` in `delivery.js`; `tests/stalled-read.test.mjs` |
+| The gzip object must decode to the original bytes. Hashes and sizes stay those of the original. | `checkedBody` with `compressed`; `tests/delivery.test.mjs` ("gzip delivery preserves decoded length") |
+| Gzip objects need `Content-Encoding: gzip` and `no-transform`. All objects need `immutable` and `Access-Control-Allow-Origin: *`. | `scripts/models.mjs --verify`, run by `scripts/release.mjs` |
+| Only `onnx/model.onnx` and `onnx/model_quantized.onnx` (Kokoro) have `compact` entries. Compact entries have exactly `bytes`, `parts`, `sha256`, `decoded`, no `gzip`, and `decoded` never equals the original hash. | `tests/kokoro-compact.test.mjs` ("manifest pins both compact Kokoro objects") |
+| Decoded compact bytes must match `bytes` and the `decoded` SHA-256 before any loader sees them. | `expand` in `delivery.js`; `tests/kokoro-compact.test.mjs` |
+| Decoded compact responses carry `x-tooldrawer-decoded: <decoded sha256>`. That header follows them into Cache Storage. Readers that expect the original file must skip entries with it. | `respond` in `delivery.js`; `kokoro-patch.js`; `tests/kokoro-compact.test.mjs` ("the Q8 rebuild skips a decoded FP32 entry") |
+| Displayed Kokoro sizes match the compact byte counts. | `tests/kokoro-compact.test.mjs` ("visible Kokoro sizes") |
+| `installDelivery`, `decodeKokoroCompact` and `cachedKokoroQ8` are serialized into workers with `toString()`. They must not import anything or use outer variables. | `tests/kokoro-compact.test.mjs` ("built chat and speech-frame bundles keep the decoder source self-contained") |
+| Probes (`Range: bytes=0-0`) and warm-ups never download weights. Requests with other headers, a signal, or a non-GET method pass through untouched. | `tests/delivery.test.mjs` |
+| An early transfer starts only on an explicit load of a multi-block file that is not cached. | `startTransfer`; `tests/delivery.test.mjs` ("no speculative transfer...") |
+| Only the first mirror attempt may use the HTTP cache, and only when Cache Storage is blocked. Retries use `no-store`. | `download`/`transfer` in `delivery.js`; `tests/delivery.test.mjs` ("denied storage...") |
+| Failure messages carry a fixed `code`, contain the word "download", and never include URLs or file names. | comment in `delivery.js`; `tests/telemetry-delivery.test.mjs` |
+| The manifest and its CLI copy must be byte-identical. | `node scripts/sync-cli-shared.mjs --check` (not run by `npm run check`) |
+| `cachedModel` stores only complete, size-checked bytes and rechecks the SHA-256 on every cache read. | `cached-model.js`; `tests/cached-model.test.mjs` |
+
+## Failure and fallback
+
+Order for one file, in `download()` in `delivery.js`:
+
+1. **Local rebuild.** For Kokoro Q8 only, `cachedKokoroQ8` tries to rebuild the file from a cached original FP32 file and a small pinned patch. Any problem returns nothing and moves on.
+2. **Compact.** If the file has `compact` and the page passes the decoder, download `v1/<compact sha256>.bin`, check its blocks, decode, check size and decoded hash. On any failure, `stats.compact` records why (`download`, `hash`, `decode`, `size`, `memory`) and delivery moves on. When the page keeps original files (`kokoro-original-guard.js`, currently some embedded chat panels on iOS WebKit) it records `guard`.
+3. **Gzip mirror**, if `gzip` is set: `v1/<sha256>.bin.gz`.
+4. **Original mirror:** `v1/<sha256>.bin`.
+5. **Pinned source:** `https://huggingface.co/<repo>/resolve/<revision>/<file>`. Its bytes go through the same block checks.
+
+Hosts switch only before the response reaches the model loader. Once a stream is handed over, a later bad block fails the load rather than switching hosts, so a partial file is never saved. A failed load can be retried cleanly. `stats.mirror_fallback` records that a host switch happened.
+
+Other limits: the engine stops after 60 s without progress and each inference step has 90 s (`createEngine` in [`engine.js`](../src/tools/engine.js)). `cachedModel` waits at most 30 s for another tab's download lock, then loads on its own. `npm run models` runs three downloads at once. Its metadata HEADs time out after 10 s and retry up to 3 times. Full downloads time out after 300 s and never retry. A failed hash is never retried.
+
+OCR is different. `local-vision.js` gives Tesseract `v1/<sha256>` as its language path, then falls back to the jsDelivr `base`. Tesseract does not check the manifest hash in the browser; only `npm run models` does.
+
+## What not to do
+
+- Do not change bytes behind an existing key. Content changes get a new hash and a new key.
+- Do not delete old R2 objects when a model changes. Open tabs and caches still point at them.
+- Do not point the manifest at `main` or any moving revision.
+- Do not change the Cache Storage keys (`.../resolve/main/<file>` in `transformers-cache` and `kokoro-voices`, `tooldrawer-compact-v1`). Changing them throws away every user's cached models.
+- Do not import anything into `installDelivery`, `decodeKokoroCompact` or `cachedKokoroQ8`. They run from their source text in workers.
+- Do not add a gzip copy keyed by the gzip file's own hash. It is keyed by the original hash plus `.gz`.
+- Do not hand a stream to the loader before it is verified, and do not retry after handing it over.
+- Do not put user data, URLs or file names in the bucket, in error messages or in telemetry.
+- Do not upload, deploy or run Wrangler without Justin's request.

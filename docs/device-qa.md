@@ -2,6 +2,38 @@
 
 Use synthetic inputs only. Mark each check **Pass / Fail / Blocked / Not run** per phone, build and client.
 
+For how each device picks GPU, CPU or plain JavaScript, see [running models on this device](local-runtime-plan.md). For simulated hosts and desktop browsers, see [browser QA](browser-qa.md).
+
+## Pick the right device
+
+| Question | Where it can be answered |
+| --- | --- |
+| Does the flow work, look right and export? | Desktop browser QA, then a simulator or emulator. |
+| Which backend ran, and how fast? | A physical phone. Simulators and headless browsers do not show real GPU, memory or thermal limits. |
+| Does a chat host allow the panel, frame, worker or WASM? | The real signed-in client on a physical phone. Simulated hosts only model observed rules. |
+| Does audio keep playing when locked or in voice chat? | A physical phone, by ear. |
+
+Cover at least these runtime paths when a change touches models (from `src/tools/engine.js`, `src/tools/voice.js`, `src/ui/grok-voice.js`):
+
+- **iPhone Safari, website.** Voice may use WebGPU with the 326 MB FP32 file, else CPU Q8.
+- **iPad, Android Chrome, iPadOS desktop mode.** Voice always uses CPU Q8.
+- **iPhone in a restricted chat panel.** Voice runs in the `tooldrawer.app/voice-engine.html` frame on CPU.
+- **Claude on iPhone or iPad.** Original Kokoro files only, no compact download (`src/tools/kokoro-original-guard.js`).
+- **Grok Bot on iPhone.** Pure-JavaScript Kokoro in the card, no worker, no WASM.
+- **Data saver or a slow connection.** Nothing downloads until Play. CPU only.
+
+Restricted frames and the Grok script load from production `tooldrawer.app`. A local change to them is not on the phone until it is released. Use the browser QA routes to test them locally first.
+
+## Check which backend ran
+
+- On the website, open Device & privacy → **Copy diagnostics**. It reports the view, whether WebAssembly compiles, Cache API, Send to chat and the last blocked tool (`src/tools/capabilities.js`). It never includes file contents.
+- With Safari Web Inspector or Chrome remote debugging, read `data-backend` on the Text to Speech panel: `WebGPU`, `WASM` or `JavaScript`. It is set once the model is ready.
+- Record a GPU result only when the backend says WebGPU after the take finished. A CPU retry after a GPU failure is a separate result.
+
+## Simulators and emulators
+
+Agents with device tools can open an iOS Simulator or Android Emulator and drive it (list the devices, open one, then use the command it returns for taps, text and screenshots). Use them for layout, keyboard, rotation, tool switching and export flows. Do not use them as GPU, memory or speed evidence. Mark those checks **Not run** until a physical phone confirms them.
+
 ## Connect
 
 - [ ] **Android Chrome, local.** Run `npm run dev` on the computer. Enable USB debugging, connect by data cable, unlock and authorize. In desktop Chrome open `chrome://inspect/#devices` → **Discover USB devices** → **Port forwarding**. Map phone port `8787` to `127.0.0.1:8787` (use Wrangler’s port on the right). Enable forwarding → **Done**. Open `http://localhost:8787/voice` on the phone. Check `/health` reports `local`. Remove forwarding and restore debugging settings afterward. [Chrome guide](https://developer.chrome.com/docs/devtools/remote-debugging/local-server)
@@ -25,6 +57,7 @@ Use a synthetic article of at least 1,200 words with distinct opening, middle an
 - [ ] **Text to Speech.** Play Draft check, switch mid-generation to Pitch and play again. Hear only Pitch. Pause, resume, save and replay the WAV in Files. Time tap to audible speech before and after reload.
 - [ ] **Layout.** Edit with keyboard open, rotate, background and return. Verify draft, playback, save and tool switcher remain accessible.
 - [ ] **Transcribe.** Deny microphone access. Run the sample and compare opening words. Allow recording, capture synthetic speech, stop and verify microphone release.
+- [ ] **Model runtime.** Record the backend, cold or cached start and time to first audible word. Reload and confirm the cached run downloads nothing new. On a phone with WebGPU, choose **CPU · 35 MB** under Change voice → Advanced settings, repeat and compare. Turn on data saver and confirm nothing downloads before Play.
 - [ ] **Redact.** Mask the sample name manually. Reopen the PNG and verify the name stays hidden.
 
 ## Hosted MCP in real chats

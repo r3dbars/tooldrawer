@@ -1,5 +1,16 @@
 # ToolDrawer telemetry
 
+## Rules
+
+* **Never send content.** That means text, audio, images, file contents, filenames, links, search words, names, transcripts, chat arguments or raw error strings. String values are fixed labels (`^[a-z0-9][a-z0-9_-]{0,39}$`) or enums from [vocab.js](../src/telemetry/vocab.js). Content is reported only as counts or bands. Never put user text in a thrown message, because the scrubber only catches known patterns.
+* **Errors are codes plus a step.** Call `reportError(stage, err, data)`. It sends a fixed `err_name`, an `err_code` such as `http_403` and a stage from `ERROR_STAGES`.
+* **Basic is on by default; detailed is opt-in.** Basic reporting is on by default on the website and in cards that have a ticket. It turns off for GPC or DNT, the switch at `/privacy#usage` or **Card diagnostics** in the card. Basic fields live only in [basic.js](../src/telemetry/basic.js). Reporting sets no cookies, cards write nothing to web storage and IDs are random. Models run locally, and nothing requires an account.
+* **`?td_debug=1` changes nothing that is sent.** It shows the local log and marks events `debug: true`. It never turns reporting on.
+* **Adding a tool:** mark it `status: "live"` in [catalog.js](../src/worker/catalog.js), because the collector rejects tool IDs it does not know. Tools built on [studio.js](../src/tools/studio.js) get `begin`, `inputGiven` and `firstValue` automatically. Otherwise, call them from [metrics.js](../src/ui/metrics.js), along with `reportError`, `modelTimer` and `control(id, data)`. Put control IDs in `src/telemetry/controls/<area>.js`. A new field or event needs a schema entry in [observability.js](../src/worker/observability.js), and the collector rejects unknown keys. Add a field to `basic.js` only when it is safe to send by default, and update the privacy page in the same change.
+* **Tests:** [telemetry-basic-default.test.mjs](../tests/telemetry-basic-default.test.mjs) already covers every live tool, including content canaries, GPC and DNT, and the off switch. Add `tests/telemetry-<tool>.test.mjs` modeled on [telemetry-transcribe.test.mjs](../tests/telemetry-transcribe.test.mjs): valid control IDs, and a source scan showing that calls never pass content. Run `npm run check`.
+
+## Overview
+
 There are three independent kinds of evidence. A client can read the catalog without opening a tool. It can open a panel without running anything. A run can produce a file that the person never saves.
 
 | Question | Where to look | What the signal establishes |
@@ -760,7 +771,7 @@ Known gaps:
 * `/compare-apps` and the inline homepage scripts have no metrics module, so their failures are not reported.
 * Native video controls on Takes and Caption, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
 * The shared audio strip in Clip, Clip Proof and Speaker Turns sends `player.*` controls in detailed reports only. It sends no `td_playback`, so basic reports do not show playback in those tools.
-* The collector allows 60 requests a minute per IP. A fast session, such as several saves in a row in one card, can get a 429 twice and lose that batch. A shared network address shares the limit.
+* A fast session, such as several saves in a row in one card, can still get a 429 twice and lose that batch. Many cards behind one shared address share the 300-a-minute address cap.
 * Mirror failures that fall back to the backup model host are only a stats flag. The mirror's reason is dropped.
 * A browser download blocked silently by a sandbox (no exception) cannot be detected.
 * `td_control` presses and coalesced key seeks that end by teardown without blur are not sent.

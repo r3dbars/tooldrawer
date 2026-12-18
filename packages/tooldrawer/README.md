@@ -22,6 +22,8 @@ Requires Node.js >= 20.9. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `f
 
 Run directly with `npx -y tooldrawer` or install globally with `npm i -g tooldrawer`.
 
+> The package is not on npm yet. From a repository checkout run `npm ci --prefix packages/tooldrawer`, then use `node packages/tooldrawer/bin/tooldrawer.mjs` wherever this page says `npx -y tooldrawer`.
+
 ```bash
 # 1. Text to Speech (8 English Kokoro voices, 24 kHz mono WAV)
 npx -y tooldrawer speak "Deployment finished with zero errors." -v "warm female" -o done.wav --json
@@ -129,7 +131,7 @@ gemini mcp add tooldrawer npx -y tooldrawer mcp
 
 - **Local execution, zero uploads:** `speak`, `transcribe`, `cutout`, `clean-audio`, `ocr`, and `redact` run entirely on your machine. Your text, audio, images, and PDFs never leave your device.
 - **Only explicit YouTube lookups touch the network:** `youtube` / `youtube_transcript` fetches public caption tracks directly from YouTube only when given a URL or video ID. Using `--paste` or `--paste-file` runs 100% offline.
-- **Verified content-addressed cache:** On first run, each model downloads only its pinned weights from `models.tooldrawer.app` (with upstream Hugging Face / jsDelivr fallback), verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
+- **Verified content-addressed cache:** On first run, each model downloads only its pinned weights from `models.tooldrawer.app` (no other mirror), verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
   - Override the cache directory with `TOOLDRAWER_CACHE_DIR` (or `XDG_CACHE_HOME`).
   - Override the default MCP speech output directory (`~/Downloads/ToolDrawer`) with `TD_SPEECH_DIR`.
   - Use `tooldrawer cache prepare speak --voice af_heart` or `tooldrawer cache prepare transcribe` to verify and stage weights before working offline. You can also prepare `cutout`, `ocr` and `redact`. Add `--offline` to require cached assets or `--no-compact` for standard Q8 speech weights.
@@ -160,6 +162,15 @@ import {
 const audio = await speak({ text: "Hello from Node.", voice: "warm female", outputPath: "hello.wav" });
 const transcript = await transcribe({ inputPath: audio.path, format: "text" });
 ```
+
+## Contributing
+
+To add a tool, change shared files, bump the version or publish, follow [Maintaining the package](https://github.com/r3dbars/tooldrawer/blob/dev/docs/agent-cli.md#maintaining-the-package). In short:
+
+- Add the tool in `src/tools/`, `src/catalog.mjs`, `src/cli.mjs`, `src/mcp-server.mjs`, `src/core/prepare.mjs` and `src/index.mjs`.
+- Never edit `src/shared/`. Run `node scripts/sync-cli-shared.mjs` from the repo root.
+- Run `node scripts/sync-cli-shared.mjs --check` and `npm test --prefix packages/tooldrawer`. The root `npm run check` does not run them.
+- Publishing to npm is a release. Only the owner may ask for it.
 
 ## License
 

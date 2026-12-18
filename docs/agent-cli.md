@@ -13,6 +13,8 @@
 
 Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce, inspect, or transform files on disk without uploading anything.
 
+> **Not on npm yet.** As of 0.4.1 the `tooldrawer` package has never been published (`npm view tooldrawer` returns 404). Every `npx -y tooldrawer ...` command below, in `server.json`, in `src/connectors.js` and in the hosted `/mcp` `localCli` hints will fail until it is. Use the [local checkout command](#running-from-a-local-checkout) instead.
+
 ## Setup for coding agents (local stdio MCP)
 
 Requires Node.js 20+.
@@ -52,11 +54,20 @@ Add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
 
 ### Running from a local checkout
 
-Replace `npx -y tooldrawer mcp` with:
+The package has its own dependencies. Root `npm ci` does not install them.
+
+```sh
+npm ci --prefix packages/tooldrawer
+node packages/tooldrawer/bin/tooldrawer.mjs --help
+```
+
+Then replace `npx -y tooldrawer mcp` with:
 
 ```sh
 node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
 ```
+
+`local/speech/` is a separate stdio proof for Text to Speech only (`text_to_speech`, `open_speech`, with the review player). See [its README](../local/speech/README.md). New CLI tools go in `packages/tooldrawer`, not there.
 
 > If you only want remote tool discovery and browser handoff links instead of local execution, connect the hosted Streamable HTTP endpoint `https://tooldrawer.app/mcp` (for example `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`).
 
@@ -270,8 +281,8 @@ Local processes with the same cache directory take turns downloading each missin
 
 
 - **Cache directory**: defaults to `~/.cache/tooldrawer` (or `$XDG_CACHE_HOME/tooldrawer`). Override with `TOOLDRAWER_CACHE_DIR`.
-- **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading.
-- **Zero-egress R2 mirror**: missing weights download from `https://models.tooldrawer.app/v1/<sha256>.bin(.gz)` against the pinned manifest in `packages/tooldrawer/src/shared/model-files.json`. Every file's byte size and SHA-256 digest are verified before being atomically written to cache and loaded into ONNX Runtime or Tesseract.
+- **Repo QA cache fallback**: inside this repository, cached weights in `dist/qa-models` (or `QA_MODEL_DIR`) are reused automatically without redownloading. `npm run models -- --cache` fills `dist/qa-models` from R2 and checks every hash (large download).
+- **Zero-egress R2 mirror**: missing weights download only from `https://models.tooldrawer.app/v1/<sha256>.bin(.gz)` (`MODEL_ORIGIN` in `packages/tooldrawer/src/core/assets.mjs`). There is no other upstream fallback. The pinned manifest is `packages/tooldrawer/src/shared/model-files.json`, a synced copy of the web app's `src/tools/model-files.json`. Every file's byte size and SHA-256 digest are verified before being atomically written to cache and loaded into ONNX Runtime or Tesseract.
 - **Offline runs**: pass `--offline` once weights are cached to guarantee zero network requests.
 - **Inspect or clear cache**: `tooldrawer cache status --json` (and `tooldrawer cache clear`).
 
@@ -282,25 +293,67 @@ Local processes with the same cache directory take turns downloading each missin
 - **Safe file handling**: outputs are written atomically with `0600` permissions; `redact` rasterizes masked images and strips EXIF/metadata (`metadataStripped: true`).
 - **YouTube URL lookup**: only the 11-character video ID is requested from YouTube when fetching public captions; use `--paste-file` / `paste` for completely offline parsing.
 
-## Development, shared files, and tests
+## Maintaining the package
 
-Pure-JS modules shared between the browser/Worker bundle and `packages/tooldrawer/src/shared/` (plus `LICENSE`) are synced from the repo root:
+Read this before you change `packages/tooldrawer`. For the whole new-tool flow (web, hosted MCP, models) start with the [new tool playbook](new-tool-playbook.md). Hosted MCP tool rules live in [MCP tools](mcp-tools.md). Model hosting and hashes live in [model delivery](model-delivery.md).
+
+### How the package is built
+
+| File | Job |
+| --- | --- |
+| `bin/tooldrawer.mjs` | Entry point. Calls `runCli`. |
+| `src/catalog.mjs` | `LOCAL_TOOLS`: id, CLI name, MCP name, model, size and JSON Schema per tool. Feeds `list`, `schema` and help. No imports, so it starts fast. |
+| `src/cli.mjs` | One `case` per command in `runCli`, plus `COMMAND_HELP` and `COMMAND_ALIASES` (MCP name to CLI name). |
+| `src/mcp-server.mjs` | One `server.registerTool` per tool, with a hand-written zod schema. Heavy calls go through `enqueueInference`. Results go through `toolReply`. |
+| `src/tools/<tool>.mjs` | The tool itself. Takes `{ inputPath, outputPath, offline, signal, onProgress }`, returns plain JSON with `tool`, `path`, `bytes`, `sha256`. |
+| `src/core/` | Shared plumbing: `assets.mjs` (verified downloads and cache), `prepare.mjs` (`cache prepare` targets), `errors.mjs` (exit codes), `io.mjs` (atomic `0600` writes), `model-lock.mjs`. |
+| `src/shared/` | Byte-for-byte copies of web app files. Never edit them here. |
+| `src/index.mjs` | Programmatic exports. |
+
+The CLI shares code and models with the web app only through `src/shared/`. `scripts/sync-cli-shared.mjs` lists each pair (`SHARED_FILES`) and copies them. That includes `src/tools/model-files.json`, so the CLI downloads the same hashed R2 objects as the browser. Inference code (ONNX Runtime Node, sharp, Tesseract.js) is separate from the browser code.
+
+### Add a tool to the CLI and stdio MCP
+
+1. **Ship the web tool first.** The model must already be in `src/tools/model-files.json` and on R2. See [model delivery](model-delivery.md).
+2. **Share pure-JS helpers.** Add each `[webPath, packagePath]` pair to `SHARED_FILES` in `scripts/sync-cli-shared.mjs`. If the file imports browser-only code, add a `TRANSFORMS` entry. Then run `node scripts/sync-cli-shared.mjs`.
+3. **Write `src/tools/<tool>.mjs`.** Load weights only with `fetchAsset(modelKey, fileName, { offline, onProgress, signal })`. Write output with `atomicWriteFile`. Throw `inputError`, `networkError` or `unsupportedError` from `src/core/errors.mjs` so exit codes stay right. Never upload user input.
+4. **Add the catalog entry** to `LOCAL_TOOLS` in `src/catalog.mjs`. Set `cliName` (kebab-case) and `mcpName` (snake_case). Write `jsonSchema.input` and `jsonSchema.output`.
+5. **Add the CLI command.** In `src/cli.mjs` add a `case` to the `switch` in `runCli` (copy `cutout`), a `COMMAND_HELP` entry, and a `COMMAND_ALIASES` entry if the MCP name differs. Import the tool lazily inside the `case`. Support `--json`, `--quiet`, `--offline` and `-o`.
+6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Wrap model calls in `enqueueInference`. Pick `WRITE_LOCAL_ANNOTATIONS`, `READ_LOCAL_ANNOTATIONS` or `READ_NETWORK_ANNOTATIONS`.
+7. **Let people prepare it offline.** Add the model files to `targets` in `src/core/prepare.mjs` and the tool name to its error text and the `cache` help.
+8. **Export it** from `src/index.mjs`.
+9. **Update the counts and lists.** `mcp` help in `src/cli.mjs` and the catalog header say "7 tools". Also update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
+10. **Wire headless discovery.** Add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md`. No test checks `localCli`, so run the command it names yourself.
+11. **Test with real output.** Add an end-to-end case to `test/e2e.test.mjs` that checks the file itself (audio length, pixels, text), not only `ok: true`. Run the commands below.
+
+### Commands to run
 
 ```sh
-node scripts/sync-cli-shared.mjs --check   # verify no drift (exits nonzero if out of sync)
-node scripts/sync-cli-shared.mjs           # copy updated shared files into packages/tooldrawer
+npm ci --prefix packages/tooldrawer                  # package deps (separate from root)
+node scripts/sync-cli-shared.mjs --check             # shared files match the web app
+node --test packages/tooldrawer/test/cli.test.mjs    # CLI contract, no model downloads
+node --test packages/tooldrawer/test/cache.test.mjs  # cache and lock logic, mocked fetch
+npm test --prefix packages/tooldrawer                # all suites; e2e and mcp-stdio download ~90 MB of models
 ```
 
-Run the full package test suite (CLI contract, real end-to-end inference across all 6 apps, and stdio MCP integration):
+Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail ana@example.com" --json` and `schema`, `list` and `cache status` still run. Set `TOOLDRAWER_CACHE_DIR` to a scratch folder to keep test caches out of your home cache.
 
-```sh
-npm test --prefix packages/tooldrawer
-```
+### Rules and what enforces them
 
-Or run an individual suite:
+| Rule | Enforced by |
+| --- | --- |
+| `src/shared/` matches the web files | `node scripts/sync-cli-shared.mjs --check`. **Not** in `npm run check` or release. Run it yourself. |
+| MCP schema matches the catalog | `test/mcp-stdio.test.mjs` (keys, required, min, max, enum). Not in `npm run check`. |
+| `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. Not in `npm run check`. |
+| Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
+| `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
+| `packages/tooldrawer/package.json` version matches | Nothing. Check by hand. |
+| `localCli` commands exist in the CLI | Nothing. Check by hand. |
 
-```sh
-node --test packages/tooldrawer/test/cli.test.mjs
-node --test packages/tooldrawer/test/e2e.test.mjs
-node --test packages/tooldrawer/test/mcp-stdio.test.mjs
-```
+None of the package tests run in `npm run check`. Run them yourself before handoff.
+
+### Versions and publishing
+
+- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.4.1` only if `package.json` cannot be read.
+- There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
+- Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the 30 files that would ship.

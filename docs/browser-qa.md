@@ -22,7 +22,9 @@ npm run qa -- --grep "@connect"
 npm run qa -- --grep "switch samples" --headed --debug
 ```
 
-Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command covers unit tests, the production build, a dry run and HTTP/MCP contracts. The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
+Other tags include `@extract`, `@cutout`, `@clean-audio`, `@clip`, `@caption`, `@audiobook`, `@site`, `@error`, `@keyboard`, `@desktop`, `@mobile` and `@host-output`. For an individual test use its file and line number from `--list`, for example `npm run qa -- tests/qa/voice.spec.mjs:23`. Use `--last-failed` after a failure. To run everything use `npm run check && npm run qa`. The first command builds the UI, runs the unit tests, the discovery and held-out discovery checks, the metrics smoke test and a Wrangler dry run, then checks HTTP, MCP, search and agent contracts against a local Worker ([check.mjs](../scripts/check.mjs)). The second launches a local Worker, exercises the browser and shuts the Worker down. It never deploys.
+
+The browser config runs one worker, no retries, and fails on `test.only`. A pass means zero failed tests. Some tests skip unless an env flag or cache is present, for example `QA_MODEL_CACHE=1`, `QA_DESIGN=1`, `QA_WEBGPU=1` or `QA_TEXT_FILE`. A skipped test is not a pass. Report skips with their reason.
 
 ## Embedded browser regressions
 
@@ -117,7 +119,7 @@ npm run qa -- tour-exit.spec.mjs compare-mobile.spec.mjs
 
 Run `npm run qa -- tests/qa/stress/` for cancellation, blocked storage, microphone loss, browser history, private links and export integrity. Use `--grep "15 rapid taps"` to reproduce repeated Play and sample changes. This case checks the number of inference workers, which script generated audio, and which audio actually played. Use `--grep "cache access|reading caches|CacheStorage"` to try restricted environments.
 
-`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and all 38 direct and 38 routed launches. It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
+`npm run check` exercises a local Worker with raw protocol checks and an MCP SDK client. Run `node tests/mcp-client.mjs https://example.invalid` with the origin of an approved preview to verify discovery, UI integrity and every direct and routed launch (44 of each on December 17, 2026). It sends synthetic arguments. It never renders the UI or signs in to a chat provider. Use the [device checklist](device-qa.md) to verify real clients separately.
 
 ## Text to Speech inside a chat
 
@@ -146,7 +148,8 @@ To repeat the flows as audit probes against production, run `E2E_PROD=1 E2E_AUDI
 
 ## Review the evidence
 
-- `dist/qa/results.json` contains statuses, timings, failures and attachments. `npm run qa:report` opens the interactive local report. A new run replaces the previous default report. Set `QA_PORT=8940` to run on a different loopback port and preserve a separate `dist/qa-8940` report.
+- `dist/qa/results.json` contains statuses, timings, failures and attachments. `npm run qa:report` opens the interactive local report for `dist/qa` only. A new run replaces the previous default report. Set `QA_PORT=8940` to run on a different loopback port and preserve a separate `dist/qa-8940` report. Open it with `npx playwright show-report dist/qa-8940/html`.
+- Every run starts its own Worker on port 8937 unless `QA_PORT` is set, and never reuses a running server ([playwright.config.mjs](../tests/qa/playwright.config.mjs)). A second run on the same port, including `npm run qa:voice`, fails to start. Give each concurrent run its own free port, for example `QA_PORT=8941`. `npm run bench:models` defaults to 8978.
 - On failure, inspect the screenshot and run `npx playwright show-trace <path-to-trace.zip>` using the exact path in the output. The timeline includes events, DOM snapshots and network requests. Successful runs attach output files and Text to Speech media events. Traces can contain test input, document pixels and model data. Keep them local.
 - Record the Git SHA, route or MCP tool name, test name, input, host profile and first incorrect observable result. For playback, compare the source, elapsed time and audio signal. A button label alone cannot prove sound.
 - For a new complaint, add a case to the closest spec. Reproduce the failure first and keep the case after fixing it. `fixture.mjs` supplies an isolated clipboard, real media events, file downloads, WAV signal checks, error monitoring and layout checks. Use `setInputFiles` with synthetic buffers as in `files.spec.mjs`. The embedded suite loads the actual MCP resource and drives it with JSON-RPC host messages.
@@ -178,7 +181,7 @@ Run `npm run qa -- e2e-docs.spec.mjs` for Redact, Extract, Searchable PDF, Fill 
 
 ## Lab checks on a development worker
 
-Run `npm run qa:lab` with the same prerequisites as the full browser suite. The 14 checks cover seven simulated chat layouts, first results, audio editing and export, CPU speech transcription, and YouTube navigation. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
+Run `npm run qa:lab` with the same prerequisites as the full browser suite. The 15 checks cover seven simulated chat layouts, two first results, Edit Audio in three flows, homepage player switching, CPU speech transcription and YouTube navigation. Run `npm run qa:lab -- --list` to see the selection. These checks use synthetic input and simulated hosts. Signed-in clients and physical phones need separate verification.
 
 For the additional hardware check, use `QA_WEBGPU=1 npm run qa:lab` on a machine with a graphical session. The speech round trips run in headed Chrome. Linux uses X11 and Vulkan. Allow about 32 MB of download for the accelerated voice model on the first run (326 MB once decoded and cached). Set `QA_MODEL_CACHE=1` to reuse verified local weights. Missing assets may still download.
 
