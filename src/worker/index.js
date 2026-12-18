@@ -7,7 +7,7 @@ import { mcpAnalytics, noteToolResult, TOOL_RESULT_DATA, TOOL_RESULT_PANEL } fro
 import { collect, observeDiscovery, observeRpc, observeServerError, serverRoute, tagReply } from "./observability.js";
 import { buildVoiceWebUrl } from "../voice-url.js";
 import { videoUrl, youtubeId } from "../youtube.js";
-import { youtubeResponse } from "./youtube.js";
+import { youtubeRoute } from "./youtube.js";
 import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
@@ -865,17 +865,18 @@ async function getResourceEntry(origin, pathname, host, focused) {
     listTailBytes: UTF8_ENCODER.encode(',"result":' + listResultJson + "}"),
     canonicalUri: uri,
     canonicalReadTailBytes: null,
+    legacyReadTailBytes: null,
   };
   return boundedSet(resourceMetaCache, key, entry, MAX_ORIGINS * 3);
 }
 
+// The current panel URI and the shapes earlier builds published
+// (ui://tooldrawer/app-<hash>.html, ui://pocketgpu/app.html and
+// ui://pocketgpu/app-<hash>.html). A host that cached an older URI gets the
+// current HTML. Anything else is not a resource of this server.
+const LEGACY_UI_URI_RE = /^ui:\/\/(?:tooldrawer|pocketgpu)\/app(?:-[A-Za-z0-9]{1,64})?\.html$/;
 function isSupportedUiUri(uri) {
-  if (!uri) return false;
-  const normalized = String(uri);
-  return (
-    normalized.startsWith("ui://tooldrawer/") ||
-    normalized.startsWith("ui://pocketgpu/")
-  );
+  return typeof uri === "string" && LEGACY_UI_URI_RE.test(uri);
 }
 
 const CORS_HEADER_OBJ = {
@@ -1193,7 +1194,7 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
     case "resources/read": {
       const uri = params?.uri;
       if (focused ? uri !== directoryUri : !isSupportedUiUri(uri)) {
-        return jsonRpcError(id, -32602, `Unknown resource: ${uri}`);
+        return jsonRpcError(id, -32602, "Unknown resource.");
       }
       const host = focused ? "claude" : getHostHint();
       const entry = await getResourceEntry(origin, pathname, host, focused);
@@ -1211,16 +1212,21 @@ async function handleRpc(msg, origin, pathname, getHostHint, callId) {
         }
         return jsonRpcOkTail(id, entry.canonicalReadTailBytes);
       }
-      const tailBytes = concatBytes([
+      // An older URI echoes back as requested. Build the HTML and meta part once.
+      if (!entry.legacyReadTailBytes) {
+        entry.legacyReadTailBytes = concatBytes([
+          READ_MIME_TEXT_BYTES,
+          getUiHtmlJsonBytes(focused),
+          READ_META_KEY_BYTES,
+          entry.metaBytes,
+          READ_SUFFIX_BYTES,
+        ]);
+      }
+      return jsonRpcOkTail(id, concatBytes([
         READ_RESULT_PREFIX_BYTES,
         UTF8_ENCODER.encode(JSON.stringify(uri)),
-        READ_MIME_TEXT_BYTES,
-        getUiHtmlJsonBytes(focused),
-        READ_META_KEY_BYTES,
-        entry.metaBytes,
-        READ_SUFFIX_BYTES,
-      ]);
-      return jsonRpcOkTail(id, tailBytes);
+        entry.legacyReadTailBytes,
+      ]));
     }
 
     default:
@@ -1574,12 +1580,14 @@ const worker = {
 
 async function route(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.hostname === "www.tooldrawer.app") {
-      url.hostname = "tooldrawer.app";
-      return Response.redirect(url.toString(), 308);
-    }
     const pathname = url.pathname;
     const method = request.method;
+    if (url.hostname === "www.tooldrawer.app") {
+      url.hostname = "tooldrawer.app";
+      // Browsers follow a redirect for page loads. A preflight cannot follow
+      // one and a POST to /mcp would be lost, so serve those in place.
+      if (method === "GET" || method === "HEAD") return Response.redirect(url.toString(), 308);
+    }
     // Synthetic checks get the same routing, validation and rate limits. Keep
     // their traffic out of adoption dashboards. Never accept arbitrary labels.
     const probe = request.headers.get("X-ToolDrawer-Probe");
@@ -1688,7 +1696,7 @@ async function route(request, env, ctx) {
 
     if (pathname.startsWith("/api/youtube/")) {
       if (method !== "GET") return new Response(null, METHOD_NOT_ALLOWED_GET_INIT);
-      return youtubeResponse(pathname.slice(13), fetch, env,
+      return youtubeRoute(pathname.slice(13), request, env,
         (err) => observeServerError(env, ctx, "youtube", err, 503));
     }
 
