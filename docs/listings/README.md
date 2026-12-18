@@ -46,7 +46,7 @@ The public repository could instead carry `glama.json` at its root. Add it in th
 
 ## awesome-remote-mcp-servers
 
-Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. That page link is a site change that needs Justin's decision and a release, for example a "Listed on" line on `/docs` or `/install`.
+Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The link is under Registry and listings at `https://tooldrawer.app/docs#listings`, with a test in `tests/public-trust-pages.test.mjs`. It goes live with the next release.
 
 Entry, alphabetical under **Multimedia**:
 
@@ -63,7 +63,7 @@ Pull request body:
 > Adds ToolDrawer, a no-auth Streamable HTTP server at `https://tooldrawer.app/mcp`. It opens small tools for voiceovers, transcripts, audio cleanup, background removal and redaction. Files chosen in a tool are processed on the user's device.
 >
 > Glama connector: https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer
-> Page on our site linking to it: `<URL of the page with the Glama link>`
+> Page on our site linking to it: https://tooldrawer.app/docs#listings
 
 ## Docker MCP Catalog
 
