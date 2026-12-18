@@ -16,7 +16,7 @@ When delegating product work, include the user outcome and these guide paths in 
 
 | Task | Read first |
 | --- | --- |
-| New tool, from model to release | [new tool playbook](docs/new-tool-playbook.md) |
+| New tool, from model to release | [new tool playbook](docs/new-tool-playbook.md); start with `npm run new-tool` |
 | Shrink a model's download | [model compression](docs/model-compression.md) |
 | Pin, host, cache and fall back model files | [model delivery](docs/model-delivery.md) |
 | Run a model on GPU or CPU, desktop or phone | [local runtime](docs/local-runtime-plan.md), [device QA](docs/device-qa.md) |
@@ -27,7 +27,7 @@ When delegating product work, include the user outcome and these guide paths in 
 
 ## Models
 
-- Pin every model file by revision and SHA-256 in `src/tools/model-files.json`, then run `node scripts/sync-cli-shared.mjs` and `npm run models -- --verify`.
+- Pin model files with `npm run add-model` (revision, SHA-256 and part hashes in `src/tools/model-files.json`), then `npm run models -- --verify`. Never hand-edit hashes.
 - Functions serialized into workers (`installDelivery`, `decodeKokoroCompact`, `cachedKokoroQ8`, `createRuntime`) must stay self-contained: no imports or outside variables.
 - A smaller model file ships only with a pinned decoded SHA-256, a tested fallback to the original, and a guard for any host not yet tried on a real device. Judge lossy files on held-out inputs, paired per clip against the shipped file.
 - Measure download savings through the app, not `bench:models`; the benchmark bypasses the app's delivery layer.

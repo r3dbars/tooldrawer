@@ -12,6 +12,8 @@ This page covers one stage of [the new tool playbook](new-tool-playbook.md): exp
 
 ## Steps
 
+`npm run new-tool -- <id> --kind drawer|workflow ...` does the declaration and every contract list below in one step ([playbook stage 6](new-tool-playbook.md#6-build-the-panel-from-shared-components)). The steps stay here as the reference for what it touches. After `npm run new-tool -- <id> --remove`, restore the snapshot with `git checkout -- tests/fixtures/mcp-responses.json`.
+
 1. **Declare the tool.** Add `workflow(...)` in [src/tools/workflow-list.js](../src/tools/workflow-list.js) or `drawer(...)` in [src/tools/drawers.js](../src/tools/drawers.js). Both set `status: "live"`, `path` and `mcpToolName`. The registry, catalog, `find_tool`, `open_tool`, `/docs` and the panel pick it up from there.
 2. **Write the MCP description.**
    - Workflow: nothing to write. The description is `tagline + " Pick " + formats + " locally. " + limit`. `limit` comes from the guide entry in [src/workflow-guides.js](../src/workflow-guides.js). A missing guide entry crashes the Worker at load.

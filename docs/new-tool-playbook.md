@@ -47,7 +47,9 @@ The [model check](../scripts/models.mjs) confirms every mirrored object. `npm ru
 
 **How to check it.** `npm run models -- --verify` passes. `node scripts/sync-cli-shared.mjs --check` passes. [tests/delivery.test.mjs](../tests/delivery.test.mjs) and [tests/cached-model.test.mjs](../tests/cached-model.test.mjs) pass.
 
-**Missing.** No script writes a lock entry. You compute `bytes`, `sha256` and `parts` by hand. No script uploads to the mirror. Every script here only reads. The upload is a manual owner step.
+**Command.** `npm run add-model -- <owner/repo> --revision <commit> --files <a,b>` downloads, hashes, decides gzip, writes the lock entry, syncs the CLI copy and prints the upload list. `npm run add-model -- --check` validates every entry offline. Details in [docs/model-delivery.md](model-delivery.md#adding-a-model).
+
+**Missing.** Nothing uploads to the mirror. The command prints the upload commands; the upload is a manual owner step.
 
 ### 4. Shrink
 
@@ -101,6 +103,16 @@ ToolDrawer Pro runs large open-weight models on GPUs we rent and host ourselves.
 ### 6. Build the panel from shared components
 
 - [ ] One obvious first action, a result the person can check, and a save button.
+
+**Start with the generator.**
+
+```bash
+npm run new-tool -- <id> --kind drawer --title "<Title>" --does "<input> → <result>" [--accepts audio] [--text] [--wasm] [--dry-run]
+npm run new-tool -- <id> --kind workflow --title "<Title>" --does "<input> → <result>"
+npm run new-tool -- <id> --remove
+```
+
+It writes the declaration, run route, a working placeholder run (reads the file, shows text, saves TXT), sample, guide, example prompt, icon stub, QA spec, discovery phrases and every test contract list (catalog, MCP smoke and client, embedded calls, bench inventory, quality check names). `--text` and `--wasm` also update the text-capable lists and `canOpen`. Every spot left for you is marked `TODO(new-tool <id>)` and listed at the end. `--remove` undoes it; afterwards run `git checkout -- tests/fixtures/mcp-responses.json` if you refreshed the snapshot. It leaves `directoryIds`, `intentFor`, `websiteApps`, the warm table and the CLI alone. The file list below is what it touches, for reference.
 
 **What exists.** A file-in, file-out tool gets a full panel by being declared. `mountDrawer` in [studio.js](../src/tools/studio.js) builds the picker, sample button, progress, recovery and save, and calls the tool's run code. Reusable keys and templates live in [src/ui/components](../src/ui/components) and [src/tools/controls.js](../src/tools/controls.js). The step runner is in [workflow-kit.js](../src/tools/workflow-kit.js). `npm run components` opens the gallery at `/components.html`. Read [docs/component-guide.md](component-guide.md) and [docs/app-design.md](app-design.md) before adding a control.
 
@@ -172,13 +184,13 @@ Rough times for an agent once the model works in a browser. "Copy-paste" means y
 | Step | Today | Kind |
 | --- | --- | --- |
 | Try the model in the benchmark | 1–3 hours for a known job; longer for a new group and scorer | Mostly copy-paste |
-| Pin files in `model-files.json` | 30–60 minutes | Manual hashing |
+| Pin files in `model-files.json` | 5 minutes plus download | `npm run add-model` |
 | Upload to the mirror | Owner step | Manual, outside the repo |
 | Gzip copy | 15 minutes plus upload | Script prepares, upload is manual |
 | Compact format | Days | New decoder per model |
 | CPU worker | 1–4 hours for a known library; longer for a new one | Copy-paste from a similar tool |
 | GPU path | Days | Manual. Only voice has one |
-| Declare tool, sample, guide, example | 30 minutes | Copy-paste |
+| Declare tool, sample, guide, example, test lists | 1 minute, then fill the TODOs | `npm run new-tool` |
 | Run code and result view | 2 hours to 2 days | Manual. Depends on the result |
 | Icon | 30 minutes | Script renders, art is manual |
 | MCP tool | Free for workflows. 10 minutes for drawers | Automatic or copy-paste |
@@ -194,8 +206,8 @@ A file-in, file-out tool on a library the repo already uses takes one to two day
 
 Ranked by time saved on the next tool.
 
-1. **One model-onboarding command.** Given a repo, revision and file list, download, hash, fill the lock entry with `bytes`, `sha256` and `parts`, write the gzip copy, run `sync-cli-shared` and print the upload list. This removes the slowest manual step and the most error-prone one.
-2. **A tool generator.** `npm run new-tool -- <id>` writes the declaration, run case, guide, example, sample stub, icon stub, QA spec and catalog test entry. Today a new tool touches about ten files. Only some are checked by tests.
+1. ~~One model-onboarding command.~~ Done: `npm run add-model` (stage 3).
+2. ~~A tool generator.~~ Done: `npm run new-tool` (stage 6). Still manual: the real run code, copy, icon art and discovery phrases.
 3. **One way to pin and deliver models.** Move visual and workflow models onto the lock file and `delivery.js`. They would gain hash checks, the mirror and gzip. Workflow models currently have no hash in the repo.
 4. **A shared GPU/CPU chooser.** Lift the adapter, memory and mobile checks from `supportsFastVoice` into a helper any worker can call. Record the backend in telemetry.
 5. **Fewer runtime versions.** Settle on one transformers.js, one onnxruntime-web and one tasks-vision version. People who use two tools then download the runtime once.

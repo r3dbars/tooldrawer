@@ -55,6 +55,8 @@ These carry the physical key feel. Text to Speech and Transcribe use most of the
 
 ### Things a new tool must also touch
 
+`npm run new-tool` makes these edits for you and marks what is left with `TODO(new-tool <id>)`. See [stage 6 of the playbook](new-tool-playbook.md#6-build-the-panel-from-shared-components).
+
 - **WASM tools.** If your tool needs WebAssembly, add its `id` to the list in `canOpen` in `src/tools/studio.js`. Tools missing from that list are treated as safe to run where WASM is blocked.
 - **Dispatch.** A non-workflow drawer needs a `case` in the `switch` in `acceptFiles` in `src/tools/studio.js`. A workflow needs one in `openWorkflow` in `src/tools/workflows.js`.
 - **Samples.** Add the sample to `src/tools/examples.js` or the `samples` switch in `src/tools/workflows.js`. Text tools with a paste box are listed in `studio.js`.

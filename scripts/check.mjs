@@ -8,6 +8,8 @@ const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
 // Build first: tests read the generated bundle and must see this checkout's output.
 run("npm", "run", "build:ui");
 run("npm", "test");
+run("node", "scripts/add-model.mjs", "--check");
+run("node", "scripts/sync-cli-shared.mjs", "--check");
 run("node", "tests/discovery-bench.mjs", "--check");
 run("node", "tests/discovery-bench.mjs", "--check", "--holdout");
 run("node", "tests/metrics-smoke.mjs");

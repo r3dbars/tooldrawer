@@ -18,39 +18,25 @@ Not every model uses this manifest. The tools in [`compact-worker.js`](../src/to
 Uploading to R2 changes hosted infrastructure. Ask Justin before any upload. Agents do not run Wrangler.
 
 1. **Pin the source.** Choose a Hugging Face repo and a 40-character commit, not `main`. Confirm the license allows redistribution. Add the license under `public/licenses/` and a source link in the README's "Serving model files" section.
-2. **Download the exact files** from `https://huggingface.co/<repo>/resolve/<commit>/<path>` into a scratch folder outside the repo.
-3. **Compute each manifest entry.** Run this for each file:
+2. **Run the add-model command.** It downloads the exact files, hashes them, decides gzip, writes the manifest entry and syncs the CLI copy:
 
    ```bash
-   node --input-type=module -e '
-   import { createHash } from "node:crypto"; import { readFileSync } from "node:fs"; import { gzipSync } from "node:zlib";
-   const data = readFileSync(process.argv[1]); const parts = [];
-   for (let i = 0; i < data.length; i += 4194304) parts.push(createHash("sha256").update(data.subarray(i, i + 4194304)).digest("base64"));
-   console.log(JSON.stringify({ bytes: data.length, parts, sha256: createHash("sha256").update(data).digest("hex") }, null, 2));
-   console.log("gzip saves", data.length - gzipSync(data, { level: 9 }).length);' path/to/file
+   npm run add-model -- <owner/repo> --revision <40-char commit> --files onnx/model_quantized.onnx,config.json --dry-run
+   npm run add-model -- <owner/repo> --revision <40-char commit> --files onnx/model_quantized.onnx,config.json
    ```
 
-4. **Decide on gzip.** Add a gzip copy only if it saves at least 32 KiB (README rule; not enforced in code). Skip files that are already compressed. Set `gzip` to the byte size of the exact `.gz` object you will upload.
-5. **Add the entry** to `model-files.json`:
-
-   ```json
-   "my-model-ONNX": {
-     "revision": "<40-char commit>",
-     "repo": "OrgName/my-model-ONNX",
-     "files": {
-       "onnx/model_quantized.onnx": { "bytes": 0, "parts": ["..."], "sha256": "...", "gzip": 0 }
-     }
-   }
-   ```
-
-   Omit `repo` when it is `onnx-community/<key>`. File names are the paths inside the repo, exactly as the library requests them.
-6. **Upload (with approval).** Upload new objects before the manifest change reaches any user. Never overwrite or delete an existing key: open tabs still use it.
+   - It refuses branch names like `main`, and refuses to replace an existing key unless you pass `--update`.
+   - Files land in `dist/model-onboard/<key>/` (gitignored). Use `--from <dir>` for files you already have.
+   - It adds a gzip copy (level 9) only if it saves at least 32 KiB, and checks the copy decodes back to the original.
+   - It writes `bytes`, `sha256`, 4 MiB `parts` and `gzip` into `model-files.json` in the existing format. It omits `repo` when it is `onnx-community/<key>`.
+   - It ends with a "Next steps" list: each mirror object to upload, with its headers and upload command marked as needing approval. It never uploads.
+3. **Check every entry offline:** `npm run add-model -- --check`. It validates hash formats, part counts, gzip sizes, compact keys, revisions and the CLI copy. `npm run check` runs it.
+4. **Upload (with approval).** Upload new objects before the manifest change reaches any user. Never overwrite or delete an existing key: open tabs still use it.
    - `v1/<sha256>.bin`: the original bytes. `Cache-Control: public, max-age=31536000, immutable`.
    - `v1/<sha256>.bin.gz`: the gzip copy, keyed by the **original** hash. Add `Content-Encoding: gzip` and `Cache-Control: public, max-age=31536000, immutable, no-transform`.
    - The bucket must answer anonymous cross-origin GET and HEAD with `Access-Control-Allow-Origin: *`. Use multipart upload for files above the Wrangler CLI limit. Keep the r2.dev URL disabled.
-7. **Sync the CLI copy:** `node scripts/sync-cli-shared.mjs`. It copies the manifest to `packages/tooldrawer/src/shared/model-files.json`. Check with `node scripts/sync-cli-shared.mjs --check`.
-8. **Wire the worker.** Pass the model's manifest entry to `installDelivery` before the library loads (see `workerScript` in [`inference.js`](../src/tools/inference.js) and `makeWorker` in [`engine-runtime.js`](../src/tools/engine-runtime.js)). The library must request `https://huggingface.co/<repo>/resolve/main/<file>`; only those URLs are intercepted.
-9. **Verify:**
+5. **Wire the worker.** Pass the model's manifest entry to `installDelivery` before the library loads (see `workerScript` in [`inference.js`](../src/tools/inference.js) and `makeWorker` in [`engine-runtime.js`](../src/tools/engine-runtime.js)). The library must request `https://huggingface.co/<repo>/resolve/main/<file>`; only those URLs are intercepted.
+6. **Verify:**
 
    ```bash
    node scripts/models.mjs --verify   # sizes, CORS and cache headers of every object (HEAD)
