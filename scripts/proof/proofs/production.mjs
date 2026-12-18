@@ -12,8 +12,9 @@
 // It never deploys or writes anything. Smoke and replay requests carry X-ToolDrawer-Probe: smoke.
 //
 // PROOF_SITE overrides the target URL. PROOF_SITE=local serves the live tag with `wrangler dev` on a
-// 93xx port (PROOF_PORT, in a heavy-job slot) and checks that instead. Production cannot be broken
-// on purpose, so each mutation serves a broken copy of the live tag locally and expects a failure.
+// 93xx port (PROOF_PORT) in a heavy-job slot (waiting up to PROOF_SLOT_WAIT_MIN, default 45) and
+// checks that instead. Production cannot be broken on purpose, so each mutation serves a broken copy
+// of the live tag locally and expects a failure.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -190,7 +191,8 @@ export const proof = {
         const served = serve.edits?.length ? checkoutAt(ctx.root, live.sha, "broken", serve.edits) : clean;
         if (served !== clean) cleanup.push(() => drop(ctx.root, served));
         const release = serve.release === "previous" ? prev.sha : live.sha;
-        const free = await takeSlot("proof:production:" + (ctx.mutation?.id || "local"), { env: ctx.env, log: ctx.log });
+        const free = await takeSlot("proof:production:" + (ctx.mutation?.id || "local"),
+          { env: ctx.env, log: ctx.log, waitMs: (Number(ctx.env.PROOF_SLOT_WAIT_MIN) || 45) * 60000 });
         cleanup.push(free);
         const port = await freePort(ctx.env.PROOF_PORT);
         const server = await serveLocally(served, release, port, ctx.log);

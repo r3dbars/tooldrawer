@@ -23,6 +23,6 @@ export async function takeSlot(label, { env = process.env, waitMs = 45 * 60000, 
     }
     if (Date.now() > end) throw Error("No heavy-job slot free after " + Math.round(waitMs / 60000) + " minutes");
     if (!told) { log("waiting for a heavy-job slot in " + dir); told = true; }
-    await delay(15000);
+    await delay(3000);
   }
 }
