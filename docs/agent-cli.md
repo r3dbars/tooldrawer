@@ -83,6 +83,10 @@ Add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
 }
 ```
 
+### Other clients
+
+Claude Desktop, VS Code, Windsurf, Goose, LM Studio, Cline and Zed each take a config file entry or a one-click link. All of them are in [install links](listings/install-links.md#links-by-client), generated from `CLIENT_SETUP` in `src/connectors.js`.
+
 ### Running from a local checkout
 
 The package has its own dependencies. Root `npm ci` does not install them.
@@ -413,7 +417,7 @@ The CLI shares code and mirrored models with the web app through `src/shared/`. 
 7. **Let people prepare it offline.** Add the model files to `targets` in `src/core/prepare.mjs` and the tool name to its error text and the `cache` help.
 8. **Export it** from `src/index.mjs`.
 9. **Update the counts and lists.** Help uses the catalog count. Update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
-10. **Wire headless discovery.** Add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md`. No test checks `localCli`, so run the command it names yourself.
+10. **Wire headless discovery.** Add a `LOCAL_CLI_EXAMPLES` entry keyed by the web tool id in `src/connectors.js`. The hosted `/mcp` returns it as `localCli`. Add the command to `public/.well-known/agent-skills/tooldrawer/SKILL.md` and update the digest in `public/.well-known/agent-skills/index.json`. `tests/agent-discovery.test.mjs` passes every `localCli`, skill and `llms.txt` command through the CLI's own argument parser, so a wrong command or flag fails `npm run check`. Still run the command once yourself to see real output.
 11. **Test with real output.** Add an end-to-end case to `test/e2e.test.mjs` that checks the file itself (audio length, pixels, text), not only `ok: true`. Run the commands below.
 
 ### Commands to run
@@ -442,7 +446,9 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
 | `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before main moves or the site deploys (`tests/release-package.test.mjs`). |
-| `localCli` commands exist in the CLI | Nothing. Check by hand. |
+| `localCli`, `llms.txt`, `llms-full.txt` and agent skill commands exist in the CLI with valid flags; the skill names every tool and call; its digest is current; `/mcp` lists 46 tools, `/mcp/claude` 18 and the package 10 | `tests/agent-discovery.test.mjs`, part of `npm run check`. |
+| Every client's install command, config file and one-click link reaches `https://tooldrawer.app/mcp` or `npx -y tooldrawer mcp`, and the READMEs, `llms-install.md`, this doc and `/install` match `CLIENT_SETUP` in `src/connectors.js` | `tests/install-configs.test.mjs`, part of `npm run check`. `node scripts/verify-client-configs.mjs` adds both servers with each client CLI installed on the machine and lists their tools. |
+| `npx -y <tarball>` and `npx -y <tarball> mcp` work from an empty npm cache on Linux, macOS and Windows, and in a clean `node:22-bookworm-slim` container as a non-root user | `scripts/verify-local-package.mjs` and the container job in `.github/workflows/local-package.yml`. Not in `npm run check`. |
 
 None of the package tests run in `npm run check`. Run them yourself before handoff.
 

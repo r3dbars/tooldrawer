@@ -8,6 +8,8 @@
 //   3. offline behaviour on an empty cache, with the network blocked
 //   4. model downloads into a fresh cache: hosts, hashes, concurrent prepares,
 //      warm reuse, corruption repair and clearing
+//   3b. `npx -y <tarball>` and `npx -y <tarball> mcp` from an empty npm cache,
+//      the way agents and MCP clients start it
 //   5. every tool through the CLI and through a real stdio MCP connection,
 //      with the network blocked, checking the output files themselves
 //   6. timings against budgets
@@ -227,6 +229,13 @@ function npmCommand() {
   return { command: IS_WINDOWS ? "npm.cmd" : "npm", prefix: [], shell: IS_WINDOWS };
 }
 
+// npx the same way: node + npx-cli.js, so Windows needs no shell.
+function npxCommand() {
+  const { command, prefix, shell } = npmCommand();
+  if (prefix.length) return { command, prefix: [prefix[0].replace(/npm-cli\.js$/, "npx-cli.js")], shell };
+  return { command: IS_WINDOWS ? "npx.cmd" : "npx", prefix: [], shell };
+}
+
 async function npm(args, opts = {}) {
   const { command, prefix, shell } = npmCommand();
   const result = await run(command, [...prefix, ...args], { timeoutMs: 900_000, ...opts, shell });
@@ -266,6 +275,8 @@ async function main() {
     files: path.join(work, "files"),
     cache: path.join(work, "cache"),
     speech: path.join(work, "speech"),
+    npxCache: path.join(work, "npx-cache"),
+    npxRun: path.join(work, "npx-run"),
   };
   for (const dir of Object.values(dirs)) await mkdir(dir, { recursive: true });
   const netLog = path.join(work, "network.jsonl");
@@ -493,6 +504,45 @@ async function main() {
     if (result.code !== 0) throw new Error(result.stderr.slice(-3000));
     const { tools } = JSON.parse(result.stdout);
     if (tools !== catalog.length) throw new Error(`LOCAL_TOOLS has ${tools} entries; list says ${catalog.length}.`);
+  });
+
+  // ---------------------------------------------------------------- 3b. npx -y
+  // Agents and MCP clients start the package with `npx -y tooldrawer` and
+  // `npx -y tooldrawer mcp`. Run the tarball the same way, from an empty npm
+  // cache, outside any project. The network is open: npx installs from npm.
+  log("\n3b. npx -y from an empty npm cache");
+  const npx = npxCommand();
+  const npxSpec = "file:" + tarballPath.replace(/\\/g, "/");
+  const npxArgs = (...args) => [...npx.prefix, "-y", "--cache", dirs.npxCache, npxSpec, ...args];
+  const npxEnv = { ...baseEnv };
+  await check("npx", "npx -y <tarball> --version", async () => {
+    const result = await run(npx.command, npxArgs("--version"), { cwd: dirs.npxRun, env: npxEnv, shell: npx.shell, timeoutMs: 900_000 });
+    if (result.code !== 0 || result.stdout.trim().split(/\r?\n/).pop() !== packedPkg.version) {
+      throw new Error(`exit ${result.code}, stdout "${result.stdout.trim()}".\nstderr:\n${result.stderr.slice(-3000)}`);
+    }
+    report.perf.push({ key: "npx.cold-version", value: Math.round(result.ms), budget: null, ok: true });
+    return { ms: Math.round(result.ms) };
+  }, { critical: true });
+  await check("npx", "npx -y <tarball> list --json", async () => {
+    const result = await run(npx.command, npxArgs("list", "--json"), { cwd: dirs.npxRun, env: npxEnv, shell: npx.shell });
+    const json = JSON.parse(result.stdout.trim());
+    if (result.code !== 0 || json.count !== catalog.length) throw new Error(`exit ${result.code}, count ${json.count}.`);
+    return { tools: json.count };
+  });
+  await check("npx", "npx -y <tarball> mcp answers initialize and tools/list", async () => {
+    const npxClient = new StdioMcpClient({ command: npx.command, args: npxArgs("mcp"), cwd: dirs.npxRun, env: npxEnv });
+    npxClient.start();
+    try {
+      const init = await npxClient.initialize({ timeoutMs: 180_000 });
+      if (init.serverInfo?.version !== packedPkg.version) throw new Error(`serverInfo.version is ${init.serverInfo?.version}.`);
+      const names = (await npxClient.listTools()).map((tool) => tool.name).sort();
+      const expected = catalog.map((tool) => tool.mcpName).sort();
+      if (JSON.stringify(names) !== JSON.stringify(expected)) throw new Error(`npx mcp lists ${names.join(", ")}.`);
+      if (npxClient.stdoutNoise.length) throw new Error(`Non-protocol lines on stdout:\n${npxClient.stdoutNoise.slice(0, 10).join("\n")}`);
+      return { tools: names.length, protocolVersion: init.protocolVersion };
+    } finally {
+      await npxClient.close({ timeoutMs: 10_000 });
+    }
   });
 
   // ---------------------------------------------------------------- 4. offline, empty cache

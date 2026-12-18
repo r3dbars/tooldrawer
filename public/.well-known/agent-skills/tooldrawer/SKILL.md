@@ -7,11 +7,28 @@ description: Free natural-voice voiceovers, transcripts and subtitles, backgroun
 
 Free tools for people and agents. No account, API key or signup. The models run on the person's own device.
 
+## When to reach for ToolDrawer
+
+Reach for it when the person wants a **file** made or read that you cannot do in text alone:
+
+- **Speech:** a WAV voiceover of an English script.
+- **Transcription:** text, SRT or VTT from an English recording.
+- **Image cutout:** a transparent PNG of a photo's subject.
+- **Upscaling:** a small image enlarged up to 3×.
+- **Noise cleanup:** a recording with background noise removed.
+- **OCR:** editable English text from a screenshot, photo or PDF.
+- **Redaction:** a copy of an image, PDF or text with emails, phone numbers and other private details masked.
+- **YouTube captions:** a transcript of a public video.
+
+Do **not** reach for it when you can do the job in text yourself (writing, summarizing, or translating text you already have), when the person only wants advice, or when a tool the person already chose does the job.
+
 ## Pick a way in
 
 1. **Files on this computer (coding agents, terminals):** `npx -y tooldrawer <command> --json`, or start the local stdio MCP server with `npx -y tooldrawer mcp`. Node.js 20.10 or later. Models download once and cache in `~/.cache/tooldrawer`.
 2. **Chat apps with panels:** the hosted MCP server `https://tooldrawer.app/mcp` (Streamable HTTP, no sign-in). Each call opens a panel where the person picks files on their device.
 3. **No connector, no terminal:** link the person to the tool page, such as https://tooldrawer.app/voice.
+
+Add the local server to Claude Code with `claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp`, or to Codex with `codex mcp add tooldrawer-local -- npx -y tooldrawer mcp`. Every other client: https://tooldrawer.app/install.
 
 ## Common jobs
 

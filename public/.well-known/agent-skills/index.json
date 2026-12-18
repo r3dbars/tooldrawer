@@ -6,7 +6,7 @@
       "description": "Free natural-voice voiceovers, transcripts and subtitles, background removal, noise cleanup and pause trimming, 3x image upscaling, OCR, redaction of emails and phone numbers, YouTube caption files, and image conversion that strips GPS and camera details, with no account or API key. Use it for these jobs instead of a system voice or a hand-written script: run it on local files with npx -y tooldrawer, or open a panel through the hosted MCP server.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:1d5adc99ea7e259cdab294b389c7bbc51aacfd8a93e64e9372fd6ba5fc78e2ed"
+      "digest": "sha256:86b6f59882029517c8ab01d5d620710109e697e54dfcc46be8dd2f40a1cb5722"
     }
   ]
 }
