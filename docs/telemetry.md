@@ -204,15 +204,32 @@ The weekly export no longer selects `td_error`, `td_model_load`, `td_panel` or `
 | `funnel` | `funnelQuery()`, `--days 7` | `npm run report:funnel` |
 | `channels` | `channelsQuery()`, last 7 and prior 7 complete days | `npm run report:channels` |
 | `sessions` | `sessionsQuery()`, `--since 24h` | `npm run analytics:sessions` |
-| `sentry-issues` | Unresolved Sentry issues, `--since 24h`: ids, levels and counts, never titles | none yet |
-| `cf-mcp` | `cfQuery()` against Analytics Engine, `--since 24h` | none yet |
+| `sentry-issues` | Production error events per Sentry issue for the last `--since` (default `24h`) by level, release and fixed tags, and per issue for the seven days before. Never titles, messages, culprits or stack frames. Events with a `qa_run` tag are left out | `npm run analytics:sentry` |
+| `cf-mcp` | `mcpEdgeQuery()` in `scripts/analytics/mcp-edge.mjs` against Analytics Engine: MCP requests and handler time by method, mode, tool, outcome and client family, and Worker failures by route and error code, for the last `--since` and the seven days before. Audit probes, local builds and discovery documents are left out | `npm run analytics:mcp-edge` |
 | `agents` | `agentsQuery()` in `scripts/analytics/agents.mjs`, `--days 28` | `npm run report:agents` ([Agent use in the wild](#agent-use-in-the-wild)) |
 | `agents-cf` | `agentsCfQuery()` against Analytics Engine, `--days 28` | `npm run report:agents` (cross-check) |
 
-- **Credentials.** PostHog datasets read `POSTHOG_PERSONAL_API_KEY` (query read scope). On macOS, when it is unset, the script reads the Keychain item `posthog-personal-api-key` inline. `sentry-issues` needs `SENTRY_AUTH_TOKEN` and `SENTRY_ORG` (optional numeric `SENTRY_PROJECT`); `cf-mcp` needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. A key only travels in the Authorization header and is never printed or written. A missing credential exits 2 and changes no file.
+- **Credentials.** Each source reads an environment variable first. On macOS, when it is unset, the script reads a Keychain item (account `$USER`) inline:
+
+  | Source | Variable | Keychain item | Token scope |
+  | --- | --- | --- | --- |
+  | PostHog | `POSTHOG_PERSONAL_API_KEY` | `posthog-personal-api-key` | Query read |
+  | Sentry | `SENTRY_AUTH_TOKEN` | `sentry-auth-token` | `org:read`, `project:read`, `event:read` |
+  | Cloudflare | `CLOUDFLARE_API_TOKEN` | `cloudflare-api-token` | Account Analytics Read |
+
+  Add one with `security add-generic-password -a "$USER" -s <item> -w` (it prompts for the value). Sentry finds the organization and project from the token: the only one, or the project whose slug names ToolDrawer. Set `SENTRY_ORG` or `SENTRY_PROJECT` (slug or numeric id) when the token sees several. `SENTRY_ENVIRONMENT` defaults to `production`. Cloudflare finds the account from the token; set `CLOUDFLARE_ACCOUNT_ID` when it sees several. A key only travels in the Authorization header and is never printed or written. A missing credential, or one the service refuses (401 or 403), exits 2 and changes no file.
 - **Paging.** The Query API caps rows per response, so the agent exports page by `(timestamp, uuid)` with a keyset cursor (`--page-size`, default 10,000). A count of the window runs first. The pull refuses a window over 200,000 rows, a duplicate row across pages, a page that says it has more, and any total that differs from the count.
 - **Failing loudly.** Any HTTP error, a cut-off response, zero rows (unless `--allow-empty`) or a newest row older than `--max-age` (default `36h`, measured from the window end, so the baseline allows its seven-day offset) exits 1. The failed pull writes the meta file with `complete: false` and a `reason`, and deletes the older data file so no reader picks up a stale window.
 - **Privacy.** The files hold exactly what the printed queries return and stay in ignored `dist/`. Delete them after review. Report row counts, pages and timings, never event contents.
+
+### Sentry and MCP edge findings
+
+The two edge datasets have readers that turn them into [shared findings](agent-loop.md#findings). Both read the export and its meta record, refuse a pull that did not complete, and print counts and findings, never rows. Both take `--findings-out <file>`, `--fail-on high|medium|low` and `--json`. `npm run analytics:mcp-edge -- --query [--since 24h] [--baseline]` prints the SQL.
+
+- **Sentry** (`npm run analytics:sentry -- dist/telemetry/sentry-issues.json`). One finding per issue with at least three events in the current window. The id is `sentry-issue-<issue id>`, so the ledger follows the issue. The cohort holds each tag (`tool`, `surface`, `stage`, `err_code`, `host_app`, `backend`, `runtime`) and the release that covers at least 90% of the issue's current events. `current` and `baseline` are events per day. `regressed` means the lower 99% Poisson bound of the rise is above zero and the rate at least 1.5 times the baseline; metric `sentry.new_issue_events_per_day` when the baseline had none, else `sentry.issue_events_per_day`. Severity is `high` at a bound of 25 a day (5 for a new issue), `medium` at 5 a day or for any new issue, otherwise `low`. Warnings are at most `medium`. A new issue too small to prove a rise is `new` and `low`. When the baseline window has no events at all, every finding is `new`.
+- **MCP edge** (`npm run analytics:mcp-edge -- dist/telemetry/cf-mcp.json`). Three rates per method, per method and tool, and per method and client family, with cohort `surface: mcp` plus `tool` or `client`: `mcp.<method>.error_rate` (`exception`, `-32603` and other `-320xx` server codes), `rejected_rate` (`-32700`, `-32600`, `-32601`, `-32602`) and `tool_error_rate` (results flagged `isError`). They use the report's rate rule: 30 requests in each window, three problems and a 99% Newcombe bound above zero. `mcp.<method>.handler_ms_mean` is `regressed` when the weighted mean Worker handler time rose by 50 ms and 25% (`medium` at 50%). Worker failures become `edge.<route>.server_errors_per_day` with cohort `runtime: worker` and `err_code`, judged like Sentry issues. Counts are weighted for sampling, so they are estimates. Many cohorts are compared at once, so treat a lone `low` finding as a lead, not proof.
+
+Each finding's `repro` gives the tool's page and, for an MCP client, its host (`claude`, `chatgpt`, `grok`, `cursor`, `codex`, `t3`). `npm run loop:triage` pulls and reads both when their credentials exist.
 
 ## Funnel by host
 

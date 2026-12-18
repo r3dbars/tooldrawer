@@ -84,7 +84,7 @@ A finding is one field cohort whose metric moved. `validateFinding()` checks it.
 | Field | Meaning |
 | --- | --- |
 | `id` | Metric plus a hash of the cohort, so the same problem keeps the same id week to week |
-| `source` | The report section it came from: `regressions`, `runs`, `quality`, `demand`, `handoffs`, `journeys`, `performance`, `experiments`, `chatgpt_voice` |
+| `source` | The report section it came from: `regressions`, `runs`, `quality`, `demand`, `handoffs`, `journeys`, `performance`, `experiments`, `chatgpt_voice`; or `sentry` and `edge` from the [edge readers](telemetry.md#sentry-and-mcp-edge-findings) |
 | `metric` | A rate where higher is worse (`failed_rate`, `unfinished_rate`, `unhelpful_rate`, `issue_rate.<check>`, `handoff_no_start_rate`, `search_no_follow_up_rate`, `voice_startup.<outcome>_rate`), a p95 in ms (`ms_p95.cold.uncached`), or a count (`discovery_miss.<category>`) |
 | `current`, `baseline` | The value in each window. For the experiment, current is treatment and baseline is control. Null when unknown |
 | `lower`, `upper` | Confidence bounds on the change (current minus baseline). Null when the report has no bound |
@@ -113,6 +113,7 @@ The report's `next` lists data-health notes first (unconfirmed delivery, stale p
 ## Pulling production telemetry
 
 `npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. Datasets: `agent-current`, `agent-baseline`, `funnel`, `sessions`, `agents` (agent use in the wild, read by `npm run report:agents`, which can write `agents-wild` field scores with `--scores`), and `sentry-issues`, `cf-mcp` and `agents-cf` once their tokens exist. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty`, newest row older than `--max-age`), 2 credential not set. See [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
+`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. Datasets: `agent-current`, `agent-baseline`, `diagnostics-current`, `diagnostics-baseline`, `funnel`, `sessions`, `sentry-issues` (Sentry error events per issue) and `cf-mcp` (MCP requests and Worker failures from Cloudflare Analytics Engine). Tokens come from environment variables or macOS Keychain items: `posthog-personal-api-key`, `sentry-auth-token` and `cloudflare-api-token`. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty`, newest row older than `--max-age`), 2 credential not set or refused. See [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
 
 ```sh
 npm run telemetry:pull -- agent-current
@@ -162,9 +163,12 @@ Each plan gives up to three local commands, each with what it covers and what it
 
 1. **Pull**: `npm run telemetry:pull -- agent-current` and `agent-baseline` into `dist/telemetry/`, plus `diagnostics-current` and `diagnostics-baseline` when the pull script offers them.
 2. **Find**: `npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json --findings-out dist/loop/findings.json`. Every finding must pass `validateFinding()`.
-3. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows.
-4. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
-5. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting and status, so a finding is briefed once.
+3. **Edge sources**: `npm run telemetry:pull -- sentry-issues` and `cf-mcp`, then `npm run analytics:sentry` and `analytics:mcp-edge` with `--findings-out dist/loop/findings-<source>.json`. Their findings join `dist/loop/findings.json`, so the next steps treat them like PostHog's. A Sentry brief names the issue id and says to keep event text out of commits and PRs.
+4. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows. It lists flows with Playwright, so run `npm run build:ui` once in a fresh checkout.
+5. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
+6. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting and status, so a finding is briefed once.
+
+Each source runs when its credential exists. When `telemetry:pull` exits 2 for a source (token not set or refused), the runner logs that step as `skipped` with the reason and goes on with the other sources. Skipped PostHog means no report step. If no source has a credential, the run exits 2. A source that fails for another reason is named in the step log and `next` and makes the run exit 2, but the other sources still brief. A fixed finding is only verified in a run where its own source ran.
 
 If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. When find is missing, nothing can be judged and the run stops.
 
@@ -172,7 +176,7 @@ If a step's command is not in the checkout, the runner reports it as `step unava
 | --- | --- |
 | 0 | No new regressions to brief. Known ones may still be open. |
 | 1 | It wrote at least one new, escalated or reopened brief. |
-| 2 | A required step was unavailable, failed or wrote invalid findings. |
+| 2 | A required step was unavailable, failed or wrote invalid findings, a source failed, or no source had a credential. |
 
 The runner writes local files only. It never opens issues, pushes, starts agents or schedules anything. It prints the next commands instead.
 
@@ -199,7 +203,7 @@ npm run loop:triage -- --mark <finding-id> wont_fix
 npm run loop:triage -- --exports <dir> --out <dir> --release-repo <git dir>
 ```
 
-- `--exports <dir>` skips the pull and reads `agent-current.json` and `agent-baseline.json` (and both diagnostics files, when present) from that folder: exports pulled earlier, or synthetic ones. A missing export stops the run with exit 2.
+- `--exports <dir>` skips the pull and reads `agent-current.json` and `agent-baseline.json` (and both diagnostics files, when present) from that folder: exports pulled earlier, or synthetic ones. A missing PostHog export stops the run with exit 2. `sentry-issues.json` and `cf-mcp.json` are read when present, with their `.meta.json`; a missing one skips that source without a network call.
 - `--out <dir>` writes `findings.json` and `briefs/` there instead of `dist/loop`.
 - `--release-repo <git dir>` reads `live-*` release tags from that checkout instead of the current one, for a checkout without the tags fetched.
 
