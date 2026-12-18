@@ -111,7 +111,7 @@ try {
   });
   const handle = init.headers.get("mcp-session-id");
   assert.ok(handle);
-  const list = await send({ id: 1, method: "tools/list" }, handle);
+  const list = await send({ jsonrpc: "2.0", id: 1, method: "tools/list" }, handle);
   const tools = (await list.json()).result.tools;
   const opened = await send(call("read_aloud", { text: canary }), handle);
   const result = (await opened.json()).result;

@@ -1,0 +1,131 @@
+// JSON-RPC shape checks on POST /mcp: malformed messages get -32600 instead of
+// a Worker exception, and oversized bodies or batches are refused early.
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const ORIGIN = "https://tooldrawer.app";
+const { default: worker } = await import("../src/worker/index.js");
+
+function post(body, { path = "/mcp", headers = {}, env = {} } = {}) {
+  const init = { method: "POST", headers: { "content-type": "application/json", ...headers } };
+  init.body = typeof body === "string" ? body : JSON.stringify(body);
+  return worker.fetch(new Request(ORIGIN + path, init), env, { waitUntil() {}, passThroughOnException() {} });
+}
+
+const INVALID = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } };
+
+test("non-object messages are Invalid Request, not a Worker exception", async () => {
+  for (const body of ["null", "1", '"x"', "true", "[null]", "[1]", '[[]]']) {
+    const res = await post(body);
+    assert.equal(res.status, 200, body);
+    const reply = await res.json();
+    assert.deepEqual(body.startsWith("[") ? reply[0] : reply, INVALID, body);
+  }
+});
+
+test("requests need jsonrpc 2.0, a string method and a string or number id", async () => {
+  const bad = [
+    { id: 1, method: "ping" },
+    { jsonrpc: "1.0", id: 1, method: "ping" },
+    { jsonrpc: "2.0", id: 1 },
+    { jsonrpc: "2.0", id: 1, method: 7 },
+    { jsonrpc: "2.0", id: null, method: "ping" },
+    { jsonrpc: "2.0", id: null, method: "tools/call", params: { name: "open_tool", arguments: { tool_id: "home" } } },
+    { jsonrpc: "2.0", id: true, method: "ping" },
+    { jsonrpc: "2.0", id: { a: 1 }, method: "ping" },
+    { jsonrpc: "2.0", id: [1], method: "ping" },
+  ];
+  for (const msg of bad) {
+    const res = await post(msg);
+    assert.equal(res.status, 200, JSON.stringify(msg));
+    assert.deepEqual(await res.json(), INVALID, JSON.stringify(msg));
+  }
+  for (const id of [0, 7, "a", ""]) {
+    const res = await post({ jsonrpc: "2.0", id, method: "ping" });
+    assert.deepEqual(await res.json(), { jsonrpc: "2.0", id, result: {} });
+  }
+});
+
+test("only a missing id is a notification", async () => {
+  const res = await post({ jsonrpc: "2.0", method: "notifications/initialized" });
+  assert.equal(res.status, 202);
+  assert.equal(await res.text(), "");
+});
+
+test("an empty batch is Invalid Request and a notification-only batch gets a bare 202", async () => {
+  const empty = await post([]);
+  assert.equal(empty.status, 200);
+  assert.deepEqual(await empty.json(), INVALID);
+
+  const quiet = await post([
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
+  ]);
+  assert.equal(quiet.status, 202);
+  assert.equal(await quiet.text(), "");
+
+  const mixed = await post([{ jsonrpc: "2.0", method: "notifications/initialized" }, { jsonrpc: "2.0", id: 1, method: "ping" }, null]);
+  assert.equal(mixed.status, 200);
+  assert.deepEqual(await mixed.json(), [{ jsonrpc: "2.0", id: 1, result: {} }, INVALID]);
+});
+
+test("batches over 50 messages are refused", async () => {
+  const ping = (i) => ({ jsonrpc: "2.0", id: i, method: "ping" });
+  const ok = await post(Array.from({ length: 50 }, (_, i) => ping(i)));
+  assert.equal((await ok.json()).length, 50);
+  const res = await post(Array.from({ length: 51 }, (_, i) => ping(i)));
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), INVALID);
+});
+
+test("bodies over 2 MB get 413 by declared or actual length", async () => {
+  const call = (text) => ({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "read_aloud", arguments: { text } } });
+  // A long draft well under the cap still opens the panel.
+  const draft = await post(call("Sample sentence for the narrator. ".repeat(20000)));
+  assert.equal(draft.status, 200);
+  assert.equal((await draft.json()).result.isError, undefined);
+
+  const huge = JSON.stringify(call("x".repeat(2 * 1024 * 1024)));
+  const actual = await post(huge);
+  assert.equal(actual.status, 413);
+  assert.equal((await actual.json()).error.code, -32600);
+
+  const declared = await post(JSON.stringify(call("short")), { headers: { "content-length": String(3 * 1024 * 1024) } });
+  assert.equal(declared.status, 413);
+});
+
+test("an MCP failure outside the recorded call path reaches the server error metric", async () => {
+  const points = [];
+  const env = { MCP_METRICS: "on", MCP_USAGE: { writeDataPoint: (p) => points.push(p) } };
+  const req = new Request(ORIGIN + "/mcp", { method: "POST", body: "{}" });
+  const boom = new TypeError("synthetic read failure");
+  const real = req.headers;
+  const headers = { get: (name) => { if (name === "content-length") throw boom; return real.get(name); } };
+  Object.defineProperty(req, "headers", { value: headers });
+  await assert.rejects(worker.fetch(req, env, { waitUntil() {} }), (err) => err === boom);
+  const failures = points.filter((p) => p.blobs[0] === "server_error");
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].blobs[1], "mcp");
+});
+
+test("a streamed body without a length stops at the cap", async () => {
+  let pulled = 0;
+  const chunk = new Uint8Array(256 * 1024).fill(32);
+  const body = new ReadableStream({
+    pull(controller) {
+      pulled++;
+      if (pulled > 64) controller.close();
+      else controller.enqueue(chunk);
+    },
+  });
+  const req = new Request(ORIGIN + "/mcp", { method: "POST", body, duplex: "half", headers: { "content-type": "application/json" } });
+  assert.equal(req.headers.get("content-length"), null);
+  const res = await worker.fetch(req, {}, { waitUntil() {} });
+  assert.equal(res.status, 413);
+  assert.ok(pulled < 20, "stopped reading soon after 2 MB");
+
+  const parts = ['{"jsonrpc":"2.0",', '"id":"s","method":"ping"}'].map((t) => new TextEncoder().encode(t));
+  const small = new ReadableStream({ pull(c) { parts.length ? c.enqueue(parts.shift()) : c.close(); } });
+  const ok = await worker.fetch(new Request(ORIGIN + "/mcp", { method: "POST", body: small, duplex: "half" }), {}, { waitUntil() {} });
+  assert.deepEqual(await ok.json(), { jsonrpc: "2.0", id: "s", result: {} });
+});
