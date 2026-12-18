@@ -3,6 +3,12 @@ import { TOOL_REGISTRY } from "../../../src/tools/registry.js";
 
 test.use({ reducedMotion: "reduce", viewport: { width: 559, height: 900 } });
 
+// Opening a model tool prepares its pinned runtime library about 250 ms later.
+// Whether that lands before the last resize depends on the machine, and the
+// preparation must stay quiet when the library is blocked (craft-failure.spec.mjs).
+// Any other off-origin request, and any model file, still fails the test.
+const RUNTIME = /^https:\/\/cdn\.jsdelivr\.net\/npm\/(?:@huggingface\/transformers|onnxruntime-web)@\d+\.\d+\.\d+(?:\/dist\/[\w.-]+\.m?js)?$/;
+
 for (const { id, path } of TOOL_REGISTRY) {
   test(`@design @resize @${id} stays stable across the 560px breakpoint`, async ({ page, context, baseURL }) => {
     if (id === "voice") await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
@@ -59,6 +65,6 @@ for (const { id, path } of TOOL_REGISTRY) {
       }
       if (draft) await expect(draft).toHaveValue("Keep this draft through resize.");
     }
-    expect(blocked).toEqual([]);
+    expect(blocked.filter(url => !RUNTIME.test(url))).toEqual([]);
   });
 }
