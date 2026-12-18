@@ -93,7 +93,7 @@ export function resolveTarget(target, { ownerOk = false } = {}) {
 
 export function parseArgs(argv, env = process.env) {
   const o = { sessions: DEFAULTS.sessions, rps: DEFAULTS.rps, mb: DEFAULTS.mb, minutes: DEFAULTS.minutes, seed: DEFAULTS.seed,
-    target: "local", ownerOk: false, dryRun: false, json: false, fault: null, mix: null, qaRun: null, browser: true };
+    target: "local", ownerOk: false, dryRun: false, slotHeld: false, json: false, fault: null, mix: null, qaRun: null, browser: true };
   const num = (name, v) => {
     if (!/^\d+(?:\.\d+)?$/.test(v ?? "")) throw new Refused(name + " needs a number");
     return Number(v);
@@ -111,6 +111,8 @@ export function parseArgs(argv, env = process.env) {
     else if (a === "--qa-run") o.qaRun = argv[++i];
     else if (a === "--i-have-owner-ok") o.ownerOk = true;
     else if (a === "--dry-run") o.dryRun = true;
+    // Only when the caller already holds a heavy-job slot for this run (for example two runs back to back).
+    else if (a === "--slot-held") o.slotHeld = true;
     else if (a === "--json") o.json = true;
     else throw new Refused("Unknown argument " + a);
   }
@@ -350,7 +352,7 @@ export function startSink(port, file) {
 const SLOT_ROOT = join(os.homedir(), ".local", "share", "tooldrawer-loop", "locks");
 
 // A heavy-job slot (mkdir is the lock), compatible with slots other threads take by hand.
-export async function takeSlot(owner, { root = SLOT_ROOT, timeoutMs = 20 * 60000, pollMs = 15000, log = () => {} } = {}) {
+export async function takeSlot(owner, { root = SLOT_ROOT, timeoutMs = 60 * 60000, pollMs = 15000, log = () => {} } = {}) {
   mkdirSync(root, { recursive: true });
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -428,7 +430,7 @@ export async function run(o, { log = console.error } = {}) {
   try {
     let base = o.targetInfo.base;
     if (o.targetInfo.managed) {
-      slot = await takeSlot("goal7-audit-traffic " + run, { log });
+      if (!o.slotHeld) slot = await takeSlot("goal7-audit-traffic " + run, { log });
       sink = startSink(PORTS.sink, eventsFile);
       await sink.ready;
       worker = await startWorker({ port: PORTS.worker, sink: sink.url, fault: o.fault, release });
@@ -469,7 +471,7 @@ export async function run(o, { log = console.error } = {}) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let o;
   try { o = parseArgs(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:audit-traffic -- [--sessions N] [--seed S] [--mix mcp=34,site=4,browser=2] [--target local|<loopback url>] [--fault mcp-error:<tool>[:share]] [--rps 2] [--max-mb 25] [--max-minutes 10] [--qa-run ID] [--dry-run] [--json]");
+    console.error(e.message + "\nUsage: npm run loop:audit-traffic -- [--sessions N] [--seed S] [--mix mcp=34,site=4,browser=2] [--target local|<loopback url>] [--fault mcp-error:<tool>[:share]] [--rps 2] [--max-mb 25] [--max-minutes 10] [--qa-run ID] [--slot-held] [--dry-run] [--json]");
     process.exit(2);
   }
   try {
