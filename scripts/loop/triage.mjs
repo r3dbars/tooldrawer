@@ -501,7 +501,7 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage -- --mark ${b.id} fixed --commit <sha>`);
   for (const p of pending) next.push(p.unchecked ? `Could not check ${p.id}: its source (${originOf(p.source)}) did not run.` : p.release
     ? `Waiting for a full field window after ${p.release} to verify ${p.id}.`
-    : `Waiting for a release that contains ${p.fix_commit ?? p.merge_commit} (${p.id}). Releases need Justin's OK.`);
+    : `Waiting for a release that contains ${p.fix_commit ?? p.merge_commit} (${p.id}). Releases need the owner's OK.`);
   const below = regressed.filter(f => SEV_RANK[f.severity] < SEV_RANK[minSeverity]).length;
   if (below) next.push(`${below} regressed findings below ${minSeverity}; rerun with --min-severity ${minSeverity === "high" ? "medium" : "low"} to brief them.`);
   for (const ds of failedSources) next.push(`The ${ds} source failed this run, so its findings are missing. See the step log.`);
