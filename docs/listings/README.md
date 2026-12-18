@@ -103,8 +103,8 @@ GitHub issue on `cline/mcp-marketplace`, using its server submission form: the r
 Pull request to `punkpeye/awesome-mcp-servers`, for the local package. Its contributing guide requires a public repository and a backlink to the server's page under `glama.ai/mcp/servers`, from the README or the website. That page is separate from the connector page above. Glama indexed the repository on December 18, 2026, the day it went public: [glama.ai/mcp/servers/r3dbars/tooldrawer](https://glama.ai/mcp/servers/r3dbars/tooldrawer).
 
 1. Done: the page exists, and the mirror's root carries `glama.json` so `r3dbars` can claim it after signing in to Glama.
-2. Done in the development repository: the README's Listings section carries the badge and a link to the page. Release and update the mirror so the public README shows it.
-3. Open the pull request and name the backlink in its description.
+2. Done: the public README's Listings section carries the badge and a link to the page.
+3. Done: [pull request 23676](https://github.com/punkpeye/awesome-mcp-servers/pull/23676), opened December 18, 2026 from the fork `r3dbars/awesome-mcp-servers`, adds the entry under Text-to-Speech. The list's automated check passed. Its bot asks that Glama has scored the server, so claim the page and check the score if review stalls.
 
 ## Smithery
 
