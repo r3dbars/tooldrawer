@@ -113,3 +113,10 @@ test("the diagnostics buttons use known control IDs", () => {
   assert.ok(CONTROL_SET.has("diagnostics.copy_report"));
   assert.ok(CONTROL_SET.has("diagnostics.clear"));
 });
+
+test("the log shortens workflow and call IDs like run IDs", () => {
+  const id = "4d2c9a10-7b3e-4f5a-9c1d-2e6f8a0b4c7d";
+  const line = formatEntry({ t: 1000, event: "playback", action: "ended", fields: { tool: "voice", run: id, workflow: id, call_id: id, retry_of: id }, sent: true });
+  assert.equal(line, "    1.0s sent  playback ended tool=voice run=4d2c9a10 workflow=4d2c9a10 call_id=4d2c9a10 retry_of=4d2c9a10");
+  assert.doesNotMatch(line, /<id>/);
+});

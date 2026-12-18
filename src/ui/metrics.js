@@ -630,7 +630,21 @@ function diagnosticsDisclosure(parent) {
         .then(m => m.mountDiagnostics(body, { diagnosticLog, onDiagnostic, diagnosticSummary }))
         .catch(() => { mounted = undefined; });
     });
-    parent.append(details);
+    // Sit under the page's footer bar and take its type: body itself has no font.
+    const bar = parent.querySelector?.("footer.standalone-bar") ?? parent.querySelector?.("main");
+    if (bar) {
+      const look = getComputedStyle(bar);
+      details.style.cssText = "font-family:" + look.fontFamily + ";font-size:" +
+        (bar.tagName === "FOOTER" ? look.fontSize : "12px") + ";color:" + look.color +
+        ";padding:0 20px 24px;max-width:100%;overflow-wrap:anywhere";
+      summary.style.cssText = "padding:13px 0;cursor:pointer";
+    }
+    if (bar?.tagName === "FOOTER") {
+      bar.after(details);
+      const left = bar.getBoundingClientRect().left + parseFloat(look.paddingLeft || "0") -
+        details.getBoundingClientRect().left;
+      if (Number.isFinite(left)) details.style.paddingLeft = Math.max(0, Math.round(left)) + "px";
+    } else parent.append(details);
   } catch {}
 }
 

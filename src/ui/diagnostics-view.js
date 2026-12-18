@@ -9,14 +9,15 @@ const RECENT = 100;
 const LOADS = 8;
 const KEY = /^[a-z][a-z0-9_]{0,31}$/;
 const RUN = /^[0-9a-f-]{8,}$/i;
+const IDS = new Set(["run", "workflow", "retry_of", "call_id"]);
 
-// One field value, safe to show. Strings pass the error scrubber; run IDs
+// One field value, safe to show. Strings pass the error scrubber; run, workflow and call IDs
 // shrink to the same 8-character prefix the summary uses for visit and view.
 function value(k, v) {
   if (typeof v === "number") return Number.isFinite(v) ? String(Math.round(v * 100) / 100) : undefined;
   if (typeof v === "boolean") return String(v);
   if (typeof v !== "string" || !v) return undefined;
-  if (k === "run") return RUN.test(v) ? v.slice(0, 8) : undefined;
+  if (IDS.has(k)) return RUN.test(v) ? v.slice(0, 8) : undefined;
   return scrubMessage(v);
 }
 
