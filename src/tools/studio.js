@@ -308,7 +308,9 @@ export function mountDrawer(tool, options) {
       acceptFiles(files, sample, pasted, true, via);
     };
     // A retry keeps the clock of an input that has not shown a result yet.
-    inputGiven(tool.id, sample ? "sample" : via || (pasted ? "paste" : "file"), { keep: again });
+    // Narration tools wait for audible narration; their chapter list is setup.
+    inputGiven(tool.id, sample ? "sample" : via || (pasted ? "paste" : "file"),
+      { keep: again, awaits: tool.id === "audiobook" || tool.id === "listening-queue" ? "first_audio" : undefined });
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
       if (tool.workflow) {
@@ -356,7 +358,7 @@ export function mountDrawer(tool, options) {
         default:
           return (await import("./documents.js")).documentTool(ctx, files);
       }
-    }, sample ? "sample" : pasted ? "paste" : "file", {
+    }, sample ? "sample" : via === "prefill" ? "prefill" : pasted ? "paste" : "file", {
       layout:mode?.value,
       retry:again || undefined,
       files:sample || pasted ? undefined : Math.min(files.length, 1000),

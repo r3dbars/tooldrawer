@@ -373,7 +373,7 @@ const actions = {
     "linked",
   ],
   tool_opened: ["route", "switch", "host", "library"],
-  run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "captions"],
+  run_started: ["sample", "file", "mic", "tab", "script", "step", "paste", "prefill", "captions"],
   run_finished: ["ready", "empty", "cancelled", "failed", "timeout", "blocked", "step_complete"],
   export: [
     "requested",
@@ -506,7 +506,7 @@ const numeric = {
   fetch_ms: 86400000, session_ms: 86400000, first_infer_ms: 86400000, handshake_ms: 86400000, drag_ms: 86400000,
   attempt: 10, os_major: 99, index: 100000, count: 1000000,
   chars: 1000000, chars_added: 1000000, chars_removed: 1000000,
-  ttfv_ms: 86400000, gaps: 100000, gap_ms: 86400000, gap_max_ms: 86400000,
+  ttfv_ms: 86400000, setup_ms: 86400000, gaps: 100000, gap_ms: 86400000, gap_max_ms: 86400000,
 };
 const sentryUserRe = /^[a-f0-9]{16,64}$/;
 const sentryHostRe = /^o\d+\.ingest(?:\.[a-z]+)?\.sentry\.io$/;

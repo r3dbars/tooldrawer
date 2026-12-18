@@ -65,7 +65,7 @@ Basic fields:
 | Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused` |
 | Playback and pressure | `generation_pct`, `audio_s`, `stalls`, `stall_ms`, `rate_pct`, `position_s`, `direction`, `jump_s`, `blocked_ms`, `long_tasks`, `heap_pct`, `hidden` |
 | Errors and panels | `err_name`, `err_code`, `status`, `online`, `mode`, `handshake_ms`, `on` |
-| First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `gaps`, `gap_ms`, `gap_max_ms` |
+| First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |
 
 Never basic: `td_control`, `td_interaction`, `td_audio_control`, search and intent actions, `td_feedback`, `td_quality`, `td_artifact`, `td_demo`, other `td_host` actions and experiment assignment. Detailed-only fields include `err_msg`, `call_id`, `voice_id`, `chars`, `chars_added`, `chars_removed`, `index`, `count`, `drag`, `drag_ms`, `requested`, `model`, `intent`, `matches`, `words`, `return_band`, `workflow`, `retry_of`, `webview` and `saveData`.
 
@@ -316,6 +316,7 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 | --- | --- |
 | action, `ttfv_stage` | `first_words`, `first_audio`, `first_preview`, `first_result`, `export_ready`, `captions_ready`, `other` |
 | `ttfv_ms` | Input to value, page clock, 0 to 86,400,000 |
+| `setup_ms` | Audiobook and Listening Queue: input to the first shown step, page clock, 0 to 86,400,000 |
 | `input_kind` | `file`, `drop`, `text`, `sample`, `prefill`, `mic`, `tab`, `link`, `paste`, `other` |
 | `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input; omitted when unknown |
 | `cache`, `transfer` | From a model load after the input. Omitted on warm values. |
@@ -505,17 +506,20 @@ A webview is an iOS WebKit agent without `Safari/`, an Android agent with `; wv)
 
 `td_ttfv` measures the time from a person's input to the first useful result they can see or hear. It is basic, so it arrives by default. A new input re-arms the clock. Later milestones for the same input are ignored. Arming is local and survives a consent change, so a card whose diagnostics start after the prefill still reports.
 
-A chat prefill alone does not start the clock. Tools wait for the person. The clock starts at Generate, Continue or Get transcript, and the input is labeled `prefill`. Later workflow steps from buttons inside a result do not re-arm. Retry keeps an unfinished clock.
+A chat prefill alone does not start the clock. Tools wait for the person. The clock starts at Generate, Continue, Set up chapters or Get transcript, and the input is labeled `prefill`. The drawer's `td_run_started` for that input also says `prefill`. Later workflow steps from buttons inside a result do not re-arm. Retry keeps an unfinished clock.
+
+Audiobook and Listening Queue wait for narration, so their clock stays open through those later steps. Their chapter or section list, the Make audiobook run and any save before listening do not end it. The first earlier milestone is kept as `setup_ms`. The clock ends when a chapter starts playing, so `ttfv_ms` includes time spent editing chapters and choosing a narrator. Its `run` is the narration run. An input that is never played sends no first value. Earlier releases reported `first_result` for these tools when the list appeared, after about 50 ms.
 
 | Tool | Inputs | First value |
 | --- | --- | --- |
-| Every file drawer (all 41 live tools, including workflows) | `file`, `drop`, `paste`, `prefill`, `sample`, `other` (handoff) | `first_result`: first shown result, else work completion |
+| Every file drawer (all 41 live tools, including workflows) except the two below | `file`, `drop`, `paste`, `prefill`, `sample`, `other` (handoff) | `first_result`: first shown result, else work completion |
+| Audiobook, Listening Queue | As drawers | `first_audio`: a narrated chapter's clock moved past its start while playing. `setup_ms`: input to the first shown step (Audiobook chapter list, Listening Queue section list). |
 | Clean Audio | As drawers | `first_preview`: cleaned comparison ready to play |
 | Caption | As drawers | `captions_ready` |
 | Text to Speech | Each Generate: `text`, `sample`, `prefill` (unedited chat text) | `first_audio`: playback started, streamed or full take. `warm` means the engine was ready at Generate. |
 | Speech to Text | `file`, `drop`, `sample`, `mic`, `tab`, `other` | `first_words`: first draft text in a multi-chunk run, else the final transcript. Empty runs send nothing. |
 | YouTube Transcript | `link`, `prefill`, `paste`, `tab` | `captions_ready` for lookup or paste, `first_words` for tab audio |
-| Any tool | — | `export_ready` when a saved file is the first result |
+| Any tool except Audiobook and Listening Queue | — | `export_ready` when a saved file is the first result |
 
 Text to Speech continuity is on `td_run_finished` for `ready` and `cancelled` runs that streamed:
 
@@ -599,7 +603,7 @@ The [collector](../src/worker/observability.js) defines the allowed fields. Post
 | --- | --- |
 | `td_page_viewed`, `td_action_taken`, `td_tool_opened` | Home, web app and panel. Tour skips, live cards, setup, copy-on-open, drawer search hit or miss, switches and library visits. Only instrumented controls count. |
 | `td_host` | Connected host capabilities, input and result notifications, cancel, teardown and context acknowledgment. `input` and `result` carry `chars`, the length of the supplied text. Inputs and results can describe the same call. Acknowledgment cannot establish model consumption. |
-| `td_run_started`, `td_run_finished` | Group by run. Split sample from script, file, mic, tab, pasted captions or caption lookup. Keep cancellation, failure, timeout, blocked, empty and missing endings visible. The workflow field links related steps and exports in the current visit. Generic drawer steps record `step_complete` even when review is still needed. |
+| `td_run_started`, `td_run_finished` | Group by run. Split sample from script, file, mic, tab, pasted text or captions, unedited chat text (`prefill`) or caption lookup. Keep cancellation, failure, timeout, blocked, empty and missing endings visible. The workflow field links related steps and exports in the current visit. Generic drawer steps record `step_complete` even when review is still needed. |
 | `td_playback`, `td_export` | Browser playback accepted, playback blocked, export requested, browser download initiated, chat confirmation, refusal, timeout or unconfirmed. None proves listening or durable disk persistence. A failed chat save also sends `td_error` at stage `export`. |
 | `td_issue` | Script and promise failures and interrupted recordings. Sentry also receives failed, blocked and timeout outcomes. Separate recoverable conditions from crashes. |
 | `td_error`, `td_model_load`, `td_panel`, `td_ttfv` | See the [event catalog](#event-catalog). |

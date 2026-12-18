@@ -745,7 +745,16 @@ export function narrate(ctx, text) {
   const engine = createEngine("voice", { tool: "audiobook" });
   engine.setSmallModel(true);
   ctx.cleanup(() => engine.clear());
-  let chapters;
+  let chapters, audible = false;
+  // Time to first value: narration is audible (a chapter's clock moved past
+  // its start while playing). The input's clock started at paste, prefill or
+  // file; the chapter list before it is setup. Never throws.
+  function heard(event) {
+    const media = event.target;
+    if (audible || media.paused || !(media.currentTime > 0)) return;
+    audible = true;
+    try { firstValue(ctx.tool.id, "first_audio"); } catch {}
+  }
   const generate = button(
     "Make audiobook",
     () =>
@@ -794,6 +803,7 @@ export function narrate(ctx, text) {
             });
           };
           media.onpause = () => (deck.ariaCurrent = null);
+          media.addEventListener("timeupdate", heard);
           output.append(
             line(
               el("b", "", deck.ariaLabel),
