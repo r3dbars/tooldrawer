@@ -513,7 +513,7 @@ for (const [name, id, , , args = {}] of [...calls.filter(([, id]) => id !== "voi
 }
 
 for (const host of ["Claude", "ChatGPT"]) {
-  test(`@mcp @connectors @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: "@lab" }, async ({ page, request }) => {
+  test(`@mcp @connectors @first-result simulated ${host} opens Transcribe and copies the actual sample transcript`, { tag: ["@lab", "@transcribe"] }, async ({ page, request }) => {
     const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
     // ChatGPT may send the only panel selection before MCP initialization completes.
     const uri = await connect(page, request, true, host, host === "ChatGPT" ? result.structuredContent : null);

@@ -1,0 +1,92 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { flowsFromReport, mergeListings, toolIndexFrom, buildListing, specFiles, command, grepFor } from "../scripts/qa/flows.mjs";
+
+const tools = toolIndexFrom([
+  { id: "voice", mcpToolName: "read_aloud", path: "/voice" },
+  { id: "transcribe", mcpToolName: "transcribe_audio", path: "/transcribe" },
+  { id: "redact", mcpToolName: "redact", path: "/redact" },
+]);
+
+const spec = (file, line, title, tags, extra = {}) => ({
+  title, tags, file, line, column: 3, id: file.replace(/\W/g, "") + "-" + line,
+  tests: [{ annotations: extra.annotations || [], projectId: "", status: "skipped", results: [] }],
+});
+const report = (...specs) => ({ suites: [{ title: "x.spec.mjs", specs }] });
+
+test("derives tools, surfaces, hosts, backends and devices from tags and titles", () => {
+  const flows = flowsFromReport(report(
+    spec("embedded.spec.mjs", 10, "@mcp @connectors simulated Claude opens Transcribe", ["mcp", "connectors", "lab", "transcribe"]),
+    spec("stress/roundtrip.spec.mjs", 21, "@voice @webgpu GPU Voice roundtrips", ["voice", "webgpu", "lab"]),
+    spec("redact.spec.mjs", 5, "@desktop pasting keeps the cursor", ["desktop"]),
+    spec("design/modal.spec.mjs", 7, "@connect the Add dialog offers Claude and ChatGPT", ["connect"]),
+  ), { tools });
+  const [host, gpu, red, modal] = flows;
+  assert.deepEqual(host.tools, ["transcribe"]);
+  assert.deepEqual(host.surfaces, ["mcp", "panel"]);
+  assert.deepEqual(host.hosts, ["claude"]);
+  assert.equal(host.needs_signed_in_host, false);
+  assert.equal(host.duration.class, "long");
+  assert.deepEqual(gpu.backends, ["webgpu"]);
+  assert.deepEqual(gpu.env, { QA_WEBGPU: "1" });
+  assert.ok(gpu.needs.includes("hardware-gpu"));
+  assert.equal(gpu.flow, "stress:roundtrip");
+  assert.deepEqual(red.tools, ["redact"], "tool from the spec file name");
+  assert.deepEqual(red.devices, ["desktop"]);
+  assert.deepEqual(red.backends, ["wasm"]);
+  // A website dialog that names chat hosts is not a host flow.
+  assert.deepEqual(modal.hosts, []);
+  assert.deepEqual(modal.surfaces, ["web"]);
+});
+
+test("gated tests carry their env and loop-generated tests get an exact grep", () => {
+  const base = flowsFromReport(report(spec("a.spec.mjs", 3, "plain", [])), { tools });
+  const gated = flowsFromReport(report(
+    spec("a.spec.mjs", 3, "plain", []),
+    { ...spec("design/results.spec.mjs", 7, "@design @voice it's open", ["design", "voice"]), id: "r1" },
+    { ...spec("design/results.spec.mjs", 7, "@design @redact it's open", ["design", "redact"]), id: "r2" },
+  ), { tools });
+  const flows = mergeListings(base, [{ gate: { name: "QA_DESIGN", show: "1" }, flows: gated }]);
+  assert.equal(flows.length, 3);
+  assert.deepEqual(flows[0].env, {});
+  assert.equal(flows[0].command, "QA_PORT={port} npm run qa -- tests/qa/a.spec.mjs:3");
+  assert.deepEqual(flows[1].env, { QA_DESIGN: "1" });
+  assert.equal(flows[1].command,
+    "QA_DESIGN=1 QA_PORT={port} npm run qa -- tests/qa/design/results.spec.mjs:7 --grep '^ *design/results\\.spec\\.mjs @design @voice it'\\''s open( @\\S+)*$'");
+  assert.equal(command(flows[1], { port: 9116, all: true }), "QA_DESIGN=1 QA_PORT=9116 npm run qa -- tests/qa/design/results.spec.mjs");
+});
+
+test("an env named in a skip reason becomes a requirement", () => {
+  const [f] = flowsFromReport(report(spec("perf/latency.spec.mjs", 9, "latency voice", [],
+    { annotations: [{ type: "skip", description: "Set QA_TOOL_LATENCY=1" }] })), { tools });
+  assert.deepEqual(f.env, { QA_TOOL_LATENCY: "1" });
+  assert.equal(f.skipped_unless, undefined);
+});
+
+test("every QA spec file appears in the JSON listing and each command selects one test", async () => {
+  const listing = await buildListing();
+  assert.equal(listing.count, listing.flows.length);
+  const missing = specFiles().filter(f => !listing.files.includes(f));
+  assert.deepEqual(missing, [], "specs with no listed flow: add a gate in scripts/qa/flows.mjs GATES");
+  const ids = new Set();
+  for (const f of listing.flows) {
+    assert.ok(!ids.has(f.id), "duplicate flow " + f.id);
+    ids.add(f.id);
+    assert.match(f.command, /^([A-Z_]+=\S+ )*QA_PORT=\{port\} npm run qa -- tests\/qa\/\S+\.spec\.mjs:\d+/);
+    for (const k of ["tools", "surfaces", "hosts", "backends", "browsers", "devices", "tags"]) assert.ok(Array.isArray(f[k]), k);
+  }
+  // Mirror Playwright's grep string: "  <file> <title path> <tags>". A shared line must narrow to one flow.
+  const byLine = Map.groupBy(listing.flows, f => f.file + ":" + f.line);
+  for (const group of byLine.values()) {
+    if (group.length < 2) continue;
+    for (const f of group) {
+      const re = new RegExp(grepFor(f));
+      const hits = group.filter(g => re.test(["", "", g.file, ...g.title_path, ...g.tags.map(t => "@" + t)].join(" ")));
+      assert.equal(hits.length, 1, `${f.file}:${f.line} "${f.title}" matches ${hits.length}`);
+    }
+  }
+  // Every registry tool has at least one flow, so a tool finding never silently has no match.
+  const { TOOL_REGISTRY } = await import("../src/tools/registry.js");
+  const untested = TOOL_REGISTRY.map(t => t.id).filter(id => !listing.flows.some(f => f.tools.includes(id)));
+  assert.deepEqual(untested, []);
+});
