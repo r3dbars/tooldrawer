@@ -57,7 +57,7 @@ Still open:
 
 - `.github/workflows/publish-cli.yml` runs only in a repository named `r3dbars/tooldrawer`, which is now the mirror. Before the next CLI release, decide whether to publish from the mirror or to point the workflow and npm's trusted publisher at `tooldrawer-dev`.
 - Commit links in older notes point at development commits and do not open in the mirror.
-- Add a 1280 × 640 social preview under Settings → General with the drawer logo and "Give your AI a tool drawer."
+- Upload the social preview under Settings → General. The image is ready: `public/listing/social-preview.png`, 1280 × 640, with the drawer logo and "Give your AI a tool drawer." Uploading it is the owner's step.
 
 ## Official MCP Registry
 

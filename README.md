@@ -4,6 +4,8 @@
 
 Use ToolDrawer inside a compatible MCP chat or in your browser. Choose a voice, listen to the result and download a WAV. The audio model runs on your device. No ToolDrawer account or API key is required.
 
+[![Text to Speech: paste a script, pick a voice, follow the words as it plays and save a WAV. Plays a 31-second demo.](public/listing/voiceover-demo-poster.webp)](https://tooldrawer.app/listing/voiceover-demo.mp4)
+
 Choose private files inside the panel. Chat text and tool arguments can reach the chat provider and hosted MCP endpoint. For private narration, open Text to Speech first and paste the draft into the panel.
 
 Read the [product priorities](docs/local-outcomes.md) and [earlier MCP App and WebGPU findings](docs/VISION-AND-FINDINGS.md).
@@ -82,6 +84,10 @@ Add this URL as a custom remote MCP connector (no auth or API key required):
 https://tooldrawer.app/mcp
 ```
 
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer&config=eyJ1cmwiOiJodHRwczovL3Rvb2xkcmF3ZXIuYXBwL21jcCJ9)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_ToolDrawer-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
+[![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_ToolDrawer-24bfa5?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
+
 - [Connect Claude](https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=https%3A%2F%2Ftooldrawer.app%2Fmcp). Review the prefilled URL, choose No sign-in and confirm. Workspace permissions apply.
 - [ChatGPT Plugins](https://chatgpt.com/plugins) on the web. Choose **+ → Add custom MCP server**, use the hosted URL with no authentication, review the permissions and install if eligible.
 - **Cursor / VS Code / LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
@@ -119,6 +125,7 @@ Each live tool has a guide in `src/guides.js`. The Worker renders it before Java
 ### Listings
 
 [![ToolDrawer MCP server](https://glama.ai/mcp/servers/r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/servers/r3dbars/tooldrawer)
+[![ToolDrawer MCP connector](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer)
 
 On [ToolDrawer's Glama page](https://glama.ai/mcp/servers/r3dbars/tooldrawer) you can browse the server's tools, check its quality score and try it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing anything.
 

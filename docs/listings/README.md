@@ -21,9 +21,24 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 **Tags** · `text-to-speech`, `speech-to-text`, `transcription`, `background-removal`, `noise-reduction`, `ocr`, `redaction`, `local-ai`, `no-api-key`
 
-**Icon** · `plugin/assets/tooldrawer.png` (512 × 512 PNG) or `https://tooldrawer.app/favicon.svg`. Cline wants 400 × 400: `npx -y sharp-cli -i plugin/assets/tooldrawer.png -o tooldrawer-400.png resize 400 400`, kept out of Git.
+**Icon** · `plugin/assets/tooldrawer.png` (512 × 512 PNG) or `https://tooldrawer.app/favicon.svg`. For forms that want 400 × 400, such as Cline's, use `https://tooldrawer.app/listing/icon-400.png`.
 
-**Images** · The repository has no product screenshots. Directories that accept a gallery can use the tool illustrations at `https://tooldrawer.app/art/<tool>.webp`, for example `voice`, `transcribe`, `cutout`, `clean-audio` and `redact`. For real panel screenshots, use the set planned for [the Claude listing](../connector-submission.md#fix-before-submitting): sample inputs only, cropped to the panel.
+**Images** · Real panel screenshots of the six website tools, each showing a result from synthetic input: a fictional bakery script, a synthetic voice memo, the built-in drawer photo and street recording, and fictional captions. They are served from `https://tooldrawer.app/listing/` once a release includes them; until then use the files in `public/listing/`.
+
+| Tool | 1280 × 800 PNG | Same as WebP | 800 × 800 close-up |
+| --- | --- | --- | --- |
+| Text to Speech | `voice.png` | `voice.webp` | `voice-square.webp` |
+| Speech to Text | `transcribe.png` | `transcribe.webp` | `transcribe-square.webp` |
+| Background Remover | `cutout.png` | `cutout.webp` | `cutout-square.webp` |
+| Audio Enhancer | `clean-audio.png` | `clean-audio.webp` | `clean-audio-square.webp` |
+| Image Upscaler | `upscale.png` | `upscale.webp` | `upscale-square.webp` |
+| YouTube Transcript | `youtube.png` | `youtube.webp` | `youtube-square.webp` |
+
+**Demo** · `voiceover-demo.mp4` (H.264 with sound, 1100 × 780, 31 seconds, 0.4 MB), `voiceover-demo.webm` and the poster `voiceover-demo-poster.webp`, in the same folder. It pastes a fictional bakery script into Text to Speech, picks the Nova voice, plays it with the words lit and saves the WAV.
+
+**Social preview** · `social-preview.png`, 1280 × 640, for GitHub's Settings → General → Social preview.
+
+Regenerate the screenshots with `QA_PORT=8962 node scripts/listing-media.mjs` against a local Worker, and the icon and social preview with `node scripts/render-brand.mjs`. Claude's directory wants its own set from the focused build; see [the Claude listing](../connector-submission.md#fix-before-submitting).
 
 **Auth** · None. **Transport** · Streamable HTTP for the remote; stdio for `npx -y tooldrawer mcp`. **Pricing** · Free.
 
@@ -46,7 +61,7 @@ The public repository could instead carry `glama.json` at its root. Add it in th
 
 ## awesome-remote-mcp-servers
 
-Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. That page link is a site change that needs Justin's decision and a release, for example a "Listed on" line on `/docs` or `/install`.
+Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The footer of `/install` now says "Listed on Glama, the MCP Registry and npm" with a link to the connector page. It goes live with the next release; check it on `https://tooldrawer.app/install` before opening the pull request.
 
 Entry, alphabetical under **Multimedia**:
 
@@ -63,7 +78,7 @@ Pull request body:
 > Adds ToolDrawer, a no-auth Streamable HTTP server at `https://tooldrawer.app/mcp`. It opens small tools for voiceovers, transcripts, audio cleanup, background removal and redaction. Files chosen in a tool are processed on the user's device.
 >
 > Glama connector: https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer
-> Page on our site linking to it: `<URL of the page with the Glama link>`
+> Page on our site linking to it: https://tooldrawer.app/install
 
 ## Docker MCP Catalog
 
