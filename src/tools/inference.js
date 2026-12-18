@@ -3,7 +3,7 @@ import {compactWorker} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
 import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
-import { reportError } from "../ui/metrics.js";
+import { modelTimer, reportError } from "../ui/metrics.js";
 import { ERROR_CODES, ERROR_STAGES } from "../telemetry/vocab.js";
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
@@ -155,10 +155,49 @@ export function prepareModel(type) {
   prepare(type, () => spawn(type), { type, prepare: true });
 }
 
+// One model_load timeline for a cold Whisper worker, from its own messages:
+// "Loading" statuses are the download, the first window means the session is
+// ready, the joined words are the first inference. A failure is reported here
+// once with the worker's stage. Warm workers send nothing. Never throws.
+function speechLoad(tool) {
+  const safe = f => { try { f(); } catch {} };
+  let timer, fetching = false, ready = false;
+  safe(() => {
+    timer = modelTimer("whisper", { backend: "wasm" });
+    timer.mark("start", { tool });
+  });
+  const loaded = () => safe(() => {
+    if (ready) return;
+    ready = true;
+    if (fetching) timer.mark("fetch_done", { tool });
+    timer.mark("session_created", { tool });
+    timer.done({ tool });
+  });
+  return {
+    status: () => safe(() => {
+      if (!fetching && !ready) timer.mark("fetch_start", { tool });
+      fetching = true;
+    }),
+    loaded,
+    done() {
+      loaded();
+      safe(() => timer.mark("first_infer", { tool }));
+    },
+    failed(error, aborted) {
+      safe(() => {
+        if (aborted) return timer.mark("cancelled", { tool });
+        timer.fail(error, /^model_(fetch|session|infer)$/.test(error?.stage) ? error.stage : ready ? "model_infer" : "model_fetch", { tool });
+        if (error && typeof error === "object") Object.defineProperty(error, Symbol.for("td.reported"), { value: true });
+      });
+    },
+  };
+}
+
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   let main = claim(type), models = null;
   ctx.warm ??= !!main;
+  const load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
   if (!main) {
     models = type === "speech" || type === "cutout"
       ? (await import("./model-manifest.js")).models : null;
@@ -233,6 +272,7 @@ export async function infer(ctx, type, input) {
           return drop();
         }
         arm();
+        if (w == main && load) data.window ? load.loaded() : data.status && load.status();
         if (data.window) {
           ctx.status(data.status, starts[done] / length);
           if (!helped && w == main) {
@@ -253,8 +293,12 @@ export async function infer(ctx, type, input) {
     };
     attach(main);
   }).then((result) => {
+    load?.done();
     kept = !ctx.signal.aborted && keep(type, main);
     return result;
+  }, (error) => {
+    load?.failed(error, ctx.signal.aborted);
+    throw error;
   }).finally(() => {
     clearTimeout(timer);
     ctx.signal.removeEventListener("abort", abort);
