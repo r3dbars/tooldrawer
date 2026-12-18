@@ -23,6 +23,16 @@ Two scores measure the same thing when `scoreKey()` matches: check, tool, metric
 
 A finding is one field cohort whose metric moved. `validateFinding()` checks it. Cohort keys come from `COHORT_KEYS` and every value is a telemetry label. `repro` names a QA flow, device profile, site path or host app so the next step can reproduce it.
 
+## Pulling production telemetry
+
+`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. Datasets: `agent-current`, `agent-baseline`, `funnel`, `sessions`, and `sentry-issues` and `cf-mcp` once their tokens exist. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty`, newest row older than `--max-age`), 2 credential not set. See [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
+
+```sh
+npm run telemetry:pull -- agent-current
+npm run telemetry:pull -- agent-baseline
+npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json
+```
+
 ## Rules
 
 - Records hold fixed labels and numbers only. No user text, file names, URLs with queries, error messages or names.

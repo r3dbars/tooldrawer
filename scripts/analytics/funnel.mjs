@@ -12,7 +12,7 @@ export const STAGES = ["discovery", "activation", "result", "export", "repeat_ba
 export const SOURCES = ["mcp", "card", "web", "cli"];
 export const HOSTS = ["claude", "chatgpt", "codex", "other_mcp", "web", "cli"];
 export const LABEL = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-const MAX_ROWS = 50000;
+export const MAX_ROWS = 50000;
 
 const USAGE = `Usage: npm run --silent report:funnel -- --query [--days 7]
        npm run --silent report:funnel -- <saved-response.json> [--by host|tool|client] [--source mcp|card|web|cli] [--json]

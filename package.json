@@ -33,6 +33,7 @@
     "bench:models": "node scripts/bench/run.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",
+    "telemetry:pull": "node scripts/telemetry-pull.mjs",
     "report:funnel": "node scripts/analytics/funnel.mjs"
   },
   "dependencies": {

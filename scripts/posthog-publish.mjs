@@ -54,7 +54,7 @@ export function plan() {
   return { boards, insights: [...items.values()], order: { [people.dashboard.name]: people.order } };
 }
 
-function client(key, { host = HOST, project = PROJECT, fetch = globalThis.fetch } = {}) {
+export function client(key, { host = HOST, project = PROJECT, fetch = globalThis.fetch } = {}) {
   if (!key) throw Error("Set POSTHOG_PERSONAL_API_KEY for --check or --apply");
   const base = `${host}/api/projects/${project}/`;
   return async function api(method, path, body) {
