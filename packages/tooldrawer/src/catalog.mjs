@@ -432,12 +432,12 @@ export const LOCAL_TOOLS = Object.freeze([
           inputPath: {
             type: "string",
             minLength: 1,
-            description: "Path to a local image or PDF file.",
+            description: "Path to a local image or PDF file. PDFs need Poppler's pdftoppm on PATH.",
           },
           outputPath: {
             type: "string",
             minLength: 1,
-            description: "Optional path to write the extracted text or JSON output.",
+            description: "Optional path for a plain-text copy of the extracted text. Replaces any file there.",
           },
           offline: {
             type: "boolean",

@@ -667,14 +667,18 @@ function packIm2ColB(x, time, c0, chCount, kernel, dilation, pad, stride, j0, np
   }
 }
 
-export function conv([a, w, b, c], attr) {
+export function conv([a, w, b, c], attr, buffers) {
   const [, channels, time] = a.s,
     [filters, , kernel] = w.s;
   const stride = attr.strides[0],
     dilation = attr.dilations[0],
     pad = attr.pads[0];
   const length = Math.floor((time + 2 * pad - dilation * (kernel - 1) - 1) / stride) + 1;
-  const out = tensor([1, filters, length]);
+  // Only the dense and accelerated paths overwrite all output values.
+  // The additive fallback and empty reductions require a zeroed tensor.
+  const reuse = channels > 0 && kernel > 0 && kernel <= GEMM_KC
+    ? buffers?.get(filters * length)?.pop() : undefined;
+  const out = tensor([1, filters, length], reuse);
   const x = a.d,
     y = out.d,
     weights = w.d;

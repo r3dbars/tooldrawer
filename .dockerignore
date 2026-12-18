@@ -1,0 +1,8 @@
+# The image needs only the published package. Send nothing else to the build.
+*
+!packages/tooldrawer/package.json
+!packages/tooldrawer/package-lock.json
+!packages/tooldrawer/bin/
+!packages/tooldrawer/src/
+!packages/tooldrawer/README.md
+!packages/tooldrawer/LICENSE

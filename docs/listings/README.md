@@ -23,7 +23,7 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 **Icon** · `plugin/assets/tooldrawer.png` (512 × 512 PNG) or `https://tooldrawer.app/favicon.svg`. For forms that want 400 × 400, such as Cline's, use `https://tooldrawer.app/listing/icon-400.png`.
 
-**Images** · Real panel screenshots of the six website tools, each showing a result from synthetic input: a fictional bakery script, a synthetic voice memo, the built-in drawer photo and street recording, and fictional captions. They are served from `https://tooldrawer.app/listing/` once a release includes them; until then use the files in `public/listing/`.
+**Images** · A 1280 × 640 social card is at [social-preview.png](social-preview.png), for GitHub and any directory that wants a banner. Real panel screenshots of the six website tools, each showing a result from synthetic input: a fictional bakery script, a synthetic voice memo, the built-in drawer photo and street recording, and fictional captions. They are served from `https://tooldrawer.app/listing/` once a release includes them; until then use the files in `public/listing/`.
 
 | Tool | 1280 × 800 PNG | Same as WebP | 800 × 800 close-up |
 | --- | --- | --- | --- |
@@ -36,9 +36,7 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 **Demo** · `voiceover-demo.mp4` (H.264 with sound, 1100 × 780, 31 seconds, 0.4 MB), `voiceover-demo.webm` and the poster `voiceover-demo-poster.webp`, in the same folder. It pastes a fictional bakery script into Text to Speech, picks the Nova voice, plays it with the words lit and saves the WAV.
 
-**Social preview** · `social-preview.png`, 1280 × 640, for GitHub's Settings → General → Social preview.
-
-Regenerate the screenshots with `QA_PORT=8962 node scripts/listing-media.mjs` against a local Worker, and the icon and social preview with `node scripts/render-brand.mjs`. Claude's directory wants its own set from the focused build; see [the Claude listing](../connector-submission.md#fix-before-submitting).
+Regenerate the screenshots with `QA_PORT=8962 node scripts/listing-media.mjs` against a local Worker, and the 400 × 400 icon with `node scripts/render-brand.mjs`. Claude's directory wants its own set from the focused build; see [the Claude listing](../connector-submission.md#fix-before-submitting).
 
 **Auth** · None. **Transport** · Streamable HTTP for the remote; stdio for `npx -y tooldrawer mcp`. **Pricing** · Free.
 
@@ -61,7 +59,7 @@ The public repository could instead carry `glama.json` at its root. Add it in th
 
 ## awesome-remote-mcp-servers
 
-Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The footer of `/install` now says "Listed on Glama, the MCP Registry and npm" with a link to the connector page. It goes live with the next release; check it on `https://tooldrawer.app/install` before opening the pull request.
+Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The link is under Registry and listings at `https://tooldrawer.app/docs#listings`, with a test in `tests/public-trust-pages.test.mjs`. It goes live with the next release. The footer of `/install` also links Glama, the MCP Registry and npm.
 
 Entry, alphabetical under **Multimedia**:
 
@@ -78,7 +76,7 @@ Pull request body:
 > Adds ToolDrawer, a no-auth Streamable HTTP server at `https://tooldrawer.app/mcp`. It opens small tools for voiceovers, transcripts, audio cleanup, background removal and redaction. Files chosen in a tool are processed on the user's device.
 >
 > Glama connector: https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer
-> Page on our site linking to it: https://tooldrawer.app/install
+> Page on our site linking to it: https://tooldrawer.app/docs#listings
 
 ## Docker MCP Catalog
 
@@ -120,6 +118,7 @@ Pull request to `punkpeye/awesome-mcp-servers`, for the local package. Its contr
 1. Done: the page exists, and the mirror's root carries `glama.json` so `r3dbars` can claim it after signing in to Glama.
 2. Done: the public README's Listings section carries the badge and a link to the page.
 3. Done: [pull request 23676](https://github.com/punkpeye/awesome-mcp-servers/pull/23676), opened December 18, 2026 from the fork `r3dbars/awesome-mcp-servers`, adds the entry under Text-to-Speech. The list's automated check passed. Its bot asks that Glama has scored the server, so claim the page and check the score if review stalls.
+4. Ready in development, not yet mirrored: a root `Dockerfile` and `.dockerignore`. Glama marked the server page "Not graded" because it found no working Docker build, could not inspect it and saw 0 tools. The image runs `tooldrawer mcp` on stdio and answers `initialize` and `tools/list` with all local tools and no model downloads. The tool descriptions and annotations were also rewritten for Glama's tool definition score. After the next release and mirror update, claim the page as `r3dbars`, open its Dockerfile or build settings, start a build from the repository's `Dockerfile`, and check that it lists the tools and shows a grade.
 
 ## Smithery
 

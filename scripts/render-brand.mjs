@@ -77,9 +77,6 @@ try {
     await document.fonts.ready;
   }, "data:text/javascript;base64," + script.toString("base64"));
   await page.screenshot({ path: "public/art/minimal/share.png" });
-  // GitHub's social preview is 1280 × 640. The layout is centred, so it widens as is.
-  await page.setViewportSize({ width: 1280, height: 640 });
-  await page.screenshot({ path: "public/listing/social-preview.png" });
 } finally {
   await browser.close();
 }

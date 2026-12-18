@@ -15,7 +15,7 @@ The site's setup offers ChatGPT, Claude, Copy URL, terminal commands and an LM S
 
 ## README block
 
-In `README.md` under **Connect ToolDrawer**, after the hosted URL:
+In `README.md` under **Quick start**, the first section a visitor sees. **Connect ToolDrawer** points back to it:
 
 ```markdown
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer&config=eyJ1cmwiOiJodHRwczovL3Rvb2xkcmF3ZXIuYXBwL21jcCJ9)
@@ -23,7 +23,7 @@ In `README.md` under **Connect ToolDrawer**, after the hosted URL:
 [![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_ToolDrawer-24bfa5?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
 ```
 
-In `packages/tooldrawer/README.md` under **Quick start**. It shows on npm after the next package release:
+At the top of `packages/tooldrawer/README.md`, under the tagline. It shows on npm after the next package release:
 
 ```markdown
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInRvb2xkcmF3ZXIiLCJtY3AiXX0%3D)

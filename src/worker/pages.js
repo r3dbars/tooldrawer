@@ -1,5 +1,6 @@
 import { pageData, renderGuide } from "../guides.js";
-import { HOSTED_MCP_URL, CLI_COMMANDS, SETUP, listed } from "../connectors.js";
+import { HOSTED_MCP_URL, AGENT_COMMANDS, INSTALL_PATH, SETUP, listed } from "../connectors.js";
+import registry from "../../server.json" with { type: "json" };
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteCatalog } from "./site-tools.js";
 import { websiteApps } from "../website.js";
@@ -569,26 +570,28 @@ function setupSteps(host) {
 }
 
 const DOCS_CARDS_HTML = websiteCatalog.map(renderCatalogCard).join("\n      ");
-const DOCS_CLI_HTML = CLI_COMMANDS.map(({ name, cmd }) => `<h3>${name}</h3>${copyBlock(cmd, "command")}`).join("");
+const DOCS_AGENT_HTML = AGENT_COMMANDS.map(({ name, cmd }) => `<h3>${escapeHtml(name)}</h3>${copyBlock(cmd, "command")}`).join("");
+// awesome-remote-mcp-servers requires a link from the site to the Glama listing.
+export const GLAMA_LISTING_URL = `https://glama.ai/mcp/connectors/${registry.name}`;
 
 export const renderDocsPage = makeOriginPageRenderer({
   title: "Claude & ChatGPT MCP Server Documentation | ToolDrawer",
   description:
-    "Connect ToolDrawer to Claude or ChatGPT, try example prompts for each MCP tool, and learn how local file processing and chat sharing work.",
+    "Connect ToolDrawer to Claude, ChatGPT or a coding agent, try example prompts for each MCP tool, and learn how local file processing and chat sharing work.",
   pathname: "/docs",
   activeNav: "docs",
   bodyParts: [
     `
     <p class="eyebrow">Documentation</p>
     <h1>How ToolDrawer works</h1>
-    <p class="lead">Open a tool in your browser or ask your assistant to open it in chat. Choose your file inside the tool to process it on your device.</p>
+    <p class="lead">Open a tool in your browser, ask Claude or ChatGPT to open it in chat, or give a coding agent tools that work on files on your computer. No ToolDrawer account or API key.</p>
     <div class="cta-row">
       <a class="btn" href="/#add-claude">Add to Claude</a>
       <a class="btn secondary" href="/#add-chatgpt">Add to ChatGPT</a>
     </div>
 
-    <h2>Connect to your AI client</h2>
-    <p>Use ToolDrawer’s remote MCP server URL. ToolDrawer needs no account or API key.</p>
+    <h2 id="connect">Connect Claude or ChatGPT</h2>
+    <p>Chat apps use ToolDrawer’s hosted MCP server. Paste this URL when the app asks for one. Choose no authentication.</p>
     ${copyBlock(HOSTED_MCP_URL, "URL")}
     <h3>Claude</h3>
     ${setupSteps("claude")}
@@ -623,11 +626,16 @@ export const renderDocsPage = makeOriginPageRenderer({
     <h2>How local model caching works</h2>
     <p>Your browser downloads the model a tool needs and can reuse it on later visits. Private windows and some chat apps may need to download it again. Clear cached files in your browser’s site data settings.</p>
 
-    <h2>Terminals, coding agents and personal agents</h2>
-    <p>Use the <a href="/install">local package</a> for files on your computer. It can generate speech, transcribe audio, remove backgrounds, enhance audio, enlarge images and fetch YouTube captions.</p>
-    <h2>Other MCP clients</h2>
-    <p>In Cursor, VS Code, LM Studio or a terminal client, add the URL above with Streamable HTTP and no authentication. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
-    ${DOCS_CLI_HTML}
+    <h2 id="coding-agents">Coding agents: files on your computer</h2>
+    <p>Claude Code, Codex, Gemini CLI and other agents run ToolDrawer’s local MCP server from npm. It can generate speech, transcribe audio, remove backgrounds, enhance audio, enlarge images and fetch YouTube captions on files on your computer without uploading them. Models download once to <code>~/.cache/tooldrawer</code>. You need Node.js 20.10 or newer.</p>
+    ${DOCS_AGENT_HTML}
+    <p><a href="${INSTALL_PATH}">Install guide</a> for VS Code, Cursor, Windsurf and OpenClaw, a first test and the list of local tools.</p>
+
+    <h2 id="hosted-clients">Hosted server in other clients</h2>
+    <p>To open interactive panels in an editor or app, add <code>${escapeHtml(HOSTED_MCP_URL)}</code> with Streamable HTTP and no authentication. Tool calls go to ToolDrawer’s server. Files are still chosen and processed in the panel. If your client can’t show an interactive app, ask for the tool’s <code>webUrl</code>.</p>
+
+    <h2 id="listings">Registry and listings</h2>
+    <p>ToolDrawer is <code>${escapeHtml(registry.name)}</code> in the official MCP Registry. See the <a href="/mcp/server-card">server card</a>, the <a href="${escapeHtml(GLAMA_LISTING_URL)}">Glama listing</a> and the <a href="${escapeHtml(registry.repository.url)}">source on GitHub</a>.</p>
     <script>
       for (const button of document.querySelectorAll(".copy")) {
         const code = button.previousElementSibling;
@@ -675,14 +683,28 @@ export const renderSupportPage = makeOriginPageRenderer({
   activeNav: "support",
   bodyParts: [
     `<h1>ToolDrawer support</h1>
-    <p>For help, privacy requests or a security concern, email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a>. Include the tool name, device and the step that failed. Keep recordings, private documents and account details out of your message.</p>
-    <h2>Get started in chat</h2>
-    <p><a href="/docs">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
-    <h2>A tool will not start</h2>
-    <p>First use downloads a model. Keep the panel open until it finishes. If the chat blocks local processing, <a href="/">open the same tool in your browser</a> and choose the file again. Your file does not move between the two.</p>
-    <h2>I cannot save or share a result</h2>
+    <p>For help, privacy requests or a security concern, email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a>. Include the tool name, device, browser or chat app and the step that failed. Keep recordings, private documents and account details out of your message.</p>
+    <h2 id="start">Get started in chat</h2>
+    <p><a href="/docs#connect">Connect ToolDrawer</a> without a ToolDrawer account. Ask “Open ToolDrawer” and try a sample. Choose your private files in the panel. Your assistant can see files attached to the conversation.</p>
+    <h2 id="connector">The chat connector does not respond</h2>
+    <ol>
+      <li>Check the URL is exactly <code>${escapeHtml(HOSTED_MCP_URL)}</code> with no authentication.</li>
+      <li>Turn ToolDrawer on for the chat. In Claude, select + → Connectors. In ChatGPT, type @ and select ToolDrawer.</li>
+      <li>Start a new chat after adding or updating the connector, then ask “Which ToolDrawer tools are ready?”</li>
+      <li>In a work or school workspace, an admin may need to allow custom connectors.</li>
+      <li>If the chat can’t show the panel, open the link it returns in your browser.</li>
+    </ol>
+    <h2 id="downloads">A model download stalls or fails</h2>
+    <p>First use downloads a model, so keep the panel open until it finishes. If it stops, try again on a steady connection. Later runs use the copy saved in your browser, but private windows and some chat apps download it again.</p>
+    <p>If it fails again, check free storage. On a work or school network, ask for the <a href="/privacy#downloads">model and library hosts</a> to be allowed. If the chat blocks local processing, <a href="/">open the same tool in your browser</a> and choose the file again. Your file does not move between the two.</p>
+    <h2 id="iphone">On iPhone or iPad</h2>
+    <p>Claude: add the connector once on claude.ai or in the desktop app. It then appears in the Claude app under + → Connectors. ChatGPT: the app can’t add custom servers, so add it on chatgpt.com in a browser first.</p>
+    <p>Phones have less memory than computers. If a tool reloads or stops partway, close other tabs and apps and try again, or use a computer for long recordings and large files.</p>
+    <h2 id="coding-agents">Coding agents and the terminal</h2>
+    <p>Run <code>npx -y tooldrawer doctor</code> to check Node.js, the model cache and the model host. ToolDrawer needs Node.js 20.10 or newer. Restart your agent after adding the server. <a href="${INSTALL_PATH}">Install guide</a></p>
+    <h2 id="save">I cannot save or share a result</h2>
     <p>Use Copy if the host blocks a download. Send to chat shares a reviewed result where supported. A successful send can update the assistant’s context without a new message.</p>
-    <h2>Check your device</h2>
+    <h2 id="device">Check your device</h2>
     <p>Open ToolDrawer home inside the panel and expand Device &amp; privacy. Review the diagnostic summary before copying it; it is only shared if you paste it. Separately, basic diagnostics with no text, audio or files are sent by default. <a href="/privacy#usage">Turn them off in Privacy</a>.</p>`,
   ],
 });
@@ -769,7 +791,7 @@ export const renderPrivacyPage = makeOriginPageRenderer({
     <p>If you share a YouTube link in chat, the server receives it as a tool argument. When you paste a link into the video field or select Get transcript, ToolDrawer sends the video ID to YouTube to request public captions. Your browser loads the thumbnail from YouTube after a successful lookup. Pasted transcripts stay on your device. If you choose to share a browser tab, ToolDrawer stops the video track immediately and records only the tab’s audio. Your device transcribes it locally. You choose whether to send captions to chat.</p>
 
     <p>Cloudflare counts protocol requests by time, endpoint, client family when recognizable, tool, request category, result type and latency. A call can be automatic. PostHog MCP Analytics receives these categories, advertised tools, recognized argument names, bounded intent categories, missing-capability reasons and random identifiers for calls and short-lived connections. If you opt in inside a panel, a random call ID can link a chat request to the first run you start. Read Aloud keeps that ID in memory while you decide. The link expires after 30 minutes. If you edit the draft, start a run before opting in or turn reporting off, the panel drops the link. These measurements exclude conversation IDs, raw user agents, raw search queries, argument values and result content.</p>
-    <h2>4. Model and library downloads</h2>
+    <h2 id="downloads">4. Model and library downloads</h2>
     <p>Cloudflare R2 serves public models from <code>models.tooldrawer.app</code>. Your browser can also fetch model files and the optional sample clip from Hugging Face (<code>huggingface.co</code>, <code>*.hf.co</code>, <code>*.xethub.hf.co</code>), public face and sound models from Google Cloud Storage (<code>storage.googleapis.com</code>) and JavaScript runtime modules from jsDelivr (<code>cdn.jsdelivr.net</code> or <code>fastly.jsdelivr.net</code>). Those third-party hosts receive standard HTTP request metadata (such as your IP address and browser user agent) when delivering static files, subject to their own privacy policies. None of your personal text or audio is sent to them.</p>
 
     <p><a href="https://models.tooldrawer.app/licenses/sources.txt">Model sources and licenses</a> include <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.8-int8">KittenTTS Nano 0.8</a>, <a href="https://huggingface.co/KittenML/kitten-tts-nano-0.2">KittenTTS Nano 0.2</a>, <a href="https://huggingface.co/onnx-community/ormbg-ONNX">OR-MBG</a>, <a href="https://huggingface.co/Xenova/whisper-tiny.en">Whisper Tiny</a>, <a href="https://github.com/tesseract-ocr/tesseract">Tesseract</a>, <a href="https://github.com/xiph/rnnoise">RNNoise</a>, <a href="/licenses/kokoro.txt">Kokoro (Apache 2.0)</a> and <a href="/licenses/moonshine.txt">Moonshine Tiny (MIT)</a>. See also <a href="/licenses/compact.txt">audio, photo, translation and document model credits</a>.</p>
@@ -781,13 +803,26 @@ export const renderPrivacyPage = makeOriginPageRenderer({
     <p>Microphone access is only requested if you explicitly press Record inside Speech to Text. Recorded audio is decoded and transcribed in local browser memory and is discarded when you clear the take or close the tab. Audio is never streamed to a remote server.</p>
 
     <h2>7. Sharing results with chat</h2>
-    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. When a run ends, the card also tells the assistant, where the chat app supports it, which tool ran, whether it worked, failed or was cancelled, roughly how long it took, the kind of result and whether you saved it. Never your text, files, file names or results. Your provider’s privacy policy applies to what you share.</p>
+    <p>Choosing <strong>Save via chat app</strong> passes the exported file to your host for download. If you select <strong>Stop waiting</strong>, the host may still finish saving the file. To keep it entirely outside the host, use the website. Choose <strong>Send to chat</strong> to share a result with your assistant. This adds the result text and related details, such as the selected narrator, to the assistant’s context. You may see no new message in the conversation. When a run ends, the card also tells the assistant, where the chat app supports it, which tool ran, whether it worked, failed or was cancelled, roughly how long it took, the kind of result and whether you saved it. Never your text, files, file names or results. Turning off Card diagnostics, or sending Global Privacy Control or Do Not Track, stops this too. Your provider’s privacy policy applies to what you share.</p>
 
     <h2>8. Infrastructure</h2>
     <p>The static web shell and stateless MCP endpoint (<code>`,
     `/mcp</code>) are served through Cloudflare Workers. Standard transient network logs may be handled by Cloudflare for routing and abuse protection. ToolDrawer does not persist tool inputs or outputs in any database. When a page, report, caption lookup or MCP request fails on the server, ToolDrawer records the kind of route, error type, a fixed error code and the status, sends that category to Sentry, and counts rejected reports and failed report deliveries by reason. Cloudflare keeps the server’s own log lines, which name only where a report failed to go and its status. These records never include the address, query, request content or error message.</p>
 
-    <h2>9. Contact</h2>
+    <h2 id="cli">9. Command line and local MCP server</h2>
+    <p>The <code>tooldrawer</code> npm package runs tools on your computer for coding agents and the terminal. It reads and writes only the files you or your agent name and never uploads them. It downloads model files from <code>models.tooldrawer.app</code>, checks each against a pinned SHA-256 and caches them in <code>~/.cache/tooldrawer</code>. YouTube Transcript contacts YouTube only when given a link or video ID. <code>tooldrawer doctor</code> checks the model host and this site’s status page and sends no data.</p>
+    <p>Usage reports are off by default. If you set <code>TOOLDRAWER_DIAGNOSTICS=1</code>, the package sends one summary per tool attempt through ToolDrawer’s server to PostHog: the command, whether it ran from the terminal or MCP, a recognized MCP client family, the operating system, package version, whether it worked, a fixed error or download fallback code, elapsed time, cache hits, network attempts, downloaded bytes and download time, and a coarse band for how recently you last reported a run. For that band it keeps only the day of the last report in a <code>report-day</code> file in the cache folder. Reports exclude arguments, file names, file contents, output, raw client names and persistent identifiers. <code>--offline</code> and <code>DO_NOT_TRACK=1</code> stop reports.</p>
+
+    <h2 id="processors">10. Service providers</h2>
+    <p>ToolDrawer uses these processors to run the service. Each receives only the data described above.</p>
+    <ul>
+      <li><strong>Cloudflare</strong> hosts the website and MCP server on Workers, serves model files from R2 and counts MCP requests.</li>
+      <li><strong>PostHog</strong> stores diagnostics, usage reports and MCP Analytics categories forwarded by ToolDrawer’s server.</li>
+      <li><strong>Sentry</strong> stores error categories from the website, chat cards and ToolDrawer’s server, plus scrubbed error messages from detailed reports.</li>
+    </ul>
+    <p>Model and library hosts in section 4 deliver public files and are not sent your content. Your chat provider handles your conversation under its own policy.</p>
+
+    <h2 id="contact">11. Contact</h2>
     <p>Questions or privacy requests? Email <a href="mailto:hello@tooldrawer.app">hello@tooldrawer.app</a> or visit <a href="/support">ToolDrawer support</a>.</p>
   `,
   ],
@@ -808,18 +843,18 @@ export const renderTermsPage = makeOriginPageRenderer({
     `
     <p class="eyebrow">Terms of Use</p>
     <h1>Simple terms for a free local tool drawer.</h1>
-    <p class="lead">Effective date: December 11, 2026. ToolDrawer is an open-source, free-to-use local AI toolbox served from `,
+    <p class="lead">Effective date: December 18, 2026. ToolDrawer is an open-source, free-to-use local AI toolbox served from `,
     `.</p>
     <p class="slogan"><strong>${ESC_BRAND_NAME}:</strong> ${ESC_BRAND_SLOGAN}</p>
 
     <h2>1. Open-source license</h2>
-    <p>ToolDrawer's source code is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${TERMS_MODEL_LIST}) remain subject to their own open-source model licenses.</p>
+    <p>ToolDrawer's <a href="${escapeHtml(registry.repository.url)}">source code</a> is released under the <strong>MIT License</strong> by its maintainers. The open-weight models loaded by your browser (${TERMS_MODEL_LIST}) remain subject to their own open-source model licenses.</p>
 
     <h2>2. Provided as is</h2>
     <p>ToolDrawer is provided free of charge on an "as is" and "as available" basis, without warranties of any kind, express or implied, including fitness for a particular purpose, accuracy of transcriptions or speech, or uninterrupted availability. Tools marked "coming soon" are plans, not promises.</p>
 
     <h2>3. Your content and responsibility</h2>
-    <p>Because processing happens locally on your own device, you keep full ownership of and responsibility for any text, recordings, audio files, or transcripts you process with ToolDrawer. You are responsible for making sure you have the rights and consent needed to record or transcribe any audio you load.</p>
+    <p>Because processing happens locally on your own device, you keep full ownership of and responsibility for any text, recordings, audio files, or transcripts you process with ToolDrawer. You are responsible for making sure you have the rights and consent needed to record or transcribe any audio you load. Text your assistant sends to a tool passes through ToolDrawer’s server as the <a href="/privacy">Privacy Policy</a> describes.</p>
 
     <h2>4. Acceptable use</h2>
     <p>Do not abuse the hosted Worker endpoint with automated denial-of-service traffic or use ToolDrawer to violate applicable laws.</p>

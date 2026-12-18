@@ -154,6 +154,15 @@ export function createVoiceTool({
   voiceLinkOpener,
 }) {
   const chat = typeof __SITE_BUILD__ === "undefined" && self !== top;
+  // Embedded cards without a tab hint mount Voice as a placeholder before the
+  // host names the requested tool. Defer WebGPU adapter probing until the route
+  // settles so non-voice visits never queue a voice/kokoro adapter event.
+  let routeSettled = !chat || (() => {
+    try {
+      return Boolean((typeof location === "object" && new URLSearchParams(location.search).get("tab")) ||
+        typeof globalThis.__TD_TAB__ === "string");
+    } catch { return false; }
+  })();
   const restricted = self !== top && !canCompile();
   // Put the three demo voices first without changing the model's bank or web shortcuts.
   const featured = ["af_heart", "af_nova", "bm_george"];
@@ -1374,6 +1383,7 @@ export function createVoiceTool({
     showVoiceStatus();
   }
   function prepareOnOpen() {
+    routeSettled = true;
     preloadExample();
     if (restricted || container.hidden || deferVoiceDownload()) return;
     if (document.hidden) {
@@ -1547,6 +1557,7 @@ export function createVoiceTool({
     try {
       const request = script && (clipRequest = selected?.controller ?? new AbortController());
       const recording = selected?.pending ?? (script && recordedSpeech(curVoice.id, script, sentences.length, request));
+      routeSettled = true;
       const selection = choice ??= prepareChoice();
       const clips = selected?.clips ?? await recording;
       if (job !== revision) return null;
@@ -1995,6 +2006,7 @@ export function createVoiceTool({
     if (!picker.open) return stopAudition();
     voiceChanged = false;
     reportChoice("voices_opened");
+    if (!choice) { routeSettled = true; choice = prepareChoice(); }
   });
   pickerSummary.onclick = () => cue(picker.open ? "close" : "open");
   // Escape closes the open picker from any voice or preview key and returns
@@ -2599,6 +2611,13 @@ export function createVoiceTool({
         device.reset();
         return;
       }
+      if (!routeSettled && !isStandalone()) {
+        showVoiceStatus();
+        requestAnimationFrame(() => {
+          resize();
+        });
+        return;
+      }
       const selection = choice ??= prepareChoice();
       showVoiceStatus();
       if (isStandalone() || isConnected?.()) prepareOnOpen();
@@ -2611,6 +2630,7 @@ export function createVoiceTool({
       });
     },
     onDeactivate() {
+      routeSettled = true;
       clearTimeout(warmTimer);
       discardRecording();
       document.removeEventListener("visibilitychange", prepareOnOpen);
@@ -2670,6 +2690,7 @@ export function createVoiceTool({
       updateTime();
     },
     applyInput(args, { host = false } = {}) {
+      routeSettled = true;
       if (host && !receivedHostInput) {
         receivedHostInput = true;
         if (locallyEdited || isEditing) return false;

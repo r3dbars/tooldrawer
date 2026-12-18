@@ -179,21 +179,27 @@ function wrapHandler(fn) {
   };
 }
 
+// Annotations describe the whole tool, not one call. A tool that can write a file is not
+// read-only, and since it replaces any file already at its output path it is destructive.
+// Repeating a call with the same arguments rewrites the same file, so writers are idempotent
+// unless they name a new file each time. Model downloads come from ToolDrawer's own pinned
+// mirror and do not make a tool open-world; reaching public sites such as YouTube does.
 const WRITE_LOCAL_ANNOTATIONS = Object.freeze({
   readOnlyHint: false,
-  destructiveHint: false,
+  destructiveHint: true,
+  idempotentHint: true,
   openWorldHint: false,
 });
 
 const READ_LOCAL_ANNOTATIONS = Object.freeze({
   readOnlyHint: true,
   destructiveHint: false,
+  idempotentHint: true,
   openWorldHint: false,
 });
 
-const READ_NETWORK_ANNOTATIONS = Object.freeze({
-  readOnlyHint: true,
-  destructiveHint: false,
+const WRITE_NETWORK_ANNOTATIONS = Object.freeze({
+  ...WRITE_LOCAL_ANNOTATIONS,
   openWorldHint: true,
 });
 
@@ -235,7 +241,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Text to Speech",
       description:
-        "Synthesize English speech locally to a WAV file using Kokoro-82M (no uploads, no API key). Reuse takeId to revise voice, speed, or text without resending unchanged fields.",
+        "Turn English text into a spoken WAV file on this computer with the Kokoro-82M voice model. " +
+        "Use it for voiceovers, narration or read-aloud audio from a script; to revise a take from this session, pass its takeId and only the fields that change. " +
+        "Not for other languages, voice cloning or transcribing audio (use transcribe). " +
+        "The first call downloads a ~35 MB model once, then runs offline; text is never uploaded. " +
+        "Writes a new WAV in TD_SPEECH_DIR (or replaces the file at outputPath) and returns path, takeId, voice, speed, durationSec, bytes and sha256, plus a file link.",
       inputSchema: z.strictObject({
         text: z
           .string()
@@ -279,7 +289,8 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .optional()
           .describe("Fail instead of downloading missing model assets (default false)."),
       }),
-      annotations: WRITE_LOCAL_ANNOTATIONS,
+      // Each new take is a new file with its own takeId, so repeats are not idempotent.
+      annotations: { ...WRITE_LOCAL_ANNOTATIONS, idempotentHint: false },
     },
     measured("speak", async (args, { signal }) => {
       const { speak, resolveVoice } = await import("./tools/speak.mjs");
@@ -371,7 +382,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Speech to Text",
       description:
-        "Transcribe a local English audio file using Moonshine-Tiny ONNX (no uploads, no API key). Supports text, JSON segments, SRT, or WebVTT output.",
+        "Transcribe an English audio file on this computer into text with the Moonshine-Tiny speech model. " +
+        "Use it for voice memos, meetings, interviews or subtitles from a local recording. " +
+        "Not for YouTube links (use youtube_transcript), speaker labels or non-English audio. " +
+        "WAV works directly; MP3, M4A, OGG, WebM, FLAC and MP4 need ffmpeg on PATH. The first call downloads a ~21 MB model once; audio is never uploaded. " +
+        "Returns text, timed segments, SRT and WebVTT strings and durationSec; when outputPath is given it also writes the chosen format there, replacing any file.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -383,7 +398,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional output path to write the formatted transcript."),
+          .describe("Optional path for the transcript in the chosen format, e.g. memo.srt. Replaces any file there. Omit to only return the transcript."),
         format: z
           .enum(["json", "text", "srt", "vtt"])
           .optional()
@@ -423,7 +438,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Background Remover",
       description:
-        "Remove the background from a local image using OR-MBG ONNX and export a transparent, solid-fill, trimmed, or square PNG.",
+        "Remove the background from a local photo with the OR-MBG segmentation model and save the subject as a PNG. " +
+        "Use it for product shots, profile pictures or stickers that need a transparent, solid or square background. " +
+        "Not for erasing objects inside the picture or for other edits (use convert_image to resize or change format). " +
+        "The first call downloads a ~30 MB model once; the image is never uploaded. " +
+        "Writes <name>-cutout.png beside the input, or outputPath, replacing any file there, and returns path, width, height, background, transparentRatio, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -435,7 +454,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional destination PNG path."),
+          .describe("Optional destination PNG path, e.g. product-cutout.png. Default: <name>-cutout.png beside the input. Replaces any file there."),
         background: z
           .string()
           .trim()
@@ -483,19 +502,23 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Audio Enhancer",
       description:
-        "Denoise a local voice recording with bundled RNNoise WASM and optionally shorten long silent pauses. Exports a 48 kHz mono WAV.",
+        "Reduce background noise in a local voice recording with the bundled RNNoise model, and optionally shorten long silent pauses. " +
+        "Use it for podcasts, voice memos or narration recorded in a noisy room. " +
+        "Not for music, separating speakers or transcription (use transcribe). " +
+        "Downloads nothing and makes no network requests. WAV works directly; other formats need ffmpeg on PATH. " +
+        "Writes a 48 kHz mono WAV to <name>-clean.wav beside the input, or outputPath, replacing any file there, and returns path, durationSec, originalDurationSec, pauseCuts, removedSec, inputRmsDb, outputRmsDb, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
           .trim()
           .min(1)
-          .describe("Path to a local audio file to clean."),
+          .describe("Path to a local voice recording to clean, e.g. memo.wav (other formats need ffmpeg)."),
         outputPath: z
           .string()
           .trim()
           .min(1)
           .optional()
-          .describe("Optional destination WAV path."),
+          .describe("Optional destination WAV path, e.g. memo-clean.wav. Default: <name>-clean.wav beside the input. Replaces any file there."),
         shortenPauses: z
           .boolean()
           .optional()
@@ -536,13 +559,18 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     "upscale",
     {
       title: "Image Upscaler",
-      description: "Enlarge a small local image up to 3× and save a PNG with transparency. Maximum 12 MB, 1,024 pixels per side and 600,000 pixels total.",
+      description:
+        "Enlarge a small local still image up to 3x with the Super Resolution 10 model and save a PNG that preserves transparency. " +
+        "Use it to sharpen small logos, icons, product thumbnails or screenshots up to 12 MB, 1,024 pixels per side and 600,000 pixels total. " +
+        "Not for large photos, format conversion or shrinking images (use convert_image), or removing backgrounds (use cutout). " +
+        "The first call downloads a small (~1 MB) model once, then runs offline; the image is never uploaded. " +
+        "Writes <name>-upscaled.png beside the input, or outputPath, replacing any file there, and returns path, width, height, detail, bytes and sha256.",
       inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).describe("Path to a local still image."),
-        outputPath: z.string().trim().min(1).optional().describe("Destination PNG. Defaults to <name>-upscaled.png."),
-        width: z.number().int().min(1).max(3072).optional().describe("Width in pixels, up to 3× the original (default)."),
-        detail: z.number().int().min(0).max(100).optional().describe("Strength of added detail (default 50)."),
-        offline: z.boolean().optional().describe("Use only cached model files."),
+        inputPath: z.string().trim().min(1).describe("Path to a local still image (PNG, JPEG, WebP, TIFF, HEIF, GIF), up to 1,024 px per side."),
+        outputPath: z.string().trim().min(1).optional().describe("Optional destination PNG path, e.g. logo-upscaled.png. Default: <name>-upscaled.png beside the input. Replaces any file there."),
+        width: z.number().int().min(1).max(3072).optional().describe("Target output width in pixels, up to 3x the original width (default 3x)."),
+        detail: z.number().int().min(0).max(100).optional().describe("Strength of added super-resolution detail from 0 to 100 (default 50)."),
+        offline: z.boolean().optional().describe("Fail instead of downloading missing model assets (default false)."),
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
@@ -558,7 +586,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "YouTube Transcript",
       description:
-        "Fetch public captions for a YouTube URL or 11-character video ID, or parse pasted YouTube transcript text offline. Supports text, json, srt, and vtt output.",
+        "Get the transcript of a YouTube video from its public captions, or turn pasted YouTube transcript text into clean text or subtitles. " +
+        "Use it to summarize, quote or subtitle a YouTube video. Pass one of url, paste or pasteFile; paste and pasteFile are parsed offline and win over url. " +
+        "Not for local audio or video files (use transcribe) or videos without captions. " +
+        "With url it requests the public caption track from youtube.com; nothing else is sent. " +
+        "Returns text, timed cues, cueCount, SRT and WebVTT strings and, for a url, videoId, title and language; when outputPath is given it also writes the chosen format there, replacing any file.",
       inputSchema: z.strictObject({
         url: z
           .string()
@@ -582,7 +614,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional output file path to write the transcript."),
+          .describe("Optional path for the transcript in the chosen format, e.g. talk.vtt. Replaces any file there. Omit to only return the transcript."),
         format: z
           .enum(["json", "text", "srt", "vtt"])
           .optional()
@@ -592,7 +624,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .optional()
           .describe("Include timestamps in text output (default true)."),
       }),
-      annotations: READ_NETWORK_ANNOTATIONS,
+      annotations: WRITE_NETWORK_ANNOTATIONS,
     },
     measured("youtube", async (args, { signal }) => {
       if (!args.url && !args.paste && !args.pasteFile) {
@@ -618,7 +650,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Extract Text (OCR)",
       description:
-        "Extract English printed text and line/word bounding boxes from a local image or PDF using Tesseract 4 (runs locally, no uploads).",
+        "Read printed English text from a local image or PDF with Tesseract, including line and word bounding boxes. " +
+        "Use it to copy text out of screenshots, scans, receipts or image-only PDFs. " +
+        "Not for handwriting, non-English text or hiding private details (use redact). " +
+        "PDFs need Poppler's pdftoppm on PATH. The first call downloads ~3 MB of English language data once; files are never uploaded. " +
+        "Returns text, lines with boxes, lineCount, wordCount and pageCount; when outputPath is given it also writes the plain text there, replacing any file.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
@@ -630,13 +666,13 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .trim()
           .min(1)
           .optional()
-          .describe("Optional path to write the extracted text or JSON."),
+          .describe("Optional path for a plain-text copy of the extracted text, e.g. scan.txt. Replaces any file there."),
         offline: z
           .boolean()
           .optional()
           .describe("Fail instead of downloading missing Tesseract English language data (default false)."),
       }),
-      annotations: READ_LOCAL_ANNOTATIONS,
+      annotations: WRITE_LOCAL_ANNOTATIONS,
     },
     measured("ocr", async (args, { signal }) => {
       const { extractText } = await import("./tools/ocr-redact.mjs");
@@ -658,28 +694,32 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Redact Private Details",
       description:
-        "Detect and mask emails, phones, SSNs, card numbers, labeled fields, and custom terms in raw text or a local image/PDF. Image and PDF outputs are flattened with solid mask boxes.",
+        "Find and mask private details (emails, phone numbers, SSNs, card numbers, labeled fields and any custom terms) in raw text or a local text file, image or PDF. " +
+        "Use it before sharing a screenshot, scan, document or log. Pass exactly one of text or inputPath. " +
+        "Not for removing hidden photo metadata (use convert_image) or blurring faces. " +
+        "Image and PDF results are flattened with solid boxes so the masked text cannot be recovered; PDFs need Poppler's pdftoppm on PATH. Everything runs locally; images and PDFs download ~3 MB of OCR data once. " +
+        "Text and text files (.txt, .md, .csv, .tsv, .json, .log) return redactedText and maskCount, and write outputPath only when given. Images and PDFs write <name>-redacted.png or .pdf beside the input, or outputPath, replacing any file there, and return path, maskCount, boxes, metadataStripped, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z
           .string()
           .trim()
           .min(1)
           .optional()
-          .describe("Path to a local image or PDF to redact. Omit when redacting raw text."),
+          .describe("Path to a local text file, image (PNG, JPEG, WebP, TIFF) or PDF to redact, e.g. invoice.pdf. Omit when passing text."),
         text: z
           .string()
           .optional()
-          .describe("Raw text string to redact locally. Omit when redacting an inputPath file."),
+          .describe("Raw text to redact, e.g. a log excerpt or email body. Omit when passing inputPath."),
         outputPath: z
           .string()
           .trim()
           .min(1)
           .optional()
-          .describe("Optional output path for the redacted PNG, PDF, or text file."),
+          .describe("Optional output path for the redacted PNG, PDF or text file. Default for images and PDFs: <name>-redacted.png, or .pdf for several pages, beside the input; text is written only when this is given. Replaces any file there."),
         terms: z
           .array(z.string().trim().min(1))
           .optional()
-          .describe("Additional custom words or phrases to redact alongside automatic PII patterns."),
+          .describe("Extra words or phrases to mask alongside the automatic patterns, e.g. [\"Project Falcon\", \"ACME-1234\"]. Matching ignores case."),
         color: z
           .string()
           .trim()
@@ -733,7 +773,11 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Convert Image",
       description:
-        "Convert a local image between JPEG, PNG, WebP, AVIF, TIFF and GIF, resize it, and remove private metadata (GPS location, camera, dates) by default. Writes a new file and never changes the original. No model, no uploads.",
+        "Convert a local image between JPEG, PNG, WebP, AVIF, TIFF and GIF, optionally resize it, and remove private metadata such as GPS location, camera and dates (on by default). " +
+        "Use it to shrink photos for the web, change formats or strip location before sharing. " +
+        "Not for removing backgrounds (use cutout) or masking visible text (use redact). " +
+        "Runs locally with no model and no network. Never changes the original: it writes <name>-converted.<ext> beside the input, or outputPath, replacing any other file there. " +
+        "Returns path, format, width, height, resized, metadataStripped, removedMetadata, removedGps, bytes and sha256.",
       inputSchema: z.strictObject({
         inputPath: z.string().trim().min(1).describe("Path to a local image file."),
         outputPath: z
@@ -746,12 +790,12 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
           .enum(["jpeg", "png", "webp", "avif", "tiff", "gif"])
           .optional()
           .describe("Output format. Default: from outputPath, else the input format."),
-        width: z.number().int().min(1).max(16384).optional().describe("Target width in pixels."),
-        height: z.number().int().min(1).max(16384).optional().describe("Target height in pixels."),
+        width: z.number().int().min(1).max(16384).optional().describe("Target width in pixels, e.g. 1600. Height follows the aspect ratio when omitted."),
+        height: z.number().int().min(1).max(16384).optional().describe("Target height in pixels, e.g. 900. Width follows the aspect ratio when omitted."),
         fit: z
           .enum(["inside", "cover", "contain", "fill"])
           .optional()
-          .describe("inside (default) keeps aspect within the box; cover crops; contain letterboxes; fill stretches. cover, contain and fill need width and height."),
+          .describe("How to fit width and height: inside (default) keeps the aspect ratio within the box; cover crops; contain letterboxes; fill stretches. cover, contain and fill need both width and height."),
         enlarge: z.boolean().optional().describe("Allow upscaling past the original size (default false)."),
         quality: z.number().int().min(1).max(100).optional().describe("Quality for jpeg (85), webp (82), avif (55) or tiff."),
         background: z
@@ -782,9 +826,17 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
     {
       title: "Image Info",
       description:
-        "Check a local image's format, displayed size, orientation, frames, and which private metadata it carries (GPS, camera, dates, author) without returning the values. Use it to confirm convert_image removed metadata.",
+        "Report a local image's format, displayed size, orientation, frames and which private metadata it carries (GPS, camera, dates, author) without revealing the values. " +
+        "Use it before sharing a photo, or after convert_image to confirm the metadata is gone. " +
+        "Not for reading text in the image (use ocr) or changing it (use convert_image). " +
+        "Read-only: no model, no network and no files written. " +
+        "Returns format, width, height, orientation, pages, hasAlpha, hasGps, metadata (blocks present: exif, xmp, iptc, icc, comments), exifDetails (kinds of detail, never values), bytes and sha256.",
       inputSchema: z.strictObject({
-        inputPath: z.string().trim().min(1).describe("Path to a local image file."),
+        inputPath: z
+          .string()
+          .trim()
+          .min(1)
+          .describe("Path to a local JPEG, PNG, WebP, AVIF, TIFF or GIF file, e.g. photos/beach.jpg. HEIC is not supported."),
       }),
       annotations: READ_LOCAL_ANNOTATIONS,
     },
