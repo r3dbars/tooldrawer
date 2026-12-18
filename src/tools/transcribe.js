@@ -558,7 +558,8 @@ export function createTranscribeTool({
     if (!cues.length) {
       finish("empty");
       issue.textContent = limit === "characters" ? "This transcript is over 500,000 characters. Paste a shorter part."
-        : limit === "captions" ? "This transcript has more than 15,000 lines. Paste a shorter part."
+        : limit === "captions" ? "This transcript reaches the 15,000-line limit. Paste a shorter part."
+        : pasted.value.trim() ? "No transcript words found. Paste the words, with or without timestamps."
         : "Paste the transcript text first.";
       issue.hidden = false;
       pasted.focus();
