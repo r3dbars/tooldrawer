@@ -66,7 +66,8 @@ export const TOOL_REGISTRY = [
     tags: ["transcript", "speech to text", "stt", "dictation", "record", "meeting", "voice memo", "text", "privacy", "moonshine"],
     mount: createTranscribeTool,
   },
-  {
+  // The directory build drops YouTube at bundle time, not only by inEdition.
+  ...typeof __DIRECTORY_BUILD__ !== "undefined" ? [] : [{
     id: "youtube",
     mcpToolName: "youtube_transcript",
     label: "YouTube Transcript",
@@ -78,7 +79,7 @@ export const TOOL_REGISTRY = [
     blurb: "Get a transcript from a YouTube link",
     tags: ["youtube", "captions", "transcript", "timestamps", "video link"],
     mount: createTranscribeTool,
-  },
+  }],
   ...DRAWERS.map(tool => ({
     ...tool, label: tool.name, title: tool.name, category: tool.category.toLowerCase(),
     blurb: tool.tagline.slice(0,-1), shortDesc: tool.description,

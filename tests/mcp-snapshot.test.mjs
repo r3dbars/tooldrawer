@@ -143,10 +143,10 @@ async function transcript() {
       await call("read_aloud bad voice", "read_aloud", { text: "Hi", voice: "robot" });
       await call("read_aloud long", "read_aloud", { text: "word ".repeat(3000) });
       await call("read_aloud missing", "read_aloud", {});
-      await call("transcribe youtube redirect", "transcribe_audio", { youtube_url: "https://youtu.be/dQw4w9WgXcQ" });
+      await call("transcribe youtube redirect", "transcribe_audio", { youtube_url: "https://youtu.be/abcDE123_-4" });
       await call("youtube bad url", "youtube_transcript", { youtube_url: "https://example.com/v" });
       await call("transcribe hint", "transcribe_audio", { hint: "meeting notes" });
-      await call("youtube url", "youtube_transcript", { youtube_url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" });
+      await call("youtube url", "youtube_transcript", { youtube_url: "https://www.youtube.com/watch?v=abcDE123_-4" });
       for (const q of ["", "  ", "remove background", "translate subtitles", "zzzz qqqq", "pdf"]) await call("find " + JSON.stringify(q), "find_tool", { query: q });
       for (const id of ["home", "HOME ", "Voice", "missing", "", ...liveIds]) await call("open " + id, "open_tool", { tool_id: id });
       await call("open home extra", "open_tool", { tool_id: "home", text: "x" });

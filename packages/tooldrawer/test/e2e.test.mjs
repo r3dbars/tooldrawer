@@ -609,7 +609,7 @@ describe("tooldrawer end-to-end verification (all 6 local apps)", () => {
   });
 
   it("6. youtube: fetches captions via mocked watch/player/timedtext endpoints and writes SRT", async () => {
-    const videoId = "dQw4w9WgXcQ";
+    const videoId = "abcDE123_-4";
     const apiKey = "MOCK_INNERTUBE_KEY_9876";
     const calls = [];
 
