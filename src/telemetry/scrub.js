@@ -18,6 +18,11 @@ function scrubOnce(m) {
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+|@[\w-]+(?:\.[\w-]+)+|[\w.+-]+@[\w-]+/g, "<email>")
     .replace(/[\w.+-]*:\/\/[^\s'"`)>\]]*/g, "<url>")
     .replace(/www\.[\w-]+(?:\.[\w-]+)+[^\s'"`)>\]]*/gi, "<url>")
+    // A bare document or media filename, such as one a library echoes back,
+    // before a host rule reads it as a domain or its non-ASCII letters become
+    // spaces. Model and code files (.onnx, .wasm, .js, .json) keep their
+    // names, and a name at the end of a path is left for the path rule below.
+    .replace(/(?<![\\/\w.-])[^\s'"`()<>[\]\\/]*\.(?:pdf|docx?|odt|rtf|txt|csv|tsv|xlsx?|ods|pptx?|odp|epub|png|jpe?g|gif|webp|heic|heif|avif|bmp|tiff?|svg|psd|mp3|wav|m4a|aac|ogg|oga|opus|flac|aiff?|mp4|m4v|mov|webm|mkv|avi|srt|vtt|zip|eml)(?![\w-])/gi, "<file>")
     // Any dotted host with a port or a path, an IPv4 address and localhost.
     .replace(/(?<![\w@])[\w-]+(?:\.[\w-]+)+(?::\d{1,5}\b(?!:\d)|\/)[^\s'"`)>\]]*/g, "<url>")
     .replace(/\d+(?:\.\d+){3,}(?::\d+)?|localhost\b(?::\d{1,5}\b)?(?:\/[^\s'"`)>\]]*)?/gi, "<url>")
