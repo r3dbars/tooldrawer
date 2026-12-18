@@ -13,13 +13,13 @@ export const LIBRARY_PROMPT = "Open ToolDrawer and show me the tool library. Use
 export const CLI_COMMANDS = [
   { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --transport http --scope user tooldrawer " + HOSTED_MCP_URL },
   { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer --url " + HOSTED_MCP_URL },
-  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add --transport http tooldrawer " + HOSTED_MCP_URL },
+  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add -s user --transport http tooldrawer " + HOSTED_MCP_URL },
 ];
 
 export const LOCAL_CLI_COMMANDS = [
   { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp" },
   { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer-local -- npx -y tooldrawer mcp" },
-  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add tooldrawer-local -- npx -y tooldrawer mcp" },
+  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp" },
   { id: "cli", name: "Direct CLI", cmd: "npx -y tooldrawer <tool> --json" },
 ];
 

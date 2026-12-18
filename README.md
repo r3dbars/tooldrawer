@@ -87,11 +87,11 @@ https://tooldrawer.app/mcp
 - **Cursor / VS Code / LM Studio:** Add a remote HTTP MCP server entry pointing to `https://tooldrawer.app/mcp`.
 - **Claude Code** uses `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`.
 - **Codex CLI** uses `codex mcp add tooldrawer --url https://tooldrawer.app/mcp`.
-- **Gemini CLI** uses `gemini mcp add --transport http tooldrawer https://tooldrawer.app/mcp`.
+- **Gemini CLI** uses `gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp`.
 
 In clients that do not render interactive MCP Apps inline, each interactive tool returns a clickable `webUrl` for its standalone panel.
 
-Coding agents with a terminal can also run six tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`. See the [CLI and local MCP guide](docs/agent-cli.md).
+Coding agents with a terminal can also run seven tools on local files with `npx -y tooldrawer` or the local stdio server `npx -y tooldrawer mcp`: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact` and `youtube_transcript`. The [npm package](https://www.npmjs.com/package/tooldrawer) is public at 0.4.2 and needs Node.js 20.9 or later. See the [CLI and local MCP guide](docs/agent-cli.md). [Copy setup commands for your editor or terminal](https://tooldrawer.app/install).
 
 Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and private installs. Reserve `dist/tooldrawer-openai-review.zip` for public directory review. [Directory submission and client acceptance](docs/connector-submission.md) are separate from running a custom connector.
 
@@ -111,7 +111,11 @@ Run `npm run package:plugin` to build `dist/tooldrawer-plugin.zip` for Codex and
 - Live tools and MCP input schemas: `/tools.json`
 - Public search pages: `/sitemap.xml`, advertised in `/robots.txt`
 
-Each live tool has a guide in `src/guides.js`. The Worker renders it before JavaScript runs. Run `npm run check` to verify search metadata and MCP schema parity, then `npm run qa -- tests/qa/design/` for navigation and mobile checks. See [search measurement](docs/search-measurement.md) for indexing and referral checks. The registry manifest in `server.json` is for a separate publication step.
+Each live tool has a guide in `src/guides.js`. The Worker renders it before JavaScript runs. Run `npm run check` to verify search metadata and MCP schema parity, then `npm run qa -- tests/qa/design/` for navigation and mobile checks. See [search measurement](docs/search-measurement.md) for indexing and referral checks.
+
+### Listings
+
+ToolDrawer is not yet listed in the official MCP Registry, the Claude Connectors Directory or the ChatGPT plugin directory. `server.json` is the registry manifest, published by the manual **Publish ToolDrawer to the MCP Registry** workflow after a release. Current status, listing copy and the steps for each directory are in [distribution](docs/distribution.md) and [directory submission](docs/connector-submission.md).
 
 ## Privacy Policy
 

@@ -25,6 +25,7 @@ export default [
   "atelier.footer_compare",
   "atelier.footer_contact",
   "atelier.footer_docs",
+  "atelier.footer_install",
   "atelier.footer_privacy",
   "atelier.footer_pro",
   "atelier.footer_support",

@@ -1,6 +1,6 @@
 # ToolDrawer CLI & Local MCP for Coding Agents
 
-`tooldrawer` gives coding agents six local media and document apps in one package: Text to Speech, Speech to Text, Background Remover, Clean Audio, OCR & Redact, and YouTube Transcripts. Models download once from ToolDrawer's zero-egress R2 mirror, verify against SHA-256 hashes, and run on your machine with no account and no API key.
+`tooldrawer` gives coding agents seven published media and document tools in one package: Text to Speech, Speech to Text, Background Remover, Clean Audio, OCR, Redact, and YouTube Transcripts. Models download once from ToolDrawer's zero-egress R2 mirror, verify against SHA-256 hashes, and run on your machine with no account and no API key.
 
 ## Four ways agents use ToolDrawer
 
@@ -15,26 +15,35 @@ Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce,
 
 > Check the public release with `npm view tooldrawer version`. Use the [local checkout command](#running-from-a-local-checkout) to test changes before publication.
 
+The checkout also provides `convert-image` (`convert_image` in MCP) and `image-info` (`image_info`). Use the checkout for these commands until npm lists them. The first creates a new image without embedded metadata by default. The second flags private metadata without printing its values.
+
 ## Setup for coding agents (local stdio MCP)
 
-Requires Node.js 20+.
+Requires Node.js 20.9 or later.
 
 ### Claude Code
 
 ```sh
-claude mcp add tooldrawer -- npx -y tooldrawer mcp
+claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp
 ```
 
 ### Codex CLI
 
 ```sh
-codex mcp add tooldrawer -- npx -y tooldrawer mcp
+codex mcp add tooldrawer-local -- npx -y tooldrawer mcp
 ```
 
 ### Gemini CLI
 
 ```sh
-gemini mcp add tooldrawer npx -y tooldrawer mcp
+gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp
+```
+
+**OpenClaw**
+
+```sh
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60
+openclaw mcp probe
 ```
 
 ### Cursor
@@ -44,7 +53,7 @@ Add to `.cursor/mcp.json` (project) or `~/.cursor/mcp.json` (global):
 ```json
 {
   "mcpServers": {
-    "tooldrawer": {
+    "tooldrawer-local": {
       "command": "npx",
       "args": ["-y", "tooldrawer", "mcp"]
     }
@@ -98,7 +107,7 @@ Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hi
 
 ## The 6 local apps (7 MCP tools)
 
-The stdio MCP server exposes seven tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, and `youtube_transcript`.
+The published 0.4.2 stdio MCP server exposes seven tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, and `youtube_transcript`.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
@@ -354,7 +363,7 @@ None of the package tests run in `npm run check`. Run them yourself before hando
 
 ### Versions and publishing
 
-- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.4.1` only if `package.json` cannot be read.
+- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.4.2` only if `package.json` cannot be read.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
 - The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.
 - Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.

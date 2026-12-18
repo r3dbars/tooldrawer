@@ -1,0 +1,117 @@
+# Pre-release check of the `tooldrawer` npm package on each OS people use.
+# Packs packages/tooldrawer, installs the tarball into an empty project and
+# runs the CLI, a real stdio MCP connection, offline behaviour, model
+# downloads and output checks (scripts/verify-local-package.mjs).
+# Needs no secrets and publishes nothing.
+name: Local package
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Strict release mode: version mismatches fail"
+        type: boolean
+        default: false
+      skip-models:
+        description: "Skip model downloads and model-backed scenarios"
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - "packages/tooldrawer/**"
+      - "src/tools/model-files.json"
+      - "server.json"
+      - "scripts/sync-cli-shared.mjs"
+      - "scripts/verify-local-package.mjs"
+      - "tests/local-package/**"
+      - "tests/local-package.test.mjs"
+      - ".github/workflows/local-package.yml"
+  push:
+    branches: [dev, main]
+    paths:
+      - "packages/tooldrawer/**"
+      - "src/tools/model-files.json"
+      - "server.json"
+      - "scripts/sync-cli-shared.mjs"
+      - "scripts/verify-local-package.mjs"
+      - "tests/local-package/**"
+      - "tests/local-package.test.mjs"
+      - ".github/workflows/local-package.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: local-package-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engines:
+    name: Read the Node floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      floor: ${{ steps.floor.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - id: floor
+        name: engines.node from packages/tooldrawer/package.json
+        run: |
+          node -e '
+            const range = require("./packages/tooldrawer/package.json").engines?.node ?? "";
+            const match = /(\d+\.\d+\.\d+)/.exec(range);
+            if (!match) throw new Error("engines.node has no x.y.z floor: " + range);
+            require("fs").appendFileSync(process.env.GITHUB_OUTPUT, "version=" + match[1] + "\n");
+            console.log("Node floor:", match[1]);
+          '
+
+  verify:
+    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    needs: engines
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+        node: ["22", "24"]
+        include:
+          # The oldest Node the package claims to support.
+          - os: ubuntu-latest
+            node: ${{ needs.engines.outputs.floor }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Windows runners start processes more slowly.
+      TD_VERIFY_PERF_SCALE: ${{ startsWith(matrix.os, 'windows') && '1.5' || '1' }}
+      REPORT: dist/local-package/report-${{ matrix.os }}-node${{ matrix.node }}.json
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Verifier unit tests
+        run: node --test tests/local-package.test.mjs
+
+      - name: Verify the packed package
+        run: |
+          args=(--report "$REPORT")
+          if [[ "${{ inputs.release }}" == "true" ]]; then args+=(--release); fi
+          if [[ "${{ inputs.skip-models }}" == "true" ]]; then args+=(--skip-models); fi
+          node scripts/verify-local-package.mjs "${args[@]}"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-package-${{ matrix.os }}-node${{ matrix.node }}
+          path: ${{ env.REPORT }}
+          if-no-files-found: ignore
+          retention-days: 30

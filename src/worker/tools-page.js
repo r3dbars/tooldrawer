@@ -51,7 +51,7 @@ ${iconLinks}
 <div id="tools" class="grid">${cards}</div>
 <div id="empty" hidden><p>No matching tools.</p><button type="button">Show all tools</button></div>
 </main>
-<footer><a href="/">← Home</a><a href="#top">Back to top ↑</a></footer>
+<footer><a href="/">← Home</a><a href="/install">Install CLI</a><a href="#top">Back to top ↑</a></footer>
 <script type="application/json" id="tool-data">${toolData}</script>
 <script>
 ${rankCode}

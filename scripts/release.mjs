@@ -69,6 +69,7 @@ async function release() {
   }
   requirePublishedPackage();
   run("node", "scripts/models.mjs", "--verify");
+  run("node", "scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn");
   run("npm", "run", "check");
   verify(sha);
   if (!publish) {

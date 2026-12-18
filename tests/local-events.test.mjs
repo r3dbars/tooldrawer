@@ -1,3 +1,4 @@
+import { LOCAL_TOOLS } from "../packages/tooldrawer/src/catalog.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { localEvents, validLocalEvent } from "../src/worker/local-events.js";
@@ -14,4 +15,9 @@ test("local runs accept only bounded metrics",async()=>{
   assert.equal((await localEvents(req.clone(),env,{})).status,204);
   env.EVENT_LIMIT={limit:async()=>({success:false})};
   assert.equal((await localEvents(req,env,{})).status,429);
+});
+
+test("every shipped local command has an allowed diagnostics label", () => {
+  for (const {cliName} of LOCAL_TOOLS)
+    assert.ok(validLocalEvent({...sample, tool:cliName}), cliName);
 });

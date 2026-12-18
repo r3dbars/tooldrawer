@@ -375,7 +375,7 @@ console.log(`OpenAI challenge route OK (status ${challengeRes.status})`);
 // 5. MCP initialize
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} }, 1);
 assert(init.serverInfo?.name === "tooldrawer", `serverInfo.name expected tooldrawer, got ${init.serverInfo?.name}`);
-assert(init.serverInfo?.version === "0.4.1", `serverInfo.version expected 0.4.1, got ${init.serverInfo?.version}`);
+assert(init.serverInfo?.version === "0.4.2", `serverInfo.version expected 0.4.2, got ${init.serverInfo?.version}`);
 assert(init.protocolVersion === "2025-06-18", "Supported revision should be preserved");
 const unknown = await rpc("initialize", { protocolVersion: "2099-01-01", capabilities: {} });
 assert(unknown.protocolVersion === "2025-06-18", "Unknown revisions must negotiate a supported fallback");
@@ -400,7 +400,7 @@ for (const contract of CONTRACTS) {
   assert(tool.annotations?.readOnlyHint === true, `${tool.name} readOnlyHint !== true`);
   assert(tool.annotations?.destructiveHint === false, `${tool.name} destructiveHint !== false`);
   assert(tool.annotations?.idempotentHint === true, `${tool.name} idempotentHint !== true`);
-  assert(tool.annotations?.openWorldHint === false, `${tool.name} openWorldHint !== false`);
+  assert(tool.annotations?.openWorldHint === (tool.name === "youtube_transcript"), `${tool.name} unexpected openWorldHint`);
 }
 console.log("Tools & annotations OK:", toolNames.join(", "));
 

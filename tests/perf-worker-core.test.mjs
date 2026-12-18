@@ -476,3 +476,20 @@ test("Kokoro patch serves exactly one layer of Brotli and no request credentials
   }
   assert.equal((await worker.fetch(new Request(url), {})).status, 404);
 });
+
+test("install page uses a canonical local URL and never forwards request data to the asset", async () => {
+  const origin = "https://preview.example.org";
+  const env = { ASSETS: { async fetch(req) {
+    assert.equal(req.url, origin + "/install.html");
+    assert.equal(req.headers.has("cookie"), false);
+    return new Response('<link rel="canonical" href="https://tooldrawer.app/install">');
+  } } };
+  for (const method of ["GET", "HEAD"]) {
+    const res = await worker.fetch(new Request(origin + "/install?source=test", {
+      method, headers: {cookie:"example=1"}
+    }), env);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /^text\/html/);
+    assert.equal(await res.text(), method === "HEAD" ? "" : '<link rel="canonical" href="' + origin + '/install">');
+  }
+});

@@ -17,6 +17,8 @@ const LOCAL_CLI_COMMANDS_BLOCK = Object.values(LOCAL_CLI_EXAMPLES).join("\n");
 
 const LOCAL_CLI_SECTION = `## Run locally in coding agents & terminals
 
+Setup for coding agents: https://tooldrawer.app/install
+
 Run ToolDrawer tools directly on local files with zero API keys or uploads. Model weights download once from ToolDrawer R2 and cache in \`~/.cache/tooldrawer\`.
 
 Start the local stdio MCP server:

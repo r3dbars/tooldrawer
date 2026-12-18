@@ -32,7 +32,7 @@ const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const SERVER_INFO = {
   name: "tooldrawer",
-  version: "0.4.1",
+  version: "0.4.2",
 };
 
 const CSP_CONFIG = {
@@ -200,7 +200,7 @@ const TOOLS = [
     name: "youtube_transcript",
     title: "YouTube Transcript",
     description: "Open a searchable transcript panel for public YouTube captions. Pass youtube_url to prefill a link. The user selects Get transcript and can share the result with chat.",
-    annotations: { ...TOOL_ANNOTATIONS },
+    annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
     inputSchema: {
       type: "object", additionalProperties: false,
       properties: { youtube_url: { type: "string", description: "Optional HTTPS YouTube video link." } },
@@ -1158,7 +1158,7 @@ function brandSlogan() {
     : "Your AI is the brain. ToolDrawer is the hands.";
 }
 
-const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), "/docs", "/privacy", "/terms"];
+const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), "/docs", "/install", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set(publicPaths);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
 const HEALTH_BRAND = typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer";
@@ -1692,6 +1692,13 @@ async function route(request, env, ctx) {
 
         case "/tools":
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/tools", renderToolsPage), HTML_CACHE_300_INIT);
+
+        case "/install": {
+          const page = await env.ASSETS.fetch(new Request(new URL("/install.html", request.url)));
+          if (!page.ok) return new Response(null, CORS_404_INIT);
+          const html = isHead ? null : (await page.text()).replace('href="https://tooldrawer.app/install"', 'href="' + site + '/install"');
+          return new Response(html, HTML_CACHE_300_INIT);
+        }
 
         case "/docs":
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/docs", renderDocsPage), HTML_CACHE_300_INIT);

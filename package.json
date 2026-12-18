@@ -1,10 +1,11 @@
 {
   "name": "tooldrawer",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Free, private local-AI superpowers inside Claude, ChatGPT, and your browser. Zero uploads, zero installs, runs on your own device.",
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "verify:local-package": "node scripts/verify-local-package.mjs",
     "build:ui": "bun build src/guides.js --target=browser --minify --outdir=dist && bun build src/ui/home.js --target=browser --minify --outdir=dist && bun scripts/build-html.mjs",
     "components": "bun scripts/components.mjs && npm run dev -- --assets dist/component-preview",
     "dev": "npm run build:ui && wrangler dev",
