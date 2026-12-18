@@ -460,7 +460,7 @@ npm run loop:ledger -- track <target-id> [--check discovery --metric top1_rate [
 - `fix_pr_open`: merged into `dev` moves to `merged` with the merge commit; closed without merging moves back to `brief_written`; merged into another branch stays, with a note.
 - `merged`: the earliest `live-*` tag that contains the merge commit moves it to `released`, with the tag, its time and its commit.
 - `released` finding: reads `field-window.json`, which every `loop:triage` run writes next to the ledger (`{window: {from, to}, regressed: [ids], findings, at}`). A window that began after the release, with the finding not among the regressed, moves it to `verified_in_field`.
-- `released` target: the check and metric come from `scripts/loop/targets.mjs` (`TARGETS`) when it has the id, otherwise from the entry's `target`. Scores come from `dist/scores` (`--scores-dir`) and the score store. The pre-fix base is the entry's `base_commit` (`loop:fix` records it) or the merge commit's first parent.
+- `released` target: scores at the release commit come first, then any later commit on `origin/dev` that contains it. The check and metric come from `scripts/loop/targets.mjs` (`TARGETS`) when it has the id, otherwise from the entry's `target`. Scores come from `dist/scores` (`--scores-dir`) and the score store. The pre-fix base is the entry's `base_commit` (`loop:fix` records it) or the merge commit's first parent.
 
 It exits 0, or 2 when a fact could not be read (it still applies what it could). Run it after merges and releases, or on the loop's schedule.
 

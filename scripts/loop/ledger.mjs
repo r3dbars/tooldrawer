@@ -315,6 +315,9 @@ export function defaultFacts({ cwd = process.cwd(), scoresDir = SCORES_DIR, stor
     resolve: ref => tryGit("rev-parse", "--verify", "--quiet", ref + "^{commit}"),
     parent: sha => tryGit("rev-parse", "--verify", "--quiet", sha + "^1"),
     isAncestor: (a, b) => spawnSync("git", ["merge-base", "--is-ancestor", a, b], { cwd }).status === 0,
+    // On dev: reachable from origin/dev (or the local dev branch when there is no remote).
+    onDev: sha => ["origin/" + PR_BASE, PR_BASE].some(b => tryGit("rev-parse", "--verify", "--quiet", b) &&
+      spawnSync("git", ["merge-base", "--is-ancestor", sha, b], { cwd }).status === 0),
     scoreCommits() {
       const shas = new Set();
       for (const dir of [scoresDir, storeDir]) if (existsSync(dir))
@@ -398,14 +401,17 @@ export async function syncLedger({ ledger = ledgerPath(), facts = defaultFacts()
         if (!t.check || !t.metric) { notes.push(`${e.id}: no check and metric to verify`); continue; }
         const relCommit = e.release_commit ?? facts.resolve(e.release);
         const base = e.base_commit ?? (e.merge_commit && facts.parent(e.merge_commit));
-        // The release commit itself, or any later commit with stored scores that contains it.
-        const heads = facts.scoreCommits().filter(c => relCommit && (relCommit.startsWith(c) || c.startsWith(relCommit) || facts.isAncestor(relCommit, c)));
-        let verdict = { ok: false, why: "no stored scores at " + short(relCommit) + " or a later commit" };
+        // The release commit itself first, then any later dev commit with stored scores that contains it.
+        const same = c => relCommit && (relCommit.startsWith(c) || c.startsWith(relCommit));
+        const heads = facts.scoreCommits().filter(c => relCommit && (same(c) || facts.isAncestor(relCommit, c) && facts.onDev(c)))
+          .sort((a, b) => same(b) - same(a));
+        let first = null, verified = false;
         for (const h of heads) {
-          verdict = await judgeTarget(t, base, h, facts);
-          if (verdict.ok) { move(e.id, "released", "verified", "scores:" + h, { verified: now.toISOString(), verified_commit: h }); break; }
+          const verdict = await judgeTarget(t, base, h, facts);
+          if (verdict.ok) { verified = !!move(e.id, "released", "verified", "scores:" + h, { verified: now.toISOString(), verified_commit: h }); break; }
+          first ??= verdict;
         }
-        if (!verdict.ok) notes.push(`${e.id}: ${verdict.why}`);
+        if (!verified) notes.push(`${e.id}: ${first?.why ?? "no stored scores at " + short(relCommit) + " or a later dev commit"}`);
       }
     } catch (err) { errors.push(`${e.id}: ${err.message}`); }
   }

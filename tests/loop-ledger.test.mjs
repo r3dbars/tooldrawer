@@ -167,7 +167,7 @@ test("recordFixRun: keep opens review, revert records why, broken changes nothin
 
 // ---- Sync with stubbed gh and git ----
 
-function stubFacts({ prs = {}, releases = {}, scores = {}, window = null, ancestors = [], fetchOk = true } = {}) {
+function stubFacts({ prs = {}, releases = {}, scores = {}, window = null, ancestors = [], offDev = [], fetchOk = true } = {}) {
   const calls = [];
   return {
     calls,
@@ -177,6 +177,7 @@ function stubFacts({ prs = {}, releases = {}, scores = {}, window = null, ancest
     resolve: ref => ref === "live-20261218-3333333" ? RELEASED : null,
     parent: sha => sha === MERGE ? PARENT : null,
     isAncestor: (a, b) => ancestors.some(([x, y]) => x === a && y === b),
+    onDev: c => !offDev.includes(c),
     scoreCommits: () => Object.keys(scores),
     scores: async c => scores[c] ?? [],
     fieldWindow: () => window,
@@ -247,7 +248,7 @@ test("sync: a score target is verified only when scores at or after the release 
 
   // No scores at the release: waits.
   let r = await syncLedger({ ledger, now: NOW, facts: stubFacts() });
-  assert.match(r.notes[0], /no stored scores at 3333333333 or a later commit/);
+  assert.match(r.notes[0], /no stored scores at 3333333333 or a later dev commit/);
   // Scores at the release regress against the pre-fix base (the merge commit's parent): waits.
   r = await syncLedger({ ledger, now: NOW, facts: stubFacts({ scores: { [PARENT]: [scoreAt(PARENT, 0.95)], [RELEASED]: [scoreAt(RELEASED, 0.91)] } }) });
   assert.deepEqual(r.moves, []);
@@ -255,6 +256,11 @@ test("sync: a score target is verified only when scores at or after the release 
   // Below the record's own threshold: waits even with no base.
   r = await syncLedger({ ledger, now: NOW, facts: stubFacts({ scores: { [RELEASED]: [scoreAt(RELEASED, 0.5)] } }) });
   assert.match(r.notes[0], /fails threshold/);
+  // A passing commit that contains the release but is not on dev (a feature branch) does not count.
+  const branchOnly = { [PARENT]: [scoreAt(PARENT, 0.92)], [LATER]: [scoreAt(LATER, 0.95)] };
+  r = await syncLedger({ ledger, now: NOW, facts: stubFacts({ scores: branchOnly, ancestors: [[RELEASED, LATER]], offDev: [LATER] }) });
+  assert.deepEqual(r.moves, []);
+  assert.match(r.notes[0], /or a later dev commit/);
   // A later dev commit that contains the release passes and holds against the base: verified.
   const scores = { [PARENT]: [scoreAt(PARENT, 0.92)], [LATER]: [scoreAt(LATER, 0.95)], ["5555555"]: [scoreAt("5555555", 0.99)] };
   r = await syncLedger({ ledger, now: NOW, facts: stubFacts({ scores, ancestors: [[RELEASED, LATER]] }) });
