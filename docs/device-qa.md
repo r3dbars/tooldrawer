@@ -83,6 +83,26 @@ The run marks its tab with `td_probe=audit` and a QA run id. It opts in to detai
 
 The receipt (`dist/proof/<stamp>/iphone-six/receipt.json`) records each tool's pass or fail, the step where it stopped, time from tap to saved file, `data-backend` where the tool exposes it, the production release before and after the run, and the iOS version. The saved files sit next to the receipt, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-six.mjs`; `IPHONE_SIX_ONLY=voice,cutout` runs a subset.
 
+## Chosen files on a physical iPhone
+
+People usually bring their own file, not the sample. `npm run proof -- --only iphone-files` gives Speech to Text, Background Remover, Audio Enhancer and Image Upscaler a synthetic file on the same phone, against production. The Mac makes each file from fixed numbers, so the right result is known exactly. The bytes are copied into the page, wrapped in a `File` and set on the tool's own file input, which then fires `change` as the iOS picker does. WebDriver cannot drive the picker itself. The tool runs, its own Save is tapped and the saved file is scored on the Mac:
+
+| Tool | Input | Checked in the saved file |
+| --- | --- | --- |
+| Speech to Text | A fictional 17-word sentence spoken by the local Text to Speech CLI (`packages/tooldrawer`), as a 24 kHz WAV | WER against that sentence ≤ 0.15, in the TXT and on screen |
+| Background Remover | A 641 × 481 PNG of a shaded mug with a handle on a striped, graded backdrop | Same size, alpha IoU with the known subject mask ≥ 0.9, ≤ 3% of the backdrop kept, ≤ 5% of the subject lost |
+| Audio Enhancer | Another spoken sentence at 48 kHz with 1.5 s and 1 s of room around it, plus seeded white noise at −32 dBFS | 16-bit 48 kHz WAV, same length, noise floor in the noise-only room ≥ 15 dB lower, correlation with the clean speech ≥ 0.9 and above the noisy input's, speech level kept within 6 dB |
+| Image Upscaler | A detailed 211 × 157 PNG: grades, rings, a fine checker, thin strokes and dots | Exactly 633 × 471 named `*3x.png`, and box-shrunk back it matches the input (PSNR ≥ 30 dB) |
+
+```sh
+npm ci --prefix packages/tooldrawer        # once: the local speech that makes the audio inputs
+export QA_IPHONE_UDID=<paired id>          # never commit it or put it in a receipt
+npm run proof -- --only iphone-files
+npm run proof -- --mutate-only --only iphone-files
+```
+
+The proof starts its own `safaridriver -p 51964` and stops only that process. It marks reports as an audit probe the same way as the six-tool proof. Each mutation corrupts the result inside the page while keeping its size, corners and levels, so only the comparison with the known answer can catch it. Speech to Text drops every second word, Background Remover moves the cutout 12% to the right, Audio Enhancer mixes −36 dBFS noise back in or muffles the speech through a 300 Hz low-pass, and Image Upscaler draws its result 3 px off or one row short. The receipt, the generated inputs and the saved files sit in `dist/proof/<stamp>/iphone-files/`, outside Git. To drive the phone without the proof, run `node scripts/qa-iphone-files.mjs`; `IPHONE_FILES_ONLY=cutout,upscale` runs a subset.
+
 ## Grok Bot article playback on a physical iPhone
 
 Use a synthetic article of at least 1,200 words with distinct opening, middle and closing lines. Record the app build, iOS version, release, voice, cold or warm start and time to first audible word. Keep the phone and account details private.
