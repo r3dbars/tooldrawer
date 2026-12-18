@@ -1047,7 +1047,7 @@ test("@site @mobile @motion on a phone a pip tap keeps at most three live panels
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
   const room = (await story(page)).moments.find(m => m.tool === "youtube");
   await scrub(page, at(s, 2, 0.6), 3000);
-  await expect.poll(async () => (await events(page)).some(e => e.type === "park" && e.tool === "redact"), { timeout: 20_000 }).toBe(true);
+  await expect.poll(async () => (await events(page)).some(e => e.type === "park" && e.tool === "youtube"), { timeout: 20_000 }).toBe(true);
   await scrub(page, room.c + room.len * 0.3, 3000);
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
   await expect(opened.locator("iframe")).toHaveCount(1);
