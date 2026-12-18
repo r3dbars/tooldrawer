@@ -173,7 +173,7 @@ for (const host of HOSTS) {
     await main.getByRole("button", { name: "Favorites", exact: true }).click();
     await main.getByRole("button", { name: "Recent", exact: true }).click();
     await main.getByRole("button", { name: "All", exact: true }).click();
-    await main.getByRole("button", { name: "Favorite Transcribe" }).click();
+    await main.getByRole("button", { name: "Favorite Speech to Text", exact: true }).click();
     const search = main.getByRole("searchbox");
     await search.fill(SEARCH);
     await search.blur();
