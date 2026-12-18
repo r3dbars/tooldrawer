@@ -76,18 +76,27 @@ For a manual publish instead, install `mcp-publisher`, run `mcp-publisher login 
 
 Each later release must bump all three versions together, as [the agent CLI guide](agent-cli.md#maintaining-the-package) describes, and then run the workflow again.
 
-## Community registries
+## Additional directories
 
-None of these needs a submission from us if the official registry entry exists, except where noted. Do not submit, open pull requests or create accounts on them without Justin's request.
+Checked December 18, 2026. The official registry lists `io.github.r3dbars/tooldrawer` 0.5.2 as latest, with the remote and the npm package. Drafts, install links and owner steps are in [listings](listings/README.md). Do not submit, open pull requests or create accounts on these without Justin's request.
 
-| Registry | How it lists servers | What we prepare |
-| --- | --- | --- |
-| [Glama](https://glama.ai/mcp/servers) | Lists connectors under their official registry names. Maintainers claim a repository with `glama.json` at its root ([Glama's guide](https://glama.ai/blog/2025-07-08-what-is-glamajson)) or a remote connector with `/.well-known/glama.json` on the domain. | After the registry entry appears, find the listing and claim it. A public repository uses `{"$schema": "https://glama.ai/mcp/schemas/server.json", "maintainers": ["r3dbars"]}`. A private one uses the claim token Glama shows, served from the Worker. |
-| [PulseMCP](https://www.pulsemcp.com/) | Its [sub-registry API](https://www.pulsemcp.com/api/docs/v0.1) mirrors `server.json` entries published to the official registry. Its submit page blocked automated access on December 18, 2026. | Nothing beyond the official registry. Check for the entry a week after publishing. |
-| [awesome-remote-mcp-servers](https://github.com/punkpeye/awesome-remote-mcp-servers) | Pull request. Entries carry a Glama connector badge. | One line: name, `https://tooldrawer.app/mcp`, the 166-character one-liner. Submit after the Glama listing exists. |
-| [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-servers) | Pull request. Requires a public repository and a backlink to the Glama listing ([contributing guide](https://github.com/punkpeye/awesome-mcp-servers/blob/main/CONTRIBUTING.md)). | Blocked while the repository is private. Remote-only servers belong in the list above. |
-| Smithery | smithery.ai now says it is part of Arcade. Its publishing docs page returned "Not found" on December 18, 2026. | Hold. Recheck the official docs before preparing anything. |
-| mcp.so | Has a submit form. No official ingest rules found. | Optional. Use the one-liner and links. |
+Remote means `https://tooldrawer.app/mcp`. Local means `npx -y tooldrawer mcp`.
+
+| # | Target | Who finds us there | Fits | Method | State | Next step |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | README install buttons for Cursor and VS Code | Developers reading the README or npm page | Remote, local | `https` install links that open the editor's review dialog | [Links ready](listings/install-links.md), round-trip checked | Paste the blocks. The npm README updates with the next package release |
+| 2 | [Glama](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer) | Developers comparing servers by health and tool quality; feeds the awesome lists | Remote | Already listed from the official registry. Claim with `/.well-known/glama.json` | Listed: healthy, 46 tools, quality B. Claim route ready in the Worker | [Claim](listings/README.md#glama), which needs a secret and a release |
+| 3 | [awesome-remote-mcp-servers](https://github.com/punkpeye/awesome-remote-mcp-servers) | GitHub readers looking for hosted servers | Remote | Pull request with Glama badge; tooldrawer.app must link to the Glama listing | [Entry ready](listings/README.md#awesome-remote-mcp-servers) | Decide where the site links to Glama, release, then open the pull request |
+| 4 | [Docker MCP Catalog](https://github.com/docker/mcp-registry) | Docker Desktop MCP Toolkit users | Remote | Pull request with `servers/tooldrawer/` | [Entry ready](listings/docker-mcp-registry/servers/tooldrawer/), passes the catalog validator | Test in Docker Desktop, then open the pull request |
+| 5 | Goose and LM Studio links | Desktop agent and local-model users | Remote, local | App deeplinks for web pages and docs | [Links ready](listings/install-links.md) | Use in docs or listings. The site already has the LM Studio remote link |
+| 6 | [mcpservers.org](https://mcpservers.org/submit) | Directory browsers | Remote | Web form, free review in about two weeks | [Copy ready](listings/README.md#mcpserversorg) | Submit with the free plan |
+| 7 | [mcp.so](https://mcp.so/submit) | Directory browsers | Remote | Web form that reads a public GitHub README | [Copy ready](listings/README.md#mcpso) | Check whether a website URL is accepted while the repository is private |
+| 8 | [PulseMCP](https://www.pulsemcp.com/) | Newsletter and directory readers | Remote, local | Mirrors the official registry | Nothing to prepare | Look for the entry by hand a week after publishing |
+| 9 | VS Code gallery, Windsurf (now Devin Desktop) | Editor users browsing built-in MCP lists | Remote, local | Read MCP registries. GitHub's registry draws from the official one | Not listed yet. No request path | Recheck after each release |
+| 10 | LobeHub, MCP Market, cursor.directory | Directory browsers | Remote | Submit buttons; two blocked automated access | Shared copy only | Optional. Check by hand |
+| — | [Cline marketplace](https://github.com/cline/mcp-marketplace) | Cline users | Local | GitHub issue with a repository URL and a 400 × 400 PNG | Reason drafted | Blocked while the repository is private |
+| — | [awesome-mcp-servers](https://github.com/punkpeye/awesome-mcp-servers) | GitHub readers | Local | Pull request; public repository and Glama backlink required | — | Blocked while the repository is private |
+| — | Smithery | Was a large registry; now part of Arcade | Remote | Publishing docs returned "Not found" | — | Hold until current docs exist |
 
 ## After each listing goes live
 
