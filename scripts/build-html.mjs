@@ -906,7 +906,7 @@ export function loadTool(id) {
     }
     const standalone = shell
       .replace("</head>", '<link rel="icon" href="/favicon.png"></head>')
-      .replace(styleTag, () => `<link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script type="module" src="/tools.js?v=${jsVersion}"></script>`)
+      .replace(styleTag, () => `<link rel="preload" as="font" href="/fonts/inter.woff2" type="font/woff2" crossorigin><link rel="stylesheet" href="/tools.css?v=${version}" fetchpriority="high"><!--TOOL_PRELOADS--><script type="module" src="/tools.js?v=${jsVersion}"></script>`)
       .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
