@@ -3,6 +3,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { score } from "./loop/contracts.mjs";
+import { saveCommit, writeGateScores } from "./loop/gate-scores.mjs";
+import { gateRecords, parseReason, scoreGate } from "./loop/release-scores.mjs";
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { stdio: "inherit" });
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
@@ -48,11 +51,35 @@ function verify(sha) {
   requireState(!git("tag", "--points-at", sha, "--list", "live-*"), "Already released.");
 }
 
+// npm run release [-- --allow-regression "<reason>"]
+// npm run release -- --publish <sha> [--allow-regression "<reason>"]
+export function parseReleaseArgs(args, sha) {
+  const rest = [...args];
+  let allow = null;
+  const at = rest.indexOf("--allow-regression");
+  if (at >= 0) {
+    allow = parseReason(rest[at + 1]);
+    rest.splice(at, 2);
+  }
+  const publish = rest.length === 2 && rest[0] === "--publish" && rest[1] === sha;
+  requireState(!rest.length || publish, "Run npm run release to check the current commit first.");
+  return { publish, allow };
+}
+
+// The score gate (scripts/loop/release-scores.mjs): save what the checks wrote, compare with the last
+// release, record the decision and save it too. Throws when the release must stop.
+export function requireScores(sha, { allow = null, gate = scoreGate, write = writeGateScores, save = saveCommit, log = console.log } = {}) {
+  save(sha);
+  const result = gate({ head: sha, allow });
+  for (const line of result.lines) log(line);
+  write("release", gateRecords(result, { git: { commit: sha, dirty: false } }), { save: true, log });
+  requireState(result.ok, "Release refused by the score gate (" + result.refused + ").");
+  return result;
+}
+
 async function release() {
   const sha = git("rev-parse", "HEAD");
-  const args = process.argv.slice(2);
-  const publish = args.length === 2 && args[0] === "--publish" && args[1] === sha;
-  requireState(!args.length || publish, "Run npm run release to check the current commit first.");
+  const { publish, allow } = parseReleaseArgs(process.argv.slice(2), sha);
   verify(sha);
   // Bootstrap or rotate only the three ingestion secrets, with the approved
   // Worker version. Normal releases retain the existing Worker secrets.
@@ -72,8 +99,10 @@ async function release() {
   run("node", "scripts/verify-local-package.mjs", "--release", "--skip-models", "--perf", "warn");
   run("npm", "run", "check");
   verify(sha);
+  const gate = requireScores(sha, { allow });
+  const allowFlag = allow ? " --allow-regression " + JSON.stringify(allow) : "";
   if (!publish) {
-    console.log("Checked only. After approval run npm run release -- --publish " + sha);
+    console.log("Checked only. After approval run npm run release -- --publish " + sha + allowFlag);
     return;
   }
 
@@ -102,8 +131,14 @@ async function release() {
   }
   requireState(live, "Cloudflare deployment could not be verified. Check production before retrying.");
   run("node", "tests/mcp-smoke.mjs", site);
-  run("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString());
+  const allowed = gate.allowed ? "\n\nScore regressions allowed by the owner: " + allow + "\n" +
+    gate.failing.map(r => r.status + " " + r.key).join("\n") : "";
+  run("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString() + allowed);
   run("git", "push", "origin", "refs/tags/" + tag);
+  // The published release becomes the next baseline: keep its scores and the fact it shipped.
+  writeGateScores("release", [score({ check: "release", metric: "published", value: 1, unit: "bool", better: "none", git: { commit: sha, dirty: false } })],
+    { save: true, log: console.log });
+  saveCommit(sha);
   console.log("Health and MCP checks passed for " + tag + ". Still on dev.");
   console.log("Signed-in host checks are pending. Review npm run verify:connectors -- --status for Claude, ChatGPT and Grok Bot before declaring connector acceptance.");
 }

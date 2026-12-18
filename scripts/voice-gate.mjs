@@ -7,6 +7,9 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { requiredTitles } from "./voice-qa.mjs";
+// collect.mjs imports this file too; both only use each other's functions after loading.
+import { fromVoiceGate } from "./loop/collect.mjs";
+import { writeGateScores } from "./loop/gate-scores.mjs";
 
 export const MODES = Object.freeze(["quick", "sweep", "bench"]);
 export const MAX_AGE_HOURS = 24;
@@ -178,8 +181,9 @@ Checks one quick, one sweep and one bench receipt from scripts/voice-qa.mjs agai
 current clean HEAD, today's required passes, freshness (default ${MAX_AGE_HOURS} h) and
 benchmark latency sanity. Exit 0 passes, 1 fails, 2 is a usage error.`;
 
-/** CLI body with injectable I/O. Returns the exit code. */
-export function main(argv, { git = readGit, read = p => readFileSync(p, "utf8"), now = Date.now(), log = console.log, error = console.error } = {}) {
+/** CLI body with injectable I/O. Returns the exit code. `write(records)` receives the verdict as
+ *  voice-gate score records (the CLI appends them to dist/scores); usage errors write nothing. */
+export function main(argv, { git = readGit, read = p => readFileSync(p, "utf8"), now = Date.now(), log = console.log, error = console.error, write } = {}) {
   const paths = [];
   let maxAgeHours = MAX_AGE_HOURS;
   for (let i = 0; i < argv.length; i++) {
@@ -203,6 +207,7 @@ export function main(argv, { git = readGit, read = p => readFileSync(p, "utf8"),
   }
   const files = paths.map(path => { try { return { path, text: read(path) }; } catch (err) { return { path, error: err }; } });
   const result = gate(files, { ...state, now, maxAgeHours });
+  if (write) write(fromVoiceGate(result, { git: { commit: state.head, dirty: !state.cleanTree }, at: new Date(now).toISOString() }));
   if (result.ok) {
     log(`Voice gate passed for ${short(state.head)} (clean tree).`);
     for (const line of result.summary) log("  " + line);
@@ -215,5 +220,5 @@ export function main(argv, { git = readGit, read = p => readFileSync(p, "utf8"),
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  process.exitCode = main(process.argv.slice(2));
+  process.exitCode = main(process.argv.slice(2), { write: records => writeGateScores("voice-gate", records, { log: console.log }) });
 }

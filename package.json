@@ -47,6 +47,8 @@
     "report:channels": "node scripts/analytics/channels.mjs",
     "report:agents": "node scripts/analytics/agents.mjs",
     "score:history": "node scripts/loop/history.mjs",
+    "score:seed": "node scripts/loop/seed-scores.mjs",
+    "dev:merge": "node scripts/loop/dev-merge.mjs",
     "telemetry:pull": "node scripts/telemetry-pull.mjs",
     "analytics:diagnostics": "node scripts/analytics/diagnostics-summary.mjs"
   },
