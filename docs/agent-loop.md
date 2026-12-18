@@ -279,6 +279,10 @@ Either way the runner stays the same, and outward actions (issues, pushes, relea
 1. **Worktree**: reads the finding's ledger entry and brief, fetches `origin/dev` (or `--base <ref>`), and creates branch `loop/fix-<finding-id>` (with `-2`, `-3` when taken) in a worktree under the loop home. A second, detached worktree at the base runs the base side of each check. Both share the checkout's `node_modules` when the lockfiles list the same packages (the package's own version may differ); otherwise they run `npm ci`. The brief goes to `dist/loop/brief.md` in the worktree, outside Git.
 2. **Agent**: `claude -p --model claude-opus-5-5` with the brief, the gates and the rules as its prompt, bounded by `--max-turns 60`, `--max-budget-usd 25` and a 40 minute timeout (`--max-turns`, `--max-budget-usd`, `--timeout-min` change them). `--agent-cmd <executable>` runs another command instead, with the prompt file in `LOOP_FIX_PROMPT`; the tests and the revert demo use it.
 3. **Commit**: the runner commits whatever the agent changed. No change is a revert. A change to the gate itself is a revert: `scripts/loop/`, `scripts/check-fast.mjs`, `scripts/check.mjs`, `.github/` and `.claude/`. That includes what the gates run from the fix's own tree: `package.json` and `package-lock.json` (they define `check:fast` and the repro), and the discovery benchmark with its query sets (`tests/discovery-bench.mjs`, `tests/queries/`, `tests/holdout/`).
+3. **Commit**: the runner commits whatever the agent changed. No change is a revert. A change to the gate itself (`scripts/loop/`, `scripts/check-fast.mjs`, `scripts/check.mjs`, `.github/`, `.claude/`) is a revert.
+1. **Worktree**: reads the finding's ledger entry and brief, fetches `origin/dev` (or `--base <ref>`), and creates branch `loop/fix-<finding-id>` (with `-2`, `-3` when taken) in a worktree under the loop home. A second, detached worktree at the base runs the base side of each check. Both share the checkout's `node_modules` when the lockfile matches. The brief goes to `dist/loop/brief.md` in the worktree, outside Git.
+2. **Agent**: in a heavy-job slot (see [Heavy-job slots](#heavy-job-slots); `--no-slot` skips it), `claude -p --model claude-opus-5-5` with the brief, the gates and the rules as its prompt, bounded by `--max-turns 60`, `--max-budget-usd 25` and a 40 minute timeout (`--max-turns`, `--max-budget-usd`, `--timeout-min` change them). `--agent-cmd <executable>` runs another command instead, with the prompt file in `LOOP_FIX_PROMPT`; the tests and the revert demo use it.
+3. **Commit**: the runner commits whatever the agent changed. No change is a revert. A change to the gate itself (`scripts/loop/`, `scripts/check-fast.mjs`, `scripts/check.mjs`, `.github/`, `.claude/`) is a revert, and so is a change under any `--protect <path>` (loop:auto protects a benchmark's own queries and references).
 4. **Gates**, in order:
    - The brief's first repro command (or `--repro "npm run ..."`) must pass on the fix. It also runs on the base, as evidence. `{port}` becomes `--port`, else `QA_PORT`, else 9116. Every step gets that `QA_PORT`.
    - `npm run check:fast -- --base <base>` must pass on the fix. When its only failures are up to three unit test files, those files rerun once with `node --test`. A pass then counts, and the pull request names the files as flaky. Failed checks never rerun.
@@ -290,7 +294,10 @@ Either way the runner stays the same, and outward actions (issues, pushes, relea
 | --- | --- | --- | --- |
 | 0 | Keep | Removed once the pull request is open; the branch stays | Opened against `dev`, waiting for the owner |
 | 1 | Revert: a gate failed, nothing changed, nothing improved or the gate files changed | Kept for inspection | None |
-| 2 | Broken: a step could not run (base, worktree, agent error or timeout, scores, compare, push, `gh`) | Kept for inspection | None |
+| 2 | Broken: a step could not run (base, worktree, slot, agent error or timeout, scores, compare, push, `gh`) | Kept for inspection | None |
+| 3 | Interrupted: a signal, a crash, or the parent that started it died | Base removed at once; head marked `interrupted` and removed by the next start | None |
+
+**Stopping a run.** `loop:fix` runs the fix in a worker process with its own process group and watches it. SIGINT, SIGTERM or SIGHUP (a second one skips the 10 second grace), a crash, or the death of the parent that set `LOOP_FIX_PARENT` (loop:auto does) stops the whole group, agent and gate commands included. Then it frees the slot, removes the base worktree, records a `fix_run` with verdict `interrupted` and the step it reached, and marks the run's `state.json` `interrupted`. SIGKILL runs no handler, so every loop start reaps instead (below). Each run writes `fix-runs/<run>/state.json` (pid, host, worktrees, branch, slot, step) before it creates anything, so nothing it makes is ever unregistered.
 
 Each run appends a `fix_run` to the finding's ledger entry: verdict, step, base, head, branch, pull request number and the comparison counts. The status does not change, because a pull request is not a fix on `dev`. Logs, the settings file, the pull request body and `summary.json` go to `fix-runs/<run>/` in the loop home. Worktrees go to `worktrees/<run>/`. Base and head scores are also saved to the score store.
 
@@ -383,6 +390,50 @@ Baseline, measured December 18, 2026 on `origin/dev` at `a79b8052` and on this c
 A full `--measure` takes about 3 minutes of heavy-job slot time per repeat on this machine, plus about 20 seconds for the cheap targets. Waiting for a free slot is often longer.
 
 The score store holds every record saved for a commit, including other gates' runs. A compare of two stored commits can fail on a gate only one side ran, such as `check-fast`. Compare the records the target commands wrote on both sides.
+## Hill-climb loop
+
+`npm run loop:auto` is one unattended pass of the whole loop: pick the weakest scores, brief them, run a fixer on each, and leave a pull request against `dev` only where the gates say keep. The owner reviews and merges. It never merges, releases, deploys, publishes or pushes to `main`.
+
+1. **Start**: takes `locks/auto.lock` in the loop home, so two runs never overlap (exit 2 while a live run holds it; a dead holder's lock is replaced). Then it reaps: stale [heavy-job slots](#heavy-job-slots), `git worktree prune`, fix runs whose process is gone (recorded `interrupted`, slot freed, both worktrees removed), worktrees of `interrupted` runs and the empty `loop/fix-*` branches they leave, and folders under `worktrees/` that no run registered and nothing touched for 6 hours. A live run and a verdict's kept worktree are never touched.
+2. **Candidates**, merged and ranked:
+   - hill-climb targets from `scripts/loop/targets.mjs` and every threshold in `scripts/bench/tool-metrics.mjs`, each against its newest stored score (the score store and `dist/scores`, clean records first). A target and a bench gate on the same score are one candidate; the target keeps its command and takes the gate's threshold.
+   - field findings in the ledger with status `brief_written` or `reverted`.
+
+   Failing first (field findings by severity, scores by how far they miss), then the least headroom over the threshold, then scores with no stored value or threshold.
+3. **Skips**: `wont_fix`; a fix pull request still open (status `fix_pr_open`, or an open `needs-owner-approval` pull request from `loop/fix-<id>`; without GitHub, a kept run with a pull request number); a revert within `--cooldown-days` (7) with no new commits on the base in the candidate's scope since; no runnable repro command.
+4. **Briefs**: each score pick gets `dist/loop/briefs/target.<id>.md` in the triage brief's shape (target, current against threshold, headroom, repro, score command, scope hints, the paths it may not edit, guides, verification bar, privacy rules) and a ledger entry with `source: "score"`.
+5. **Fixers**: `npm run loop:fix` for the top `--max` (3) picks, `--parallel` (1, at most 3) at a time, each with its own `QA_PORT` from `--port` (else `QA_PORT`, else 9170) upward and its own slot. It passes the repro (`--repro`), the score command (`--score`, unless it is one of the default discovery scores) and the benchmark's own files (`--protect`: `tests/queries/`, `tests/holdout/` and `tests/discovery-bench.mjs` for discovery, `scripts/bench/` for bench scores). `--max-budget-usd`, `--max-turns`, `--timeout-min`, `--model`, `--agent-cmd`, `--base`, `--no-pr` and `--no-slot` pass through. `--max-minutes` (180) caps the whole run: at the cap it stops like SIGTERM.
+6. **Summary**: `fix-runs/auto-<run>/summary.json` in the loop home, written as it goes: options, what the start reaped, every candidate with its rank data and skip reason, the picks, and each result (KEEP with the pull request number, REVERT with its reason, BROKEN or INTERRUPTED with the step).
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Done: every pick reached keep or revert, or there was nothing to do |
+| 1 | A pick was broken or interrupted |
+| 2 | Could not run: bad arguments, or another run holds the lock |
+| 3 | Interrupted: SIGINT, SIGTERM or SIGHUP, a crash, or `--max-minutes` |
+
+On SIGINT, SIGTERM, SIGHUP or a crash it sends SIGTERM to every fixer, which cleans up as in [Stopping a run](#fixer-loop), waits for them, cleans any whose supervisor died too, writes the summary and releases the lock. If loop:auto itself is killed with SIGKILL, each fixer sees its parent is gone within a second and stops itself; if everything is killed at once, the next start's reaper records the run as interrupted and removes what it left. Every path was proven with a fake agent that sleeps (`tests/loop-auto.test.mjs`).
+
+```sh
+npm run loop:auto -- --dry-run                      # the ranked plan and the briefs it would write; starts nothing
+npm run loop:auto -- --dry-run --json
+npm run loop:auto                                   # up to 3 fixers, one at a time, PRs on keep
+npm run loop:auto -- --max 1 --only discovery-holdout-top1 --max-budget-usd 5 --no-pr
+npm run loop:auto -- --reap                         # only the start's cleanup
+```
+
+### Heavy-job slots
+
+At most three heavy jobs (Playwright, `bench:models`, `wrangler dev`, `npm run check`, headless Chrome, `claude -p`) run at once on a shared machine. A slot is the folder `locks/slot-1` to `slot-3` in the loop home; whoever creates it holds it. `scripts/loop/slots.mjs` writes an `owner` file in it as JSON (owner label, pid, host, start time). A slot taken by hand with `mkdir` counts as taken, whatever is inside it.
+
+- `acquireSlot({ owner, wait, pollMs, timeoutMs })` resolves `{ slot, release() }`, waiting and reaping each round; `acquireSlotSync` blocks instead (loop:fix uses it); `withSlot(owner, fn)` releases however `fn` ends. `release()` only removes a slot that is still its own.
+- `reapStale({ maxGoneMin = 30 })` removes a slot whose owner pid (same host; JSON owner, or "pid N" or a trailing number in a hand-written one) has been gone for more than 30 minutes, counted from the first reap that saw it gone (kept in `locks/.gone/`, never inside the slot), or that has had no owner file for 30 minutes. A live owner's slot, another host's slot and a hand-written owner with no pid are never removed. A fixer's own slot is freed at once when its run is cleaned up.
+
+```sh
+npm run loop:slot -- status
+npm run loop:slot -- run --owner "goal-7 check" -- npm run check   # waits for a slot, holds it while the command runs
+npm run loop:slot -- reap
+```
 
 ## Rules
 
