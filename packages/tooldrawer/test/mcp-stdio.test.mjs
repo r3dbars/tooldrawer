@@ -18,7 +18,9 @@ const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 
 const EXPECTED_TOOLS = [
   "clean_audio",
+  "convert_image",
   "cutout",
+  "image_info",
   "ocr",
   "redact",
   "speak",
@@ -213,7 +215,7 @@ describe("tooldrawer stdio MCP server", () => {
     }
   });
 
-  it("lists all 7 expected MCP tools with valid input schemas", async () => {
+  it("lists all 9 expected MCP tools with valid input schemas", async () => {
     const { tools } = await client.listTools();
     const names = tools.map((t) => t.name).sort();
     assert.deepEqual(names, EXPECTED_TOOLS, `Unexpected MCP tool list (stderr:\n${stderrOutput})`);

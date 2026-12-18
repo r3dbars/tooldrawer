@@ -2,7 +2,9 @@
 
 **Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents.**
 
-Run seven everyday media and document tools directly on your machine—no accounts, no cloud keys, and no file uploads:
+Image conversion and inspection require version 0.5.0 or later. For published setup instructions, see [Install ToolDrawer](https://tooldrawer.app/install).
+
+Run nine everyday media, image and document tools directly on your machine—no accounts, no cloud keys, and no file uploads:
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -13,6 +15,8 @@ Run seven everyday media and document tools directly on your machine—no accoun
 | `ocr` | `ocr` | Tesseract 4 English | ~3 MB |
 | `redact` | `redact` | Tesseract 4 English + PII matcher | ~3 MB (0 MB for plain text) |
 | `youtube` | `youtube_transcript` | Public YouTube captions + local parser | 0 MB |
+| `convert-image` | `convert_image` | sharp (libvips, bundled) | 0 MB |
+| `image-info` | `image_info` | sharp (libvips, bundled) | 0 MB |
 
 Requires Node.js >= 20.9. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `flac`, `mp4`) use system `ffmpeg` when installed; WAV files work natively with zero extra dependencies.
 
@@ -49,7 +53,20 @@ npx -y tooldrawer redact --text "Email jane@example.com or call 555-019-2834" --
 # 6. YouTube Transcript (public caption lookup or offline pasted caption parser)
 npx -y tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format vtt -o captions.vtt --json
 npx -y tooldrawer youtube --paste-file raw-captions.txt --no-timestamps --json
+
+# From the package checkout after npm ci (these commands require a newer build than 0.4.2)
+# 7. Convert Image (format, size, and private metadata removed by default)
+node bin/tooldrawer.mjs convert-image photo.jpg --format webp --width 1600 -o photo.webp --json
+node bin/tooldrawer.mjs convert-image logo.png -o logo.jpg --bg white --quality 90 --json
+node bin/tooldrawer.mjs convert-image photo.jpg --width 1080 --height 1080 --fit cover -o square.jpg --json
+
+# 8. Image Info (check size, orientation, and whether GPS/camera details are present)
+node bin/tooldrawer.mjs image-info photo.webp --json
 ```
+
+`convert-image` always writes a new file (`<name>-converted.<ext>` by default) and refuses to overwrite its input. It applies EXIF rotation to the pixels and removes EXIF (including GPS location), XMP, IPTC and the color profile unless you pass `--keep-metadata`. It re-reads the encoded file before writing and stops if any metadata remains. Images are not enlarged unless you pass `--enlarge`. Animated GIF and WebP keep their frames when the output is GIF or WebP; other formats keep the first frame and report `framesDropped`. HEIC/HEIF input is not supported (exit code `4`); export it as JPEG first.
+
+`image-info` reports which kinds of private detail an image carries (`gps`, `camera`, `capturedAt`, `author`, `software`, `description`) but never their values, so a check never copies a location into a chat.
 
 ---
 
@@ -78,24 +95,31 @@ Start the local stdio MCP server with:
 npx -y tooldrawer mcp
 ```
 
-It exposes 7 tools (`speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`), serializes heavy ONNX/WASM/OCR calls safely on an internal queue, returns `structuredContent` + JSON text + `file://` `resource_link` entries for written files, and keeps up to 32 recent `speak` takes in session memory for `takeId` revisions without overwriting prior WAVs.
+It exposes 9 tools (`speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, `image_info`), serializes heavy ONNX/WASM/OCR calls safely on an internal queue, returns `structuredContent` + JSON text + `file://` `resource_link` entries for written files, and keeps up to 32 recent `speak` takes in session memory for `takeId` revisions without overwriting prior WAVs.
 
 ### Claude Code
 
 ```bash
-claude mcp add --transport stdio tooldrawer -- npx -y tooldrawer mcp
+claude mcp add --scope user tooldrawer-local -- npx -y tooldrawer mcp
 ```
 
 ### Codex CLI
 
 ```bash
-codex mcp add tooldrawer -- npx -y tooldrawer mcp
+codex mcp add tooldrawer-local -- npx -y tooldrawer mcp
 ```
 
 ### Gemini CLI
 
 ```bash
-gemini mcp add tooldrawer npx -y tooldrawer mcp
+gemini mcp add -s user tooldrawer-local npx -y tooldrawer mcp
+```
+
+**OpenClaw**
+
+```sh
+openclaw mcp add tooldrawer-local --command npx --arg -y --arg tooldrawer --arg mcp --connect-timeout 60
+openclaw mcp probe
 ```
 
 ### Cursor (`.cursor/mcp.json`)
@@ -103,7 +127,7 @@ gemini mcp add tooldrawer npx -y tooldrawer mcp
 ```json
 {
   "mcpServers": {
-    "tooldrawer": {
+    "tooldrawer-local": {
       "command": "npx",
       "args": ["-y", "tooldrawer", "mcp"]
     }
@@ -116,7 +140,7 @@ gemini mcp add tooldrawer npx -y tooldrawer mcp
 ```json
 {
   "servers": {
-    "tooldrawer": {
+    "tooldrawer-local": {
       "type": "stdio",
       "command": "npx",
       "args": ["-y", "tooldrawer", "mcp"]
@@ -129,7 +153,7 @@ gemini mcp add tooldrawer npx -y tooldrawer mcp
 
 ## Model cache & privacy guarantees
 
-- **Local execution, zero uploads:** `speak`, `transcribe`, `cutout`, `clean-audio`, `ocr`, and `redact` run entirely on your machine. Your text, audio, images, and PDFs never leave your device.
+- **Local execution, zero uploads:** `speak`, `transcribe`, `cutout`, `clean-audio`, `ocr`, `redact`, `convert-image` and `image-info` run entirely on your machine. Your text, audio, images, and PDFs never leave your device.
 - **Only explicit YouTube lookups touch the network:** `youtube` / `youtube_transcript` fetches public caption tracks directly from YouTube only when given a URL or video ID. Using `--paste` or `--paste-file` runs 100% offline.
 - **Verified content-addressed cache:** On first run, each model downloads only its pinned weights from `models.tooldrawer.app` (no other mirror), verifies every file against SHA-256 digests in the package manifest, and caches them in `~/.cache/tooldrawer`.
   - Override the cache directory with `TOOLDRAWER_CACHE_DIR` (or `XDG_CACHE_HOME`).
@@ -154,6 +178,8 @@ import {
   extractText,
   redact,
   youtubeTranscript,
+  convertImage,
+  imageInfo,
   createMcpServer,
   listCache,
   clearCache,
@@ -161,6 +187,7 @@ import {
 
 const audio = await speak({ text: "Hello from Node.", voice: "warm female", outputPath: "hello.wav" });
 const transcript = await transcribe({ inputPath: audio.path, format: "text" });
+const web = await convertImage({ inputPath: "photo.jpg", format: "webp", width: 1600 });
 ```
 
 ## Contributing

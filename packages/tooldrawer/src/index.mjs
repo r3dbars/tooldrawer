@@ -4,6 +4,7 @@ export { cutout } from "./tools/cutout.mjs";
 export { cleanAudio } from "./tools/clean-audio.mjs";
 export { extractText, redact } from "./tools/ocr-redact.mjs";
 export { youtubeTranscript } from "./tools/youtube.mjs";
+export { convertImage, imageInfo } from "./tools/image.mjs";
 export { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 export { runCli } from "./cli.mjs";
 export { createMcpServer, startMcpServer } from "./mcp-server.mjs";

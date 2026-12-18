@@ -21,9 +21,10 @@ export async function prepareCache(tool, { voice, compact = true, offline, onPro
     const lang = await ensureTesseractLangDir(options);
     return { tool, cacheDir, hashes: [lang.sha256] };
   }
-  if (tool === "clean-audio") return { tool, cacheDir, hashes: [] };
+  // Bundled runtimes: nothing to download.
+  if (["clean-audio", "convert-image", "image-info"].includes(tool)) return { tool, cacheDir, hashes: [] };
   if (!Object.hasOwn(targets, tool)) {
-    throw inputError("Choose speak, transcribe, cutout, clean-audio, ocr or redact.");
+    throw inputError("Choose speak, transcribe, cutout, clean-audio, ocr or redact. convert-image and image-info need no download.");
   }
   const [key, ...files] = targets[tool];
   const voiceId = tool === "speak" ? resolveVoice(voice) : undefined;

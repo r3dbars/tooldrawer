@@ -107,6 +107,8 @@ describe("tooldrawer CLI contract", () => {
       "ocr",
       "redact",
       "youtube",
+      "convert-image",
+      "image-info",
       "mcp",
       "list",
       "schema",
@@ -131,7 +133,7 @@ describe("tooldrawer CLI contract", () => {
     const data = parseCleanJsonStdout(res.stdout, "list --json");
     assert.equal(data.ok, true);
     assert.ok(Array.isArray(data.tools), "tools must be an array");
-    assert.ok(data.tools.length >= 7, `expected at least 7 tools, got ${data.tools.length}`);
+    assert.ok(data.tools.length >= 9, `expected at least 9 tools, got ${data.tools.length}`);
 
     const names = new Set(
       data.tools.flatMap((t) =>
@@ -140,7 +142,7 @@ describe("tooldrawer CLI contract", () => {
           : [t.id, t.cliName, t.mcpName, t.name, t.command].filter(Boolean),
       ),
     );
-    for (const expected of ["speak", "transcribe", "cutout", "clean-audio", "ocr", "redact", "youtube"]) {
+    for (const expected of ["speak", "transcribe", "cutout", "clean-audio", "ocr", "redact", "youtube", "convert-image", "image-info"]) {
       assert.ok(names.has(expected), `list --json should include "${expected}"`);
     }
   });
@@ -150,7 +152,7 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(allRes.code, 0, allRes.stderr);
     const allSchema = parseCleanJsonStdout(allRes.stdout, "schema");
     const allSerialized = JSON.stringify(allSchema);
-    for (const tool of ["speak", "transcribe", "cutout", "ocr", "redact", "youtube"]) {
+    for (const tool of ["speak", "transcribe", "cutout", "ocr", "redact", "youtube", "convert-image", "image-info"]) {
       assert.ok(allSerialized.includes(tool), `schema should include "${tool}"`);
     }
 

@@ -15,9 +15,9 @@ const MAX_TAKES = 32;
 const DEFAULT_VERSION = (() => {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.4.1";
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.4.2";
   } catch {
-    return "0.4.1";
+    return "0.4.2";
   }
 })();
 
@@ -84,6 +84,13 @@ function mimeTypeForPath(filePath, fallback = "application/octet-stream") {
       return "image/jpeg";
     case ".webp":
       return "image/webp";
+    case ".avif":
+      return "image/avif";
+    case ".gif":
+      return "image/gif";
+    case ".tif":
+    case ".tiff":
+      return "image/tiff";
     case ".pdf":
       return "application/pdf";
     case ".json":
@@ -696,6 +703,74 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         signal,
       });
       return await toolReply(result, mimeForTranscriptFormat(args.format));
+    }),
+  );
+
+  // 8. convert_image (sharp: convert, resize, remove metadata into a new file)
+  server.registerTool(
+    "convert_image",
+    {
+      title: "Convert Image",
+      description:
+        "Convert a local image between JPEG, PNG, WebP, AVIF, TIFF and GIF, resize it, and remove private metadata (GPS location, camera, dates) by default. Writes a new file and never changes the original. No model, no uploads.",
+      inputSchema: z.strictObject({
+        inputPath: z.string().trim().min(1).describe("Path to a local image file."),
+        outputPath: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Destination path; its extension sets the format when format is omitted. Default: <name>-converted.<ext> beside the input."),
+        format: z
+          .enum(["jpeg", "png", "webp", "avif", "tiff", "gif"])
+          .optional()
+          .describe("Output format. Default: from outputPath, else the input format."),
+        width: z.number().int().min(1).max(16384).optional().describe("Target width in pixels."),
+        height: z.number().int().min(1).max(16384).optional().describe("Target height in pixels."),
+        fit: z
+          .enum(["inside", "cover", "contain", "fill"])
+          .optional()
+          .describe("inside (default) keeps aspect within the box; cover crops; contain letterboxes; fill stretches. cover, contain and fill need width and height."),
+        enlarge: z.boolean().optional().describe("Allow upscaling past the original size (default false)."),
+        quality: z.number().int().min(1).max(100).optional().describe("Quality for jpeg (85), webp (82), avif (55) or tiff."),
+        background: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe('Fill for transparency in JPEG and contain borders: "white" (default), "black" or a hex color.'),
+        keepMetadata: z
+          .boolean()
+          .optional()
+          .describe("Keep EXIF, XMP, IPTC and the color profile (default false: removed, including GPS)."),
+      }),
+      annotations: WRITE_LOCAL_ANNOTATIONS,
+    },
+    measured("convert-image", async (args, { signal }) => {
+      const { convertImage } = await import("./tools/image.mjs");
+      return await enqueueInference(async () => {
+        const result = await convertImage({ ...args, signal });
+        return await toolReply(result, "image/png");
+      }, signal);
+    }),
+  );
+
+  // 9. image_info (sharp: format, size and which private metadata an image carries)
+  server.registerTool(
+    "image_info",
+    {
+      title: "Image Info",
+      description:
+        "Check a local image's format, displayed size, orientation, frames, and which private metadata it carries (GPS, camera, dates, author) without returning the values. Use it to confirm convert_image removed metadata.",
+      inputSchema: z.strictObject({
+        inputPath: z.string().trim().min(1).describe("Path to a local image file."),
+      }),
+      annotations: READ_LOCAL_ANNOTATIONS,
+    },
+    measured("image-info", async (args, { signal }) => {
+      const { imageInfo } = await import("./tools/image.mjs");
+      const result = await imageInfo({ inputPath: args.inputPath, signal });
+      return await toolReply(result);
     }),
   );
 

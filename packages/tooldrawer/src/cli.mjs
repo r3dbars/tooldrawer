@@ -10,15 +10,17 @@ import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 const VERSION = (() => {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.4.1";
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.4.2";
   } catch {
-    return "0.4.1";
+    return "0.4.2";
   }
 })();
 
 const COMMAND_ALIASES = new Map([
   ["clean_audio", "clean-audio"],
   ["youtube_transcript", "youtube"],
+  ["convert_image", "convert-image"],
+  ["image_info", "image-info"],
 ]);
 
 const VALID_FORMATS = new Set(["json", "text", "srt", "vtt"]);
@@ -191,7 +193,7 @@ function mainHelpText() {
     rows,
     "",
     "Utility & Agent Commands:",
-    "  mcp           Start the local stdio MCP server (7 tools)",
+    "  mcp           Start the local stdio MCP server (9 tools)",
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
     "  cache         Prepare verified models for offline use, inspect or clear the cache",
@@ -211,6 +213,8 @@ function mainHelpText() {
     "  tooldrawer ocr scan.png --json",
     '  tooldrawer redact invoice.png --terms "Acme Corp" -o safe.png --json',
     "  tooldrawer youtube https://youtu.be/dQw4w9WgXcQ --format text --json",
+    "  tooldrawer convert-image photo.jpg --format webp --width 1600 -o photo.webp --json",
+    "  tooldrawer image-info photo.jpg --json",
     "  tooldrawer mcp",
   ].join("\n");
 }
@@ -329,17 +333,47 @@ const COMMAND_HELP = {
     "  -h, --help           Show this help",
   ].join("\n"),
 
+  "convert-image": [
+    "Usage: tooldrawer convert-image <file> [options]",
+    "",
+    "Convert, resize and remove private metadata from an image. Writes a new file;",
+    "the original is never changed. EXIF rotation is applied to the pixels.",
+    "Metadata (EXIF incl. GPS location, XMP, IPTC, color profile) is removed by default.",
+    "",
+    "Options:",
+    "  -o, --out <path>     Output path; its extension sets the format (default: <name>-converted.<ext>)",
+    "  --format <fmt>       jpeg | png | webp | avif | tiff | gif (default: from --out, else input format)",
+    "  --width <px>         Target width (1–16384)",
+    "  --height <px>        Target height (1–16384)",
+    "  --fit <mode>         inside | cover | contain | fill (default: inside)",
+    "  --enlarge            Allow upscaling past the original size",
+    "  --quality <1-100>    jpeg (default 85), webp (82), avif (55) or tiff",
+    "  --bg <color>         Fill for transparency in JPEG and contain borders (default: white)",
+    "  --keep-metadata      Keep EXIF, XMP, IPTC and the color profile",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
+  ].join("\n"),
+
+  "image-info": [
+    "Usage: tooldrawer image-info <file> [--json]",
+    "",
+    "Show an image's format, size as displayed, orientation and frames, and which",
+    "private metadata it carries (GPS, camera, dates, author). Values are not printed.",
+  ].join("\n"),
+
   mcp: [
     "Usage: tooldrawer mcp",
     "",
-    "Start ToolDrawer's stdio MCP server exposing 7 local tools:",
-    "  speak, transcribe, cutout, clean_audio, ocr, redact, youtube_transcript",
+    "Start ToolDrawer's stdio MCP server exposing 9 local tools:",
+    "  speak, transcribe, cutout, clean_audio, ocr, redact, youtube_transcript,",
+    "  convert_image, image_info",
   ].join("\n"),
 
   list: [
     "Usage: tooldrawer list [--json]",
     "",
-    "List all 7 local commands/MCP tools with model, size, and example invocation.",
+    "List all 9 local commands/MCP tools with model, size, and example invocation.",
   ].join("\n"),
 
   schema: [
@@ -353,6 +387,7 @@ const COMMAND_HELP = {
     "Usage: tooldrawer cache [status|clear] [--json]",
     "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--offline] [--json]",
     "Prepare one of speak, transcribe, cutout, clean-audio, ocr or redact.",
+    "convert-image and image-info need no download.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
@@ -1123,6 +1158,116 @@ async function executeCli(argv, io) {
           writeOut(cleaned.formatted ?? cleaned[format] ?? cleaned.text ?? "");
         } else {
           writeOut(cleaned.formatted ?? cleaned.text ?? "");
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "convert-image": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            out: { type: "string", short: "o" },
+            format: { type: "string" },
+            width: { type: "string" },
+            height: { type: "string" },
+            fit: { type: "string" },
+            enlarge: { type: "boolean" },
+            quality: { type: "string" },
+            bg: { type: "string" },
+            background: { type: "string" },
+            "keep-metadata": { type: "boolean" },
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["convert-image"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        const quiet = Boolean(values.quiet);
+        if (positionals.length !== 1) {
+          throw inputError(
+            positionals.length ? "Expected a single image file path." : "Missing image file path.",
+            positionals.length ? "Quote paths that contain spaces." : "Usage: tooldrawer convert-image <file>",
+          );
+        }
+        const { convertImage, MAX_IMAGE_SIDE } = await import("./tools/image.mjs");
+        const side = { min: 1, max: MAX_IMAGE_SIDE, integer: true };
+        const result = await convertImage({
+          inputPath: positionals[0],
+          outputPath: values.out,
+          format: values.format,
+          width: parseFiniteNumber(values.width, "--width", side),
+          height: parseFiniteNumber(values.height, "--height", side),
+          fit: values.fit === undefined ? undefined : values.fit.trim().toLowerCase(),
+          enlarge: Boolean(values.enlarge),
+          quality: parseFiniteNumber(values.quality, "--quality", { min: 1, max: 100, integer: true }),
+          background: values.bg ?? values.background,
+          keepMetadata: Boolean(values["keep-metadata"]),
+          signal,
+          onProgress: createProgressLogger((msg) => writeErr(msg, quiet), quiet),
+        });
+        const cleaned = sanitizeJson(result);
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else if (quiet) {
+          writeOut(cleaned.path);
+        } else {
+          const removed = cleaned.metadataStripped
+            ? cleaned.removedMetadata.length
+              ? `removed ${cleaned.removedMetadata.join(", ")}${cleaned.removedGps ? " (incl. GPS)" : ""}`
+              : "no metadata found"
+            : "metadata kept";
+          const meta = [
+            `${cleaned.width}x${cleaned.height}`,
+            cleaned.format,
+            removed,
+            `${formatBytes(cleaned.originalBytes)} → ${formatBytes(cleaned.bytes)}`,
+          ];
+          if (cleaned.framesDropped > 0) meta.push(`kept first of ${cleaned.framesDropped + 1} frames`);
+          writeOut(`${cleaned.path}\n${meta.join(" · ")}`);
+        }
+        return EXIT_CODES.OK;
+      }
+
+      case "image-info": {
+        const { values, positionals } = parseArgs({
+          args: rest,
+          strict: true,
+          allowPositionals: true,
+          options: {
+            json: { type: "boolean" },
+            quiet: { type: "boolean", short: "q" },
+            help: { type: "boolean", short: "h" },
+          },
+        });
+        if (values.help) {
+          writeOut(COMMAND_HELP["image-info"]);
+          return EXIT_CODES.OK;
+        }
+        jsonMode = Boolean(values.json);
+        if (positionals.length !== 1) {
+          throw inputError(
+            positionals.length ? "Expected a single image file path." : "Missing image file path.",
+            positionals.length ? "Quote paths that contain spaces." : "Usage: tooldrawer image-info <file>",
+          );
+        }
+        const { imageInfo } = await import("./tools/image.mjs");
+        const cleaned = sanitizeJson(await imageInfo({ inputPath: positionals[0], signal }));
+        if (jsonMode) {
+          writeOut(JSON.stringify({ ok: true, ...cleaned }));
+        } else {
+          const lines = [
+            `${cleaned.format} · ${cleaned.width}x${cleaned.height}${cleaned.pages > 1 ? ` · ${cleaned.pages} frames` : ""} · ${formatBytes(cleaned.bytes)}`,
+            `Metadata: ${cleaned.metadata.length ? cleaned.metadata.join(", ") : "none"}`,
+          ];
+          if (cleaned.exifDetails.length) lines.push(`EXIF holds: ${cleaned.exifDetails.join(", ")}`);
+          if (cleaned.hasGps) lines.push("GPS location present. Remove it with: tooldrawer convert-image <file>");
+          writeOut(lines.join("\n"));
         }
         return EXIT_CODES.OK;
       }
