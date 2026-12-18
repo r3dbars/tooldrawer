@@ -126,7 +126,10 @@ export async function prepare(task, id) {
             said: reference.map(t => [t.id, +t.start.toFixed(2), +t.end.toFixed(2)]),
             heard: out.map(t => [t.id, +t.start.toFixed(2), +t.end.toFixed(2)]),
           };
-          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...tool, ...(typeof out === "string" && { text: out }), ...words, ...turns });
+          // Synthetic text read from each case (one per receipt), so a fixer that cannot run the
+          // bench can see what the app's parser was given.
+          const texts = Array.isArray(out) && out.length && out.every(t => typeof t === "string") && { texts: out };
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...tool, ...(typeof out === "string" && { text: out }), ...texts, ...words, ...turns });
         } else if (task === "voice") {
           const stats = audioStats(out, 24000);
           const ctx = new OfflineAudioContext(1, Math.round(out.length * 2 / 3), 16000);

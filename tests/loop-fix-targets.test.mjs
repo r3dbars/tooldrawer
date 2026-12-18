@@ -2,7 +2,7 @@
 // noise rather than its regression budget, and measurement files a fix may not touch.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -260,4 +260,25 @@ test("the fixer may copy a shared file into the CLI package, as check:fast requi
   assert.ok(ALLOW_BASH.includes("node scripts/sync-cli-shared.mjs"));
   assert.ok(fixerSettings("/w").permissions.allow.includes("Bash(node scripts/sync-cli-shared.mjs)"));
   assert.match(fixerPrompt({ brief: "", worktree: "/w", base: "abc", repro: null, scores: [], id: ID }), /node scripts\/sync-cli-shared\.mjs/);
+});
+
+test("with --target the runner measures the base first and hands the agent its outputs", () => {
+  const ctx = setup();
+  let seen = null;
+  const deps = fakeDeps({ edit: cwd => {
+    const dir = join(cwd, "dist/loop/base/scores");
+    seen = existsSync(dir) ? readdirSync(dir) : [];
+    writeFileSync(join(cwd, "panel.txt"), "90000\n");
+  } });
+  const r = run(ctx, deps, { target: TARGET, repeat: 2 });
+  assert.equal(r.verdict, "keep", r.reason);
+  assert.equal(seen.length, 1, "the base's score records were in the worktree when the agent ran");
+  assert.match(deps.calls.agent[0].prompt, /measured the base before you started: `dist\/loop\/base\/`/);
+  // One measuring run, then the gate's two repeats a side, which start from scratch.
+  assert.deepEqual(deps.calls.sh.filter(([c]) => c === BYTES).map(([, side]) => side), ["base", "base", "head", "base", "head"]);
+  assert.equal(r.compare.rows.find(x => x.metric.endsWith("gzip_bytes")).n_base, 2);
+  // Without a target nothing is measured early.
+  const plain = fakeDeps({ panel: "80000" });
+  run(setup(), plain);
+  assert.doesNotMatch(plain.calls.agent[0].prompt, /measured the base/);
 });

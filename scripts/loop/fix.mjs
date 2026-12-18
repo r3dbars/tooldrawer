@@ -20,7 +20,7 @@
 // the head worktree interrupted for the next start's reaper and records the run as interrupted in
 // the ledger (scripts/loop/runs.mjs).
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import os from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -108,7 +108,7 @@ export function fixerSettings(worktree, { root = ROOT, protect = [] } = {}) {
   };
 }
 
-export function fixerPrompt({ brief, worktree, base, repro, scores, id, protect = [], repeat = 1 }) {
+export function fixerPrompt({ brief, worktree, base, repro, scores, id, protect = [], repeat = 1, measured = false }) {
   return [
     `You are the fixer for ToolDrawer field finding ${id}. You work unattended in one git worktree: ${worktree}.`,
     "",
@@ -119,6 +119,7 @@ export function fixerPrompt({ brief, worktree, base, repro, scores, id, protect 
     "- Keep the change small and add or update a test that would have caught the problem.",
     "- If you change a file the CLI package shares (see scripts/sync-cli-shared.mjs), run `node scripts/sync-cli-shared.mjs` to copy it.",
     `- Run \`npm run check:fast -- --base ${base}\` before you stop. Your commands run in a sandbox with no network, so Worker checks that probe the model mirror (mcp-smoke's status check) fail there. The runner reruns check:fast outside the sandbox, and that run is the gate.`,
+    ...(measured ? ["- The benchmark cannot run in your sandbox. The runner measured the base before you started: `dist/loop/base/` holds its score records (`scores/*.jsonl`) and bench outputs (`bench-*/results.json` keeps each case's scores and any text the model read). Find the cases that lose points there and fix for them."] : []),
     "",
     "After you stop, the runner keeps your change only when all of these hold:",
     repro ? `1. The repro command passes on your change: \`${repro}\`.` : "1. (No repro command: this is a score target, so only the scores below count.)",
@@ -287,6 +288,19 @@ export function splitTarget(target) {
 
 const readRecords = file => readFileSync(file, "utf8").split("\n").filter(Boolean).map(l => JSON.parse(l));
 
+// Copy what score commands wrote under a side's dist/ (score records, bench results and mcp-perf
+// reports) to dest. Returns the number of files copied.
+export function copyMeasurements(dist, dest) {
+  if (!existsSync(dist)) return 0;
+  let n = 0;
+  for (const name of readdirSync(dist)) {
+    if (!/^(?:scores|mcp-perf|bench-\d+)$/.test(name)) continue;
+    cpSync(join(dist, name), join(dest, name), { recursive: true });
+    n += readdirSync(join(dist, name)).length;
+  }
+  return n;
+}
+
 // ---- Brief parsing ----
 
 // The first runnable command in the brief's Reproduce section.
@@ -381,19 +395,38 @@ export function runFix(opts, deps = defaultDeps()) {
   } catch (e) { return broken("worktree", e.message); }
   say(`worktree ${headDir}`);
 
-  // 3. The agent and the gates hold a heavy-job slot.
+  // 3. The agent and the gates hold a heavy-job slot (so does measuring the base, which runs the bench).
   if (slot) {
     stage("slot");
     try {
       held = (deps.acquireSlot || acquireSlotSync)({ owner: `loop:fix ${id}`, home,
         onWait: slots => say("all heavy-job slots are taken; waiting (" + slots.map(s => s.owner ?? "slot-" + s.slot).join(", ") + ")") });
     } catch (e) { return broken("slot", e.message); }
-    stage("agent", { slot: held.slot });
     say(`slot-${held.slot}`);
-  } else stage("agent");
+  }
+
+  // 3a. A score target's benchmark needs Chrome, model downloads or the network, none of which the
+  // agent's sandbox has. So the runner measures the base once first and hands the agent what it
+  // wrote: score records and bench outputs (per-case text in dist/bench-*/results.json). The gate
+  // below measures both sides again from scratch, so this run only informs the fix.
+  const timeout = stepTimeoutMin * 60000;
+  const env = { QA_PORT: String(port) };
+  let measured = false;
+  if (target) {
+    stage("measure-base", held ? { slot: held.slot } : {});
+    for (const [i, cmd] of extraScores.entries()) {
+      const r = deps.sh(cmd, { cwd: baseDir, env, timeout, log: logs(`measure-base-${i}`) });
+      if (r.status !== 0) say(`measuring the base: score command ${i + 1} exited ${r.status}${r.timedOut ? " (timed out)" : ""}`);
+    }
+    measured = copyMeasurements(join(baseDir, "dist"), join(headDir, "dist/loop/base")) > 0;
+    say(measured ? "base measured for the agent: dist/loop/base" : "measuring the base wrote nothing for the agent");
+  }
+
+  // 3b. The agent
+  stage("agent", held ? { slot: held.slot } : {});
   const settings = join(runDir, "settings.json");
   writeFileSync(settings, JSON.stringify(fixerSettings(headDir, { root, protect }), null, 2) + "\n");
-  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, protect, repeat });
+  const prompt = fixerPrompt({ brief, worktree: headDir, base: summary.base, repro, scores, id, protect, repeat, measured });
   say(agentCmd ? `agent ${agentCmd}` : `agent claude -p --model ${model} --max-turns ${maxTurns}`);
   const a = deps.agent({ cwd: headDir, prompt, settings, model, maxTurns, maxBudgetUsd, timeout: timeoutMin * 60000, log: logs("agent"), agentCmd });
   summary.gates.agent = { status: a.status, ...(a.timedOut && { timed_out: true }),
@@ -419,8 +452,6 @@ export function runFix(opts, deps = defaultDeps()) {
   if (gate.length) return revert("gate-files", "the fix edits the gate: " + gate.join(", "));
   say(`head ${summary.head.slice(0, 10)}, ${changed.length} files changed`);
 
-  const timeout = stepTimeoutMin * 60000;
-  const env = { QA_PORT: String(port) };
   // 5. Repro: must pass on head; on base it is evidence. A score target has none. A repro that is
   // also a score command (a bench brief) is judged by that score run's exit, not run twice more.
   stage("repro", { head: summary.head });
