@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { prepare, claim, keep, release } from "../src/tools/warm.js";
+import { prepare, prepareEngine, hold, claim, keep, release } from "../src/tools/warm.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
 import { visualWorker, sources } from "../src/tools/visual-model.js";
 import { workflowModels } from "../src/tools/workflow-models.js";
@@ -44,6 +44,47 @@ test("warm pool keeps one prepared worker per open tool and discards it on relea
   assert.equal(broken.terminated, true);
   assert.equal(claim("d"), undefined);
   release("d");
+});
+
+// A library-managed engine (OCR): an object with `ready` and terminate().
+function engine(fails = false) {
+  const e = { terminated: false, terminate() { e.terminated = true; } };
+  e.ready = fails ? Promise.reject(new Error("not cached")) : Promise.resolve(e);
+  e.ready.catch(() => {});
+  return e;
+}
+
+test("engine slots keep one engine per open tool, even when nothing was prepared", async () => {
+  // Never opened: nothing is prepared or kept.
+  prepareEngine("ocr:x", () => assert.fail("prepared a closed tool"));
+  assert.equal(keep("ocr:x", engine()), false);
+  // Opened without preparing (data saver): a finished job keeps its engine.
+  hold("ocr:x");
+  const first = engine();
+  assert.equal(keep("ocr:x", first), true);
+  assert.equal(first.onerror, undefined, "the library watches its own worker");
+  prepareEngine("ocr:x", () => assert.fail("prepared over an idle engine"));
+  assert.equal(claim("ocr:x"), first);
+  assert.equal(claim("ocr:x"), undefined);
+  // Preparing parks the engine while it loads, so a job can claim and wait.
+  const prepared = engine();
+  prepareEngine("ocr:x", () => prepared);
+  assert.equal(claim("ocr:x"), prepared);
+  assert.equal(keep("ocr:x", prepared), true);
+  // Closing the tool terminates the idle engine and keeps nothing afterwards.
+  release("ocr:x");
+  assert.equal(prepared.terminated, true);
+  assert.equal(keep("ocr:x", first), false);
+  // A preparation that fails frees the slot for the next job.
+  hold("ocr:y");
+  const failed = engine(true);
+  prepareEngine("ocr:y", () => failed);
+  await tick();
+  assert.equal(claim("ocr:y"), undefined);
+  // Declining to start leaves the slot open.
+  prepareEngine("ocr:y", () => undefined);
+  assert.equal(keep("ocr:y", engine()), true);
+  release("ocr:y");
 });
 
 // Run a serialized worker with mocked imports, cache and network.

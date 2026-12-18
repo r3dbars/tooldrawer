@@ -1,7 +1,7 @@
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { release } from "./warm.js";
+import { hold, release } from "./warm.js";
 
 function deferWarm(c = navigator.connection) {
   return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
@@ -483,12 +483,17 @@ export function mountDrawer(tool, options) {
       view();
       clearTimeout(warmTimer);
       // Let the panel paint first. Skip on data saver and slow connections.
-      const opened = activation, key = warm[tool.id];
-      if (key) warmTimer = setTimeout(() => {
+      const opened = activation, key = warm[tool.id], ocr = tool.model === "Tesseract";
+      // Scanning tools keep their OCR engine between files while open.
+      if (ocr) hold("ocr:" + tool.id);
+      if (key || ocr) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
+        const failed = (err) => reportError("network", err, { tool: tool.id });
+        if (ocr) import("./local-vision.js").then((m) => opened === activation && m.prepareOCR(tool.id), failed);
+        if (!key) return;
         if (key.startsWith("visual:"))
-          import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), (err) => reportError("network", err, { tool: tool.id }));
-        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), (err) => reportError("network", err, { tool: tool.id }));
+          import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), failed);
+        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), failed);
       }, 250);
     },
     onHostConnected() {
@@ -502,6 +507,7 @@ export function mountDrawer(tool, options) {
       clearTimeout(pickerTimer);
       clearTimeout(warmTimer);
       release(warm[tool.id]);
+      release("ocr:" + tool.id);
       pick = resetPicker(pick);
       if (notice.querySelector("a")) warn();
       if (job) stop();
