@@ -26,6 +26,11 @@ export const BUDGETS = [
   { check: "bench.cutout", metric: "iou*", abs: 0.01, limits: [{ op: ">=", value: 0.95 }], gate: "swap", why: "Mean IoU at least 0.95; 0.01 drift guard against the base" },
   { check: "bench.cutout", metric: "alpha_mae*", abs: 0.005, limits: [{ op: "<=", value: 0.03 }], gate: "swap", why: "Alpha MAE at most 0.03; 0.005 drift guard against the base" },
   { check: "bench.cleanup", metric: "aligned_gain_db*", abs: 1, limits: [{ op: ">", value: 0 }], gate: "swap", why: "Positive aligned gain, at most 1 dB behind baseline" },
+  // Blur Faces (approved 2026-12-18): a privacy tool should find every face first. Never lose a
+  // face; masks are padded boxes, so box IoU may wobble 0.01; detection stays under 100 ms a photo.
+  { check: "bench.blur-faces", metric: "face_recall*", abs: 0, gate: "drift", why: "Never find fewer faces" },
+  { check: "bench.blur-faces", metric: "iou*", abs: 0.01, gate: "drift", why: "Box IoU drift guard; padded boxes are a weak proxy" },
+  { check: "bench.blur-faces", metric: "repeat_ms", abs: 100, limits: [{ op: "<=", value: 100 }], gate: "drift", why: "Under 100 ms a photo" },
   // Costs: no more than 10% regression on time, bytes or memory.
   { unit: ["ms", "bytes", "mib"], rel: 0.1, gate: "swap", why: "No more than 10% regression on the other costs or peak memory" },
   // Anything else must not move unless repeats show it is noise.

@@ -243,3 +243,14 @@ test("resolveRef reports ambiguous prefixes", () => {
   const dir = scoresDir([mk("abc1234" + "0".repeat(33), { value: 1 })], [mk("abc1234" + "1".repeat(33), { value: 1 })]);
   assert.throws(() => resolveRef("abc1234", { dir, cwd: dir }), /Ambiguous/);
 });
+
+test("Blur Faces budget: more faces at under 100 ms a photo keeps; a lost face or a slow photo reverts", async () => {
+  const { budgetFor, BUDGETS } = await import("../scripts/loop/budgets.mjs");
+  const r = (metric, unit) => ({ check: "bench.blur-faces", tool: "blur-faces", metric, unit });
+  assert.equal(budgetFor(r("face_recall.group", "ratio"), BUDGETS).abs, 0);
+  assert.equal(budgetFor(r("iou.small-tilted", "ratio"), BUDGETS).abs, 0.01);
+  const ms = budgetFor(r("repeat_ms", "ms"), BUDGETS);
+  assert.deepEqual(ms.limits, [{ op: "<=", value: 100 }]);
+  // Other tools keep the general 10% cost budget.
+  assert.equal(budgetFor({ check: "bench.cutout", tool: "cutout", metric: "repeat_ms", unit: "ms" }, BUDGETS).rel, 0.1);
+});

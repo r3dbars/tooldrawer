@@ -1040,6 +1040,9 @@ export function begin(id, action, data = {}) {
   const tell = (result, info, err) => {
     if (ended) return;
     ended = true;
+    // The person's choice also stops the outcome: Card diagnostics turned off, or GPC or DNT.
+    // Whether reporting is running (a ticket, metrics on) doesn't matter: nothing goes to ToolDrawer.
+    if (panel && (privacySignal() || (consented && !visit))) return;
     runEnded(id, result, { ms: performance.now() - began, info, err });
   };
   if (!visit) return tell;
