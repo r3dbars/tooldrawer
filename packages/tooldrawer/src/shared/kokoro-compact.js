@@ -13,6 +13,40 @@ export async function decodeKokoroCompact(buf, defer) {
     f16[h] = e === 0 ? s * f * 2 ** -24 : e === 31 ? (f ? NaN : s * Infinity) : s * (1 + f / 1024) * 2 ** (e - 15);
   }
 
+  // The iPhone trial decodes byte weights while later tensors download.
+  // Pack a signed symbol, frequency and slot remainder into a single lookup.
+  // Wider alphabets or frequencies use the general decoder instead.
+  let packed; // One 32 KiB table per progressive download, reused across tensors.
+  function unpackBytes(words, p, blocks, n, freq, base, steps, a, c, dst, zeros) {
+    if (base < -128 || base + freq.length > 128) return false;
+    const table = packed ??= new Int32Array(MASK + 1);
+    let slot = 0;
+    for (let s = 0; s < freq.length; s++) {
+      const count = freq[s];
+      if (count >= 4096) return false;
+      const entry = ((s + base) << 24) | (count << 12);
+      for (let j = 0; j < count; j++) table[slot++] = entry | j;
+    }
+    if (slot !== table.length) return false;
+    for (let b = 0; b < blocks; b++) {
+      const start = b * BLOCK, end = Math.min(n, start + BLOCK);
+      // Rotate the four rANS states in registers, consuming one symbol at a time.
+      let x0 = (words[p] << 16) | words[p + 1], x1 = (words[p + 2] << 16) | words[p + 3];
+      let x2 = (words[p + 4] << 16) | words[p + 5], x3 = (words[p + 6] << 16) | words[p + 7];
+      p += 8;
+      let r = Math.floor(start / a) % c, col = start % a;
+      for (let k = start; k < end; k++) {
+        const e = table[x0 & MASK];
+        let next = Math.imul((e >> 12) & 4095, x0 >> SHIFT) + (e & 4095);
+        if (next < LOW) next = (next << 16) | words[p++];
+        dst[k] = Math.imul(e >> 24, steps[r]) + zeros[r];
+        x0 = x1; x1 = x2; x2 = x3; x3 = next;
+        if (++col === a) { col = 0; if (++r === c) r = 0; }
+      }
+    }
+    return true;
+  }
+
   // Blocked 4-lane static rANS with per-row steps, fused with dequantization.
   function ecsq(words, wo, lens, n, freq, base, delta, steps, a, c, out, zeros) {
     const A = freq.length, cum = new Uint32Array(A), slot = new Uint16Array(MASK + 1), val = new Float64Array(A);
@@ -84,17 +118,21 @@ export async function decodeKokoroCompact(buf, defer) {
     if (kind === 3) {
       // Q8 codes: code = zero[r] + step[r] * (symbol + base)
       const [, , , a, c, base, A, ko, fo, bo, nblk, wo, zo, signed] = rec;
-      const kb = new Uint8Array(side.buffer, ko, c), kstep = new Float64Array(c);
+      const kb = new Uint8Array(side.buffer, ko, c);
+      const freq = new Uint16Array(side.buffer, fo, A);
+      if (defer && unpackBytes(words, wo, nblk, n, freq, base, kb, a, c,
+          out.subarray(q, q + n), new Uint8Array(side.buffer, zo, c))) return;
+      const kstep = new Float64Array(c);
       for (let i = 0; i < c; i++) kstep[i] = kb[i];
       if (defer) {
         // The Q8 step is integral. Uint8 assignment wraps signed zero points
         // modulo 256, avoiding a temporary float tensor and a second pass.
-        ecsq(words, wo, new Uint32Array(side.buffer, bo, nblk), n, new Uint16Array(side.buffer, fo, A),
+        ecsq(words, wo, new Uint32Array(side.buffer, bo, nblk), n, freq,
           base, 0, kstep, a, c, out.subarray(q, q + n), new Uint8Array(side.buffer, zo, c));
         return;
       }
       const tmp = new Float32Array(n);
-      ecsq(words, wo, new Uint32Array(side.buffer, bo, nblk), n, new Uint16Array(side.buffer, fo, A), base, 0, kstep, a, c, tmp);
+      ecsq(words, wo, new Uint32Array(side.buffer, bo, nblk), n, freq, base, 0, kstep, a, c, tmp);
       const zb = new Uint8Array(side.buffer, zo, c), ob = out.subarray(q, q + n);
       let r = 0, jj = 0, z = signed ? (zb[0] << 24) >> 24 : zb[0];
       for (let i = 0; i < n; i++) {

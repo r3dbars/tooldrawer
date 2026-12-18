@@ -1,4 +1,5 @@
 import test from "node:test";
+import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -255,6 +256,41 @@ test("Voice reports the compact outcome on its load and on warm runs", () => {
   assert.match(voice, /loadEvent\("ready", 100, event\.compact\)/);
   assert.match(voice, /stats\.compact \?\? engine\.compact/);
   assert.match(voice, /compact:COMPACT_OUTCOMES\.includes\(compact\) \? compact : undefined/);
+});
+
+test("deferred Q8 matches the regular decoder for packed and wider tables", async () => {
+  // One block with four interleaved states, nonuniform channel steps and a
+  // partial last row. Exercise both limits of the 8/12/12-bit lookup.
+  const decode = new Function("return " + decodeKokoroCompact.toString())();
+  for (const [freq, base] of [
+    [[4095, 1, 4095, 1], -128],
+    [[2048, 2048, 2048, 2048], 124],
+    [[4096, 2048, 2048, 0], -1],
+    [[2048, 2048, 2048, 2048], 125],
+  ]) {
+    const n = 19, side = Buffer.alloc(16);
+    side.set([2, 5, 254, 1]);
+    freq.forEach((f, i) => side.writeUInt16LE(f, 4 + 2 * i));
+    const record = [3, 0, n, 3, 2, base, 4, 0, 4, 12, 1, 0, 2, 1];
+    const json = Buffer.from(JSON.stringify({onnx:n, side:side.length, skel:0, t:[record]}));
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(json.length);
+    const header = deflateRawSync(Buffer.concat([size, json, side]));
+    const wire = Buffer.alloc(8 + header.length + 64 + (header.length % 2)).subarray(header.length % 2);
+    wire.write("TDK1");
+    wire.writeUInt32LE(header.length, 4);
+    wire.set(header, 8);
+    const words = new Uint16Array(wire.buffer, wire.byteOffset + 8 + header.length);
+    words.fill(0xace1);
+    words.set([1, 0, 1, 4095, 1, 4096, 1, 8191]);
+    const expected = await decode(wire);
+    let unpack;
+    const actual = await decode(wire, (_, __, fn) => { unpack = fn; });
+    assert.ok(actual.every(value => value === 0));
+    unpack();
+    assert.deepEqual(actual, expected);
+    assert.ok(actual.some(value => value !== 0));
+  }
 });
 
 test("early checkpoints match the current compact model", () => {
