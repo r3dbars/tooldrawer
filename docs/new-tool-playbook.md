@@ -8,7 +8,7 @@ You see a new local model, try it in an afternoon and want a working tool soon a
 
 - [ ] Run the model on one synthetic input in a browser and get a real result.
 
-**What exists.** The browser benchmark loads public models in a fresh Chrome and grades them on synthetic fixtures. The groups are `voice`, `transcribe`, `ocr`, `cutout` and `cleanup`, defined in [scripts/bench/run.mjs](../scripts/bench/run.mjs). Each candidate is a small adapter in [scripts/bench/models.mjs](../scripts/bench/models.mjs). Fixtures live in [scripts/bench/fixtures.mjs](../scripts/bench/fixtures.mjs). Throwaway trials go in `prototypes/` or `experiments/`. See [docs/model-benchmarks.md](model-benchmarks.md) and [docs/model-benchmark-audit.md](model-benchmark-audit.md).
+**What exists.** The browser benchmark loads public models in a fresh Chrome and grades them on synthetic fixtures. The groups are `voice`, `transcribe`, `ocr`, `cutout` and `cleanup`, plus the [tool quality tasks](model-benchmarks.md#tool-quality-metrics) (`caption`, `spreadsheet`, `missing-receipts`, `blur-faces`, `translate-subtitles` and the harder `transcribe-hard` and `cutout-hard` tiers), defined in [scripts/bench/run.mjs](../scripts/bench/run.mjs). Each candidate is a small adapter in [scripts/bench/models.mjs](../scripts/bench/models.mjs). Fixtures live in [scripts/bench/fixtures.mjs](../scripts/bench/fixtures.mjs). Throwaway trials go in `prototypes/` or `experiments/`. See [docs/model-benchmarks.md](model-benchmarks.md) and [docs/model-benchmark-audit.md](model-benchmark-audit.md).
 
 **Files to touch.** Add an adapter to `scripts/bench/models.mjs`. If the model does a new kind of job, add a group to `groups` in `scripts/bench/run.mjs` and a fixture.
 
@@ -112,7 +112,7 @@ npm run new-tool -- <id> --kind workflow --title "<Title>" --does "<input> → <
 npm run new-tool -- <id> --remove
 ```
 
-It writes the declaration, run route, a working placeholder run (reads the file, shows text, saves TXT), sample, guide, example prompt, icon stub, QA spec, discovery phrases and every test contract list (catalog, MCP smoke and client, embedded calls, bench inventory, quality check names). `--text` and `--wasm` also update the text-capable lists and `canOpen`. Every spot left for you is marked `TODO(new-tool <id>)` and listed at the end. `--remove` undoes it; afterwards run `git checkout -- tests/fixtures/mcp-responses.json` if you refreshed the snapshot. It leaves `directoryIds`, `intentFor`, `websiteApps`, the warm table and the CLI alone. The file list below is what it touches, for reference.
+It writes the declaration, run route, a working placeholder run (reads the file, shows text, saves TXT), sample, guide, example prompt, icon stub, QA spec, discovery phrases and every test contract list (catalog, MCP smoke and client, embedded calls, bench inventory, quality check names) and a [quality metric slot](#9-qa-and-benchmark) that fails tests until filled. `--text` and `--wasm` also update the text-capable lists and `canOpen`. Every spot left for you is marked `TODO(new-tool <id>)` and listed at the end. `--remove` undoes it; afterwards run `git checkout -- tests/fixtures/mcp-responses.json` if you refreshed the snapshot. It leaves `directoryIds`, `intentFor`, `websiteApps`, the warm table and the CLI alone. The file list below is what it touches, for reference.
 
 **What exists.** A file-in, file-out tool gets a full panel by being declared. `mountDrawer` in [studio.js](../src/tools/studio.js) builds the picker, sample button, progress, recovery and save, and calls the tool's run code. Reusable keys and templates live in [src/ui/components](../src/ui/components) and [src/tools/controls.js](../src/tools/controls.js). The step runner is in [workflow-kit.js](../src/tools/workflow-kit.js). `npm run components` opens the gallery at `/components.html`. Read [docs/component-guide.md](component-guide.md) and [docs/app-design.md](app-design.md) before adding a control.
 
@@ -165,7 +165,9 @@ Host setup and connector checks are in [docs/host-acceptance.md](host-acceptance
 
 **Files to touch.** A spec in `tests/qa/` tagged `@<id>` that opens `/<id>`, runs the sample, downloads the result and checks its contents. Add discovery phrases to [tests/fixtures/search-phrases.json](../tests/fixtures/search-phrases.json) if search needs them.
 
-**How to check it.** `npm run check`, then `npm run qa -- --grep "@<id>"`, then `npm run bench:models` if the model has a group. Record the device, browser and revision.
+**Quality metric.** Sample checks pass or fail; a metric shows how close the result is, so a model swap or a fix can be scored against the shipped model. `npm run new-tool` leaves a slot: a `TOOL_METRICS` entry in [scripts/bench/tool-metrics.mjs](../scripts/bench/tool-metrics.mjs) marked `todo` and a reference stub at `scripts/bench/references/<id>.json`. [tests/tool-quality.test.mjs](../tests/tool-quality.test.mjs) fails until you fill it: a seeded reference (text or JSON only; draw or synthesize the inputs at run time), a bench task with an adapter in `scripts/bench/run.mjs` and `models.mjs`, a scorer from [scripts/bench/quality.mjs](../scripts/bench/quality.mjs), then `tasks` and a threshold measured on the shipped model. If no gate makes sense yet, set `info` to the reason instead of a threshold. Include a harder tier the shipped model does not ace, so the score has room to move. See [Tool quality metrics](model-benchmarks.md#tool-quality-metrics).
+
+**How to check it.** `npm run check`, then `npm run qa -- --grep "@<id>"`, then `QA_PORT=8978 npm run bench:models -- --run <task>`. Record the device, browser and revision.
 
 ### 10. Release
 
@@ -207,7 +209,7 @@ A file-in, file-out tool on a library the repo already uses takes one to two day
 Ranked by time saved on the next tool.
 
 1. ~~One model-onboarding command.~~ Done: `npm run add-model` (stage 3).
-2. ~~A tool generator.~~ Done: `npm run new-tool` (stage 6). Still manual: the real run code, copy, icon art and discovery phrases.
+2. ~~A tool generator.~~ Done: `npm run new-tool` (stage 6). Still manual: the real run code, copy, icon art, discovery phrases and the quality metric it leaves a slot for (stage 9).
 3. **One way to pin and deliver models.** Move visual and workflow models onto the lock file and `delivery.js`. They would gain hash checks, the mirror and gzip. Workflow models currently have no hash in the repo.
 4. **A shared GPU/CPU chooser.** Lift the adapter, memory and mobile checks from `supportsFastVoice` into a helper any worker can call. Record the backend in telemetry.
 5. **Fewer runtime versions.** Settle on one transformers.js, one onnxruntime-web and one tasks-vision version. People who use two tools then download the runtime once.
