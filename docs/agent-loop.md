@@ -339,6 +339,8 @@ What the first real targets showed (2026-12-18, shared Mac at load 20 to 30, `--
 | Real fixer, same target, base measured first | The total checked against subtotal plus tax | Target 0.5217 to 0.6957 (precision 0.55 to 0.73, recall 0.50 to 0.67, exact rows 0 to 0.25), 200 keys unchanged: KEEP. $0.70, 21 turns, 4 min |
 | Real fixer, chat panel `resources_read.gzip_bytes` | Less string interning in the panel build, plus a gzip budget test | 245584 to 244666 bytes (-0.37%, spread 0), 459 keys unchanged. REVERT under the first 1% floor; the same patch replayed with the 0.2% floor: KEEP. $2.07, 66 turns, 9 min |
 
+| No-op in `src/tools/kokoro-compact.js` plus sync, model cache shared | Nothing | check:fast ran `tests/kokoro-compact.test.mjs` with the cache linked: 28 pass, 0 skipped (5 skip in a checkout without it). 180 keys unchanged: REVERT at improvement, 31 s |
+
 Across three repeats a side of mcp-perf, the median in-process timing moved 21 to 24% between draws and the 90th percentile 73 to 90%, which is why one draw a side cannot judge a 10% budget. Quality scores and bytes did not move at all between repeats.
 
 The fixer now sees the scored cases' own output. Missing Receipts has no held-out receipts yet, so a fix could fit those four; keep the held-out bar in mind when a target has no holdout.
