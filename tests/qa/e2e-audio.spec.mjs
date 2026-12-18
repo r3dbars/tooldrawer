@@ -18,7 +18,8 @@ import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 import { COMPACT_OUTCOMES } from "../../src/telemetry/vocab.js";
 
 const PROD = process.env.E2E_PROD === "1";
-const AUDIT = PROD ? { "x-tooldrawer-probe": "audit" } : undefined;
+// The QA run id (set by tests/qa/playwright.config.mjs) rides on every audit request.
+const AUDIT = PROD ? { "x-tooldrawer-probe": "audit", "x-tooldrawer-qa-run": process.env.QA_RUN } : undefined;
 // Claude serves a card from its own frame origin, listed in PANEL_ORIGINS. The
 // simulated frame lives on the test page's origin, so card reports are
 // replayed with Claude's origin, as the real frame would send them.

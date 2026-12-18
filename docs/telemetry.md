@@ -40,6 +40,16 @@ For native hosts that cannot add headers, register a **separate QA connector** a
 
 A report sent as a page closes can lose the probe header. So the collector tells an audit page with an `X-ToolDrawer-Probe: audit` reply header, and the page then adds `probe: "audit"` to every later event, including the batch sent on `pagehide`. A website probe can also open any page with `?td_probe=audit` to mark the tab from its first report; `?td_probe=0` clears it. The mark lives in memory and, on the website, in `sessionStorage` for that tab only. The collector treats a batch with the mark like the header and removes the field before validation, so it never reaches PostHog. It can only move reports out of adoption counts.
 
+### QA traffic: one run id per test run
+
+Every synthetic run names itself with a **QA run id**, so an agent can say which run produced which events. The id is ten random lowercase letters or digits, optionally followed by `-` and a host label from a fleet job (`a1b2c3d4e5`, `a1b2c3d4e5-m5mini`), checked against `QA_RUN_RE` in [qa-run.js](../src/telemetry/qa-run.js). It is never a name, path or anything typed. A runner sets it once (`QA_RUN`, or a new id from [scripts/loop/qa-run.mjs](../scripts/loop/qa-run.mjs)) and writes it into its receipt.
+
+* **How it travels.** Audit requests send `X-ToolDrawer-QA-Run: <id>` next to `X-ToolDrawer-Probe: audit`. A native QA connector adds `&td_qa_run=<id>` to its `?td_probe=audit` URL; a registered URL keeps one id for every session through it, so bound a lookup by time as well. The Worker signs the id into the panel ticket after `.audit` (`.audit.qa-<id>`), so headerless card reports keep it. A website probe opens a page with `?td_probe=audit&td_qa_run=<id>`, or learns the id from the collector's `X-ToolDrawer-QA-Run` reply header. The page keeps it with the probe mark (`sessionStorage` `td-qa-run`; `?td_probe=0` clears both) and adds `qa_run` to every event.
+* **Where it lands.** PostHog: a `qa_run` property on `td_*` events, `$mcp_*` events, `td_server_error` and `tooldrawer_local_run`. Sentry: a `qa_run` tag. Analytics Engine: `blob11` on audit rows that name a run (empty otherwise). The collector removes any page mark before validation and adds the checked id itself; precedence is signed ticket, then request header, then page mark.
+* **Never on real traffic.** The collector refuses a request with `X-ToolDrawer-QA-Run` unless it is probe traffic with a well-formed id (400), and refuses a marked event in a batch without an audit mark. The router ignores the header and `td_qa_run` without an audit probe. The id only ever rides with `release=local` and `audit_release`, so adoption queries already exclude it.
+* **CLI runs.** `/api/local-events` keeps audit rows instead of dropping them, with `release=local`, `audit_release` and `qa_run`. Smoke rows are still dropped. The CLI package sends the audit headers when `TOOLDRAWER_DIAGNOSTICS=1` and `QA_RUN` holds a well-formed id.
+* **Select one run.** `node scripts/loop/qa-run.mjs --query <id>` prints HogQL for every event of that run (`qaRunQuery()`; `qaRunWhere()` gives the condition alone). In Analytics Engine use `WHERE blob11 = '<id>'`. Adoption filters still exclude these rows; the run id only joins them to their run.
+
 ### Reporting levels
 
 There are two levels. **Basic** diagnostics are on by default. **Detailed** reports are opt-in. The contract for basic lives in [src/telemetry/basic.js](../src/telemetry/basic.js). The client sends only those events and fields with `basic: true`. The collector enforces the same list on its own.
@@ -251,7 +261,7 @@ ORDER BY hour DESC, requests DESC
 * Split public discovery documents from `tools/list`, `tools/call` and `resources/read`. A host can cache a resource, fetch it speculatively or never render it. Batch items count separately. The protocol does not establish who initiated a call, the agent's reasoning, or whether a human was present.
 * For `tools/call`, compare `browse`, `search`, `open` and `direct`. Compare `no_matches`, negative JSON-RPC codes including `-32602`, and `panel_offered`. An HTTP 200 can contain an RPC error. Compare launch, text prefill and video link categories. No search string, link, prompt, tool arguments, conversation ID or result body is stored.
 * Client family comes from the reported client name on initialize or an OpenAI/Claude request header hint. Neither is authenticated. Subsequent calls can be unknown. Do not join them by proximity, network or presumed identity.
-* `blob9` is the release and `blob10` is batch/single or the discovery HTTP method. `double1` is Worker handler elapsed milliseconds, `double2` ready matches, `double3` HTTP status. Discovery-only numeric fields are placeholders. The Worker clock can have zero elapsed time within a compute step. Use browser timings for perceived delay.
+* `blob9` is the release and `blob10` is batch/single or the discovery HTTP method. `blob11` is the QA run id on audit rows that name one, else empty. `double1` is Worker handler elapsed milliseconds, `double2` ready matches, `double3` HTTP status. Discovery-only numeric fields are placeholders. The Worker clock can have zero elapsed time within a compute step. Use browser timings for perceived delay.
 * This dataset has no error name, error code, JSON-RPC code or argument shape for MCP calls. Use PostHog `$mcp_tool_call` for those.
 
 ### Server failures
@@ -269,6 +279,7 @@ A Worker failure on any route is recorded. An exception is rethrown unchanged. A
 | `blob4`, `blob5` | `err_code`, `err_name` (`none` for a returned 5xx) |
 | `blob3`, `blob6`–`blob8` | `none` |
 | `blob9`, `blob10` | Release (`audit-<sha>` for audit probes), `error` |
+| `blob11` | QA run id on audit rows that name one, else empty |
 | `double3` | HTTP status: 500 for a thrown error, the returned status otherwise, 503 for YouTube |
 
 ```sql

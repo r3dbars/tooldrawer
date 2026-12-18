@@ -12,6 +12,7 @@ import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.j
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
+import { validQaRun } from "../telemetry/qa-run.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
 const ERROR_NAME_SET = new Set(ERROR_NAMES);
@@ -41,10 +42,16 @@ let clientName = "", debug = false;
 // Audit probes mark their reports so a page closing without the probe header
 // still stays out of adoption counts. Set by ?td_probe=audit on the website or
 // by the collector's reply to a probe request. Kept for this tab only.
-let probe = false;
-function markProbe() {
+// A probe may also name its QA run (?td_qa_run= with ?td_probe=audit, or the
+// collector's reply), so every later report joins that run. Only with the mark.
+let probe = false, qaRun;
+function markProbe(run) {
   probe = true;
-  if (!panel) try { sessionStorage.setItem("td-probe", "audit"); } catch {}
+  if (validQaRun(run)) qaRun = run;
+  if (!panel) try {
+    sessionStorage.setItem("td-probe", "audit");
+    if (qaRun) sessionStorage.setItem("td-qa-run", qaRun);
+  } catch {}
 }
 const callLifetime = 30 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -137,7 +144,7 @@ const canSend = () => {
 export const testVoiceParts = () => !!activePanelTicket() && panelTicket.includes(".audit.parts.");
 
 export function acceptPanelTicket(value) {
-  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:parts\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:parts\.)?(?:qa-[a-z0-9]{10}(?:-[a-z0-9]{2,16})?\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
   if (rejectedTickets.has(value)) return;
   if (value === panelTicket) {
     showDiagnostics();
@@ -196,7 +203,8 @@ function flush(keepalive = false) {
           if (active !== visit || !consentCurrent() || (ticket && panelTicket !== ticket)) return;
           response = await send(false);
         }
-        if ((!ticket || !ticket.includes(".audit.")) && response.headers?.get("X-ToolDrawer-Probe") === "audit") markProbe();
+        if ((!ticket || !ticket.includes(".audit.")) && response.headers?.get("X-ToolDrawer-Probe") === "audit")
+          markProbe(response.headers.get("X-ToolDrawer-QA-Run"));
         if (response.status === 401 || response.status === 403) {
           if (ticket) rejectPanelTicket(ticket);
           else if (active === visit) collectorBlocked = true;
@@ -359,6 +367,7 @@ function send(event, action, data) {
       ...data,
       debug: debug || undefined,
       probe: probe ? "audit" : undefined,
+      qa_run: probe && qaRun ? qaRun : undefined,
       missing_events: lost ? Math.min(10000, lost) : undefined,
       view_id: viewId, seq: ++seq,
       id: newId(),
@@ -801,9 +810,17 @@ export function startMetrics(page, embedded = false) {
     else if (flag === "0") localStorage.removeItem("td-debug");
     debug = localStorage.getItem("td-debug") === "1";
     const audit = new URLSearchParams(globalThis.location?.search || "").get("td_probe");
-    if (audit === "audit") sessionStorage.setItem("td-probe", "audit");
-    else if (audit === "0") sessionStorage.removeItem("td-probe");
+    const run = new URLSearchParams(globalThis.location?.search || "").get("td_qa_run");
+    if (audit === "audit") {
+      sessionStorage.setItem("td-probe", "audit");
+      if (validQaRun(run)) sessionStorage.setItem("td-qa-run", run);
+    } else if (audit === "0") {
+      sessionStorage.removeItem("td-probe");
+      sessionStorage.removeItem("td-qa-run");
+    }
     probe = sessionStorage.getItem("td-probe") === "audit";
+    const kept = sessionStorage.getItem("td-qa-run");
+    qaRun = probe && validQaRun(kept) ? kept : undefined;
   } catch {}
   if (!panel) {
     // Detailed reports need opt-in. Otherwise basic diagnostics run unless

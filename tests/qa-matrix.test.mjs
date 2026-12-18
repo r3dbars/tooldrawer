@@ -66,3 +66,12 @@ test("a skipped journey or a privacy suppression check cannot fill a tool slot",
   off.title = "@voice card: saves through the host with basic diagnostics, then the off switch stops them";
   assert(!fullMatrix(report, report).rows.some(r => r.tool === "voice" && r.qa_surface === "panel" && r.qa_case === "missing"));
 });
+test("QA receipts reuse the runner's QA run id so they join its audit events",()=>{
+  const data=browserMatrix({specs:[spec("a","expected",CONTROLS[0])]});
+  const joined=eventsFor(data,"browser","0.5.2","mac_arm64","p0o9i8u7y6-m5");
+  assert(joined.every(e=>e.properties.qa_run==="p0o9i8u7y6-m5" && e.properties.distinct_id==="p0o9i8u7y6-m5"));
+  for (const bad of [undefined,"Robin Example","x' OR 1=1"]) {
+    const fresh=eventsFor(data,"browser","0.5.2","mac_arm64",bad);
+    assert.match(fresh[0].properties.qa_run,/^[0-9a-f-]{36}$/);
+  }
+});

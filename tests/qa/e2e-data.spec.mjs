@@ -19,7 +19,7 @@ import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
 
 const PROD = process.env.E2E_PROD === "1";
 const SITE = "https://tooldrawer.app";
-const PROBE = { "X-ToolDrawer-Probe": "audit" };
+const PROBE = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": process.env.QA_RUN };
 // A verified ChatGPT panel origin (docs/telemetry.md), for detailed card reports
 // sent before a ticket arrives.
 const PANEL_ORIGIN = "https://tooldrawer-app.web-sandbox.oaiusercontent.com";
