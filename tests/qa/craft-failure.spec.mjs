@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { test, expect } from "./fixture.mjs";
 
 test("@craft @cutout @error failed tool load keeps the file and offers a plain retry", async ({ page }) => {
+  // Skip the warm-up on open so each attempt below is the job's own worker.
+  await page.addInitScript(() => Object.defineProperty(navigator, "connection", { value: { saveData: true } }));
   await page.goto("/cutout");
   const studio = page.locator('main[data-panel="cutout"] .studio');
   const input = studio.locator('input[type="file"]');

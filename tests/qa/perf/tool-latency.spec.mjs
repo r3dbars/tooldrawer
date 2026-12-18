@@ -1,8 +1,9 @@
 // Opt-in latency pass for the file and workflow tools. Run with
 //   QA_TOOL_LATENCY=1 npx playwright test --config=tests/qa/perf/latency.config.mjs tool-latency
 // QA_LATENCY_EMBEDDED=1 opens each tool in a simulated chat host and adds a return visit.
-// QA_LATENCY_TOOLS=a,b limits the tools. QA_LATENCY_THINK=ms waits between
-// opening a tool and choosing the sample, like a person finding a file.
+// QA_LATENCY_TOOLS=a,b limits the tools, including ones the default pass skips.
+// QA_LATENCY_THINK=ms waits between opening a tool and choosing the sample,
+// like a person finding a file.
 // Remote libraries and weights are replayed from dist/perf-net so network
 // speed does not mask local work. Results go to dist/perf-tools/<label>.json.
 import { test, expect, rpc, localMedia } from "../fixture.mjs";
@@ -16,7 +17,7 @@ import { DRAWERS } from "../../../src/tools/drawers.js";
 const enabled = process.env.QA_TOOL_LATENCY === "1";
 const skip = new Set(["audiobook", "listening-queue", "caption", "clip", "bleep", "speaker-turns"]);
 const only = process.env.QA_LATENCY_TOOLS?.split(",").filter(Boolean);
-const ids = DRAWERS.map(d => d.id).filter(id => !skip.has(id) && (!only || only.includes(id)));
+const ids = DRAWERS.map(d => d.id).filter(id => only ? only.includes(id) : !skip.has(id));
 const think = Number(process.env.QA_LATENCY_THINK || 0);
 const repeats = Number(process.env.QA_LATENCY_REPEATS || 1);
 const label = process.env.QA_LATENCY_LABEL || "run";

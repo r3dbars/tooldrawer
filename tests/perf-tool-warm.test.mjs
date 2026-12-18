@@ -4,6 +4,7 @@ import { prepare, claim, keep, release } from "../src/tools/warm.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
 import { visualWorker, sources } from "../src/tools/visual-model.js";
 import { workflowModels } from "../src/tools/workflow-models.js";
+import { inference } from "../src/tools/inference.js";
 
 class MockWorker {
   constructor() { this.sent = []; this.terminated = false; }
@@ -46,7 +47,7 @@ test("warm pool keeps one prepared worker per open tool and discards it on relea
 });
 
 // Run a serialized worker with mocked imports, cache and network.
-function harness(fn, imports, { cached = new Map(), digest } = {}) {
+function harness(fn, imports, { cached = new Map(), digest, args = [] } = {}) {
   const posted = [], fetched = [], self = {};
   const fetch = async (url) => {
     fetched.push(String(url));
@@ -64,9 +65,9 @@ function harness(fn, imports, { cached = new Map(), digest } = {}) {
   };
   const source = fn.toString().replace(/await import\([^)]+\)/g, "await __imports()");
   new Function("__imports", "self", "caches", "fetch", "crypto", "Response", "OffscreenCanvas",
-    "return (" + source + ")()")(async () => imports, self, caches, fetch,
+    "...__args", "return (" + source + ")(...__args)")(async () => imports, self, caches, fetch,
     { subtle: { digest: digest || (async (b) => crypto.subtle.digest("SHA-256", b)) } }, Response,
-    class { getContext() { return { drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(512 * 512 * 4) }) }; } });
+    class { getContext() { return { drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(512 * 512 * 4) }) }; } }, ...args);
   return { self, posted, fetched, cached };
 }
 
@@ -203,4 +204,61 @@ test("a failed handwriting preparation never downloads, even from loads it left 
   assert.equal(built, 2);
   assert.deepEqual(posted.at(-1), { result: "ok" });
   assert.ok(fetched.length > 0);
+});
+
+test("inference worker prepares only from cached weights and keeps the pipeline", async () => {
+  // The library reads Cache Storage first. A miss while only cached models are
+  // allowed fails, as the delivery layer does before any download.
+  let built = 0, cachedWeights = false;
+  const lib = {
+    env: { backends: { onnx: { wasm: { wasmPaths: {} } } } },
+    RawImage: { read: async (input) => ({ input }) },
+    pipeline: async () => {
+      if (self.onlyCachedModels && !cachedWeights) throw Error("Skipped uncached model download");
+      cachedWeights = true;
+      built++;
+      return async ([image]) => [{ toBlob: async () => "cutout of " + image.input }];
+    },
+  };
+  const results = (posted) => posted.filter((m) => "result" in m).map((m) => m.result);
+  const cold = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+  globalThis.self = cold.self;
+  try {
+    // Nothing cached: preparing builds nothing and reports nothing.
+    await cold.self.onmessage({ data: { prepare: true } });
+    assert.deepEqual(cold.posted, []);
+    assert.equal(built, 0);
+    assert.ok(!cold.self.onlyCachedModels, "a job after a failed preparation may download");
+    // The job loads normally, and the next job reuses its pipeline.
+    await cold.self.onmessage({ data: { input: "blob:a" } });
+    await cold.self.onmessage({ data: { input: "blob:b" } });
+    assert.equal(built, 1);
+    assert.deepEqual(results(cold.posted), ["cutout of blob:a", "cutout of blob:b"]);
+
+    // Cached: a job sent during preparation waits for it and shares the pipeline.
+    built = 0;
+    const warm = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+    globalThis.self = warm.self;
+    await Promise.all([
+      warm.self.onmessage({ data: { prepare: true } }),
+      warm.self.onmessage({ data: { input: "blob:a" } }),
+    ]);
+    assert.equal(built, 1);
+    assert.deepEqual(results(warm.posted), ["cutout of blob:a"]);
+    assert.ok(!warm.posted.some((m) => "error" in m));
+
+    // A job that arrives while a cold preparation fails still loads normally.
+    built = 0;
+    cachedWeights = false;
+    const racing = harness(inference, lib, { args: ["onnx-community/ormbg-ONNX", true] });
+    globalThis.self = racing.self;
+    await Promise.all([
+      racing.self.onmessage({ data: { prepare: true } }),
+      racing.self.onmessage({ data: { input: "blob:c" } }),
+    ]);
+    assert.equal(built, 1);
+    assert.deepEqual(results(racing.posted), ["cutout of blob:c"]);
+  } finally {
+    delete globalThis.self;
+  }
 });

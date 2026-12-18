@@ -31,6 +31,8 @@ for (const id of "upscale trace erase compare client-check fit-thread private-co
   warm[id] = id;
 for (const id of "feedback find-source find-screenshot compare-estimates".split(" ")) warm[id] = "cluster";
 for (const id of "attention whiteboard charts grab takes".split(" ")) warm[id] = "visual:" + id;
+warm.cutout = "cutout";
+warm.caption = "speech";
 
 export function mountDrawer(tool, options) {
   const { container, onStatusHtml } = options;

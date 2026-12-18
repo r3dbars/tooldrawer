@@ -55,53 +55,75 @@ export function joinWindow(words, windowWords, boundary) {
   }
 }
 
-function inference(model) {
-  let loading, ready = false;
-  self.onmessage = async ({ data: { type, input, first, length, cached } }) => {
+export function inference(model, photo) {
+  // The worker keeps its pipeline for later jobs of its tool. A prepare
+  // message reads only weights already in Cache Storage, never downloading.
+  let loading, ready = false, helper = false, RawImage;
+  const load = () => (async () => {
+    const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
+    const lib = await import(url), { env, pipeline } = lib;
+    RawImage = lib.RawImage;
+    env.allowLocalModels = false;
+    const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
+    wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
+    // CPU only: use the smaller, faster-starting build without WebGPU support.
+    for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
+    const sizes = new Map();
+    return pipeline(
+      photo ? "background-removal" : "automatic-speech-recognition",
+      model,
+      {
+        device: "wasm",
+        dtype: "q8",
+        progress_callback(p) {
+          if (p.status === "progress" && p.loaded) {
+            sizes.set(p.file, p.loaded);
+            self.postMessage({
+              status:
+                "Loading model · " +
+                Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
+                " MB",
+            });
+          }
+        },
+      },
+    );
+  })().catch((e) => {
+    loading = null;
+    throw e;
+  });
+  self.onmessage = async ({ data: { input, first, length, cached, prepare } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
     let stage = ready ? "model_infer" : "model_fetch";
     try {
       // A helper worker only reads weights that another worker already saved.
-      if (cached) self.onlyCachedModels = true;
-      const photo = type === "cutout";
-      const first = !loading;
-      const pipe = await (loading ??= (async () => {
-        const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
-        const { env, pipeline } = await import(url);
-        env.allowLocalModels = false;
-        const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
-        wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
-        // CPU only: use the smaller, faster-starting build without WebGPU support.
-        for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
-        const sizes = new Map();
-        return pipeline(
-          photo ? "background-removal" : "automatic-speech-recognition",
-          model,
-          {
-            device: "wasm",
-            dtype: "q8",
-            progress_callback(p) {
-              if (p.status === "progress" && p.loaded) {
-                sizes.set(p.file, p.loaded);
-                self.postMessage({
-                  status:
-                    "Loading model · " +
-                    Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
-                    " MB",
-                });
-              }
-            },
-          },
-        );
-      })());
+      if (cached) self.onlyCachedModels = helper = true;
+      if (prepare) {
+        self.onlyCachedModels = true;
+        try {
+          await (loading ??= load());
+          ready = true;
+        } catch {
+          // Nothing cached yet: the first job loads normally.
+        } finally {
+          self.onlyCachedModels = helper;
+        }
+        return;
+      }
+      // This job waits for a load, its own or a preparation still running.
+      const fresh = !ready;
+      // Wait for a preparation in progress. If it found no cached weights, load normally.
+      let pipe = loading && (await loading.catch(() => null));
+      if (!pipe) pipe = await (loading = load());
       ready = true;
       // Delivery counts network time and bytes. None means every file came from the cache.
       const net = self.tdDelivery;
-      if (first && photo) self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined });
+      if (fresh && photo) self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined });
       stage = "model_infer";
       if (photo) {
         self.postMessage({ status: "Separating subject…" });
-        const [image] = await pipe([input]);
+        // Decode once: the pipeline reads its input twice.
+        const [image] = await pipe([await RawImage.read(input)]);
         self.postMessage({ result: await image.toBlob("image/png") });
       } else {
         // One overlapping window of a longer recording, starting at sample
@@ -125,7 +147,7 @@ function inference(model) {
     }
   };
 }
-// Reuse the immutable script, but give each job its own cancellable worker.
+// Reuse the immutable script. A cancelled or failed job destroys its worker.
 const scripts = new Map();
 function workerScript(type, models) {
   if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
@@ -138,7 +160,7 @@ function workerScript(type, models) {
     const entry = models[key];
     const model = entry.repo || "onnx-community/" + key;
     const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)});`;
+      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"});`;
     scripts.set(key, new Blob([script], { type: "text/javascript" }));
   }
   return scripts.get(key);
@@ -158,9 +180,11 @@ function spawn(type, models) {
   }
 }
 
-// Compact and workflow models only: their workers keep a loaded session.
+const manifest = type => type === "speech" || type === "cutout"
+  ? import("./model-manifest.js").then(m => m.models) : null;
+
 export function prepareModel(type) {
-  prepare(type, () => spawn(type), { type, prepare: true });
+  prepare(type, async () => spawn(type, await manifest(type)), { type, prepare: true });
 }
 
 // One model_load timeline for a cold Whisper worker, from its own messages:
@@ -272,17 +296,17 @@ function loadClock(ctx, type) {
 
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
-  let main = claim(type), models = null;
+  const models = await manifest(type);
+  ctx.signal.throwIfAborted();
+  let main = claim(type);
   ctx.warm ??= !!main;
-  const load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
+  // A claimed worker whose preparation found nothing cached still loads:
+  // its first "Loading" status starts the timeline then.
+  let load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
+  const claimed = !!main;
   const cold = type === "speech" ? null : loadClock(ctx, type);
-  if (!main) {
-    cold?.start();
-    models = type === "speech" || type === "cutout"
-      ? (await import("./model-manifest.js")).models : null;
-    ctx.signal.throwIfAborted();
-    main = spawn(type, models);
-  }
+  if (!main) cold?.start();
+  main ??= spawn(type, models);
   const workers = [main];
   let timer, abort, kept;
   return new Promise((resolve, reject) => {
@@ -368,6 +392,7 @@ export async function infer(ctx, type, input) {
           return drop();
         }
         arm();
+        if (w == main && claimed && !load && !data.window && data.status) load = speechLoad(ctx.tool?.id);
         if (w == main && load) data.window ? load.loaded() : data.status && load.status();
         if (data.window) {
           ctx.status(data.status, starts[done] / length);
