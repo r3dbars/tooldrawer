@@ -62,7 +62,7 @@ Basic fields:
 | Envelope | `event`, `action`, `tool`, `client`, `surface`, `edition`, `visit`, `id`, `view_id`, `seq`, `elapsed_ms`, `missing_events`, `basic`, `debug` |
 | Device | `app_build`, `platform`, `device_class`, `browser`, `major`, `os_major`, `host_app`, `ram`, `cores`, `gpu`, `worker`, `isolated`, `touch`, `width` |
 | Runs and timings | `run`, `stage`, `problem`, `backend`, `gpu_vendor`, `execution`, `player`, `ms`, `load_ms`, `load_pct`, `first_ms`, `compute_ms`, `download_ms`, `init_ms`, `read_ms`, `import_ms`, `decode_ms`, `encode_ms`, `fetch_ms`, `verify_ms`, `session_ms`, `first_infer_ms`, `ttfb_ms`, `mount_ms` |
-| Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused` |
+| Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused`, `compact` |
 | Playback and pressure | `generation_pct`, `audio_s`, `stalls`, `stall_ms`, `rate_pct`, `position_s`, `direction`, `jump_s`, `blocked_ms`, `long_tasks`, `heap_pct`, `hidden` |
 | Errors and panels | `err_name`, `err_code`, `status`, `online`, `mode`, `handshake_ms`, `on` |
 | First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |

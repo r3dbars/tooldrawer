@@ -211,3 +211,8 @@ test("reports name a reused cached original Kokoro file", async () => {
   const runtime = readFileSync(new URL("../src/tools/engine-runtime.js", import.meta.url), "utf8");
   assert.match(runtime, /stats\.compact = "cached"/);
 });
+
+test("the compact outcome is part of default diagnostics", async () => {
+  const { BASIC_FIELD_SET } = await import("../src/telemetry/basic.js");
+  assert.ok(BASIC_FIELD_SET.has("compact"));
+});
