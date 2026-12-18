@@ -114,6 +114,17 @@ Every output hash matched the base. Handwriting's cold read downloaded each TrOC
 
 Cold first-run bytes on the real network: Cutout 33.1 MB, Caption 27.7 MB, Erase 30.1 MB, Handwriting 66.7 MB, Find Sound 5.5 MB, Searchable PDF 4.3 MB, Extract 4.1 MB, Clean Audio 3.1 MB, Blur Faces 2.4 MB, Upscale 2.2 MB.
 
+Clip, Bleep, Clip Proof and Edit Audio now prepare and keep the same Whisper worker as Caption. Measured the same evening with the same spec (`QA_LATENCY_REPEATS=3`, `QA_LATENCY_THINK=2000`), base `f5a2a10` against this change in three alternating passes, load average 16–30. Each cell is the range of the three pass medians, in ms. A return card is a new chat card in the same profile, with weights cached.
+
+| Tool | Repeat, base | Repeat, now | Repeat in a card, base | Now | Return card first result, base | Now |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clip | 1480–1923 | 847–1110 | 2260–2320 | 1277–1744 | 2303–2411 | 1409–1843 |
+| Bleep | 1664–1864 | 829–1099 | 2155–2414 | 1394–1686 | 2103–2597 | 1477–1865 |
+| Clip Proof | 1614–1746 | 1011–1129 | 1991–2408 | 1390–1689 | 2073–2560 | 1460–1852 |
+| Edit Audio | 1497–1746 | 832–1074 | 2261–2584 | 1425–1734 | 2242–2434 | 1510–1918 |
+
+The first result in a fresh profile did not change (1991–3132 ms base, 1760–2808 ms now), because nothing is cached to prepare from. Every output and the Clip WAV matched the base hash. One more pass on `fd4ace0`, with Transformers.js 4.3.2 and the word-timing fix, at load average 6–10: repeat medians 1214–1330 ms base and 814–849 ms now, with identical outputs. Closing the tool terminates the prepared worker and its runtime worker.
+
 ## Photo Upscaler and Note Sorter
 
 These tools use pinned, unmodified publisher files in the [compact worker](../src/tools/compact-worker.js). The [public notices](../public/licenses/compact.txt) include the MIT notice and a reference to the Apache license. No new model binaries are distributed in the app. The first run also downloads ONNX Runtime Web and, for notes, the tokenizer library. Model sizes below exclude runtime code.
