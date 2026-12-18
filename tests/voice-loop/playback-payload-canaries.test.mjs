@@ -43,7 +43,7 @@ async function panelPlayback(t) {
     for (const undo of restore) undo();
   });
 
-  const m = await import(`../../src/ui/metrics.js?voice-loop-27=${++instance}`);
+  const m = await import(`../../src/ui/metrics.js?voice-loop-playback-payload=${++instance}`);
   m.startMetrics("panel", true);
   const settings = element("details");
   m.offerPanelMetrics(settings);
