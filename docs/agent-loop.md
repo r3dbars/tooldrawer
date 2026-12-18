@@ -196,7 +196,12 @@ npm run loop:triage                           # real data (needs the pull creden
 npm run loop:triage -- --min-severity medium --json
 npm run loop:triage -- --mark <finding-id> fixed --commit <sha>
 npm run loop:triage -- --mark <finding-id> wont_fix
+npm run loop:triage -- --exports <dir> --out <dir> --release-repo <git dir>
 ```
+
+- `--exports <dir>` skips the pull and reads `agent-current.json` and `agent-baseline.json` (and both diagnostics files, when present) from that folder: exports pulled earlier, or synthetic ones. A missing export stops the run with exit 2.
+- `--out <dir>` writes `findings.json` and `briefs/` there instead of `dist/loop`.
+- `--release-repo <git dir>` reads `live-*` release tags from that checkout instead of the current one, for a checkout without the tags fetched.
 
 For each new brief, start a fixer agent in a fresh worktree off `dev` and give it the brief. After the fix lands on `dev`, mark it fixed. Release it the usual way, with Justin's OK. Later runs move it to verified.
 
