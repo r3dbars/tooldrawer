@@ -1,7 +1,7 @@
 // Ways a proof run could report a pass, or a caught mutation, that the feature did not earn.
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,11 +11,14 @@ import { validateProof, check } from "../scripts/proof/contract.mjs";
 
 const RUN = resolve(dirname(fileURLToPath(import.meta.url)), "../scripts/proof/run.mjs");
 const quiet = () => {};
+const made = [];
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true }); });
 
 // A tiny Git repo with one feature (`node feature.mjs` prints 42) and an ignored generated file,
 // plus a folder of proofs that exercise it from ctx.root.
 function setup(proofs) {
   const base = mkdtempSync(join(os.tmpdir(), "td-proof-hard-"));
+  made.push(base);
   const repo = join(base, "repo");
   mkdirSync(repo);
   writeFileSync(join(repo, "feature.mjs"), "// the answer\nconsole.log(String(6 * 7));\n");
