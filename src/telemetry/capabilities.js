@@ -121,6 +121,9 @@ export function cpuPolicyReason(nav = globalThis.navigator, { allowIPhoneGPU = f
     const ua = String(nav.userAgent || "");
     if ((nav.platform === "MacIntel" && nav.maxTouchPoints > 1) || /iPad/.test(ua)) return "ipad";
     if (/Android|iPhone|iPod/.test(ua) && !(allowIPhoneGPU && /iPhone/.test(ua))) return "mobile";
+    // fp32 Kokoro on Mesa Vulkan GPUs (Asahi M1, RADV RX 580) speaks an
+    // unintelligible buzz. SwiftShader and WASM give the right waveform.
+    if (/Linux|X11|CrOS/.test(String(nav.platform || "") + " " + ua)) return "linux";
     return undefined;
   });
 }
