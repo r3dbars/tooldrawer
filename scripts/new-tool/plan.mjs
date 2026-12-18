@@ -82,7 +82,7 @@ export function plan(o) {
 `, "guide entry");
     add("src/examples.js", "after", "  ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),\n",
       `  ${q(o.id)}: ${q(o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
-    add("src/worker/index.js", "before", "];\n\nconst TOOLS = [",
+    add("src/worker/index.js", "before", "];\n\nconst directoryUri = ",
       `  // ${todo}: say what the person gets, that files are chosen locally, and when to use a sibling tool instead.
   drawerTool(${q(o.snake)}, ${q(o.does + " Choose a file locally, review the result and save it.")}${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
 `, "MCP drawer tool");
