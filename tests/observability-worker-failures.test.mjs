@@ -149,9 +149,18 @@ test("an MCP request from the audit connector reports a failure in the Sentry au
   const { default: worker } = await import("../src/worker/index.js");
   const c = ctx();
   const env = releaseEnv();
-  // A JSON null body makes the MCP handler throw after parsing (an existing bug, kept here as a known failure).
+  // A JSON null body is an invalid request, answered as JSON-RPC, not a crash.
+  const nullBody = await worker.fetch(new Request(SITE + "/mcp?td_probe=audit", { method: "POST", headers: { "content-type": "application/json" },
+    body: "null" }), env, c);
+  assert.equal(nullBody.status, 200);
+  assert.equal((await nullBody.json()).error.code, -32600);
+  const batchNull = await worker.fetch(new Request(SITE + "/mcp?td_probe=audit", { method: "POST", headers: { "content-type": "application/json" },
+    body: "[null]" }), env, c);
+  assert.equal(batchNull.status, 200);
+  // A real handler failure still reaches Sentry in the audit environment.
   const request = new Request(SITE + "/mcp?td_probe=audit", { method: "POST", headers: { "content-type": "application/json" },
-    body: "null" });
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+  request.json = async () => { const x = { jsonrpc: "2.0", id: 1 }; Object.defineProperty(x, "method", { get() { throw new TypeError("boom"); } }); return x; };
   await assert.rejects(worker.fetch(request, env, c), TypeError);
   await c.settle();
   const items = sent.filter(isSentry).map((b) => envelope(b.body).item);

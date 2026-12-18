@@ -25,6 +25,7 @@ import { exportQuery } from "./analytics/export.mjs";
 import { MAX_EVENTS } from "./analytics/handoffs.mjs";
 import { funnelQuery, MAX_ROWS as FUNNEL_MAX_ROWS } from "./analytics/funnel.mjs";
 import { sessionsQuery, cfQuery, MAX_ROWS as SESSIONS_MAX_ROWS } from "./analytics/sessions.mjs";
+import { diagnosticsQuery, MAX_ROWS as DIAGNOSTICS_MAX_ROWS } from "./analytics/diagnostics-summary.mjs";
 
 export const OUT_DIR = "dist/telemetry";
 export const PAGE_SIZE = 10000;
@@ -45,6 +46,11 @@ export const DATASETS = {
     reader: "npm run analytics:report -- <file> [baseline]" },
   "agent-baseline": { source: "posthog", paged: true, previous: true, max: MAX_EVENTS, lag: 7 * DAY,
     reader: "npm run analytics:report -- <current> <file>" },
+  // Error, model-load and panel aggregates for the same two windows (scripts/analytics/diagnostics-summary.mjs).
+  "diagnostics-current": { source: "posthog", sql: () => diagnosticsQuery(false), limit: DIAGNOSTICS_MAX_ROWS + 1, max: DIAGNOSTICS_MAX_ROWS,
+    window: () => ({ days: 7 }), time: null, reader: "npm run analytics:report -- <current> [baseline] --diagnostics <file> [baseline]" },
+  "diagnostics-baseline": { source: "posthog", sql: () => diagnosticsQuery(true), limit: DIAGNOSTICS_MAX_ROWS + 1, max: DIAGNOSTICS_MAX_ROWS,
+    window: () => ({ days: 7, offset_days: 7 }), time: null, reader: "npm run analytics:report -- <current> [baseline] --diagnostics <current> <file>" },
   funnel: { source: "posthog", sql: o => funnelQuery({ days: o.days ?? 7 }), limit: FUNNEL_MAX_ROWS, max: FUNNEL_MAX_ROWS - 1,
     window: o => ({ days: o.days ?? 7 }), time: null, reader: "npm run report:funnel -- <file>" },
   sessions: { source: "posthog", sql: o => sessionsQuery({ since: o.since ?? "24h" }), limit: SESSIONS_MAX_ROWS + 1, max: SESSIONS_MAX_ROWS,

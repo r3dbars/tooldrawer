@@ -959,6 +959,8 @@ function buildSentryErrorBody(dsn, e, environment, release) {
 function sentryWorthy(e) {
   const ev = e.event;
   if (ev === "issue" || ev === "error") return true;
+  // A run the next load found unfinished: the closest signal to a tab killed for memory.
+  if (ev === "run_interrupted") return true;
   if (ev === "model_load" || ev === "control" || ev === "panel") return false;
   const act = e.action;
   return act === "failed" || act === "timeout" || act === "blocked";

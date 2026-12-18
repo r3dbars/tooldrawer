@@ -1663,11 +1663,19 @@ async function route(request, env, ctx) {
           if (metricsOn) observeRpc(env, request, { method: "parse_error" }, response, 0, getHostHint());
           return response;
         }
+        // JSON-RPC needs an object or a batch array; a bare null, number or string is an invalid request.
+        const invalid = m => m === null || typeof m !== "object";
+        if (invalid(body)) {
+          const response = jsonRpcError(null, -32600, "Invalid Request");
+          if (metricsOn) observeRpc(env, request, { method: "invalid_request" }, response, 0, getHostHint());
+          return response;
+        }
         const focused = pathname === "/mcp/claude";
         const analytics = env?.MCP_POSTHOG === "on"
           ? await mcpAnalytics(env, ctx, request, body, focused ? directoryTools : TOOLS, SERVER_INFO, getHostHint())
           : undefined;
         async function measured(message, batch = false) {
+          if (invalid(message)) return jsonRpcError(null, -32600, "Invalid Request");
           const start = metricsOn || analytics ? Date.now() : 0;
           const callId = analytics && crypto.randomUUID();
           let response;
