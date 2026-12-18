@@ -405,7 +405,9 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
   let code = EXIT.done;
   try {
     // 1. Reap what earlier runs left behind.
-    summary.reaped = { slots: reapStale({ home, maxGoneMin: 30 }), runs: reapRuns({ root, home, ledger, now, log: say }), auto_runs: reapAutoRuns({ home, now }) };
+    // Runs first: a dead fixer's own slot is freed at once, before the 30 minute rule looks at it.
+    const runs = reapRuns({ root, home, ledger, now, log: say });
+    summary.reaped = { slots: reapStale({ home, maxGoneMin: 30 }), runs, auto_runs: reapAutoRuns({ home, now }) };
     if (lock.stale) say("replaced a stale auto.lock");
     for (const s of summary.reaped.slots) say(`freed slot-${s.slot}: ${s.reason}`);
     save();
