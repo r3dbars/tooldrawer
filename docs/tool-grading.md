@@ -7,7 +7,8 @@ npm run tools:grade                          # /mcp, /mcp/claude and the local s
 npm run tools:grade -- --server local -v     # one server, with the reason for every lost point
 npm run tools:grade -- --url https://tooldrawer.app/mcp   # a live endpoint
 npm run tools:grade -- --check               # exit 1 below 4.5 or on any overlap
-npm run tools:grade -- --judge               # also ask claude -p (heavy job: take a slot first)
+npm run tools:grade -- --judge               # also ask claude -p, median of 3 runs (heavy job: take a slot first)
+npm run tools:grade -- --judge --offline     # report the cached judge runs only, with no new calls
 ```
 
 The bar: **every tool scores at least 4.5 of 5, and every near-sibling pair is told apart on both sides.** [tests/tool-grade.test.mjs](../tests/tool-grade.test.mjs) holds both hosted endpoints to it in `npm run check`. `packages/tooldrawer/test/mcp-quality.test.mjs` holds the local server to it.
@@ -184,7 +185,9 @@ Overlapping pairs before (4): ocr/redact, transcribe/clean_audio, convert_image/
 
 ## The judge
 
-`--judge` sends each tool to `claude -p` with the spec's tool prompt and user template, verbatim, and the server list to its coherence prompt. The prompts are fetched from the spec repository at the pinned commit and cached in `dist/tool-grade/`. Answers are cached by definition hash in `dist/tool-grade/judge/<model>/`, so a rerun only asks about tools whose text changed. Each `claude -p` call is a heavy job: take a slot first. The judge runs outside the repo so project instructions do not reach it. The default model is `sonnet`; pass `--model` to change it, and recalibrate if you do.
+`--judge` sends each tool to `claude -p` with the spec's tool prompt and user template, verbatim, and the server list to its coherence prompt. The prompts are fetched from the spec repository at the pinned commit and cached in `dist/tool-grade/`. Answers are cached by definition hash in `dist/tool-grade/judge/<model>/`, so a rerun only asks about tools whose text changed. The hash covers the name, title, description, input and output schemas and annotations.
+
+One judge run moves an unchanged tool by 0.12 on average and up to 0.3, and many tools sit right at 4.45, which rounds to 4.5. So a tool's judge score is the **median of 3 independent runs** (`--runs`). The table shows each run, and the summary line gives the mean and largest spread. The median run's dimension scores and reasons are the ones shown with `-v`. Run 1 keeps the earlier cache name, so older answers still count as one run. Each `claude -p` call is a heavy job: take a slot first. The judge runs outside the repo so project instructions do not reach it. The default model is `sonnet`; pass `--model` to change it, and recalibrate if you do.
 
 ## What the rules cannot see
 

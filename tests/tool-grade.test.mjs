@@ -72,3 +72,15 @@ for (const endpoint of ["/mcp", "/mcp/claude"]) {
     assert.deepEqual(overlaps, [], "near siblings not told apart");
   });
 }
+
+test("the judge scores a tool as the median of its runs and records the spread", async () => {
+  const { medianRun } = await import("../scripts/tool-grade/judge.mjs");
+  const run = (tdqs, flag = false) => ({ name: "clip", tdqs, scores: { purpose_clarity: Math.round(tdqs) }, annotation_contradiction: flag });
+  const three = medianRun([run(4.6), run(4.2), run(4.5, true)]);
+  assert.equal(three.tdqs, 4.5);
+  assert.deepEqual(three.runs, [4.6, 4.2, 4.5]);
+  assert.equal(three.spread, 0.4);
+  assert.equal(three.annotation_contradiction, false, "one run of three is not a majority");
+  // With only two cached runs the lower one counts, so a partial run never flatters.
+  assert.equal(medianRun([run(4.6), run(4.4)]).tdqs, 4.4);
+});
