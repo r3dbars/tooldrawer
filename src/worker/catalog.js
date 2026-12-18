@@ -1,4 +1,5 @@
 import { workflowIntent } from "../tools/workflow-intent.js";
+import { searchBoundary } from "../tools/search-boundary.js";
 import { tagline } from "../tagline.js";
 import { DRAWERS } from "../tools/drawers.js";
 // ToolDrawer brand and tool catalog.
@@ -197,7 +198,7 @@ function outcomeScore(id, phrase) {
   // Disambiguate by medium. "Transcribe" can refer to a scan, and
   // "transcript" may be how to find a clip rather than the desired result.
   // Editing pauses takes precedence over the generic request to trim a clip.
-  if (id === "clean-audio" && /\b(?:shorten|trim|reduce|remove|cut|tighten) (?:\w+ ){0,3}(?:pauses?|silences?|gaps?|dead air)\b/.test(phrase)) return 30;
+  if (id === "clean-audio" && /\b(?:shorten|shrink|trim|reduce|remove|cut|tighten) (?:\w+ ){0,3}(?:pauses?|silences?|gaps?|dead air)\b/.test(phrase)) return 30;
   if ((id === "extract" || id === "transcribe") && /\b(?:check|verify|confirm|compare) (?:\w+ ){0,3}(?:quotes?|quotations?)\b/.test(phrase)) {
     if (id === "extract" && /\b(?:documents?|pdfs?|scans?|scanned|screenshots?|images?|photos?|pages?)\b/.test(phrase)) return 22;
     if (id === "transcribe" && /\b(?:transcripts?|transcription|audio|recordings?|interviews?|meetings?|video|voice memo)\b/.test(phrase)) return 22;
@@ -294,6 +295,15 @@ export function searchCatalog(query, scope) {
   // An exact MCP name identifies one drawer, even when its words match other tools.
   const direct = available.find((entry) => entry.mcpToolName === phrase || entry.name.toLowerCase() === phrase);
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [] };
+
+  // A job no tool can finish, such as PDF to Word, gets an honest answer
+  // rather than tools that only share a word with it.
+  const boundary = searchBoundary(raw);
+  if (boundary) {
+    const allowed = new Set(available.map((entry) => entry.id));
+    boundary.instead = boundary.instead.filter((id) => allowed.has(id));
+    return { ...base, liveMatches: [], upcomingMatches: [], boundary };
+  }
 
   const tokens = [...new Set(tokenize(expandPhrases(raw)))].map((token) => ({ token, root: stem(token) }));
   // Blank, or only filler words like "tools" or "what do you have": show the whole drawer.

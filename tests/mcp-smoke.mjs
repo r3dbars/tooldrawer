@@ -616,6 +616,17 @@ assert(
 );
 console.log("tools/call find_tool(background) OK:", findBgPayload.readyNow.map((t) => t.id).join(", "));
 
+// A job no tool can finish lists no ready tool, says so and offers only a related tool.
+const findWord = await rpc("tools/call", { name: "find_tool", arguments: { query: "convert a PDF to Word" } }, 10);
+assertTextOnly(findWord, "find_tool(pdf to word)");
+const findWordPayload = parseToolText(findWord, "find_tool(pdf to word)");
+deepStrictEqual(findWordPayload.readyNow, [], "find_tool(pdf to word) must not list loose matches");
+assert(findWordPayload.unsupported === "word-file", `find_tool(pdf to word) unsupported: ${findWordPayload.unsupported}`);
+deepStrictEqual(findWordPayload.instead.map((t) => t.id), ["extract"], "find_tool(pdf to word) instead");
+assert(findWordPayload.instead[0].webUrl === `${ORIGIN}/extract`, "find_tool(pdf to word) instead webUrl");
+assert(/can't make Word files/.test(findWordPayload.note), `find_tool(pdf to word) note: ${findWordPayload.note}`);
+console.log("tools/call find_tool(pdf to word) OK: unsupported, instead", findWordPayload.instead.map((t) => t.id).join(", "));
+
 const findAll = await rpc("tools/call", { name: "find_tool", arguments: {} }, 11);
 const findAllPayload = parseToolText(findAll, "find_tool()");
 assertTextOnly(findAll, "find_tool()");

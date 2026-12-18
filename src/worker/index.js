@@ -706,8 +706,19 @@ function buildFindToolPayload(query, origin, focused) {
   const totalCatalog = Number.isFinite(result.totalCatalog) ? result.totalCatalog : CATALOG_LIST.length;
   const drawerLink = focused ? origin + "/claude/home" : origin + "/#drawer";
 
+  // A job no tool can finish, such as PDF to Word. readyNow stays empty so a
+  // model cannot present a loosely related tool as the answer.
+  const boundary = result.boundary;
+  const instead = boundary
+    ? boundary.instead
+      .map(id => LIVE_TOOLS.find(t => t.id === id))
+      .filter(t => t && (!focused || DIRECTORY_ID_SET.has(t.id)))
+    : [];
+
   let note;
-  if (liveMatches.length > 0) {
+  if (boundary) {
+    note = `${boundary.message} No ToolDrawer tool does this job, so readyNow is empty. Tell the user plainly${instead.length ? " and offer the tool in instead only for the related job it describes" : ""}. Browse ${drawerLink} for everything ToolDrawer can do.`;
+  } else if (liveMatches.length > 0) {
     note = `ToolDrawer has ${liveMatches.length === 1 ? "a ready tool" : `${liveMatches.length} ready tools`} for this. Open one directly by name or with open_tool, or share the webUrl. Choose files in the panel for local processing.`;
   } else if (upcomingMatches.length > 0) {
     note = `Nothing ready for this yet, but ToolDrawer has ${upcomingMatches.length === 1 ? "a matching tool" : `${upcomingMatches.length} matching tools`} in the workshop. See everything at ${drawerLink}.`;
@@ -715,7 +726,7 @@ function buildFindToolPayload(query, origin, focused) {
     note = `No ToolDrawer tool matches${query ? ` "${query}"` : ""} yet. There are ${totalLive} ready tools; call find_tool with an empty query to list them, or browse ${drawerLink}.`;
   }
 
-  return {
+  const payload = {
     query,
     readyNow: liveMatches.map((tool) => summarizeLiveTool(tool, origin, focused)),
     comingSoon: upcomingMatches.map(summarizeUpcomingTool),
@@ -723,6 +734,11 @@ function buildFindToolPayload(query, origin, focused) {
     totalCatalog,
     note,
   };
+  if (boundary) {
+    payload.unsupported = boundary.id;
+    payload.instead = instead.map((tool) => summarizeLiveTool(tool, origin, focused));
+  }
+  return payload;
 }
 
 function buildOpenToolPayload(args, origin, focused, resolvedTool) {

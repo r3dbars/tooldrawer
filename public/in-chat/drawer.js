@@ -131,7 +131,10 @@ export function matchTool(tools, text) {
   const q = String(text || '').slice(0, 200).replace(TAIL, ' ').replace(LEAD, '').replace(/\s+/g, ' ').trim();
   const ws = [...new Set(words(q))].slice(0, 8);
   if (!ws.length) return null;
-  const direct = rank(tools, q)[0];
+  const whole = rank(tools, q);
+  // A job no tool can finish (PDF to Word) opens nothing, even if one word matches a tool.
+  if (whole.boundary) return null;
+  const direct = whole[0];
   if (direct && ws.some((w) => owns(direct, w))) return direct;
   for (let n = ws.length; n > 0; n--) {
     for (let k = 0; k + n <= ws.length; k++) {
@@ -241,7 +244,10 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
   function apply(value, user, slide = true) {
     const q = value.trim();
     // A longer request that no tool matches in full still lights up to three suggestions.
-    const found = q ? rank(tools, q, { suggest: true }) : tools;
+    const ranked = q ? rank(tools, q, { suggest: true }) : tools;
+    // A job no tool can finish lights up only a related tool, and says why.
+    const limit = ranked.boundary;
+    const found = limit ? tools.filter((t) => limit.instead.includes(t.id)) : ranked;
     const hit = new Set(found);
     const next = q ? [...found, ...tools.filter((t) => !hit.has(t))] : tools.slice();
     hits = found.length;
@@ -253,7 +259,7 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
       b.classList.toggle('is-top', !!q && i === 0 && hits > 0);
     });
     count.textContent = !tools.length ? 'Loading tools…' : !q ? tools.length + ' tools'
-      : hits === 0 ? 'No matches' : found.suggested ? (hits === 1 ? '1 suggestion' : hits + ' suggestions')
+      : limit ? 'No tool for this' : hits === 0 ? 'No matches' : found.suggested ? (hits === 1 ? '1 suggestion' : hits + ' suggestions')
       : hits === 1 ? '1 match' : hits + ' matches';
     const pressed = q.toLowerCase();
     for (const c of chips) c.setAttribute('aria-pressed', String(c.dataset.q === pressed));
@@ -263,7 +269,7 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
     if (user) {
       clearTimeout(announceT);
       announceT = setTimeout(() => {
-        status.textContent = !q ? tools.length + ' tools' : hits ? count.textContent + '. ' + next[0].name + ' first.' : 'No matching tools. Try “audio” or “photo”.';
+        status.textContent = !q ? tools.length + ' tools' : limit ? limit.message : hits ? count.textContent + '. ' + next[0].name + ' first.' : 'No matching tools. Try “audio” or “photo”.';
       }, 450);
     }
   }

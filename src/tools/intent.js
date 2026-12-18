@@ -6,7 +6,7 @@ export function intentFor(query) {
   const page = has("pdf|scan(ned)?|screenshot|image|photo|picture|printed|document|jpe?g|png");
   const audio = has("audio|speech|video|recording|meeting|interview|voice|voicemail|podcast|mp[34]|m4a|wav|webm|mov");
   const book = has("pdf|(e|text)?book|article|markdown|chapters?");
-  const clean = has("silence removal|denoise|noise|noisy|hiss|hum|buzz|chatter|static|clean (up )?(audio|.*recording)|(trim|cut|shorten|remove|reduce|tighten).*?(pauses?|silence|gaps?|dead air)");
+  const clean = has("silence removal|denoise|noise|noisy|hiss|hum|buzz|chatter|static|clean (up )?(audio|.*recording|.*voice (memo|note)|.*memo)|(trim|cut|shorten|remove|reduce|tighten).*?(pauses?|silence|gaps?|dead air)");
   const read = has("aloud|out loud|listen to(?! .*(recording|meeting|memo|audio|video|article .*pasted))|narrate|narrators?|read .*to me|(in)?to speech");
   const text = has("spoken words|(in)?to (plain )?te?xt|write down|type out|transcribe|(check|verify|confirm).*quotes?");
   // A request to listen to a draft differs from turning speech into a draft.

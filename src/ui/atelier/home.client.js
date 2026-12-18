@@ -491,8 +491,12 @@ input.addEventListener("blur", reportSearch);
 input.addEventListener("keydown", e => { if (e.key === "Enter") reportSearch(); });
 function displayResults() {
   current = 0;
-  const list = rank(tools, input.value, { suggest: true });
-  hint.hidden = !list.suggested;
+  const found = rank(tools, input.value, { suggest: true });
+  // A job no tool can finish says so, then offers any related tool.
+  const limit = found.boundary;
+  const list = limit ? tools.filter(t => limit.instead.includes(t.id)) : found;
+  hint.textContent = limit ? limit.message : "Suggested tools";
+  hint.hidden = !limit && !list.suggested;
   results.replaceChildren(
     ...list.map((tool) => {
       const link = document.createElement("a");
@@ -507,13 +511,13 @@ function displayResults() {
       return link;
     }),
   );
-  if (!list.length) results.textContent = "No matching tools. Try “audio” or “image”.";
+  if (!list.length && !limit) results.textContent = "No matching tools. Try “audio” or “image”.";
   results.scrollTop = 0;
   highlight(0);
   say(
     !list.length
-      ? "No matching tools."
-      : `${list.suggested ? "Suggested: " : ""}${list.length} ${list.length === 1 ? "tool" : "tools"}. ${list[0].name} selected. Use the up and down arrows to choose. Press Enter to open.`,
+      ? limit?.message || "No matching tools."
+      : `${limit ? limit.message + " " : list.suggested ? "Suggested: " : ""}${list.length} ${list.length === 1 ? "tool" : "tools"}. ${list[0].name} selected. Use the up and down arrows to choose. Press Enter to open.`,
   );
 }
 function highlight(n, announce) {

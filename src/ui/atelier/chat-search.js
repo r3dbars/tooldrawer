@@ -82,8 +82,12 @@ function render() {
     ensureSearchData().then(() => { if (dialog.open) render(); });
     return;
   }
-  const list = rank(tools, input.value, { suggest: true });
-  hint.hidden = !list.suggested;
+  const found = rank(tools, input.value, { suggest: true });
+  // A job no tool can finish says so, then offers any related tool.
+  const limit = found.boundary;
+  const list = limit ? tools.filter(t => limit.instead.includes(t.id)) : found;
+  hint.textContent = limit ? limit.message : "Suggested tools";
+  hint.hidden = !limit && !list.suggested;
   results.replaceChildren(...list.map(tool => {
     const link = document.createElement("a");
     link.href = tool.path;
@@ -106,7 +110,12 @@ function render() {
   results.scrollTop = 0;
   if (list.length) {
     select(0);
-    if (list.suggested) status.textContent = "Suggested tools. " + status.textContent;
+    if (limit) status.textContent = limit.message + " " + status.textContent;
+    else if (list.suggested) status.textContent = "Suggested tools. " + status.textContent;
+  }
+  else if (limit) {
+    results.textContent = "";
+    status.textContent = limit.message;
   }
   else status.textContent = results.textContent = "No matching tools. Try “audio” or “image”.";
 }

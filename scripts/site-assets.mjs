@@ -166,7 +166,11 @@ export async function siteAssets(ui, minifyCss, appBuild, compactHtml = s => s, 
 
   return {
     body, signature, name, chat, search: await bundle("chat-search.js"),
-    rank: (await minify(read("rank.client.js").replace("export function rank", "function rank"))).code,
+    // The /tools page runs rank() as a classic script: inline its one import first.
+    rank: (await minify(
+      fs.readFileSync(path.join(root, "src/tools/search-boundary.js"), "utf8").replace("export function", "function") +
+      read("rank.client.js").replace(/^import .*$/m, "").replace("export function rank", "function rank")
+    )).code,
     client: await bundle("home.client.js"),
     pagesClient,
     pagesJsVersion,

@@ -67,25 +67,30 @@ const grid = document.getElementById('tools');
 const cards = [...grid.querySelectorAll('.tool')];
 const byId = new Map(cards.map(card => [card.dataset.tool, card]));
 const empty = document.querySelector('#empty');
+const emptyText = empty.querySelector('p');
 function filter(active) {
   const selected = active || filters.querySelector('[aria-pressed=true]');
   for (const button of buttons) button.setAttribute('aria-pressed', String(button === selected));
   const all = selected === buttons[0];
   const query = input.value.trim();
-  let order, suggested = false;
+  let order, suggested = false, limit = null;
   if (query) {
     const pool = catalog.filter(t => all || t.category === selected.textContent);
     const found = rank(pool, query, { suggest: true });
+    // A job no tool can finish says so, then shows any related tool.
+    limit = found.boundary || null;
     suggested = !!found.suggested;
-    order = found.map(t => byId.get(t.id)).filter(Boolean);
+    const shown = limit ? pool.filter(t => limit.instead.includes(t.id)) : found;
+    order = shown.map(t => byId.get(t.id)).filter(Boolean);
   } else {
     order = cards.filter(card => all || card.dataset.category === selected.textContent);
   }
   const visible = new Set(order);
   for (const card of cards) card.hidden = !visible.has(card);
   grid.append(...visible, ...cards.filter(card => !visible.has(card)));
-  empty.hidden = visible.size !== 0;
-  filters.querySelector('output').textContent = visible.size + (suggested ? ' suggested' : '') + (visible.size === 1 ? ' tool' : ' tools');
+  empty.hidden = visible.size !== 0 && !limit;
+  emptyText.textContent = limit ? limit.message : 'No matching tools.';
+  filters.querySelector('output').textContent = limit ? limit.message : visible.size + (suggested ? ' suggested' : '') + (visible.size === 1 ? ' tool' : ' tools');
 }
 for (const button of buttons) button.onclick = () => filter(button);
 input.oninput = () => filter();
