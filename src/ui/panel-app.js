@@ -1,21 +1,16 @@
 // Minimal same-origin MCP Apps client used only by website demo panels
 // (homepage chat examples and /compare-apps) talking to our own bridge.js / host.client.js.
 // External MCP hosts use directory-app.js (UI_HTML and DIRECTORY_HTML), which
-// matches the @modelcontextprotocol/ext-apps App. watchPanel below serves both clients.
+// matches the @modelcontextprotocol/ext-apps App and is the canonical bridge.
+// watchPanel below serves both clients.
+import { postTarget } from "./post-target.js";
+
 const EVENTS = {
   "ui/notifications/tool-input": "toolinput",
   "ui/notifications/tool-result": "toolresult",
   "ui/notifications/tool-cancelled": "toolcancelled",
   "ui/notifications/host-context-changed": "hostcontextchanged",
 };
-
-// Pin the host origin from its first message (the ui/initialize reply), then
-// address replies to it and ignore other origins. Opaque origins ("null", which
-// custom schemes also serialize to) cannot be addressed, so they keep "*".
-function postTarget(origin) {
-  if (typeof origin !== "string" || origin === "null") return "*";
-  try { return new URL(origin).origin === origin ? origin : "*"; } catch { return "*"; }
-}
 
 export class App {
   constructor(appInfo, appCapabilities = {}, options = { autoResize: true }) {
