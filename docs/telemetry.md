@@ -23,6 +23,8 @@ To bootstrap or rotate the Worker secrets with a release, set `TOOLDRAWER_SECRET
 
 The release tests use `X-ToolDrawer-Probe: smoke` to suppress MCP and discovery writes. Synthetic end-to-end probes use `X-ToolDrawer-Probe: audit`. These appear as `release=local` with `audit_release` set to the deployed commit in PostHog, as `audit-<commit>` in Cloudflare and in the Sentry `audit` environment. These labels are reporting hints, not authentication. Exclude them when measuring adoption.
 
+A report sent as a page closes can lose the probe header. So the collector tells an audit page with an `X-ToolDrawer-Probe: audit` reply header, and the page then adds `probe: "audit"` to every later event, including the batch sent on `pagehide`. A website probe can also open any page with `?td_probe=audit` to mark the tab from its first report; `?td_probe=0` clears it. The mark lives in memory and, on the website, in `sessionStorage` for that tab only. The collector treats a batch with the mark like the header and removes the field before validation, so it never reaches PostHog. It can only move reports out of adoption counts.
+
 ### Reporting levels
 
 There are two levels. **Basic** diagnostics are on by default. **Detailed** reports are opt-in. The contract for basic lives in [src/telemetry/basic.js](../src/telemetry/basic.js). The client sends only those events and fields with `basic: true`. The collector enforces the same list on its own.
@@ -60,7 +62,7 @@ The client also drops any string field that is not a short fixed label (`^[a-z0-
 
 ## Native MCP Analytics
 
-Open [MCP Analytics](https://us.posthog.com/project/817129/mcp-analytics), [MCP activity](https://us.posthog.com/project/817129/dashboard/2505016) or [usage and reliability](https://us.posthog.com/project/817129/dashboard/2504998). The dashboards exclude local releases. Native views can include development probes. Filter out `release = local` before reporting adoption.
+Start with [ToolDrawer — what people do](https://us.posthog.com/project/817129/dashboard/2524164): time to first value by tool, client and device, Text to Speech first words and gaps, runs by tool, MCP calls by client and tool, and errors by stage. Open [MCP Analytics](https://us.posthog.com/project/817129/mcp-analytics), [MCP activity](https://us.posthog.com/project/817129/dashboard/2505016) or [usage and reliability](https://us.posthog.com/project/817129/dashboard/2504998). The dashboards exclude local releases, audit probes and debug browsers. Native views can include development probes. Filter out `release = local` before reporting adoption.
 
 [The Worker adapter](../src/worker/mcp-analytics.js) emits the [PostHog MCP event format](https://posthog.com/docs/mcp-analytics/events) directly for the custom JSON-RPC handler. It sends eligible calls in groups of up to 50 events per PostHog request, including subsequent groups in a large MCP batch. Attach only one producer to avoid duplicates.
 
@@ -76,7 +78,7 @@ Open [MCP Analytics](https://us.posthog.com/project/817129/mcp-analytics), [MCP 
 
 The result of a call is in `outcome`, not `status`. No MCP event has a `status` property, so `properties.status` reads null. `outcome` holds the raw result (`panel_offered`, `matches`, `no_matches`, `not_found`, `ok` or a JSON-RPC code such as `-32602`). `outcome_category` groups it, `$mcp_is_error` is PostHog's failure flag and `http_status` is the HTTP reply. Browser `td_*` events use `status` for an HTTP status number, so the MCP events keep a separate name.
 
-PostHog typed `requested_protocol` as DateTime because its values look like dates. HogQL then returns `2025-06-18 00:00:00` for a version and null for `other` and `none`. Set the property type to String in PostHog's data management to read every value.
+PostHog typed `requested_protocol` as DateTime because its values look like dates. HogQL then returns `2025-06-18 00:00:00` for a version and null for `other` and `none`. The property type was set to String on 2026-12-17, so every value now reads as text. If a new date-like property appears, set it in Data management → Properties, or with `PATCH /api/projects/817129/property_definitions/<id>/` and `{"property_type":"String"}`.
 
 Every `$mcp_*` event also carries:
 
@@ -599,10 +601,19 @@ For a daily review, count distinct observed starts by release, tool, surface, so
 
 ## Dashboards
 
-All definitions are offline. Running a script prints them. Nothing is created in PostHog until someone replays them through the PostHog connector. On the chosen project, search for the dashboard first. Validate each query with the connector's `query-trends` before creating or updating insights. Attach each new insight to the returned dashboard ID and read the dashboard back. An empty chart before launch is expected.
+The scripts below define every chart offline. Running one prints its definitions. [posthog-publish.mjs](../scripts/posthog-publish.mjs) saves them all:
+
+* `node scripts/posthog-publish.mjs` lists each dashboard and its charts with no network.
+* `POSTHOG_PERSONAL_API_KEY="$(security find-generic-password -s posthog-personal-api-key -w)" node scripts/posthog-publish.mjs --check` runs every query against project 817129 and reports which charts would be created or updated and which have data. It writes nothing.
+* The same with `--apply` creates or updates each chart and dashboard by name, attaches it to its dashboards without removing others, and orders the top dashboard. A second run reports every chart unchanged. Nothing is deleted. A chart whose query fails is skipped.
+
+The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones. An empty chart before launch is expected.
+
+Adoption charts exclude `release = local`, any `audit_release` and `debug = true` ([posthog-scope.mjs](../scripts/posthog-scope.mjs)). The health tables, the top dashboard and the Voice charts also exclude known QA windows.
 
 | Script | What it defines |
 | --- | --- |
+| `node scripts/people-dashboard.mjs` | The top dashboard, [ToolDrawer — what people do](https://us.posthog.com/project/817129/dashboard/2524164): two new tables (runs started, finished and failed by tool; MCP calls by client and tool) plus nine charts shared with the dashboards below. |
 | `node scripts/telemetry-dashboard.mjs` | 35 product trend tiles. New since this change: errors by stage, reason and host app; model load failures; model fallbacks by GPU vendor; panel handshakes; panel mode; controls used; time to first value p50 and p90 by tool, client and device class; Text to Speech first sound and first words ready p50 and p90 by client; gaps per streamed run; longest gap p90 by client. |
 | `node scripts/mcp-dashboard.mjs` | 21 MCP tiles, adding errors by reason and outcome categories. |
 | `node scripts/app-health.mjs` | 19 HogQL tables: 6 health, 7 diagnostics and 6 time-to-first-value. |
@@ -621,7 +632,7 @@ The diagnostics tables (last 7 or 30 days):
 
 The time-to-first-value tables are: by tool and stage; by client (host app × input kind); by device class (device class × platform × backend); Text to Speech time to first words by client; gaps while streaming; and the longest gap distribution. Each shows inputs, p50 and p90, warm p50, cold p50 and p90, and cold-from-cache counts where they apply. The baseline figures above are in their descriptions.
 
-All tables exclude `release = 'local'`, audit releases and known QA windows. Booleans are compared as text so typed and string values both match. The HogQL functions used (`quantileIf`, `arrayMax`, `indexOf`, `multiIf`, `nullIf`, `argMax`) have not been checked against the live project yet.
+All tables exclude `release = 'local'`, audit releases and known QA windows. Booleans are compared as text so typed and string values both match. Every query ran without error against the live project on 2026-12-17.
 
 ## What did someone do with an audio tool?
 
@@ -726,7 +737,7 @@ Ticketed cards send batches to `/api/panel-events` as plain-text POSTs to avoid 
 
 The local check constructs both vendor requests in workerd with synthetic credentials and no vendor calls. Run `npm run check` and `npm run qa -- --grep @telemetry`. The Worker smoke exercises real routing against an in-memory sink. Browser tests intercept reports locally, verify the web and panel choices separately, reject private canaries and check non-silent WAV output. They do not establish that an authenticated host permits network access.
 
-The collector accepts at most eight events in 8 KiB, validates IDs, enums, types and numeric limits, and applies a rate limit. Eight detailed `td_error` events with a full `err_msg` and every device field fit under 8 KiB. The client omits credentials and referrers. The rate limiter uses the connecting IP as a transient key. It is excluded from event payloads. Origin checks and rate limits reduce noise but cannot authenticate public telemetry. Website basic reports get the same same-origin, content-type, size and rate checks as detailed ones. A 202 acknowledges at least one accepted event. X-Accepted-Events reports how many passed validation. A bad item is discarded without dropping its valid neighbors. Delivery is best effort with no persistent queue. Offline clients, closing tabs, throttling, blockers and vendor outages can drop reports. `td_collector_rejects` counts what the collector refused.
+The collector accepts at most eight events in 8 KiB, validates IDs, enums, types and numeric limits, and applies a rate limit. Eight detailed `td_error` events with a full `err_msg` and every device field fit under 8 KiB. The client omits credentials and referrers. Two rate limits apply. `EVENT_IP_LIMIT` allows 300 requests a minute from one connecting IP. `EVENT_LIMIT` then allows 120 a minute for each visit at that IP, so busy pages and many cards behind one address keep their own budgets. Rotating visit IDs still stops at the address cap. Without `EVENT_IP_LIMIT`, `EVENT_LIMIT` keys on the IP alone. The IP is a transient key and is excluded from event payloads. The client sends up to eight events a request and retries a 429 after 1.5 seconds and again after 15 to 20 seconds. Origin checks and rate limits reduce noise but cannot authenticate public telemetry. Website basic reports get the same same-origin, content-type, size and rate checks as detailed ones. A 202 acknowledges at least one accepted event. X-Accepted-Events reports how many passed validation. A bad item is discarded without dropping its valid neighbors. Delivery is best effort with no persistent queue. Offline clients, closing tabs, throttling, blockers and vendor outages can drop reports. `td_collector_rejects` counts what the collector refused.
 
 Client budgets per view:
 

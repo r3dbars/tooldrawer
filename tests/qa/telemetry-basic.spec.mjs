@@ -89,3 +89,38 @@ test("@telemetry @transcribe a blocked model download reports the failed load an
   expect(sent).not.toMatch(/https?:|jsdelivr|huggingface/);
   await test.info().attach("basic-web-failure-events.json", { body: JSON.stringify(all, null, 1), contentType: "application/json" });
 });
+
+test("@telemetry an audit page marks the reports it sends while closing and on later pages in the tab", async ({ page }) => {
+  // The Worker answers a request that carried the probe header like this.
+  const bodies = [];
+  await page.route("**/api/events", async route => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      intercepted.add(req);
+      bodies.push(req.postData() || "");
+    }
+    await route.fulfill({ status: 202, headers: { "X-ToolDrawer-Probe": "audit", "Access-Control-Expose-Headers": "X-Accepted-Events, X-ToolDrawer-Probe" } });
+  });
+  const events = () => bodies.flatMap(b => JSON.parse(b));
+  await page.goto("/");
+  await expect.poll(() => events().some(e => e.event === "page_viewed"), { timeout: 15_000 }).toBe(true);
+  const first = events().length;
+  expect(events().every(e => e.probe === undefined)).toBe(true);
+  await expect.poll(() => page.evaluate(() => sessionStorage.getItem("td-probe"))).toBe("audit");
+  // The close path: pagehide queues the exit report and sends it with keepalive.
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect.poll(() => events().slice(first).find(e => e.event === "lifecycle" && e.action === "exit")?.probe, { timeout: 15_000 }).toBe("audit");
+  await page.goto("/voice");
+  await expect.poll(() => events().slice(first).some(e => e.event === "page_viewed"), { timeout: 15_000 }).toBe(true);
+  const later = events().slice(first);
+  for (const e of later) {
+    expect(e.probe, e.event + "/" + e.action).toBe("audit");
+    const { probe, ...rest } = e;
+    expect(validEvent(rest), JSON.stringify(e)).toBe(true);
+  }
+  // A fresh tab starts unmarked unless the address says otherwise.
+  const fresh = await page.context().newPage();
+  await fresh.goto("/voice?td_probe=audit");
+  await expect.poll(() => fresh.evaluate(() => sessionStorage.getItem("td-probe"))).toBe("audit");
+  await fresh.close();
+});

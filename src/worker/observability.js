@@ -1453,10 +1453,13 @@ export async function collect(request, env, ctx, card = false) {
   if (card ? !/^text\/plain(?:;\s*charset=utf-8)?$/i.test(type) : type !== "application/json")
     return reject(env, ctx, card, "type", 415, headers);
   if (!env.EVENT_LIMIT && env.RELEASE_SHA) return reject(env, ctx, card, "config", 503, headers);
-  if (
-    env.EVENT_LIMIT &&
-    !(await env.EVENT_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") || "local" })).success
-  )
+  // Two limits. EVENT_IP_LIMIT caps everything from one address. EVENT_LIMIT then
+  // gives each page or card (visit) its own budget at that address, so a busy tab
+  // or many cards behind one address do not use up each other's reports. Without
+  // the address cap, EVENT_LIMIT keys on the address alone, as before.
+  const ip = request.headers.get("CF-Connecting-IP") || "local";
+  const perVisit = !!(env.EVENT_LIMIT && env.EVENT_IP_LIMIT);
+  if (env.EVENT_LIMIT && !(await (perVisit ? env.EVENT_IP_LIMIT : env.EVENT_LIMIT).limit({ key: ip })).success)
     return reject(env, ctx, card, "rate", 429, headers);
   if (!request.body) return reject(env, ctx, card, "schema", 400, headers);
   const reader = request.body.getReader();
@@ -1501,6 +1504,20 @@ export async function collect(request, env, ctx, card = false) {
     if (card && !ticket) return reject(env, ctx, card, "ticket", 403, headers);
     const events = card ? payload.events : payload;
     if (!Array.isArray(events) || !events.length || events.length > 8) return reject(env, ctx, card, "schema", 400, headers);
+    if (perVisit) {
+      const visit = isUuidV4(events[0]?.visit) ? events[0].visit : "none";
+      if (!(await env.EVENT_LIMIT.limit({ key: ip + "|" + visit })).success) return reject(env, ctx, card, "rate", 429, headers);
+    }
+    // A page that learned it is an audit probe marks its events, because a report
+    // sent while the page closes can lose the probe header. Like the header, the
+    // mark only moves reports out of adoption counts. It is never forwarded.
+    let audit = false;
+    for (const e of events)
+      if (e && typeof e === "object" && Object.hasOwn(e, "probe")) {
+        if (e.probe === "audit") audit = true;
+        delete e.probe;
+      }
+    if (audit && !env.PROBE) env = Object.assign(Object.create(env), { PROBE: "audit" });
     const accepted = [];
     let stripped = 0, basicStripped = 0;
     for (let i = 0; i < events.length; i++) {
@@ -1531,6 +1548,11 @@ export async function collect(request, env, ctx, card = false) {
     if (!accepted.length) return reject(env, ctx, card, "schema", 400, headers);
     headers["Access-Control-Expose-Headers"] = "X-Accepted-Events";
     headers["X-Accepted-Events"] = String(accepted.length);
+    // Tell an audit page so it can mark the reports it sends while closing.
+    if (env.PROBE === "audit") {
+      headers["Access-Control-Expose-Headers"] += ", X-ToolDrawer-Probe";
+      headers["X-ToolDrawer-Probe"] = "audit";
+    }
     ctx.waitUntil(schemaStringsSafe ? forwardTrusted(env, accepted) : forward(env, accepted));
     try {
       flushRejects(env, ctx);

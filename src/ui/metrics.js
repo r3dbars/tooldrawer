@@ -31,6 +31,14 @@ let binding, epoch, lost = 0, held, consented;
 // Per-view send budgets, error dedupe, run context and the local-only log.
 const spent = new Map(), recent = new Map(), context = {}, log = [], listeners = new Set();
 let clientName = "", debug = false;
+// Audit probes mark their reports so a page closing without the probe header
+// still stays out of adoption counts. Set by ?td_probe=audit on the website or
+// by the collector's reply to a probe request. Kept for this tab only.
+let probe = false;
+function markProbe() {
+  probe = true;
+  if (!panel) try { sessionStorage.setItem("td-probe", "audit"); } catch {}
+}
 const callLifetime = 30 * 60 * 1000;
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const detailedOn = () => localStorage.getItem(key) === "on" && localStorage.getItem(key + "-epoch") === epoch;
@@ -112,15 +120,19 @@ function flush() {
         body: JSON.stringify(ticket ? {ticket, events:batch} : batch),
         redirect: "error",
       });
-      // Retry explicit pre-ingest refusals once. An ambiguous network failure
+      // Retry explicit pre-ingest refusals. An ambiguous network failure
       // might already have reached the Worker, so never replay that batch.
       const failed = () => { if (active === visit) lost += batch.reduce((n, e) => n + 1 + (e.missing_events || 0), 0); };
       send().then(async response => {
-        if ([429,503].includes(response.status)) {
-          await new Promise(resolve => setTimeout(resolve, 1500));
+        // A refusal before ingest is safe to resend: once soon, and once more
+        // after the rate window has moved on if the collector is still busy.
+        for (const wait of [1500, 15000 + Math.random() * 5000]) {
+          if (![429,503].includes(response.status) || (wait > 1500 && response.status !== 429)) break;
+          await new Promise(resolve => setTimeout(resolve, wait));
           if (active !== visit || !consentCurrent()) return;
           response = await send();
         }
+        if (response.headers?.get("X-ToolDrawer-Probe") === "audit") markProbe();
         if (!response.ok) failed();
         else if (active === visit) {
           const n = response.headers?.get("X-Accepted-Events");
@@ -269,6 +281,7 @@ function send(event, action, data) {
       client,
       ...data,
       debug: debug || undefined,
+      probe: probe ? "audit" : undefined,
       missing_events: lost ? Math.min(10000, lost) : undefined,
       view_id: viewId, seq: ++seq,
       id: newId(),
@@ -555,6 +568,10 @@ export function startMetrics(page, embedded = false) {
     if (flag === "1") localStorage.setItem("td-debug", "1");
     else if (flag === "0") localStorage.removeItem("td-debug");
     debug = localStorage.getItem("td-debug") === "1";
+    const audit = new URLSearchParams(globalThis.location?.search || "").get("td_probe");
+    if (audit === "audit") sessionStorage.setItem("td-probe", "audit");
+    else if (audit === "0") sessionStorage.removeItem("td-probe");
+    probe = sessionStorage.getItem("td-probe") === "audit";
   } catch {}
   if (!panel) {
     // Detailed reports need opt-in. Otherwise basic diagnostics run unless

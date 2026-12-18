@@ -28,7 +28,14 @@ PANEL_ORIGINS = "https://3da28b88c7427c8a7884cee6973cfb50.claudemcpcontent.com,h
 binding = "MCP_USAGE"
 dataset = "tooldrawer_mcp"
 
+# Collector budgets: EVENT_LIMIT per page or card (visit) at one address,
+# EVENT_IP_LIMIT for everything from that address.
 [[ratelimits]]
 name = "EVENT_LIMIT"
 namespace_id = "41206"
-simple = { limit = 60, period = 60 }
+simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "EVENT_IP_LIMIT"
+namespace_id = "41207"
+simple = { limit = 300, period = 60 }
