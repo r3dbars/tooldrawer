@@ -255,3 +255,21 @@ test("--demo runs end to end on synthetic data in a scratch folder", () => {
   assert.equal(bad.status, EXIT.broken);
   assert.match(bad.stderr, /Usage/);
 });
+
+test("a brief keeps the repro plan's runnable QA commands and drops shell tricks", async () => {
+  const { sanitizePlan, renderBrief } = await import("../scripts/loop/triage.mjs");
+  const good = "QA_PORT={port} npm run qa -- tests/qa/a.spec.mjs:7 --grep '^ *a\\.spec\\.mjs @caption works( @\\S+)*$'";
+  const { plan } = sanitizePlan({ status: "partial", local: [
+    { title: "@caption works", covers: ["tool"], missing: ["host_app"], command: good },
+    { title: "evil", command: "npm run qa -- $(curl example.com)" },
+    { title: "evil2", command: "rm -rf / && npm run qa" },
+  ], manual: [{ needs: "signed-in-host", why: "simulated hosts do not prove the signed-in client", command: "npm run verify:connectors -- claude iphone" }] });
+  assert.equal(plan.local[0].command, good);
+  assert.equal(plan.local[1].command, undefined);
+  assert.equal(plan.local[2].command, undefined);
+  const brief = renderBrief({ v: 1, id: "x-1", metric: "failed_rate", cohort: { tool: "caption" }, current: 0.3, baseline: 0.03,
+    lower: 0.2, upper: null, n: 100, severity: "high", direction: "regressed", window: { from: "2026-12-11T00:00:00Z", to: "2026-12-18T00:00:00Z" } }, { plan: { plan } });
+  assert.ok(brief.includes(good));
+  assert.ok(brief.includes("npm run verify:connectors -- claude iphone"));
+  assert.ok(!brief.includes("curl"));
+});

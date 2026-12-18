@@ -134,14 +134,23 @@ export function defaultRunner({ cwd = process.cwd(), timeout = 10 * 60000 } = {}
 // ---- Repro plans: keep only labels, paths and our own commands. ----
 
 const SAFE = /^[A-Za-z0-9 _.:/=@,+#'"-]{1,200}$/;
+// Our own QA commands (repro.mjs builds them from the flow listing): npm scripts only, no shell operators.
+const COMMAND = /^(?:QA_[A-Z_]+=\S+ )*npm run (?:(?!\$\(|\$\{)[^\n\r`;&<>]){1,400}$/;
 export function sanitizePlan(plan) {
   const out = {};
   let dropped = 0;
   for (const [k, v] of Object.entries(plan || {})) {
     if (!LABEL.test(k)) { dropped++; continue; }
     if (typeof v === "number" && Number.isFinite(v) || typeof v === "boolean") out[k] = v;
+    else if (typeof v === "string" && k === "command" && COMMAND.test(v)) out[k] = v;
     else if (typeof v === "string" && SAFE.test(v) && !/[?&]\w+=/.test(v)) out[k] = v;
     else if (Array.isArray(v) && v.length <= 20 && v.every(x => typeof x === "string" && SAFE.test(x))) out[k] = v;
+    else if (Array.isArray(v) && v.length <= 20 && v.every(x => x && typeof x === "object" && !Array.isArray(x))) {
+      const items = v.map(x => sanitizePlan(x));
+      dropped += items.reduce((t, i) => t + i.dropped, 0);
+      const kept = items.map(i => i.plan).filter(p => Object.keys(p).length);
+      if (kept.length) out[k] = kept;
+    }
     else if (v && typeof v === "object" && !Array.isArray(v)) {
       const inner = sanitizePlan(v);
       dropped += inner.dropped;
@@ -199,12 +208,26 @@ export function guidesFor(f) {
 
 const num = v => v == null ? "unknown" : Number.isInteger(v) ? String(v) : String(+v.toFixed(4));
 
+// The repro plan as steps a fixer can run: local commands first, then fleet, then what stays manual.
+function planText(p) {
+  const lines = [];
+  if (p.status) lines.push(`Coverage: **${p.status}**${p.status === "local" ? " (one local flow covers the whole cohort)" : ""}.`, "");
+  (p.local ?? []).forEach((l, i) => {
+    lines.push(`${i + 1}. ${l.title ?? l.flow ?? l.id ?? "flow"}${l.covers?.length ? " (covers " + l.covers.join(", ") + ")" : ""}${l.missing?.length ? "; not covered: " + l.missing.join(", ") : ""}`);
+    if (l.command) lines.push("", "   ```sh", "   " + l.command, "   ```");
+  });
+  if (p.port_note) lines.push("", p.port_note + ".");
+  if (p.fleet && typeof p.fleet === "object") lines.push("", "Fleet: `" + (p.fleet.command ?? JSON.stringify(p.fleet)) + "`");
+  for (const m of p.manual ?? []) lines.push("- Manual" + (m.needs ? " (" + m.needs + (m.device ? ", " + m.device : "") + ")" : "") + ": " + (typeof m === "string" ? m : m.why ?? m.reason ?? "") + (m.command ? " `" + m.command + "`" : "") + (m.doc ? " See " + m.doc + "." : ""));
+  for (const n of p.not_covered ?? []) lines.push("- Not covered: " + n);
+  return lines.length ? lines : Object.entries(p).map(([k, v]) => `- ${k}: \`${typeof v === "object" ? JSON.stringify(v) : v}\``);
+}
+
 export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } = {}) {
   const c = Object.entries(f.cohort);
   const towards = f.baseline == null || f.current == null ? "back to its baseline"
     : f.current > f.baseline ? `back down to ${num(f.baseline)} or lower` : `back up to ${num(f.baseline)} or higher`;
-  const planLines = plan && Object.keys(plan.plan).length
-    ? Object.entries(plan.plan).map(([k, v]) => `- ${k}: ${typeof v === "object" ? "`" + JSON.stringify(v) + "`" : "`" + v + "`"}`)
+  const planLines = plan && Object.keys(plan.plan).length ? planText(plan.plan)
     : Object.entries(f.repro || {}).map(([k, v]) => `- ${k}: \`${v}\``);
   return [
     `# Fix brief: ${f.id}`,
