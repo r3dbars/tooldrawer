@@ -52,7 +52,10 @@ export function writeGateScores(id, records, { dir = scoresDir(), save = false, 
     validateScore(r);
     if (!gate.checks.some(p => matches(p, r.check))) throw Error(`Gate ${id} cannot write check ${r.check}; it writes ${gate.checks.join(", ")}.`);
   }
-  const result = { gate: id, records: records.length, added: 0, files: [], saved: null };
+  // Outside a git checkout (a fleet host's unpacked archive) the commit is unknown: nothing to key on.
+  const unknown = records.filter(r => /^0+$/.test(r.commit)).length;
+  records = records.filter(r => !/^0+$/.test(r.commit));
+  const result = { gate: id, records: records.length, added: 0, files: [], saved: null, unknown };
   const byCommit = new Map();
   for (const r of records) byCommit.set(r.commit, [...(byCommit.get(r.commit) ?? []), r]);
   for (const [commit, list] of byCommit) {
@@ -62,6 +65,7 @@ export function writeGateScores(id, records, { dir = scoresDir(), save = false, 
     if (fresh.length) { appendScores(fresh, { dir }); result.added += fresh.length; result.files.push(file); }
   }
   if (save) result.saved = saveScores(records, { store });
+  if (unknown) log?.(`${id}: ${unknown} score${unknown === 1 ? "" : "s"} without a known commit not written`);
   log?.(`${id}: ${records.length} score${records.length === 1 ? "" : "s"}` +
     (result.files.length ? ` in ${result.files.join(", ")}` : " (already stored)") + (save ? `; ${result.saved.added} new in ${store}` : ""));
   return result;

@@ -49,7 +49,8 @@ test("every gate's entry point calls the shared writer with its id", () => {
   }
   // Every Playwright run with the QA config goes through the reporter.
   const config = readFileSync(join(ROOT, "tests/qa/playwright.config.mjs"), "utf8");
-  assert.match(config, /\["\.\/score-reporter\.mjs"\]/);
+  assert.match(config, /new URL\("\.\/score-reporter\.mjs", import\.meta\.url\)/);
+  assert.match(config, /\[REPORTER\]\]/);
   // The check gate also saves to the durable store when it finishes.
   assert.match(readFileSync(join(ROOT, "scripts/check.mjs"), "utf8"), /save\(git\.commit/);
 });
@@ -105,6 +106,9 @@ const PROOFS = {
     assert.equal(has(rs, "qa.transcribe", "passed").verdict, "fail", "3 ran, 2 passed");
     assert.deepEqual([flow("passed", "voice"), flow("failed", "voice")], [1, 1], "per tool tag");
     assert.equal(flow("passed", "transcribe"), 2, "the spec file name names a tool too");
+    const listed = tmp();
+    node(["node_modules/@playwright/test/cli.js", "test", "--list", "--config=tests/fixtures/gate-scores/playwright.config.mjs"], { TOOLDRAWER_SCORES_DIR: listed });
+    assert.equal(readDir(listed).length, 0, "--list runs nothing and writes nothing");
     return rs;
   },
   "voice-qa"() {

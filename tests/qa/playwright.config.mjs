@@ -3,6 +3,8 @@ import { fileURLToPath } from "node:url";
 import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
+// Absolute, so configs that spread this one from another folder (perf/latency.config.mjs) find it.
+const REPORTER = fileURLToPath(new URL("./score-reporter.mjs", import.meta.url));
 const port = Number(process.env.QA_PORT || 8937);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid QA_PORT");
 const host = "127.0.0.1:" + port;
@@ -21,7 +23,7 @@ export default defineConfig({
   outputDir: out + "/results",
   // score-reporter.mjs writes qa.<flow> score records for every run (docs/agent-loop.md).
   reporter: [["list"], ["json", { outputFile: out + "/results.json" }],
-    ["html", { outputFolder: out + "/html", open: "never" }], ["./score-reporter.mjs"]],
+    ["html", { outputFolder: out + "/html", open: "never" }], [REPORTER]],
   webServer: {
     command: "npm run dev -- --local --ip 127.0.0.1 --port " + port +
       " --inspector-port 0 --local-upstream " + host +

@@ -16,7 +16,8 @@ export default class ScoreReporter {
   printsToStdio() { return false; }
   onBegin(config, suite) { this.suite = suite; this.started = new Date().toISOString(); }
   async onEnd() {
-    if (!this.suite) return;
+    // `--list` and a run stopped before any test started have no results: nothing was measured.
+    if (!this.suite || !this.suite.allTests().some(t => t.results.length)) return;
     let tools = new Map();
     try { tools = await toolIndex(); } catch (e) { console.error("Score reporter: no tool registry, per-tool scores skipped (" + e.message.split("\n")[0] + ")"); }
     const root = this.options.root ?? QA_DIR;
