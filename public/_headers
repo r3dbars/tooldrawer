@@ -29,4 +29,9 @@
 
 /.well-known/agent-skills/*
   Access-Control-Allow-Origin: *
+
+# Every static file. Site HTML from the Worker sets the same headers in src/worker/security-headers.js.
+/*
   X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Strict-Transport-Security: max-age=31536000; includeSubDomains

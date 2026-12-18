@@ -493,3 +493,34 @@ test("install page uses a canonical local URL and never forwards request data to
     assert.equal(await res.text(), method === "HEAD" ? "" : '<link rel="canonical" href="' + origin + '/install">');
   }
 });
+
+test("site HTML sets security headers and only voice-engine stays framable by hosts", async () => {
+  const origin = "https://tooldrawer.app";
+  const env = { ASSETS: { fetch: async () => new Response("<html></html>", { status: 200 }) } };
+  const sitePages = ["/", "/voice", "/tools", "/docs", "/pro", "/support", "/privacy", "/terms", "/install", "/claude/home"];
+  for (const path of sitePages) {
+    for (const method of ["GET", "HEAD"]) {
+      const res = await worker.fetch(new Request(origin + path, { method }), env);
+      assert.equal(res.status, 200, `${method} ${path}`);
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff", path);
+      assert.equal(res.headers.get("referrer-policy"), "strict-origin-when-cross-origin", path);
+      assert.equal(res.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains", path);
+      assert.equal(res.headers.get("content-security-policy"), "frame-ancestors 'self'; object-src 'none'; base-uri 'self'", path);
+    }
+  }
+  const compare = await worker.fetch(new Request(origin + "/compare-apps", { method: "HEAD" }), env);
+  assert.match(compare.headers.get("content-security-policy"), /frame-ancestors 'self'/);
+  // Tool pages keep cross-origin isolation for the in-browser models.
+  const tool = await worker.fetch(new Request(origin + "/voice"), env);
+  assert.equal(tool.headers.get("cross-origin-embedder-policy"), "require-corp");
+  // ChatGPT frames the voice engine from its sandbox origin: no frame-ancestors there.
+  const engine = await worker.fetch(new Request(origin + "/voice-engine.html"), env);
+  const engineCsp = engine.headers.get("content-security-policy");
+  assert.doesNotMatch(engineCsp, /frame-ancestors/);
+  assert.match(engineCsp, /script-src 'self' 'wasm-unsafe-eval'/);
+  assert.equal(engine.headers.get("referrer-policy"), "no-referrer");
+  assert.equal(engine.headers.get("x-content-type-options"), "nosniff");
+  // Markdown for agents is not a page and keeps its own headers.
+  const md = await worker.fetch(new Request(origin + "/", { headers: { accept: "text/markdown" } }), env);
+  assert.equal(md.headers.get("content-security-policy"), null);
+});
