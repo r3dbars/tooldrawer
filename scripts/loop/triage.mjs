@@ -464,9 +464,12 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     ...EDGE_SOURCES.filter(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")).map(e => e.source)]);
   for (const prev of known.values()) {
     if (!shipping(prev) || seen.has(prev.id)) continue;
-    if (!ran.has(originOf(prev.source))) { pending.push({ ...prev, unchecked: true }); continue; }
-    const rel = releases.get(prev.id);
-    if (rel?.live) {
+    const rel = releases.get(prev.id), checked = ran.has(originOf(prev.source));
+    if (!checked) {
+      // The release is a Git fact; only the verdict needs the finding's source to have run.
+      pending.push({ ...prev, unchecked: true });
+      if (rel && !prev.release) update(prev.id, null, relPatch(prev.id), released(prev, prev.id));
+    } else if (rel?.live) {
       update(prev.id, null, { ...relPatch(prev.id), verified: stamp }, [...released(prev, prev.id), ["verified_in_field", windowRef]]);
     } else {
       pending.push({ ...prev, release: rel?.tag });

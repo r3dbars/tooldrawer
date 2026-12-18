@@ -244,7 +244,7 @@ test("a quiet window that started before the release does not verify the fix, ho
   // No findings at all; the report's window (Dec 11 to 18) started before the Dec 14 release.
   // Triage runs on Dec 30, long after the release.
   const r = run(ctx, fakeSteps({ findings: [], window: WINDOW }), { releaseOf: () => mid, now: new Date("2026-12-30T00:00:00Z") });
-  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "fixed_pending_release");
+  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "released");
   assert.deepEqual(r.verified, []);
   // The next report's window starts after the release: verified.
   run(ctx, fakeSteps({ findings: [], window: { from: "2026-12-15T00:00:00Z", to: "2026-12-22T00:00:00Z" } }), { releaseOf: () => mid });
@@ -519,7 +519,7 @@ test("a fixed finding is not verified in a run where its source was skipped", ()
   markFinding({ ledger: ctx.ledger, id: "sentry-issue-101", status: "fixed", commit: "abc1234" });
   const releaseOf = () => ({ tag: "live-2026-12-01", at: "2026-12-01T00:00:00Z" });
   const skipped = run(ctx, edgeSteps({ sentry: 2 }), { releaseOf });
-  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "fixed_pending_release");
+  assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "released", "released, but not verified");
   assert.ok(skipped.next.some(n => /Could not check sentry-issue-101: its source \(sentry\) did not run/.test(n)));
   run(ctx, edgeSteps(), { releaseOf });
   assert.equal(readLedger(ctx.ledger).get("sentry-issue-101").status, "verified_in_field");
