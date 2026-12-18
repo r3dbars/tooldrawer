@@ -38,6 +38,9 @@ export async function timeModel(ctx, type, work) {
       return status.call(this, message, f);
     };
   });
+  // infer() leaves the timing of this job to this timer.
+  const timedBefore = ctx?.modelTimed;
+  safe(() => (ctx.modelTimed = true));
   try {
     const result = await work(ctx);
     loaded();
@@ -56,6 +59,7 @@ export async function timeModel(ctx, type, work) {
     throw e;
   } finally {
     if (status && ctx.status !== status) safe(() => (ctx.status = status));
+    safe(() => (ctx.modelTimed = timedBefore));
   }
 }
 

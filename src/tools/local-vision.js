@@ -6,15 +6,20 @@ const cdn = "https://cdn.jsdelivr.net/npm/";
 // Telemetry helpers. Each failure is reported once with the original error, and
 // callers that catch an error thrown here can skip it with alreadyReported().
 const reportedErrors = new WeakSet();
-// The drawer and workflow runners skip errors carrying this shared mark.
+// The drawer and the workflow runner skip errors marked with this symbol.
 const REPORTED = Symbol.for("td.reported");
 export function alreadyReported(err) {
   return !!err && typeof err === "object" && (reportedErrors.has(err) || !!err[REPORTED]);
 }
-function markReported(err) {
-  if (!err || typeof err !== "object") return;
-  reportedErrors.add(err);
-  try { if (!err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true }); } catch {}
+// Mark an error as reported here and for the drawer, so it is never sent twice.
+export function markReported(err) {
+  try {
+    if (err && typeof err === "object") {
+      reportedErrors.add(err);
+      if (!err[REPORTED]) Object.defineProperty(err, REPORTED, { value: true });
+    }
+  } catch {}
+  return err;
 }
 // Report `err` at `stage` unless it was already reported. `thrown` is the
 // product error that carries on to the caller when `err` only describes it.
@@ -326,7 +331,7 @@ export async function scanFiles(ctx, files, visit) {
         if (ctx.signal.aborted) load.mark("cancelled", { tool });
         else {
           const stage = executionBlocked(error) ? "model_session" : ocrStage;
-          reportedErrors.add(error);
+          markReported(error);
           load.fail(described(error), stage, { tool });
         }
         throw error;

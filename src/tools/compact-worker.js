@@ -42,6 +42,8 @@ export function compactWorker() {
           "onnx/model_fp16.onnx",
         ],
       }[type === "private-copy" ? "client-check" : type];
+      // Whether every model file came from Cache Storage, for load telemetry.
+      let fetched = false;
       async function asset(file) {
         const url = "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file;
         let cache;
@@ -51,6 +53,7 @@ export function compactWorker() {
           if (hit) return hit;
         } catch {}
         if (prepare) throw Error("Not cached");
+        fetched = true;
         const response = await fetch(url, { credentials: "omit" });
         if (!response.ok) throw Object.assign(Error("Download unavailable. Check your connection and try again."), { status: response.status });
         const bytes = await response.arrayBuffer();
@@ -88,6 +91,7 @@ export function compactWorker() {
           loaded = null;
           throw e;
         });
+        if (!prepare) self.postMessage({ loaded: true, cache: !fetched });
       }
       if (prepare) return;
       stage = "model_infer";

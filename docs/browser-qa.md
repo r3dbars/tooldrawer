@@ -34,6 +34,8 @@ If several Linux WebKit tools reject the same recording before inference, check 
 
 Run `npm run qa -- tests/qa/in-chat-home.spec.mjs tests/qa/in-chat-audio.spec.mjs tests/qa/field/onboarding.spec.mjs tests/qa/telemetry.spec.mjs` after changing the tour or setup.
 
+Run `npm run qa -- tests/qa/e2e-images.spec.mjs` after changing Cutout, Erase, Upscale, Blur Faces, Product Photos, Trace, Find a Screenshot or Grab, or their reports. Each tool runs on the website and in a simulated ChatGPT card with synthetic pictures. The spec presses every control in its catalog, checks the saved file, and replays the reports through the Worker in memory. It covers basic, detailed and off on both surfaces, Global Privacy Control and Do Not Track, and one blocked model download per tool. With `E2E_PROD=1` the website and card flows run against production as `X-ToolDrawer-Probe: audit`, and `E2E_OUT=<file>` lists the event IDs to look up in PostHog.
+
 The homepage tests exercise all five panels, check the space before setup and the footer, and switch the dot logos with both hover and keyboard focus. They also check the rendered editor colors with motion enabled. Setup tests verify the ChatGPT clipboard and popup with a mock destination, the Claude link, the decoded Grok Build and VS Code settings, and the terminal commands. A passing run leaves actual client installation and physical phone interaction unverified.
 
 ## Mobile scrolling and chat panel size

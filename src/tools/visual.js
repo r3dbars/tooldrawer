@@ -1,5 +1,5 @@
 import { el, line, button, save, select, scrollSafe } from "./controls.js";
-import { raster, png, readPDF, reportOnce, fault, watchSlider, tag } from "./local-vision.js";
+import { raster, png, readPDF, reportOnce, fault, watchSlider, tag, markReported } from "./local-vision.js";
 import { recordCaptions } from "./video.js";
 import { visualWorker, sources } from "./visual-model.js";
 import { corners, rectify, watchCorners, watchFinish, boardFailed } from "./board.js";
@@ -38,6 +38,7 @@ export function watchLoad(worker, id) {
         if (timer && !ready) timer.fail(err, stage, { tool: id });
         else reportOnce(ready ? "model_infer" : "worker", err, { tool: id, model_id, backend: BACKEND });
         ready = true;
+        state.reported = true;
       } catch {}
     },
   };
@@ -58,6 +59,8 @@ export function watchLoad(worker, id) {
           if (timer && !ready && stage !== "model_infer") timer.fail(err, stage, { tool: id });
           else reportOnce(stage === "model_infer" ? "model_infer" : stage, err, { tool: id, model_id, backend: BACKEND, attempt });
           if (!ready) timer = undefined;
+          // The job's own error that follows is the same failure.
+          state.reported = true;
         }
       } catch {}
     });
@@ -97,6 +100,8 @@ async function session(ctx, work) {
     } catch {
       throw Error("Local processing is blocked here. Open this tool in your browser.");
     }
+    const watched = loads.get(w);
+    if (watched) watched.reported = false;
     const result = await work(async (canvas, strokes) => {
       signal.throwIfAborted();
       const image = await createImageBitmap(canvas).catch((error) => {
@@ -113,8 +118,10 @@ async function session(ctx, work) {
           const fail = (cause) => {
             // The original crash event or a timeout, before the generic message.
             loads.get(w)?.lost(cause?.type === "error" ? cause : fault("timeout", "TimeoutError"));
-            reject(Error("Local model unavailable. Check your connection or try a different browser."));
+            reject(markReported(Error("Local model unavailable. Check your connection or try a different browser.")));
           };
+          // Reported once by watchLoad; the drawer shows it without reporting again.
+          const known = (error) => (loads.get(w)?.reported ? markReported(error) : error);
           abort = () => reject(signal.reason);
           timeout = setTimeout(fail, 90000);
           signal.addEventListener("abort", abort, { once: true });
@@ -122,7 +129,7 @@ async function session(ctx, work) {
           w.onmessage = ({ data }) => {
             // Load stages and failure details are telemetry for watchLoad, not results.
             if (data.load || data.fail) return;
-            data.error ? reject(Error(data.error)) : resolve(data.result);
+            data.error ? reject(known(Error(data.error))) : resolve(data.result);
           };
           w.postMessage({ image, id, source: sources[id], strokes }, [image]);
         });

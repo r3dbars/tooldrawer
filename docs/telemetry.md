@@ -430,6 +430,7 @@ Do not add stages together. Work in parallel can overlap.
 | OCR (Tesseract) | `ocr`, `wasm` | `start`, `fetch_start`/`cache_hit`, `fetch_done`, `session_created`, `ready`, `first_infer` | Middle stages come from the library's status strings. If the pinned language file fails, a `td_error` with `fallback: true` and a `fallback` mark at `attempt: 2` come before the backup source. |
 | Whisper speech worker (Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio) | `whisper`, `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold workers only. Stages come from the worker's loading statuses and its first window, so `fetch_done` includes the runtime import and `session_created` has no time of its own. A cancel before `ready` sends `cancelled`. |
 | Workflow worker models | `ocr` (Handwriting), `segment` (Product Photos cutout), `translate`, `diarize`; `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Stages come from the worker's status messages, so `fetch_done` through `ready` land at once. No cache or byte information. |
+| Image and embedding workers ([inference.js](../src/tools/inference.js)) | `segment` (Cutout), `upscale`, `vision` (Trace, Erase), `embed` (Note Sorter and related-wording search); `wasm` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold loads only. A job that spawns its worker starts the clock; a reused idle worker that still has to load starts it at its first "Loading" status and makes the run cold. `cache_hit` means every model file came from browser storage. A failure before `ready` is reported once at the worker's stage (`model_fetch` for a blocked download). |
 | Blur Faces (BlazeFace) | `detect`, `wasm` | `start`, `fetch_start`, `fetch_done`, `session_created`, `ready`, `first_infer` | Main thread. |
 | Denoiser (Clean Audio) | `denoise`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` | `fetch_done` is the module import. `session_created` is Wasm compile and instantiate. `first_infer` comes from a separate timer around the first frame, so it has no `load_ms`. |
 | YAMNet (Find Sound) | `yamnet`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the runtime, Wasm files and weights (`bytes_mb: 4`). `first_infer` is the first 1 s frame. |
@@ -449,7 +450,7 @@ Known gaps:
 * Forwarded worker notes in the shared engine carry main-thread arrival time.
 * There is no worker spawn stage. It shows as the `ms` of `fetch_start`.
 * Loads started by a prepare or warm-up have no `first_infer`.
-* Several models load through `infer()` without a caller timer. Their warm state is only visible through the drawer's own flag.
+* What Changed?, Wrong Client Check, Fit This Thread and Private Copy jobs in `infer()` still have no load timer. Their warm state is only visible through the drawer's own flag.
 * `face`, `handwriting` and `ner` are in the vocabulary but unused. Face Landmarker reports `vision`, and Handwriting reports `ocr`, shared with Tesseract.
 * Native fetch integrity in cards without Web Crypto cannot tell an integrity failure from a network failure. Both read as `fetch_failed`.
 * There is no load ID. A model funnel counts reports, not distinct loads. A load that falls back reports under both backends.
@@ -518,7 +519,7 @@ Known gaps:
 
 * Device-voice fallback and the restricted in-card audition do not report a first value.
 * A drawer's first shown result can be a question step, such as choosing a column. It still counts.
-* `warm` for drawers depends on model timers or the drawer's own flag. Models loaded through untimed `infer()` calls are visible only through the flag.
+* `warm` for drawers depends on model timers or the drawer's own flag. Models loaded through untimed `infer()` calls are visible only through the flag. A job that has to load a model is never warm, even on a reused worker.
 * On the iPhone native queue in Grok, only stalls count as gaps. There is no phrase-join timing.
 
 ## See your own sessions

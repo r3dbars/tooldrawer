@@ -3,13 +3,17 @@ import {compactWorker} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
 import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
-import { modelTimer, reportError } from "../ui/metrics.js";
+import { modelTimer, reportError, setBackend } from "../ui/metrics.js";
 import { ERROR_CODES, ERROR_STAGES } from "../telemetry/vocab.js";
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
 const MODEL_OF = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
   upscale: "upscale", trace: "vision", erase: "vision", handwriting: "ocr" };
 const modelOf = type => MODEL_OF[type] || "other";
+// Jobs whose cold model load infer() times itself. Workflow models are timed by
+// their caller (timeModel), and speech by its own tools.
+const TIMED = new Set(["cutout", "upscale", "trace", "erase", "cluster"]);
+const REPORTED = Symbol.for("td.reported");
 const report = (stage, error, data) => { try { reportError(stage, error, data); } catch {} };
 // A worker's error with the fixed fields it sent (name, stage, status, code).
 // Workers spell them errorStage/errorStatus/errorCode or stage/status/code.
@@ -60,6 +64,7 @@ function inference(model) {
       // A helper worker only reads weights that another worker already saved.
       if (cached) self.onlyCachedModels = true;
       const photo = type === "cutout";
+      const first = !loading;
       const pipe = await (loading ??= (async () => {
         const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
         const { env, pipeline } = await import(url);
@@ -90,6 +95,9 @@ function inference(model) {
         );
       })());
       ready = true;
+      // Delivery counts network time and bytes. None means every file came from the cache.
+      const net = self.tdDelivery;
+      if (first && photo) self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined });
       stage = "model_infer";
       if (photo) {
         self.postMessage({ status: "Separating subject…" });
@@ -129,7 +137,7 @@ function workerScript(type, models) {
   if (!scripts.has(key)) {
     const entry = models[key];
     const model = entry.repo || "onnx-community/" + key;
-    const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self);
+    const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
       (${inference.toString()})(${JSON.stringify(model)});`;
     scripts.set(key, new Blob([script], { type: "text/javascript" }));
   }
@@ -193,12 +201,83 @@ function speechLoad(tool) {
   };
 }
 
+// One td_model_load timeline for a cold load of a TIMED type: started when the
+// job spawns its worker, or when a claimed idle worker still has to load. A
+// "Loading" status is the download, the worker's `loaded` note ends the load
+// and the result is the first inference. Warm jobs send nothing. Never throws.
+function loadClock(ctx, type) {
+  const tool = ctx?.tool?.id, on = TIMED.has(type) && !ctx?.modelTimed;
+  let clock, state = "idle", fetching = false;
+  const safe = (f) => { try { f(); } catch {} };
+  const api = {
+    start() {
+      safe(() => {
+        if (!on || clock) return;
+        setBackend("wasm");
+        clock = modelTimer(modelOf(type), { backend: "wasm" });
+        clock.mark("start", { tool });
+        state = "loading";
+      });
+    },
+    // A "Loading" status: this job is downloading or reading the model.
+    loading() {
+      ctx.warm = false;
+      api.start();
+      safe(() => {
+        if (state !== "loading" || fetching) return;
+        fetching = true;
+        clock.mark("fetch_start", { tool });
+      });
+    },
+    loaded(cache) {
+      safe(() => {
+        if (state !== "loading") return;
+        if (typeof cache === "boolean") clock.mark(cache ? "cache_hit" : "cache_miss", { tool });
+        clock.mark("fetch_done", { tool });
+        clock.mark("session_created", { tool });
+        clock.done({ tool });
+        state = "ready";
+      });
+    },
+    result() {
+      api.loaded();
+      safe(() => {
+        if (state !== "ready") return;
+        clock.mark("first_infer", { tool });
+        state = "closed";
+      });
+    },
+    // A failure before the model was ready: report it once, at the worker's
+    // stage, and mark it so callers do not report it again.
+    fail(error, stage) {
+      if (state !== "loading") return false;
+      state = "closed";
+      safe(() => {
+        const named = /^model_(fetch|cache|verify|decode|session|infer)$|^worker$/.test(error?.stage) && error.stage;
+        clock.fail(error, stage || named || "model_fetch", { tool });
+        if (error && typeof error === "object" && !error[REPORTED]) Object.defineProperty(error, REPORTED, { value: true });
+      });
+      return true;
+    },
+    cancel() {
+      safe(() => {
+        if (state !== "loading") return;
+        state = "closed";
+        clock.mark("cancelled", { tool });
+      });
+    },
+  };
+  return api;
+}
+
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
   let main = claim(type), models = null;
   ctx.warm ??= !!main;
   const load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
+  const cold = type === "speech" ? null : loadClock(ctx, type);
   if (!main) {
+    cold?.start();
     models = type === "speech" || type === "cutout"
       ? (await import("./model-manifest.js")).models : null;
     ctx.signal.throwIfAborted();
@@ -207,32 +286,48 @@ export async function infer(ctx, type, input) {
   const workers = [main];
   let timer, abort, kept;
   return new Promise((resolve, reject) => {
-    abort = () => reject(ctx.signal.reason);
+    abort = () => {
+      cold?.cancel();
+      reject(ctx.signal.reason);
+    };
     const arm = () => {
       clearTimeout(timer);
-      timer = setTimeout(
-        () => reject(new Error("The model stopped responding. Check your connection and retry.")),
-        120000,
-      );
+      timer = setTimeout(() => {
+        const error = Object.assign(new Error("The model stopped responding. Check your connection and retry."), { code: "stalled" });
+        cold?.fail(error);
+        reject(error);
+      }, 120000);
     };
     ctx.signal.addEventListener("abort", abort, { once: true });
     const tags = { model_id: modelOf(type), backend: "wasm" };
     // The worded SecurityError hides the worker's own error. Report that first.
     const blocked = event => {
       event.preventDefault();
-      report("worker", { name: "ErrorEvent", message: event?.message || "Worker error", code: "worker_failed" }, tags);
+      const info = { name: "ErrorEvent", message: event?.message || "Worker error", code: "worker_failed" };
+      if (!cold?.fail(info, "worker")) report("worker", info, tags);
       reject(Object.assign(new DOMException("Local model blocked.", "SecurityError"), { stage: "worker" }));
     };
-    const failed = data => reject(workerError(data));
+    const failed = data => {
+      const error = workerError(data);
+      cold?.fail(error);
+      reject(error);
+    };
     arm();
     if (type !== "speech") {
       main.onerror = blocked;
       main.onmessage = ({ data }) => {
         if (data.error) failed(data);
-        else if (data.status) {
+        else if (data.loaded) {
+          cold.loaded(data.cache);
+          arm();
+        } else if (data.status) {
+          if (/^Loading/.test(data.status)) cold.loading();
           ctx.status(data.status, data.fraction);
           arm();
-        } else resolve(data.result);
+        } else {
+          cold.result();
+          resolve(data.result);
+        }
       };
       return main.postMessage({ type, input });
     }
@@ -265,6 +360,7 @@ export async function infer(ctx, type, input) {
         drop();
       };
       w.onmessage = ({ data }) => {
+        if (data.loaded) return;
         if (data.error) {
           if (w == main) return failed(data);
           const error = workerError(data);
