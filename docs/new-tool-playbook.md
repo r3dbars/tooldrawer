@@ -135,7 +135,7 @@ It writes the declaration, run route, a working placeholder run (reads the file,
 | Surface | How a tool appears | Manual edits |
 | --- | --- | --- |
 | Web route `/<id>` | Automatic from `path` in the declaration | Add the id to `websiteApps` in [src/website.js](../src/website.js) only to feature it on the home page |
-| MCP tool | Workflows: automatic from `workflow-list.js` and the guide `limit`. Drawers: a hand-written `drawerTool(...)` in `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js) | Drawer description. Add the id to `TEXT_CAPABLE_TOOL_IDS` if chat may pass text |
+| MCP tool | Workflows: a lead in `WORKFLOW_LEADS` (falls back to the tagline), then the inputs from `workflow-list.js` and the guide `limit`. Drawers: a hand-written `drawerTool(...)` in `DRAWER_TOOLS` in [src/worker/index.js](../src/worker/index.js) | Drawer description. Add the id to `TEXT_CAPABLE_TOOL_IDS` if chat may pass text |
 | Chat panel | One shared UI resource, built by [scripts/build-html.mjs](../scripts/build-html.mjs) from [src/ui/embedded.js](../src/ui/embedded.js) | Watch the embedded size budget |
 | Catalog and search | [src/worker/catalog.js](../src/worker/catalog.js) spreads `DRAWERS` in. [src/tools/intent.js](../src/tools/intent.js) routes plain-language requests | Optional `SEARCH_ALIASES`. An `intentFor` rule if search picks the wrong tool |
 | Directory build | `directoryIds` in [src/edition.js](../src/edition.js) | Add the id only if it belongs in the public directory listing |

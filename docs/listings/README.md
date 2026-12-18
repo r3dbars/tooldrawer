@@ -23,7 +23,7 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 **Icon** · `plugin/assets/tooldrawer.png` (512 × 512 PNG) or `https://tooldrawer.app/favicon.svg`. Cline wants 400 × 400: `npx -y sharp-cli -i plugin/assets/tooldrawer.png -o tooldrawer-400.png resize 400 400`, kept out of Git.
 
-**Images** · The repository has no product screenshots. Directories that accept a gallery can use the tool illustrations at `https://tooldrawer.app/art/<tool>.webp`, for example `voice`, `transcribe`, `cutout`, `clean-audio` and `redact`. For real panel screenshots, use the set planned for [the Claude listing](../connector-submission.md#fix-before-submitting): sample inputs only, cropped to the panel.
+**Images** · A 1280 × 640 social card is at [social-preview.png](social-preview.png), for GitHub and any directory that wants a banner. The repository has no product screenshots. Directories that accept a gallery can use the tool illustrations at `https://tooldrawer.app/art/<tool>.webp`, for example `voice`, `transcribe`, `cutout`, `clean-audio` and `redact`. For real panel screenshots, use the set planned for [the Claude listing](../connector-submission.md#fix-before-submitting): sample inputs only, cropped to the panel.
 
 **Auth** · None. **Transport** · Streamable HTTP for the remote; stdio for `npx -y tooldrawer mcp`. **Pricing** · Free.
 
@@ -46,7 +46,7 @@ The public repository could instead carry `glama.json` at its root. Add it in th
 
 ## awesome-remote-mcp-servers
 
-Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. That page link is a site change that needs Justin's decision and a release, for example a "Listed on" line on `/docs` or `/install`.
+Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The link is under Registry and listings at `https://tooldrawer.app/docs#listings`, with a test in `tests/public-trust-pages.test.mjs`. It goes live with the next release.
 
 Entry, alphabetical under **Multimedia**:
 
@@ -63,7 +63,7 @@ Pull request body:
 > Adds ToolDrawer, a no-auth Streamable HTTP server at `https://tooldrawer.app/mcp`. It opens small tools for voiceovers, transcripts, audio cleanup, background removal and redaction. Files chosen in a tool are processed on the user's device.
 >
 > Glama connector: https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer
-> Page on our site linking to it: `<URL of the page with the Glama link>`
+> Page on our site linking to it: https://tooldrawer.app/docs#listings
 
 ## Docker MCP Catalog
 
@@ -105,6 +105,7 @@ Pull request to `punkpeye/awesome-mcp-servers`, for the local package. Its contr
 1. Done: the page exists, and the mirror's root carries `glama.json` so `r3dbars` can claim it after signing in to Glama.
 2. Done: the public README's Listings section carries the badge and a link to the page.
 3. Done: [pull request 23676](https://github.com/punkpeye/awesome-mcp-servers/pull/23676), opened December 18, 2026 from the fork `r3dbars/awesome-mcp-servers`, adds the entry under Text-to-Speech. The list's automated check passed. Its bot asks that Glama has scored the server, so claim the page and check the score if review stalls.
+4. Ready in development, not yet mirrored: a root `Dockerfile` and `.dockerignore`. Glama marked the server page "Not graded" because it found no working Docker build, could not inspect it and saw 0 tools. The image runs `tooldrawer mcp` on stdio and answers `initialize` and `tools/list` with all local tools and no model downloads. The tool descriptions and annotations were also rewritten for Glama's tool definition score. After the next release and mirror update, claim the page as `r3dbars`, open its Dockerfile or build settings, start a build from the repository's `Dockerfile`, and check that it lists the tools and shows a grade.
 
 ## Smithery
 

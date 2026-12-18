@@ -1450,6 +1450,7 @@ function serverSentryBody(env, message, level, fingerprint, tags, extra) {
   const dsn = parseSentryDsn(env.SENTRY_DSN);
   if (!dsn) return;
   const isAudit = env.PROBE === "audit";
+  const qa_run = auditRun(env);
   const event_id = stripHyphens(crypto.randomUUID());
   const item = {
     event_id,
@@ -1461,7 +1462,7 @@ function serverSentryBody(env, message, level, fingerprint, tags, extra) {
     release: env.RELEASE_SHA || "local",
     message,
     fingerprint,
-    tags: { runtime: "worker", ...tags },
+    tags: { runtime: "worker", ...tags, ...(qa_run && { qa_run }) },
     extra,
   };
   return '{"event_id":"' + event_id + '","dsn":' + dsn.hrefJson + '}\n{"type":"event"}\n' + JSON.stringify(item) + "\n";

@@ -90,9 +90,9 @@ For Justin, on accounts authorized for testing, with synthetic content only. Run
 
 For every case record: tool called (yes, wrong tool, none), panel rendered inline, sample or file result correct, saved file correct when reopened, and anything sent to chat only after **Send to chat**.
 
-### Claude (`/mcp/claude`, 17 tools)
+### Claude (`/mcp/claude`, 18 tools: 16 panels plus `find_tool` and `open_tool`)
 
-- [ ] **Discovery.** “Which ToolDrawer tools are ready?” → `find_tool`, 17 tools listed, no narration or image tools. “Open ToolDrawer” → `open_tool` home. The library shows 17 tools.
+- [ ] **Discovery.** “Which ToolDrawer tools are ready?” → `find_tool`, 16 tools listed, no narration or image tools. “Open ToolDrawer” → `open_tool` home. The library shows 16 tools.
 - [ ] **Transcribe** · “Open ToolDrawer to transcribe a voice memo.” → `transcribe_audio`. Try the 11-second sample. The transcript matches the speech. Edit a word, save TXT, reopen it. Tap **Send to chat** and ask for the opening words. Deny the microphone and confirm a file can still be chosen.
 - [ ] **YouTube Transcript** · “Get the transcript of this YouTube video: <public video link>.” → `youtube_transcript`. Get transcript. Compare the opening lines with the video's captions. Save TXT. Full `/mcp` only: removed from the Claude edition, so run this in ChatGPT or via the full connector.
 - [ ] **Extract** · “Open ToolDrawer to extract text from a scan.” → `extract`. Sample shows “Lemon dressing”. Correct a line and confirm the edit in the TXT.

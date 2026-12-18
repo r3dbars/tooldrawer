@@ -91,7 +91,8 @@ test("the privacy page keeps its never-sent list", () => {
 
 test("the privacy page discloses server failure records, their Sentry copy and the Worker's own log lines", () => {
   const i = source.indexOf("<h2>8. Infrastructure</h2>");
-  const infra = source.slice(i, source.indexOf("<h2>9.", i)).replace(/\s+/g, " ");
+  assert.ok(i > 0, "infrastructure section found");
+  const infra = source.slice(i, source.indexOf("<h2", i + 1)).replace(/\s+/g, " ");
   for (const words of ["MCP request fails on the server", "sends that category to Sentry", "failed report deliveries",
     "server’s own log lines", "never include the address, query, request content or error message"])
     assert.ok(infra.includes(words), words);

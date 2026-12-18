@@ -256,6 +256,31 @@ test("website: a run cut off without pagehide is reported as run_interrupted on 
   assert.equal(session.getItem(RUN_MARKER_KEY), null);
 });
 
+test("website: a warm second run interrupted without a cold load preserves the tool's backend", async t => {
+  const session = storage();
+  let warmRun;
+  {
+    const p = await page(t, { session });
+    p.m.opened("transcribe", "route");
+    // First (cold) run sets the per-tool backend and finishes cleanly.
+    const finishFirst = p.m.begin("transcribe", "sample");
+    p.m.setBackend("webgpu", "apple", "transcribe");
+    finishFirst("ready");
+    assert.equal(session.getItem(RUN_MARKER_KEY), null);
+    // Second (warm) run has no modelTimer / noteLoad and dies without pagehide.
+    p.m.begin("transcribe", "file");
+    warmRun = p.named("run_started").at(-1).run;
+    assert.equal(JSON.parse(session.getItem(RUN_MARKER_KEY))[0].backend, "webgpu");
+  }
+  const p = await page(t, { session, nav: "reload" });
+  p.pagehide();
+  const found = p.named("run_interrupted");
+  assert.equal(found.length, 1);
+  assert.equal(found[0].run, warmRun);
+  assert.equal(found[0].backend, "webgpu");
+  collectorAccepts(p.sent());
+});
+
 test("website: closing or leaving mid-run sends run_closed and no later run_interrupted", async t => {
   const session = storage();
   {

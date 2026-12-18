@@ -1,5 +1,6 @@
 // Build dist/tooldrawer-claude-review.zip for the Claude directory portal.
-// Screenshots are captured by hand into dist/claude-review/ (never committed).
+// Screenshots come from scripts/capture-claude-review.mjs into dist/claude-review/
+// (never committed).
 // The prompts list is tracked in plugin/claude-review/prompts.md, and every
 // screenshot must show a tool in the focused edition (src/edition.js).
 import { execFileSync } from "node:child_process";

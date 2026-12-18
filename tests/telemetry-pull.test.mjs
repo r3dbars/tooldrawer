@@ -15,11 +15,14 @@ const tmp = () => mkdtempSync(join(tmpdir(), "td-pull-"));
 const read = file => JSON.parse(readFileSync(file, "utf8"));
 const uuid = i => "0192f0a0-0000-7000-8000-" + String(i).padStart(12, "0");
 
-// Rows in the export projection that the agent report accepts. Some share a timestamp so the
-// uuid half of the cursor matters.
+// Rows in the export projection that the agent report accepts. Some share a sub-second timestamp
+// so both DateTime64(6) cursor precision and the uuid half of the cursor matter across pages.
 function exportRows(n, { newest = NOW - 3600000 } = {}) {
   return Array.from({ length: n }, (_, i) => {
-    const t = new Date(newest - Math.floor((n - 1 - i) / 3) * 1000).toISOString().replace("Z", "000Z");
+    const group = Math.floor((n - 1 - i) / 3);
+    const ms = newest - group * 1000 - ((group % 7) * 137);
+    const frac = String((group * 211) % 1000).padStart(3, "0");
+    const t = new Date(ms).toISOString().replace("Z", frac + "Z");
     return EXPORT_COLUMNS.map(c => c === "uuid" ? uuid(i) : c === "timestamp" ? t : c === "distinct_id" ? "visit-" + (i % 7)
       : c === "event" ? "td_run_started" : c === "release" ? "deadbeef" : c === "tool" ? "voice" : c === "surface" ? "panel"
       : c === "action" ? "script" : c === "run" ? "run-" + i : null);
@@ -43,9 +46,15 @@ function fakePosthog(rows, { cap = Infinity, ignoreCursor = false, hasMore = fal
     if (/^SELECT count\(\)/.test(sql))
       return reply(200, { columns: ["rows", "window_from", "window_to"], results: [[count ?? rows.length, "2026-12-11 00:00:00", "2026-12-18 00:00:00"]], error: null });
     const limit = Number(/LIMIT (\d+)\s*$/.exec(sql)[1]);
-    const cursor = /timestamp > toDateTime\('([^']+)'\) OR \(timestamp = toDateTime\('[^']+'\) AND uuid > toUUID\('([^']+)'\)\)/.exec(sql);
+    const cursor64 = /timestamp > toDateTime64\('([^']+)', 6\) OR \(timestamp = toDateTime64\('[^']+', 6\) AND uuid > toUUID\('([^']+)'\)\)/.exec(sql);
+    const cursor32 = !cursor64 && /timestamp > toDateTime\('([^']+)'\) OR \(timestamp = toDateTime\('[^']+'\) AND uuid > toUUID\('([^']+)'\)\)/.exec(sql);
     let from = sorted;
-    if (cursor && !ignoreCursor) from = sorted.filter(r => r[t] > cursor[1] || (r[t] === cursor[1] && r[u] > cursor[2]));
+    if ((cursor64 || cursor32) && !ignoreCursor) {
+      // Simulate ClickHouse's DateTime (1-second truncation) vs DateTime64(6) (microsecond precision).
+      const afterTs = cursor64 ? cursor64[1] : cursor32[1].replace(/\.\d+/, ".000000");
+      const afterId = (cursor64 || cursor32)[2];
+      from = sorted.filter(r => r[t] > afterTs || (r[t] === afterTs && r[u] > afterId));
+    }
     return reply(200, { columns: EXPORT_COLUMNS, results: from.slice(0, Math.min(limit, cap)), hasMore, error: null });
   };
   return { fetch, calls };
@@ -245,7 +254,7 @@ test("the export query keeps its default text and checks every cursor value", ()
   assert.match(plain, /ORDER BY timestamp, uuid LIMIT 200001$/);
   assert.doesNotMatch(plain, /toUUID|count\(\)/);
   const paged = exportQuery(true, { after: { timestamp: "2026-12-10T01:02:03.123456Z", uuid: uuid(1) }, limit: 500 });
-  assert.match(paged, /AND \(timestamp > toDateTime\('2026-12-10T01:02:03\.123456Z'\) OR \(timestamp = toDateTime\('2026-12-10T01:02:03\.123456Z'\) AND uuid > toUUID\('0192f0a0-0000-7000-8000-000000000001'\)\)\)\nORDER BY timestamp, uuid LIMIT 500$/);
+  assert.match(paged, /AND \(timestamp > toDateTime64\('2026-12-10T01:02:03\.123456Z', 6\) OR \(timestamp = toDateTime64\('2026-12-10T01:02:03\.123456Z', 6\) AND uuid > toUUID\('0192f0a0-0000-7000-8000-000000000001'\)\)\)\nORDER BY timestamp, uuid LIMIT 500$/);
   assert.match(exportQuery(false, { count: true }), /^SELECT count\(\) AS `rows`, toString\(toStartOfDay\(now\(\)\) - INTERVAL 7 DAY\) AS window_from/);
   assert.doesNotMatch(exportQuery(false, { count: true }), /ORDER BY|LIMIT/);
   assert.throws(() => exportQuery(false, { after: { timestamp: "2026-12-10' OR 1=1 --", uuid: uuid(1) } }), /Invalid export cursor/);

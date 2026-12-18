@@ -141,7 +141,11 @@ test("the explicit table covers the non-import cases", () => {
   assert.ok(byId["sync-cli-shared"].paths.includes("packages/tooldrawer/"));
   assert.ok(byId["package-tests"].paths.includes("packages/tooldrawer/"));
   assert.ok(byId["wrangler-dry-run"].paths.includes("src/worker/"));
-  assert.ok(byId["mcp-smoke"].paths.includes("src/worker/") && byId["mcp-smoke"].worker);
+  for (const id of ["mcp-smoke", "mcp-client", "directory-acceptance", "search-smoke", "agent-smoke"]) {
+    assert.ok(byId[id].worker, id);
+    for (const p of ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"])
+      assert.ok(byId[id].paths.includes(p), `${id} includes ${p}`);
+  }
   assert.ok(byId.discovery.paths.includes("tests/queries/"));
 });
 
@@ -165,7 +169,8 @@ test("the real repo maps a source file to its own test and shared files to the C
   const shared = plan({ changed: ["src/tools/formats.js"], graph: first.graph, unitTests: tests }).checks.map(c => c.id);
   assert.ok(shared.includes("sync-cli-shared") && shared.includes("package-tests"));
   const discovery = plan({ changed: ["src/worker/catalog.js"], graph: first.graph, unitTests: tests }).checks.map(c => c.id);
-  for (const id of ["discovery", "wrangler-dry-run", "mcp-smoke"]) assert.ok(discovery.includes(id), id);
+  for (const id of ["discovery", "wrangler-dry-run", "mcp-smoke", "mcp-client", "directory-acceptance", "search-smoke", "agent-smoke"])
+    assert.ok(discovery.includes(id), id);
   assert.ok(plan({ changed: ["src/tools/model-files.json"], graph: first.graph, unitTests: tests }).checks.some(c => c.id === "add-model"));
 });
 

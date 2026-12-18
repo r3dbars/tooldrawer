@@ -329,3 +329,15 @@ test("spectrum matches reference across Kokoro n=20, power-of-2, even, and chang
   assert.deepEqual(empty.s, [1, 0, 11, 2]);
   assert.equal(empty.d.length, 0);
 });
+
+test("generator conv reuses dead storage only for fully overwritten results", () => {
+  const attr = {strides:[1], dilations:[1], pads:[0]};
+  const stale = new Float32Array(4).fill(NaN);
+  const buffers = new Map([[4, [stale]]]);
+  const empty = conv([tensor([1,0,4]), tensor([1,0,1])], attr, buffers);
+  assert.deepEqual(empty.d, new Float32Array(4));
+  const input = tensor([1,1,4], Float32Array.of(1,2,3,4));
+  const result = conv([input, tensor([1,1,1], Float32Array.of(2))], attr, buffers);
+  assert.equal(result.d, stale);
+  assert.deepEqual(result.d, Float32Array.of(2,4,6,8));
+});
