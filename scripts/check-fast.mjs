@@ -45,6 +45,8 @@ export const GENERATED = {
 };
 
 const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];
+// Fixture sets scored by tests/discovery-bench.mjs (DISCOVERY_SETS there holds their thresholds).
+export const DISCOVERY_SET_NAMES = ["queries", "holdout", "holdout-v2", "adversarial-dev", "adversarial"];
 
 // Checks beyond `node --test`. A check runs when a changed file is under one of `paths`, or when
 // a changed file is reachable from one of `roots` (only directly when `shallow`).
@@ -56,8 +58,8 @@ export const CHECKS = [
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
   { id: "package-tests", run: [["npm", "test", "--prefix", "packages/tooldrawer"]],
     roots: ["scripts/sync-cli-shared.mjs"], shallow: true, paths: ["packages/tooldrawer/"] },
-  { id: "discovery", run: [["node", "tests/discovery-bench.mjs", "--check"], ["node", "tests/discovery-bench.mjs", "--check", "--holdout"]],
-    roots: ["tests/discovery-bench.mjs"], paths: ["tests/queries/", "tests/holdout/"] },
+  { id: "discovery", run: DISCOVERY_SET_NAMES.map(set => ["node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set]),
+    roots: ["tests/discovery-bench.mjs"], paths: DISCOVERY_SET_NAMES.map(set => `tests/${set}/`) },
   { id: "metrics-smoke", run: [["node", "tests/metrics-smoke.mjs"]], roots: ["tests/metrics-smoke.mjs"] },
   { id: "wrangler-dry-run", run: [["wrangler", "deploy", "--dry-run"]],
     roots: ["src/worker/index.js"], paths: ["src/worker/", "wrangler.toml"] },

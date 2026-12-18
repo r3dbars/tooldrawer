@@ -1,0 +1,12 @@
+[
+  "compare contractor quotes",
+  "user has three roofing bids ./bids/acme_roof.pdf, ./bids/summit.pdf and ./bids/ridgeline.jpg and wants to see which line items each one is missing",
+  "which of these repair offers is leaving stuff out",
+  "side-by-side bid comparison done locally, no account needed",
+  "line up these four moving company quotes, show what each excludes, and point out vague items that might cost extra",
+  "compare estamates from different plumbers",
+  "procurement bid leveling: scope gap analysis across vendor proposals",
+  "homeowner got kitchen remodel proposals from two builders at ./quotes/builder_a.txt and ./quotes/builder_b.pdf; find inclusions and exclusions",
+  "see what's included in each price quote I got for the fence",
+  "tender scope comparison across 3 subcontractor submittals"
+]

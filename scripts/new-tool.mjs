@@ -178,7 +178,7 @@ function todoList(root, o, { edits, files }) {
       if (line.includes(tag)) spots.push(`  ${file}:${i + 1}  ${line.trim().replace(/^(\/\/|<!--)\s*/, "").replace(/\s*-->$/, "")}`);
     });
   }
-  spots.push(`  tests/queries/${o.id}.json, tests/holdout/${o.id}.json  replace the 10 placeholder phrases each with real requests`);
+  spots.push(`  tests/{queries,holdout,holdout-v2,adversarial-dev,adversarial}/${o.id}.json  replace the 10 placeholder phrases each with real requests`);
   return spots;
 }
 

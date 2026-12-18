@@ -1,0 +1,12 @@
+[
+  "receipt photos to csv rows",
+  "user has 14 receipt photos in ./expenses/march/ and wants a CSV with one total per receipt",
+  "turn a photo of a printed price list table into rows and columns I can edit",
+  "receipt totals to csv offline",
+  "read a table from a scanned pdf into rows, fix cells, export csv",
+  "reciepts into spredsheet",
+  "expense report line items from receipt images",
+  "digitize tabular data from a photo for data entry",
+  "make a ledger of totals from a stack of scanned receipts",
+  "photographed grid of numbers into editable csv"
+]

@@ -35,7 +35,9 @@ export function plan(o) {
   files.push({ file: `art/tools/${o.id}.svgfrag`, content: t.glyph(o), why: "icon source stub" });
   files.push({ file: `public/art/flat/${o.id}.svg`, content: t.flatIcon(o), why: "flat icon stub" });
   files.push({ file: `tests/queries/${o.id}.json`, content: t.phrases(o, false), why: "discovery phrases (placeholders)" });
-  files.push({ file: `tests/holdout/${o.id}.json`, content: t.phrases(o, true), why: "holdout phrases (placeholders)" });
+  // Every discovery set in tests/discovery-bench.mjs needs ten phrases per live tool.
+  for (const set of ["holdout", "holdout-v2", "adversarial-dev", "adversarial"])
+    files.push({ file: `tests/${set}/${o.id}.json`, content: t.phrases(o, true), why: `${set} phrases (placeholders)` });
 
   if (o.kind === "drawer") {
     const [accept, pick, formats] = DRAWER_ACCEPTS[o.accepts];
