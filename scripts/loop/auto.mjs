@@ -34,7 +34,8 @@ import { loopHome, storeDir } from "./history.mjs";
 import { DEFAULT_SCORES, GRACE_MS, REPO, reproFromBrief } from "./fix.mjs";
 import { interruptRun, listRuns, ownerLive, reapRuns, runsDir, takeRunLock, writeJson } from "./runs.mjs";
 import { SLOT_COUNT, reapStale } from "./slots.mjs";
-import { COMMAND, guidesFor, ledgerPath, readLedger, recordScoreTarget } from "./triage.mjs";
+import { COMMAND, guidesFor } from "./triage.mjs";
+import { ledgerPath, readLedger, recordScoreTarget } from "./ledger.mjs";
 import { TARGETS, headroom } from "./targets.mjs";
 import { TOOL_METRICS } from "../bench/tool-metrics.mjs";
 import { DISCOVERY_SETS } from "../../tests/discovery-bench.mjs";
@@ -45,7 +46,10 @@ export const DEFAULTS = { max: 3, parallel: 1, maxMinutes: 180, cooldownDays: 7,
 const DAY = 86400000;
 const FIX = join(ROOT, "scripts/loop/fix.mjs");
 const SEVERITY_MARGIN = { high: -1, medium: -0.5, low: -0.25 };
-const DONE_STATUSES = ["fixed_pending_release", "merged", "released", "verified", "verified_in_field"];
+// Ledger statuses (scripts/loop/ledger.mjs) past the fixer: a field finding there is done; a score
+// target waits for its fix to ship and verify before it climbs again.
+const DONE_STATUSES = ["merged", "released", "verified", "verified_in_field"];
+const SHIPPING = { merged: "fix merged, waiting on a release", released: "fix released, waiting on scores to verify it" };
 // Paths a fix may not edit for each kind of score: the measuring stick itself.
 export function protectFor(check) {
   if (check === "discovery") return ["tests/discovery-bench.mjs", ...Object.keys(DISCOVERY_SETS).map(s => `tests/${s}/`)];
@@ -144,7 +148,7 @@ export function benchCandidates(latest, metrics = TOOL_METRICS) {
 export function findingCandidates(ledger, { root = REPO } = {}) {
   const out = [];
   for (const e of ledger.values()) {
-    if (e.source === "score" || !["brief_written", "reverted"].includes(e.status)) continue;
+    if (e.kind === "target" || e.source === "score" || !["brief_written", "reverted"].includes(e.status)) continue;
     let repro = null;
     try { repro = reproFromBrief(readFileSync(resolve(root, e.brief || join("dist/loop/briefs", e.id + ".md")), "utf8")); } catch { /* no brief */ }
     out.push({ id: e.id, source: "finding", tool: e.cohort?.tool ?? null, kind: "reliability", check: "field", metric: e.metric, better: null,
@@ -196,6 +200,7 @@ export function skipReason(c, { entry, openPrs, newCommits, running = [], baseSc
   const live = running.find(r => r.id === c.id);
   if (live) return `a fix run is in progress (${live.run}, pid ${live.pid})`;
   if (c.source === "finding" && DONE_STATUSES.includes(entry?.status)) return "already fixed (" + entry.status + ")";
+  if (c.source !== "finding" && SHIPPING[entry?.status]) return SHIPPING[entry.status];
   if (entry?.status === "fix_pr_open") return "fix pull request open";
   const stem = branchStem(c.id);
   const open = openPrs?.find(b => b === stem || new RegExp("^" + stem.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "-\\d+$").test(b));
@@ -326,8 +331,8 @@ export function writeBriefs(picks, { root = REPO, ledger = ledgerPath(), now = n
     const rel = join("dist/loop/briefs", c.id + ".md");
     mkdirSync(dirname(join(root, rel)), { recursive: true });
     writeFileSync(join(root, rel), renderTargetBrief(c));
-    recordScoreTarget({ ledger, id: c.id, metric: c.metric, tool: c.tool, target: c.target, brief: rel, now,
-      severity: c.failing ? "high" : "medium" });
+    recordScoreTarget({ ledger, id: c.id, target_id: c.target, target: { check: c.check, metric: c.metric, tool: c.tool, better: c.better },
+      brief: rel, now, severity: c.failing ? "high" : "medium" });
     c.brief = rel;
     written.push(rel);
   }
@@ -494,7 +499,9 @@ export async function runAuto(o, { root = REPO, home = loopHome(), ledger = ledg
     clearTimeout(timer);
     // Any fixer of this run still registered as running lost its supervisor too: clean it now.
     for (const r of listRuns({ home }).filter(r => r.state.auto_run === runId && r.state.status === "running" && !r.summary)) {
-      try { interruptRun({ runDir: r.dir, root, home, ledger, reason: stopping || "loop:auto ended" }); } catch (e) { err("loop:auto: cleanup: " + e.message); }
+      // The ledger keeps a fixed reason, never a crash's error text.
+      const reason = !stopping ? "loop:auto ended" : stopping.startsWith("error:") ? "loop:auto crashed" : stopping;
+      try { interruptRun({ runDir: r.dir, root, home, ledger, reason }); } catch (e) { err("loop:auto: cleanup: " + e.message); }
     }
     Object.assign(summary, { status: stopping ? "interrupted" : code === EXIT.broken ? "broken" : "done", ...(stopping && { reason: stopping }),
       finished: new Date().toISOString(), code });

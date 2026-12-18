@@ -28,7 +28,8 @@ import { LABEL } from "./contracts.mjs";
 import { loopHome, saveFromDist } from "./history.mjs";
 import { interruptRun, listRuns, updateState, writeJson } from "./runs.mjs";
 import { acquireSlotSync } from "./slots.mjs";
-import { COMMAND, ledgerPath, readLedger, recordFixRun } from "./triage.mjs";
+import { COMMAND } from "./triage.mjs";
+import { ledgerPath, readLedger, recordFixRun } from "./ledger.mjs";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 // The checkout whose worktrees and branches a run creates: this one, unless TOOLDRAWER_LOOP_ROOT
@@ -253,7 +254,7 @@ export function runFix(opts, deps = defaultDeps()) {
   if (!LABEL.test(id || "")) throw Error("Expected a finding id");
   const entryOf = readLedger(ledger).get(id);
   if (!entryOf) throw Error(`No ledger entry for ${id}. Run npm run loop:triage first.`);
-  if (["wont_fix", "verified_in_field"].includes(entryOf.status)) throw Error(`${id} is ${entryOf.status}; nothing to fix`);
+  if (["wont_fix", "verified_in_field", "verified"].includes(entryOf.status)) throw Error(`${id} is ${entryOf.status}; nothing to fix`);
   const briefPath = resolve(root, opts.brief || entryOf.brief || join("dist/loop/briefs", id + ".md"));
   if (!existsSync(briefPath)) throw Error("No brief at " + briefPath);
   const brief = readFileSync(briefPath, "utf8");
@@ -288,8 +289,9 @@ export function runFix(opts, deps = defaultDeps()) {
     }
     writeFileSync(join(runDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
     updateState(runDir, { status: "done", verdict, step, slot: null });
+    // keep with a pull request moves the entry to fix_pr_open, revert to reverted (ledger.mjs).
     recordFixRun({ ledger, id, now, run: { run: runId, verdict, step, base: summary.base, head: summary.head, branch: summary.branch,
-      ...(summary.pr && { pr: summary.pr.number }), ...(summary.compare && { counts: summary.compare.counts }) } });
+      ...(verdict === "revert" && { reason }), ...(summary.pr && { pr: summary.pr.number }), ...(summary.compare && { counts: summary.compare.counts }) } });
     return { code: EXIT[verdict], ...summary };
   };
   const broken = (step, reason) => finish("broken", step, reason);

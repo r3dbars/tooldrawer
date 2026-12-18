@@ -119,7 +119,10 @@ test("KEEP: an improving fix is committed, pushed and opened as a pull request a
   assert.equal(a.model, "claude-opus-5-5");
 
   const e = readLedger(ctx.ledger).get(ID);
-  assert.equal(e.status, "brief_written", "a pull request is not a fix on dev yet");
+  assert.equal(e.status, "fix_pr_open", "a kept fix waits on the owner's review, not yet merged");
+  assert.equal(e.pr, 7);
+  assert.equal(e.base_commit, r.base);
+  assert.deepEqual(e.history.at(-1), { status: "fix_pr_open", at: e.history.at(-1).at, ref: "pr#7", by: "fix" });
   assert.equal(e.fix_run.verdict, "keep");
   assert.equal(e.fix_run.pr, 7);
   assert.equal(e.fix_run.head, r.head);
@@ -144,6 +147,9 @@ test("REVERT: a regressing fix opens no pull request, keeps its worktree and rec
   assert.equal(e.fix_run.verdict, "revert");
   assert.equal(e.fix_run.step, "compare");
   assert.equal(e.fix_run.counts.regressed, 1);
+  assert.equal(e.status, "reverted");
+  assert.equal(e.history.at(-1).ref, "revert:compare");
+  assert.equal(e.history.at(-1).note, "1 regressed, 0 missing");
   assert.equal(JSON.parse(readFileSync(join(r.run_dir, "summary.json"), "utf8")).verdict, "revert");
 
   // A second run picks a fresh branch name instead of reusing the kept one.
@@ -224,6 +230,7 @@ test("broken steps exit 2, keep the worktree and record broken", () => {
     assert.equal(r.step, step);
     assert.ok(existsSync(r.worktree), step);
     assert.equal(readLedger(ctx.ledger).get(ID).fix_run.verdict, "broken");
+    assert.equal(readLedger(ctx.ledger).get(ID).status, "brief_written", "a broken run leaves the status alone");
   }
   const ctx = setup();
   const noScores = fakeDeps();

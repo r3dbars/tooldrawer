@@ -197,7 +197,7 @@ test("a fix is verified only after a full field window past its release", () => 
 
   // Not released yet: still pending even though the finding is quiet.
   let r = run(ctx, fakeSteps({ findings: quiet }));
-  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "fixed_pending_release");
+  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "merged");
   assert.match(r.next.join("\n"), /Waiting for a release that contains abc1234/);
 
   // Released inside the current window: the window mixes old and new code, so keep waiting,
@@ -206,7 +206,7 @@ test("a fix is verified only after a full field window past its release", () => 
   r = run(ctx, fakeSteps(), { releaseOf: () => mid });
   assert.equal(r.code, EXIT.clean);
   let e = readLedger(ctx.ledger).get("voice-run-failed-phone");
-  assert.equal(e.status, "fixed_pending_release");
+  assert.equal(e.status, "released");
   assert.equal(e.release, mid.tag);
 
   // A later window starts after the release and the cohort is quiet: verified.
@@ -215,6 +215,13 @@ test("a fix is verified only after a full field window past its release", () => 
   e = readLedger(ctx.ledger).get("voice-run-failed-phone");
   assert.equal(e.status, "verified_in_field");
   assert.deepEqual(r.verified, ["voice-run-failed-phone"]);
+  assert.deepEqual(e.history.map(h => [h.status, h.ref, h.by]), [
+    ["open", "window:2026-12-11T00:00:00.000Z/2026-12-18T00:00:00.000Z", "triage"],
+    ["brief_written", "brief:voice-run-failed-phone", "triage"],
+    ["merged", "commit:abc1234", "manual"],
+    ["released", mid.tag, "triage"],
+    ["verified_in_field", "window:2026-12-15T00:00:00.000Z/2026-12-22T00:00:00.000Z", "triage"],
+  ]);
 
   // It comes back later: reopened with a new brief that says the fix did not hold.
   const back = [finding({ window: { from: "2026-12-22T00:00:00Z", to: "2026-12-29T00:00:00Z" } })];
@@ -224,6 +231,7 @@ test("a fix is verified only after a full field window past its release", () => 
   assert.match(readFileSync(r.briefs[0].path, "utf8"), /Reopened: a fix \(abc1234\) shipped in live-20261214-abc1234/);
   e = readLedger(ctx.ledger).get("voice-run-failed-phone");
   assert.equal(e.status, "brief_written");
+  assert.equal(e.history.at(-1).note, "regressed again after " + mid.tag);
   assert.equal(e.fix_commit, undefined);
   assert.equal(e.first_seen, NOW.toISOString());
 });
@@ -252,20 +260,40 @@ test("a fix whose release covers the whole window but still regresses is reopene
   assert.equal(r.briefs[0].why, "reopened");
 });
 
-test("a loop:fix outcome is recorded without changing the status and survives later runs", () => {
+test("a loop:fix outcome is recorded, moves the status, and survives later runs", () => {
   const ctx = setup();
   run(ctx, fakeSteps());
   assert.throws(() => recordFixRun({ ledger: ctx.ledger, id: "nope", run: { verdict: "keep" } }), /No ledger entry/);
   assert.throws(() => recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", run: { verdict: "maybe" } }), /verdict/);
   recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", now: NOW, run: { verdict: "revert", step: "compare", head: "abc1234" } });
   let e = readLedger(ctx.ledger).get("voice-run-failed-phone");
-  assert.equal(e.status, "brief_written");
+  assert.equal(e.status, "reverted");
   assert.deepEqual(e.fix_run, { at: NOW.toISOString(), verdict: "revert", step: "compare", head: "abc1234" });
   run(ctx, fakeSteps(), { now: new Date("2026-12-19T00:00:00Z") });
   e = readLedger(ctx.ledger).get("voice-run-failed-phone");
   assert.equal(e.fix_run.verdict, "revert");
+  assert.equal(e.status, "reverted", "triage does not re-brief a finding the fixer is working on");
+  assert.equal(e.last_seen, "2026-12-19T00:00:00.000Z");
   const first = run(setup(), fakeSteps());
   assert.ok(first.next.some(n => n === "Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- voice-run-failed-phone"));
+});
+
+test("a loop:fix write that lands while triage runs is kept, and the field window is saved for sync", () => {
+  const ctx = setup();
+  const other = finding({ id: "redact-slow-desktop", cohort: { tool: "redact" } });
+  run(ctx, fakeSteps({ findings: [finding(), other] }));
+  markFinding({ ledger: ctx.ledger, id: "redact-slow-desktop", status: "fixed", commit: "abc1234" });
+  // releaseOf runs after triage read the ledger: the fixer opens a pull request in between.
+  const releaseOf = () => { recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", now: NOW, run: { verdict: "keep", pr: 31 } }); return null; };
+  const later = new Date("2026-12-19T00:00:00Z");
+  run(ctx, fakeSteps({ findings: [finding({ severity: "high" })] }), { now: later, releaseOf });
+  const e = readLedger(ctx.ledger).get("voice-run-failed-phone");
+  assert.equal(e.status, "fix_pr_open");
+  assert.equal(e.pr, 31);
+  assert.equal(e.last_seen, later.toISOString(), "triage still records the sighting");
+  const w = JSON.parse(readFileSync(join(ctx.dir, "home", "field-window.json"), "utf8"));
+  assert.deepEqual(w.window, { from: WINDOW.from.replace("Z", ".000Z"), to: WINDOW.to.replace("Z", ".000Z") });
+  assert.deepEqual(w.regressed, ["voice-run-failed-phone"]);
 });
 
 test("wont_fix findings are tracked but never re-briefed", () => {

@@ -19,7 +19,7 @@ import { basename, join } from "node:path";
 import os from "node:os";
 import { loopHome } from "./history.mjs";
 import { locksDir, pidAlive, releaseSlotsOf } from "./slots.mjs";
-import { readLedger, recordFixRun } from "./triage.mjs";
+import { readLedger, recordFixRun } from "./ledger.mjs";
 
 const HOUR = 3600000;
 export const runsDir = (home = loopHome()) => join(home, "fix-runs");

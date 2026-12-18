@@ -49,6 +49,7 @@
     "loop:targets": "node scripts/loop/targets.mjs",
     "loop:auto": "node scripts/loop/auto.mjs",
     "loop:slot": "node scripts/loop/slots.mjs",
+    "loop:ledger": "node scripts/loop/ledger.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",
     "analytics:sentry": "node scripts/analytics/sentry-issues.mjs",
     "analytics:mcp-edge": "node scripts/analytics/mcp-edge.mjs",

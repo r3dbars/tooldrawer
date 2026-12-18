@@ -14,15 +14,15 @@
 // wrote a brief for a new (or reopened) regression, and 2 when a step broke.
 //
 // Briefs and the ledger hold labels and numbers only, never event rows. See docs/agent-loop.md.
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { spawnSync, execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
-import os from "node:os";
 import { validateFinding, SEVERITIES, LABEL } from "./contracts.mjs";
+import { readLedger, ledgerPath, updateLedger, applyTransition, transition, newEntry, fieldWindowPath, writeAtomic, originOf } from "./ledger.mjs";
 
-export const LEDGER_VERSION = 1;
-export const STATUSES = ["open", "brief_written", "fixed_pending_release", "verified_in_field", "wont_fix"];
+// The ledger lives in ledger.mjs; these stay exported here for callers that import them from triage.
+export { readLedger, ledgerPath, recordFixRun, recordScoreTarget, FIX_VERDICTS, STATUSES, LEDGER_VERSION } from "./ledger.mjs";
 export const EXIT = { clean: 0, new_findings: 1, broken: 2 };
 const SEV_RANK = { high: 3, medium: 2, low: 1 };
 const DAY = 86400000;
@@ -30,113 +30,44 @@ const DAY = 86400000;
 const NO_CREDENTIAL = 2;
 // Which source a finding came from: the edge readers set their own; every other source is a
 // section of the PostHog report.
-export const originOf = source => source === "sentry" ? "sentry" : source === "edge" ? "cloudflare" : "posthog";
+export { originOf } from "./ledger.mjs";
 // Sources beyond PostHog: the dataset to pull and the npm script that reads it into findings.
 export const EDGE_SOURCES = [
   { source: "sentry", dataset: "sentry-issues", reader: "analytics:sentry" },
   { source: "cloudflare", dataset: "cf-mcp", reader: "analytics:mcp-edge" },
 ];
 
-export function ledgerPath(env = process.env) {
-  const home = env.TOOLDRAWER_LOOP_HOME || join(os.homedir(), ".local", "share", "tooldrawer-loop");
-  return join(home, "ledger.jsonl");
-}
-
-// ---- Ledger: append-only JSONL, last record per finding id wins. ----
-
-export function readLedger(file) {
-  const byId = new Map();
-  if (!existsSync(file)) return byId;
-  for (const line of readFileSync(file, "utf8").split("\n")) {
-    if (!line.trim()) continue;
-    let r;
-    try { r = JSON.parse(line); } catch { continue; }
-    if (r?.v !== LEDGER_VERSION || !LABEL.test(r.id || "") || !STATUSES.includes(r.status)) continue;
-    byId.set(r.id, r);
-  }
-  return byId;
-}
-
-function appendLedger(file, records) {
-  if (!records.length) return;
-  mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, records.map(r => JSON.stringify(r)).join("\n") + "\n");
-}
-
 // Ledger entries copy only validated finding labels and numbers.
-function entry(prev, f, patch) {
-  const r = {
-    v: LEDGER_VERSION, id: f?.id ?? prev.id, status: prev?.status ?? "open",
-    metric: f?.metric ?? prev?.metric, cohort: f?.cohort ?? prev?.cohort ?? {},
-    severity: f?.severity ?? prev?.severity, first_seen: prev?.first_seen, last_seen: prev?.last_seen,
-    ...((f?.source ?? prev?.source) && { source: f?.source ?? prev?.source }),
-    ...(prev?.brief && { brief: prev.brief }), ...(prev?.fix_commit && { fix_commit: prev.fix_commit }),
-    ...(prev?.release && { release: prev.release, release_at: prev.release_at }), ...(prev?.reopened && { reopened: prev.reopened }),
-    ...(prev?.verified && { verified: prev.verified }), ...(prev?.fix_run && { fix_run: prev.fix_run }),
-    ...(prev?.source && { source: prev.source }), ...(prev?.target && { target: prev.target }),
-    ...patch,
-  };
-  if (!STATUSES.includes(r.status)) throw Error("Unknown status " + r.status);
-  return r;
-}
+const findingFields = f => f ? { metric: f.metric, cohort: f.cohort, severity: f.severity,
+  ...(typeof f.source === "string" && LABEL.test(f.source) && { source: f.source }) } : {};
 
-// Mark a finding by hand: fixed (needs the fix commit), wont_fix or open.
+// Mark a finding by hand: fixed (merged into dev; needs the fix commit), wont_fix or open.
 export function markFinding({ ledger, id, status, commit, now = new Date() }) {
   if (!LABEL.test(id || "")) throw Error("Expected a finding id");
-  const want = status === "fixed" ? "fixed_pending_release" : status;
-  if (!["fixed_pending_release", "wont_fix", "open"].includes(want)) throw Error("Mark as fixed, wont_fix or open");
-  if (want === "fixed_pending_release" && !/^[0-9a-f]{7,40}$/.test(commit || "")) throw Error("fixed needs --commit <sha>");
-  const prev = readLedger(ledger).get(id);
-  if (!prev) throw Error("No ledger entry for " + id);
-  const r = entry(prev, null, { status: want, marked: now.toISOString(),
-    ...(want === "fixed_pending_release" && { fix_commit: commit, release: undefined, release_at: undefined, verified: undefined }) });
-  for (const k of Object.keys(r)) if (r[k] === undefined) delete r[k];
-  appendLedger(ledger, [r]);
-  return r;
+  const want = status === "fixed" ? "merged" : status;
+  if (!["merged", "wont_fix", "open"].includes(want)) throw Error("Mark as fixed, wont_fix or open");
+  if (want === "merged" && !/^[0-9a-f]{7,40}$/.test(commit || "")) throw Error("fixed needs --commit <sha>");
+  const patch = { marked: now.toISOString(), ...(want === "merged" && { fix_commit: commit, merge_commit: commit,
+    release: undefined, release_at: undefined, release_commit: undefined, verified: undefined }) };
+  return transition(ledger, id, want, want === "merged" ? "commit:" + commit : "marked:" + want, { now, by: "manual", patch });
 }
 
 // Record findings that the weekly report cannot produce yet (a Sentry group, a cohort too small
 // for the regression screen) so they can be marked like any other. Accepts {findings: [...]} or a
-// list. Each must pass validateFinding. A new id starts open; a known id only updates last_seen.
+// list. Each must pass validateFinding. A new id starts open; a known id keeps its status and only
+// updates its labels and last_seen.
 export function recordFindings({ ledger, findings, now = new Date() }) {
   const list = Array.isArray(findings) ? findings : findings?.findings;
   if (!Array.isArray(list) || !list.length) throw Error("Expected a list of findings");
   list.forEach(validateFinding);
-  const known = readLedger(ledger), stamp = now.toISOString();
-  const records = list.map(f => {
-    const prev = known.get(f.id);
-    const r = entry(prev, f, { first_seen: prev?.first_seen ?? stamp, last_seen: stamp });
-    for (const k of Object.keys(r)) if (r[k] === undefined) delete r[k];
-    return r;
-  });
-  appendLedger(ledger, records);
-  return records;
-}
-
-// Record the outcome of one loop:fix run (scripts/loop/fix.mjs) on the finding's entry. The status
-// does not change: a kept fix is only a pull request until it lands on dev and is marked fixed.
-// "interrupted": a signal, a crash or a kill stopped the run before a verdict (scripts/loop/runs.mjs).
-export const FIX_VERDICTS = ["keep", "revert", "broken", "interrupted"];
-export function recordFixRun({ ledger, id, run, now = new Date() }) {
-  const prev = readLedger(ledger).get(id);
-  if (!prev) throw Error("No ledger entry for " + id);
-  if (!FIX_VERDICTS.includes(run?.verdict)) throw Error("Fix verdict must be one of " + FIX_VERDICTS.join(", "));
-  const r = entry(prev, null, { fix_run: { at: now.toISOString(), ...run } });
-  appendLedger(ledger, [r]);
-  return r;
-}
-
-// Register or refresh the ledger entry for a hill-climb score target (scripts/loop/auto.mjs), so
-// loop:fix can run on it like a field finding. source "score"; labels and numbers only.
-export function recordScoreTarget({ ledger, id, metric, tool = null, target, severity = "medium", brief, now = new Date() }) {
-  if (!LABEL.test(id || "")) throw Error("Expected a target id");
-  const prev = readLedger(ledger).get(id);
   const stamp = now.toISOString();
-  const keepStatus = prev && !["open", "brief_written"].includes(prev.status);
-  const r = entry(prev, { id, metric, cohort: tool ? { tool } : {}, severity }, { source: "score", target,
-    first_seen: prev?.first_seen ?? stamp, last_seen: stamp, ...(!keepStatus && { status: "brief_written" }), ...(brief && { brief }) });
-  appendLedger(ledger, [r]);
-  return r;
+  return updateLedger(ledger, entries => list.map(f => {
+    const prev = entries.get(f.id);
+    const e = { ...(prev ?? newEntry({ id: f.id, kind: "finding", now, by: "manual", ref: "recorded" })), ...findingFields(f),
+      first_seen: prev?.first_seen ?? stamp, last_seen: stamp, updated: stamp };
+    entries.set(f.id, e);
+    return e;
+  }));
 }
 
 // ---- Releases: the earliest live-* tag that contains a commit. ----
@@ -480,39 +411,50 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   // A fix counts as live in the field once a release containing it went out before the current
   // window started, so the whole window ran the fixed code. With no findings, the window is the
   // report's own; only a report without one falls back to the clock.
-  const reportFrom = Date.parse(findDoc?.window?.from);
+  const reportFrom = Date.parse(findDoc?.window?.from), reportTo = Date.parse(findDoc?.window?.to);
   const windowFrom = findings.length ? Math.min(...findings.map(f => Date.parse(f.window.from)))
     : Number.isFinite(reportFrom) ? reportFrom : now.getTime() - settleDays * DAY;
+  const windowTo = findings.length ? Math.max(...findings.map(f => Date.parse(f.window.to)))
+    : Number.isFinite(reportTo) ? reportTo : now.getTime();
+  const windowRef = `window:${new Date(windowFrom).toISOString()}/${new Date(windowTo).toISOString()}`;
+  const shipping = e => e.status === "merged" || e.status === "released";
   const releases = new Map();
   for (const prev of known.values()) {
-    if (prev.status !== "fixed_pending_release") continue;
-    const rel = prev.release ? { tag: prev.release, at: prev.release_at } : releaseOf(prev.fix_commit);
+    if (!shipping(prev)) continue;
+    const rel = prev.release ? { tag: prev.release, at: prev.release_at } : releaseOf(prev.merge_commit ?? prev.fix_commit);
     releases.set(prev.id, rel ? { ...rel, live: Date.parse(rel.at) <= windowFrom } : null);
   }
   const relPatch = id => releases.get(id) ? { release: releases.get(id).tag, release_at: releases.get(id).at } : {};
+  // An update names the status triage judged the entry in (expect), so a change another command
+  // made meanwhile (loop:fix, sync) wins; triage then only refreshes the sighting.
+  const update = (id, f, patch, moves = []) => updates.push({ id, f, expect: known.get(id)?.status ?? null, patch, moves });
+  const released = (prev, id) => prev?.status === "merged" && releases.get(id) ? [["released", releases.get(id).tag]] : [];
 
   for (const f of regressed) {
     const prev = known.get(f.id);
     const due = SEV_RANK[f.severity] >= SEV_RANK[minSeverity];
     const base = { first_seen: prev?.first_seen ?? stamp, last_seen: stamp };
     const status = prev?.status;
-    const fixFailed = status === "verified_in_field" || status === "fixed_pending_release" && releases.get(f.id)?.live;
+    const fixFailed = status === "verified_in_field" || shipping(prev ?? {}) && releases.get(f.id)?.live;
     const escalated = status === "brief_written" && SEV_RANK[f.severity] > SEV_RANK[prev.severity];
     if (fixFailed) {
-      const note = `Reopened: a fix (${prev.fix_commit}) shipped in ${prev.release || releases.get(f.id)?.tag}, but this cohort still regressed afterwards.`;
-      const reopen = { ...base, reopened: stamp, fix_commit: undefined, release: undefined, release_at: undefined, verified: undefined };
+      const tag = prev.release || releases.get(f.id)?.tag;
+      const note = `Reopened: a fix (${prev.fix_commit ?? prev.merge_commit}) shipped in ${tag}, but this cohort still regressed afterwards.`;
+      const reopen = { ...base, reopened: stamp, fix_commit: undefined, merge_commit: undefined, merged_at: undefined, pr: undefined,
+        release: undefined, release_at: undefined, release_commit: undefined, verified: undefined };
+      const moveNote = "regressed again after " + tag;
       if (due) {
         const path = writeBrief(f, note);
         briefs.push({ id: f.id, path, severity: f.severity, why: "reopened" });
-        updates.push(entry(prev, f, { ...reopen, status: "brief_written", brief: path }));
-      } else updates.push(entry(prev, f, { ...reopen, status: "open" }));
+        update(f.id, f, { ...reopen, brief: path }, [["brief_written", windowRef, moveNote]]);
+      } else update(f.id, f, reopen, [["open", windowRef, moveNote]]);
     } else if (due && (!prev || status === "open" || escalated)) {
       const path = writeBrief(f);
       briefs.push({ id: f.id, path, severity: f.severity, why: escalated ? "escalated" : "new" });
-      updates.push(entry(prev, f, { ...base, status: "brief_written", brief: path }));
+      update(f.id, f, { ...base, brief: path }, [["brief_written", "brief:" + f.id]]);
     } else {
-      // Already briefed, waiting on a release, won't fix, or below the severity bar.
-      updates.push(entry(prev, f, { ...base, ...relPatch(f.id) }));
+      // Already briefed, in review, waiting on a release, won't fix, or below the severity bar.
+      update(f.id, f, { ...base, ...relPatch(f.id) }, released(prev, f.id));
     }
   }
 
@@ -521,31 +463,48 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   const ran = new Set([...(posthog ? ["posthog"] : []),
     ...EDGE_SOURCES.filter(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")).map(e => e.source)]);
   for (const prev of known.values()) {
-    if (prev.status !== "fixed_pending_release" || seen.has(prev.id)) continue;
+    if (!shipping(prev) || seen.has(prev.id)) continue;
     if (!ran.has(originOf(prev.source))) { pending.push({ ...prev, unchecked: true }); continue; }
     const rel = releases.get(prev.id);
-    if (rel?.live) updates.push(entry(prev, null, { ...relPatch(prev.id), status: "verified_in_field", verified: stamp }));
-    else {
+    if (rel?.live) {
+      update(prev.id, null, { ...relPatch(prev.id), verified: stamp }, [...released(prev, prev.id), ["verified_in_field", windowRef]]);
+    } else {
       pending.push({ ...prev, release: rel?.tag });
-      if (rel && !prev.release) updates.push(entry(prev, null, relPatch(prev.id)));
+      if (rel && !prev.release) update(prev.id, null, relPatch(prev.id), released(prev, prev.id));
     }
   }
-  for (const u of updates) for (const k of Object.keys(u)) if (u[k] === undefined) delete u[k];
-  appendLedger(ledger, updates);
+  const verified = updateLedger(ledger, entries => {
+    const done = [];
+    for (const u of updates) {
+      const cur = entries.get(u.id);
+      if ((cur?.status ?? null) !== u.expect) {
+        if (cur && u.f) entries.set(u.id, { ...cur, last_seen: stamp });
+        continue;
+      }
+      let e = cur ?? newEntry({ id: u.id, kind: "finding", now, by: "triage", ref: windowRef });
+      e = { ...e, ...findingFields(u.f), ...u.patch };
+      for (const [to, ref, note] of u.moves) e = applyTransition(e, to, ref, { now, by: "triage", note });
+      entries.set(u.id, e);
+      if (e.status === "verified_in_field" && cur?.status !== "verified_in_field") done.push(u.id);
+    }
+    return done;
+  });
+  // The window just judged, for npm run loop:ledger -- sync.
+  writeAtomic(fieldWindowPath(ledger), JSON.stringify({ v: 1, at: stamp, window: { from: new Date(windowFrom).toISOString(),
+    to: new Date(windowTo).toISOString() }, findings: findings.length, regressed: [...seen], sources: [...ran] }) + "\n");
 
   for (const b of briefs) next.push(`Start a fixer agent in a fresh worktree off dev with brief ${b.path} (${b.why}, ${b.severity}).`);
   for (const b of briefs) next.push(`Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- ${b.id}`);
   for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage -- --mark ${b.id} fixed --commit <sha>`);
   for (const p of pending) next.push(p.unchecked ? `Could not check ${p.id}: its source (${originOf(p.source)}) did not run.` : p.release
     ? `Waiting for a full field window after ${p.release} to verify ${p.id}.`
-    : `Waiting for a release that contains ${p.fix_commit} (${p.id}). Releases need Justin's OK.`);
+    : `Waiting for a release that contains ${p.fix_commit ?? p.merge_commit} (${p.id}). Releases need Justin's OK.`);
   const below = regressed.filter(f => SEV_RANK[f.severity] < SEV_RANK[minSeverity]).length;
   if (below) next.push(`${below} regressed findings below ${minSeverity}; rerun with --min-severity ${minSeverity === "high" ? "medium" : "low"} to brief them.`);
   for (const ds of failedSources) next.push(`The ${ds} source failed this run, so its findings are missing. See the step log.`);
   if (skipped.length) next.push(`Skipped for lack of a credential: ${skipped.join(", ")}. See docs/telemetry.md for the Keychain items.`);
   return result({ code: failedSources.length ? EXIT.broken : briefs.length ? EXIT.new_findings : EXIT.clean, findings: findings.length,
-    regressed: regressed.length, briefs, next, ledger, skipped, failed: failedSources,
-    verified: updates.filter(u => u.status === "verified_in_field").map(u => u.id) });
+    regressed: regressed.length, briefs, next, ledger, skipped, failed: failedSources, verified });
 }
 
 // ---- Demo: synthetic exports and findings, no network ----
