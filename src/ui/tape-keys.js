@@ -1,6 +1,7 @@
 // A single press owns its return. Keep the minimum travel for taps, but
 // never schedule a return until the finger or keyboard key actually lifts.
 import { keySound } from "./sfx.js";
+import { closest } from "./closest.js";
 
 const selector = '[data-key], .tx-actions button, [data-panel="voice"] :is(button,summary), #voiceModes button, #sound';
 const pitches = { record: 1.12, file: .85, play: .85, speed: 1.14, save: 1.05 };
@@ -45,7 +46,7 @@ export function setupTapeKeys() {
     press(key, input, touch);
   }
   document.addEventListener("pointerdown", e => {
-    if (e.button === 0) begin(e.target.closest(selector), e.pointerId, e.pointerType === "touch");
+    if (e.button === 0) begin(closest(e.target, selector), e.pointerId, e.pointerType === "touch");
   }, true);
   window.addEventListener("pointerup", e => {
     const key = held.get(e.pointerId)?.key;
@@ -56,7 +57,7 @@ export function setupTapeKeys() {
     for (const input of held.keys()) lift(input, true);
   });
   document.addEventListener("keydown", e => {
-    const key = e.target.closest(selector);
+    const key = closest(e.target, selector);
     if (!key || (e.key !== " " && e.key !== "Enter")) return;
     if (e.repeat) {
       if (key.hasAttribute("data-key")) e.preventDefault();
@@ -64,7 +65,7 @@ export function setupTapeKeys() {
   }, true);
   document.addEventListener("keyup", e => lift(e.key), true);
   document.addEventListener("contextmenu", e => {
-    if (e.pointerType === "touch" && e.target.closest(selector)) e.preventDefault();
+    if (e.pointerType === "touch" && closest(e.target, selector)) e.preventDefault();
   });
 }
 

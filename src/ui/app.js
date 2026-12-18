@@ -21,6 +21,7 @@ import {
 import { validVideoId, videoUrl } from "../youtube.js";
 import { browserLink } from "../tools/controls.js";
 import { setupTapeKeys } from "./tape-keys.js";
+import { closest } from "./closest.js";
 import { tick, setupSound } from "./sfx.js";
 
 const SITE_TITLE = "ToolDrawer \u00b7 Free local AI tools";
@@ -877,12 +878,12 @@ function setupDrawer() {
   });
 
   drawerEl.addEventListener("click", (e) => {
-    if (e.target === drawerEl || e.target.closest("[data-close-drawer]")) {
+    if (e.target === drawerEl || closest(e.target, "[data-close-drawer]")) {
       control("app.drawer_close");
       closeDrawer();
       return;
     }
-    const item = e.target.closest("button.dr-item[data-tool]");
+    const item = closest(e.target, "button.dr-item[data-tool]");
     if (item) {
       // Row position and list size only. Enter in search reaches here too.
       control("app.drawer_tool", { tool: item.dataset.tool, index: Number(item.dataset.i),
@@ -890,7 +891,7 @@ function setupDrawer() {
       chooseTool(item.dataset.tool);
       return;
     }
-    const cat = e.target.closest("button[data-cat]");
+    const cat = closest(e.target, "button[data-cat]");
     if (cat) {
       if (cat.dataset.cat !== state.drawerCat) {
         control("app.drawer_category", { index: [...drawerCats.querySelectorAll("button[data-cat]")].indexOf(cat) });
@@ -902,7 +903,7 @@ function setupDrawer() {
       }
       return;
     }
-    if (e.target.closest("[data-drawer-reset]")) {
+    if (closest(e.target, "[data-drawer-reset]")) {
       control("app.drawer_show_all");
       tick(true);
       state.showAll = true;
@@ -921,7 +922,7 @@ function setupDrawer() {
 
   drawerList.addEventListener("pointermove", (e) => {
     if (e.pointerType !== "mouse" || drawerList.contains(document.activeElement)) return;
-    const item = e.target.closest("button.dr-item[data-tool]");
+    const item = closest(e.target, "button.dr-item[data-tool]");
     if (!item) return;
     const i = Number(item.dataset.i);
     if (i !== state.drawerKb) setDrawerKb(i, { scroll: false });
@@ -1067,7 +1068,7 @@ function setupStandalone(installAddDialog) {
   // Follow related links in the current drawer so Back restores unsaved work.
   document.getElementById("tool-guide")?.addEventListener("click", event => {
     if (event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    const link = event.target.closest("a[href]");
+    const link = closest(event.target, "a[href]");
     const tool = link?.origin === location.origin && toolByPath(link.pathname);
     if (!tool) return;
     event.preventDefault();

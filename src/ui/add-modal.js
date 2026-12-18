@@ -1,6 +1,7 @@
 // The connection dialog belongs to the website. Chat hosts are already connected.
 import markup from "./add-modal.html" with { type: "text" };
 import { control, reportError } from "./metrics.js";
+import { closest } from "./closest.js";
 import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, firstRun, selectForCopy } from "../connectors.js";
 
 const MCP_NAME = "tooldrawer";
@@ -196,7 +197,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     });
 
     hostSeg.addEventListener("click", (e) => {
-      const b = e.target.closest("button[data-host]");
+      const b = closest(e.target, "button[data-host]");
       if (!b || b.dataset.host === modalHost) return;
       if (HOSTS[b.dataset.host]) control("extras.add_host_" + b.dataset.host);
       tick(true);
@@ -204,13 +205,13 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
     });
 
     modalEl.addEventListener("click", async (e) => {
-      if (e.target === modalEl || e.target.closest("[data-close-add]")) {
+      if (e.target === modalEl || closest(e.target, "[data-close-add]")) {
         // The close button carries its own label. A backdrop tap does not.
         if (e.target === modalEl) control("extras.add_dismiss");
         closeAddModal();
         return;
       }
-      const copyBtn = e.target.closest("[data-copy]");
+      const copyBtn = closest(e.target, "[data-copy]");
       if (copyBtn) {
         const id = copyBtn.dataset.copy;
         const url = HOSTED_MCP_URL;
@@ -229,7 +230,7 @@ export function createAddDialog({ state, copyText, escapeHtml, canWriteUrl, clos
         }
         return;
       }
-      if (e.target.closest(".app-key,[data-open-host]")) tick(true);
+      if (closest(e.target, ".app-key,[data-open-host]")) tick(true);
     });
 
     document.addEventListener(
