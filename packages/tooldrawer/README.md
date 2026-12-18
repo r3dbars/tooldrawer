@@ -22,7 +22,7 @@ Requires Node.js >= 20.9. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `f
 
 Run directly with `npx -y tooldrawer` or install globally with `npm i -g tooldrawer`.
 
-> The package is not on npm yet. From a repository checkout run `npm ci --prefix packages/tooldrawer`, then use `node packages/tooldrawer/bin/tooldrawer.mjs` wherever this page says `npx -y tooldrawer`.
+> From a repository checkout run `npm ci --prefix packages/tooldrawer`, then use `node packages/tooldrawer/bin/tooldrawer.mjs` wherever this page says `npx -y tooldrawer`.
 
 ```bash
 # 1. Text to Speech (8 English Kokoro voices, 24 kHz mono WAV)

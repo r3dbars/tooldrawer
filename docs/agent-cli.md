@@ -13,7 +13,7 @@
 
 Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce, inspect, or transform files on disk without uploading anything.
 
-> **Not on npm yet.** As of 0.4.1 the `tooldrawer` package has never been published (`npm view tooldrawer` returns 404). Every `npx -y tooldrawer ...` command below, in `server.json`, in `src/connectors.js` and in the hosted `/mcp` `localCli` hints will fail until it is. Use the [local checkout command](#running-from-a-local-checkout) instead.
+> Check the public release with `npm view tooldrawer version`. Use the [local checkout command](#running-from-a-local-checkout) to test changes before publication.
 
 ## Setup for coding agents (local stdio MCP)
 
@@ -356,4 +356,4 @@ None of the package tests run in `npm run check`. Run them yourself before hando
 
 - Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.4.1` only if `package.json` cannot be read.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
-- Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the 30 files that would ship.
+- Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.
