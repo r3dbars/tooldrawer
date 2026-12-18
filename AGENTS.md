@@ -38,7 +38,7 @@ When delegating product work, include the user outcome and these guide paths in 
 ## Development and releases
 
 - Work on `dev`. Check the branch and working tree before edits. Keep other people's changes intact. For concurrent work use a short-lived branch off `dev` and integrate it into `dev`.
-- Run `npm run dev` for a local preview. Run `npm run check` before handing off. For inference changes also run the browser benchmark ([model benchmarks](docs/model-benchmarks.md)) and verify real output by ear, eye or reading.
+- Run `npm run dev` for a local preview. Run `npm run check` before handing off; while iterating, `npm run check:fast` runs only the tests and checks that cover your changes. For inference changes also run the browser benchmark ([model benchmarks](docs/model-benchmarks.md)) and verify real output by ear, eye or reading.
 - `npm run check` does not test `packages/tooldrawer`. When you touch it or a file it shares, also run `node scripts/sync-cli-shared.mjs --check` and `npm test --prefix packages/tooldrawer`.
 - Give each concurrent browser QA run its own `QA_PORT`. Never stop another run that holds the default port.
 - "Commit", "push", "save" and "show me" refer to development only. Push experiments to `origin/dev`. Keep previews local unless Justin requests a shared preview.
