@@ -302,3 +302,6 @@ export function regressions(current, baseline, options = {}) {
     },
   };
 }
+
+// Interval helpers shared with scripts/analytics/diagnostics-summary.mjs.
+export { quantile, wilson, lowerBound };

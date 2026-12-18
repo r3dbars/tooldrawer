@@ -15,6 +15,17 @@ const keys = [
   ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
 ];
 
+// The seven-day windows and test-traffic exclusions of the weekly export, one clause per line.
+// Other weekly queries (scripts/analytics/diagnostics-summary.mjs) share them so both windows match.
+export function exportScope(previous = false) {
+  return [
+    "properties.release != 'local' AND properties.audit_release IS NULL",
+    "(properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
+    "timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
+    "timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
+  ];
+}
+
 // A keyset cursor: the timestamp and uuid of the last row of the previous page.
 export const CURSOR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?$/;
 export const CURSOR_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -42,8 +53,7 @@ export function exportQuery(previous = false, { after, limit = MAX_EVENTS + 1, c
     ]),
     "FROM events",
     "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
-    "  AND properties.release != 'local' AND properties.audit_release IS NULL",
-    "  AND (properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
+    ...exportScope(previous).slice(0, 2).map(clause => "  AND " + clause),
     "  AND timestamp >= " + from,
     "  AND timestamp < " + to,
     ...(after ? ["  AND (timestamp > " + ts + " OR (timestamp = " + ts + " AND uuid > " + id + "))"] : []),
