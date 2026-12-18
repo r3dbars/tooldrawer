@@ -15,11 +15,13 @@ Use the **local CLI** or **local stdio MCP** whenever an agent needs to produce,
 
 > Check the public release with `npm view tooldrawer version`. Use the [local checkout command](#running-from-a-local-checkout) to test changes before publication.
 
-The checkout also provides `convert-image` (`convert_image` in MCP) and `image-info` (`image_info`). Use the checkout for these commands until npm lists them. The first creates a new image without embedded metadata by default. The second flags private metadata without printing its values.
+`convert-image` (`convert_image` in MCP) and `image-info` (`image_info`) need version 0.5.0 or later. The first creates a new image without embedded metadata by default. The second flags private metadata without printing its values.
 
 ## Setup for coding agents (local stdio MCP)
 
 Requires Node.js 20.10 or later.
+
+**Linux x64 installs:** `onnxruntime-node` runs a postinstall script there that downloads CUDA libraries from NuGet. ToolDrawer only uses the CPU, so the download is wasted, and the install can fail when NuGet is unreachable. Set `ONNXRUNTIME_NODE_INSTALL=skip` to skip it, for example `ONNXRUNTIME_NODE_INSTALL=skip npx -y tooldrawer --version`. The CPU binaries ship inside the package. macOS, Windows and Linux arm64 download nothing at install.
 
 ### Claude Code
 
@@ -105,9 +107,13 @@ Exit codes:
 
 Errors in `--json` mode return `{ "ok": false, "error": { "code", "message", "hint", "exitCode" } }`.
 
-## The 6 local apps (7 MCP tools)
+An unknown command fails with exit code `2` and never runs a tool. When the name is a common website or app name (`voice`, `text-to-speech`, `background-remover`, `remove-bg`, `speech-to-text`, `audio-enhancer`, `extract`) or a close typo (`transcibe`), the hint names the command (`Did you mean \`tooldrawer speak\`?`) and `error.details.suggestion` holds it (`"speak"`). `help`, `schema` and `cache prepare` give the same hints. `cache prepare` also takes MCP names such as `clean_audio`.
 
-The published 0.5.0 stdio MCP server exposes nine tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
+Every tool command accepts `--offline`. It stops model downloads. `clean-audio`, `convert-image` and `image-info` never download anything. `youtube --offline` refuses URL lookups with `network_error` (exit `3`) and still parses pasted captions.
+
+## The nine local tools
+
+The stdio MCP server (0.5.0 and later) exposes nine tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 
@@ -280,6 +286,15 @@ tooldrawer youtube "https://youtu.be/<video-id>" --format srt -o captions.srt --
   "srt": "1\n00:00:00,000 --> 00:00:04,000\nWelcome to ToolDrawer...\n",
   "vtt": "WEBVTT\n\n1\n00:00:00.000 --> 00:00:04.000\nWelcome to ToolDrawer...\n"
 }
+```
+
+### 7. Convert Image and Image Info — `convert-image` / `image-info` (sharp)
+
+Convert, resize and strip private metadata into a new file, or list which private metadata an image carries without printing the values. Neither downloads a model.
+
+```sh
+tooldrawer convert-image photo.jpg --format webp --width 1600 -o photo.webp --json
+tooldrawer image-info photo.jpg --json
 ```
 
 ## Model caching and SHA-256 verification

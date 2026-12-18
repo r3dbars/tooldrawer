@@ -18,7 +18,7 @@ Run nine everyday media, image and document tools directly on your machine—no 
 | `convert-image` | `convert_image` | sharp (libvips, bundled) | 0 MB |
 | `image-info` | `image_info` | sharp (libvips, bundled) | 0 MB |
 
-Requires Node.js >= 20.10. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `flac`, `mp4`) use system `ffmpeg` when installed; WAV files work natively with zero extra dependencies.
+Requires Node.js >= 20.10. On Linux x64, `onnxruntime-node`'s postinstall downloads unused CUDA libraries from NuGet; set `ONNXRUNTIME_NODE_INSTALL=skip` to skip that download. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `flac`, `mp4`) use system `ffmpeg` when installed; WAV files work natively with zero extra dependencies.
 
 ---
 
@@ -82,7 +82,8 @@ npx -y tooldrawer image-info photo.webp --json
   npx -y tooldrawer schema speak
   ```
 - **Predictable exit codes:** `0` ok, `1` runtime error, `2` invalid input, `3` network/offline cache miss, `4` unsupported format/environment.
-- **Offline mode:** Pass `--offline` on model-backed commands to fail immediately rather than downloading uncached weights.
+- **Offline mode:** Every tool command accepts `--offline`. Model-backed commands fail immediately rather than downloading uncached weights, and `youtube` refuses URL lookups (pasted captions still work).
+- **Did you mean:** An unknown command such as `voice`, `remove-bg` or `speech-to-text` fails with exit `2` and a hint naming the right command (`error.details.suggestion` in `--json` mode). It never runs a tool.
 
 ---
 

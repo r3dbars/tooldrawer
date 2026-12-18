@@ -1,11 +1,12 @@
 import { measure } from "./core/diagnostics.mjs";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { clearCache, getCacheDir, listCache } from "./core/assets.mjs";
-import { EXIT_CODES, inputError, serializeError } from "./core/errors.mjs";
+import { EXIT_CODES, inputError, networkError, serializeError } from "./core/errors.mjs";
 import { formatBytes, stderrLog } from "./core/io.mjs";
 import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
+import { suggestCommand } from "./suggest.mjs";
 
 const VERSION = (() => {
   try {
@@ -22,6 +23,27 @@ const COMMAND_ALIASES = new Map([
   ["convert_image", "convert-image"],
   ["image_info", "image-info"],
 ]);
+
+function unknownCommandError(name) {
+  const suggestion = suggestCommand(name);
+  return inputError(
+    `Unknown command "${name}".`,
+    suggestion
+      ? `Did you mean \`tooldrawer ${suggestion}\`? Run \`tooldrawer --help\` to see all commands.`
+      : "Run `tooldrawer --help` to see all commands.",
+    suggestion ? { suggestion } : undefined,
+  );
+}
+
+function unknownToolError(name) {
+  const suggestion = suggestCommand(name, { toolsOnly: true });
+  const valid = LOCAL_TOOLS.map((t) => t.cliName).join(", ");
+  return inputError(
+    `Unknown tool "${name}".`,
+    `${suggestion ? `Did you mean \`${suggestion}\`? ` : ""}Valid tools: ${valid}.`,
+    suggestion ? { suggestion } : undefined,
+  );
+}
 
 const VALID_FORMATS = new Set(["json", "text", "srt", "vtt"]);
 
@@ -280,6 +302,7 @@ const COMMAND_HELP = {
     "  --shorten-pauses     Shorten long silent intervals between words",
     "  --keep-ms <num>      Pause length to retain in ms (default: 450)",
     "  --min-ms <num>       Minimum quiet interval to shorten in ms (default: 900)",
+    "  --offline            Accepted; Clean Audio never downloads (bundled runtime)",
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
@@ -328,6 +351,7 @@ const COMMAND_HELP = {
     "  -o, --out <path>     Write transcript to a file",
     "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
     "  --no-timestamps      Omit timestamps in text format",
+    "  --offline            Refuse URL lookups; pasted transcripts still work",
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
@@ -350,16 +374,23 @@ const COMMAND_HELP = {
     "  --quality <1-100>    jpeg (default 85), webp (82), avif (55) or tiff",
     "  --bg <color>         Fill for transparency in JPEG and contain borders (default: white)",
     "  --keep-metadata      Keep EXIF, XMP, IPTC and the color profile",
+    "  --offline            Accepted; image conversion never downloads",
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
     "  -h, --help           Show this help",
   ].join("\n"),
 
   "image-info": [
-    "Usage: tooldrawer image-info <file> [--json]",
+    "Usage: tooldrawer image-info <file> [options]",
     "",
     "Show an image's format, size as displayed, orientation and frames, and which",
     "private metadata it carries (GPS, camera, dates, author). Values are not printed.",
+    "",
+    "Options:",
+    "  --offline            Accepted; image inspection never downloads",
+    "  --json               Emit JSON result only to stdout",
+    "  -q, --quiet          Suppress stderr progress logs",
+    "  -h, --help           Show this help",
   ].join("\n"),
 
   mcp: [
@@ -465,12 +496,7 @@ async function executeCli(argv, io) {
         return EXIT_CODES.OK;
       }
       const helpText = COMMAND_HELP[target];
-      if (!helpText) {
-        throw inputError(
-          `Unknown command "${rest[0]}".`,
-          "Run `tooldrawer --help` to see all available commands.",
-        );
-      }
+      if (!helpText) throw unknownCommandError(rest[0]);
       writeOut(helpText);
       return EXIT_CODES.OK;
     }
@@ -526,10 +552,7 @@ async function executeCli(argv, io) {
         }
         if (positionals.length === 1) {
           const tool = findTool(positionals[0]);
-          if (!tool) {
-            const valid = LOCAL_TOOLS.map((t) => t.cliName).join(", ");
-            throw inputError(`Unknown tool "${positionals[0]}".`, `Valid tools: ${valid}.`);
-          }
+          if (!tool) throw unknownToolError(positionals[0]);
           writeOut(
             JSON.stringify(
               {
@@ -606,8 +629,10 @@ async function executeCli(argv, io) {
         const action = (positionals[0] ?? "status").toLowerCase();
         if (action === "prepare") {
           if (positionals.length !== 2) throw inputError(COMMAND_HELP.cache);
+          const target = findTool(positionals[1]);
+          if (!target) throw unknownToolError(positionals[1]);
           const { prepareCache } = await import("./core/prepare.mjs");
-          const info = await prepareCache(positionals[1], {
+          const info = await prepareCache(target.cliName, {
             voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
           });
           writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info }) :
@@ -663,9 +688,12 @@ async function executeCli(argv, io) {
           }
           return EXIT_CODES.OK;
         }
+        const prepareTarget = findTool(positionals[0]) ?? findTool(suggestCommand(positionals[0], { toolsOnly: true }) ?? "");
         throw inputError(
           `Unknown cache action "${positionals[0]}".`,
-          "Use `tooldrawer cache status` or `tooldrawer cache clear`.",
+          prepareTarget
+            ? `Did you mean \`tooldrawer cache prepare ${prepareTarget.cliName}\`?`
+            : "Use `tooldrawer cache status`, `tooldrawer cache clear` or `tooldrawer cache prepare <tool>`.",
         );
       }
 
@@ -729,6 +757,9 @@ async function executeCli(argv, io) {
           }
         } else if (positionals.length > 0) {
           text = positionals.join(" ");
+          if (positionals.length === 1 && /\.(txt|md|markdown)$/i.test(text.trim()) && existsSync(text.trim())) {
+            writeErr(`Note: speaking the words "${text.trim()}". To read that file aloud, use --text-file ${text.trim()}`, quiet);
+          }
         } else if (!stdin.isTTY) {
           text = await readStreamText(stdin);
         } else {
@@ -914,6 +945,7 @@ async function executeCli(argv, io) {
             "shorten-pauses": { type: "boolean" },
             "keep-ms": { type: "string" },
             "min-ms": { type: "string" },
+            offline: { type: "boolean" }, // accepted for scripts; runs locally
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
@@ -1103,6 +1135,7 @@ async function executeCli(argv, io) {
             format: { type: "string" },
             timestamps: { type: "boolean" },
             "no-timestamps": { type: "boolean" },
+            offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
@@ -1131,6 +1164,13 @@ async function executeCli(argv, io) {
               "Pass <url-or-id>, --paste <text>, --paste-file <path>, or pipe pasted captions via stdin.",
             );
           }
+        }
+
+        if (values.offline && url && paste === undefined && !pasteFile) {
+          throw networkError(
+            "Fetching YouTube captions needs a connection, and --offline is set.",
+            "Drop --offline, or paste the transcript with --paste-file <path>.",
+          );
         }
 
         const format = normalizeFormat(values.format) ?? inferFormatFromPath(values.out);
@@ -1178,6 +1218,7 @@ async function executeCli(argv, io) {
             bg: { type: "string" },
             background: { type: "string" },
             "keep-metadata": { type: "boolean" },
+            offline: { type: "boolean" }, // accepted for scripts; runs locally
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
@@ -1240,6 +1281,7 @@ async function executeCli(argv, io) {
           strict: true,
           allowPositionals: true,
           options: {
+            offline: { type: "boolean" }, // accepted for scripts; runs locally
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
@@ -1273,10 +1315,7 @@ async function executeCli(argv, io) {
       }
 
       default:
-        throw inputError(
-          `Unknown command "${first}".`,
-          "Run `tooldrawer --help` to see available commands.",
-        );
+        throw unknownCommandError(first);
     }
   } catch (err) {
     const normalizedErr =
