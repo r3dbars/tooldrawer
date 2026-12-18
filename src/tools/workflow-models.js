@@ -6,8 +6,14 @@ import { modelLabels } from "../telemetry/vocab.js";
 // Model labels for telemetry (MODEL_IDS values). Unlisted types load as "other".
 export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "translate", "speaker-turns": "diarize" };
 // Every workflow model runs Q8 weights on Transformers (workflowModels, and
-// inference() for the cutout). Pinned manifest entries name their revision.
-const WORKFLOW_FILES = { handwriting: "trocr-small-handwritten", cutout: "ormbg-ONNX" };
+// inference() for the cutout), each pinned at a commit.
+const TRANSFORMERS = "@huggingface/transformers@4.3.2";
+export const WORKFLOW_LABELS = {
+  handwriting: modelLabels("trocr-small-handwritten", "q8", TRANSFORMERS),
+  cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
+  "translate-subtitles": modelLabels("Xenova/opus-mt-es-en", "q8", TRANSFORMERS),
+  "speaker-turns": modelLabels("onnx-community/pyannote-segmentation-3.0", "q8", TRANSFORMERS),
+};
 
 // Page side. Time one infer() job of a worker model from the status messages
 // it already sends: "Loading…" statuses are the download, the first other
@@ -30,7 +36,7 @@ export async function timeModel(ctx, type, work) {
   safe(() => {
     setBackend("wasm", undefined, tool);
     timer = modelTimer(WORKFLOW_MODEL_IDS[type] ?? "other",
-      { backend: "wasm", ...modelLabels(WORKFLOW_FILES[type], "q8", "@huggingface/transformers@4.3.2") });
+      { backend: "wasm", ...WORKFLOW_LABELS[type] });
     timer.mark("start", { tool });
     status = ctx.status;
     if (typeof status !== "function") return;

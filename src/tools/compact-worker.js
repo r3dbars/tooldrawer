@@ -15,10 +15,12 @@ export function compactScript(type, models) {
   const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
   // What a cached or directly fetched copy must match: its size, the SHA-256 of
   // the original or of the decoded compact file, and the original's integrity.
+  // decoded is the compact file's decoded SHA-256, to tell which file served the model.
   const pins = {};
   for (const [name, file] of Object.entries(entry.files)) {
     const raw = String.fromCharCode(...file.sha256.match(/../g).map((h) => parseInt(h, 16)));
-    pins[name] = { bytes: file.bytes, sha256: [file.sha256, file.compact?.decoded].filter(Boolean), integrity: "sha256-" + btoa(raw) };
+    pins[name] = { bytes: file.bytes, sha256: [file.sha256, file.compact?.decoded].filter(Boolean), integrity: "sha256-" + btoa(raw),
+      ...(file.compact?.decoded && { decoded: file.compact.decoded }) };
   }
   // Delivery hashes every block, so it needs a secure context.
   return `const delivered = self.crypto?.subtle ? ${names} : null;
@@ -30,7 +32,10 @@ export function compactScript(type, models) {
 // A worker serves one model. It keeps the session for later jobs of its tool,
 // and a prepare message loads only weights already in Cache Storage.
 // delivered lists the files that installDelivery serves for this worker.
-// pins maps a file to { bytes, sha256: [accepted hex digests], integrity }.
+// pins maps a file to { bytes, sha256: [accepted hex digests], integrity, decoded? },
+// where decoded is the SHA-256 of a compact version once decoded.
+// The `loaded` note's `compact` says whether the model graph came from the
+// decoded compact file (true) or the original (false), for telemetry.
 // enlargeTiles is upscaleTiles, passed in for the upscale worker only.
 export function compactWorker(delivered, pins, enlargeTiles) {
   let loaded;
@@ -78,7 +83,10 @@ export function compactWorker(delivered, pins, enlargeTiles) {
       if (!spec) throw Error("Unsupported model request.");
       const [repo, revision, path] = spec;
       // Whether every model file came from Cache Storage, for load telemetry.
-      let fetched = false;
+      let fetched = false, compact;
+      // Which file a delivered graph with a compact version holds, saved with
+      // the cache entry for a browser that cannot hash it again.
+      const variant = "x-tooldrawer-variant";
       async function asset(file) {
         const url = "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file;
         const pin = pins?.[file];
@@ -90,12 +98,17 @@ export function compactWorker(delivered, pins, enlargeTiles) {
           if (hit) {
             // A pinned file must match its manifest entry. Drop a damaged copy.
             const bytes = new Uint8Array(await hit.arrayBuffer());
-            let ok = hit.ok && bytes.length === pin.bytes;
+            let ok = hit.ok && bytes.length === pin.bytes, digest;
             if (ok && self.crypto?.subtle) {
               const hash = new Uint8Array(await self.crypto.subtle.digest("SHA-256", bytes));
-              ok = pin.sha256.includes(Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join(""));
+              digest = Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
+              ok = pin.sha256.includes(digest);
             }
-            if (ok) return new Response(bytes);
+            if (ok) {
+              // Which file the model graph is: the digest says, else the note saved with it.
+              if (pin.decoded && file === path) compact = digest ? digest === pin.decoded : hit.headers.get(variant) === "compact";
+              return new Response(bytes);
+            }
             await cache.delete(url);
           }
         } catch {}
@@ -110,9 +123,12 @@ export function compactWorker(delivered, pins, enlargeTiles) {
         if (!response.ok) throw Object.assign(Error("Download unavailable. Check your connection and try again."), { status: response.status });
         const bytes = await response.arrayBuffer();
         if (pin && bytes.byteLength !== pin.bytes) throw Error("Download incomplete. Check your connection and try again.");
+        // Delivery marks decoded compact bytes with their decoded digest.
+        const headers = pin?.decoded && file === path
+          ? { [variant]: (compact = response.headers.get("x-tooldrawer-decoded") === pin.decoded) ? "compact" : "original" } : undefined;
         if (cache)
           try {
-            await cache.put(url, new Response(bytes));
+            await cache.put(url, new Response(bytes, headers && { headers }));
           } catch {}
         return new Response(bytes);
       }
@@ -147,7 +163,8 @@ export function compactWorker(delivered, pins, enlargeTiles) {
         // A delivery host switch says why (a fixed FALLBACK_REASONS label).
         const net = self.tdDelivery;
         if (!prepare) self.postMessage({ loaded: true, cache: !fetched,
-          ...(net?.mirror_fallback && { fallback_reason: net.fallback_reason || "other" }) });
+          ...(net?.mirror_fallback && { fallback_reason: net.fallback_reason || "other" }),
+          ...(typeof compact === "boolean" && { compact }) });
       }
       if (prepare) return;
       stage = "model_infer";

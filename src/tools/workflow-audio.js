@@ -349,7 +349,7 @@ function modify(ctx, pcm, words) {
 async function sounds(ctx, pcm) {
   const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/";
   const tool = ctx.tool.id,
-    timer = modelTimer(SOUND_MODEL, { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-audio@0.10.21") });
+    timer = modelTimer(SOUND_MODEL, { backend: "wasm", ...modelLabels("mediapipe-models/yamnet", "fp32", "@mediapipe/tasks-audio@0.10.21") });
   let model, stage = "model_fetch";
   try {
     timer.mark("start", { tool });

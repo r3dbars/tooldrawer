@@ -5,7 +5,7 @@ import { visualWorker, sources } from "./visual-model.js";
 import { corners, rectify, watchCorners, watchFinish, boardFailed } from "./board.js";
 import { claim, keep, prepare } from "./warm.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
-import { classifyError, sessionReason } from "../telemetry/vocab.js";
+import { classifyError, sessionReason, modelLabels } from "../telemetry/vocab.js";
 
 const note = (text) => el("span", "note", text);
 // The message stays the person's guidance. err.code is a fixed reason for diagnostics.
@@ -20,6 +20,22 @@ function surface(w, h) {
 // Model family per tool, from the fixed MODEL_IDS list. Every one runs on WebAssembly.
 export const MODEL_OF = { grab: "segment", charts: "detect", whiteboard: "detect", attention: "vision", takes: "vision" };
 const BACKEND = "wasm";
+// Which pinned file, weights and library each tool's load uses (visual-model.js).
+// Precision: Gesture Recognizer is MediaPipe's float16 task file, byte for byte;
+// PP-DocLayout holds only FP32 weights; UniSal and M-LSD are `_fp16` files.
+// EdgeTAM pairs an FP16 encoder with a Q4F16 decoder. A Grab fallback switches
+// to MagicTouch, whose task file holds int8 encoder and decoder graphs.
+const ORT = "onnxruntime-web@1.23.2", MEDIAPIPE = "@mediapipe/tasks-vision@1.4.0", LITERT = "@litertjs/core@2.6.0";
+export const LABELS_OF = {
+  grab: modelLabels("onnx-community/EdgeTAM-ONNX", "mixed", ORT),
+  takes: modelLabels("litert-community/MediaPipe-GestureRecognizer", "fp16", MEDIAPIPE),
+  charts: modelLabels("stefanj0/PP-DocLayout-S-ONNX", "fp32", ORT),
+  attention: modelLabels("litert-community/UniSal-Saliency-LiteRT", "fp16", LITERT),
+  whiteboard: modelLabels("litert-community/M-LSD-tiny-LiteRT", "fp16", LITERT),
+};
+export const FALLBACK_LABELS_OF = {
+  grab: modelLabels("litert-community/MediaPipe-InteractiveSegmenter-MagicTouch", "q8", MEDIAPIPE),
+};
 const loads = new WeakMap();
 // Turn the worker's { load } and { fail } messages into model_load and error
 // events. A listener, so it keeps working while warm.js parks the worker.
@@ -48,14 +64,16 @@ export function watchLoad(worker, id) {
       try {
         if (data?.load) {
           if (data.load === "start") {
-            timer = modelTimer(model_id, { backend: BACKEND, attempt: Math.min(10, ++attempt) });
+            timer = modelTimer(model_id, { backend: BACKEND, attempt: Math.min(10, ++attempt), ...LABELS_OF[id] });
             ready = false;
           }
           if (data.load === "session_created") setBackend(BACKEND, undefined, id);
           if (data.load === "ready") ready = true;
           last = data.load;
           // A fallback names why the preferred session failed, from its fixed code.
-          const why = data.load === "fallback" ? { fallback: true, fallback_reason: sessionReason(classifyError(data.cause)) } : {};
+          // The fallback file's labels carry on to the rest of the load.
+          const why = data.load === "fallback" ? { fallback: true, fallback_reason: sessionReason(classifyError(data.cause)),
+            ...FALLBACK_LABELS_OF[id] } : {};
           timer?.mark(data.load, { tool: id, bytes_mb: data.bytes_mb, ...why });
         } else if (data?.fail) {
           const { stage, ...err } = data.fail;

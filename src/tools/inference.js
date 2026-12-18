@@ -14,20 +14,31 @@ import { modelLabels } from "../telemetry/vocab.js";
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
 const MODEL_OF = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
-  upscale: "upscale", trace: "vision", erase: "vision", handwriting: "ocr" };
+  "client-check": "ner", "private-copy": "ner", upscale: "upscale", trace: "vision", erase: "vision", handwriting: "ocr" };
 const modelOf = type => MODEL_OF[type] || "other";
 // Pinned file, weights and library per worker type: inference() runs
-// Transformers, compactWorker runs onnxruntime-web. A variant is named only
-// where the file name says it; delivery can serve Erase a compact file.
+// Transformers, compactWorker runs onnxruntime-web (compact-worker.js pins
+// each repo at a commit). Precision is the file the session opens: the
+// `_quantized` files are Q8, Ettin is `model_fp16`, and the upscale, trace and
+// Erase graphs hold only FP32 weights. Erase can also be served a decoded
+// compact file; its worker says which when the model is ready.
 const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2";
-const LABELS_OF = {
+export const LABELS_OF = {
   speech: modelLabels("whisper-tiny.en", "q8", TRANSFORMERS), cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
-  cluster: modelLabels(null, "q8", ORT), upscale: modelLabels(null, null, ORT), trace: modelLabels(null, null, ORT),
-  erase: modelLabels("migan", null, ORT),
+  cluster: modelLabels("TaylorAI/bge-micro-v2", "q8", ORT),
+  compare: modelLabels("Xenova/all-MiniLM-L6-v2", "q8", ORT),
+  "fit-thread": modelLabels("onnx-community/granite-embedding-30m-english-ONNX", "q8", ORT),
+  "client-check": modelLabels("bakshinghampalace/ettin-32m-nemotron-pii-onnx", "fp16", ORT),
+  "private-copy": modelLabels("bakshinghampalace/ettin-32m-nemotron-pii-onnx", "fp16", ORT),
+  upscale: modelLabels("onnxmodelzoo/super-resolution-10", "fp32", ORT),
+  trace: modelLabels("Shaboomi/teed-onnx", "fp32", ORT),
+  erase: modelLabels("migan", "fp32", ORT),
 };
 // Jobs whose cold model load infer() times itself. Workflow models are timed by
 // their caller (timeModel), and speech by its own tools.
-const TIMED = new Set(["cutout", "upscale", "trace", "erase", "cluster"]);
+export const TIMED = new Set(["cutout", "upscale", "trace", "erase", "cluster", "compare", "fit-thread", "client-check", "private-copy"]);
+// A delivered file's variant, from the worker's `compact` note.
+const variantOf = compact => compact === true ? { model_variant: "compact" } : {};
 const REPORTED = Symbol.for("td.reported");
 const report = (stage, error, data) => { try { reportError(stage, error, data); } catch {} };
 // A worker's error with the fixed fields it sent (name, stage, status, code).
@@ -358,13 +369,13 @@ function loadClock(ctx, type) {
         clock.mark("fetch_start", { tool });
       });
     },
-    loaded(cache, fallback_reason) {
+    loaded(cache, fallback_reason, compact) {
       safe(() => {
         if (state !== "loading") return;
         if (typeof cache === "boolean") clock.mark(cache ? "cache_hit" : "cache_miss", { tool });
         clock.mark("fetch_done", { tool });
         clock.mark("session_created", { tool });
-        clock.done({ tool, ...fallbackFields(fallback_reason) });
+        clock.done({ tool, ...fallbackFields(fallback_reason), ...variantOf(compact) });
         state = "ready";
       });
     },
@@ -449,7 +460,7 @@ export async function infer(ctx, type, input) {
         if (!data || ctx.signal.aborted) return;
         if (data.error) failed(data);
         else if (data.loaded) {
-          if (cold) cold.loaded(data.cache, data.fallback_reason);
+          if (cold) cold.loaded(data.cache, data.fallback_reason, data.compact);
           // A job timed by timeModel (workflow-models.js) reads the reason there.
           else if (ctx.modelTimed && data.fallback_reason) ctx.loadFallback = data.fallback_reason;
           arm();

@@ -210,12 +210,13 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   const backendOf = (gpu, input) => gpu && !input?.quick ? "webgpu" : "wasm";
   // Which pinned file, weights and library a load uses (engine-runtime.js:
   // Kokoro FP32 on the GPU and Q8 on the CPU through kokoro-js, Moonshine Q8
-  // through Transformers; kitten.js for quick voices).
+  // through Transformers; kitten.js for quick voices, Nano 0.8 or 0.2, both Q8).
   const labelsOf = (input, gpu) => safe(() => {
     const model = modelOf(input);
     return model === "kokoro" ? modelLabels("Kokoro-82M-v1.0-ONNX", gpu ? "fp32" : "q8", "kokoro-js@1.2.1")
       : model === "moonshine" ? modelLabels("moonshine-tiny-ONNX", "q8", "@huggingface/transformers@4.3.2")
-      : model === "kitten" ? modelLabels(null, null, "onnxruntime-web@1.22.0") : {};
+      : model === "kitten" ? modelLabels(input?.quick === "kitten08" ? "KittenML/kitten-tts-nano-0.8-int8"
+        : "KittenML/kitten-tts-nano-0.2", "q8", "onnxruntime-web@1.22.0") : {};
   }) || {};
   const note = message => safe(() => relay(message));
   // A cold download the network dropped gets one more try: the same file on the

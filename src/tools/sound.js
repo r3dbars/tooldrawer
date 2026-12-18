@@ -150,7 +150,8 @@ export async function mono(file, rate, maxSeconds = Infinity, tooLong) {
 }
 // firstDenoise: the fresh load's ID until its first frame is timed.
 let noiseModel, firstDenoise = false;
-const DENOISE_LABELS = modelLabels(null, null, "@shiguredo/rnnoise-wasm@2025.1.5");
+// The RNNoise weights are compiled into the pinned package's Wasm.
+const DENOISE_LABELS = modelLabels("@shiguredo/rnnoise-wasm@2025.1.5", "bundled", "@shiguredo/rnnoise-wasm@2025.1.5");
 // The module fetch is the download; Rnnoise.load() compiles and starts the bundled Wasm.
 async function loadNoiseModel() {
   const url = "https://cdn.jsdelivr.net/npm/@shiguredo/rnnoise-wasm@2025.1.5/dist/rnnoise.js";

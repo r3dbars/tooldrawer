@@ -625,7 +625,7 @@ Do not add stages together. Work in parallel can overlap.
 | OCR (Tesseract) | `ocr`, `wasm` | `start`, `fetch_start`/`cache_hit`, `fetch_done`, `session_created`, `ready`, `first_infer` | Middle stages come from the library's status strings. If the pinned language file fails, a `td_error` with `fallback: true` and a `fallback` mark at `attempt: 2` come before the backup source. |
 | Whisper speech worker (Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio) | `whisper`, `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold workers only. Stages come from the worker's loading statuses and its first window, so `fetch_done` includes the runtime import and `session_created` has no time of its own. A cancel before `ready` sends `cancelled`. |
 | Workflow worker models | `ocr` (Handwriting), `segment` (Product Photos cutout), `translate`, `diarize`; `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Stages come from the worker's status messages, so `fetch_done` through `ready` land at once. No cache or byte information. |
-| Image and embedding workers ([inference.js](../src/tools/inference.js)) | `segment` (Cutout), `upscale`, `vision` (Trace, Erase), `embed` (Note Sorter and related-wording search); `wasm` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold loads only. A job that spawns its worker starts the clock; a reused idle worker that still has to load starts it at its first "Loading" status and makes the run cold. `cache_hit` means every model file came from browser storage. A failure before `ready` is reported once at the worker's stage (`model_fetch` for a blocked download). |
+| Image, embedding and name workers ([inference.js](../src/tools/inference.js)) | `segment` (Cutout), `upscale`, `vision` (Trace, Erase), `embed` (Note Sorter, related-wording search, What Changed?, Fit This Thread), `ner` (Wrong Client Check, Private Copy); `wasm` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold loads only. A job that spawns its worker starts the clock; a reused idle worker that still has to load starts it at its first "Loading" status and makes the run cold. `cache_hit` means every model file came from browser storage. A failure before `ready` is reported once at the worker's stage (`model_fetch` for a blocked download). |
 | Blur Faces (BlazeFace) | `detect`, `wasm` | `start`, `fetch_start`, `fetch_done`, `session_created`, `ready`, `first_infer` | Main thread. |
 | Denoiser (Clean Audio) | `denoise`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` | `fetch_done` is the module import. `session_created` is Wasm compile and instantiate. `first_infer` comes from a separate timer around the first frame, so it has no `load_ms`. |
 | YAMNet (Find Sound) | `yamnet`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the runtime, Wasm files and weights (`bytes_mb: 4`). `first_infer` is the first 1 s frame. |
@@ -639,25 +639,41 @@ Three fixed labels say exactly what ran. The collector accepts only the listed v
 
 | Field | Values | Source |
 | --- | --- | --- |
-| `model_rev` | `<repo slug>-<first 7 hex of the pinned revision>`, such as `kokoro-82m-v1-0-onnx-1939ad2`. Tesseract, pinned by URL, uses its file's SHA-256. | Generated from [model-files.json](../src/tools/model-files.json) into [model-labels.js](../src/telemetry/model-labels.js) |
-| `model_variant` | `fp32`, `fp16`, `q8`, `q4`, `q4f16`, `compact`, `other` | The weight file the session loaded. `compact` means a decoded compact download (`compact: used`). |
+| `model_rev` | `<repo slug>-<first 7 hex of the pinned revision>`, such as `kokoro-82m-v1-0-onnx-1939ad2`. A file pinned by URL and digest (Tesseract, YAMNet, BlazeFace) uses its SHA-256. RNNoise, whose weights are compiled into its package, uses the package version (`rnnoise-weights-2025-1-5`). | Generated into [model-labels.js](../src/telemetry/model-labels.js): `MODEL_REVS` from [model-files.json](../src/tools/model-files.json), `SOURCE_REVS` from the pins in source (`owner/repo/resolve/<commit>/`, a `"owner/repo", "<commit>"` pair, or a `mediapipe-models` URL followed by its SHA-256) |
+| `model_variant` | `fp32`, `fp16`, `q8`, `q4`, `q4f16`, `compact`, `mixed`, `bundled`, `other` | The weight file the session loaded. `compact` means a decoded compact download (`compact: used`). `mixed`: one session loads files of two precisions (EdgeTAM). `bundled`: the weights ship inside the runtime package, so there is no file to choose (RNNoise). |
 | `runtime` | `<library>-<version>`, such as `ort-1-23-2`, `transformers-4-3-2`, `kokoro-js-1-2-1`, `tesseract-6-0-1`, `mediapipe-vision-0-10-21`, `rnnoise-2025-1-5`; `tooldrawer-js` for the in-repo JavaScript Kokoro and Moonshine engines, whose version is `app_build` | Generated from the `package@version` pins in `src` |
 
 `node scripts/model-labels.mjs` regenerates the labels. `npm run add-model` runs it after changing the manifest. [telemetry-model-identity.test.mjs](../tests/telemetry-model-identity.test.mjs) fails when the file is stale, or when a `modelLabels(file, variant, library)` call names a file or library that is not pinned. A version bump without regenerating fails the test instead of sending unknown labels.
+
+[telemetry-model-coverage.test.mjs](../tests/telemetry-model-coverage.test.mjs) lists every model load site in `src`. It fails when a file gains a model loader (`InferenceSession.create`, `pipeline`, `from_pretrained`, MediaPipe `createFrom…`, `loadAndCompile`, `Rnnoise.load`, Tesseract `createWorker`, `loadRecorder`) or a `modelTimer` that is not listed, when a `modelTimer` spreads no labels, when a `modelLabels` call can produce a load without all three labels, when a pinned model is named by no `modelLabels` call, or when an `infer()` job type, visual tool or forwarded worker model has no labels or no load timer. It prints the label table for every site.
+
+The precision of a file whose name does not state it was read from the file once: the ONNX graph's weight types (upscale, Trace, Erase and PP-DocLayout hold only FP32 weights; both Kitten files are int8 dynamically quantized), or a byte-for-byte match with MediaPipe's own `float16` file (Gesture Recognizer, Face Landmarker). The MagicTouch task file holds int8 graphs. A new pin of such a file needs the same check before its variant is written down.
 
 | Engine | `model_rev` | `model_variant` | `runtime` |
 | --- | --- | --- | --- |
 | Shared engine, Kokoro | Kokoro | `fp32` on WebGPU, `q8` on Wasm, `compact` when the compact file served it | `kokoro-js-1-2-1` |
 | Shared engine, Moonshine | Moonshine | `q8` | `transformers-4-3-2` |
-| Shared engine and forwarded records, Kitten | none | none | `ort-1-22-0` |
+| Shared engine and forwarded records, Kitten | Kitten Nano 0.8 int8 or Nano 0.2 (the worker's record says which) | `q8` | `ort-1-22-0` |
 | JavaScript Kokoro and Moonshine workers | Kokoro, Moonshine | `q8` | `tooldrawer-js` |
 | Whisper speech worker, Cutout | Whisper, ormbg | `q8` | `transformers-4-3-2` |
-| Workflow models (Handwriting, Product Photos cutout, translate, diarize) | TrOCR, ormbg, none, none | `q8` | `transformers-4-3-2` |
-| Erase, Upscale, Trace, Note Sorter | migan for Erase, otherwise none | `q8` for the embedding model, otherwise none | `ort-1-23-2` |
+| Workflow models (Handwriting, Product Photos cutout, translate, diarize) | TrOCR, ormbg, opus-mt-es-en, pyannote-segmentation-3.0 | `q8` | `transformers-4-3-2` |
+| Note Sorter and related-wording search (`cluster`) | bge-micro-v2 | `q8` | `ort-1-23-2` |
+| What Changed? (`compare`) | all-MiniLM-L6-v2 | `q8` | `ort-1-23-2` |
+| Fit This Thread | granite-embedding-30m-english | `q8` | `ort-1-23-2` |
+| Wrong Client Check, Private Copy | ettin-32m-nemotron-pii | `fp16` | `ort-1-23-2` |
+| Upscale, Trace | super-resolution-10, teed | `fp32` | `ort-1-23-2` |
+| Erase | migan | `fp32`, or `compact` when the worker read the decoded compact file | `ort-1-23-2` |
+| Visual worker: Grab | EdgeTAM; MagicTouch after a `fallback` | `mixed` (FP16 encoder, Q4F16 decoder); MagicTouch `q8` | `ort-1-23-2`; MagicTouch `mediapipe-vision-1-4-0` |
+| Visual worker: Takes | Gesture Recognizer | `fp16` | `mediapipe-vision-1-4-0` |
+| Visual worker: Charts | PP-DocLayout-S | `fp32` | `ort-1-23-2` |
+| Visual worker: Attention, Whiteboard | UniSal, M-LSD tiny | `fp16` | `litert-2-6-0` |
 | OCR (Tesseract) | tesseract | `q8` (the integer `best_int` file) | `tesseract-6-0-1` |
-| Blur Faces, Face Landmarker | none | none | `mediapipe-vision-0-10-21` |
-| YAMNet | none | none | `mediapipe-audio-0-10-21` |
-| Denoiser | none | none | `rnnoise-2025-1-5` |
+| Blur Faces | BlazeFace short range | `fp16` | `mediapipe-vision-0-10-21` |
+| Face Landmarker (Dumpling) | Face Landmarker | `fp16` | `mediapipe-vision-0-10-21` |
+| YAMNet | YAMNet | `fp32` | `mediapipe-audio-0-10-21` |
+| Denoiser | `rnnoise-weights-2025-1-5` | `bundled` | `rnnoise-2025-1-5` |
+
+The Erase worker tells the page whether the graph it opened was the decoded compact file. A cache entry saved by this build records which file it holds. An entry saved by an older build is hashed once and compared with the compact file's decoded SHA-256.
 
 These four fields are basic. They describe the app's files and libraries, not the person or the input, and `load` is a random ID like `run`.
 
@@ -676,12 +692,12 @@ Known gaps:
 * Forwarded worker notes in the shared engine carry main-thread arrival time.
 * There is no worker spawn stage. It shows as the `ms` of `fetch_start`.
 * Loads started by a prepare or warm-up have no `first_infer`.
-* What Changed?, Wrong Client Check, Fit This Thread and Private Copy jobs in `infer()` still have no load timer. Their warm state is only visible through the drawer's own flag.
-* `face`, `handwriting` and `ner` are in the vocabulary but unused. Face Landmarker reports `vision`, and Handwriting reports `ocr`, shared with Tesseract.
+* `face` and `handwriting` are in the vocabulary but unused. Face Landmarker reports `vision`, and Handwriting reports `ocr`, shared with Tesseract; `model_rev` tells them apart.
 * Native fetch integrity in cards without Web Crypto cannot tell an integrity failure from a network failure. Both read as `fetch_failed`.
 * A load that falls back reports under both backends, with one `load` ID. Count distinct `load` values for distinct loads. Earlier builds send no `load`.
-* `model_rev` covers only files in `model-files.json`. Models pinned by revision in source (the visual worker, Kitten, YAMNet, BlazeFace, the embedding, upscale, trace, translate and diarize models) send no `model_rev`; their version is `app_build`. The visual worker sends no labels.
-* `model_variant` is left out where the file name does not say it (Erase can be served a compact or the original file; delivery does not report which to the page). A Kokoro model read from browser storage (`compact: cached`) keeps its dtype variant, since storage can hold either file.
+* A Kokoro model read from browser storage (`compact: cached`) keeps its dtype variant, since storage can hold either file.
+* The tokenizer library that the embedding and name workers load (`@huggingface/tokenizers`) and the JavaScript Kokoro's dictionary are not named; `runtime` names the library that runs the model.
+* The local CLI (`packages/tooldrawer`) sends `tooldrawer_local_run`, not `td_model_load`, so it has no model labels.
 
 ## Panel lifecycle
 
@@ -752,7 +768,7 @@ Known gaps:
 
 * Device-voice fallback and the restricted in-card audition do not report a first value.
 * A drawer's first shown result can be a question step, such as choosing a column. It still counts.
-* `warm` for drawers depends on model timers or the drawer's own flag. Models loaded through untimed `infer()` calls are visible only through the flag. A job that has to load a model is never warm, even on a reused worker.
+* `warm` for drawers depends on model timers or the drawer's own flag. Every `infer()` job type now has a load timer. A job that has to load a model is never warm, even on a reused worker.
 * On the iPhone native queue in Grok, only stalls count as gaps. There is no phrase-join timing.
 
 ## See your own sessions
