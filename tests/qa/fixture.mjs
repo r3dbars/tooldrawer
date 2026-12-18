@@ -87,6 +87,21 @@ export const test = base.extend({
   },
 });
 
+// Tests can hold the next image decode in any frame to cancel a busy run: set
+// window.__decodeDelay (ms) in that frame before the files are chosen.
+export async function holdable(page) {
+  await page.addInitScript(() => {
+    const original = self.createImageBitmap;
+    if (!original) return;
+    self.createImageBitmap = async function (...args) {
+      const wait = self.__decodeDelay;
+      self.__decodeDelay = 0;
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      return original.apply(this, args);
+    };
+  });
+}
+
 export async function rpc(request, method, params = {}, headers) {
   const response = await request.post("/mcp", { headers, data: { jsonrpc: "2.0", id: 1, method, params } });
   expect(response.ok()).toBe(true);

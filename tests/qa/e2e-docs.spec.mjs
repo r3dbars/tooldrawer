@@ -16,7 +16,7 @@
 // PostHog as release=local with audit_release set to the deployed commit.
 // E2E_LOG=<file> writes the sent event IDs for a later PostHog lookup.
 import { readFile, appendFile } from "node:fs/promises";
-import { test, expect, rpc, localMedia } from "./fixture.mjs";
+import { test, expect, rpc, localMedia, holdable } from "./fixture.mjs";
 import { intercepted, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
@@ -145,6 +145,7 @@ async function noBeacon(page) {
 
 async function openWeb(page, sink, id) {
   await noBeacon(page);
+  await holdable(page);
   await page.route(/\/api\/events$/, route => sink.deliver(route, false));
   await page.goto(base() + "/" + id);
   const root = page.locator(`main[data-panel="${id}"]`);
@@ -162,6 +163,7 @@ async function detailedWeb(u) {
 // A simulated ChatGPT host: the real MCP resource in a frame, the bridge
 // answered here, downloads and shared context kept in window.saves/sent.
 async function openCard(page, request, sink, id, name) {
+  await holdable(page);
   const { resources } = await mcp(request, "resources/list");
   const { contents } = await mcp(request, "resources/read", { uri: resources[0].uri });
   await page.goto(base() + "/health");
@@ -641,9 +643,11 @@ const tools = {
     },
     async detailed(u, helper) {
       await fresh(u);
-      // A long batch, stopped while it reads.
+      // A long batch, stopped while it reads. Hold the first decode so the
+      // batch is still busy when Cancel lands.
+      await u.root.evaluate(() => (window.__decodeDelay = 2500));
       await u.pick(Array.from({ length: 12 }, (_, i) => ({ ...u.scans[i % 2], name: "zq-batch-" + i + ".png" })));
-      await u.btn("Cancel").click();
+      await u.btn("Cancel").click({ timeout: 5000 });
       await expect(u.root.locator(".readout .note")).toHaveText(/Stopped/);
       await u.pick(u.scans);
       await u.idle();

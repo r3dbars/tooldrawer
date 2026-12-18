@@ -1,4 +1,4 @@
-import { test, expect, rpc, localMedia } from "./fixture.mjs";
+import { test, expect, rpc, localMedia, holdable } from "./fixture.mjs";
 import { intercepted, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
@@ -266,20 +266,6 @@ async function record(page) {
     mark: () => reports.length,
     since: (n) => kept(reports.slice(n)),
   };
-}
-
-// Tests can hold the next image decode in any frame to cancel a busy run.
-async function holdable(page) {
-  await page.addInitScript(() => {
-    const original = self.createImageBitmap;
-    if (!original) return;
-    self.createImageBitmap = async function (...args) {
-      const wait = self.__decodeDelay;
-      self.__decodeDelay = 0;
-      if (wait) await new Promise((r) => setTimeout(r, wait));
-      return original.apply(this, args);
-    };
-  });
 }
 
 async function website(page, id) {
