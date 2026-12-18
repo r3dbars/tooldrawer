@@ -371,6 +371,10 @@ export async function takeSlot(owner, { root = SLOT_ROOT, timeoutMs = 20 * 60000
 function gitHead() {
   try { return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(); } catch { return null; }
 }
+// True when tracked files differ from HEAD: the audit build ran code the commit does not hold.
+function gitDirty() {
+  try { return execFileSync("git", ["status", "--porcelain", "--untracked-files=no"], { encoding: "utf8" }).trim() !== ""; } catch { return null; }
+}
 
 export async function startWorker({ port, sink, fault, release }) {
   if (!existsSync("src/worker/html.generated.js")) execFileSync("npm", ["run", "build:ui"], { stdio: "inherit" });
@@ -452,7 +456,7 @@ export async function run(o, { log = console.error } = {}) {
     slot?.release();
   }
   const receipt = {
-    v: 1, qa_run: run, target: o.targetInfo.kind, commit: release, seed: o.seed, mix: o.mix, fault: o.fault || null,
+    v: 1, qa_run: run, target: o.targetInfo.kind, commit: release, dirty: gitDirty(), seed: o.seed, mix: o.mix, fault: o.fault || null,
     started: started.toISOString(), finished: new Date().toISOString(), duration_ms: Date.now() - started.getTime(),
     stopped_by: stopped, caps: { sessions: o.sessions, rps: o.rps, max_mb: o.mb, max_minutes: o.minutes },
     used: { ...budget.used, bytes: budget.bytes }, tally,
