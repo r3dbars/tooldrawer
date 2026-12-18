@@ -883,6 +883,8 @@ export function createTranscribeTool({
         else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId, backend: "wasm" });
         else reportError("run", err, speech);
       }
+      // Audio that could not be read or decoded needs no model. Stop its early load.
+      if (failure && !engine.ready) engine.cancel();
       setProgress(null);
       keepTake(take);
       finish("failed",stats,err);
