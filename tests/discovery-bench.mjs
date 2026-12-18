@@ -8,7 +8,8 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { searchCatalog, TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { TOOLS_CATALOG } from "../src/worker/catalog.js";
+import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 
 // Minimum first-choice and top-three rates per set, checked by --check.
 // "sealed" sets were scored only after the last ranker change; see the doc.

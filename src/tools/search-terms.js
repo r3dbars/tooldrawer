@@ -15,7 +15,8 @@
 // - Run node tests/discovery-bench.mjs on every set. See docs/search-measurement.md
 //   for which sets are for tuning and which are sealed.
 //
-// Plain module with no imports.
+// Plain module apart from the extra unsupported-job rules it hands to find_tool.
+export { moreBoundaryRules as boundaryRules } from "./search-boundary-more.js";
 
 // Distinctive words people misspell. A query word one edit away from one of
 // these, and not itself a known word, is read as the term. Short words are

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { runInNewContext } from "node:vm";
-import { searchCatalog } from "../src/worker/catalog.js";
+import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 import { rank } from "../src/ui/atelier/rank.client.js";
 import { siteTools } from "../src/worker/site-tools.js";
 import { searchBoundary } from "../src/tools/search-boundary.js";
@@ -62,6 +62,10 @@ const unsupported = {
   "translate a document": ["translate", ["translate-subtitles"]],
   "translate this pdf into french": ["translate", ["translate-subtitles"]],
   "translate english srt subtitles to german": ["translate", ["translate-subtitles"]],
+};
+
+// More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
+const unsupportedFindTool = {
   "csv to json": ["file-format", []],
   "convert contacts.vcf to csv": ["file-format", []],
   "split a pdf into one file per page": ["pdf-pages", []],
@@ -80,6 +84,17 @@ const unsupported = {
   "proofread my essay for grammar": ["writing", []],
   "fix the TypeError in my python script": ["code", []],
 };
+
+for (const [query, [id, instead]] of Object.entries(unsupportedFindTool)) {
+  test(`"${query}" gets an honest ${id} answer on find_tool`, () => {
+    const result = searchCatalog(query);
+    assert.deepEqual(result.liveMatches, [], `find_tool listed [${mcp(query)}]`);
+    assert.equal(result.boundary?.id, id);
+    assert.deepEqual(result.boundary.instead, instead);
+    assert.match(result.boundary.message, /^ToolDrawer can't /);
+    assert.doesNotMatch(result.boundary.message, /\u2014/, "no em dashes");
+  });
+}
 
 for (const [query, [id, instead]] of Object.entries(unsupported)) {
   test(`"${query}" gets an honest ${id} answer instead of loose matches`, () => {
