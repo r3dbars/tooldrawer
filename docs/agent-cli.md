@@ -347,7 +347,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. Not in `npm run check`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
-| `packages/tooldrawer/package.json` version matches | Nothing. Check by hand. |
+| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before main moves or the site deploys (`tests/release-package.test.mjs`). |
 | `localCli` commands exist in the CLI | Nothing. Check by hand. |
 
 None of the package tests run in `npm run check`. Run them yourself before handoff.
@@ -356,4 +356,5 @@ None of the package tests run in `npm run check`. Run them yourself before hando
 
 - Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.4.1` only if `package.json` cannot be read.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
+- The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.
 - Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.
