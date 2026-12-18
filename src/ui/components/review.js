@@ -2,10 +2,9 @@ import { glyph as icon } from "./controls.js";
 import { scrollSafe } from "../../tools/controls.js";
 import { control, reportError } from "../metrics.js";
 
-export function formatTime(sec) {
-  sec = Math.max(0, Math.floor((Number.isFinite(sec) ? sec : 0) + 1e-6));
-  return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0");
-}
+import { formatTime } from "./clock.js";
+
+export { formatTime };
 
 export function reviewPlayer(prefix) {
   return `<div class="td-review" id="${prefix}-listen" hidden>

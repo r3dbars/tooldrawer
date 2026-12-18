@@ -18,8 +18,12 @@ function storageFailed(err) {
 export async function takeAudio(token, purge = false) {
   // An opaque card has no IndexedDB. Chrome reports a rejected databases()
   // there as a second, reasonless unhandled rejection, so let open() throw.
-  if (!token && indexedDB.databases && globalThis.origin !== "null" &&
-      !(await indexedDB.databases()).some(db => db.name === "tooldrawer-handoff")) return;
+  // A blocked databases() leaves nothing this sweep can clear.
+  if (!token && indexedDB.databases && globalThis.origin !== "null") {
+    let dbs;
+    try { dbs = await indexedDB.databases(); } catch { return; }
+    if (!dbs.some(db => db.name === "tooldrawer-handoff")) return;
+  }
   return new Promise((resolve, reject) => {
     const req = indexedDB.open("tooldrawer-handoff", 1);
     req.onupgradeneeded = () => req.result.createObjectStore("files");

@@ -1,4 +1,5 @@
 import { control, metric, reportError } from "./metrics.js";
+import { formatTime } from "./components/clock.js";
 
 function timeoutError(message) {
   try { return new DOMException(message, "TimeoutError"); }
@@ -21,7 +22,7 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
     </details>
     <div class="tab-live" hidden>
       <strong role="status"></strong>
-      <span role="timer"></span>
+      <span role="timer" aria-live="off"></span>
       <small>Play the video in the shared tab. Only what plays while recording will be transcribed.</small>
       <button type="button" class="hw-btn" id="yt-finish" data-td-control="extras.tab_finish">Stop &amp; transcribe</button>
       <button type="button" class="ghost" id="yt-discard" data-td-control="extras.tab_discard">Discard</button>
@@ -135,8 +136,7 @@ export function mountTabAudio({ form, importer, canStart, lock, ready, announce,
       discard.textContent = "Discard";
       const began = performance.now();
       const tick = () => {
-        const elapsed = Math.floor((performance.now() - began) / 1000);
-        time.textContent = Math.floor(elapsed / 60) + ":" + String(elapsed % 60).padStart(2, "0");
+        time.textContent = formatTime((performance.now() - began) / 1000);
       };
       take.timer = setInterval(tick, 1000);
       tick();
