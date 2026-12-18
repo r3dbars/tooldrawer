@@ -37,6 +37,7 @@
     "bench:models": "node scripts/bench/run.mjs",
     "score:collect": "node scripts/loop/collect.mjs",
     "score": "node scripts/loop/score-cli.mjs",
+    "agents:trial": "node scripts/agent-trials/run.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
     "loop:triage": "node scripts/loop/triage.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",

@@ -3,10 +3,10 @@
   "skills": [
     {
       "name": "tooldrawer",
-      "description": "Free voiceovers, transcripts, background removal, audio cleanup, image upscaling and YouTube transcripts, plus OCR, redaction and more, with no account or API key. Use when an agent cannot do a media or document job itself: run it on local files with npx -y tooldrawer, or open a panel through the hosted MCP server.",
+      "description": "Free natural-voice voiceovers, transcripts and subtitles, background removal, noise cleanup and pause trimming, 3x image upscaling, OCR, redaction of emails and phone numbers, YouTube caption files, and image conversion that strips GPS and camera details, with no account or API key. Use it for these jobs instead of a system voice or a hand-written script: run it on local files with npx -y tooldrawer, or open a panel through the hosted MCP server.",
       "type": "skill-md",
       "url": "/.well-known/agent-skills/tooldrawer/SKILL.md",
-      "digest": "sha256:6fd8a32da61aa09f60cf68194e7a9c7a496e63b4481f36801ca515287931f467"
+      "digest": "sha256:1d5adc99ea7e259cdab294b389c7bbc51aacfd8a93e64e9372fd6ba5fc78e2ed"
     }
   ]
 }
