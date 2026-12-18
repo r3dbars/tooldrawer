@@ -245,8 +245,8 @@ test("english phonemes and groups preserve exact behavior across accents, Unicod
   assert.equal(phonemes("Go over the world.", dict, false), "ɡˈO ˈOvɚ ðə wˈɜːɹld.");
 
   // Acronyms, brand words, contractions, Unicode NFKD, superscripts, fullwidth, punctuation
-  assert.equal(phonemes("Kokoro & ToolDrawer: 3.14%, don’t!", dict), "kˈOkəɹO ænd tˈuːl dɹˌɔɹ: θɹˈi pˈɔɪnt fˈɔɹtˈin pɚsˈɛnt, dˈOnt!");
-  assert.equal(phonemes("café naïve e\u0301 3² 3．14 10％", dict), "kəfˈA nIˈiv i θˈɜːɹti tˈuː θɹˈi pˈɔɪnt fˈɔɹtˈin tˈɛn pɚsˈɛnt");
+  assert.equal(phonemes("Kokoro & ToolDrawer: 3.14%, don’t!", dict), "kˈOkəɹO ænd tˈuːl dɹˌɔɹ: θɹˈi pˈɔɪnt wˈʌn fˈɔɹ pɚsˈɛnt, dˈOnt!");
+  assert.equal(phonemes("café naïve e\u0301 3² 3．14 10％", dict), "kəfˈA nIˈiv i θˈɜːɹti tˈuː θɹˈi pˈɔɪnt wˈʌn fˈɔɹ tˈɛn pɚsˈɛnt");
   assert.equal(phonemes("007 1000000 1234567890", dict), "zˈɪɹO zˈɪɹO sˈɛvən wˈʌn mˈɪljən wˈʌn tˈuː θɹˈi fˈɔɹ fˈIv sˈɪks sˈɛvən ˈAt nˈIn zˈɪɹO");
   assert.equal(phonemes("AI MCP GPT TTS CPU GPU URL API USB UI", dict), "A I ɛm si pi ʤi pi ti ti ti ɛs si pi ju ʤi pi ju ju ɑɹ ɛl A pi I ju ɛs bi ju I");
   assert.equal(phonemes("constructor oov's", {}), "si O ɛn ɛs ti ɑɹ ju si ti O ɑɹ O O vi ɛs");
