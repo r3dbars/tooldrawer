@@ -62,3 +62,18 @@ test("a throwing proof fails and unknown ids are bad input", async () => {
   assert.equal(await main([], { log: quiet, proofDir: s.proofDir, outBase: s.outBase }), 1);
   assert.equal(await main(["--only", "nope"], { log: quiet, proofDir: s.proofDir, outBase: s.outBase }), 2);
 });
+
+test("the proof page shows each proof's newest run, its real values and mutation results", async () => {
+  const { summarize, render, loadReports } = await import("../scripts/proof/page.mjs");
+  const s = setup({ "always.mjs": passing });
+  await main(["--mutate"], { log: quiet, proofDir: s.proofDir, outBase: s.outBase });
+  const reports = loadReports(join(s.base, "home", "proofs"));
+  assert.equal(reports.length, 1);
+  const sum = summarize(reports);
+  assert.equal(sum[0].last.verdict, "pass");
+  assert.equal(sum[0].mutate.mutations[0].caught, true);
+  const html = render(sum, { manual: [{ title: "Owner <check>", date: "2026-12-18", result: "pass", detail: "ok" }] });
+  assert.match(html, /All 1 proofs pass/);
+  assert.match(html, /Owner &lt;check&gt;/);
+  assert.match(html, /Caught/);
+});
