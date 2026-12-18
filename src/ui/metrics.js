@@ -8,7 +8,7 @@ import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANE
   BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
-import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
+import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK_EVENTS, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
 
 // Fixed error constructor names, the only capitalized strings basic events keep.
 const ERROR_NAME_SET = new Set(ERROR_NAMES);
@@ -26,6 +26,9 @@ let queue = [],
 let seq = 0, viewId, interactions, viewStart;
 const activeRuns = new Map();
 const runs = new Map(), workflows = new Map();
+// Runs that began bound to a server call: run ID -> that call's random ID.
+// Basic reports send a call ID only when it matches here. Memory only.
+const runCalls = new Map();
 const observers = new Set(), failed = new Map(), artifacts = new WeakMap();
 let binding, epoch, lost = 0, held, consented;
 // Per-view send budgets, error dedupe, run context and the local-only log.
@@ -51,8 +54,16 @@ const basicAllowed = () => {
 const consentCurrent = () => panel || (basic ? basicAllowed() && !detailedOn() : detailedOn());
 export const reporting = id => !!visit && !basic && (!id || runs.has(id));
 
+// Basic card diagnostics start when this card's first ticket arrives, just
+// after the result that carried it is bound. A card that has not been turned
+// off and sends no GPC or DNT signal keeps that binding, in memory, so basic
+// run events can carry the server's random call ID. Off cards keep none.
+const basicLink = () => basic ? !!visit : !visit && !consented && !privacySignal();
+
 export function bindCall(id, call, accepted) {
-  binding = reporting() && panel && id && call ? { id, call } : undefined;
+  // Only the server's random call ID: a UUID, never anything else.
+  binding = panel && id && typeof call === "string" && uuid.test(call) && (reporting() || basicLink())
+    ? { id, call } : undefined;
   // Before the panel's first opt-in, keep only an accepted Voice result's random
   // call ID, in memory. Nothing is reported unless consent follows; then begin()
   // links the first Voice run to it.
@@ -277,6 +288,7 @@ function enable(on) {
   spent.clear();
   recent.clear();
   runs.clear();
+  runCalls.clear();
   globalThis.document?.querySelectorAll?.(".td-feedback").forEach(el => el.remove());
   workflows.clear();
   if (!on) {
@@ -337,6 +349,11 @@ function send(event, action, data) {
       };
       keep("tool", data.tool);
       for (const k of BASIC_DATA) keep(k, data[k]);
+      // The server's random call ID joins a card's run to its $mcp_tool_call.
+      // Card run events only, and only in UUID form.
+      if (panel && BASIC_LINK_EVENTS.includes(event) && typeof data.call_id === "string" && uuid.test(data.call_id) &&
+          runCalls.get(data.run) === data.call_id)
+        fields.call_id = data.call_id;
       for (const k of BASIC_DEVICE) keep(k, device[k]);
       if (!fields.cores) delete fields.cores;
       if (!fields.ram) delete fields.ram;
@@ -737,9 +754,13 @@ function syncPanelControls() {
 }
 
 function setPanelReporting(on, limited = false) {
+  // Basic starting on its own for this card keeps the result it just bound.
+  // Turning reports back on, or opting in to detailed, starts unlinked.
+  const keep = on && limited && !visit && !consented ? binding : undefined;
   basic = on && limited;
   consented ||= !on;
   enable(on);
+  if (keep && visit) binding = keep;
   syncPanelControls();
   if (on && !visit && diagnosticStatus) diagnosticStatus.textContent = "Couldn’t start diagnostics in this card.";
   metric("page_viewed", "panel");
@@ -760,7 +781,7 @@ function showDiagnostics() {
   diagnosticButton.onclick = () => setPanelReporting(!visit, true);
   diagnosticStatus = document.createElement("div");
   diagnosticStatus.setAttribute("role","status");
-  details.append(" On by default unless your browser sends Global Privacy Control or Do Not Track. This card sends the tool, run and save outcomes with timings, model loading steps, playback state, error types and codes, and device, browser and host app categories to ToolDrawer, PostHog and Sentry, grouped by random IDs for this card. Never your text, files, filenames, error messages or which buttons you press. Detailed usage is a separate opt-in.", diagnosticButton, diagnosticStatus);
+  details.append(" On by default unless your browser sends Global Privacy Control or Do Not Track. This card sends the tool, run and save outcomes with timings, model loading steps, playback state, error types and codes, and device, browser and host app categories to ToolDrawer, PostHog and Sentry, grouped by random IDs for this card. Run reports also carry the random ID ToolDrawer’s server created for the request that opened this card. Never your text, files, filenames, error messages or which buttons you press. Detailed usage is a separate opt-in.", diagnosticButton, diagnosticStatus);
   syncPanelControls();
   const panels = document.getElementById("tool-panels");
   if (panels) panels.before(details);
@@ -842,6 +863,10 @@ export function begin(id, action, data = {}) {
   const call_id = late || (binding?.id === id ? binding.call : undefined);
   bindCall();
   runs.set(id, run);
+  if (call_id) {
+    if (runCalls.size >= 64) runCalls.delete(runCalls.keys().next().value);
+    runCalls.set(run, call_id);
+  }
   if ((!retry_of && action !== "step") || !workflows.has(id)) workflows.set(id, run);
   data = { ...data, retry_of, call_id, workflow: workflows.get(id) };
   activeRuns.set(id, {run, workflow:data.workflow});

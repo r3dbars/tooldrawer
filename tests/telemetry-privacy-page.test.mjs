@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BASIC_DATA, BASIC_DEVICE } from "../src/telemetry/basic.js";
+import { BASIC_DATA, BASIC_DEVICE, BASIC_LINK } from "../src/telemetry/basic.js";
 
 const source = readFileSync(new URL("../src/worker/pages.js", import.meta.url), "utf8");
 const start = source.indexOf('<h3 id="usage">');
@@ -55,8 +55,20 @@ test("the privacy page names every basic device category", () => {
   }
 });
 
+test("the privacy page discloses the server's random call ID on card runs", () => {
+  const words = {
+    call_id: ["a random ID that ToolDrawer’s server created for the request that opened the card",
+      "When a card’s run starts and ends", "holds no text, account or personal details",
+      "kept only in the card’s memory", "never sent when basic diagnostics are off"],
+  };
+  for (const field of BASIC_LINK) {
+    assert.ok(words[field], `basic link field ${field} needs a line on /privacy and an entry here`);
+    for (const w of words[field]) assert.ok(basic.includes(w), `/privacy does not disclose ${field} ("${w}")`);
+  }
+});
+
 test("the privacy page keeps its never-sent list", () => {
   for (const words of ["your text", "audio", "file contents", "filenames", "links", "search words", "error messages",
-    "which buttons or controls you use", "voice choices", "chat request IDs"])
+    "which buttons or controls you use", "voice choices", "the chat app’s own request IDs"])
     assert.ok(basic.includes(words), words);
 });
