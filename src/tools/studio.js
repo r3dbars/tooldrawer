@@ -1,7 +1,7 @@
 import { begin, control, firstValue, inputGiven, metric, outcome, reportError, reporting } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { release } from "./warm.js";
+import { hold, release } from "./warm.js";
 
 function deferWarm(c = navigator.connection) {
   return !!(c?.saveData || (c?.effectiveType && c.effectiveType !== "4g" && /(^|-)2g$|3g/.test(c.effectiveType)));
@@ -19,6 +19,7 @@ export function downloadHint(tool) {
   return ({
     Tesseract: "Scans · ~3 MB English model",
     "OR-MBG": "Model · ~44 MB",
+    "MI-GAN": "Model · ~12 MB",
     "Whisper Tiny": "Model · ~43 MB",
     "Kokoro 82M": "Model · 35 MB",
   })[tool.model];
@@ -31,6 +32,8 @@ for (const id of "upscale trace erase compare client-check fit-thread private-co
   warm[id] = id;
 for (const id of "feedback find-source find-screenshot compare-estimates".split(" ")) warm[id] = "cluster";
 for (const id of "attention whiteboard charts grab takes".split(" ")) warm[id] = "visual:" + id;
+warm.cutout = "cutout";
+warm.caption = "speech";
 
 export function mountDrawer(tool, options) {
   const { container, onStatusHtml } = options;
@@ -306,7 +309,9 @@ export function mountDrawer(tool, options) {
       acceptFiles(files, sample, pasted, true, via);
     };
     // A retry keeps the clock of an input that has not shown a result yet.
-    inputGiven(tool.id, sample ? "sample" : via || (pasted ? "paste" : "file"), { keep: again });
+    // Narration tools wait for audible narration; their chapter list is setup.
+    inputGiven(tool.id, sample ? "sample" : via || (pasted ? "paste" : "file"),
+      { keep: again, awaits: tool.id === "audiobook" || tool.id === "listening-queue" ? "first_audio" : undefined });
     fileName.textContent = sample ? "Sample" : files.length > 1 ? files.length + " files" : files[0].name;
     run(async (ctx) => {
       if (tool.workflow) {
@@ -354,7 +359,7 @@ export function mountDrawer(tool, options) {
         default:
           return (await import("./documents.js")).documentTool(ctx, files);
       }
-    }, sample ? "sample" : pasted ? "paste" : "file", {
+    }, sample ? "sample" : via === "prefill" ? "prefill" : pasted ? "paste" : "file", {
       layout:mode?.value,
       retry:again || undefined,
       files:sample || pasted ? undefined : Math.min(files.length, 1000),
@@ -481,12 +486,19 @@ export function mountDrawer(tool, options) {
       view();
       clearTimeout(warmTimer);
       // Let the panel paint first. Skip on data saver and slow connections.
-      const opened = activation, key = warm[tool.id];
-      if (key) warmTimer = setTimeout(() => {
+      const opened = activation, key = warm[tool.id], ocr = tool.model === "Tesseract";
+      // Scanning tools keep their OCR engine between files while open.
+      if (ocr) hold("ocr:" + tool.id);
+      // Blur Faces keeps its face detector between batches while open.
+      if (tool.id === "blur-faces") hold("detect:blur-faces");
+      if (key || ocr) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
+        const failed = (err) => reportError("network", err, { tool: tool.id });
+        if (ocr) import("./local-vision.js").then((m) => opened === activation && m.prepareOCR(tool.id), failed);
+        if (!key) return;
         if (key.startsWith("visual:"))
-          import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), (err) => reportError("network", err, { tool: tool.id }));
-        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), (err) => reportError("network", err, { tool: tool.id }));
+          import("./visual.js").then((m) => opened === activation && m.prepareVisual(tool.id), failed);
+        else import("./inference.js").then((m) => opened === activation && m.prepareModel(key), failed);
       }, 250);
     },
     onHostConnected() {
@@ -500,6 +512,8 @@ export function mountDrawer(tool, options) {
       clearTimeout(pickerTimer);
       clearTimeout(warmTimer);
       release(warm[tool.id]);
+      release("ocr:" + tool.id);
+      if (tool.id === "blur-faces") release("detect:blur-faces");
       pick = resetPicker(pick);
       if (notice.querySelector("a")) warn();
       if (job) stop();

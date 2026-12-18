@@ -4,6 +4,8 @@ Use the [browser QA setup](browser-qa.md). Record the tested commit, browser and
 
 The December 12, 2026 audit of `live-20261212-fb0dc6e` covered 38 tools and 40 sample exports, including the three Text to Speech scripts. The checklist below covers those fixtures. Include any additional tools in the target catalog. Use [the visual tests](../tests/qa/visual.spec.mjs) for Attention, Charts, Whiteboard, Grab and Takes.
 
+On December 17, 2026 the [tool registry](../src/tools/registry.js) listed 44 tools. The table below covers 38. YouTube Transcript has no row yet. Its browser checks are in [youtube.spec.mjs](../tests/qa/youtube.spec.mjs). When you add a tool, add a row that names its sample and what to check in the saved file.
+
 ## Reproduce the three audit findings
 
 These checks run in the standard browser suite. To run just the three regressions against the local Worker with real models, use the following command.

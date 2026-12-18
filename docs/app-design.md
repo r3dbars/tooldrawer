@@ -60,4 +60,14 @@ For Background Remover, try a photo of a dog on a rug. Check the fur against lig
 
 Hand someone a phone. Say nothing. Watch the first tap, the first hesitation and what they do with the file. If they miss a tap, lose their place or cannot check the result, fix that before polishing the icon.
 
-See the [component guide](component-guide.md) and the [quality checklist](tool-quality.md).
+## Building a new tool's panel
+
+1. Write the "I have … I want … I can check it by … I leave with …" line first.
+2. Start from the shared shell. Most tools are one entry plus one function inside `mountDrawer`. Build a custom panel only if the drawer cannot show the check.
+3. Give the first screen one obvious start and a sample that works without a file.
+4. Reuse the [Kit](component-guide.md#kit) for save, copy, progress, playback and retry. If something is missing, add it to the kit rather than to your tool.
+5. Show one way to check the result beside it.
+6. Keep the result after a failed save. Let a new input cancel the old job.
+7. Try it at 320 px and on desktop, in the site and the chat panel, with sound on and off. Open the exported file.
+
+See the [component guide](component-guide.md), the [new tool playbook](new-tool-playbook.md) and the [quality checklist](tool-quality.md).

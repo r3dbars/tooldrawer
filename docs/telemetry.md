@@ -1,5 +1,16 @@
 # ToolDrawer telemetry
 
+## Rules
+
+* **Never send content.** That means text, audio, images, file contents, filenames, links, search words, names, transcripts, chat arguments or raw error strings. String values are fixed labels (`^[a-z0-9][a-z0-9_-]{0,39}$`) or enums from [vocab.js](../src/telemetry/vocab.js). Content is reported only as counts or bands. Never put user text in a thrown message, because the scrubber only catches known patterns.
+* **Errors are codes plus a step.** Call `reportError(stage, err, data)`. It sends a fixed `err_name`, an `err_code` such as `http_403` and a stage from `ERROR_STAGES`.
+* **Basic is on by default; detailed is opt-in.** Basic reporting is on by default on the website and in cards that have a ticket. It turns off for GPC or DNT, the switch at `/privacy#usage` or **Card diagnostics** in the card. Basic fields live only in [basic.js](../src/telemetry/basic.js). Reporting sets no cookies, cards write nothing to web storage and IDs are random. Models run locally, and nothing requires an account.
+* **`?td_debug=1` changes nothing that is sent.** It shows the local log and marks events `debug: true`. It never turns reporting on.
+* **Adding a tool:** mark it `status: "live"` in [catalog.js](../src/worker/catalog.js), because the collector rejects tool IDs it does not know. Tools built on [studio.js](../src/tools/studio.js) get `begin`, `inputGiven` and `firstValue` automatically. Otherwise, call them from [metrics.js](../src/ui/metrics.js), along with `reportError`, `modelTimer` and `control(id, data)`. Put control IDs in `src/telemetry/controls/<area>.js`. A new field or event needs a schema entry in [observability.js](../src/worker/observability.js), and the collector rejects unknown keys. Add a field to `basic.js` only when it is safe to send by default, and update the privacy page in the same change.
+* **Tests:** [telemetry-basic-default.test.mjs](../tests/telemetry-basic-default.test.mjs) already covers every live tool, including content canaries, GPC and DNT, and the off switch. Add `tests/telemetry-<tool>.test.mjs` modeled on [telemetry-transcribe.test.mjs](../tests/telemetry-transcribe.test.mjs): valid control IDs, and a source scan showing that calls never pass content. Run `npm run check`.
+
+## Overview
+
 There are three independent kinds of evidence. A client can read the catalog without opening a tool. It can open a panel without running anything. A run can produce a file that the person never saves.
 
 | Question | Where to look | What the signal establishes |
@@ -54,7 +65,7 @@ Basic fields:
 | Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused` |
 | Playback and pressure | `generation_pct`, `audio_s`, `stalls`, `stall_ms`, `rate_pct`, `position_s`, `direction`, `jump_s`, `blocked_ms`, `long_tasks`, `heap_pct`, `hidden` |
 | Errors and panels | `err_name`, `err_code`, `status`, `online`, `mode`, `handshake_ms`, `on` |
-| First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `gaps`, `gap_ms`, `gap_max_ms` |
+| First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |
 
 Never basic: `td_control`, `td_interaction`, `td_audio_control`, search and intent actions, `td_feedback`, `td_quality`, `td_artifact`, `td_demo`, other `td_host` actions and experiment assignment. Detailed-only fields include `err_msg`, `call_id`, `voice_id`, `chars`, `chars_added`, `chars_removed`, `index`, `count`, `drag`, `drag_ms`, `requested`, `model`, `intent`, `matches`, `words`, `return_band`, `workflow`, `retry_of`, `webview` and `saveData`.
 
@@ -305,6 +316,7 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 | --- | --- |
 | action, `ttfv_stage` | `first_words`, `first_audio`, `first_preview`, `first_result`, `export_ready`, `captions_ready`, `other` |
 | `ttfv_ms` | Input to value, page clock, 0 to 86,400,000 |
+| `setup_ms` | Audiobook and Listening Queue: input to the first shown step, page clock, 0 to 86,400,000 |
 | `input_kind` | `file`, `drop`, `text`, `sample`, `prefill`, `mic`, `tab`, `link`, `paste`, `other` |
 | `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input; omitted when unknown |
 | `cache`, `transfer` | From a model load after the input. Omitted on warm values. |
@@ -422,10 +434,10 @@ Do not add stages together. Work in parallel can overlap.
 
 | Engine | `model_id`, backend | Stage sequence | Notes |
 | --- | --- | --- | --- |
-| Shared engine ([engine.js](../src/tools/engine.js)) for Voice, Speech to Text and the voice frame | `kokoro`, `kitten` or `moonshine`; `webgpu` or `wasm` | `start` → `fetch_start` → `fetch_done` → `cache_hit`/`cache_miss` → `session_created` → `ready` → `first_infer` | `fetch_start` ms is worker spawn and boot. `fetch_done` includes the library import from the CDN. A GPU failure that retries on CPU sends `fallback` with `backend: wasm`, `attempt: 2` on the same timer. Prepare and warm-up loads are not timed. |
+| Shared engine ([engine.js](../src/tools/engine.js)) for Voice, Speech to Text and the voice frame | `kokoro`, `kitten` or `moonshine`; `webgpu` or `wasm` | `start` → `fetch_start` → `fetch_done` → `cache_hit`/`cache_miss` → `session_created` → `ready` → `first_infer` | `fetch_start` ms is worker spawn and boot. `fetch_done` includes the library import from the CDN. A GPU failure that retries on CPU sends `fallback` with `backend: wasm`, `attempt: 2` on the same timer. A background warm-up from fully cached weights is timed but has no `first_infer`. Helper engines that split a long transcript are not timed. |
 | JavaScript Kokoro worker ([kokoro-js](../src/tools/kokoro-js/)) | `kokoro`, `javascript` | `start` → `fetch_start` → `cache_hit`/`cache_miss` → `fetch_done` → `verify_done` → `decode_done` → `session_created` → `ready` → `first_infer` | Timed in the worker and forwarded unchanged. `fetch_done` carries `bytes_mb`, `status`, `cache`, `asset` and `transfer`. `verify_done` is the streaming SHA-256 time. `decode_done` is weight parsing. `session_created` is the wait for the tokenizer and dictionary. `fallback` means the WebGL 2 accelerator broke and the engine moved to CPU. Weights from the in-card retry map arrive as `cache_hit` with `transfer: cache`. A Q8 model rebuilt from cached weights is `cache_miss` with `transfer: cache`. The forwarder has its own budget of 120 per page. |
 | Kitten quick voices | `kitten`, `wasm` | `start`, `fetch_start`, `cache_hit`/`cache_miss`, `fetch_done`, `verify_done`, `session_created`, `ready`, `first_infer` | No abort signal, so no `cancelled`. |
-| Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. |
+| Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. The load starts when a file is chosen or a recording starts, alongside reading, decoding or capture, so it has no `first_infer`. For a recording, `start` comes before `td_run_started`. |
 | Visual worker (Grab, Takes, Attention, Charts, Whiteboard) | `segment`, `vision`, `detect`; `wasm` | `start` → `cache_hit` or (`cache_miss` → `fetch_start`) → `fetch_done` → `verify_done` → `session_created` → `ready` → `first_infer` | Marks also cover warm prepares. `attempt` counts loads in one worker. A worker crash or 90 s silence fails the load at the stage after the last mark. |
 | OCR (Tesseract) | `ocr`, `wasm` | `start`, `fetch_start`/`cache_hit`, `fetch_done`, `session_created`, `ready`, `first_infer` | Middle stages come from the library's status strings. If the pinned language file fails, a `td_error` with `fallback: true` and a `fallback` mark at `attempt: 2` come before the backup source. |
 | Whisper speech worker (Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio) | `whisper`, `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold workers only. Stages come from the worker's loading statuses and its first window, so `fetch_done` includes the runtime import and `session_created` has no time of its own. A cancel before `ready` sends `cancelled`. |
@@ -494,17 +506,20 @@ A webview is an iOS WebKit agent without `Safari/`, an Android agent with `; wv)
 
 `td_ttfv` measures the time from a person's input to the first useful result they can see or hear. It is basic, so it arrives by default. A new input re-arms the clock. Later milestones for the same input are ignored. Arming is local and survives a consent change, so a card whose diagnostics start after the prefill still reports.
 
-A chat prefill alone does not start the clock. Tools wait for the person. The clock starts at Generate, Continue or Get transcript, and the input is labeled `prefill`. Later workflow steps from buttons inside a result do not re-arm. Retry keeps an unfinished clock.
+A chat prefill alone does not start the clock. Tools wait for the person. The clock starts at Generate, Continue, Set up chapters or Get transcript, and the input is labeled `prefill`. The drawer's `td_run_started` for that input also says `prefill`. Later workflow steps from buttons inside a result do not re-arm. Retry keeps an unfinished clock.
+
+Audiobook and Listening Queue wait for narration, so their clock stays open through those later steps. Their chapter or section list, the Make audiobook run and any save before listening do not end it. The first earlier milestone is kept as `setup_ms`. The clock ends when a chapter starts playing, so `ttfv_ms` includes time spent editing chapters and choosing a narrator. Its `run` is the narration run. An input that is never played sends no first value. Earlier releases reported `first_result` for these tools when the list appeared, after about 50 ms.
 
 | Tool | Inputs | First value |
 | --- | --- | --- |
-| Every file drawer (all 41 live tools, including workflows) | `file`, `drop`, `paste`, `prefill`, `sample`, `other` (handoff) | `first_result`: first shown result, else work completion |
+| Every file drawer (all 41 live tools, including workflows) except the two below | `file`, `drop`, `paste`, `prefill`, `sample`, `other` (handoff) | `first_result`: first shown result, else work completion |
+| Audiobook, Listening Queue | As drawers | `first_audio`: a narrated chapter's clock moved past its start while playing. `setup_ms`: input to the first shown step (Audiobook chapter list, Listening Queue section list). |
 | Clean Audio | As drawers | `first_preview`: cleaned comparison ready to play |
 | Caption | As drawers | `captions_ready` |
 | Text to Speech | Each Generate: `text`, `sample`, `prefill` (unedited chat text) | `first_audio`: playback started, streamed or full take. `warm` means the engine was ready at Generate. |
-| Speech to Text | `file`, `drop`, `sample`, `mic`, `tab`, `other` | `first_words`: first draft text in a multi-chunk run, else the final transcript. Empty runs send nothing. |
+| Speech to Text | `file`, `drop`, `sample`, `mic`, `tab`, `other` | `first_words`: first draft text in a multi-chunk run, else the final transcript. A clip longer than one chunk first drafts its opening 4 to 8 seconds. Empty and failed runs send nothing. `warm` means Moonshine was ready at the input, including after a background warm-up. A recording's clock starts at Stop. Its model loads during capture, so a load that finished before Stop counts as `warm`. A Retry after a failed recording keeps the clock from when Stop was pressed. |
 | YouTube Transcript | `link`, `prefill`, `paste`, `tab` | `captions_ready` for lookup or paste, `first_words` for tab audio |
-| Any tool | — | `export_ready` when a saved file is the first result |
+| Any tool except Audiobook and Listening Queue | — | `export_ready` when a saved file is the first result |
 
 Text to Speech continuity is on `td_run_finished` for `ready` and `cancelled` runs that streamed:
 
@@ -588,7 +603,7 @@ The [collector](../src/worker/observability.js) defines the allowed fields. Post
 | --- | --- |
 | `td_page_viewed`, `td_action_taken`, `td_tool_opened` | Home, web app and panel. Tour skips, live cards, setup, copy-on-open, drawer search hit or miss, switches and library visits. Only instrumented controls count. |
 | `td_host` | Connected host capabilities, input and result notifications, cancel, teardown and context acknowledgment. `input` and `result` carry `chars`, the length of the supplied text. Inputs and results can describe the same call. Acknowledgment cannot establish model consumption. |
-| `td_run_started`, `td_run_finished` | Group by run. Split sample from script, file, mic, tab, pasted captions or caption lookup. Keep cancellation, failure, timeout, blocked, empty and missing endings visible. The workflow field links related steps and exports in the current visit. Generic drawer steps record `step_complete` even when review is still needed. |
+| `td_run_started`, `td_run_finished` | Group by run. Split sample from script, file, mic, tab, pasted text or captions, unedited chat text (`prefill`) or caption lookup. Keep cancellation, failure, timeout, blocked, empty and missing endings visible. The workflow field links related steps and exports in the current visit. Generic drawer steps record `step_complete` even when review is still needed. |
 | `td_playback`, `td_export` | Browser playback accepted, playback blocked, export requested, browser download initiated, chat confirmation, refusal, timeout or unconfirmed. None proves listening or durable disk persistence. A failed chat save also sends `td_error` at stage `export`. |
 | `td_issue` | Script and promise failures and interrupted recordings. Sentry also receives failed, blocked and timeout outcomes. Separate recoverable conditions from crashes. |
 | `td_error`, `td_model_load`, `td_panel`, `td_ttfv` | See the [event catalog](#event-catalog). |
@@ -597,7 +612,8 @@ For a daily review, count distinct observed starts by release, tool, surface, so
 
 * Text to Speech reports requested and final model when available, warm state, GPU fallback, execution path, first segment time, compute time, sentence count, reuse and output seconds. Split recordings and cached audio from fresh synthesis. A mixed take's full duration includes reused segments.
 * For Read Aloud, use [the Voice verification runbook](voice-verification.md) and the weekly report's `chatgpt_voice` counts. Group by release, visit and run. A stream can start before a take is ready. A ready run without playback may be save-only. `web_audio` and `stream` observe clock advance in the new code. On release 372c42f streaming measured scheduling and reported on completion. `media` means the browser accepted Play. None proves audibility. Keep timed starts separate from blocks, recoveries and the ChatGPT `paused`, `resumed`, `replayed`, `seek`, `speed` and `ended` actions. A control action may include `rate_pct` (125 means 1.25×). Old panels can report controls as extra starts even when the Worker has been upgraded.
-* Transcribe reports decoding and model stages, source seconds, processed seconds, completed and empty chunks and compute time. Sum processed_ms once per run and divide by 60,000 for observed minutes. The dashboard uses processed_s rounded per run. Pasted and fetched captions have no local inference minutes. Processed audio can be silent.
+* The media players in Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio, Find Sound, Audiobook chapters and Clean Audio send basic `td_playback` with `player: media` from the element's own events ([playback.js](../src/tools/playback.js)). `started` is the first `playing` of a source, then `resumed`, or `replayed` after `ended`. `started`, `resumed` and `replayed` carry `ms` from the play request. `paused` skips the pause at the end and a player being cleared. `seek` is one report per burst (a drag, arrow keys, native controls or a tapped time), 800 ms after the last move, with `direction` and `jump_s`. Moving the playhead before the first play sends nothing. `stalled` and `recovered` (with `stall_ms`) come from `waiting` and the next `playing`. `speed` follows a rate change. Every report has rounded `position_s` and `rate_pct`, and the tool's latest `run`. At most 150 per tool per view. Clip pauses itself at the end of a range, which reports `paused`. These players never report `blocked`. A rejected play is a `td_error` at stage `playback`.
+* Transcribe reports decoding and model stages, source seconds, processed seconds, completed and empty chunks and compute time. Its runs and input errors always carry `backend: wasm`. Basic reports keep `audio_s`, `compute_ms` and the stage timings, but not `processed_s`, `processed_ms`, `chunks`, `empty` or `words`. The draft preview of a long clip's opening seconds is left out of chunks, processed time and compute time. Sum processed_ms once per run and divide by 60,000 for observed minutes. The dashboard uses processed_s rounded per run. Pasted and fetched captions have no local inference minutes. Processed audio can be silent.
 * GPU availability indicates the WebGPU API exists. Backend is the selected runtime. Neither establishes exact GPU hardware, VRAM, utilization or operator placement. Browser major version, OS family and major version, host app, rounded RAM and core counts, viewport band, touch, isolation, data saver and Worker support help narrow regressions. Missing or zero capability data can mean unavailable.
 
 ## Dashboards
@@ -646,6 +662,7 @@ Start with the question you want to answer. A server request, a control press an
 | Did they customize speech? | Text to Speech reports voice previews and changes, sample selection, edits and model choices in `td_audio_control`, and per press in `td_control` (`voice.*`). Voice changes count once per picker opening and typing once per editing session. Use `td_playback` for speech playback, seeks and speed changes during playback. |
 | Did they check the transcript? | Speech to Text reports recording controls and original audio play, pause, seek and end. `documents.review_player_*` controls add positions and drag shape. A pause can come from the operating system. Check `td_action_taken` for copy and `td_export` for TXT. |
 | Did they compare the result and keep it? | Clean Audio reports playback controls, changes of track, pause shortening, undo and the version chosen for export or transcription. `save_clean` records a press. Check the matching `td_export` for the download outcome. |
+| Did they listen to a clip, caption or edit? | Caption, Clip, Clip Proof, Speaker Turns, Bleep and Edit Audio send `td_playback` (`player: media`) at the basic level: starts, pauses, seeks and ends of their own players, joined by `run`. Detailed reports add the `player.*` and `video.*` presses. |
 
 The [allowed labels](../src/worker/observability.js) contain no typed text, transcript, audio, filename or link. Detailed controls require opt-in. Basic diagnostics exclude them. An action before a run can lack a run ID. Generic `td_interaction` events can cover the same gesture, so keep them out of control counts. A Clean Audio play press records intent. Speech to Text observes the player event. Neither proves someone heard the audio.
 
@@ -749,6 +766,7 @@ Client budgets per view:
 | `td_control` | 400 total, 80 per ID |
 | `td_panel` | 60 (`theme` 6 and `resize` 12 per page) |
 | `td_ttfv` | 100 |
+| `td_playback` from tool media players | 150 per tool |
 | `td_issue` window errors | 3 |
 
 What is never captured: typed or pasted text, transcripts, audio, images, file contents, filenames, links, search words, voice names from the system, button text, chat content, raw argument values, response bodies, raw error strings in basic reports, stacks, cookies, account IDs or IP addresses in payloads. No session replay.
@@ -757,10 +775,11 @@ Known gaps:
 
 * `backend_chosen` and `context_limit` panel actions are never emitted.
 * The Audiobook narrator reports as tool `voice`. Speech to Text engines send no `tool` on their model events unless the caller passes one.
+* `backend` is page-wide. An event that does not name its own backend carries the last one any engine reported, which can belong to another tool in the same card. `td_model_load`, `td_ttfv` and Speech to Text runs name theirs.
 * `/compare-apps` and the inline homepage scripts have no metrics module, so their failures are not reported.
-* Native video controls on Takes and Caption, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
-* The shared audio strip in Clip, Clip Proof and Speaker Turns sends `player.*` controls in detailed reports only. It sends no `td_playback`, so basic reports do not show playback in those tools.
-* The collector allows 60 requests a minute per IP. A fast session, such as several saves in a row in one card, can get a 429 twice and lose that batch. A shared network address shares the limit.
+* Native video controls on Takes, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
+* Media player `td_playback` cannot tell a person's pause from one the app makes, such as Clip stopping at the end of a range or one player pausing when another starts.
+* A fast session, such as several saves in a row in one card, can still get a 429 twice and lose that batch. Many cards behind one shared address share the 300-a-minute address cap.
 * Mirror failures that fall back to the backup model host are only a stats flag. The mirror's reason is dropped.
 * A browser download blocked silently by a sandbox (no exception) cannot be detected.
 * `td_control` presses and coalesced key seeks that end by teardown without blur are not sent.

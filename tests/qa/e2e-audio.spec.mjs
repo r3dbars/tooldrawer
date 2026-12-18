@@ -159,6 +159,33 @@ function firstValue(events, tool, stage, kind) {
   return ttfv[0];
 }
 
+// Audiobook and Listening Queue: the first value is narration heard. The
+// chapter list, the narration run and a save before listening are only setup.
+// Play the first chapter until its clock moves, then check the milestone
+// against the runs: setup_ms is the first step, ttfv_ms ends after narration
+// was made, and the value belongs to the narration run.
+async function narrationHeard(panel, reports, tool, kind) {
+  expect(reports.events.filter(e => e.event === "ttfv" && e.tool === tool), "no value before narration plays").toEqual([]);
+  const deck = panel.getByRole("group", { name: /^Chapter \d$/ }).first();
+  await deck.getByRole("button", { name: "Play" }).click();
+  await expect.poll(() => reports.events.some(e => e.event === "ttfv" && e.tool === tool), { timeout: 30_000 }).toBe(true);
+  await deck.getByRole("button", { name: "Pause" }).click();
+  const value = firstValue(reports.events, tool, "first_audio", kind);
+  expect(reports.events.filter(e => e.event === "ttfv" && e.tool === tool)).toHaveLength(1);
+  const starts = reports.events.filter(e => e.event === "run_started" && e.tool === tool);
+  const narration = starts.filter(e => e.action === "step").at(-1);
+  const made = reports.events.find(e => e.event === "run_finished" && e.run === narration.run);
+  expect(value.run, "the value belongs to the narration run").toBe(narration.run);
+  expect(Number.isInteger(value.setup_ms) && value.setup_ms > 0, "setup_ms " + value.setup_ms).toBe(true);
+  expect(value.setup_ms).toBeLessThan(value.ttfv_ms);
+  // Narration took made.ms after the setup step, so the wait to hear it is at least that long.
+  expect(value.ttfv_ms).toBeGreaterThan(value.setup_ms + made.ms);
+  expect(starts[0].action, "the first run is labeled like the input").toBe(kind);
+  test.info().annotations.push({ type: tool + " first_audio",
+    description: `input ${kind}, setup_ms ${value.setup_ms}, narration run ${made.ms} ms, ttfv_ms ${value.ttfv_ms}, warm ${value.warm}` });
+  return value;
+}
+
 const controls = (events, tool) => events.filter(e => e.event === "control" && (!tool || e.tool === tool)).map(e => e.action);
 function pressed(events, ids, tool) {
   for (const id of ids) expect(CONTROL_SET.has(id), id + " is in the catalog").toBe(true);
@@ -500,10 +527,10 @@ test("@e2e @audiobook website: pasted chapters narrate, play and export, with ru
   expect(seconds).toBeGreaterThan(4);
   await expect.poll(() => reports.events.some(e => e.event === "export" && e.tool === "audiobook")).toBe(true);
   await settle(reports, "audiobook");
+  await narrationHeard(panel, reports, "audiobook", "paste");
   const basic = reports.events.slice();
   basicOnly(basic, "web");
   runsPaired(basic, "audiobook");
-  firstValue(basic, "audiobook", "first_result", "paste");
   noLeaks(reports.bodies);
   const words = await heard(page, full);
   expect(words).toMatch(/lighthouse/);
@@ -794,10 +821,10 @@ test("@e2e @listening-queue website: pasted and sample articles become a narrate
   expect(wav(full)).toBeGreaterThan(4);
   await expect.poll(() => reports.events.some(e => e.event === "export" && e.tool === "listening-queue")).toBe(true);
   await settle(reports, "listening-queue");
+  await narrationHeard(panel, reports, "listening-queue", "sample");
   const basic = reports.events.slice();
   basicOnly(basic, "web");
   runsPaired(basic, "listening-queue");
-  firstValue(basic, "listening-queue", "first_result", "sample");
   noLeaks(reports.bodies);
 
   await optIn(page);
@@ -888,12 +915,12 @@ test("@e2e @takes website: a video sample gives a range that previews and saves"
 // ---------- the same jobs in a chat card ----------
 
 const cards = [
-  ["audiobook", "audiobook", { text: BOOK }, "first_result", "prefill"],
+  ["audiobook", "audiobook", { text: BOOK }, "first_audio", "prefill"],
   ["clean_audio", "clean-audio", {}, "first_preview", "sample"],
   ["bleep", "bleep", {}, "first_result", "sample"],
   ["edit_audio", "edit-audio", {}, "first_result", "sample"],
   ["find_sound", "find-sound", {}, "first_result", "sample"],
-  ["listening_queue", "listening-queue", {}, "first_result", "sample"],
+  ["listening_queue", "listening-queue", {}, "first_audio", "sample"],
   ["takes", "takes", {}, "first_result", "sample"],
 ];
 for (const [name, id, args, stage, kind] of cards) test(`@e2e @${id} card: the job runs and saves through the host with basic diagnostics, then the off switch stops them`, async ({ page, request }) => {
@@ -926,7 +953,9 @@ for (const [name, id, args, stage, kind] of cards) test(`@e2e @${id} card: the j
   await expect.poll(() => reports.events.some(e => e.event === "export" && e.action === "host_confirmed")).toBe(true);
   await settle(reports, id);
   runsPaired(reports.events, id);
-  firstValue(reports.events, id, stage, kind);
+  // A chat-prefilled book starts its run and its first value as prefill.
+  if (stage === "first_audio") await narrationHeard(panel, reports, id, kind);
+  else firstValue(reports.events, id, stage, kind);
   await cardChecks(reports, worker, id);
   // Card diagnostics off: the next run sends nothing.
   await cardOff(frame);

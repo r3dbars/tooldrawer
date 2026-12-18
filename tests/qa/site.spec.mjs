@@ -158,6 +158,26 @@ test("@transcribe bad file, cancel, retry, copy and TXT", async ({ page }) => {
   expect(txt.toString().trim()).toBe(text);
 });
 
+test("@transcribe a blocked model download on the website gives advice that fits the browser", async ({ page }) => {
+  const origin = new URL(test.info().project.use.baseURL).origin;
+  let blocked = true;
+  for (const reason of ["blockedbyclient", "connectionreset"]) {
+    await page.unrouteAll();
+    await page.route("**/*", route => blocked && new URL(route.request().url()).origin !== origin ? route.abort(reason) : route.fallback());
+    await page.goto("/transcribe");
+    await page.locator("#tx-file").setInputFiles("public/examples/story.mp4");
+    const error = page.locator("#tx-err");
+    await expect(error).toBeVisible({ timeout: 90_000 });
+    await expect(error).not.toContainText(/in your browser/i);
+    await expect(error).toContainText(/try again/i);
+    await expect(page.locator("#tx-pickBtn")).toBeEnabled();
+  }
+  blocked = false;
+  await page.locator("#tx-file").setInputFiles("public/examples/story.mp4");
+  await expect(page.locator("#tx-output")).toContainText(/red kite flew across the sky/i, { timeout: 120_000 });
+  await expect(page.locator("#tx-err")).toBeHidden();
+});
+
 test("@transcribe @mic denied permission then simulated recording and stop", async ({ page, context }) => {
   await page.goto("/transcribe");
   await context.grantPermissions([]);

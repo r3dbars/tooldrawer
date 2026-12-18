@@ -524,12 +524,16 @@ function noteLoad(stage, out) {
 const toolLabel = id => typeof id === "string" && label.test(id) ? id : tool;
 
 // The person gave input to `id` (kind: INPUT_KINDS). keep: a retry of the
-// same input keeps a clock that has not produced a value yet.
-export function inputGiven(id, kind, { keep = false } = {}) {
+// same input keeps a clock that has not produced a value yet. awaits: the one
+// stage that counts as this input's first value, for tools whose earlier
+// results are only setup (Audiobook waits for narration it can play). The
+// first earlier milestone is kept as setup_ms.
+export function inputGiven(id, kind, { keep = false, awaits } = {}) {
   try {
     id = toolLabel(id);
     if (keep && armed.has(id)) return;
-    armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0 });
+    armed.set(id, { t: now(), kind: INPUT_KINDS.includes(kind) ? kind : "other", warmBefore: readyModels.size > 0,
+      awaits: TTFV_STAGES.includes(awaits) ? awaits : undefined });
   } catch {}
 }
 
@@ -537,7 +541,8 @@ export function inputGiven(id, kind, { keep = false } = {}) {
 export const awaitingValue = id => armed.has(toolLabel(id));
 
 // The first useful result is visible or audible. Emits one `ttfv` event for
-// the armed input, then disarms. extra: warm, model_id, backend, cache,
+// the armed input, then disarms. An input that awaits another stage only
+// notes setup_ms and stays armed. extra: warm, model_id, backend, cache,
 // transfer, run. Without an explicit `warm`, a model load seen since the
 // input means cold; no load but a model ready earlier in this page means warm.
 export function firstValue(id, stage, extra = {}) {
@@ -545,6 +550,11 @@ export function firstValue(id, stage, extra = {}) {
     id = toolLabel(id);
     const entry = armed.get(id);
     if (!entry) return;
+    const elapsed = () => Math.min(86400000, Math.max(0, Math.round(now() - entry.t)));
+    if (entry.awaits && stage !== entry.awaits) {
+      entry.setup_ms ??= elapsed();
+      return;
+    }
     armed.delete(id);
     if (!TTFV_STAGES.includes(stage)) stage = "other";
     const fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
@@ -553,7 +563,8 @@ export function firstValue(id, stage, extra = {}) {
     if (warm) delete fields.cache;
     fields.run ??= activeRuns.get(id)?.run ?? runs.get(id);
     if (!fields.run) delete fields.run;
-    Object.assign(fields, { ttfv_ms: Math.min(86400000, Math.max(0, Math.round(now() - entry.t))), ttfv_stage: stage, input_kind: entry.kind });
+    if (entry.setup_ms !== undefined) fields.setup_ms = entry.setup_ms;
+    Object.assign(fields, { ttfv_ms: elapsed(), ttfv_stage: stage, input_kind: entry.kind });
     const sent = !!visit && spend("ttfv", 100) && send("ttfv", stage, fields);
     record("ttfv", stage, fields, sent);
   } catch {}
@@ -804,6 +815,16 @@ export function begin(id, action, data = {}) {
       problem,
       ms: Math.round(performance.now() - start),
     });
+  };
+}
+
+// Playback of a tool's own media player, pinned to that tool and its latest
+// run. Basic and detailed. At most 150 per tool in a view.
+export function mediaPlayback(id = tool) {
+  return (action, data) => {
+    try {
+      if (visit && spend("playback:" + id, 150)) metric("playback", action, { tool: id, run: runs.get(id), workflow: workflows.get(id), ...data });
+    } catch {}
   };
 }
 

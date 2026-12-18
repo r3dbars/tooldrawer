@@ -71,9 +71,16 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     mark(note, "fetch_start");
     const cdn = "https://cdn.jsdelivr.net/";
     const fastly = "https://fastly.jsdelivr.net/";
+    // Transformers.js keeps its first ONNX session promise for the life of the
+    // page, and every later session waits on it. After a failed session (a
+    // WebGPU device that will not start), each retry in that page rethrows the
+    // same error. A worker gets a new page per attempt. The in-page runtime
+    // imports a separate copy of the library instead.
+    const failed = Symbol.for("tooldrawer.failedSessions");
+    const copy = self[failed] ? "?session=" + self[failed] : "";
     const url = cdn + (voice
       ? "npm/kokoro-js@1.2.1/dist/kokoro.web.js"
-      : "npm/@huggingface/transformers@4.3.1");
+      : "npm/@huggingface/transformers@4.3.1") + copy;
     // Kokoro reads this getter before its error handler. The host can deny
     // access in either a worker or the direct fallback. Keep storage disabled.
     try { void self.caches; } catch (denied) {
@@ -160,6 +167,11 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
       model = voice
         ? await lib.KokoroTTS.from_pretrained(org + kokoroId, options)
         : await lib.pipeline("automatic-speech-recognition", org + "moonshine-tiny-ONNX", options);
+    } catch (error) {
+      // Download failures leave the library usable, and an offline retry can
+      // still load it from the HTTP cache. Only a session failure needs a copy.
+      if (stage === "model_session") self[failed] = (self[failed] || 0) + 1;
+      throw error;
     } finally {
       if (startTransfer) startTransfer.progress = null;
     }

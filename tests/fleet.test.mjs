@@ -103,6 +103,7 @@ test("different sources, duplicate seeds and partial or software-only GPU runs n
     { runs: [] },
     { runs: [r.runs[0], r.runs[0]] },
     { hardware: { os: "linux", adapter: { fallback: true } } },
+    { hardware: { os: "linux", adapter: { fallback: false, description: "SwiftShader Device" } } },
   ])
     assert.throws(() => validateReceipt(job, { ...r, ...wrong }, 0));
   assert.throws(() => validateReceipt(job, r, 1));
@@ -115,4 +116,17 @@ test("selection tolerates reordering but catches missing, replaced and duplicate
   for (const ids of [["a"], ["a", "a"], ["a", "b", "b"], ["a", "c"]])
     assert.notEqual(digest("a", "b"), digest(...ids));
   assert.throws(() => digest());
+});
+
+test("passing audio, stress and sweep receipts must include the verified inference", () => {
+  for (const suite of ["audio", "stress", "sweep"]) {
+    const job = { suite, selection: "tests", seed: 1, repeat: 1 };
+    const run = { seed: 1, selection: "tests", status: "passed", total: 1, passed: 1, failed: [], missing: [] };
+    const check = inference => validateReceipt(job, {
+      ...job, status: "passed", hardware: { os: "linux" }, runs: [{ ...run, inference }],
+    }, 0);
+    assert.throws(() => check(), /verified audio/);
+    assert.throws(() => check({ backend: "wasm", audio: { ok: false } }), /verified audio/);
+    assert.equal(check({ backend: "wasm", audio: { ok: true } }).status, "passed");
+  }
 });

@@ -181,10 +181,18 @@ describe("tooldrawer CLI contract", () => {
     assert.equal(path.resolve(customData.cacheDir), path.resolve(customCacheDir));
   });
 
+  it("prepares a bundled tool offline without downloading any assets", async () => {
+    const result = await runCli(["cache", "prepare", "clean-audio", "--offline", "--json"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).hashes, []);
+  });
+
   it("exits with code 2 and valid JSON error for invalid inputs on --json", async () => {
     const cases = [
       { label: "unknown command", args: ["definitely-not-a-command", "--json"] },
       { label: "speak missing text", args: ["speak", "--json"] },
+      { label: "invalid chunk duration", args: ["transcribe", "audio.wav", "--chunk-sec", "31", "--json"] },
+      { label: "invalid cache target", args: ["cache", "prepare", "bad", "--json"] },
       { label: "transcribe missing file", args: ["transcribe", "--json"] },
       {
         label: "transcribe nonexistent file",

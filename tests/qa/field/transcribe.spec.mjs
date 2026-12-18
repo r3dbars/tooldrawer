@@ -93,3 +93,91 @@ test("@transcribe @mobile file and mic come before the sample and help", async (
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(help).toBeFocused();
 });
+
+test("@transcribe a silent file says no speech and offers nothing to copy", async ({ page }) => {
+  // Ten seconds of digital silence at 16 kHz.
+  const samples = 16000 * 10, buffer = Buffer.alloc(44 + samples * 2);
+  buffer.write("RIFF", 0); buffer.writeUInt32LE(36 + samples * 2, 4); buffer.write("WAVEfmt ", 8);
+  buffer.writeUInt32LE(16, 16); buffer.writeUInt16LE(1, 20); buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(16000, 24); buffer.writeUInt32LE(32000, 28); buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34); buffer.write("data", 36); buffer.writeUInt32LE(samples * 2, 40);
+  await page.goto("/transcribe");
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await chooser).setFiles({ name: "quiet-room.wav", mimeType: "audio/wav", buffer });
+  const output = page.locator("#tx-output");
+  await expect(output).toHaveText("No speech detected. Try another file or recording.", { timeout: 120_000 });
+  await expect(page.locator("#tx-status")).toHaveText(/No speech detected/);
+  await expect(page.locator("#tx-copyBtn")).toBeHidden();
+  await expect(page.locator("#tx-txtBtn")).toBeHidden();
+  await expect(page.locator("#tx-meta")).toHaveText("quiet-room.wav");
+  await expect(page.locator("#tx-play")).toBeEnabled();
+});
+
+// Three copies of the public JFK sample with a second of silence between them.
+async function longSpeech() {
+  const bytes = await readFile(new URL("../../../public/examples/jfk.wav", import.meta.url));
+  const at = bytes.indexOf("data") + 8;
+  const speech = bytes.subarray(at, at + bytes.readUInt32LE(at - 4));
+  const gap = Buffer.alloc(32000);
+  const data = Buffer.concat([speech, gap, speech, gap, speech]);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(16000, 24); head.writeUInt32LE(32000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write("data", 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+test("@transcribe a long file shows its first words before the opening 25 seconds finish", async ({ page }) => {
+  await page.goto("/transcribe");
+  // Record every draft the person could see, in order.
+  await page.evaluate(() => {
+    window.drafts = [];
+    const draft = document.querySelector("#tx-draft");
+    new MutationObserver(() => {
+      if (!draft.hidden && draft.textContent && draft.textContent !== window.drafts.at(-1)) window.drafts.push(draft.textContent);
+    }).observe(draft, { childList: true, characterData: true, subtree: true, attributes: true });
+  });
+  await page.locator("#tx-file").setInputFiles({ name: "speech.wav", mimeType: "audio/wav", buffer: await longSpeech() });
+  const output = page.locator("#tx-output");
+  await expect(output).toBeVisible({ timeout: 120_000 });
+  const paragraphs = (await output.innerText()).split(/\n+/);
+  // Two chunks, stamped where each starts. The preview adds no paragraph.
+  expect(paragraphs).toHaveLength(2);
+  expect(paragraphs[0]).toMatch(/^\[00:00\] .*ask not what your country can do for you.*ask not what your country/i);
+  expect(paragraphs[1]).toMatch(/^\[00:2\d\] .*your country/i);
+  // The first draft shows the opening seconds, then the whole first chunk replaces it.
+  const drafts = await page.evaluate(() => window.drafts);
+  const words = text => text.toLowerCase().match(/[a-z']+/g) || [];
+  expect(drafts.length).toBeGreaterThan(1);
+  expect(drafts[0]).toMatch(/^\[00:00\] \S/);
+  expect(words(drafts[0]).length).toBeLessThan(words(paragraphs[0]).length / 2);
+  expect(words(drafts[0]).slice(0, 3)).toEqual(words(paragraphs[0]).slice(0, 3));
+  expect(drafts.at(-1)).toBe(paragraphs[0]);
+});
+
+test("@transcribe @mic recording loads the speech model before Stop", async ({ page }) => {
+  await page.addInitScript(() => {
+    const Native = window.Worker;
+    window.inference = [];
+    window.Worker = class extends Native {
+      constructor(url, options) {
+        super(url, options);
+        if (options?.name === "ToolDrawer inference") window.inference.push(document.querySelector(".recording") ? "recording" : "after");
+      }
+    };
+  });
+  await page.goto("/transcribe");
+  await page.context().grantPermissions(["microphone"]);
+  const record = page.locator("#tx-recBtn");
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await expect.poll(() => page.evaluate(() => window.inference)).toEqual(["recording"]);
+  // The load keeps going while the person speaks.
+  await page.waitForTimeout(3000);
+  await record.click();
+  await expect(page.locator("#tx-result")).toBeVisible({ timeout: 120_000 });
+  await expect(page.locator("#tx-err")).toBeHidden();
+  expect(await page.evaluate(() => window.inference)).toEqual(["recording"]);
+});

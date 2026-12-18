@@ -4,6 +4,9 @@ The first successful run ends when someone has a useful local result. Opening a 
 
 ## Start here
 
+To add a tool to MCP or change the panel, follow [adding a tool to MCP](mcp-tools.md). Its host table lists what each client receives and its known quirks.
+
+
 Run `npm run qa:connectors` for the three simulated chat hosts. This uses Chrome, synthetic inputs and local inference. Some speech tests fetch public model weights. The routing sweep opens every live tool at phone and desktop widths, varies the order, resizes the card, and mixes input-first, result-only and duplicate notifications. It checks the selected panel, overflow and unintended transfers. Opening a tool does not establish the quality of its output.
 
 Use `QA_SEED=826 npm run qa:connectors` to reproduce a run. For a faster routing-only pass use `QA_SEED=826 npm run qa -- --grep @connector-fuzz`. The default seed is 825. The Playwright report includes the route and failing step. Change the seed to explore another ordering. Keep the same seed across all hosts for comparison.
@@ -35,7 +38,7 @@ The numbers map to the 50 review areas. Each row names a reproducible check. Run
 | 01–02, 07–08, 10 | Complete setup, retry a blocked clipboard, discover a tool, open it directly or through the router, and copy the 11-second transcript. Clean links explain when to paste again. | `field/onboarding`, `embedded` first-result cases, `tests/mcp-client.mjs`, `tests/catalog.test.mjs` |
 | 12–16, 32–33, 36 | Reordered input, error and result notifications preserve the current work. A pending share stays locked. Reviewed masks survive edits. Extract asks before replacing a different Redact review. | `tests/host-input.test.mjs`, `stress/ambiguous`, `field/restricted`, `field/redact`, `field/extract`, `embedded` |
 | 03–06, 11, 19 | Compare list and read metadata, verify the HTML hash, reread a previous URI, check CSP parity and replay partial widget insets in arrival order. | `tests/mcp-smoke.mjs`, `field/widget`, `field/insets` |
-| 17–18, 20–25 | Reach the primary control on each of 38 tools at 320, 375, 390, 412, 466, 951 and 1280 px. Retain focus, selection and playback through folding. Check keyboard composition and the drawer at 79 px usable height. | `embedded`, `site`, `field/desktop`, `field/insets`, `stress/ime`, `design/iphone`, `design/motion`, `design/theme` |
+| 17–18, 20–25 | Reach the primary control on every live tool at 320, 375, 390, 412, 466, 951 and 1280 px. Retain focus, selection and playback through folding. Check keyboard composition and the drawer at 79 px usable height. | `embedded`, `site`, `field/desktop`, `field/insets`, `stress/ime`, `design/iphone`, `design/motion`, `design/theme` |
 | 27–30, 34–35 | Stop, time out or cancel a save and require fresh consent. Preserve editable text on refusal. Offer the tool URL for unsupported binary saves. Compare edited CSV and SRT against explicit context. | `tests/host-chunks.test.mjs`, `field/restricted`, `stress/binary`, `embedded` |
 | 37–41, 45–46 | Ignore stale chooser and microphone grants, release tracks, preserve keyboard paste, and recover from a blocked picker, storage failure or a failed first recording. Abandoned homepage drops expire on revisit. | `field/interruption`, `field/mic-retry`, `field/privacy`, `field/restricted`, `stress/teardown`, `tests/engine.test.mjs` |
 | 42–44 | Switch Draft → Pitch → Story mid-generation. Only Story plays. Recover from autoplay denial without replacing the take. Compare saved bytes with playback. A blocked worker should offer recovery. | `site`, `voice`, `stress/burst`, `stress/no-worker` |

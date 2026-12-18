@@ -7,7 +7,7 @@ import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { speechCuts, decodeFailure } from "./transcribe-chunks.js";
+import { speechCuts, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./asset-base.js";
 import { resetPicker, save } from "./controls.js";
@@ -188,8 +188,8 @@ export function createTranscribeTool({
       if (listening) replay?.("end");
       listening = false;
     });
-    // One seek per release or key press. On the web the player moves the
-    // range itself for arrow keys, so those never reach change.
+    // One seek per release or key press. The player moves the range itself
+    // for arrow keys, so those never reach change.
     const seek = $("#tx-listen input");
     seek.addEventListener("change", () => replay?.("seek"));
     seek.addEventListener("keydown", e => {
@@ -372,8 +372,11 @@ export function createTranscribeTool({
     for (const btn of exportButtons) btn.classList.remove("done");
   }
 
+  const busyNote = "Finish the current recording or transcription first.";
   function setBusy(on) {
     busy = on;
+    // That notice only applies while intake is locked.
+    if (!on && errEl.textContent === busyNote) showError("");
     dropEl.setAttribute("aria-busy", on);
     pickBtn.disabled = on;
     sampleBtn.disabled = on;
@@ -401,6 +404,7 @@ export function createTranscribeTool({
 
   function cancelJob() {
     if (!job) return;
+    const { take } = job;
     job.abort();
     job = null;
     engine.cancel();
@@ -408,6 +412,8 @@ export function createTranscribeTool({
     setBusy(false);
     setProgress(null);
     sourceStatus();
+    // Cancelling the work keeps a finished recording until it is used or discarded.
+    keepTake(take);
   }
   cancelBtn.addEventListener("click", () => {
     if (job) cancelJob();
@@ -416,7 +422,8 @@ export function createTranscribeTool({
       if (recorder || busy) control(recorder ? "record_discard" : "mic_cancel");
       stopRecording();
     }
-    if (simple) recBtn.focus();
+    // Cancel hides itself. Keep keyboard focus on the next take.
+    recBtn.focus();
     announce("Cancelled");
   });
 
@@ -638,7 +645,8 @@ export function createTranscribeTool({
     $(".yt-view")?.remove();
     outputEl.hidden = false;
     keepTake(null);
-    const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,...extra});
+    // Moonshine runs on the CPU. Name it so a run never inherits another tool's backend.
+    const finish = begin(youtube ? "youtube" : "transcribe",kind || (source ? "file" : "sample"),{warm:engine.ready,backend:"wasm",...extra});
     const stats = {stage:"read",model:"moonshine",backend:"wasm",chunks:0,empty:0,mb:0};
     let processed = 0, compute = 0, mark = performance.now();
     // Whether a failure was already reported where it happened. The engine
@@ -646,8 +654,11 @@ export function createTranscribeTool({
     let reported = false;
     const fromSample = !source;
     const take = kind ? { blob: source, name: filename, kind } : null;
-    const current = job = new AbortController(), mine = helpers = [];
+    const current = job = Object.assign(new AbortController(), { take }), mine = helpers = [];
     setBusy(true);
+    // The person chose this audio. Load the model while it is read and decoded.
+    // A take's own load began with the recording; its failure is this run's.
+    engine.preload(kind !== "mic" || !!extra?.retry);
     showError("");
     resetActions();
     resultWrap.hidden = true;
@@ -656,15 +667,16 @@ export function createTranscribeTool({
     review.refresh();
     let failure = source ? "Could not read the file. Try choosing it again." :
       "Could not load the sample. Check your connection or choose a file.";
+    // A stuck read or decode ends with an honest error instead of spinning forever.
     const timeout = setTimeout(() => {
       if (job !== current) return;
       reportError(stats.stage === "decode" ? "input_decode" : fromSample ? "network" : "input_read",
-        Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId });
+        Object.assign(new Error("Reading audio timed out"), { name: "TimeoutError" }), { tool: toolId, backend: "wasm" });
       finish("timeout",stats);
       cancelJob();
       keepTake(take);
       showError(failure);
-    }, 45000);
+    }, 45000 + (source?.size || 0) / 2000); // Reading and decoding are local: give a large file 0.5 s more per MB.
     try {
       setProgress(3, source ? "Reading audio…" : "Fetching sample…");
       let sampleCache, sampleCopy;
@@ -710,7 +722,11 @@ export function createTranscribeTool({
       let heardAudio = false;
       // Chunks are independent. Helper workers can take later ones while the
       // draft still fills in order, so the transcript matches a single worker.
+      // A long clip first previews its opening seconds (-1) as a draft. The
+      // first chunk still runs whole, so the transcript is unchanged.
+      const head = totalChunks > 1 ? firstCut(pcm, TARGET_SR, cuts[1]) : 0;
       const queue = Array.from({ length: totalChunks }, (_, i) => i), texts = [];
+      if (head) queue.unshift(-1);
       let shown = 0, wake;
       // Show the earliest chunk still in progress.
       const processing = () => {
@@ -734,10 +750,11 @@ export function createTranscribeTool({
         }
       };
       // Helpers start once the weights are cached and only load from cache.
-      // A single short chunk finishes before a helper could load.
+      // A single short chunk finishes before a helper could load. Count the
+      // chunks after the main worker's next one; the preview adds no helper.
       let assist = () => {
         assist = () => {};
-        for (let n = helperCount(queue.length - 1); n--;) {
+        for (let n = helperCount(totalChunks - 2); n--;) {
           const helper = createEngine("transcribe", { tool: "transcribe" });
           mine.push(helper);
           helper.warm(true).then(() => helper.ready && job === current && work(helper))
@@ -751,10 +768,10 @@ export function createTranscribeTool({
           if (main && engine.ready) assist();
           // A single chunk can transfer its buffer directly. Longer clips still
           // need independent slices so the worker doesn't detach later samples.
-          let slice = totalChunks === 1 ? pcm : pcm.slice(cuts[i], cuts[i + 1]);
+          let slice = totalChunks === 1 ? pcm : i < 0 ? pcm.slice(0, head) : pcm.slice(cuts[i], cuts[i + 1]);
           if (kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
           if (!slice) {
-            texts[i] = null;
+            if (i >= 0) texts[i] = null;
             flush();
             continue;
           }
@@ -797,6 +814,15 @@ export function createTranscribeTool({
           }
           if (job !== current) return;
           stats.execution = engine.execution;
+          if (i < 0) {
+            const text = res.text.trim();
+            if (text && !segments.length && texts[0] === undefined) {
+              draft.hidden = false;
+              draft.textContent = `[${fmtPad(0)}] ${text}`;
+              firstWords();
+            }
+            continue;
+          }
           compute += performance.now()-began;
           processed += seconds;
           stats.compute_ms = Math.round(compute);
@@ -834,7 +860,7 @@ export function createTranscribeTool({
       if (!words) metaEl.textContent = label;
       if (simple) $(".tx-deck-acts").hidden = !words;
       edit.hidden = simple || !words;
-      outputEl.textContent = lastTranscript || "No speech detected. Try another recording.";
+      outputEl.textContent = lastTranscript || "No speech detected. Try another file or recording.";
       if (words) firstWords();
       review.hidden = !words;
       review.refresh();
@@ -853,15 +879,17 @@ export function createTranscribeTool({
       // Report the original error before it becomes a message. Model and
       // chunk failures were reported where they happened.
       if (!reported) {
-        if (stats.stage === "decode") reportError("input_decode", decodeFailure(err), { tool: toolId });
-        else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId });
+        if (stats.stage === "decode") reportError("input_decode", decodeFailure(err), { tool: toolId, backend: "wasm" });
+        else if (stats.stage === "read") reportError(fromSample ? "network" : "input_read", err, { tool: toolId, backend: "wasm" });
         else reportError("run", err, speech);
       }
+      // Audio that could not be read or decoded needs no model. Stop its early load.
+      if (failure && !engine.ready) engine.cancel();
       setProgress(null);
       keepTake(take);
       finish("failed",stats,err);
       if (!failure) recordBlock("transcribe", "model-run");
-      showError(failure || modelError(err));
+      showError(failure || modelError(err, isStandalone() || "linked"));
       if (!failure && !isStandalone()) errEl.append(" Open ", browserLink(), " to try in a browser.");
     } finally {
       finish("cancelled",stats);
@@ -878,7 +906,7 @@ export function createTranscribeTool({
   function handleFile(file, via) {
     if (!file) return;
     if (busy || recorder) {
-      showError("Finish the current recording or transcription first.");
+      showError(busyNote);
       return;
     }
     if (!looksLikeMedia(file)) {
@@ -992,6 +1020,8 @@ export function createTranscribeTool({
         void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`, "mic");
       };
       recorder.start();
+      // Recording commits to a transcript. Load the model while the person speaks.
+      engine.preload();
       monitor(stream);
       metric("action_taken", "mic_started");
       keepTake(null);

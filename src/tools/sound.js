@@ -8,6 +8,7 @@ import { appendShare, el, line, button, select, editor, playFile, save } from ".
 import { phrases, subtitles, timestamp } from "./formats.js";
 import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
+import { watchPlayback } from "./playback.js";
 import { shortenPauses } from "./pauses.js";
 import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
@@ -624,6 +625,7 @@ function captions(ctx, file, rows, duration) {
   ctx.measure?.("caption_rows", rows.length, badTimes(rows, duration));
   const video = file.type.startsWith("video/") || /\.(mp4|mov|webm)$/i.test(file.name);
   const player = playFile(ctx, file, video);
+  watchPlayback(player, ctx.tool.id);
   const list = el("div", "quotes"),
     track = player.addTextTrack("captions", "English", "en");
   arrows(list);
@@ -712,6 +714,7 @@ function captions(ctx, file, rows, duration) {
             job.signal.throwIfAborted();
             const ext = blob.type.includes("mp4") ? "mp4" : "webm";
             const rendered = playFile(job, blob, true);
+            watchPlayback(rendered, ctx.tool.id);
             rendered.onplay = () => player.pause();
             result.append(
               rendered,
@@ -745,7 +748,16 @@ export function narrate(ctx, text) {
   const engine = createEngine("voice", { tool: "audiobook" });
   engine.setSmallModel(true);
   ctx.cleanup(() => engine.clear());
-  let chapters;
+  let chapters, audible = false;
+  // Time to first value: narration is audible (a chapter's clock moved past
+  // its start while playing). The input's clock started at paste, prefill or
+  // file; the chapter list before it is setup. Never throws.
+  function heard(event) {
+    const media = event.target;
+    if (audible || media.paused || !(media.currentTime > 0)) return;
+    audible = true;
+    try { firstValue(ctx.tool.id, "first_audio"); } catch {}
+  }
   const generate = button(
     "Make audiobook",
     () =>
@@ -794,6 +806,7 @@ export function narrate(ctx, text) {
             });
           };
           media.onpause = () => (deck.ariaCurrent = null);
+          media.addEventListener("timeupdate", heard);
           output.append(
             line(
               el("b", "", deck.ariaLabel),

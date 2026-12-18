@@ -113,6 +113,9 @@ test("schema: ttfv is a basic event with bounded stage, input kind and timings",
   assert.deepEqual(TTFV_STAGES, ["first_words", "first_audio", "first_preview", "first_result", "export_ready", "captions_ready", "other"]);
   assert.deepEqual(INPUT_KINDS, ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"]);
   assert.equal(eventSchema.numeric.ttfv_ms, 86400000);
+  assert.ok(BASIC_FIELD_SET.has("setup_ms"));
+  assert.equal(eventSchema.numeric.setup_ms, 86400000);
+  assert.ok(eventSchema.actions.run_started.includes("prefill"), "a chat-prefilled drawer run starts as prefill");
   assert.equal(eventSchema.numeric.gaps, 100000);
   assert.equal(eventSchema.numeric.gap_ms, 86400000);
   assert.equal(eventSchema.numeric.gap_max_ms, 86400000);
@@ -145,6 +148,38 @@ test("one value per input: the first milestone wins, later ones are ignored", as
   assert.deepEqual([sent[0].action, sent[0].ttfv_stage, sent[0].ttfv_ms, sent[0].input_kind, sent[0].tool],
     ["first_result", "first_result", 1234, "drop", "cutout"]);
   assert.ok(isBasic(sent[0]), JSON.stringify(sent[0]));
+});
+
+test("narration: an input that awaits first_audio keeps its clock past setup and saves", async t => {
+  const { m, clock, ttfvs } = await page(t);
+  m.opened("audiobook", "route");
+  const setup = m.begin("audiobook", "prefill");
+  m.inputGiven("audiobook", "prefill", { awaits: "first_audio" });
+  clock.t += 50.4;
+  m.firstValue("audiobook", "first_result"); // chapter list: setup only
+  setup("step_complete");
+  assert.equal(m.awaitingValue("audiobook"), true);
+  clock.t += 2000;
+  const narration = m.begin("audiobook", "step");
+  clock.t += 6000;
+  m.firstValue("audiobook", "first_result"); // narration run done: still setup
+  narration("step_complete");
+  m.firstValue(undefined, "export_ready");   // a save before listening does not count
+  m.inputGiven("audiobook", "prefill", { keep: true, awaits: "first_audio" }); // a retry keeps the clock
+  clock.t += 1000;
+  m.firstValue("audiobook", "first_audio");
+  m.firstValue("audiobook", "first_audio");
+  const sent = ttfvs();
+  assert.equal(sent.length, 1);
+  const [e] = sent;
+  assert.deepEqual([e.action, e.ttfv_stage, e.input_kind, e.setup_ms, e.ttfv_ms], ["first_audio", "first_audio", "prefill", 50, 9050]);
+  assert.match(e.run, /^[0-9a-f-]{36}$/, "the narration run");
+  assert.ok(isBasic(e), JSON.stringify(e));
+  // Other tools never carry setup_ms, and an unknown awaited stage is ignored.
+  m.inputGiven("cutout", "file", { awaits: "heard it" });
+  m.firstValue("cutout", "first_result");
+  assert.equal(ttfvs().at(-1).setup_ms, undefined);
+  assert.equal(ttfvs().at(-1).ttfv_stage, "first_result");
 });
 
 test("a new input re-arms; a retry with keep holds the first clock until a value", async t => {
@@ -237,6 +272,8 @@ const SPECIFIC = {
   youtube: { file: "src/tools/transcribe.js", input: 'inputGiven("youtube"', value: 'firstValue(toolId, "captions_ready"', stage: "captions_ready" },
 };
 const drawerIds = new Set(DRAWERS.map(d => d.id));
+// Drawers whose first value is narration heard, not their chapter list.
+const NARRATED = new Set(["audiobook", "listening-queue"]);
 
 test("every live tool has a time-to-first-value path", () => {
   const studio = readFileSync("src/tools/studio.js", "utf8");
@@ -246,6 +283,10 @@ test("every live tool has a time-to-first-value path", () => {
   const sound = readFileSync("src/tools/sound.js", "utf8");
   assert.ok(sound.includes('firstValue(ctx.tool.id, "first_preview"'), "Clean Audio: preview ready to play");
   assert.ok(sound.includes('firstValue(ctx.tool.id, "captions_ready"'), "Caption: captions shown");
+  assert.ok(studio.includes('awaits: tool.id === "audiobook" || tool.id === "listening-queue" ? "first_audio"'),
+    "Audiobook and Listening Queue wait for narration");
+  assert.ok(sound.includes('firstValue(ctx.tool.id, "first_audio")'), "Audiobook and Listening Queue: narration audible");
+  for (const id of NARRATED) assert.ok(LIVE.includes(id), id);
   assert.ok(readFileSync("src/tools/controls.js", "utf8").includes('firstValue(undefined, "export_ready")'));
   for (const id of LIVE) {
     const own = SPECIFIC[id];
@@ -262,7 +303,7 @@ test("every live tool's TTFV is accepted at the basic level by the real collecto
   const cardEvents = [], webEvents = [];
   let ticket;
   for (const id of LIVE) {
-    const stage = SPECIFIC[id]?.stage ?? (id === "clean-audio" ? "first_preview" : id === "caption" ? "captions_ready" : "first_result");
+    const stage = SPECIFIC[id]?.stage ?? (NARRATED.has(id) ? "first_audio" : id === "clean-audio" ? "first_preview" : id === "caption" ? "captions_ready" : "first_result");
     const c = await card(t, id);
     ticket = c.ticket;
     c.m.inputGiven(id, id === "voice" ? "prefill" : "file");

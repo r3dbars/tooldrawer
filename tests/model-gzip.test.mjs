@@ -28,7 +28,7 @@ test("gzip study includes the pinned browser model families once", () => {
       "cluster",
       "upscale",
       "trace",
-      "erase",
+      "migan",
       "compare",
       "fit-thread",
       "client-check",

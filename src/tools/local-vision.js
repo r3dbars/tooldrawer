@@ -1,6 +1,7 @@
 import { el, line, button, save, scrollSafe } from "./controls.js";
 import { infer, executionBlocked } from "./inference.js";
 import { control, modelTimer, reportError, setBackend } from "../ui/metrics.js";
+import { claim, keep, prepareEngine } from "./warm.js";
 const cdn = "https://cdn.jsdelivr.net/npm/";
 
 // Telemetry helpers. Each failure is reported once with the original error, and
@@ -197,8 +198,199 @@ export async function png(canvas, releaseAfter = false) {
     if (releaseAfter) release(canvas);
   }
 }
+// Tesseract runs as WebAssembly in its own worker. While an OCR tool is open it
+// keeps one loaded engine under "ocr:<tool id>": a job claims it and, after a
+// clean run, keeps it for the next file. Cancelled, failed and timed-out jobs
+// terminate theirs, and closing the tool releases the idle one.
+const ocrKey = (tool) => "ocr:" + tool;
+// Jobs that hold an engine, by tool. Preparing never competes with them.
+const scanning = new Map();
+
+// Settle with `work`, or reject when `signal` aborts or after `ms`.
+function within(work, signal, timeouts, ms = 60000) {
+  let timer, stop;
+  return Promise.race([
+    work,
+    new Promise((_, reject) => {
+      stop = () => reject(signal.reason);
+      if (signal.aborted) return stop();
+      signal.addEventListener("abort", stop, { once: true });
+      if (ms) timer = setTimeout(() => {
+        const e = new Error("Could not read the scan. Try a smaller image or check your connection.");
+        timeouts?.add(e);
+        reject(e);
+      }, ms);
+    }),
+  ]).finally(() => {
+    signal.removeEventListener("abort", stop);
+    clearTimeout(timer);
+  });
+}
+
+// Whether the library's IndexedDB store already holds the pinned English model.
+// Like clear-ocr.js, never create the library's database.
+function ocrCached(sha) {
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open("keyval-store");
+      req.onupgradeneeded = () => {
+        req.transaction.abort();
+        resolve(false);
+      };
+      req.onerror = req.onblocked = () => resolve(false);
+      req.onsuccess = () => {
+        const db = req.result;
+        try {
+          if (!db.objectStoreNames.contains("keyval")) return resolve(false);
+          const get = db.transaction("keyval").objectStore("keyval").getKey("tooldrawer-ocr-" + sha + "/eng.traineddata");
+          get.onsuccess = () => resolve(get.result !== undefined);
+          get.onerror = () => resolve(false);
+        } catch {
+          resolve(false);
+        } finally {
+          db.close();
+        }
+      };
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+// One Tesseract worker. `log` receives library status for the job using it.
+// `prepared` skips the fallback source and leaves failures to the job, which
+// loads again and reports its own.
+function startOCR(tool, prepared) {
+  const control = new AbortController();
+  const engine = {
+    log: null,
+    loaded: false,
+    broken: false,
+    terminate() {
+      engine.broken = true;
+      control.abort();
+      engine.worker?.terminate();
+    },
+  };
+  engine.ready = loadOCR(engine, tool, control.signal, prepared).then(() => {
+    engine.loaded = true;
+    return engine;
+  });
+  engine.ready.catch(() => {});
+  return engine;
+}
+
+async function loadOCR(engine, tool, signal, prepared) {
+  // Timeouts this load created, so telemetry can name them.
+  const timeouts = new WeakSet();
+  const timed = (work) => within(work, signal, timeouts);
+  let load, stage = "model_fetch";
+  const marked = new Set();
+  const mark = (s, extra) => {
+    if (marked.has(s)) return;
+    marked.add(s);
+    load.mark(s, { tool, ...extra });
+  };
+  try {
+    load = engine.timer = modelTimer("ocr", { backend: "wasm", attempt: 1 });
+    mark("start");
+    const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
+    signal.throwIfAborted();
+    const { models } = await import("./model-manifest.js");
+    signal.throwIfAborted();
+    const file = models.tesseract.files["eng.traineddata.gz"];
+    // Tesseract 6 expects a language name and fetches its own gzip file.
+    // It reports language failures through errorHandler during initialization.
+    let loading;
+    function loadLanguage(langPath) {
+      loading = langPath;
+      return new Promise((resolve, reject) => {
+        ocr.createWorker("eng", 1, {
+          langPath,
+          // Scope the library's IndexedDB entry to the pinned language.
+          cachePath: "tooldrawer-ocr-" + file.sha256,
+          cacheMethod: "write",
+          errorHandler: reject,
+          logger: (e) => {
+            // Library status strings mark the load stages. Never the progress text.
+            const status = typeof e?.status === "string" ? e.status : "";
+            if (status.startsWith("loading language traineddata")) {
+              stage = "model_fetch";
+              mark(status.includes("cache") ? "cache_hit" : "fetch_start");
+            } else if (status === "loaded language traineddata") {
+              stage = "model_session";
+              mark("fetch_done");
+            } else if (status === "initialized api") mark("session_created");
+            engine.log?.(e);
+          },
+        }).then((loaded) => {
+          // A timed-out or cancelled initialization can finish after its job ends.
+          if (loading !== langPath || signal.aborted) loaded.terminate();
+          else resolve(loaded);
+        }, reject);
+      });
+    }
+    const primary = "https://models.tooldrawer.app/v1/" + file.sha256;
+    try {
+      engine.worker = await timed(loadLanguage(primary).catch((error) => {
+        if (executionBlocked(error) || prepared) throw error;
+        signal.throwIfAborted();
+        if (loading) {
+          // The pinned copy failed. Record why, then try the library's own source.
+          reportOnce("model_fetch", error, { tool, model_id: "ocr", backend: "wasm", attempt: 1, fallback: true });
+          load.mark("fallback", { tool, attempt: 2 });
+          marked.clear();
+          marked.add("start");
+          return loadLanguage(models.tesseract.base);
+        }
+      }));
+    } finally {
+      loading = undefined;
+    }
+    signal.throwIfAborted();
+    stage = "model_session";
+    await timed(engine.worker.setParameters({ preserve_interword_spaces: "1" }));
+    signal.throwIfAborted();
+    load.done({ tool });
+    setBackend("wasm");
+    // A worker that crashes while idle is never handed to another job.
+    engine.worker.worker?.addEventListener?.("error", () => (engine.broken = true));
+  } catch (error) {
+    // A prepared load that fails leaves the report to the job that loads again.
+    if (signal.aborted || prepared) load.mark("cancelled", { tool });
+    else {
+      // Tesseract rejects with a string when no language source works.
+      markReported(error);
+      load.fail(timeouts.has(error) ? fault("timeout", "TimeoutError") : error, executionBlocked(error) ? "model_session" : stage, { tool });
+    }
+    throw error;
+  }
+}
+
+// Tesseract's heap grows with the page and never shrinks: about 40 MB after a
+// 2 MP page and 150 MB after 8 MP. Phones and smaller devices keep an engine
+// only after small pages and release it after larger ones, as every job did before.
+function roomy(pixels, n = navigator) {
+  return pixels <= 2.5e6 || !(/Android|iPhone|iPad|iPod/.test(n.userAgent) || n.maxTouchPoints > 1 || n.deviceMemory < 8);
+}
+
+// Load the open tool's OCR engine early, only from the English model this
+// browser already cached. Opening a tool never downloads the model, and a
+// scan that already started loads its own engine.
+export async function prepareOCR(tool) {
+  try {
+    if (scanning.get(tool)) return;
+    const { models } = await import("./model-manifest.js");
+    if (!(await ocrCached(models.tesseract.files["eng.traineddata.gz"].sha256)) || scanning.get(tool)) return;
+    prepareEngine(ocrKey(tool), () => startOCR(tool, true));
+  } catch {
+    // A job loads the engine as usual.
+  }
+}
+
+const isPDF = (file) => /\.pdf$/i.test(file.name) || file.type === "application/pdf";
 export async function scanFiles(ctx, files, visit) {
-  let worker, currentName, ocrTimer, ocrStage = "model_fetch";
+  let engine, healthy = true, largest = 0, currentName;
   const redact = ["redact", "searchable-pdf"].includes(ctx.tool.id);
   const tool = ctx.tool.id;
   // Timeouts this function created, so telemetry can name them.
@@ -224,6 +416,7 @@ export async function scanFiles(ctx, files, visit) {
     }
     const canvas = await raster(source, true);
     if (redact) retained.push(canvas);
+    largest = Math.max(largest, canvas.width * canvas.height);
     const input = await png(canvas, !redact);
     ctx.signal.throwIfAborted();
     const data = await recognize(input);
@@ -233,126 +426,65 @@ export async function scanFiles(ctx, files, visit) {
     if (!data.text.trim()) blank++;
     await visit({ name, canvas: redact ? canvas : undefined, text: data.text.trim(), lines });
   }
+  const log = (e) => {
+    if (!ctx.signal.aborted && e?.status === "recognizing text") ctx.status("Scanning " + currentName, e.progress);
+  };
+  // Use the tool's idle engine, or wait for the one it is preparing. Load a
+  // new one when there is none or preparing it failed.
+  async function start() {
+    const held = claim(ocrKey(tool));
+    if (held && !held.broken) {
+      engine = held;
+      engine.log = log;
+      try {
+        return await within(held.ready, ctx.signal, null, 0);
+      } catch {
+        ctx.signal.throwIfAborted();
+        held.terminate();
+      }
+    } else held?.terminate();
+    engine = startOCR(tool, false);
+    engine.log = log;
+    engine.own = true;
+    await within(engine.ready, ctx.signal, null, 0);
+  }
+  let starting;
+  const begin = () => {
+    starting ??= start().catch((error) => {
+      healthy = false;
+      throw error;
+    });
+    starting.catch(() => {});
+    return starting;
+  };
   async function recognize(input) {
-    const timed = async (work) => {
-      let timer, stop;
-      try {
-        return await Promise.race([
-          work,
-          new Promise((_, reject) => {
-            stop = () => reject(ctx.signal.reason);
-            if (ctx.signal.aborted) return stop();
-            ctx.signal.addEventListener("abort", stop, { once: true });
-            timer = setTimeout(() => {
-              const e = new Error("Could not read the scan. Try a smaller image or check your connection.");
-              timeouts.add(e);
-              reject(e);
-            }, 60000);
-          }),
-        ]);
-      } finally {
-        ctx.signal.removeEventListener("abort", stop);
-        clearTimeout(timer);
-      }
-    };
-    if (!worker) {
-      ctx.status("Loading English text recognition…");
-      // Tesseract runs as WebAssembly in its own worker.
-      const load = (ocrTimer = modelTimer("ocr", { backend: "wasm", attempt: 1 }));
-      const marked = new Set();
-      const mark = (stage, extra) => {
-        if (marked.has(stage)) return;
-        marked.add(stage);
-        load.mark(stage, { tool, ...extra });
-      };
-      mark("start");
-      ocrStage = "model_fetch";
-      try {
-        const { default: ocr } = await timed(import(cdn + "tesseract.js@6.0.1/dist/tesseract.esm.min.js"));
-        ctx.signal.throwIfAborted();
-        const { models } = await import("./model-manifest.js");
-        ctx.signal.throwIfAborted();
-        const file = models.tesseract.files["eng.traineddata.gz"];
-        // Tesseract 6 expects a language name and fetches its own gzip file.
-        // It reports language failures through errorHandler during initialization.
-        let loading;
-        function loadLanguage(langPath) {
-          loading = langPath;
-          return new Promise((resolve, reject) => {
-            ocr.createWorker("eng", 1, {
-              langPath,
-              // Scope the library's IndexedDB entry to the pinned language.
-              cachePath: "tooldrawer-ocr-" + file.sha256,
-              cacheMethod: "write",
-              errorHandler: reject,
-              logger: (e) => {
-                // Library status strings mark the load stages. Never the progress text.
-                const status = typeof e?.status === "string" ? e.status : "";
-                if (status.startsWith("loading language traineddata")) {
-                  ocrStage = "model_fetch";
-                  mark(status.includes("cache") ? "cache_hit" : "fetch_start");
-                } else if (status === "loaded language traineddata") {
-                  ocrStage = "model_session";
-                  mark("fetch_done");
-                } else if (status === "initialized api") mark("session_created");
-                if (!ctx.signal.aborted && e.status === "recognizing text")
-                  ctx.status("Scanning " + currentName, e.progress);
-              },
-            }).then((loaded) => {
-              // A timed-out or cancelled initialization can finish after scanFiles exits.
-              if (loading !== langPath || ctx.signal.aborted) loaded.terminate();
-              else resolve(loaded);
-            }, reject);
-          });
-        }
-        const primary = "https://models.tooldrawer.app/v1/" + file.sha256;
-        try {
-          worker = await timed(loadLanguage(primary).catch(error => {
-            if (executionBlocked(error)) throw error;
-            ctx.signal.throwIfAborted();
-            if (loading) {
-              // The pinned copy failed. Record why, then try the library's own source.
-              reportOnce("model_fetch", error, { tool, model_id: "ocr", backend: "wasm", attempt: 1, fallback: true });
-              load.mark("fallback", { tool, attempt: 2 });
-              marked.clear();
-              marked.add("start");
-              return loadLanguage(models.tesseract.base);
-            }
-          }));
-        } finally {
-          loading = undefined;
-        }
-        ctx.signal.throwIfAborted();
-        ocrStage = "model_session";
-        await timed(worker.setParameters({ preserve_interword_spaces: "1" }));
-        load.done({ tool });
-        setBackend("wasm");
-      } catch (error) {
-        if (ctx.signal.aborted) load.mark("cancelled", { tool });
-        else {
-          const stage = executionBlocked(error) ? "model_session" : ocrStage;
-          markReported(error);
-          load.fail(described(error), stage, { tool });
-        }
-        throw error;
-      }
+    if (!engine?.loaded) {
+      const ready = begin();
+      if (!engine?.loaded) ctx.status("Loading English text recognition…");
+      await ready;
     }
     ctx.signal.throwIfAborted();
     const blocks = redact || (ctx.tool.id === "spreadsheet" && ctx.mode !== "receipts");
     let data;
     try {
-      ({ data } = await timed(worker.recognize(input, {}, { text: true, blocks })));
+      ({ data } = await within(engine.worker.recognize(input, {}, { text: true, blocks }), ctx.signal, timeouts));
     } catch (error) {
+      healthy = false;
       if (!ctx.signal.aborted) reportOnce("model_infer", described(error), { tool, model_id: "ocr", backend: "wasm" }, error);
       throw error;
     }
-    ocrTimer?.mark("first_infer", { tool });
+    // A prepared or reused engine finished loading before this job.
+    if (engine.own) engine.timer.mark("first_infer", { tool });
     return data;
   }
+  scanning.set(tool, (scanning.get(tool) || 0) + 1);
+  // Photos, and scanned pages for Redact and Searchable PDF, always need OCR:
+  // load the engine while the first file decodes. Other PDFs may have text.
+  if (files.some((f) => /^image\//.test(f.type) || (redact && isPDF(f)))) begin();
   try {
     for (const file of files) {
       ctx.status("Reading " + file.name);
-      if (/\.pdf$/i.test(file.name) || file.type === "application/pdf")
+      if (isPDF(file))
         await readPDF(file, ctx, (page, i) => scan(page, file.name + " · " + i));
       else if (file.type === "text/plain" || /\.(txt|md)$/i.test(file.name))
         await visit({
@@ -370,7 +502,13 @@ export async function scanFiles(ctx, files, visit) {
     retained.forEach(release);
     throw error;
   } finally {
-    worker?.terminate();
+    scanning.set(tool, scanning.get(tool) - 1);
+    if (engine) {
+      engine.log = null;
+      // Keep a healthy engine for the tool's next file while it stays open.
+      if (!healthy || ctx.signal.aborted || !engine.loaded || engine.broken || !roomy(largest) || !keep(ocrKey(tool), engine))
+        engine.terminate();
+    }
   }
 }
 async function flatten(pic, color) {

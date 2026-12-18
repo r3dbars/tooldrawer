@@ -555,6 +555,126 @@ for (const host of ["Restricted", "Grok Bot"]) test(host + " @mcp @transcribe @c
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
+// Hold the built-in sample so a chat transcription stays in progress.
+async function openHeldTranscribe(page, request, host) {
+  await connect(page, request, true, host);
+  let release;
+  const held = new Promise(resolve => release = resolve);
+  await page.route("https://tooldrawer.app/examples/jfk.wav", async route => {
+    await held;
+    await localMedia(route, { examples: true })?.catch(() => {});
+  });
+  const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = page.frameLocator("iframe").locator('main[data-panel="transcribe"]');
+  await expect(panel).toBeVisible();
+  return { panel, release };
+}
+
+test("@mcp @transcribe a file dropped during a chat transcription leaves no stale notice on the result", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "ChatGPT");
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-progLabel")).toHaveText("Fetching sample…");
+  await panel.locator("#tx-drop").evaluate(drop => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(64)], "second-memo.wav", { type: "audio/wav" }));
+    drop.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  });
+  const error = panel.locator("#tx-err");
+  await expect(error).toHaveText("Finish the current recording or transcription first.");
+  release();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+  await expect(error).toBeHidden();
+  await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
+});
+
+test("@mcp @transcribe @keyboard Cancel in the chat panel keeps keyboard focus for the next take", async ({ page, request, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await context.grantPermissions(["microphone"]);
+  const { panel } = await openHeldTranscribe(page, request, "Claude");
+  const record = panel.locator("#tx-recBtn"), cancel = panel.locator("#tx-cancel");
+  await panel.locator("#tx-sampleBtn").focus();
+  await page.keyboard.press("Enter");
+  await expect(panel.locator("#tx-progLabel")).toHaveText("Fetching sample…");
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await expect(panel.locator("#tx-status")).toHaveText("Cancelled");
+  await expect(record).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await cancel.focus();
+  await page.keyboard.press("Enter");
+  await expect(record).toHaveAccessibleName("Start recording");
+  await expect(record).toBeFocused();
+});
+
+test("@mcp @transcribe @keyboard Grok Bot arrow keys move the chat panel recording by five seconds", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "Grok Bot");
+  release();
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans/i, { timeout: 120_000 });
+  const seek = panel.getByRole("slider", { name: "Recording position" });
+  const audio = panel.locator("#tx-original");
+  await seek.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(seek).toHaveAttribute("aria-valuetext", "0:05 of 0:11");
+  await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeCloseTo(5, 1);
+  await expect(panel.locator("#tx-listen > span")).toHaveText("0:06");
+  await page.keyboard.press("ArrowLeft");
+  await expect(seek).toHaveAttribute("aria-valuetext", "0:00 of 0:11");
+  await expect.poll(() => audio.evaluate(a => a.currentTime)).toBe(0);
+});
+
+test("@mcp @transcribe @mic stopping a chat transcription keeps the recording for Transcribe again", async ({ page, request, context }) => {
+  await context.grantPermissions(["microphone"]);
+  const { panel, release: releaseSample } = await openHeldTranscribe(page, request, "ChatGPT");
+  releaseSample();
+  let release;
+  const held = new Promise(resolve => release = resolve);
+  await page.route(/^https:\/\/(models\.tooldrawer\.app|huggingface\.co)\//, async route => {
+    await held;
+    await route.fallback().catch(() => {});
+  });
+  // The microphone take is the built-in speech sample.
+  await panel.evaluate(async () => {
+    const take = await (await fetch("https://tooldrawer.app/examples/jfk.wav")).blob();
+    window.MediaRecorder = class {
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        queueMicrotask(() => { this.ondataavailable({ data: take }); this.onstop(); });
+      }
+    };
+  });
+  const app = page.frameLocator("iframe");
+  const record = panel.locator("#tx-recBtn"), recovery = panel.locator("#tx-recovery");
+  const loading = () => expect(panel.locator("#tx-progLabel")).toHaveText(/Loading speech model|Preparing transcription/, { timeout: 30_000 });
+  await record.click();
+  await expect(record).toHaveAccessibleName("Stop recording");
+  await record.click();
+  await loading();
+  // A tool switch in the panel stops the work but not the take.
+  await app.locator("#toolSwitch").click();
+  await app.locator('button.dr-item[data-tool="voice"]').click();
+  await app.locator("#toolSwitch").click();
+  await app.locator('button.dr-item[data-tool="transcribe"]').click();
+  await expect(recovery).toBeVisible();
+  await expect(recovery).toContainText("Recording kept in this tab");
+  await panel.getByRole("button", { name: "Transcribe again" }).click();
+  await loading();
+  await panel.locator("#tx-cancel").click();
+  await expect(recovery).toBeVisible();
+  release();
+  await panel.getByRole("button", { name: "Transcribe again" }).click();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+  await expect(recovery).toBeHidden();
+  expect(await page.evaluate(() => window.sent)).toEqual([]);
+});
+
 test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
   await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
   const frame = page.frameLocator("iframe");
@@ -827,6 +947,47 @@ for (const article of [false, true]) test("@voice @mcp @connectors Grok Bot play
   await expect(frame.locator("iframe")).toHaveCount(0);
   expect(calls.some(url => url.includes("voice-engine") || url.includes(".wasm"))).toBe(false);
   expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
+});
+
+// An opaque card that allows WebAssembly runs Voice in the page: Chrome never
+// starts a module worker from an opaque origin. A WebGPU device that will not
+// start must leave the CPU retry, and a later Play, a working library.
+for (const ahead of [false, true]) test("@voice @mcp @connectors opaque card speaks on the CPU after its WebGPU device fails" +
+  (ahead ? ", rendering ahead of Play" : ""), async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.context().addInitScript(() => {
+    // An adapter that passes the capability check and refuses every device.
+    const adapter = { info: { vendor: "apple" }, features: new Set(), limits: {}, isFallbackAdapter: false,
+      requestDevice: () => Promise.reject(new DOMException("Failed to create a device", "OperationError")) };
+    Object.defineProperty(Navigator.prototype, "gpu", { configurable: true,
+      get: () => ({ requestAdapter: async () => adapter, getPreferredCanvasFormat: () => "bgra8unorm" }) });
+  });
+  const runtimes = [];
+  page.context().on("request", req => { if (req.url().includes("/kokoro-js@")) runtimes.push(req.url()); });
+  await connect(page, request, true, "Codex", null, "", true);
+  const frame = page.frameLocator("iframe");
+  expect(await frame.locator("body").evaluate(() => self.origin)).toBe("null");
+  const text = "The red kite sailed over the dunes.";
+  const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice: "af_nova" } });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params }, "*"), result);
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  // Press Play only once the look-ahead has failed on the GPU and started its CPU retry.
+  if (ahead) await expect.poll(() => runtimes.length, { timeout: 120_000 }).toBe(2);
+  await frame.locator("#v-playBtn").click();
+  await expect.poll(() => frame.locator("body").evaluate(() => {
+    const error = document.querySelector("#v-err");
+    if (!error.hidden && error.textContent.trim()) throw Error(error.textContent);
+    return Number(document.querySelector("#v-wave").getAttribute("aria-valuenow"));
+  }), { timeout: 240_000 }).toBeGreaterThan(0.05);
+  // The retry imported a separate copy of the library, and only once.
+  expect(runtimes.map(url => new URL(url).search)).toEqual(["", "?session=1"]);
+  await frame.locator("#v-wavBtn").click();
+  await frame.getByRole("button", { name: "Save via chat app" }).click();
+  await expect.poll(() => page.evaluate(() => window.saves.length)).toBe(1);
+  const bytes = Buffer.from(await page.evaluate(() => window.saves[0].blob), "base64");
+  expect(wav(bytes)).toBeGreaterThan(1);
+  await test.info().attach("Nova-cpu-retry.wav", { body: bytes, contentType: "audio/wav" });
 });
 
 test("@voice @mcp Links-only host plays inline when the engine takes six seconds to open", async ({ page, request }) => {

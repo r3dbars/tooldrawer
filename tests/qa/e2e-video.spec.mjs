@@ -609,6 +609,35 @@ function drawerBasics(events, tool, { input, stage = "first_result", model } = {
   return { starts, ends, first };
 }
 
+// Basic playback reports from a tool's player: the same actions as Text to
+// Speech, numbers and fixed labels only, tied to the tool's run.
+function playbackBasics(events, tool, actions) {
+  const plays = named(events, "playback").filter(e => e.tool === tool);
+  expect(plays.map(e => e.action), tool + " playback").toEqual(expect.arrayContaining(actions));
+  const runs = new Set(named(events, "run_started").filter(e => e.tool === tool).map(e => e.run));
+  for (const e of plays) {
+    expect(e).toMatchObject({ player: "media", position_s: expect.any(Number), rate_pct: 100 });
+    expect(runs.has(e.run), e.action + " run").toBe(true);
+    if (e.action === "seek") expect(e).toMatchObject({ jump_s: expect.any(Number), direction: expect.stringMatching(/^(forward|backward)$/) });
+    if (["started", "resumed", "replayed"].includes(e.action)) expect(Number.isInteger(e.ms)).toBe(true);
+  }
+  return plays;
+}
+
+// Caption's native player: tap a time to listen, pause, seek and play to the end.
+async function captionPlayback(s) {
+  const video = s.panel.locator("video").first();
+  await s.panel.locator(".quotes button").nth(1).click();
+  await expect.poll(() => video.evaluate(v => !v.paused && v.currentTime > 0)).toBe(true);
+  await video.evaluate(v => v.pause());
+  await video.evaluate(v => { v.currentTime = Math.max(0, v.currentTime - 0.8); });
+  await s.panel.locator(".quotes button").nth(1).click();
+  await expect.poll(() => video.evaluate(v => !v.paused)).toBe(true);
+  // A recorded WebM can report no duration until it has played through. Then it plays to the end.
+  await video.evaluate(v => { if (Number.isFinite(v.duration)) v.currentTime = Math.max(0, v.duration - 0.4); });
+  await expect.poll(() => video.evaluate(v => v.ended), { timeout: 20_000 }).toBe(true);
+}
+
 // Caption: every control, then the exports are parsed.
 async function captionFlow(s, { detailed }) {
   const cues = s.panel.locator("textarea.cue");
@@ -623,7 +652,10 @@ async function captionFlow(s, { detailed }) {
   expect(vtt.map(c => c.start)).toEqual(srt.map(c => c.start));
   const txt = (await s.save(button(s, "Save TXT"))).bytes.toString();
   expect(txt.split("\n")).toHaveLength(count);
-  if (!detailed) return { spoken };
+  if (!detailed) {
+    await captionPlayback(s);
+    return { spoken };
+  }
   // Tap a time to listen, then edit that cue and export again.
   await s.panel.locator(".quotes button").nth(1).click();
   await expect.poll(() => s.panel.locator("video").evaluate(v => !v.paused || v.currentTime > 0)).toBe(true);
@@ -649,10 +681,17 @@ async function captionFlow(s, { detailed }) {
 
 // Start over, cancel a run, and fail on a damaged file, then retry.
 const DAMAGED = { name: "e2e-private-damaged.mp4", mimeType: "video/mp4", buffer: Buffer.from("not a video ".repeat(400)) };
-async function drawerShell(s, damaged = DAMAGED) {
+// A tool that keeps its model loaded can finish the sample before Cancel is
+// reachable. Pass `slow`, a long input, to cancel that run instead.
+async function drawerShell(s, damaged = DAMAGED, slow) {
   await button(s, "Start over").click();
   await expect(s.panel.locator(".pick")).toBeVisible();
   await button(s, "Try a sample").click();
+  if (slow) {
+    await expect(button(s, "Start over")).toBeVisible({ timeout: 120_000 });
+    await button(s, "Start over").click();
+    await s.choose([slow]);
+  }
   await button(s, "Cancel").click();
   await expect(s.panel.locator(".readout .note")).toContainText("Stopped");
   await s.choose([damaged]);
@@ -693,6 +732,7 @@ test(`${TAG} @caption chat card: sample captions, SRT, VTT, TXT and rendered vid
   expect(starts[0].action).toBe("sample");
   expect(ends[0].action).toBe("step_complete");
   expect(named(basic, "export", "host_confirmed").length).toBe(3);
+  playbackBasics(basic, "caption", ["started", "paused", "resumed", "ended"]);
 
   const basicViews = new Set(s.capture.events().map(e => e.view_id));
   await cardDetailed(s.scope, "caption");
@@ -717,6 +757,7 @@ test(`${TAG} @caption website: a generated video becomes valid SRT and VTT, basi
   checkEvents(basic, { surface: "web", basic: true, extraPrivate: contentWords(spoken) });
   drawerBasics(basic, "caption", { input: "file", stage: "captions_ready", model: "whisper" });
   expect(named(basic, "export", "browser_started").length).toBe(3);
+  playbackBasics(basic, "caption", ["started", "paused", "resumed", "ended"]);
   noLeaks(s.capture.bodies.join("\n"), ["holiday", ...contentWords(spoken)]);
 
   await page.evaluate(() => localStorage.setItem("td-metrics-v1", "on"));
@@ -750,6 +791,8 @@ async function transportControls(s, deck = s.panel) {
   await seek.press("ArrowRight");
   await seek.press("ArrowRight");
   await seek.blur();
+  // The player reports a burst of seeks as one, 800 ms after the last move.
+  await page.waitForTimeout(1500);
 }
 const PLAYER = ["player.play", "player.pause", "player.seek", "player.scrub_drag", "player.seek_key"];
 
@@ -768,8 +811,8 @@ async function clipFlow(s, { phrase, detailed }) {
   const end = s.panel.getByRole("textbox", { name: "End in seconds" });
   const from = Number(await start.inputValue()), to = Number(await end.inputValue());
   expect(to).toBeGreaterThan(from);
+  await transportControls(s);
   if (detailed) {
-    await transportControls(s);
     // Set start from the playhead, then type the end and nudge the start.
     await s.panel.getByRole("button", { name: "Set start", exact: true }).click();
     await s.panel.getByRole("button", { name: "Set end", exact: true }).click();
@@ -806,6 +849,7 @@ test(`${TAG} @clip chat card: find a phrase in the sample, every range and playe
   expect(named(basic, "control")).toEqual([]);
   drawerBasics(basic, "clip", { input: "sample", model: "whisper" });
   expect(named(basic, "export", "host_confirmed")).toHaveLength(1);
+  playbackBasics(basic, "clip", ["started", "paused", "seek"]);
 
   const basicViews = new Set(s.capture.events().map(e => e.view_id));
   await cardDetailed(s.scope, "clip");
@@ -829,6 +873,7 @@ test(`${TAG} @clip website: a chosen recording, every control, browser WAV, basi
   const basic = s.capture.events();
   checkEvents(basic, { surface: "web", basic: true, extraPrivate: ["voicememo", "lemons", "squeezed"] });
   drawerBasics(basic, "clip", { input: "file", model: "whisper" });
+  playbackBasics(basic, "clip", ["started", "paused", "seek"]);
 
   await page.evaluate(() => localStorage.setItem("td-metrics-v1", "on"));
   await page.reload();
@@ -873,9 +918,9 @@ async function clipProofFlow(s, { phrase, detailed }) {
   await expect(excerpt).toBeVisible();
   const start = s.panel.getByRole("textbox", { name: "Start seconds" });
   const end = s.panel.getByRole("textbox", { name: "End seconds" });
+  await transportControls(s, s.panel.getByRole("group", { name: "Original recording controls" }));
+  await transportControls(s, excerpt);
   if (detailed) {
-    await transportControls(s, s.panel.getByRole("group", { name: "Original recording controls" }));
-    await transportControls(s, excerpt);
     await start.fill((Number(await start.inputValue()) + 0.25).toFixed(3));
     await start.blur();
     await end.fill((Number(await end.inputValue()) - 0.25).toFixed(3));
@@ -905,6 +950,8 @@ test(`${TAG} @clip-proof chat card and website: passage search, excerpt WAV, rev
   checkEvents(basic, { surface: "panel", basic: true });
   expect(named(basic, "control")).toEqual([]);
   drawerBasics(basic, "clip-proof", { input: "sample", model: "whisper" });
+  // Both strips report: two starts, one for the recording and one for the excerpt.
+  expect(playbackBasics(basic, "clip-proof", ["started", "paused", "seek"]).filter(e => e.action === "started")).toHaveLength(2);
   const basicViews = new Set(s.capture.events().map(e => e.view_id));
   await cardDetailed(s.scope, "clip-proof");
   await clipProofFlow(s, { phrase: "ocean", detailed: true });
@@ -923,6 +970,7 @@ test(`${TAG} @clip-proof chat card and website: passage search, excerpt WAV, rev
   const webBasic = w.capture.events();
   checkEvents(webBasic, { surface: "web", basic: true, extraPrivate: ["interview", "lemons"] });
   drawerBasics(webBasic, "clip-proof", { input: "file", model: "whisper" });
+  playbackBasics(webBasic, "clip-proof", ["started", "paused", "seek"]);
 });
 
 // Speaker Turns: names, A/B picks, turn edits, replay, filter and the review text.
@@ -932,7 +980,11 @@ async function speakerFlow(s, { detailed }) {
   const review = s.panel.getByRole("textbox", { name: "Review result" });
   const text = await review.inputValue();
   expect(text).toMatch(/^\d\d:\d\d:\d\d\.\d{3} Speaker [AB] · \S/m);
-  if (!detailed) return text;
+  if (!detailed) {
+    await s.panel.locator(".wf-list button").first().click();
+    await transportControls(s, s.panel.getByRole("group", { name: "Original recording controls" }));
+    return text;
+  }
   await names[0].fill("Rowan");
   await names[0].blur();
   await names[1].fill("Indigo");
@@ -969,6 +1021,7 @@ test(`${TAG} @speaker-turns chat card and website: two voices, every turn contro
   checkEvents(basic, { surface: "panel", basic: true, extraPrivate: ["standup", ...contentWords(text)] });
   expect(named(basic, "control")).toEqual([]);
   drawerBasics(basic, "speaker-turns", { input: "file", model: "diarize" });
+  playbackBasics(basic, "speaker-turns", ["started", "paused", "seek"]);
   const basicViews = new Set(s.capture.events().map(e => e.view_id));
   await cardDetailed(s.scope, "speaker-turns");
   await speakerFlow(s, { detailed: true });
@@ -986,6 +1039,7 @@ test(`${TAG} @speaker-turns chat card and website: two voices, every turn contro
   const webBasic = w.capture.events();
   checkEvents(webBasic, { surface: "web", basic: true });
   drawerBasics(webBasic, "speaker-turns", { input: "sample" });
+  playbackBasics(webBasic, "speaker-turns", ["started", "paused", "seek"]);
 });
 
 // Translate Subtitles: a Spanish SRT made here, English cues edited, SRT and VTT parsed.
@@ -1026,7 +1080,9 @@ test(`${TAG} @translate-subtitles chat card and website: Spanish SRT to English 
   const basicViews = new Set(s.capture.events().map(e => e.view_id));
   await cardDetailed(s.scope, "translate-subtitles");
   await translateFlow(s, { detailed: true });
-  await drawerShell(s, { name: "e2e-private-broken.srt", mimeType: "application/x-subrip", buffer: Buffer.from("1\nnot a timing\nHola\n") });
+  const longSrt = Array.from({ length: 150 }, (_, i) => `${i + 1}\n00:${String(i >> 4).padStart(2, "0")}:${String((i % 16) * 3).padStart(2, "0")},000 --> 00:${String(i >> 4).padStart(2, "0")}:${String((i % 16) * 3 + 2).padStart(2, "0")},500\n${SPANISH[i % SPANISH.length]}`).join("\n\n") + "\n";
+  await drawerShell(s, { name: "e2e-private-broken.srt", mimeType: "application/x-subrip", buffer: Buffer.from("1\nnot a timing\nHola\n") },
+    { name: "e2e-private-long.srt", mimeType: "application/x-subrip", buffer: Buffer.from(longSrt) });
   await expectControls(s.capture, "translate-subtitles", ["studio.cue_edit", "studio.save_srt", "studio.save_vtt", ...SHELL]);
   const detailed = s.capture.events().filter(e => !basicViews.has(e.view_id));
   checkEvents(detailed, { surface: "panel", basic: false, extraPrivate: ["meeting", "reunión", ...contentWords(english)] });

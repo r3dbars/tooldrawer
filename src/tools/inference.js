@@ -1,5 +1,5 @@
 import {workflowModels} from "./workflow-models.js";
-import {compactWorker} from "./compact-worker.js";
+import {compactScript} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
 import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
@@ -55,53 +55,135 @@ export function joinWindow(words, windowWords, boundary) {
   }
 }
 
-function inference(model) {
-  let loading, ready = false;
-  self.onmessage = async ({ data: { type, input, first, length, cached } }) => {
+// transformers.js 4.3.1 crops the cross-attention row that predicts the first
+// generated token, so every token gets the time of the token after it. A word
+// then starts near its own end, and a sentence's last word lands in the pause
+// after it: 0.15 to 0.9 s late in synthetic and recorded speech. Keep that row
+// and give each token the time of the row that predicts it. Recheck this when
+// upgrading the library. Runs inside the speech worker.
+export function alignTokenTimes(model) {
+  const extract = model?._extract_token_timestamps;
+  if (typeof extract !== "function" || extract.aligned) return;
+  const aligned = function (outputs, heads, frames, precision, prefix = 0) {
+    if (!(prefix > 0)) return extract.call(this, outputs, heads, frames, precision, prefix);
+    const times = extract.call(this, outputs, heads, frames, precision, prefix - 1);
+    const [batch, length] = times.dims;
+    for (let b = 0; b < batch; b++) {
+      const row = times.data.subarray(b * length, (b + 1) * length);
+      row.copyWithin(prefix, prefix - 1, length - 1);
+      row[prefix - 1] = 0;
+    }
+    return times;
+  };
+  aligned.aligned = true;
+  model._extract_token_timestamps = aligned;
+}
+
+// Whisper can stretch a word over the pause before or after it: the first word
+// of a recording starts at 0 s, and a word after a pause can start where the
+// previous word ended. Trim a quiet run of 150 ms or more from either edge,
+// keeping 50 ms of margin, so the range holds the word's own sound. Quiet is
+// measured in 10 ms frames against this recording's noise floor and loudest
+// frames, and stays at least 25 dB under the loudest speech. A word with no
+// voiced frame, or a recording without clear pauses, keeps its times.
+export function trimPauses(words, pcm, rate = 16000) {
+  const hop = Math.round(rate / 100), frames = Math.floor(pcm.length / hop);
+  if (!frames || !words.length) return words;
+  const level = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    let sum = 0;
+    for (let i = f * hop, end = i + hop; i < end; i++) sum += pcm[i] * pcm[i];
+    level[f] = 10 * Math.log10(sum / hop + 1e-12);
+  }
+  const sorted = level.slice().sort();
+  const floor = sorted[Math.floor(frames * 0.1)], peak = sorted[Math.floor(frames * 0.99)];
+  if (!(peak - floor >= 20)) return words;
+  const quiet = Math.min(Math.max(floor + 10, peak - 45), peak - 25);
+  const min = 15, margin = 5;
+  for (const word of words) {
+    const a = Math.max(0, Math.floor(word.start * 100)), b = Math.min(frames, Math.ceil(word.end * 100));
+    let first = a, last = b - 1;
+    while (first < b && level[first] <= quiet) first++;
+    if (first === b) continue;
+    while (last > first && level[last] <= quiet) last--;
+    if (first - a >= min) word.start = (first - margin) / 100;
+    if (b - 1 - last >= min) word.end = Math.min(pcm.length / rate, (last + 1 + margin) / 100);
+  }
+  return words;
+}
+
+export function inference(model, photo, align) {
+  // The worker keeps its pipeline for later jobs of its tool. A prepare
+  // message reads only weights already in Cache Storage, never downloading.
+  let loading, ready = false, helper = false, RawImage;
+  const load = () => (async () => {
+    const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
+    const lib = await import(url), { env, pipeline } = lib;
+    RawImage = lib.RawImage;
+    env.allowLocalModels = false;
+    const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
+    wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
+    // CPU only: use the smaller, faster-starting build without WebGPU support.
+    for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
+    const sizes = new Map();
+    const pipe = await pipeline(
+      photo ? "background-removal" : "automatic-speech-recognition",
+      model,
+      {
+        device: "wasm",
+        dtype: "q8",
+        progress_callback(p) {
+          if (p.status === "progress" && p.loaded) {
+            sizes.set(p.file, p.loaded);
+            self.postMessage({
+              status:
+                "Loading model · " +
+                Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
+                " MB",
+            });
+          }
+        },
+      },
+    );
+    // Speech: give each word the time of its own row (alignTokenTimes).
+    if (!photo) align?.(pipe.model);
+    return pipe;
+  })().catch((e) => {
+    loading = null;
+    throw e;
+  });
+  self.onmessage = async ({ data: { input, first, length, cached, prepare } }) => {
     // The fixed stage a failure happened in: loading the pipeline, or running it.
     let stage = ready ? "model_infer" : "model_fetch";
     try {
       // A helper worker only reads weights that another worker already saved.
-      if (cached) self.onlyCachedModels = true;
-      const photo = type === "cutout";
-      const first = !loading;
-      const pipe = await (loading ??= (async () => {
-        const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
-        const { env, pipeline } = await import(url);
-        env.allowLocalModels = false;
-        const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
-        wasm.numThreads = self.crossOriginIsolated ? 2 : 1;
-        // CPU only: use the smaller, faster-starting build without WebGPU support.
-        for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
-        const sizes = new Map();
-        return pipeline(
-          photo ? "background-removal" : "automatic-speech-recognition",
-          model,
-          {
-            device: "wasm",
-            dtype: "q8",
-            progress_callback(p) {
-              if (p.status === "progress" && p.loaded) {
-                sizes.set(p.file, p.loaded);
-                self.postMessage({
-                  status:
-                    "Loading model · " +
-                    Math.ceil([...sizes.values()].reduce((a, b) => a + b, 0) / 1e6) +
-                    " MB",
-                });
-              }
-            },
-          },
-        );
-      })());
+      if (cached) self.onlyCachedModels = helper = true;
+      if (prepare) {
+        self.onlyCachedModels = true;
+        try {
+          await (loading ??= load());
+          ready = true;
+        } catch {
+          // Nothing cached yet: the first job loads normally.
+        } finally {
+          self.onlyCachedModels = helper;
+        }
+        return;
+      }
+      // This job waits for a load, its own or a preparation still running.
+      const fresh = !ready;
+      // Wait for a preparation in progress. If it found no cached weights, load normally.
+      let pipe = loading && (await loading.catch(() => null));
+      if (!pipe) pipe = await (loading = load());
       ready = true;
       // Delivery counts network time and bytes. None means every file came from the cache.
       const net = self.tdDelivery;
-      if (first && photo) self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined });
+      if (fresh && photo) self.postMessage({ loaded: true, cache: net ? !(net.download_ms > 0 || net.transfer_kb > 0) : undefined });
       stage = "model_infer";
       if (photo) {
         self.postMessage({ status: "Separating subject…" });
-        const [image] = await pipe([input]);
+        // Decode once: the pipeline reads its input twice.
+        const [image] = await pipe([await RawImage.read(input)]);
         self.postMessage({ result: await image.toBlob("image/png") });
       } else {
         // One overlapping window of a longer recording, starting at sample
@@ -125,20 +207,25 @@ function inference(model) {
     }
   };
 }
-// Reuse the immutable script, but give each job its own cancellable worker.
+// Reuse the immutable script. A cancelled or failed job destroys its worker.
 const scripts = new Map();
 function workerScript(type, models) {
-  if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
-    return new Blob(["(",workflowModels.toString(),")()"],{type:"text/javascript"});
+  if (["handwriting","translate-subtitles","speaker-turns"].includes(type)) {
+    // Handwriting weights come from the pinned mirror, gzip first, with the
+    // source as the fallback. The library keeps its own cache keys.
+    const entry = type === "handwriting" && models?.["trocr-small-handwritten"];
+    const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ "trocr-small-handwritten": entry })}, self);\n` : "";
+    return new Blob([delivery, "(",workflowModels.toString(),")()"],{type:"text/javascript"});
+  }
   if (type !== "speech" && type !== "cutout") {
-    return new Blob(["(", compactWorker.toString(), ")()"], { type: "text/javascript" });
+    return new Blob([compactScript(type, models)], { type: "text/javascript" });
   }
   const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
   if (!scripts.has(key)) {
     const entry = models[key];
     const model = entry.repo || "onnx-community/" + key;
     const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)});`;
+      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"}, ${alignTokenTimes.toString()});`;
     scripts.set(key, new Blob([script], { type: "text/javascript" }));
   }
   return scripts.get(key);
@@ -158,9 +245,12 @@ function spawn(type, models) {
   }
 }
 
-// Compact and workflow models only: their workers keep a loaded session.
+// Workers that download through verified delivery need the pinned hashes.
+const manifest = type => ["speech", "cutout", "erase", "handwriting"].includes(type)
+  ? import("./model-manifest.js").then(m => m.models) : null;
+
 export function prepareModel(type) {
-  prepare(type, () => spawn(type), { type, prepare: true });
+  prepare(type, async () => spawn(type, await manifest(type)), { type, prepare: true });
 }
 
 // One model_load timeline for a cold Whisper worker, from its own messages:
@@ -272,17 +362,17 @@ function loadClock(ctx, type) {
 
 export async function infer(ctx, type, input) {
   ctx.signal.throwIfAborted();
-  let main = claim(type), models = null;
+  const models = await manifest(type);
+  ctx.signal.throwIfAborted();
+  let main = claim(type);
   ctx.warm ??= !!main;
-  const load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
+  // A claimed worker whose preparation found nothing cached still loads:
+  // its first "Loading" status starts the timeline then.
+  let load = type === "speech" && !main ? speechLoad(ctx.tool?.id) : null;
+  const claimed = !!main;
   const cold = type === "speech" ? null : loadClock(ctx, type);
-  if (!main) {
-    cold?.start();
-    models = type === "speech" || type === "cutout"
-      ? (await import("./model-manifest.js")).models : null;
-    ctx.signal.throwIfAborted();
-    main = spawn(type, models);
-  }
+  if (!main) cold?.start();
+  main ??= spawn(type, models);
   const workers = [main];
   let timer, abort, kept;
   return new Promise((resolve, reject) => {
@@ -368,6 +458,7 @@ export async function infer(ctx, type, input) {
           return drop();
         }
         arm();
+        if (w == main && claimed && !load && !data.window && data.status) load = speechLoad(ctx.tool?.id);
         if (w == main && load) data.window ? load.loaded() : data.status && load.status();
         if (data.window) {
           ctx.status(data.status, starts[done] / length);
@@ -382,7 +473,7 @@ export async function infer(ctx, type, input) {
           if (++done < starts.length) return send(w);
           const words = [];
           starts.forEach((i, k) => joinWindow(words, results[k], i / rate));
-          resolve(words);
+          resolve(trimPauses(words, input, rate));
         }
       };
       send(w);

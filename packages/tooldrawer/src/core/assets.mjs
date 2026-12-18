@@ -1,12 +1,14 @@
+import { assetLookup, download } from "./diagnostics.mjs";
 import { statSync } from "node:fs";
-import { readdir, readFile, rm, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { decodeKokoroCompact } from "../shared/kokoro-compact.js";
 import manifest from "../shared/model-files.json" with { type: "json" };
 import { inputError, networkError } from "./errors.mjs";
+import { withModelLock } from "./model-lock.mjs";
 import { atomicWriteFile, sha256 } from "./io.mjs";
 
 export const MODEL_ORIGIN = "https://models.tooldrawer.app";
@@ -72,7 +74,8 @@ function isGzipBuffer(buf) {
   return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
 }
 
-async function downloadBuffer(
+function downloadBuffer(...args) { return download(downloadBufferImpl, args); }
+async function downloadBufferImpl(
   url,
   { expectedTotal = 0, modelKey, fileName, onProgress, signal, headers } = {},
 ) {
@@ -177,7 +180,8 @@ async function downloadBuffer(
   }
 }
 
-export async function fetchAsset(
+export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args); }
+async function fetchAssetImpl(
   modelKey,
   fileName,
   { preferCompact = false, offline = false, onProgress, signal } = {},
@@ -195,38 +199,42 @@ export async function fetchAsset(
   const cacheDir = getCacheDir();
   const searchDirs = getSearchDirs();
 
-  for (const dir of searchDirs) {
-    const standardPath = join(dir, `${file.sha256}.bin`);
-    const standardBytes = await readVerifiedFile(standardPath, {
-      expectedBytes: file.bytes,
-      expectedSha256: file.sha256,
-    });
-    if (standardBytes) {
-      return {
-        bytes: standardBytes,
-        path: standardPath,
-        sha256: file.sha256,
-        cached: true,
-        source: "cache",
-      };
-    }
-
-    if (preferCompact && file.compact?.decoded) {
-      const compactPath = join(dir, `${file.compact.decoded}.bin`);
-      const compactBytes = await readVerifiedFile(compactPath, {
-        expectedSha256: file.compact.decoded,
+  const lookup = async () => {
+    for (const dir of searchDirs) {
+      const standardPath = join(dir, `${file.sha256}.bin`);
+      const standardBytes = await readVerifiedFile(standardPath, {
+        expectedBytes: file.bytes,
+        expectedSha256: file.sha256,
       });
-      if (compactBytes) {
+      if (standardBytes) {
         return {
-          bytes: compactBytes,
-          path: compactPath,
-          sha256: file.compact.decoded,
+          bytes: standardBytes,
+          path: standardPath,
+          sha256: file.sha256,
           cached: true,
-          source: "compact-cache",
+          source: "cache",
         };
       }
+
+      if (preferCompact && file.compact?.decoded) {
+        const compactPath = join(dir, `${file.compact.decoded}.bin`);
+        const compactBytes = await readVerifiedFile(compactPath, {
+          expectedSha256: file.compact.decoded,
+        });
+        if (compactBytes) {
+          return {
+            bytes: compactBytes,
+            path: compactPath,
+            sha256: file.compact.decoded,
+            cached: true,
+            source: "compact-cache",
+          };
+        }
+      }
     }
-  }
+  };
+  const cached = await lookup();
+  if (cached) return cached;
 
   if (offline) {
     throw networkError(
@@ -236,6 +244,14 @@ export async function fetchAsset(
     );
   }
 
+  return withModelLock(cacheDir, file.sha256, signal, async () => {
+    const filled = await lookup();
+    if (filled) return filled;
+    return downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, onProgress, signal);
+  });
+}
+
+async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, onProgress, signal) {
   if (preferCompact && file.compact) {
     try {
       const compactUrl = `${MODEL_ORIGIN}/v1/${file.compact.sha256}.bin`;
@@ -352,7 +368,8 @@ export async function fetchAsset(
   );
 }
 
-export async function ensureTesseractLangDir({ offline = false, onProgress, signal } = {}) {
+export function ensureTesseractLangDir(...args) { return assetLookup(ensureTesseractLangDirImpl, args); }
+async function ensureTesseractLangDirImpl({ offline = false, onProgress, signal } = {}) {
   signal?.throwIfAborted();
   const tesseract = manifest.tesseract;
   const fileName = "eng.traineddata.gz";
@@ -412,6 +429,16 @@ export async function ensureTesseractLangDir({ offline = false, onProgress, sign
     );
   }
 
+  return withModelLock(cacheDir, file.sha256, signal, async () => {
+    const filled = await readVerifiedFile(targetFilePath, {
+      expectedBytes: file.bytes, expectedSha256: file.sha256,
+    });
+    if (filled) return { langPath: langDir, filePath: targetFilePath, sha256: file.sha256, cached: true };
+    return downloadLanguage(tesseract, file, fileName, langDir, targetFilePath, onProgress, signal);
+  });
+}
+
+async function downloadLanguage(tesseract, file, fileName, langDir, targetFilePath, onProgress, signal) {
   const urls = [`${MODEL_ORIGIN}/v1/${file.sha256}/${fileName}`];
   if (tesseract.base) {
     urls.push(`${tesseract.base}${fileName}`);
@@ -463,36 +490,41 @@ export async function ensureTesseractLangDir({ offline = false, onProgress, sign
   );
 }
 
-async function collectFilesRecursive(rootDir, currentDir = rootDir, out = []) {
-  let entries;
-  try {
-    entries = await readdir(currentDir, { withFileTypes: true });
-  } catch (err) {
-    if (err?.code === "ENOENT" || err?.code === "ENOTDIR") return out;
-    throw err;
-  }
-
-  for (const entry of entries) {
-    const fullPath = join(currentDir, entry.name);
-    if (entry.isDirectory()) {
-      await collectFilesRecursive(rootDir, fullPath, out);
-    } else if (entry.isFile()) {
-      const info = await stat(fullPath).catch(() => null);
-      if (info) {
-        out.push({
-          name: relative(rootDir, fullPath).split("\\").join("/"),
-          bytes: info.size,
-        });
-      }
+// A user-configured cache directory may also contain unrelated files.
+// Inventory and remove only the precise model names in this release.
+async function modelFiles(cacheDir) {
+  const names = new Set();
+  for (const model of Object.values(manifest)) {
+    for (const file of Object.values(model.files)) {
+      names.add(file.sha256 + ".bin");
+      if (file.compact?.decoded) names.add(file.compact.decoded + ".bin");
     }
   }
-  return out;
+  const lang = manifest.tesseract.files["eng.traineddata.gz"];
+  const subdir = "tesseract-" + lang.sha256;
+  const entries = await readdir(cacheDir, { withFileTypes: true }).catch(e => {
+    if (e.code === "ENOENT") return [];
+    throw e;
+  });
+  const files = [];
+  for (const entry of entries) {
+    let name = entry.name;
+    if (entry.isDirectory() && name === subdir) name += "/eng.traineddata.gz";
+    else if (!entry.isFile() || !names.has(name)) continue;
+    try {
+      const info = await lstat(join(cacheDir, name));
+      if (info.isFile()) files.push({ name, bytes: info.size });
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
+    }
+  }
+  return files;
 }
 
 export async function listCache() {
   const cacheDir = getCacheDir();
   const fallbackDirs = getFallbackCacheDirs();
-  const files = await collectFilesRecursive(cacheDir);
+  const files = await modelFiles(cacheDir);
   files.sort((a, b) => a.name.localeCompare(b.name));
   const totalBytes = files.reduce((sum, entry) => sum + entry.bytes, 0);
   return {
@@ -506,23 +538,15 @@ export async function listCache() {
 
 export async function clearCache() {
   const cacheDir = getCacheDir();
-  let entries;
-  try {
-    entries = await readdir(cacheDir, { withFileTypes: true });
-  } catch (err) {
-    if (err?.code === "ENOENT") {
-      return { cacheDir, removedFiles: 0, freedBytes: 0 };
+  let removedFiles = 0, freedBytes = 0;
+  for (const file of await modelFiles(cacheDir)) {
+    try {
+      await unlink(join(cacheDir, file.name));
+      removedFiles++;
+      freedBytes += file.bytes;
+    } catch (e) {
+      if (e.code !== "ENOENT") throw e;
     }
-    throw err;
   }
-
-  const files = await collectFilesRecursive(cacheDir);
-  const removedFiles = files.length;
-  const freedBytes = files.reduce((sum, entry) => sum + entry.bytes, 0);
-
-  for (const entry of entries) {
-    await rm(join(cacheDir, entry.name), { recursive: true, force: true });
-  }
-
   return { cacheDir, removedFiles, freedBytes };
 }

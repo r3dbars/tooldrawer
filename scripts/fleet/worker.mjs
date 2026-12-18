@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { once } from "node:events";
 import { cpus, totalmem, arch, platform, release } from "node:os";
 import { existsSync, mkdirSync, openSync, closeSync, readFileSync, writeFileSync } from "node:fs";
-import { playwrightArgs, score, selection } from "./plan.mjs";
+import { hardwareGpu, playwrightArgs, score, selection } from "./plan.mjs";
 
 const read = (file) => JSON.parse(readFileSync(file, "utf8"));
 const job = read("qa-run.json");
@@ -116,7 +116,7 @@ try {
   const gpu = hardware.adapter;
   if (
     job.suite === "gpu" &&
-    (!gpu || gpu.fallback !== false || /swiftshader|llvmpipe|software/i.test(JSON.stringify(gpu)))
+    !hardwareGpu(gpu)
   )
     throw Error("No confirmed hardware WebGPU adapter in this browser");
   for (let i = 0; i < job.repeat; i++) {

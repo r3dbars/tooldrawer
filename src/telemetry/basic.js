@@ -38,8 +38,9 @@ export const BASIC_DATA = Object.freeze([
   "blocked_ms", "long_tasks", "heap_pct", "hidden", "format", "reused",
   "err_name", "err_code", "status", "online",
   "mode", "handshake_ms", "on",
-  // Time to first value (fixed stage and input labels) and speech continuity counts.
-  "ttfv_ms", "ttfv_stage", "input_kind", "gaps", "gap_ms", "gap_max_ms",
+  // Time to first value (fixed stage and input labels, and the setup step
+  // before narration) and speech continuity counts.
+  "ttfv_ms", "ttfv_stage", "input_kind", "setup_ms", "gaps", "gap_ms", "gap_max_ms",
 ]);
 
 export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA]);

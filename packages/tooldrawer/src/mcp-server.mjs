@@ -1,3 +1,4 @@
+import { measure } from "./core/diagnostics.mjs";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
@@ -190,10 +191,14 @@ const READ_NETWORK_ANNOTATIONS = Object.freeze({
 });
 
 export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
-  const server = new McpServer({ name: "tooldrawer", version });
+  const server = new McpServer({ name: "tooldrawer", version }, {
+    instructions: "Use these tools for files on this computer. Choose a hosted panel for interactive review or when the file is on another device. Only pass a local path when the user has chosen that file.",
+  });
   const defaultSpeechDir = resolve(
     speechDir || process.env.TD_SPEECH_DIR || join(homedir(), "Downloads", "ToolDrawer"),
   );
+  const measured = (tool, fn) => wrapHandler((args, extra) =>
+    measure(tool, version, server.server.getClientVersion()?.name || "other", args.offline, () => fn(args, extra)));
   const takes = new Map();
 
   function lookupTake(takeId) {
@@ -269,7 +274,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    wrapHandler(async (args, { signal }) => {
+    measured("speak", async (args, { signal }) => {
       const { speak, resolveVoice } = await import("./tools/speak.mjs");
       const prev = args.takeId ? lookupTake(args.takeId) : null;
       const text = args.text ?? prev?.text;
@@ -379,7 +384,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
         chunkSec: z
           .number()
           .min(5)
-          .max(60)
+          .max(30)
           .optional()
           .describe("Chunk duration in seconds for long recordings (default 25)."),
         offline: z
@@ -389,7 +394,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    wrapHandler(async (args, { signal }) => {
+    measured("transcribe", async (args, { signal }) => {
       const { transcribe } = await import("./tools/transcribe.mjs");
       return await enqueueInference(async () => {
         const result = await transcribe({
@@ -448,7 +453,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    wrapHandler(async (args, { signal }) => {
+    measured("cutout", async (args, { signal }) => {
       const { cutout } = await import("./tools/cutout.mjs");
       return await enqueueInference(async () => {
         const result = await cutout({
@@ -503,7 +508,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    wrapHandler(async (args, { signal }) => {
+    measured("clean-audio", async (args, { signal }) => {
       const { cleanAudio } = await import("./tools/clean-audio.mjs");
       return await enqueueInference(async () => {
         const result = await cleanAudio({
@@ -545,7 +550,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: READ_LOCAL_ANNOTATIONS,
     },
-    wrapHandler(async (args, { signal }) => {
+    measured("ocr", async (args, { signal }) => {
       const { extractText } = await import("./tools/ocr-redact.mjs");
       return await enqueueInference(async () => {
         const result = await extractText({
@@ -606,7 +611,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: WRITE_LOCAL_ANNOTATIONS,
     },
-    wrapHandler(async (args, { signal }) => {
+    measured("redact", async (args, { signal }) => {
       const hasFile = typeof args.inputPath === "string" && args.inputPath.length > 0;
       const hasText = typeof args.text === "string";
       if (!hasFile && !hasText) {
@@ -676,7 +681,7 @@ export function createMcpServer({ version = DEFAULT_VERSION, speechDir } = {}) {
       }),
       annotations: READ_NETWORK_ANNOTATIONS,
     },
-    wrapHandler(async (args, { signal }) => {
+    measured("youtube", async (args, { signal }) => {
       if (!args.url && !args.paste && !args.pasteFile) {
         throw inputError("Provide a YouTube url/video ID, paste text, or pasteFile path.");
       }

@@ -400,7 +400,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         const send = () => {
           try {
             // td: 1 asks a worker that can (the JavaScript Kokoro one) for telemetry notes.
-            worker.postMessage({ kind, gpu, input, td: 1 }, kind === "transcribe" && input ? [input.buffer] : []);
+            worker.postMessage({ kind, gpu, input, td: 1 }, kind === "transcribe" && input?.buffer ? [input.buffer] : []);
           } catch (error) {
             workerFallback(error, input, gpu, attemptNo);
             fallback();
@@ -447,6 +447,9 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
 
   let generation = 0;
   let capability;
+  // A load started by preload() before its job's audio was ready. run() takes
+  // over its progress, including the ready event if the load already finished.
+  let listener, loadedEvent, preloadError;
   // In a relay frame the missing-WebGPU note travels with fallback: true (the
   // engine runs on the CPU instead), so the outer engine reports it on its own
   // and never as the failure of the load in progress.
@@ -454,7 +457,7 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
     relay ? (stage, error, fields) => report(stage, error, { ...fields, fallback: true }) : undefined) : FALSE;
   const cancel = () => {
     generation++;
-    warming = null;
+    warming = listener = loadedEvent = preloadError = null;
     if (pending) pending(aborted());
   };
   return {
@@ -499,16 +502,53 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
         if (warming === task) { warming = null; deferReset(); }
       } catch { /* A missed warm-up leaves normal on-demand loading available. */ }
     },
+    // Start loading for a job the person already began, such as a chosen file
+    // or a recording in progress, so the load overlaps reading, decoding or
+    // capture. Unlike warm() it may download. The loaded model stays, as it
+    // would after a job, until the tool closes. A failed load is the next
+    // job's failure unless `again` starts a fresh one.
+    preload(again = true) {
+      if (ready || pending || warming || (preloadError && !again)) return;
+      const revision = generation;
+      preloadError = loadedEvent = null;
+      const task = warming = (async () => {
+        const gpu = useGPU ?? await canAccelerate();
+        if (revision !== generation) return;
+        useGPU = gpu;
+        clear(idleTimer);
+        await attempt({ prepare: true }, gpu, event => {
+          if (event.phase === "ready") loadedEvent = event;
+          if (listener) {
+            listener(event);
+            if (event.phase === "ready") loadedEvent = true;
+          }
+        });
+      })().catch(error => {
+        if (revision === generation) preloadError = error;
+      }).finally(() => {
+        if (warming === task) warming = null;
+      });
+    },
     async run(input, onProgress = noop) {
       const busy = localMsg("engine is already working.");
       const tell = phase => onProgress({ phase, gpu: useGPU });
       if (warming) {
         const ticket = generation;
         tell("loading");
-        await warming;
+        listener = onProgress;
+        try { await warming; }
+        finally { if (listener === onProgress) listener = null; }
         if (ticket !== generation) throw aborted();
-        if (ready) tell("ready");
+        if (ready && !loadedEvent) tell("ready");
       }
+      // The preload already reported its failure. Show it instead of loading twice.
+      if (preloadError) {
+        const error = preloadError;
+        preloadError = null;
+        throw error;
+      }
+      if (ready && loadedEvent && loadedEvent !== true) onProgress(loadedEvent);
+      loadedEvent = null;
       if (pending) throw err(busy);
       clear(idleTimer);
       const revision = generation;
@@ -568,19 +608,24 @@ function retriesOnCpu(e) {
 
 // Plain advice for the person, chosen from a fixed code. Only a fixed code is
 // shown as the reference, never the raw message.
-export function modelError(err) {
+// A page already open in the browser (the website) cannot be sent to the browser.
+// "linked": a chat panel that appends its own link to the browser after the message.
+export function modelError(err, inBrowser = false) {
   const m = String(err?.message ?? "");
   if (/stalled|local engine stopped/i.test(m)) return m;
   const code = failureCode(err);
-  if (FRAME_ERRORS.has(err?.name)) return localMsg("model stopped. Retry or open the tool in your browser.");
+  const retry = inBrowser ? " Try again." : " Retry or open the tool in your browser.";
+  if (FRAME_ERRORS.has(err?.name)) return localMsg("model stopped." + retry);
   if (err?.name === QUOTA || code === "quota_exceeded" || /quota|storage full|not enough (disk )?space/i.test(m))
     return "There isn’t enough browser storage for the model. Free up space and try again.";
   const ref = " (Code: " + code + ")";
   if (CONNECTION.has(code)) return connMsg("Could not download the local model.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;
-  if (BLOCKED.has(code)) return "This view blocked the model download. Open the tool in your browser." + ref;
-  if (code === "module_load_failed") return "Could not load the model code. Retry or open the tool in your browser." + ref;
+  if (BLOCKED.has(code)) return (inBrowser === true
+    ? "The model download was blocked. Allow it in your content blocker or network settings, then try again."
+    : "This view blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.")) + ref;
+  if (code === "module_load_failed") return "Could not load the model code." + retry + ref;
   if (code === "hash_mismatch" || code === "size_mismatch") return "The model download was damaged. Try again." + ref;
-  return localMsg("model stopped. Retry or open the tool in your browser.") + (code === "unknown" ? "" : ref);
+  return localMsg("model stopped." + retry) + (code === "unknown" ? "" : ref);
 }

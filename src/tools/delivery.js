@@ -29,7 +29,10 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
       const compact = file.compact && {
         ...file.compact, object: "https://models.tooldrawer.app/v1/" + file.compact.sha256 + ".bin",
       };
-      files.set(key, { ...file, name, source, object, compact });
+      const entry = { ...file, name, source, object, compact };
+      files.set(key, entry);
+      // Loaders that pin the revision request, and cache, the source URL.
+      files.set(source, entry);
     }
   }
 

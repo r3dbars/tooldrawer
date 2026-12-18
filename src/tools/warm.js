@@ -10,6 +10,8 @@ const crashed = (event, code) => {
 };
 
 function park(key, worker) {
+  // An engine that runs its own library worker (OCR) watches that worker itself.
+  if (worker.ready) return idle.set(key, worker);
   worker.onmessage = null;
   worker.onerror = (event) => {
     event.preventDefault();
@@ -31,6 +33,25 @@ export function prepare(key, spawn, message) {
     // A blocked worker leaves normal on-demand loading in place.
     try { reportError("worker", error); } catch {}
     if (idle.get(key) === null) idle.delete(key);
+  });
+}
+
+// Mark a tool open so its jobs can keep their engine for the next file, even
+// when nothing was prepared. Releasing the tool closes it again.
+export function hold(key) {
+  if (!idle.has(key)) idle.set(key, null);
+}
+
+// Start an engine for an open tool that has none. An engine is an object with
+// a `ready` promise and terminate() that works at any stage. It is parked
+// while it loads, so a job can claim it and wait rather than load a second copy.
+export function prepareEngine(key, start) {
+  if (idle.get(key) !== null) return;
+  const engine = start();
+  if (!engine) return;
+  park(key, engine);
+  engine.ready.catch(() => {
+    if (idle.get(key) === engine) idle.set(key, null);
   });
 }
 

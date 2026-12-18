@@ -13,6 +13,8 @@ node --test tests/model-bench.test.mjs
 node scripts/bench/audit.mjs
 ```
 
+Both commands exit 0. The audit prints a stack trace for the malformed report. That trace is the expected rejection, not a failure. The other rows below still reproduce as written.
+
 If you retained the **original** full report, pass its path as the first argument to verify the historical table. Optionally pass a local model cache directory as the second argument to verify present files against the delivery manifest. A fresh run will have different timings. Reports, malformed test inputs and model files stay out of Git.
 
 ## What the checks exposed
@@ -22,7 +24,7 @@ If you retained the **original** full report, pass its path as the first argumen
 | Email redaction | The baseline read the small invoice address as `rileydexample.con`. The mask matcher skipped that reconstructed line and flagged Fast’s `riley@example.com`. | Test actual OCR blocks and box coverage. Reconstructed lines cannot establish what appeared in the browser. |
 | Receipts | Moving `$11.75` below `Total` kept character error rate at 0% while the parsed amount went blank. | Compare exact parsed amounts and dates. |
 | Tables | Shrinking a gap from 13 to 12 px merged `Pens` and `12` in a synthetic row. | Score cell positions and missing columns using OCR boxes. |
-| Report integrity | A one-row report with a null final word error rate (WER) printed 0.0% for that case. | Reject incomplete adapter sets, missing named cases, invalid counts and nonfinite scores before printing. Checkpoint atomically and validate every timed repeat outside the timer. |
+| Report integrity | A one-row report with a null final word error rate (WER) printed 0.0% for that case. Fixed since: on December 17, 2026 the audit script printed `Malformed report exited 1` with the scorecard's `Invalid rate` error. | Still open: reject incomplete adapter sets and missing named cases. Checkpoint atomically and validate every timed repeat outside the timer. |
 | Speech scoring | “three” vs “3” scored 0% WER and “four” vs “4” scored 100%. Omitting 李 from “李 can’t go” scored 0%. | Use consistent Unicode and numeric normalization. Report raw and normalized scores separately. |
 | Audio | A synthetic float signal at 0.00002 passed the peak check but converted to entirely silent PCM16. | Verify exported samples and measure generated duration per repeat. |
 | Cutout | With 29 perfect masks and one blank prediction, mean IoU was 0.967 and mean alpha error was 0.0167. Both passed the proposed group thresholds. | Reject blank predictions on nonempty references and measure edge errors. Separate objects and portraits. |

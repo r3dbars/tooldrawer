@@ -16,7 +16,7 @@ export function inventory() {
           : name.endsWith(".onnx")
             ? "Kokoro Q8"
             : "Kokoro voices and config"
-        : id;
+        : id === "trocr-small-handwritten" ? "handwriting" : id;
       const path = file.sha256 + (name.endsWith(".gz") ? "/" + name : ".bin");
       add(group, "https://models.tooldrawer.app/v1/" + path, file.sha256, name);
     }
@@ -30,7 +30,9 @@ export function inventory() {
   // Read the pinned model declarations without running a worker.
   const compact = source("compact-worker");
   const entries = compact.matchAll(/([\w-]+)"?:\s*\[\s*"([^"]+)",\s*"([0-9a-f]{40})",\s*"([^"]+)"/g);
+  const mirrored = new Set(Object.values(models).map((m) => m.repo));
   for (const [, id, repo, revision, path] of entries) {
+    if (mirrored.has(repo)) continue;
     const root = "https://huggingface.co/" + repo + "/resolve/" + revision + "/";
     add(id, root + path);
     if (id === "fit-thread") add(id, root + path + "_data");
@@ -57,8 +59,11 @@ export function inventory() {
             "generation_config.json",
           ];
     if (id !== "translate-subtitles") files.push("preprocessor_config.json");
-    for (const file of [...files, "config.json"])
+    for (const file of [...files, "config.json"]) {
+      // Files on the mirror are already listed above.
+      if (id === "handwriting" && models["trocr-small-handwritten"]?.files[file]) continue;
       add(id, "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file);
+    }
   }
   for (const [id, module] of [
     ["sticker", "sticker"],

@@ -1,5 +1,6 @@
 import { el, line, button, scrollSafe } from "./controls.js";
 import { control, reportError } from "../ui/metrics.js";
+import { watchPlayback } from "./playback.js";
 
 // Telemetry for the shared scrubber. Only positions, distances and timings,
 // never the media itself. One drag is one event, never one per pointermove.
@@ -121,6 +122,7 @@ export function audioStrip(media, samples, name, onTime) {
 // Use the same media element as the audio clock for seeking and playback.
 export function transport(media, plot = el("div", "plot"), { speed = false, action, compact = false, onTime, onControl } = {}) {
   media.controls = false;
+  watchPlayback(media);
   const deck = el("div", "playback"),
     seek = el("input", "scrub"),
     readout = el("span", "timecode");

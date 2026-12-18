@@ -1,3 +1,4 @@
+import { measure } from "./core/diagnostics.mjs";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
@@ -193,7 +194,7 @@ function mainHelpText() {
     "  mcp           Start the local stdio MCP server (7 tools)",
     "  list          List all local tools, models, sizes, and example commands",
     "  schema [tool] Print JSON Schema input/output contracts for coding agents",
-    "  cache         Inspect or clear ~/.cache/tooldrawer (status | clear)",
+    "  cache         Prepare verified models for offline use, inspect or clear the cache",
     "  help [cmd]    Show general help or help for a specific command",
     "",
     "Global Options:",
@@ -242,7 +243,7 @@ const COMMAND_HELP = {
     "Options:",
     "  -o, --out <path>     Write transcript to a file instead of printing raw text",
     "  --format <fmt>       Output format: text | json | srt | vtt (default: text)",
-    "  --chunk-sec <num>    Chunk window in seconds (5–60, default: 25)",
+    "  --chunk-sec <num>    Chunk window in seconds (5–30, default: 25)",
     "  --offline            Fail instead of downloading missing model files",
     "  --json               Emit JSON result only to stdout",
     "  -q, --quiet          Suppress stderr progress logs",
@@ -350,6 +351,8 @@ const COMMAND_HELP = {
 
   cache: [
     "Usage: tooldrawer cache [status|clear] [--json]",
+    "       tooldrawer cache prepare <tool> [--voice name] [--no-compact] [--offline] [--json]",
+    "Prepare one of speak, transcribe, cutout, clean-audio, ocr or redact.",
     "",
     "Inspect or clear the local verified model cache (~/.cache/tooldrawer).",
     "Override cache location with TOOLDRAWER_CACHE_DIR or XDG_CACHE_HOME.",
@@ -369,6 +372,14 @@ function formatHumanList() {
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
+  const first = String(argv?.[0] ?? "").toLowerCase();
+  const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
+  const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
+  const run = () => executeCli(argv, io);
+  return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
+}
+
+async function executeCli(argv, io) {
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;
@@ -544,6 +555,9 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           strict: true,
           allowPositionals: true,
           options: {
+            voice: { type: "string" },
+            "no-compact": { type: "boolean" },
+            offline: { type: "boolean" },
             json: { type: "boolean" },
             quiet: { type: "boolean", short: "q" },
             help: { type: "boolean", short: "h" },
@@ -554,10 +568,20 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
           return EXIT_CODES.OK;
         }
         jsonMode = Boolean(values.json);
-        if (positionals.length > 1) {
-          throw inputError("Too many arguments.", "Usage: tooldrawer cache [status|clear]");
-        }
         const action = (positionals[0] ?? "status").toLowerCase();
+        if (action === "prepare") {
+          if (positionals.length !== 2) throw inputError(COMMAND_HELP.cache);
+          const { prepareCache } = await import("./core/prepare.mjs");
+          const info = await prepareCache(positionals[1], {
+            voice: values.voice, compact: !values["no-compact"], offline: values.offline, signal,
+          });
+          writeOut(jsonMode ? JSON.stringify({ ok: true, action, ...info }) :
+            `Ready for offline use — ${info.tool}${info.voice ? " (" + info.voice + ")" : ""}. Verified ${info.hashes.length} model files.`);
+          return EXIT_CODES.OK;
+        }
+        if (positionals.length > 1 || values.voice !== undefined || values["no-compact"] || values.offline) {
+          throw inputError(COMMAND_HELP.cache);
+        }
         if (action === "status" || action === "list") {
           const info = await listCache();
           const normalized = Array.isArray(info)
@@ -752,7 +776,7 @@ export async function runCli(argv = process.argv.slice(2), io = {}) {
         }
 
         const format = normalizeFormat(values.format) ?? inferFormatFromPath(values.out);
-        const chunkSec = parseFiniteNumber(values["chunk-sec"], "--chunk-sec", { min: 1, max: 60 });
+        const chunkSec = parseFiniteNumber(values["chunk-sec"], "--chunk-sec", { min: 5, max: 30 });
         const onProgress = createProgressLogger((msg) => writeErr(msg, quiet), quiet);
 
         const { transcribe } = await import("./tools/transcribe.mjs");

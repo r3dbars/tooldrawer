@@ -1,3 +1,4 @@
+import { localEvents } from "./local-events.js";
 import { issueTicket } from "./panel-ticket.js";
 import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
@@ -1515,6 +1516,7 @@ async function route(request, env, ctx) {
       return sample(request, env);
 
     if (pathname === "/live-api/panel") return livePanel(request, url, worker);
+    if (pathname === "/api/local-events") return localEvents(request, env, ctx);
     if (pathname === "/api/panel-events") return collect(request, env, ctx, true);
     if (pathname === "/api/events") return collect(request, env, ctx);
     if (method === "OPTIONS") {

@@ -113,7 +113,8 @@ export function bindReviewPlayer(listen, showError, elapsedTime = true) {
     seeked(gesture ? gesture.from : pending ?? seek.valueAsNumber ?? 0, !!gesture);
     gesture = null;
   });
-  if (elapsedTime) seek.onkeydown = event => {
+  // The range steps by 10 ms, too fine for a key press in either layout.
+  seek.onkeydown = event => {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
     event.preventDefault();
     const from = seek.valueAsNumber || 0;

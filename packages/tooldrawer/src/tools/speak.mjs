@@ -24,8 +24,7 @@ const MAX_TEXT_LENGTH = 30_000;
 
 const textDecoder = new TextDecoder();
 
-let sessionPromise = null;
-let sessionLoaded = false;
+const getSession = voiceSessionCache(loadSession);
 let inferenceQueue = Promise.resolve();
 
 function enqueueInference(fn) {
@@ -124,26 +123,28 @@ async function loadSession({ compact, offline, onProgress, signal }) {
   };
 }
 
-async function getSession(opts) {
-  const alreadyLoaded = sessionLoaded;
-  if (!sessionPromise) {
-    sessionPromise = loadSession(opts).then(
-      (loaded) => {
-        sessionLoaded = true;
-        return loaded;
-      },
-      (err) => {
-        sessionPromise = null;
-        sessionLoaded = false;
-        throw err;
-      },
-    );
-  }
-  const loaded = await sessionPromise;
-  return {
-    session: loaded.session,
-    vocab: loaded.vocab,
-    cachedModel: alreadyLoaded ? true : loaded.initialCached,
+export function voiceSessionCache(load) {
+  let activeSession;
+  return async function getSession(opts) {
+    // Retain a single model. A strict request must never use compact weights.
+    // Only share a pending load with callers using the same cancellation policy.
+    const compact = Boolean(opts.compact);
+    const current = activeSession;
+    if (current && current.compact === compact) {
+      if (current.loaded) return { ...current.loaded, cachedModel: true };
+      if (current.signal === opts.signal && current.offline === opts.offline) return current.pending;
+    }
+    const entry = { compact, signal: opts.signal, offline: opts.offline };
+    activeSession = entry;
+    entry.pending = load(opts).then(loaded => {
+      entry.loaded = loaded;
+      entry.signal = undefined;
+      return { ...loaded, cachedModel: loaded.initialCached };
+    }, error => {
+      if (activeSession === entry) activeSession = undefined;
+      throw error;
+    });
+    return entry.pending;
   };
 }
 
