@@ -425,11 +425,16 @@ function redact(ctx, pages) {
           const { PDFDocument } = await import(url);
           const pdf = await PDFDocument.create(),
             raster = el("canvas");
-          for (const p of pages) {
-            job.status("Flattening pages…");
-            paint(raster, p);
-            const img = await pdf.embedPng(await (await png(raster)).arrayBuffer());
-            pdf.addPage([img.width, img.height]).drawImage(img);
+          try {
+            for (const p of pages) {
+              job.status("Flattening pages…");
+              paint(raster, p);
+              const img = await pdf.embedPng(await (await png(raster)).arrayBuffer());
+              pdf.addPage([img.width, img.height]).drawImage(img);
+            }
+          } finally {
+            // Free the page-sized scratch canvas; the PDF holds the encoded pages.
+            raster.width = raster.height = 0;
           }
           const bytes = await pdf.save();
           job.signal.throwIfAborted();

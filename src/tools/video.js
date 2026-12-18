@@ -14,7 +14,7 @@ export async function recordCaptions(ctx, src, rows, range) {
   const { signal } = ctx;
   signal.throwIfAborted();
   const video = document.createElement("video");
-  let audio, destination, recorder, frame, stream, timer, fail;
+  let audio, destination, recorder, frame, stream, timer, fail, canvas;
   // Telemetry only: where the export is, and the first real failure seen.
   let phase = "load", reason;
   const stageOf = () => (phase === "record" ? "export" : "input_decode");
@@ -32,7 +32,7 @@ export async function recordCaptions(ctx, src, rows, range) {
       "video/webm;codecs=vp8,opus",
       "video/mp4",
     ].find((m) => MediaRecorder.isTypeSupported(m));
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     if (!mimeType || !canvas.captureStream) {
       phase = "record";
       throw Object.assign(new Error("Video recording unavailable."), { code: "not_supported" });
@@ -80,6 +80,8 @@ export async function recordCaptions(ctx, src, rows, range) {
     source.connect(destination);
     signal.throwIfAborted();
     if (!video.videoWidth) throw Object.assign(new Error("No video track found."), { code: "unsupported_format" });
+    // A zero height would size the canvas from Infinity or NaN.
+    if (!video.videoHeight) throw Object.assign(new Error("Video has no picture height."), { code: "bad_format" });
     let clipped = false;
     if (range) document.addEventListener("visibilitychange", hidden);
     if (range?.start) {
@@ -226,6 +228,8 @@ export async function recordCaptions(ctx, src, rows, range) {
       } catch {}
     }
     stream?.getVideoTracks().forEach((t) => t.stop());
+    // Free the frame buffer, up to 1920 pixels a side, now rather than at collection.
+    if (canvas) canvas.width = canvas.height = 0;
     destination?.stream.getTracks().forEach((t) => t.stop());
     try {
       audio?.close().catch(() => {});

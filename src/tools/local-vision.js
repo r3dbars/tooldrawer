@@ -138,19 +138,80 @@ async function decodePhoto(file) {
       };
       image.src = url;
     });
+    // Finish decoding while the object URL still exists; drawing a lazily
+    // decoded image after revoking it can come out blank in some webviews.
+    await image.decode?.().catch(() => {});
     return image;
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-function release(canvas) {
-  canvas.width = canvas.height = 0;
+// Free a canvas's pixel memory now instead of waiting for garbage collection.
+export function release(canvas) {
+  if (canvas) canvas.width = canvas.height = 0;
+}
+
+// Read width and height from a PNG, JPEG, GIF or WebP header without decoding
+// the pixels. Returns null when the header is not one of these or is cut off.
+export function imageSize(bytes) {
+  const b = bytes, n = b.length;
+  const u16 = (i) => (b[i] << 8) | b[i + 1];
+  const u32 = (i) => ((b[i] << 24) >>> 0) + (b[i + 1] << 16) + (b[i + 2] << 8) + b[i + 3];
+  const le16 = (i) => b[i] | (b[i + 1] << 8);
+  const le24 = (i) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+  const ascii = (i, len) => String.fromCharCode(...b.subarray(i, i + len));
+  if (n >= 24 && b[0] === 0x89 && ascii(1, 3) === "PNG" && ascii(12, 4) === "IHDR")
+    return { width: u32(16), height: u32(20) };
+  if (n >= 10 && (ascii(0, 6) === "GIF87a" || ascii(0, 6) === "GIF89a")) return { width: le16(6), height: le16(8) };
+  if (n >= 30 && ascii(0, 4) === "RIFF" && ascii(8, 4) === "WEBP") {
+    const kind = ascii(12, 4);
+    if (kind === "VP8X") return { width: le24(24) + 1, height: le24(27) + 1 };
+    if (kind === "VP8L" && b[20] === 0x2f) {
+      const bits = b[21] | (b[22] << 8) | (b[23] << 16) | (b[24] << 24);
+      return { width: (bits & 0x3fff) + 1, height: ((bits >>> 14) & 0x3fff) + 1 };
+    }
+    if (kind === "VP8 ") return { width: le16(26) & 0x3fff, height: le16(28) & 0x3fff };
+    return null;
+  }
+  if (n >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    for (let i = 2; i + 9 < n; ) {
+      if (b[i] !== 0xff) return null;
+      const marker = b[i + 1];
+      if (marker === 0xff) {
+        i++;
+        continue;
+      }
+      // Start of frame: baseline, progressive and the rarer coding modes.
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
+        return { width: u16(i + 7), height: u16(i + 5) };
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
+        i += 2;
+        continue;
+      }
+      i += 2 + u16(i + 2);
+    }
+  }
+  return null;
+}
+
+// Check a photo's size from its header first, so an oversized image is turned
+// away before it is decoded into memory. Decoding checks again afterwards.
+async function precheck(source, validateSize) {
+  if (!validateSize || typeof source?.slice !== "function") return;
+  let size;
+  try {
+    size = imageSize(new Uint8Array(await source.slice(0, 256 * 1024).arrayBuffer()));
+  } catch {
+    return;
+  }
+  if (size?.width > 0 && size.height > 0) validateSize(size.width, size.height);
 }
 
 export async function raster(source, opaque = false, validateSize) {
-  const canvas = el("canvas");
   const pdf = !!source.getViewport;
+  if (!pdf) await precheck(source, validateSize);
+  const canvas = el("canvas");
   const image = pdf ? source.getViewport({ scale: 1 }) : await decodePhoto(source);
   try {
     const width = image.naturalWidth ?? image.width;
@@ -521,9 +582,19 @@ export async function scanFiles(ctx, files, visit) {
 async function flatten(pic, color) {
   const canvas = el("canvas");
   try {
+    if (!(pic.naturalWidth > 0 && pic.naturalHeight > 0)) {
+      const e = new Error("This cutout has no usable dimensions.");
+      reportOnce("export", fault("bad_format"), { tool: "cutout" }, e);
+      throw e;
+    }
     canvas.width = pic.naturalWidth;
     canvas.height = pic.naturalHeight;
     const c = canvas.getContext("2d");
+    if (!c) {
+      const e = new Error("Could not allocate image memory. Try a smaller image.");
+      reportOnce("export", fault("out_of_memory"), { tool: "cutout" }, e);
+      throw e;
+    }
     c.fillStyle = color;
     c.fillRect(0, 0, canvas.width, canvas.height);
     c.drawImage(pic, 0, 0);
