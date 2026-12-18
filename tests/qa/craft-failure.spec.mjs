@@ -16,6 +16,8 @@ test("@craft @cutout @error failed tool load keeps the file and offers a plain r
     const request = route.request();
     const url = new URL(request.url());
     if (request.method() === "GET" && url.href === origin + "/favicon.png?v=6") return route.continue();
+    // Basic diagnostics post to this origin; the fixture checks those bodies carry no content.
+    if (request.method() === "POST" && url.href === origin + "/api/events") return route.continue();
     if (
       request.method() === "GET" &&
       request.resourceType() === "script" &&
