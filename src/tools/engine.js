@@ -569,6 +569,7 @@ function retriesOnCpu(e) {
 // Plain advice for the person, chosen from a fixed code. Only a fixed code is
 // shown as the reference, never the raw message.
 // A page already open in the browser (the website) cannot be sent to the browser.
+// "linked": a chat panel that appends its own link to the browser after the message.
 export function modelError(err, inBrowser = false) {
   const m = String(err?.message ?? "");
   if (/stalled|local engine stopped/i.test(m)) return m;
@@ -581,9 +582,9 @@ export function modelError(err, inBrowser = false) {
   if (CONNECTION.has(code)) return connMsg("Could not download the local model.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;
-  if (BLOCKED.has(code)) return (inBrowser
+  if (BLOCKED.has(code)) return (inBrowser === true
     ? "The model download was blocked. Allow it in your content blocker or network settings, then try again."
-    : "This view blocked the model download. Open the tool in your browser.") + ref;
+    : "This view blocked the model download." + (inBrowser ? "" : " Open the tool in your browser.")) + ref;
   if (code === "module_load_failed") return "Could not load the model code." + retry + ref;
   if (code === "hash_mismatch" || code === "size_mismatch") return "The model download was damaged. Try again." + ref;
   return localMsg("model stopped." + retry) + (code === "unknown" ? "" : ref);
