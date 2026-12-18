@@ -928,10 +928,22 @@ test("@voice @mcp @connectors ChatGPT plays Nova without blob or data media URLs
   await play.click();
   await expect(frame.locator("#v-waveBox")).toBeVisible({ timeout: 120_000 });
   expect(await play.evaluate(() => window.mediaViolations)).toEqual([]);
-  await expect.poll(position).toBeGreaterThan(.1);
-  await play.click();
+  // The take lasts under three seconds. Pause from inside the card once the
+  // playhead moves, so a slow test runner cannot let the take end first.
+  await play.evaluate(button => new Promise((resolve, reject) => {
+    const wave = document.querySelector("#v-wave");
+    const give = setTimeout(() => reject(Error("Playback never moved")), 10_000);
+    const tick = () => {
+      if (Number(wave.getAttribute("aria-valuenow")) <= .1) return requestAnimationFrame(tick);
+      clearTimeout(give);
+      button.click();
+      resolve();
+    };
+    tick();
+  }));
   await expect(play).toHaveAccessibleName("Play");
   const paused = await position();
+  expect(paused).toBeLessThan(Number(await frame.locator("#v-wave").getAttribute("aria-valuemax")) - .2);
   await play.click();
   await expect.poll(position).toBeGreaterThan(paused + .1);
   await expect(play).toHaveAccessibleName("Play");
