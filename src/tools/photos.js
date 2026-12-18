@@ -628,7 +628,7 @@ async function enlarge(ctx, file, step) {
       el("div", "note", width + " × " + height + " → " + photo.width + " × " + photo.height +
         " px. Check fine edges and lettering at full size."),
       dimensions, line(zoom, saveButton));
-    ctx.cleanup(() => { photo.width = 0; baseDiff = null; });
+    ctx.cleanup(() => { vision.release(photo); baseDiff = null; });
   } finally {
     vision.release(source);
   }

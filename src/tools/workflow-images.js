@@ -3,7 +3,7 @@ import { el, button, line, save, select, scrollSafe } from "./controls.js";
 import { report, check, ordered, field, note, downloadBatch, pdfLib, markStage, coded, ctl, markReported } from "./workflow-kit.js";
 import { unknownWorkflow } from "./workflow-list.js";
 import { infer } from "./inference.js";
-import { raster, png, scanFiles } from "./local-vision.js";
+import { raster, png, scanFiles, release } from "./local-vision.js";
 import { timeModel } from "./workflow-models.js";
 import { modelTimer, setBackend } from "../ui/metrics.js";
 import { claim, keep } from "./warm.js";
@@ -272,7 +272,7 @@ async function product(ctx, file) {
   g.fillStyle = "white";
   g.fillRect(0, 0, 1200, 1200);
   g.drawImage(pic, 600 - ((l + r) * scale) / 2, 600 - ((t + b) * scale) / 2, w * scale, h * scale);
-  pic.width = 0;
+  release(pic);
   return canvas;
 }
 function maskEditor(ctx, original, boxes, index) {

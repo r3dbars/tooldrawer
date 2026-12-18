@@ -3,7 +3,7 @@ import "./zod-jitless.js";
 import { localWorker, localSpeech, dataAudio, nativeQueue, hintVoice } from "./grok-voice.js";
 import { connectHost, reportHostError } from "./host-input.js";
 import { App } from "@modelcontextprotocol/ext-apps";
-import { boot } from "./app.js";
+import { boot } from "./boot.js";
 
 import { installHostDownloads } from "./host-download.js";
 import { watchPanel } from "./panel-app.js";

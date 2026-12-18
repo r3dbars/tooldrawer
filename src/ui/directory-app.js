@@ -4,6 +4,12 @@
 // timeouts, validation and results, without bundling the SDK protocol layer
 // and its schema library. tests/directory-app.test.mjs runs both Apps side by
 // side over the same host traffic and compares everything they do.
+//
+// This is the canonical PostMessage JSON-RPC bridge: every external MCP host
+// talks to ToolDrawer through it. panel-app.js is a smaller client only for our
+// own website demo panels (same-origin bridge.js). The two stay separate because
+// this one must match the SDK's validation exactly; they share postTarget.
+import { postTarget } from "./post-target.js";
 
 // ---------- Validation with the SDK schemas' semantics ----------
 // A schema is { r(value) -> [output, issues], i: optin, o: optout }.
@@ -726,15 +732,8 @@ function lift(message, kind) {
   return { ...message, params: next };
 }
 
-// The host's origin is learned from the first message its window sends (the
-// ui/initialize reply) and then pinned: later messages must come from it and
-// replies are addressed to it. Sandboxed hosts have an opaque origin ("null",
-// also what custom schemes such as sand-mcp-app:// serialize to); postMessage
-// cannot address one, so those keep "*" while the source window check stays.
-export function postTarget(origin) {
-  if (typeof origin !== "string" || origin === "null") return "*";
-  try { return new URL(origin).origin === origin ? origin : "*"; } catch { return "*"; }
-}
+// Origin pinning: see post-target.js. Re-exported for tests.
+export { postTarget };
 
 export class PostMessageTransport {
   constructor(eventTarget = window.parent, eventSource = window.parent) {

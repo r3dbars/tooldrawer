@@ -578,8 +578,9 @@ async function runBuild() {
     const splitWebsiteTools = {
       name: "split-website-tools",
       setup(build) {
+        // app.js and drawer.js share one app-extras instance; swap it for the lazy one in both.
         build.onResolve({ filter: /^\.\/app-extras\.js$/ }, ({ importer }) => {
-          if (importer.replaceAll("\\", "/").endsWith("/src/ui/app.js")) {
+          if (/\/src\/ui\/(app|drawer)\.js$/.test(importer.replaceAll("\\", "/"))) {
             return { path: path.join(root, "src/ui/app-extras-lazy.js") };
           }
         });
@@ -874,7 +875,7 @@ async function runBuild() {
     const { toolStyles, ...design } = await siteAssets(ui, minifyCss, appBuild, compactHtml, {
       panelHtml, panelFrameHtml, panelToolChunks, panelCss, panelCssVersion, panelJs, panelJsVersion, panelPreloads,
     });
-    const siteCss = css + minifyCss(ui("guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
+    const siteCss = css + minifyCss(ui("site-guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     const home = outMap.get("home").replace(/<\/script/gi, "<\\/script");
     const homeVersion = crypto.createHash("sha256").update(homeCSS + home).digest("hex").slice(0, 12);
