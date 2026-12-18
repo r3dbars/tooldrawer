@@ -402,6 +402,8 @@ async function sounds(ctx, pcm) {
   let unlabeled = 0;
   try {
     for (let i = 0; i < pcm.length; i += rate) {
+      // Cancel stops listening here, so no clips are built from a partial pass.
+      ctx.signal.throwIfAborted();
       ctx.status("Listening for sounds…", i / pcm.length);
       const frame = new Float32Array(rate);
       frame.set(pcm.subarray(i, i + rate));

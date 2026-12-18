@@ -24,6 +24,11 @@ const SAMPLES = {
   ...typeof __SITE_BUILD__ !== "undefined" && { "podcast-sample.mp3": { url: assetBase + "/examples/podcast.mp3", label: "Try a podcast sample", meta: "Podcast sample" } },
 };
 const TARGET_SR = 16000;
+// The whole file is read into memory and decoded in one call. Refuse a file
+// that would exhaust a phone before reading starts.
+export const MAX_FILE_MB = 500;
+// A microphone take stops itself here and is transcribed as recorded.
+export const MAX_RECORDING_MINUTES = 60;
 
 const MEDIA_EXT = /\.(mp3|m4a|mp4|m4v|mov|wav|wave|ogg|oga|opus|flac|aac|webm|caf|aif|aiff|weba|3gp|amr)$/i;
 
@@ -90,6 +95,7 @@ export function createTranscribeTool({
   let resultRevision = 0, sending = false;
   let recTimer = 0;
   let recStart = 0;
+  let recLimit = 0;
 
   const youtube = container.dataset.panel === "youtube";
   // Telemetry labels. The speech model is Moonshine Tiny on the CPU.
@@ -709,7 +715,11 @@ export function createTranscribeTool({
       }
       if (source instanceof Response) source = await source.blob();
       if (job !== current) return;
-      const buffer = await source.arrayBuffer();
+      if (source.size > MAX_FILE_MB * 2 ** 20) {
+        failure = `This file is over ${MAX_FILE_MB} MB. Choose a shorter recording or an audio-only copy.`;
+        throw Object.assign(new Error("File too large to read"), { code: "too_large" });
+      }
+      let buffer = await source.arrayBuffer();
       if (job !== current) return;
       stats.read_ms = Math.round(performance.now() - mark);
       mark = performance.now();
@@ -717,6 +727,8 @@ export function createTranscribeTool({
       setProgress(6, "Decoding audio…");
       stats.stage = "decode";
       const pcm = await decodeTo16kMono(buffer);
+      // The encoded bytes are no longer needed. The Blob stays for replay.
+      buffer = null;
       stats.decode_ms = Math.round(performance.now() - mark);
       clearTimeout(timeout);
       if (job !== current) return;
@@ -940,6 +952,7 @@ export function createTranscribeTool({
     micRevision++;
     clearTimeout(micTimer);
     clearInterval(recTimer);
+    clearTimeout(recLimit);
     clearInterval(meterTimer);
     meterContext?.close().catch(() => {});
     meterContext = null;
@@ -1005,6 +1018,7 @@ export function createTranscribeTool({
       }
       recStream = stream;
       const recChunks = [];
+      let capped = false;
       const recording = recorder = new MediaRecorder(stream);
       recording.ondataavailable = e => {
         if (e.data?.size) recChunks.push(e.data);
@@ -1036,6 +1050,8 @@ export function createTranscribeTool({
         const type = recChunks[0].type || recording.mimeType || "audio/webm";
         const ext = type.includes("mp4") ? "m4a" : type.includes("ogg") ? "ogg" : "webm";
         void transcribe(new Blob(recChunks, { type }), `voice-note.${ext}`, "mic");
+        // Say why the take ended. Transcribe has cleared old notes by now; a failure replaces this one.
+        if (capped) showError(`Recording stopped at ${MAX_RECORDING_MINUTES} minutes. Transcribing what you recorded.`);
       };
       recorder.start();
       // Recording commits to a transcript. Load the model while the person speaks.
@@ -1055,6 +1071,12 @@ export function createTranscribeTool({
       recTimer = setInterval(() => {
         recTimeEl.textContent = fmt((performance.now() - recStart) / 1000);
       }, 250);
+      // An unattended recording keeps growing in memory. Stop it and keep the take.
+      recLimit = setTimeout(() => {
+        if (recorder !== recording) return;
+        capped = true;
+        stopRecording(true);
+      }, MAX_RECORDING_MINUTES * 60000);
     } catch (err) {
       if (request !== micRevision) return;
       stopRecording();
