@@ -83,10 +83,26 @@ Basic fields:
 | First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |
 | Device capabilities | `wasm_simd`, `wasm_threads`, `sab`, `persisted`, `rec_audio`, `rec_mp4`, `rec_webm`, `canvas_stream`, `gpu_adapter`, `gpu_probe`, `gpu_fallback`, `gpu_f16`, `gpu_subgroups`, `cpu_reason` (see [`td_capability`](#td_capability)) |
 | Call link | `call_id`, on a card's `run_started` and `run_finished` only (`BASIC_LINK`) |
+| Entry channel | `ref_cat`, `via`, on the first website `page_viewed` of a visit only (`BASIC_ENTRY`; see [Entry channel](#entry-channel)) |
 
 Never basic: `td_control`, `td_interaction`, `td_audio_control`, search and intent actions, `td_feedback`, `td_quality`, `td_artifact`, `td_demo`, other `td_host` actions (so `result`, `linked`, `stale`, `busy` and `unchanged` stay detailed) and experiment assignment. Detailed-only fields include `err_msg`, `voice_id`, `chars`, `chars_added`, `chars_removed`, `index`, `count`, `drag`, `drag_ms`, `requested`, `model`, `intent`, `matches`, `words`, `return_band`, `workflow`, `retry_of`, `webview` and `saveData`.
 
-The client also drops any string field that is not a short fixed label (`^[a-z0-9][a-z0-9_-]{0,39}$`). A stray sentence, filename or link never leaves the page. The collector deletes every non-basic key from a `basic: true` event and counts it as `basic_stripped`. It rejects a basic event of a non-basic type. A ticketless basic event from a panel surface is refused. A basic `call_id` survives only as a UUID v4 on a panel `run_started` or `run_finished`; on any other basic event, on the website or in any other form it is stripped and counted the same way.
+The client also drops any string field that is not a short fixed label (`^[a-z0-9][a-z0-9_-]{0,39}$`). A stray sentence, filename or link never leaves the page. The collector deletes every non-basic key from a `basic: true` event and counts it as `basic_stripped`. It rejects a basic event of a non-basic type. A ticketless basic event from a panel surface is refused. A basic `call_id` survives only as a UUID v4 on a panel `run_started` or `run_finished`; on any other basic event, on the website or in any other form it is stripped and counted the same way. `ref_cat` and `via` survive only on a website `page_viewed`: a basic event elsewhere loses them, and a detailed event elsewhere is refused.
+
+### Entry channel
+
+How a website visit arrived, as two fixed labels on the visit's first `page_viewed` (a visit ID minted by that page, not one resumed from tab storage). Computed in [entry.js](../src/telemetry/entry.js); vocabularies in [vocab.js](../src/telemetry/vocab.js). Cards never send them.
+
+| Field | Values | Source |
+| --- | --- | --- |
+| `ref_cat` | `direct`, `internal`, `search`, `ai_chat`, `github`, `npm`, `mcp_dir`, `social`, `other` (`REF_CATS`) | The browser reads `document.referrer`, takes its host name and maps it to a category by a short list of search engines, chat assistants, MCP directories, package registries, code hosts and large social sites. No referrer is `direct`; this site is `internal`; anything unlisted or unparsable is `other`. The host name, path and query never leave the page. |
+| `via` | `VIA_LABELS`: `glama`, `mcp_registry`, `awesome_remote`, `awesome_mcp`, `docker`, `cline`, `mcpservers`, `mcp_so`, `pulsemcp`, `lobehub`, `mcp_market`, `cursor_dir`, `npm`, `github`, `producthunt`, `hn`, `reddit`, `newsletter`, `demo` | `?via=<label>` on our own listing links, trimmed and lowercased, kept only when it is in the list. Any other value is dropped. |
+
+* The page removes every `via` parameter from the address bar with `history.replaceState` before reporting starts, whatever its value and whether or not reporting is on, so a copied or shared link does not carry it. Canonical and `og:url` addresses are built from the origin and path only and never include a query (`tests/telemetry-entry.test.mjs`).
+* They follow basic exactly: nothing is sent with GPC, DNT or the off switch. Detailed visits carry the same two labels.
+* The collector's own client still sends reports with `referrerPolicy: "no-referrer"`. The referrer is read locally only.
+* Referrers are often cut to the origin, and some apps and browsers send none, so `direct` overcounts. `via` is the reliable signal for our own listings. A listing that strips query strings shows up under its `ref_cat` instead.
+* To add a listing label, append it to `VIA_LABELS` and release before the listing uses it; the collector refuses unknown values.
 
 ## Native MCP Analytics
 
@@ -186,6 +202,7 @@ The weekly export no longer selects `td_error`, `td_model_load`, `td_panel` or `
 | --- | --- | --- |
 | `agent-current`, `agent-baseline` | `exportQuery()` in `scripts/analytics/export.mjs` | `npm run analytics:report` |
 | `funnel` | `funnelQuery()`, `--days 7` | `npm run report:funnel` |
+| `channels` | `channelsQuery()`, last 7 and prior 7 complete days | `npm run report:channels` |
 | `sessions` | `sessionsQuery()`, `--since 24h` | `npm run analytics:sessions` |
 | `sentry-issues` | Unresolved Sentry issues, `--since 24h`: ids, levels and counts, never titles | none yet |
 | `cf-mcp` | `cfQuery()` against Analytics Engine, `--since 24h` | none yet |
@@ -247,6 +264,25 @@ Proposals, not implemented. Each needs Justin's approval and a privacy page chan
 1. **Basic web return band.** Send `return_band` in basic reports and keep the last active day (a number, no ID) in `localStorage` by default. This changes the promise that basic reports store nothing in `localStorage`. Turning basic off would remove the key.
 2. **Card return band through the host.** Where a host offers per-app storage that the person controls, keep only the last day there and send the band. No supported host offers this today. Do not use web storage in cards.
 3. **Aggregate proxy for remote MCP.** Compare weekly distinct MCP sessions with activation per host over time. This shows trend, not return. Do not key on a host-provided user or account ID, even hashed, because that is a stable personal ID. Do not add server-side storage of last-seen days without approval, because that is new hosted state.
+
+## Channels
+
+`npm run report:channels` shows which channel brings people and agents who run a tool. Per website entry channel and per client for chat cards, MCP sessions and the local package, it counts visits or sessions, tool opens, runs started, runs finished and exports for the last seven complete UTC days and the seven before (`12 / 9`), and breaks website runs out for every tool in `websiteApps` ([website.js](../src/website.js)). Test traffic is excluded with the shared filter in [posthog-scope.mjs](../scripts/posthog-scope.mjs).
+
+1. `npm run --silent report:channels -- --demo` prints a synthetic example.
+2. `npm run --silent report:channels` runs the query read-only when a PostHog key is available (`POSTHOG_PERSONAL_API_KEY`, or the Keychain item `telemetry:pull` uses). Without one it prints the HogQL it would run. `-- --query` always prints it.
+3. Or pull it with `npm run telemetry:pull -- channels`, or save a connector response in ignored `dist/telemetry/channels.json`, and run `npm run --silent report:channels -- dist/telemetry/channels.json [--by channel|via|ref_cat] [--source web|card|mcp|cli] [--tools] [--json]`.
+
+| Source | Unit | Channel | Visits | Tool opens | Runs started | Runs finished | Export |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `web` | Website visit | `via` when present, else `ref_cat`, from the visit's first page view (`ref unknown` when none in the window) | Any `td_*` event | `td_tool_opened` | `td_run_started` | `td_run_finished` `ready` or `step_complete` | `td_export` `browser_started` or `host_confirmed` |
+| `card` | Card visit | `host_app` | As web | As web | As web | As web | As web |
+| `mcp` | MCP session | `$mcp_client_name` (`claude-code`, `chatgpt`, …) | Any `$mcp_*` event | `$mcp_tool_call` that offered a panel or returned a result | Direct result | Direct result | None |
+| `cli` | One local run | `agent` (`terminal`, `codex`, …) | Every `tooldrawer_local_run` | Every run | Every run | `ok = true` | None |
+
+The query returns fixed labels and distinct counts only, and the reader drops any row with an unknown window, source, stage, `via` or `ref_cat`. Each website visit has exactly one `via` and `ref_cat`, so website visits add up across channels; never add across sources or across tools. A visit spanning midnight between the two windows can count in both.
+
+Gaps: MCP and CLI traffic carry no directory label. Directory listings install the same `https://tooldrawer.app/mcp` URL or `npx -y tooldrawer`, so a session from a listing looks like any other session from that client. Website visits and later MCP sessions cannot be joined, by design.
 
 ## Agent use in the wild
 

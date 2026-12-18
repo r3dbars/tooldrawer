@@ -9,9 +9,9 @@ import {
   CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS,
 } from "../telemetry/vocab.js";
 import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
-import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS } from "../telemetry/vocab.js";
+import { RUN_MARK_STAGES, NAV_TYPES, ELAPSED_BANDS, REF_CATS, VIA_LABELS } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
-import { BASIC_FIELD_SET, BASIC_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
+import { BASIC_ENTRY, BASIC_ENTRY_EVENTS, BASIC_FIELD_SET, BASIC_LINK_EVENTS, basicEvent } from "../telemetry/basic.js";
 import { validQaRun } from "../telemetry/qa-run.js";
 
 // The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
@@ -448,6 +448,9 @@ const options = {
   experiment: ["voice_startup"],
   variant: ["control", "treatment"],
   return_band: ["first", "same_day", "week", "month", "later", "unknown"],
+  // How a website visit arrived, on page_viewed only (see entryMisplaced).
+  ref_cat: REF_CATS,
+  via: VIA_LABELS,
   layout: ["receipts", "table"],
   target: ["script", "grok", "claude", "chatgpt", "agents", "code", "mcp", "cursor", "vscode", "lmstudio", "claude-code", "codex", "gemini", "prompt", "snippet", "result", "favorites", "recent", "all"],
   browser: ["chrome", "safari", "firefox", "edge", "other"],
@@ -715,11 +718,15 @@ function errMsgAllowed(e, value) {
 // outside the basic list, and validEvent rejects a basic event of any other
 // type. A basic call_id survives only as a UUID on a card's run start or
 // finish; anywhere else it is stripped like any other non-basic field.
+// How a visit arrived (ref_cat, via) belongs only on a website page_viewed.
+const entryMisplaced = e => (e.surface !== "web" || !BASIC_ENTRY_EVENTS.includes(e.event)) &&
+  BASIC_ENTRY.some(k => Object.hasOwn(e, k));
 export function stripUnsafeFields(e) {
   if (!e || typeof e !== "object") return e;
   if (Object.hasOwn(e, "err_msg") && !errMsgAllowed(e, e.err_msg)) delete e.err_msg;
   if (e.basic === true) {
     for (const key of Object.keys(e)) if (!BASIC_FIELD_SET.has(key)) delete e[key];
+    if (entryMisplaced(e)) for (const key of BASIC_ENTRY) delete e[key];
     if (Object.hasOwn(e, "call_id") &&
         (e.surface !== "panel" || !BASIC_LINK_EVENTS.includes(e.event) || !isUuidV4(e.call_id)))
       delete e.call_id;
@@ -744,6 +751,7 @@ export function validEvent(e) {
     // Defaults stay narrow even if stripUnsafeFields was skipped.
     (e.basic === true && (!basicEvent(ev, e.action) || Object.keys(e).some(k => !BASIC_FIELD_SET.has(k)))) ||
     (e.basic === true && Object.hasOwn(e, "call_id") && !BASIC_LINK_EVENTS.includes(ev)) ||
+    entryMisplaced(e) ||
     (ev === "quality" && (!e.check || e.items == null || e.issues == null)) ||
     (runRequiredEvents.has(ev) && !e.run) ||
     // A late opt-in links its first Voice run to an earlier panel result.

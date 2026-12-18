@@ -41,6 +41,7 @@
     "loop:triage": "node scripts/loop/triage.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",
     "report:funnel": "node scripts/analytics/funnel.mjs",
+    "report:channels": "node scripts/analytics/channels.mjs",
     "report:agents": "node scripts/analytics/agents.mjs",
     "score:history": "node scripts/loop/history.mjs",
     "telemetry:pull": "node scripts/telemetry-pull.mjs",
