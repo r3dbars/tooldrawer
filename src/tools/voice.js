@@ -210,7 +210,10 @@ export function createVoiceTool({
     pcm = null;
     return (pcmReady = take.blob.slice(44).arrayBuffer().then(bytes => {
       if (activeTake === take) pcm = new Int16Array(bytes);
-    }).catch(err => failed("playback", err)));
+    }).catch(err => {
+      if (pcmTake === take) pcmTake = null;
+      failed("playback", err);
+    }));
   }
   const audio = new Audio();
   // ChatGPT disallows blob: and data: media. Keep its finished takes on
@@ -283,7 +286,7 @@ export function createVoiceTool({
     queue.pause();
     stream = null;
     playT = queue.offset;
-    if (activeTake) audio.currentTime = playT;
+    if (activeTake && !isChatGPT?.()) audio.currentTime = playT;
     setPlayingVisual(false);
   }
   function pausePlayback() {
@@ -895,7 +898,21 @@ export function createVoiceTool({
       if (typeof __SITE_BUILD__ === "undefined" && player === "web_audio") {
         await Promise.all([queue.unlock(), ensurePcm(take)]);
         if (attempt !== playRevision || take !== activeTake) return;
-        if (queue.ctx?.state !== "running" || !pcm?.length || take.sampleRate !== 24000) throw Object.assign(Error("audio context not running"), { code: "audio_context_failed" });
+        if (!queue.ctx) {
+          const err = Object.assign(new Error("AudioContext could not be created"), { code: "audio_context_failed" });
+          if (queue.unlockReported) err[REPORTED] = true;
+          throw err;
+        }
+        if (queue.ctx.state !== "running") {
+          const err = Object.assign(new Error("AudioContext resume blocked"), { name: "NotAllowedError", code: "autoplay_blocked" });
+          if (queue.unlockReported) err[REPORTED] = true;
+          throw err;
+        }
+        if (!pcm?.length || take.sampleRate !== 24000) {
+          const err = Object.assign(new Error("audio buffer unavailable"), { code: "decode_failed" });
+          if (!pcmTake) err[REPORTED] = true;
+          throw err;
+        }
 
         queue.offset = playT;
         if (queue.offset >= take.total) return;
@@ -912,6 +929,10 @@ export function createVoiceTool({
       }
     } catch (error) {
       if (attempt !== playRevision || take !== activeTake || error.name === "AbortError") return;
+      if (error.name === "NotAllowedError") {
+        audioUnlocked = false;
+        if (!error.code) error = Object.assign(new Error(error.message || "Playback blocked"), { name: "NotAllowedError", code: "autoplay_blocked" });
+      }
       failed("playback", error);
       stopStream();
       setPlayingVisual(false);
@@ -1404,9 +1425,11 @@ export function createVoiceTool({
     curSegs = take.segs;
     curTotal = take.total;
     playT = 0;
-    if (!isChatGPT?.()) audio.src = take.url;
+    if (!isChatGPT?.()) {
+      audio.src = take.url;
+      audio.currentTime = 0;
+    }
     audio.defaultPlaybackRate = audio.playbackRate = playSpeed;
-    audio.currentTime = 0;
     if (!isEditing) buildReader(false);
     syncDeckHeader();
     syncUI();
@@ -1493,7 +1516,8 @@ export function createVoiceTool({
     const selected = script && preload?.script === script && preload.voice === curVoice.id ? preload : null;
     preload = null;
     // With decoded samples the actual play() runs inside the tap, including on iOS.
-    if (autoPlay && isChatGPT?.()) queue.unlock();
+    let unlocking = null;
+    if (autoPlay && isChatGPT?.()) unlocking = queue.unlock();
     else if (autoPlay && !selected?.clips) unlockAudioGesture();
     setSynthesizingVisual(true);
     // Let a look-ahead finish only the sentence it is rendering.
@@ -1516,7 +1540,7 @@ export function createVoiceTool({
         setPlayingVisual(false);
       });
     }
-    const unlocking = plan && !native && queue.unlock();
+    if (plan && !native && !unlocking) unlocking = queue.unlock();
     let head;
 
     try {
@@ -1852,6 +1876,7 @@ export function createVoiceTool({
     if (audio.hasAttribute("src")) {
       audio.removeAttribute("src");
       audio.load();
+      audioUnlocked = false;
     }
     activeTakeKey = null;
     pcm = null;
@@ -1874,7 +1899,7 @@ export function createVoiceTool({
     const resume = queue.playing;
     stopStream();
     playT = clamp(t, 0, curTotal);
-    if (activeTake) audio.currentTime = playT;
+    if (activeTake && !isChatGPT?.()) audio.currentTime = playT;
     if (user && activeTake && !isDragging) reportSeek(from);
     if (resume || (play && audio.paused)) playTake(undefined, null);
     if (isDragging && !wasStreaming) { updatePosition(); updateReader(); }
@@ -1893,6 +1918,16 @@ export function createVoiceTool({
         queue.pause();
         stream.paused = true;
       } else if (!stream.stalled) {
+        if (queue.ctx && queue.ctx.state !== "running") {
+          const attempt = ++playRevision;
+          await queue.unlock();
+          if (attempt !== playRevision || !stream || !stream.paused || stream.stalled) return;
+          if (queue.ctx.state !== "running") {
+            deckLeft.textContent = "Audio ready. Tap Play to listen.";
+            deckHeader.hidden = false;
+            return;
+          }
+        }
         queue.start(stream.parts, playSpeed);
         stream.paused = false;
       }
@@ -2613,6 +2648,7 @@ export function createVoiceTool({
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
+      audioUnlocked = false;
       invalidateTake(false, false, false);
       showVoiceStatus();
     },

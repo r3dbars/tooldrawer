@@ -1,10 +1,13 @@
 import { reportError } from "../ui/metrics.js";
 
+const REPORTED=Symbol.for("td.reported");
+
 // Best effort. Never throws into the audio path.
 function report(error,code,name){
   try{
     if(code&&!(error instanceof Error))error=Object.assign(new Error(error),{code},name?{name}:{});
     reportError("playback",error,{tool:"voice"});
+    if(error&&typeof error==="object")error[REPORTED]=true;
   }catch{}
 }
 
@@ -129,22 +132,40 @@ export class SpeechQueue {
     }catch{}
   }
   unlock(){
+    this.unlockReported=false;
+    if(this.ctx?.state==="closed")this.ctx=null;
     let creating=!this.ctx;
     try{
-      this.ctx??=new AudioContext({sampleRate:24000});
+      const Ctx=globalThis.AudioContext||globalThis.webkitAudioContext;
+      if(!Ctx)throw Object.assign(new Error("AudioContext unavailable"),{name:"NotSupportedError"});
+      this.ctx??=new Ctx({sampleRate:24000});
       creating=false;
       if(this.ctx.state!=="running"){
         const ctx=this.ctx;
+        let timer;
+        const clear=()=>{if(timer!==undefined){clearTimeout(timer);timer=undefined}};
         return Promise.race([
-          ctx.resume().catch(error=>report(error)),
-          new Promise(resolve=>setTimeout(()=>{
-            // Still suspended after a second: usually no user gesture reached it.
-            if(ctx.state==="suspended")report("AudioContext resume blocked","autoplay_blocked","NotAllowedError");
-            resolve();
-          },1000))
+          Promise.resolve(ctx.resume()).then(clear,error=>{
+            clear();
+            this.unlockReported=true;
+            if(error?.name==="NotAllowedError")report(Object.assign(new Error(error.message||"AudioContext resume blocked"),{name:"NotAllowedError",code:"autoplay_blocked"}));
+            else report(error);
+          }),
+          new Promise(resolve=>{
+            timer=setTimeout(()=>{
+              timer=undefined;
+              // Still suspended or interrupted after a second: usually no user gesture reached it.
+              if(ctx.state==="suspended"||ctx.state==="interrupted"){
+                this.unlockReported=true;
+                report("AudioContext resume blocked","autoplay_blocked","NotAllowedError");
+              }
+              resolve();
+            },1000);
+          })
         ]);
       }
     }catch(error){
+      this.unlockReported=true;
       if(creating)report(Object.assign(new Error("AudioContext could not be created"),{code:"audio_context_failed",name:error?.name}));
       else report(error);
     }
@@ -167,6 +188,9 @@ export class SpeechQueue {
       this.joined=0;
       for(const part of parts)this.schedule(part);
     }catch(error){
+      this.playing=false;
+      for(const node of this.sources){node.onended=null;try{node.stop();node.disconnect()}catch{}}
+      this.sources.clear();
       report(error);
       throw error;
     }

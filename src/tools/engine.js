@@ -1,6 +1,6 @@
 import { metric, reportError, modelTimer, setBackend } from "../ui/metrics.js";
 import { forwardTd } from "./kokoro-js/forward.js";
-import { classifyError, errorName, errorStatus, scrubMessage, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS } from "../telemetry/vocab.js";
+import { classifyError, errorName, errorStatus, scrubMessage, ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, GPU_VENDORS, ASSET_KINDS } from "../telemetry/vocab.js";
 
 const gpuCache = new WeakMap();
 const HF = "https://huggingface.co/onnx-community/";
@@ -55,12 +55,25 @@ export function gpuVendor(info) {
 }
 let vendor;
 let webgpuNoted = false;
-// A device that could use WebGPU but cannot. Reported once per page, through
-// `sink` when a relay engine (inside the speech frame) hands reports outward.
-function noteWebGPU(code, message, raw, sink = reportError) {
+// A device that could use WebGPU but cannot. Record the expected CPU/WASM
+// fallback once per page as `model_load:fallback` (never `td_error`, so
+// capability fallbacks do not alert Sentry), relayed outward from the speech
+// frame when running inside one.
+function noteWebGPU(code, message, raw, sink) {
   if (webgpuNoted) return;
   webgpuNoted = true;
-  safe(() => sink("model_session", raw ?? { name: "NotSupportedError", message, code }, { model_id: "kokoro", backend: "wasm" }));
+  const err = raw ?? { name: "NotSupportedError", message, code };
+  const fields = {
+    model_id: "kokoro",
+    backend: "wasm",
+    fallback: true,
+    err_name: errorName(err),
+    err_code: failureCode(err),
+    ...(GPU_VENDORS.includes(vendor) && { gpu_vendor: vendor }),
+  };
+  safe(() => sink
+    ? sink(fields)
+    : metric("model_load", "fallback", { tool: "voice", ...fields }));
 }
 
 // Extra workers for the rest of a long clip. Desktop-class
@@ -272,6 +285,17 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
           if (load && !started) load.mark("start", extra);
           return void (started = true);
         }
+        if (data.stage === "fallback" && ERROR_CODES.includes(f.err_code)) {
+          metric("model_load", "fallback", withTool({
+            model_id: MODEL_IDS.includes(f.model_id) ? f.model_id : modelOf(input),
+            backend: typeof f.backend === "string" ? f.backend : backendOf(gpu, input),
+            fallback: true,
+            ...(ERROR_NAMES.includes(f.err_name) && { err_name: f.err_name }),
+            err_code: f.err_code,
+            ...(GPU_VENDORS.includes(f.gpu_vendor) && { gpu_vendor: f.gpu_vendor }),
+          }));
+          return;
+        }
         if (data.stage !== "failed") return void load?.mark(data.stage, extra);
         if (!error) return;
       } else if (data.kind !== "error" || !error) return;
@@ -463,11 +487,11 @@ export function createEngine(kind, { frame, allowIPhoneGPU = false, stallMs = 60
   // A load started by preload() before its job's audio was ready. run() takes
   // over its progress, including the ready event if the load already finished.
   let listener, loadedEvent, preloadError;
-  // In a relay frame the missing-WebGPU note travels with fallback: true (the
-  // engine runs on the CPU instead), so the outer engine reports it on its own
-  // and never as the failure of the load in progress.
+  // In a relay frame the missing-WebGPU note travels as a model_load fallback
+  // (the engine runs on the CPU instead), so the outer engine records it on
+  // its own and never as an error or failure of the load in progress.
   const canAccelerate = () => capability ??= voice ? supportsFastVoice(allowIPhoneGPU && !frame,
-    relay ? (stage, error, fields) => report(stage, error, { ...fields, fallback: true }) : undefined) : FALSE;
+    relay ? fields => note({ type: "td", kind: "model_load", stage: "fallback", fields }) : undefined) : FALSE;
   const cancel = () => {
     generation++;
     warming = listener = loadedEvent = preloadError = null;

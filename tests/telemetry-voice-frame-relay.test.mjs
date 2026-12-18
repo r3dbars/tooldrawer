@@ -130,10 +130,13 @@ test("the frame scrubs self-timed records and its missing WebGPU note never fail
   await outer.run(voice);
 
   const errors = log.errors();
-  const webgpu = errors.find(e => e.fields.err_code === "webgpu_unavailable");
-  assert.ok(webgpu, "the frame's WebGPU check reaches the outer page");
-  assert.equal(webgpu.action, "model_session");
+  assert.equal(errors.some(e => e.fields.err_code === "webgpu_unavailable"), false,
+    "missing WebGPU is a capability fallback, not td_error");
+  const webgpu = log.loads().find(e => e.action === "fallback" && e.fields.err_code === "webgpu_unavailable");
+  assert.ok(webgpu, "the frame's WebGPU fallback note reaches the outer page");
+  assert.equal(webgpu.fields.backend, "wasm");
   assert.equal(webgpu.fields.fallback, true);
+  assert.equal(webgpu.fields.err_name, "NotSupportedError");
   const script = errors.find(e => e.action === "script");
   assert.ok(script, "a self-timed record from the frame is forwarded");
   assert.equal(script.fields.model_id, "kitten");

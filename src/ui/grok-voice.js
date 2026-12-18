@@ -223,7 +223,12 @@ export function nativeQueue(audio, encode, drain, interrupted) {
     catch (err) {
       if (revision !== token) return;
       // An interrupted play() is ordinary. Report a refusal, such as autoplay.
-      if (err?.name !== "AbortError") reportError("playback", err, { tool: "voice" });
+      if (err?.name !== "AbortError") {
+        const reported = err?.name === "NotAllowedError" && !err.code
+          ? Object.assign(new Error(err.message || "Playback blocked"), { name: "NotAllowedError", code: "autoplay_blocked" })
+          : err;
+        reportError("playback", reported, { tool: "voice" });
+      }
       suspend();
     }
   }
