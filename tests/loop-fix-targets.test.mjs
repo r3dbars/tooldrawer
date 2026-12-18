@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { runFix, defaultDeps, parseArgs, fixerSettings, fixerPrompt, targetMoves, splitTarget, prBody, EXIT, DEFAULT_SCORES,
-  GATE_PATHS, MEASURE_PATHS } from "../scripts/loop/fix.mjs";
+  GATE_PATHS, MEASURE_PATHS, MIN_TARGET_GAIN, ALLOW_BASH } from "../scripts/loop/fix.mjs";
 import { readLedger } from "../scripts/loop/triage.mjs";
 import { score, appendScores } from "../scripts/loop/contracts.mjs";
 
@@ -204,4 +204,60 @@ test("a repro that is also a score command is judged by the score run, not run t
   const fixed = run(setup(), d2, { repro: "npm run bytes", extraScores: [BYTES] });
   assert.equal(fixed.gates.repro.from_scores, undefined, "a repro that is not a score command runs on its own");
   assert.equal(d2.calls.sh.filter(([c]) => c === "npm run bytes").length, 2);
+});
+
+test("no-op control: timings that drift the better way once a side are not evidence of a fix", () => {
+  // Seen on the shared Mac: a comment-only change, one mcp-perf run a side, 96 timings "improved"
+  // past their 10% budget and none regressed in one draw. That must not be a KEEP.
+  const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [6], head: [5] } }));
+  assert.equal(r.compare.counts.improved, 1, "compare sees the drift");
+  assert.equal(r.compare.counts.regressed, 0);
+  assert.equal(r.verdict, "revert");
+  assert.equal(r.step, "improvement");
+  assert.match(r.reason, /timings measured once a side do not count/);
+  // Repeated, a timing move the better way does count when it clears budget and spread.
+  const kept = run(setup(), fakeDeps({ edit: comment, timing: { base: [6, 6.1, 6], head: [5, 5, 5.1] } }), { repeat: 3 });
+  assert.equal(kept.verdict, "keep", kept.reason);
+  assert.deepEqual(kept.evidence, [kept.compare.rows.find(x => x.status === "improved").key]);
+});
+
+test("with --target, only the target's own move is evidence", () => {
+  const comment = cwd => writeFileSync(join(cwd, "notes.txt"), "a comment\n");
+  const r = run(setup(), fakeDeps({ edit: comment, timing: { base: [6, 6.1, 6], head: [5, 5, 5.1] } }), { repeat: 3, target: TARGET });
+  assert.equal(r.compare.counts.improved, 1, "a timing improved");
+  assert.equal(r.verdict, "revert", "but it is not the target");
+  assert.equal(r.step, "improvement");
+  assert.match(r.reason, /the target mcp-perf\/server\.mcp\.resources_read\.gzip_bytes did not move/);
+  // The target is reported even when compare reverts.
+  const reg = run(setup(), fakeDeps({ timing: { base: [5, 5, 5], head: [9, 9, 9] } }), { repeat: 3, target: TARGET });
+  assert.equal(reg.step, "compare");
+  assert.equal(reg.target.rows[0].improved, true);
+});
+
+test("a target move under the minimum gain is not evidence, however steady", () => {
+  // A no-op comment moved the real chat panel by one byte; repeats agree to the byte.
+  const r = run(setup(), fakeDeps({ panel: "99999" }), { repeat: 3, target: TARGET });
+  assert.equal(r.verdict, "revert");
+  assert.equal(r.step, "improvement");
+  assert.deepEqual(r.target.rows.map(x => [x.delta, x.noise, x.improved]), [[-1, 0, false]]);
+  const just = run(setup(), fakeDeps({ panel: String(100000 * (1 - MIN_TARGET_GAIN)) }), { repeat: 3, target: TARGET });
+  assert.equal(just.verdict, "keep", just.reason);
+});
+
+test("--budgets passes a budgets file to score compare", () => {
+  const ctx = setup();
+  const file = join(ctx.dir, "budgets.mjs");
+  writeFileSync(file, 'export const BUDGETS = [{ unit: "bytes", rel: 0.5, gate: "drift", why: "test" }, { gate: "default", why: "test" }];\n');
+  // A 20% cut is inside a 50% budget, so compare calls it unchanged and nothing counts.
+  const r = run(ctx, fakeDeps({ panel: "80000" }), { budgets: file });
+  assert.equal(r.compare.rows.find(x => x.metric.endsWith("gzip_bytes")).status, "unchanged");
+  assert.equal(r.verdict, "revert");
+  assert.equal(parseArgs(["x", "--budgets", "b.mjs"]).budgets.endsWith("/b.mjs"), true);
+});
+
+test("the fixer may copy a shared file into the CLI package, as check:fast requires", () => {
+  assert.ok(ALLOW_BASH.includes("node scripts/sync-cli-shared.mjs"));
+  assert.ok(fixerSettings("/w").permissions.allow.includes("Bash(node scripts/sync-cli-shared.mjs)"));
+  assert.match(fixerPrompt({ brief: "", worktree: "/w", base: "abc", repro: null, scores: [], id: ID }), /node scripts\/sync-cli-shared\.mjs/);
 });
