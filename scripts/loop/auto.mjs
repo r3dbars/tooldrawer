@@ -97,9 +97,12 @@ function fromScore({ source, id, tool, kind, check, metric, better, score, repro
   const threshold = thresholdOf(record, fallback);
   const value = record?.value ?? null;
   const margin = marginOf(value, threshold);
+  const dir = better ?? record?.better ?? "higher";
+  // A ratio already at 1 (higher is better) or 0 (lower is better) has nowhere to climb.
+  const atBest = record?.unit === "ratio" && value != null && (dir === "higher" ? value >= 1 : dir === "lower" ? value <= 0 : false);
   return {
-    id: targetId(id), target: id, source, tool: tool ?? null, kind: kind ?? "quality", check, metric, better: better ?? record?.better ?? "higher",
-    value, threshold, margin, failing: margin != null && margin < 0, n: record?.n ?? null, commit: record?.commit ?? null, measured_at: record?.at ?? null,
+    id: targetId(id), target: id, source, tool: tool ?? null, kind: kind ?? "quality", check, metric, better: dir,
+    value, threshold, at_best: atBest, margin, failing: margin != null && margin < 0, n: record?.n ?? null, commit: record?.commit ?? null, measured_at: record?.at ?? null,
     score, repro: repro || (COMMAND.test(score || "") ? score : null), heavy: !!heavy, minutes: minutes ?? null, scope: scope ?? ["src/"],
     protect: protectFor(check), notes: notes ?? null,
   };
@@ -185,6 +188,7 @@ export function skipReason(c, { entry, openPrs, newCommits, cooldownDays = DEFAU
     if (days < cooldownDays && !newCommits(new Date(at).toISOString(), c.scope))
       return `reverted ${days.toFixed(1)} days ago; no new commits in ${c.scope.join(", ")} since (cooldown ${cooldownDays} days)`;
   }
+  if (c.at_best) return "already at its best possible value";
   if (!c.repro) return "no runnable repro command";
   return null;
 }

@@ -85,6 +85,9 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
   // The newer ledger shape: a fix_runs list and a reverted status.
   assert.match(skipReason(c, { ...base, entry: { status: "reverted", fix_runs: [{ verdict: "keep" }, { verdict: "revert", at: new Date(NOW - DAY).toISOString() }] } }), /cooldown/);
   assert.equal(skipReason({ ...c, repro: null }, base), "no runnable repro command");
+  const [best] = targetCandidates(latestOf([rec("discovery", null, "top1_rate", 1, { op: ">=", value: 0.9 })]), [T("t", "top1_rate")]);
+  assert.equal(best.at_best, true);
+  assert.equal(skipReason(best, base), "already at its best possible value");
   assert.equal(skipReason({ ...c, source: "finding" }, { ...base, entry: { status: "fixed_pending_release" } }), "already fixed (fixed_pending_release)");
 });
 
