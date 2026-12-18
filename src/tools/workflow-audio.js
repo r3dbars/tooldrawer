@@ -141,12 +141,15 @@ export async function subtitlesWorkflow(ctx, file) {
 export function editPCM(pcm, words, mode) {
   const copy = pcm.slice();
   const ranges = [];
+  // A cut fades 64 samples on each side. Join cuts closer than both fades,
+  // so no sample between them is faded twice.
+  const join = mode === "cut" ? 128 : 0;
   for (const word of words) {
     const pad = mode === "cut" ? 0 : 1280;
     const start = Math.max(0, Math.floor(word.start * rate) - pad);
     const end = Math.min(copy.length, Math.ceil(word.end * rate) + pad);
     if (end <= start) continue;
-    if (ranges.length && ranges.at(-1)[1] >= start) ranges.at(-1)[1] = Math.max(end, ranges.at(-1)[1]);
+    if (ranges.length && ranges.at(-1)[1] + join >= start) ranges.at(-1)[1] = Math.max(end, ranges.at(-1)[1]);
     else ranges.push([start, end]);
   }
   let from = 0,
