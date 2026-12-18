@@ -3,6 +3,7 @@ import { decodeAudioToMono, writeMonoWav } from "../core/audio.mjs";
 import { assertOutputPathAllowed, ensureReadableFile, resolveOutputPath } from "../core/io.mjs";
 import { inputError } from "../core/errors.mjs";
 import { shortenPauses } from "../shared/pauses.js";
+import { keepVoice } from "../shared/voice-mix.js";
 
 const SAMPLE_RATE = 48000;
 const FRAME_SIZE = 480;
@@ -99,6 +100,7 @@ export async function denoiseSamples48k(inputFloat32, { signal, onProgress } = {
   signal?.throwIfAborted();
 
   const output = new Float32Array(input.length);
+  const voice = new Float32Array(Math.ceil(input.length / FRAME_SIZE));
   const frame = new Float32Array(FRAME_SIZE);
   const state = model.createDenoiseState();
   const totalEnd = input.length + DELAY_SAMPLES;
@@ -130,10 +132,11 @@ export async function denoiseSamples48k(inputFloat32, { signal, onProgress } = {
         frame.fill(0, Math.max(0, read));
       }
 
-      state.processFrame(frame);
+      const heard = state.processFrame(frame);
 
       if (i >= DELAY_SAMPLES) {
         const outOffset = i - DELAY_SAMPLES;
+        if (outOffset / FRAME_SIZE < voice.length) voice[outOffset / FRAME_SIZE] = Number.isFinite(heard) ? heard : 0;
         const write = Math.min(FRAME_SIZE, input.length - outOffset);
         for (let j = 0; j < write; j++) {
           const cleaned = frame[j] / 32768;
@@ -148,7 +151,8 @@ export async function denoiseSamples48k(inputFloat32, { signal, onProgress } = {
   }
 
   signal?.throwIfAborted();
-  return output;
+  // Same as the website: keep a little of the original where RNNoise hears a voice.
+  return keepVoice(output, input, voice, FRAME_SIZE);
 }
 
 export async function cleanAudio({

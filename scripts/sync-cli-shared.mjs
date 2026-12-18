@@ -21,6 +21,7 @@ export const SHARED_FILES = Object.freeze([
   ["src/tools/encode-wav.js", "packages/tooldrawer/src/shared/encode-wav.js"],
   ["src/tools/voice-pcm.js", "packages/tooldrawer/src/shared/voice-pcm.js"],
   ["src/tools/pauses.js", "packages/tooldrawer/src/shared/pauses.js"],
+  ["src/tools/voice-mix.js", "packages/tooldrawer/src/shared/voice-mix.js"],
   ["src/tools/formats.js", "packages/tooldrawer/src/shared/formats.js"],
   ["src/youtube.js", "packages/tooldrawer/src/shared/youtube-url.js"],
   ["src/tools/pasted-captions.js", "packages/tooldrawer/src/shared/pasted-captions.js"],

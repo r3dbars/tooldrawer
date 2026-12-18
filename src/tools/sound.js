@@ -14,6 +14,7 @@ import { infer } from "./inference.js";
 import { recordCaptions } from "./video.js";
 import { watchPlayback } from "./playback.js";
 import { shortenPauses } from "./pauses.js";
+import { keepVoice } from "./voice-mix.js";
 import { control, firstValue, outcome, reportError, modelTimer } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
@@ -185,7 +186,8 @@ async function denoise(ctx, pcm, model) {
   const state = model.createDenoiseState(),
     size = model.frameSize;
   const frame = new Float32Array(size),
-    out = new Float32Array(pcm.length);
+    out = new Float32Array(pcm.length),
+    voice = new Float32Array(Math.ceil(pcm.length / size));
   // Work in slices of a few milliseconds and let the page run between them: the panel shares its
   // thread with the page around it (a scroll, a story), which must not stall while it works.
   let slice = performance.now();
@@ -202,12 +204,15 @@ async function denoise(ctx, pcm, model) {
       const read = Math.min(size, pcm.length - i);
       for (let j = 0; j < read; j++) frame[j] = (pcm[i + j] || 0) * 32768;
       if (read < size) frame.fill(0, Math.max(0, read));
-      state.processFrame(frame);
+      const heard = state.processFrame(frame);
       if (first) {
         first.mark("first_infer", { tool: CLEAN });
         first = null;
       }
-      if (i >= delay) for (let j = 0; j < size && i + j - delay < out.length; j++) out[i + j - delay] = frame[j] / 32768;
+      if (i >= delay) {
+        for (let j = 0; j < size && i + j - delay < out.length; j++) out[i + j - delay] = frame[j] / 32768;
+        if ((i - delay) / size < voice.length) voice[(i - delay) / size] = heard || 0;
+      }
       const progress = i % (size * 300) === 0;
       if (progress) ctx.status("Quieting background noise…", Math.min(1, i / pcm.length));
       if (progress || performance.now() - slice > 8) {
@@ -222,6 +227,7 @@ async function denoise(ctx, pcm, model) {
   } finally {
     state.destroy();
   }
+  keepVoice(out, pcm, voice, size);
   const silent = !out.some(v => Math.abs(v) > 1e-4);
   ctx.measure?.("clean_audio_output", 1, silent ? 1 : 0);
   const report = outcome("audio_control", "clean-audio");
