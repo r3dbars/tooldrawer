@@ -27,6 +27,16 @@ describe("upscale base", () => {
     assert.ok(Math.abs(sy / sum - 28) < 0.05, `y centroid ${sy / sum}, expected 28`);
   });
 
+  it("uses a cubic kernel like the browser's smooth enlargement, not a linear ramp", async () => {
+    // A bright dot on gray. A cubic kernel undershoots just past the dot,
+    // while a linear one stays flat gray beyond 3 output pixels.
+    const base = await enlargeBase(image(15, 15, (x, y) => (x === 7 && y === 7 ? [255, 255, 255, 255] : [128, 128, 128, 255])));
+    const row = Array.from({ length: 45 }, (_, x) => base[(22 * 45 + x) * 4]);
+    assert.equal(row[22], 255);
+    assert.ok(row[18] < 124 && row[26] < 124, `no undershoot beside the dot: ${row.slice(16, 29)}`);
+    assert.equal(row[18], row[26], "the dot spreads evenly to both sides");
+  });
+
   it("keeps a flat border and the color of translucent edges", async () => {
     const flat = await enlargeBase(image(7, 5, () => [200, 120, 40, 255]));
     assert.equal(flat.length, 21 * 15 * 4);
