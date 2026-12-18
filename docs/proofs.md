@@ -1,0 +1,33 @@
+# End-to-end proofs
+
+`npm run proof` runs every end-to-end proof again from scratch and writes a dated report. A proof exercises a whole flow and asserts on its real output: a ledger status, a transcript, decoded audio, pixels in an exported PNG. A screenshot or a "done" message never counts.
+
+```sh
+npm run proof                        # every proof once
+npm run proof -- --list              # proofs, what each needs, and its mutations
+npm run proof -- --only field-regression,panel-outcome
+npm run proof -- --mutate            # also break each feature and expect its proof to fail
+npm run proof -- --mutate-only --only hill-climb
+```
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every proof passed, and with `--mutate` every mutation made its proof fail |
+| 1 | A proof failed, or a mutation went unnoticed |
+| 2 | Bad arguments or a broken proof file |
+
+A proof that cannot run, such as the phone proof with no phone attached, fails. It is never skipped as a pass.
+
+## Reports
+
+Each run writes `dist/proof/<UTC stamp>/report.json` and `report.md`, plus each proof's own files under `dist/proof/<stamp>/<proof id>/`. A copy of the JSON goes to `~/.local/share/tooldrawer-loop/proofs/<stamp>.json` (or `$TOOLDRAWER_LOOP_HOME/proofs`), outside Git, so the history survives `dist/` being wiped. Reports hold labels, numbers and local paths only.
+
+## Writing a proof
+
+A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in [`scripts/proof/contract.mjs`](../scripts/proof/contract.mjs): an id, a title, what it needs (`slot`, `network`, `production`, `iphone`, `keychain`), its mutations and `run(ctx)`.
+
+- `run(ctx)` returns `{ checks, evidence }`. Each check is `{ name, pass, expected, observed }`, with values taken from the real output. The proof passes only with at least one check and every check passing.
+- `ctx.root` is the checkout to exercise. Run the feature's own scripts from `ctx.root` as subprocesses, never by importing them from the proof, so a mutation in a scratch worktree is what actually runs.
+- A mutation breaks the feature, never the assertion. A `patch` mutation (`file`, `find`, `replace`, with `find` occurring exactly once) is applied in a scratch worktree at HEAD plus the working tree's changes. For a target outside the repo, such as production or a phone, the proof reads `ctx.mutation` and applies its own break to the page under test, for example a script that corrupts the tool's output before the check reads it.
+- A mutation counts as caught only when the proof ran and a check failed. An error while applying the mutation does not count.
+- Proofs that need `slot` take one of the three shared heavy-job slots before running.
