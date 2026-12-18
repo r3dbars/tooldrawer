@@ -55,7 +55,64 @@ export function joinWindow(words, windowWords, boundary) {
   }
 }
 
-export function inference(model, photo) {
+// transformers.js 4.3.1 crops the cross-attention row that predicts the first
+// generated token, so every token gets the time of the token after it. A word
+// then starts near its own end, and a sentence's last word lands in the pause
+// after it: 0.15 to 0.9 s late in synthetic and recorded speech. Keep that row
+// and give each token the time of the row that predicts it. Recheck this when
+// upgrading the library. Runs inside the speech worker.
+export function alignTokenTimes(model) {
+  const extract = model?._extract_token_timestamps;
+  if (typeof extract !== "function" || extract.aligned) return;
+  const aligned = function (outputs, heads, frames, precision, prefix = 0) {
+    if (!(prefix > 0)) return extract.call(this, outputs, heads, frames, precision, prefix);
+    const times = extract.call(this, outputs, heads, frames, precision, prefix - 1);
+    const [batch, length] = times.dims;
+    for (let b = 0; b < batch; b++) {
+      const row = times.data.subarray(b * length, (b + 1) * length);
+      row.copyWithin(prefix, prefix - 1, length - 1);
+      row[prefix - 1] = 0;
+    }
+    return times;
+  };
+  aligned.aligned = true;
+  model._extract_token_timestamps = aligned;
+}
+
+// Whisper can stretch a word over the pause before or after it: the first word
+// of a recording starts at 0 s, and a word after a pause can start where the
+// previous word ended. Trim a quiet run of 150 ms or more from either edge,
+// keeping 50 ms of margin, so the range holds the word's own sound. Quiet is
+// measured in 10 ms frames against this recording's noise floor and loudest
+// frames, and stays at least 25 dB under the loudest speech. A word with no
+// voiced frame, or a recording without clear pauses, keeps its times.
+export function trimPauses(words, pcm, rate = 16000) {
+  const hop = Math.round(rate / 100), frames = Math.floor(pcm.length / hop);
+  if (!frames || !words.length) return words;
+  const level = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    let sum = 0;
+    for (let i = f * hop, end = i + hop; i < end; i++) sum += pcm[i] * pcm[i];
+    level[f] = 10 * Math.log10(sum / hop + 1e-12);
+  }
+  const sorted = level.slice().sort();
+  const floor = sorted[Math.floor(frames * 0.1)], peak = sorted[Math.floor(frames * 0.99)];
+  if (!(peak - floor >= 20)) return words;
+  const quiet = Math.min(Math.max(floor + 10, peak - 45), peak - 25);
+  const min = 15, margin = 5;
+  for (const word of words) {
+    const a = Math.max(0, Math.floor(word.start * 100)), b = Math.min(frames, Math.ceil(word.end * 100));
+    let first = a, last = b - 1;
+    while (first < b && level[first] <= quiet) first++;
+    if (first === b) continue;
+    while (last > first && level[last] <= quiet) last--;
+    if (first - a >= min) word.start = (first - margin) / 100;
+    if (b - 1 - last >= min) word.end = Math.min(pcm.length / rate, (last + 1 + margin) / 100);
+  }
+  return words;
+}
+
+export function inference(model, photo, align) {
   // The worker keeps its pipeline for later jobs of its tool. A prepare
   // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, helper = false, RawImage;
@@ -69,7 +126,7 @@ export function inference(model, photo) {
     // CPU only: use the smaller, faster-starting build without WebGPU support.
     for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
     const sizes = new Map();
-    return pipeline(
+    const pipe = await pipeline(
       photo ? "background-removal" : "automatic-speech-recognition",
       model,
       {
@@ -88,6 +145,9 @@ export function inference(model, photo) {
         },
       },
     );
+    // Speech: give each word the time of its own row (alignTokenTimes).
+    if (!photo) align?.(pipe.model);
+    return pipe;
   })().catch((e) => {
     loading = null;
     throw e;
@@ -160,7 +220,7 @@ function workerScript(type, models) {
     const entry = models[key];
     const model = entry.repo || "onnx-community/" + key;
     const script = `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self, self.tdDelivery = {});
-      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"});`;
+      (${inference.toString()})(${JSON.stringify(model)}, ${type === "cutout"}, ${alignTokenTimes.toString()});`;
     scripts.set(key, new Blob([script], { type: "text/javascript" }));
   }
   return scripts.get(key);
@@ -407,7 +467,7 @@ export async function infer(ctx, type, input) {
           if (++done < starts.length) return send(w);
           const words = [];
           starts.forEach((i, k) => joinWindow(words, results[k], i / rate));
-          resolve(words);
+          resolve(trimPauses(words, input, rate));
         }
       };
       send(w);
