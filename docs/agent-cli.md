@@ -1,6 +1,15 @@
 # ToolDrawer CLI & Local MCP for Coding Agents
 
-ToolDrawer 0.6.0 runs all six homepage tools from a terminal or a local agent. Use the hosted connector to open the same tools in Claude or ChatGPT.
+ToolDrawer 0.6.0 runs all six homepage tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
+
+`upscale` needs 0.6.0 or later. 0.5.2 has every other command here. Check with `npx -y tooldrawer --version`; `npx` can reuse an older cached copy, so pin `npx -y tooldrawer@latest` if the version is old.
+
+Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
+
+```sh
+npx -y tooldrawer speak "The red kite sailed over the dunes." -o voiceover.wav --json
+npx -y tooldrawer transcribe voiceover.wav --json
+```
 
 | Homepage | CLI | Local MCP | Claude and ChatGPT via `/mcp` |
 | --- | --- | --- | --- |
@@ -103,7 +112,17 @@ docker run -i --rm -v "$PWD:/work" -w /work -e TD_SPEECH_DIR=/work \
 
 `local/speech/` is a separate stdio proof for Text to Speech only (`text_to_speech`, `open_speech`, with the review player). See [its README](../local/speech/README.md). New CLI tools go in `packages/tooldrawer`, not there.
 
-> If you only want remote tool discovery and browser handoff links instead of local execution, connect the hosted Streamable HTTP endpoint `https://tooldrawer.app/mcp` (for example `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`).
+### Hosted server instead
+
+If you only want remote tool discovery and browser handoff links instead of local execution, connect the hosted Streamable HTTP endpoint `https://tooldrawer.app/mcp`:
+
+```sh
+claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp
+codex mcp add tooldrawer --url https://tooldrawer.app/mcp
+gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
+```
+
+The six `mcp add` commands on this page were run on December 18, 2026 with Claude Code 2.1.352, codex-cli 0.178.0 and Gemini CLI 0.74.1, each against a scratch home folder. Each wrote the expected entry, and Claude Code reported the hosted server as connected.
 
 ## CLI contract and discovery
 
