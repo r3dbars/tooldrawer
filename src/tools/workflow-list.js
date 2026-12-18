@@ -10,7 +10,9 @@ const types = {
   list: [".csv,text/csv,text/plain,.md", "CSV with headings, TXT or Markdown", "Choose responses", "a CSV with headings, or a TXT or Markdown file"],
   subs: [".srt,.vtt,text/vtt", "Spanish SRT or VTT · ~113 MB model", "Choose subtitles", "a Spanish SRT or VTT subtitle file"],
 };
-function workflow(id, name, category, model, relatedTool, type, tagline, keywords, examplePrompt) {
+// useInstead: optional MCP routing pointer to a sibling tool with an overlapping
+// job ("For a plain transcript use transcribe_audio."). It ends the MCP description.
+function workflow(id, name, category, model, relatedTool, type, tagline, keywords, examplePrompt, useInstead) {
   // inputs: plain phrase for MCP descriptions; formats stays a panel label.
   const [accept, formats, pick, inputs] = types[type];
   const multiple = ["docs", "receipts", "photos", "scans", "forms"].includes(type);
@@ -40,6 +42,7 @@ function workflow(id, name, category, model, relatedTool, type, tagline, keyword
     tagline,
     description: tagline,
     tags: keywords.split(" "),
+    ...(useInstead ? { useInstead } : {}),
   };
 }
 export const workflows = [
@@ -53,6 +56,7 @@ export const workflows = [
     "Find a passage in your files and see which page it’s on.",
     "source citation evidence passage references clauses mentions locate cited",
     "Which of these PDFs says installation is included? Show me the page.",
+    "To copy all the text use extract.",
   ),
   workflow(
     "private-copy",
@@ -64,6 +68,7 @@ export const workflows = [
     "Replace names and contact details across your files.",
     "pseudonyms anonymize alias aliases hide names mask sensitive private copy",
     "Hide client names and contact details across these files but keep the same aliases throughout.",
+    "To black out details instead use redact.",
   ),
   workflow(
     "clip-proof",
@@ -75,6 +80,7 @@ export const workflows = [
     "Save a spoken quote with the audio around it.",
     "evidence timestamp promise proof context recording quote said",
     "Find where we promised Friday in this call and give me the audio with a few seconds of context.",
+    "To cut words from a recording use edit_audio. For applause or other sounds use find_sound.",
   ),
   workflow(
     "missing-receipts",
@@ -97,6 +103,7 @@ export const workflows = [
     "Hide faces in a set of photos and choose who stays visible.",
     "blur hide mask obscure faces crowd everyone people",
     "Blur everyone except the person I select in these photos.",
+    "For documents or text use redact. For recordings use bleep.",
   ),
   workflow(
     "support-ticket",
@@ -108,6 +115,7 @@ export const workflows = [
     "Turn screenshots into a step-by-step bug report.",
     "support ticket reproduction bug report screenshots error steps",
     "Turn these screenshots into a bug report and cover my account details.",
+    "To copy the text only use extract.",
   ),
   workflow(
     "compare-estimates",
@@ -119,6 +127,7 @@ export const workflows = [
     "Compare bids to see what each one leaves out.",
     "quotes bids scope estimates contractors included excluded costs proposals",
     "Which of these three bids left out cleanup or delivery?",
+    "For two versions of one document use compare. For leftover client names use client_check.",
   ),
   workflow(
     "speaker-turns",
@@ -130,6 +139,7 @@ export const workflows = [
     "See who spoke when and keep one side of a conversation.",
     "speaker diarization distinguish speakers separate interview voices attribution",
     "Pull out only the customer's comments from this recording.",
+    "For a plain transcript use transcribe_audio.",
   ),
   workflow(
     "product-photos",
@@ -141,6 +151,7 @@ export const workflows = [
     "Center products on matching white squares for a shop.",
     "batch product listings ecommerce catalog merchandise white square marketplace",
     "Put all these product photos on a white background at the same size.",
+    "For one photo use cutout. To lift one object from a busy photo use grab.",
   ),
   workflow(
     "searchable-pdf",
@@ -152,6 +163,7 @@ export const workflows = [
     "Combine scans into a PDF with selectable words.",
     "searchable pdf scans combine selectable text layer binder",
     "Make these scanned pages into one PDF where I can search and copy words.",
+    "To copy the text only use extract.",
   ),
   workflow(
     "bleep",
@@ -163,6 +175,7 @@ export const workflows = [
     "Mute or bleep sensitive words in a recording.",
     "censor mute bleep silence profanity audio private sensitive",
     "Mute every time I say my address in this recording.",
+    "For documents or images use redact. For aliases across files use private_copy.",
   ),
   workflow(
     "clean-contacts",
@@ -185,6 +198,7 @@ export const workflows = [
     "Group survey replies by theme and keep the original quotes.",
     "feedback survey testimonials complaints reviews themes respondents",
     "Group these survey replies by complaint and show me the quotes behind each group.",
+    "For notes without quotes use cluster.",
   ),
   workflow(
     "translate-subtitles",
@@ -196,6 +210,7 @@ export const workflows = [
     "Translate Spanish captions to English and keep the timing.",
     "translate Spanish subtitles translation English SRT WebVTT captions",
     "Translate Spanish subtitles to English and keep the timing.",
+    "For English captions from audio or video use caption.",
   ),
   workflow(
     "edit-audio",
@@ -207,6 +222,7 @@ export const workflows = [
     "Tap words in the transcript to cut them from your recording.",
     "remove fillers stutters um ums false starts mistakes edit transcript",
     "Delete my false starts and keep the good take.",
+    "To save a quote with context use clip_proof. For applause or other sounds use find_sound.",
   ),
   workflow(
     "fill-forms",
@@ -262,5 +278,6 @@ export const workflows = [
     "Find applause, laughter or other sounds in a recording.",
     "find sound event detection applause laughter barking music timestamp",
     "Find every burst of applause in this recording.",
+    "For spoken words use clip_proof.",
   ),
 ];

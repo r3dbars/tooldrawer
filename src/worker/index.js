@@ -102,10 +102,10 @@ function drawerTool(name, description, textDescription) {
 }
 
 const DRAWER_TOOLS = [
-  ...workflows.map(t => drawerTool(t.mcpToolName, t.tagline + " Choose " + t.inputs + " in the panel. Files are processed locally. " + guides[t.id].limit)),
+  ...workflows.map(t => drawerTool(t.mcpToolName, t.tagline + " Choose " + t.inputs + " in the panel. Files are processed locally. " + guides[t.id].limit + (t.useInstead ? " " + t.useInstead : ""))),
   drawerTool(
     "redact",
-    "Open the local review panel with {} to mask sensitive details in images, PDFs or text before sharing, and ask the user to check every page. For private text, omit text and paste in the panel.",
+    "Open the local review panel with {} to mask sensitive details in images, PDFs or text before sharing, and ask the user to check every page. For private text, omit text and paste in the panel. For consistent aliases across files use private_copy.",
     "Optional text already in chat to redact. For private text, omit this and paste it directly in the panel."
   ),
   drawerTool(
@@ -114,7 +114,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "cutout",
-    "Remove a photo background locally. Save a transparent PNG or choose White or Dark in the panel and select Save with white or dark background for a flattened PNG. For masking private details use redact."
+    "Remove a photo background locally. Save a transparent PNG or choose White or Dark in the panel and select Save with white or dark background for a flattened PNG. For masking private details use redact. For a batch of shop photos use product_photos."
   ),
   drawerTool(
     "extract",
@@ -126,7 +126,7 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "caption",
-    "Use only for subtitles or on-screen captions synchronized to playback, including SRT and WebVTT files. Call with {} to open the English subtitle editor before the user selects media."
+    "Use only for subtitles or on-screen captions synchronized to playback, including SRT and WebVTT files. Call with {} to open the English subtitle editor before the user selects media. To translate Spanish subtitles use translate_subtitles."
   ),
   drawerTool(
     "audiobook",
@@ -143,17 +143,17 @@ const DRAWER_TOOLS = [
   ),
   drawerTool(
     "cluster",
-    "Sort English notes or feedback by topic without dropping repeated lines. Choose a list locally, adjust the groups and save TXT.",
+    "Sort English notes or feedback by topic without dropping repeated lines. Choose a list locally, adjust the groups and save TXT. For survey replies with their quotes use feedback.",
     "Optional notes already in chat, one per line. For private notes omit text and paste inside the panel."
   ),
-  drawerTool("attention", "See what might catch the eye first. Choose a screenshot, poster or photo. Adjust the overlay to compare hot spots with your headline or call to action. Warm colors indicate stronger predicted attention. This estimate cannot measure eye movements or clicks. Files are chosen locally."),
-  drawerTool("charts", "Save figures and tables from a PDF as images. Choose an unlocked PDF with up to 30 pages. Review the figures in page order. Check each crop. The detector can miss figures or their captions. Table images keep the original layout as pixels. Files are chosen locally."),
-  drawerTool("grab", "Tap one object to lift it out of a photo. Open a photo containing the object you want. Tap inside the object. Use Choose another to try a different point. Choose a clear object. Fine details and overlapping items can merge into the selection. Files are chosen locally."),
-  drawerTool("whiteboard", "Straighten a board photo and soften shadows. Choose a photo with the whole board visible. Drag the four corners to the board edges. Visible edges help. If a corner is missing, adjust it manually. Faint marks can wash out during cleanup. Files are chosen locally."),
-  drawerTool("takes", "Find video takes marked with a thumbs-up. Open a video with a thumbs-up after each good take. Choose a take and adjust its start and end in seconds. Hold a thumbs-up for a second after each take. Brief gestures can be missed. Clip boundaries are approximate. Files are chosen locally."),
-  drawerTool("trace", "Turn a favorite photo into a coloring sheet. Pick a photo with a simple background. Adjust the amount of detail and the ink darkness. Files are chosen locally."),
-  drawerTool("erase", "Brush away a small object in a photo. Pick a picture and adjust the brush size. Paint over a small distraction and choose Erase. Files are chosen locally."),
-  drawerTool("compare", "Compare two versions of a document and see what changed. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
+  drawerTool("attention", "Get a heatmap of what might catch the eye first in a screenshot, poster or photo. Use it to check whether a headline or call to action stands out. Warm colors mark stronger predicted attention. It cannot measure real eye movements or clicks. Files are chosen locally."),
+  drawerTool("charts", "Save the figures and tables in a PDF as PNG crops or one ZIP. Use it to reuse charts from a report or paper. Unlocked PDFs up to 30 pages. Check each crop for missing labels and captions. Files are chosen locally."),
+  drawerTool("grab", "Lift one tapped object out of a photo as a transparent PNG. Use it when a photo holds several things and only one is wanted. For the whole subject use cutout. Fine details and overlapping items can merge into the selection. Files are chosen locally."),
+  drawerTool("whiteboard", "Save a straightened PNG with softer shadows from a whiteboard photo taken at an angle. Use it to share or file notes from a board. Visible board edges help. Faint marks can wash out. Files are chosen locally."),
+  drawerTool("takes", "Save the good takes from a short video as clips or timing notes. Use it when each keeper is marked with a thumbs-up held for a second. Brief gestures can be missed and clip edges are approximate. Files are chosen locally."),
+  drawerTool("trace", "Turn a photo into a coloring sheet saved as PNG or printable PDF. Use it for a coloring page from a favorite photo. Large, distinct shapes on a simple background work best. Files are chosen locally."),
+  drawerTool("erase", "Remove a small distraction from a photo and save a retouched PNG. Use it for a stray object or blemish. The model invents replacement pixels, so check textures and edges. To remove a whole background use cutout. Files are chosen locally."),
+  drawerTool("compare", "Compare two versions of a document and see what changed. Choose the earlier version or paste its text. Add the revision and select Compare versions. Files are chosen locally. To compare bids from different contractors use compare_estimates.", "Optional source text already in chat. Omit for private work."),
   drawerTool("client_check", "Find leftover client names before sending a proposal. Pick a proposal or paste the draft. Enter the intended recipient and choose Check names. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
   drawerTool("fit_thread", "Pick relevant messages for your next chat. Paste the conversation with speaker labels or choose a text file. Enter a question and character budget to rank the messages. Files are chosen locally.", "Optional source text already in chat. Omit for private work."),
   drawerTool("dumpling", "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Preview the dumpling acting out your expression. Files are chosen locally."),

@@ -17,7 +17,7 @@ Use the same name and links everywhere. Fit each field to its limit. Run `node -
 
 **Name** · ToolDrawer
 
-**Registry description** (92 of 100 characters, matches `server.json`) · Transcribe audio, read text aloud, redact PDFs, and remove image backgrounds on your device.
+**Registry description** (93 of 100 characters, matches `server.json`) · On-device AI tools for transcripts, voiceovers, audio, photos, PDFs, OCR, redaction and CSVs.
 
 **One-liner for the full server** (166 characters) · Voiceovers, transcripts, cleaner audio, background removal and redaction that run on your device. Works in Claude, ChatGPT, your browser and the terminal. No account.
 
