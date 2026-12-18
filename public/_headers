@@ -6,6 +6,11 @@
   Cross-Origin-Resource-Policy: cross-origin
   Access-Control-Allow-Origin: *
 
+/listing/*
+  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
+  Cross-Origin-Resource-Policy: cross-origin
+  Access-Control-Allow-Origin: *
+
 /examples/*
   Cache-Control: public, max-age=604800, stale-while-revalidate=2592000
   Cross-Origin-Resource-Policy: cross-origin
