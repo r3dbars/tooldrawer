@@ -1,4 +1,5 @@
 import { inputKeys, textExports, recovery, progressPanel, setProgressFill, flashDone as confirmAction, glyph as icon } from "../ui/components/controls.js";
+import { mp4AudioToAdts } from "./mp4-audio.js";
 import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/components/review.js";
 import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
@@ -50,7 +51,18 @@ async function decodeTo16kMono(arrayBuffer) {
   // Decode at the model rate, avoiding the extra device-rate buffer and
   // full-length offline render. The original Blob stays local for replay.
   const offline = new OfflineAudioContext(1, 1, TARGET_SR);
-  const decoded = await offline.decodeAudioData(arrayBuffer);
+  // decodeAudioData detaches its input, so keep the bytes for the fallback.
+  const copy = arrayBuffer.slice(0);
+  let decoded;
+  try {
+    decoded = await offline.decodeAudioData(arrayBuffer);
+  } catch (err) {
+    // WebKit refuses some camera videos (an iPhone .mov) but decodes their
+    // AAC track on its own.
+    const adts = mp4AudioToAdts(copy);
+    if (!adts) throw err;
+    decoded = await new OfflineAudioContext(1, 1, TARGET_SR).decodeAudioData(adts);
+  }
   return mixMono(decoded);
 }
 
