@@ -157,15 +157,6 @@ export const TARGETS = [
       "It is several times the first call of any other tool, so something is built on first search. Keep discovery " +
       "top1_rate and holdout_top1_rate unchanged.",
   },
-  {
-    id: "blur-faces-speed", tool: "blur-faces", kind: "speed",
-    check: "bench.blur-faces", metric: "repeat_ms", better: "lower", goal: 30,
-    score: bench("blur-faces"), heavy: true, minutes: 2,
-    scope: ["src/tools/face-tiles.js"],
-    notes: "Median time to find faces in the group photo with the model loaded. Tiled detection runs the detector once per " +
-      "tile plus once whole; the budget allows at most 100 ms. Fewer or smarter tiles must not lose a face: " +
-      "face_recall may not drop.",
-  },
   // ---------------------------------------------------------------- reliability
   {
     id: "chat-panels-ready", tool: null, kind: "reliability",
@@ -319,7 +310,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Run fn inside a heavy-job slot. Uses scripts/loop/slots.mjs when the checkout has it, else the
 // same mkdir protocol: a slot is the directory locks/slot-<n>; whoever creates it owns it.
-export async function withHeavySlot(owner, fn, { home = loopHome(), pollMs = 15000, timeoutMs = 3 * 3600e3, log = console.error,
+export async function withHeavySlot(owner, fn, { home = loopHome(), pollMs = 2000, timeoutMs = 3 * 3600e3, log = console.error,
   shared = true } = {}) {
   if (shared && existsSync(join(ROOT, "scripts/loop/slots.mjs"))) {
     const slots = await import(pathToFileURL(join(ROOT, "scripts/loop/slots.mjs")).href);

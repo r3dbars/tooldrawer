@@ -48,6 +48,10 @@ export const BUDGETS = [
     why: "In-process warm call times move up to 0.2 ms with machine load" },
   { check: "mcp-perf", metric: /^server\..*\.cold_ms$/, abs: 1.5, rel: 0.1, gate: "drift",
     why: "First-call times move up to 1.5 ms with machine load (mcp-perf --compare noise floor)" },
+  // Chat panel boot in a simulated host (headless Chrome, about 80 ms): over four runs of the same
+  // app code on Dec 18, each tool's ready time ranged by 19.5 ms at the median and 28 ms at p90.
+  { check: "mcp-perf", metric: /^app\..*_ms$/, abs: 30, rel: 0.1, gate: "drift",
+    why: "Panel boot times in a loaded headless Chrome move up to 30 ms run to run" },
   // Importing the Worker in a fresh process: 45 ms median, but two runs of one commit under load
   // were 15 ms apart. Recorded as context, too noisy to be a hill-climb target.
   { check: "mcp-perf", metric: "module_init.median_ms", rel: 0.5, gate: "drift", why: "Module init moves a third with machine load" },
