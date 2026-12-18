@@ -139,7 +139,7 @@ Every `$mcp_*` event also carries:
 
 A valid initialize response can issue a signed MCP session header. Clients that echo it within 30 minutes in the same edition produce `session_evidence = continued`. A transport session can span multiple user requests. Unrecognized, expired or missing handles fall back to `request`, which groups only messages from that one HTTP request. Session handling never gates tool access. The signed header is excluded from analytics. The random identifier inside it groups events. Distinct IDs count temporary groups. They cannot measure unique people. A client can omit or misstate its name.
 
-Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, retries, model latency and votes. Its ten charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). A chart can remain empty until an instrumented release and eligible traffic reach the project.
+Use the [outcomes and quality dashboard](https://us.posthog.com/project/817129/dashboard/2505563) to check demand, missing capabilities, failures and model latency. Its four charts use the [saved definitions](../scripts/outcomes-dashboard.mjs). Six more (search misses, votes, quality checks, return frequency, retries) are parked: they count detailed reports, which a person has to turn on, and a chart is published only while it has data ([Dashboards](#dashboards)).
 
 For an opted-in panel, join the server offer to the host result by random `call_id`. The first observed start for the same accepted tool can consume that binding once. A fresh panel starts with detailed call linking off; basic cards link their runs as in [Basic call link](#basic-call-link). Read Aloud can hold the current prefilled request’s random ID in memory for up to 30 minutes while you open the library to opt in and return to the unchanged draft. Only the first run after opt-in emits `td_host` with action `linked` and the same `call_id` and `run` as its start. This is evidence of a post-consent start. The panel never replays a pre-consent result or earlier actions. Editing the draft, changing voice, starting before opting in or revoking consent discards the pending link. An intervening switch, stale payload, cancellation, missing metadata or opt-out can also leave the call unlinked. In the report, `host_results` counts observed host results only. The handoff funnel’s `result` also includes validated late links, shown separately as `linked`. The link must match the first run in the visit, including its tool and run ID. The start and link must arrive within ten seconds of one another to allow for split batches. Conflicting evidence is excluded. Do not interpret missing links as abandonment. Within a visit, use `run` for one attempt, `workflow` for later steps and `retry_of` for an explicit retry after failure. A restored Voice take links subsequent exports to the original generation where possible. The report drops ambiguous joins. Separate a host acknowledgment from a file persisted to disk or a result read by an agent.
 
@@ -943,19 +943,31 @@ For a daily review, count distinct observed starts by release, tool, surface, so
 The scripts below define every chart offline. Running one prints its definitions. [posthog-publish.mjs](../scripts/posthog-publish.mjs) saves them all:
 
 * `node scripts/posthog-publish.mjs` lists each dashboard and its charts with no network.
-* `POSTHOG_PERSONAL_API_KEY="$(security find-generic-password -s posthog-personal-api-key -w)" node scripts/posthog-publish.mjs --check` runs every query against project 817129 and reports which charts would be created or updated and which have data. It writes nothing.
+* `POSTHOG_PERSONAL_API_KEY="$(security find-generic-password -s posthog-personal-api-key -w)" node scripts/posthog-publish.mjs --check` runs every query against project 817129 over the chart's own window and reports which charts would be created or updated, and why (`[query]`, `[description]`, `[dashboards]`). It writes nothing. For each chart it prints the non-zero points or rows and, for a trend, the events behind it (the same series counted with `math: total`): `with data`, `N events, all 0` (a p90 or sum over events that all read 0, which is data) or `empty` (no events at all). The last line counts them.
 * The same with `--apply` creates or updates each chart and dashboard by name, attaches it to its dashboards without removing others, and orders the top dashboard. A second run reports every chart unchanged. Nothing is deleted. A chart whose query fails is skipped.
+* `--apply --prune` also takes parked charts off the five managed dashboards. The insight stays saved, and dashboards the publisher does not manage keep it.
 
-The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones. An empty chart before launch is expected.
+The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones.
+
+**No dead charts.** Every published chart must show production data. A chart whose query cannot return any today is **parked**: its definition stays in the script with `park(def, reason)` from [posthog-scope.mjs](../scripts/posthog-scope.mjs), the publisher skips it, and `--check` prints it with its reason and whether a saved copy still sits on a dashboard. Restore it by removing `park(...)` once `--check` shows its events. Parked charts:
+
+| Parked chart | Reason |
+| --- | --- |
+| Text to Speech, Speech to Text and Audio Enhancer controls; Website actions; Controls used; Controls · Most used per tool; Outcomes · Unmet search intent, Result feedback, Unhelpful feedback by tool, Quality check issues, Return frequency, Retries by tool | Detailed (opt-in) events only (`td_audio_control`, `td_action_taken`, `td_control`, `td_feedback`, `td_quality`, `return_band`, `retry`). |
+| MCP · Audio Enhancer calls | Server events need no opt-in. Restore when `--check` shows calls. |
+| MCP · Processing time | `$mcp_duration_ms` reads 0 ([Worker clock](#worker-clock)). |
+| Voice · Recovery clues | Regenerated and restored takes are detailed only. Restore when `--check` shows data. |
+
+Two charts were fixed instead: **Transcription seconds** sums `audio_s` (basic) instead of `processed_s` (detailed only), and **Text to Speech longest gap p90 by client** says that 0 means no gap.
 
 Every chart, table, export and offline report excludes test traffic through one definition, [posthog-scope.mjs](../scripts/posthog-scope.mjs): `release = local`, any `audit_release`, `debug = true` and the historical QA windows, for every tool. `tests/test-traffic-scope.test.mjs` fails if a script writes its own copy.
 
 | Script | What it defines |
 | --- | --- |
 | `node scripts/people-dashboard.mjs` | The top dashboard, [ToolDrawer — what people do](https://us.posthog.com/project/817129/dashboard/2524164): two new tables (runs started, finished and failed by tool; MCP calls by client and tool) plus nine charts shared with the dashboards below. |
-| `node scripts/telemetry-dashboard.mjs` | 35 product trend tiles. New since this change: errors by stage, reason and host app; model load failures; model fallbacks by GPU vendor; panel handshakes; panel mode; controls used; time to first value p50 and p90 by tool, client and device class; Text to Speech first sound and first words ready p50 and p90 by client; gaps per streamed run; longest gap p90 by client. |
-| `node scripts/mcp-dashboard.mjs` | 21 MCP tiles, adding errors by reason and outcome categories. |
-| `node scripts/app-health.mjs` | 19 HogQL tables: 6 health, 7 diagnostics and 6 time-to-first-value. |
+| `node scripts/telemetry-dashboard.mjs` | 35 product trend tiles, 30 published and 5 parked. New since this change: errors by stage, reason and host app; model load failures; model fallbacks by GPU vendor; panel handshakes; panel mode; controls used; time to first value p50 and p90 by tool, client and device class; Text to Speech first sound and first words ready p50 and p90 by client; gaps per streamed run; longest gap p90 by client. |
+| `node scripts/mcp-dashboard.mjs` | 21 MCP tiles, adding errors by reason and outcome categories; 19 published and 2 parked. |
+| `node scripts/app-health.mjs` | 19 HogQL tables: 6 health, 7 diagnostics (one parked) and 6 time-to-first-value. |
 
 The diagnostics tables (last 7 or 30 days):
 
@@ -965,9 +977,9 @@ The diagnostics tables (last 7 or 30 days):
 | Models · Loading stages by engine and host app | Outcomes | Model × backend × host app: reports and p50/p95 ms per stage, load p50/p95, cache hits, failures, fallbacks, cancels |
 | Models · GPU to CPU fallback by GPU vendor and platform | Outcomes | GPU loads, fallbacks, fallback percent, GPU and CPU ready |
 | Panels · Host handshake and mode by host app | MCP | Mounts, handshakes, ok, failed, timed out, ok percent, handshake p50/p95, mode counts |
-| Controls · Most used per tool | Usage | Tool × control × surface: uses, views, runs |
+| Controls · Most used per tool (parked) | Usage | Tool × control × surface: uses, views, runs |
 | MCP · Call errors by reason and argument size | MCP | Tool × code × outcome category × largest argument band |
-| MCP · Latency and error rate by tool | MCP | Calls, errors, error percent, p50 and p95 ms |
+| MCP · Latency and error rate by tool | MCP | Calls, errors, error percent, p50 and p95 handler ms. Handler ms reads 0 for calls that wait on no I/O ([Worker clock](#worker-clock)) |
 
 The time-to-first-value tables are: by tool and stage; by client (host app × input kind); by device class (device class × platform × backend); Text to Speech time to first words by client; gaps while streaming; and the longest gap distribution. Each shows inputs, p50 and p90, warm p50, cold p50 and p90, and cold-from-cache counts where they apply. The baseline figures above are in their descriptions.
 
