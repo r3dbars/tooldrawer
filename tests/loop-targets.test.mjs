@@ -134,6 +134,9 @@ test("targetProgress: improved only past the run-to-run spread, else the budget"
   assert.equal(p.delta, -16);
   assert.equal(p.noise, 6);
   assert.equal(p.headroom_after, 1 / 31);
+  // A timing must also beat its budget (10% for ms), even when both sides repeat closely.
+  assert.equal(targetProgress(target, [at(100), at(100.2)], [at(93), at(93.5)]).verdict, "unchanged");
+  assert.equal(targetProgress(target, [at(100), at(100.2)], [at(85), at(85.5)]).verdict, "improved");
   // One run each side: the budget tolerance (10% for ms) decides.
   assert.equal(targetProgress(target, [at(100)], [at(95)]).verdict, "unchanged");
   assert.equal(targetProgress(target, [at(100)], [at(80)]).verdict, "improved");

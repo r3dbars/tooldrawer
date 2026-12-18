@@ -299,8 +299,10 @@ export function rankTargets(scores, { targets = TARGETS, budgets = BUDGETS, erro
 
 // Did one target move between two commits? `score compare` says whether anything regressed; this
 // says whether the target itself improved. The noise is the larger run-to-run spread of the two
-// sides (max - min over repeats). With a single run on both sides it falls back to the budget
-// tolerance `score compare` uses, so run timing targets at least twice on each side.
+// sides (max - min over repeats), or the budget tolerance `score compare` uses when neither side
+// repeats. Timings also drift between sessions by more than they spread within one (the first
+// find_tool search: 0.2 and 1.5 ms spreads, 12.7 and 10.7 ms medians on the same code), so a
+// timing must also beat its budget.
 export function targetProgress(target, base, head, { budgets = BUDGETS } = {}) {
   const side = scores => {
     const recs = targetScores(target, scores);
@@ -313,7 +315,9 @@ export function targetProgress(target, base, head, { budgets = BUDGETS } = {}) {
   const gain = target.better === "higher" ? delta : -delta;
   const spreads = [b.spread, h.spread].filter(x => x != null);
   const budget = budgetFor(b.recs[0], budgets);
-  const noise = spreads.length ? Math.max(...spreads) : budgetTolerance(budget, b.value);
+  const tolerance = budgetTolerance(budget, b.value);
+  const timing = b.recs[0]?.unit === "ms";
+  const noise = spreads.length ? Math.max(...spreads, timing ? tolerance : 0) : tolerance;
   const verdict = gain > noise ? "improved" : gain < -noise ? "worse" : "unchanged";
   return { id: target.id, base: b.value, head: h.value, delta, noise, verdict,
     headroom_before: headroom(target, b.value), headroom_after: headroom(target, h.value) };

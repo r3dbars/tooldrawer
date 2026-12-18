@@ -337,7 +337,7 @@ Ranking uses the median of the clean records for each target at the commit:
 - **Order.** Failing thresholds first, then by headroom, then the rest.
 - **Spread.** `max - min` over repeats at the commit. It is marked `noisy` when it is larger than the change `npm run score -- compare` tolerates for that key, because a fix could not be told from noise.
 
-`score compare` decides keep or revert: nothing regressed and nothing went missing. It cannot say whether the target itself got better. Some budgets are wide on purpose: Blur Faces may take up to 100 ms more per photo, so a 44 ms to 30 ms speedup compares as `unchanged`. `targetProgress(target, base, head)` (and `--base <sha>`) calls a target `improved` when its median moved toward the goal by more than the larger run-to-run spread of the two sides. With one run on each side it uses the compare budget instead, so measure timing targets at least twice on each side (`--repeat 2`). A fix counts when compare keeps it and its target is `improved`.
+`score compare` decides keep or revert: nothing regressed and nothing went missing. It cannot say whether the target itself got better. Some budgets are wide on purpose: Blur Faces may take up to 100 ms more per photo, so a 44 ms to 30 ms speedup compares as `unchanged`. `targetProgress(target, base, head)` (and `--base <sha>`) calls a target `improved` when its median moved toward the goal by more than the larger run-to-run spread of the two sides. With one run on each side it uses the compare budget instead. A timing must beat both, because it drifts between sessions more than it spreads within one: the first `find_tool` search was 12.7 and 10.7 ms on the same code in two sessions, with spreads of 0.2 and 1.5 ms. A fix counts when compare keeps it and its target is `improved`.
 
 Choosing targets:
 
@@ -358,26 +358,31 @@ Noise found by measuring twice on one commit:
 
 `npm run score -- compare` fails on any key that regressed, and a run of `mcp-perf` or `bench:models` writes many timing keys besides the target's. On a loaded machine, compare with at least two runs on each side, so the tolerance reflects their spread. With one run per side, two runs of the same app code failed on 30 timing keys. With two per side and the budgets above, the same comparison keeps. Machine load drifts between sessions, so measure the base and the head in the same session.
 
-Baseline, measured December 18, 2026 on `origin/dev` at `0bcc62cc` and again at this change's `ee898ea8` (same app code), two runs each, on the shared Apple M5 Max. Every value below was identical in all four runs except the first `find_tool` search (12.0 and 11.6 ms medians, spread 1.3 ms). Both commits' scores are in the score store.
+Baseline, measured December 18, 2026 on `origin/dev` at `a79b8052` and on this change's `1b28371f` (same app code), two runs each, on the shared Apple M5 Max. Every value below was identical in all four runs, except the first `find_tool` search (12.7 and 10.7 ms medians in two sessions). Both commits' scores are in the score store.
 
 | # | Target | Tool | Kind | Metric | Value | Goal | Headroom |
 | ---: | --- | --- | --- | --- | ---: | ---: | ---: |
-| 1 | `transcribe-hard-wer` | transcribe | quality | `bench.transcribe-hard` `wer_hard` | 0.75 | 0.35 | 53% |
-| 2 | `find-tool-first-query` | find_tool | speed | `mcp-perf` `server.mcp.call_query.median_cold_ms` | 12.0 ms | 6 ms | 50% |
-| 3 | `receipts-small-f1` | missing-receipts | quality | `bench.missing-receipts` `cell_f1.small` | 0.522 | 0.9 | 42% |
-| 4 | `caption-word-timing` | caption | quality | `bench.caption` `word_mean_ms.clean` | 171 ms | 100 ms | 42% |
-| 5 | `cutout-discovery-holdout` | cutout | quality | `discovery` `holdout_top1_rate` | 0.7 | 0.9 | 22% |
-| 6 | `youtube-discovery` | youtube | quality | `discovery` `top1_rate` | 0.7 | 0.9 | 22% |
-| 7 | `chat-panel-bytes` | app | size | `mcp-perf` `server.mcp.resources_read.gzip_bytes` | 245,323 | 200,000 | 18% |
-| 8 | `voice-page-bytes` | voice | size | `page-bytes` `first_load_gzip_bytes` | 110,135 | 90,000 | 18% |
-| 9 | `blur-faces-recall` | blur-faces | quality | `bench.blur-faces` `face_recall` | 0.818 | 1 | 18% |
-| 10 | `transcribe-page-bytes` | transcribe | size | `page-bytes` `first_load_gzip_bytes` | 101,905 | 85,000 | 17% |
-| 11 | `spreadsheet-dense-f1` | spreadsheet | quality | `bench.spreadsheet` `cell_f1.dense` | 0.835 | 0.95 | 12% |
-| 12 | `translate-hard-chrf` | translate-subtitles | quality | `bench.translate-subtitles` `chrf.hard` | 75.5 | 85 | 11% |
-| 13 | `chat-panels-ready` | app | reliability | `mcp-perf` `app.app.1x.not_ready` | 0 | 0 | guard |
-| 14 | `translate-empty-cues` | translate-subtitles | reliability | `bench.translate-subtitles` `empty_cues` | 0 | 0 | guard |
+| 1 | `screenshot-related-top1` | find-screenshot | quality | `bench.find-screenshot` `top1_related.crowded-dark` | 0.4 | 0.9 | 56% |
+| 2 | `transcribe-hard-wer` | transcribe | quality | `bench.transcribe-hard` `wer_hard` | 0.75 | 0.35 | 53% |
+| 3 | `find-tool-first-query` | find_tool | speed | `mcp-perf` `server.mcp.call_query.median_cold_ms` | 12.7 ms | 6 ms | 53% |
+| 4 | `receipts-small-f1` | missing-receipts | quality | `bench.missing-receipts` `cell_f1.small` | 0.522 | 0.9 | 42% |
+| 5 | `caption-word-timing` | caption | quality | `bench.caption` `word_mean_ms.clean` | 171 ms | 100 ms | 42% |
+| 6 | `contacts-messy-f1` | clean-contacts | quality | `bench.clean-contacts` `pair_f1.messy` | 0.556 | 0.9 | 38% |
+| 7 | `speaker-similar-voices` | speaker-turns | quality | `bench.speaker-turns` `speaker_accuracy.similar-voices-10db` | 0.695 | 0.9 | 23% |
+| 8 | `cutout-discovery-holdout` | cutout | quality | `discovery` `holdout_top1_rate` | 0.7 | 0.9 | 22% |
+| 9 | `youtube-discovery` | youtube | quality | `discovery` `top1_rate` | 0.7 | 0.9 | 22% |
+| 10 | `voice-page-bytes` | voice | size | `page-bytes` `first_load_gzip_bytes` | 111,224 | 90,000 | 19% |
+| 11 | `chat-panel-bytes` | app | size | `mcp-perf` `server.mcp.resources_read.gzip_bytes` | 246,886 | 200,000 | 19% |
+| 12 | `blur-faces-recall` | blur-faces | quality | `bench.blur-faces` `face_recall` | 0.818 | 1 | 18% |
+| 13 | `transcribe-page-bytes` | transcribe | size | `page-bytes` `first_load_gzip_bytes` | 102,995 | 85,000 | 17% |
+| 14 | `spreadsheet-dense-f1` | spreadsheet | quality | `bench.spreadsheet` `cell_f1.dense` | 0.835 | 0.95 | 12% |
+| 15 | `translate-hard-chrf` | translate-subtitles | quality | `bench.translate-subtitles` `chrf.hard` | 75.5 | 85 | 11% |
+| 16 | `chat-panels-ready` | app | reliability | `mcp-perf` `app.app.1x.not_ready` | 0 | 0 | guard |
+| 17 | `translate-empty-cues` | translate-subtitles | reliability | `bench.translate-subtitles` `empty_cues` | 0 | 0 | guard |
 
-A full `--measure` takes about 7 minutes of heavy-job slot time per repeat on this machine, plus about 30 seconds for the cheap targets.
+A full `--measure` takes about 3 minutes of heavy-job slot time per repeat on this machine, plus about 20 seconds for the cheap targets. Waiting for a free slot is often longer.
+
+The score store holds every record saved for a commit, including other gates' runs. A compare of two stored commits can fail on a gate only one side ran, such as `check-fast`. Compare the records the target commands wrote on both sides.
 
 ## Rules
 
