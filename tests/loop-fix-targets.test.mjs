@@ -243,6 +243,13 @@ test("a target move under the minimum gain is not evidence, however steady", () 
   assert.deepEqual(r.target.rows.map(x => [x.delta, x.noise, x.improved]), [[-1, 0, false]]);
   const just = run(setup(), fakeDeps({ panel: String(100000 * (1 - MIN_TARGET_GAIN)) }), { repeat: 3, target: TARGET });
   assert.equal(just.verdict, "keep", just.reason);
+  // A fixer's real 0.37% build change on the chat panel clears the default floor; --min-gain raises it.
+  assert.equal(run(setup(), fakeDeps({ panel: "99630" }), { repeat: 3, target: TARGET }).verdict, "keep");
+  const strict = run(setup(), fakeDeps({ panel: "99630" }), { repeat: 3, target: TARGET, minGain: 0.01 });
+  assert.equal(strict.verdict, "revert");
+  assert.match(strict.reason, /beyond noise and 1%/);
+  assert.equal(parseArgs(["x", "--min-gain", "0.01"]).minGain, 0.01);
+  assert.throws(() => run(setup(), fakeDeps(), { minGain: 2 }), /--min-gain must be a fraction/);
 });
 
 test("--budgets passes a budgets file to score compare", () => {

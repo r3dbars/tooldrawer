@@ -6,7 +6,7 @@
 //   npm run loop:fix -- <finding-id> [--base origin/dev] [--brief file] [--repro "npm run ..."]
 //     [--score "<command>"]... [--port 9116] [--model claude-opus-5-5] [--max-turns 60]
 //     [--timeout-min 40] [--step-timeout-min 30] [--repeat 1] [--target <check>/<metric>] [--max-budget-usd 25]
-//     [--agent-cmd <executable>] [--protect <path>]... [--budgets file.mjs] [--no-pr] [--no-slot] [--json]
+//     [--agent-cmd <executable>] [--protect <path>]... [--budgets file.mjs] [--min-gain 0.002] [--no-pr] [--no-slot] [--json]
 //
 // Exit codes: 0 keep (pull request opened, or --no-pr), 1 revert (a gate failed; no pull request),
 // 2 broken (a step could not run), 3 interrupted (a signal or a crash; see below). On revert or
@@ -253,12 +253,13 @@ const readLog = file => { try { return readFileSync(file, "utf8"); } catch { ret
 // target score only, a move the better way counts when it clears the noise measured between
 // repeats on both sides (SPREAD_K robust deviations of the difference, as compare uses). It needs
 // at least two repeats a side; with one, only compare's own "improved" counts.
-// A no-op comment can move a bundle by a byte, so the target must also gain at least this share
-// of its base value.
-export const MIN_TARGET_GAIN = 0.01;
+// A no-op comment moved the chat panel by 1 byte in 245 KB, steady across repeats, so the target
+// must also gain at least this share of its base value. A fixer's build change cut the same panel
+// by 918 bytes (0.37%), deterministic: real, so the floor sits well below that. --min-gain sets it.
+export const MIN_TARGET_GAIN = 0.002;
 // target: "<check>/<metric>". compareRows: score compare's rows, whose own "improved" also counts.
 // Returns the target's rows: { key, base, head, delta, noise, n_base, n_head, improved }.
-export function targetMoves(baseRecords, headRecords, target, compareRows = []) {
+export function targetMoves(baseRecords, headRecords, target, compareRows = [], minGain = MIN_TARGET_GAIN) {
   const [check, metric] = splitTarget(target);
   const B = groupScores(baseRecords), H = groupScores(headRecords);
   const out = [];
@@ -271,7 +272,7 @@ export function targetMoves(baseRecords, headRecords, target, compareRows = []) 
     const noise = enough ? SPREAD_K * Math.hypot(b.sigma, h.sigma) : null;
     const eps = 1e-9 * Math.max(1, Math.abs(b.median), Math.abs(h.median));
     const better = h.better === "higher" ? delta > 0 : h.better === "lower" ? delta < 0 : false;
-    const big = Math.abs(delta) >= MIN_TARGET_GAIN * Math.abs(b.median) - eps;
+    const big = Math.abs(delta) >= minGain * Math.abs(b.median) - eps;
     const compared = compareRows.find(r => r.key === key)?.status === "improved";
     out.push({ key, base: b.median, head: h.median, delta, noise, n_base: b.values.length, n_head: h.values.length,
       improved: better && big && (compared || (enough && Math.abs(delta) > noise + eps)) });
@@ -321,7 +322,8 @@ const stampOf = now => now.toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/,
 export function runFix(opts, deps = defaultDeps()) {
   const { id, root = REPO, base: baseRef = "origin/" + PR_BASE, ledger = ledgerPath(), home = loopHome(), port = process.env.QA_PORT || "9116",
     model = DEFAULT_MODEL, maxTurns = 60, timeoutMin = 40, stepTimeoutMin = 30, maxBudgetUsd = 25, agentCmd, pr = true,
-    slot = true, protect = [], autoRun = process.env.LOOP_AUTO_RUN, extraScores = [], repeat = 1, target, budgets, now = new Date(), log: say = () => {} } = opts;
+    slot = true, protect = [], autoRun = process.env.LOOP_AUTO_RUN, extraScores = [], repeat = 1, target, budgets, minGain = MIN_TARGET_GAIN,
+    now = new Date(), log: say = () => {} } = opts;
   if (!LABEL.test(id || "")) throw Error("Expected a finding id");
   const entryOf = readLedger(ledger).get(id);
   if (!entryOf) throw Error(`No ledger entry for ${id}. Run npm run loop:triage first.`);
@@ -336,6 +338,7 @@ export function runFix(opts, deps = defaultDeps()) {
   if (!/^\d{4,5}$/.test(String(port))) throw Error("--port must be a number");
   if (!(Number.isInteger(repeat) && repeat >= 1 && repeat <= 9)) throw Error("--repeat must be a whole number from 1 to 9");
   if (target) splitTarget(target);
+  if (!(minGain >= 0 && minGain < 1)) throw Error("--min-gain must be a fraction from 0 to 1, such as 0.002");
   const repro = reproRaw ? reproRaw.replaceAll("{port}", String(port)) : null;
   const scores = [...DEFAULT_SCORES, ...extraScores];
 
@@ -514,7 +517,7 @@ export function runFix(opts, deps = defaultDeps()) {
   summary.compare = { verdict: c.json.verdict, counts: c.json.counts, rows: c.json.rows };
   say(`score compare: ${c.json.verdict} ${JSON.stringify(c.json.counts)}`);
   if (target) {
-    try { summary.target = { score: target, rows: targetMoves(readRecords(files.base), readRecords(files.head), target, c.json.rows) }; }
+    try { summary.target = { score: target, rows: targetMoves(readRecords(files.base), readRecords(files.head), target, c.json.rows, minGain) }; }
     catch (e) { return broken("compare", "could not read the target's scores: " + e.message); }
     if (!summary.target.rows.length) return broken("compare", `no score for --target ${target} on both sides`);
     say(`target ${target}: ` + summary.target.rows.map(r => `${num(r.base)} -> ${num(r.head)}${r.noise === null ? "" : " (noise " + num(r.noise) + ")"}${r.improved ? " improved" : ""}`).join("; "));
@@ -528,7 +531,7 @@ export function runFix(opts, deps = defaultDeps()) {
     : target ? summary.target.rows.filter(r => r.improved).map(r => r.key)
       : c.json.rows.filter(r => r.status === "improved" && !(r.unit === "ms" && Math.min(r.n_base, r.n_head) < 2)).map(r => r.key);
   summary.evidence = evidence.slice(0, 20);
-  if (!evidence.length) return revert("improvement", "nothing measurably improved: " + (target ? `the target ${target} did not move the better way beyond noise and ${MIN_TARGET_GAIN * 100}%`
+  if (!evidence.length) return revert("improvement", "nothing measurably improved: " + (target ? `the target ${target} did not move the better way beyond noise and ${+(minGain * 100).toFixed(3)}%`
     : "no score moved the better way beyond its budget (timings measured once a side do not count)") + (repro ? ", and the repro passed on the base too" : ""));
 
   // 8. Keep: push and open a pull request for the owner. Never merge.
@@ -622,6 +625,7 @@ export function parseArgs(argv) {
     else if (a === "--repeat") o.repeat = Number(val(++i, a));
     else if (a === "--target") o.target = val(++i, a);
     else if (a === "--budgets") o.budgets = resolve(val(++i, a));
+    else if (a === "--min-gain") o.minGain = Number(val(++i, a));
     else if (a === "--max-budget-usd") o.maxBudgetUsd = Number(val(++i, a));
     else if (a === "--agent-cmd") o.agentCmd = resolve(val(++i, a));
     else if (a.startsWith("--")) throw Error("Unknown option " + a);
