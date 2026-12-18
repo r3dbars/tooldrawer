@@ -23,7 +23,7 @@ const ALL_CALLS = new Set(full.map(t => t.name));
 const sentences = text => text.split(/(?<=[.?]) (?=[A-Z])/);
 const siblings = text => [...text.matchAll(/\buse ([a-z_]+)\b/g)].map(m => m[1]).filter(name => ALL_CALLS.has(name));
 const STOP = new Set(("a an the and or of to in on for with by as at is are be it its this that from into your you " +
-  "their them one each any all only then there more can use call user panel opens chooses choose processed device " +
+  "their them one each any all only then there more can use call user panel interactive opens chooses choose processed device " +
   "files file save").split(" "));
 const purposeWords = text => new Set(sentences(text)[0].toLowerCase().match(/[a-z][a-z_]+/g).filter(w => !STOP.has(w)));
 const overlap = (a, b) => {
@@ -109,7 +109,7 @@ for (const [path, tools] of editions) {
         assert.match(d, /server looks up captions only after the user/, "youtube_transcript must say when the server fetches");
         continue;
       }
-      assert.match(d, /(processed|generated) on the device/, `${tool.name} must say where the work runs`);
+      assert.match(d, /(processed|generated)( and kept)? on the device/, `${tool.name} must say where the work runs`);
       if (Object.keys(tool.inputSchema.properties).length === 0) {
         assert.match(d, /Call with \{\}/, `${tool.name} takes no arguments and must say to call with {}`);
       }

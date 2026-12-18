@@ -76,7 +76,7 @@ export const NEAR_SIBLINGS = [
 const STOP = new Set((
   "a an the and or of to in on for with by as at is are be been it its this that these those from into your you " +
   "their them they one each any all only then there more can cannot may might use used call calls called user users " +
-  "person panel panels opens open opened chooses choose chosen pick picks processed processing device devices files " +
+  "person panel panels interactive opens open opened chooses choose chosen pick picks processed processing device devices files " +
   "file save saves saved run runs ran local locally here so if when not no do does than also just which what who how " +
   "about before after until while within without per own such like other another same new copy copies get gets returns " +
   "return link web weburl tool tools tooldrawer server chat"
@@ -125,7 +125,7 @@ const CAVEAT = /\b(can (?:be )?(?:miss|missed|hide|change|merge|wash|switch|disa
 const IN_PLACE = /\b(mute[sd]?|bleeps?|erase[sd]?|brush(?:es)? away|paint(?:s)? over|delete[sd]?|overwrite[sd]?|replac(?:e|es|ed|ing)|swap(?:s|ped)?|redact(?:s|ed)?|blur(?:s|red)?|mask(?:s|ed)?|cover(?:s|ed)?|trim(?:s|med)?|cut(?:s)?|remov(?:e|es|ed|ing))\b/i;
 const RECONCILED = /\b(originals? (?:file |recording |photo )?never changes?|processes nothing|original(?:s)? (?:file |files |recording |photo |image )?(?:is |are |stays? |remains? )?(?:never |not )?(?:changed|unchanged|untouched|kept)|never (?:changes|edits|touches) the original|(?:the )?call (?:itself )?(?:changes|edits|writes|deletes|processes|saves) nothing|changes no file|edits no file|(?:saves?|exports?|downloads?) (?:a |an )?(?:new|separate|edited|flattened|masked|cleaned)?\s?cop(?:y|ies)|as a new file|into a new file)\b/i;
 const DATA_FLOW = /\b(downloads? only when|saves? or sends|saved or sent|reach(?:es)? (?:chat|the (?:\w+ )?server)|(?:never|not) uploaded|nothing else is sent|no network|makes no network|leaves? (?:the|this) (?:device|machine|computer)|sends? (?:it|them) to chat|only if the user sends|server looks? up)/i;
-const DESTINATION = /\b(stays? on the device|until the user saves|stay there until saved|where (?:the )?results? stays?|reach(?:es)? chat|to chat|in the panel|stays? in the panel|writes?\b|beside the input|downloads?\b|as text\b|returns? (?:text|the|a|matching|path|redactedText|format))/i;
+const DESTINATION = /\b(stays? on the device|until the user saves|stay there until saved|where (?:the )?results? stays?|kept on the device|reach(?:es)? chat|to chat|in the panel|stays? in the panel|writes?\b|beside the input|downloads?\b|as text\b|returns? (?:text|the|a|matching|path|redactedText|format))/i;
 const RESULT = /\b(WAV|MP3|PNG|JPE?G|WebP|GIF|PDF|CSV|TXT|SRT|WebVTT|VTT|JSON|Markdown|transcript|text|subtitles?|captions?|report|list|heatmap|clips?|excerpt|cutout|copy|copies|rows|table|themes?|groups?|ranking|matches|results?|sheet|sticker|audio|images?|voiceover|chapters|timing|cues|summary|link|metadata|dimensions|file path|path|bytes)\b/i;
 const INPUT = /\b(photo|photos|image|images|picture|recording|recordings|audio|video|videos|PDF|PDFs|scan|scans|scanned|file|files|screenshot|screenshots|CSV|text|script|document|documents|draft|notes|subtitle|subtitles|video link|YouTube|link|URL|query|tool_id|conversation|receipts|forms?|bids|quotes|estimates|selfie|board|microphone|replies|contacts|list)\b/i;
 const FORMAT_OR_LIMIT = /\b(up to|at most|\d[\d,.]*|CSV|PDF|PNG|JPE?G|WebP|WAV|SRT|WebVTT|TXT|Markdown|English|Spanish|fillable|unlocked|one|whole|two|short|long|single)\b/i;
