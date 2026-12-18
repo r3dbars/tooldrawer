@@ -912,6 +912,22 @@ const CHALLENGE_HEADERS = new Headers({
 });
 const CHALLENGE_200_INIT = Object.freeze({ status: 200, headers: CHALLENGE_HEADERS });
 const CHALLENGE_404_INIT = Object.freeze({ status: 404, headers: CHALLENGE_HEADERS });
+const GLAMA_CLAIM_HEADERS = new Headers({
+  "content-type": "application/json; charset=utf-8",
+  "cache-control": "no-store",
+});
+
+// Glama shows the exact claim JSON for a remote connector. Serve it only when it parses.
+function glamaClaimBody(env) {
+  const raw = typeof env?.GLAMA_CONNECTOR_CLAIM === "string" ? env.GLAMA_CONNECTOR_CLAIM.trim() : "";
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? JSON.stringify(parsed) : null;
+  } catch {
+    return null;
+  }
+}
 const HOME_TOOL = Object.freeze({ id: "home" });
 
 function stringifyRpcId(id) {
@@ -1705,6 +1721,12 @@ async function route(request, env, ctx) {
 
         case "/pro":
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/pro", renderProPage), HTML_CACHE_300_INIT);
+
+        case "/.well-known/glama.json": {
+          const body = glamaClaimBody(env);
+          if (body === null) return new Response(isHead ? null : "Not Found", CHALLENGE_404_INIT);
+          return new Response(isHead ? null : body, { status: 200, headers: GLAMA_CLAIM_HEADERS });
+        }
 
         case "/support":
           return new Response(isHead ? null : getStaticPageHtmlBytes(site, "/support", renderSupportPage), HTML_CACHE_300_INIT);
