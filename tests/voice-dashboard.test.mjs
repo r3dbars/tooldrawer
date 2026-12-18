@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { QA_WINDOWS, outsideQa, qaWindow, voiceDashboard } from "../scripts/voice-dashboard.mjs";
 import { eventSchema } from "../src/worker/observability.js";
+import { ADOPTION_SQL, NOT_DEBUG_SQL } from "../scripts/posthog-scope.mjs";
 
 const script = fileURLToPath(new URL("../scripts/voice-dashboard.mjs", import.meta.url));
 const cli = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
@@ -46,7 +47,7 @@ test("every chart says what it counts and where its denominator stops", () => {
     denominators.breakdownFilter, "blocked runs and their denominators need the same groups");
 });
 
-test("every series is a Voice event with schema actions and excludes local, audit and QA traffic", () => {
+test("every series is a Voice event with schema actions and excludes local, audit, debug and QA traffic", () => {
   const d = voiceDashboard();
   const qa = outsideQa(QA_WINDOWS);
   const covered = new Set();
@@ -57,9 +58,10 @@ test("every series is a Voice event with schema actions and excludes local, audi
       const event = s.event.replace(/^td_/, "");
       const actions = eventSchema.actions[event];
       assert.ok(actions, name + " " + s.event);
-      const [release, audit, window, tool, ...rest] = s.properties;
+      const [release, audit, debug, window, tool, ...rest] = s.properties;
       assert.deepEqual(release, { type: "event", key: "release", value: "local", operator: "is_not" });
       assert.deepEqual(audit, { type: "event", key: "audit_release", operator: "is_not_set" });
+      assert.deepEqual(debug, { type: "hogql", key: NOT_DEBUG_SQL });
       assert.deepEqual(window, { type: "hogql", key: qa });
       assert.deepEqual(tool, { type: "event", key: "tool", value: "voice", operator: "exact" });
       for (const f of rest) {
@@ -104,8 +106,8 @@ test("the recovery table orders the last start after the last block with the sam
   const query = sql(voiceDashboard());
   for (const part of [
     "event = 'td_playback' AND properties.tool = 'voice'",
-    "properties.release != 'local' AND properties.audit_release IS NULL AND properties.run IS NOT NULL",
-    "timestamp >= now() - INTERVAL 30 DAY AND " + outsideQa(QA_WINDOWS),
+    ADOPTION_SQL + " AND properties.run IS NOT NULL",
+    "timestamp >= now() - INTERVAL 30 DAY",
     "maxIf(timestamp, properties.action = 'started') > maxIf(timestamp, properties.action = 'blocked')",
     "HAVING countIf(properties.action = 'blocked') > 0",
     "count() AS runs",
@@ -130,7 +132,7 @@ test("added QA windows are checked before they reach HogQL", () => {
   const d = voiceDashboard({ qaWindows: [added] });
   const qa = outsideQa([...QA_WINDOWS, added]);
   assert.equal(d.exclusions.qa_windows.length, QA_WINDOWS.length + 1);
-  assert.ok(trends(d).every((i) => i.query.series.every((s) => s.properties[2].key === qa)));
+  assert.ok(trends(d).every((i) => i.query.series.every((s) => s.properties[3].key === qa)));
   assert.ok(sql(d).includes(qa));
   assert.ok(excluded(qa, "2026-12-15T10:10:00Z"));
   assert.throws(() => voiceDashboard({ qaWindows: [{ from: "2026-12-15T10:00:00Z", to: "soon" }] }), /UTC seconds/);

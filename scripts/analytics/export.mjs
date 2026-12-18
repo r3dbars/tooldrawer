@@ -1,6 +1,6 @@
 // Generate a narrow HogQL projection. Exclude free-form properties and person data.
 // Fetch one more row than the scorer accepts so a full window can't be silently cut.
-import { outsideQa, QA_WINDOWS } from "../voice-dashboard.mjs";
+import { ADOPTION_SQL } from "../posthog-scope.mjs";
 import { MAX_EVENTS } from "./handoffs.mjs";
 import { eventSchema } from "../../src/worker/observability.js";
 import { isDiagnostic } from "./diagnostic-events.mjs";
@@ -12,6 +12,9 @@ const keys = [
   "browser", "problem", "model", "backend", "warm", "cache", "fallback", "retry", "edited", "regenerated",
   "silent", "check", "items", "issues", "experiment", "variant", "return_band", "processed_s", "audio_s",
   "hidden", "heap_pct", "long_tasks", "transfer_kb", "mirror_fallback", "compact", "threads",
+  // Cohort dimensions for regressions (COHORT_KEYS). All basic diagnostics; browser, client,
+  // backend and model are above, and model is detailed only.
+  "host_app", "platform", "device_class", "os_major", "gpu_vendor",
   ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
 ];
 
@@ -25,8 +28,7 @@ export function exportQuery(previous = false) {
     keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
     "FROM events",
     "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
-    "  AND properties.release != 'local' AND properties.audit_release IS NULL",
-    "  AND (properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
+    "  AND " + ADOPTION_SQL,
     "  AND timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
     "  AND timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
     "ORDER BY timestamp, uuid LIMIT " + (MAX_EVENTS + 1),

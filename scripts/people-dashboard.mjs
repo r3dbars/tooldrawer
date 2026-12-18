@@ -1,7 +1,6 @@
 // The top dashboard: what people do with ToolDrawer, in one place. Offline definitions.
 // scripts/posthog-publish.mjs saves the new tables and attaches the shared charts by name.
 import { pathToFileURL } from "node:url";
-import { QA_WINDOWS, outsideQa } from "./voice-dashboard.mjs";
 import { ADOPTION_SQL } from "./posthog-scope.mjs";
 
 export const dashboard = {
@@ -10,7 +9,7 @@ export const dashboard = {
     "Start here. How fast each tool gives a first result, what people run, what agents call and where it breaks. " +
     "Excludes local builds, audit probes, debug browsers (?td_debug=1) and known QA windows. Counts are reports, not people.",
 };
-const scope = `timestamp >= now() - INTERVAL 30 DAY AND ${ADOPTION_SQL} AND ${outsideQa(QA_WINDOWS)}`;
+const scope = `timestamp >= now() - INTERVAL 30 DAY AND ${ADOPTION_SQL}`;
 const table = (name, description, query) => ({
   name: "People · " + name,
   description: "Last 30 days. " + description,

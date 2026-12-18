@@ -34,6 +34,8 @@ To bootstrap or rotate the Worker secrets with a release, set `TOOLDRAWER_SECRET
 
 The release tests use `X-ToolDrawer-Probe: smoke` to suppress MCP and discovery writes. Synthetic end-to-end probes use `X-ToolDrawer-Probe: audit`. These appear as `release=local` with `audit_release` set to the deployed commit in PostHog, as `audit-<commit>` in Cloudflare and in the Sentry `audit` environment. These labels are reporting hints, not authentication. Exclude them when measuring adoption.
 
+**New QA traffic must carry the audit mark.** Use the probe header, `?td_probe=audit` or the QA connector above so every report lands with `audit_release` set. The hard-coded QA windows in [posthog-scope.mjs](../scripts/posthog-scope.mjs) cover only signed-in QA from before audit marks existed; do not add windows for new runs. A QA run id is planned to tie each run's reports together.
+
 For native hosts that cannot add headers, register a **separate QA connector** at `https://tooldrawer.app/mcp?td_probe=audit` (or `/mcp/claude?td_probe=audit` for the focused catalog). Keep the personal connector unchanged. The Worker signs the audit flag into each tool result’s reporting ticket. A headerless report with that ticket stays in the audit cohort. This does not enable reporting, override privacy settings or identify earlier tests. If the host strips the query or ticket, verify which events arrived before counting the test.
 
 A report sent as a page closes can lose the probe header. So the collector tells an audit page with an `X-ToolDrawer-Probe: audit` reply header, and the page then adds `probe: "audit"` to every later event, including the batch sent on `pagehide`. A website probe can also open any page with `?td_probe=audit` to mark the tab from its first report; `?td_probe=0` clears it. The mark lives in memory and, on the website, in `sessionStorage` for that tab only. The collector treats a batch with the mark like the header and removes the field before validation, so it never reaches PostHog. It can only move reports out of adoption counts.
@@ -133,12 +135,14 @@ For MCP search, the Worker derives a fixed task category from the query. Web and
 ## Run an agent review
 
 1. Run `npm run analytics:report -- --demo` for a synthetic example of an agent finding a tool and the host confirming an export.
-2. Generate the two HogQL queries with `node scripts/agent-report.mjs --query` and `node scripts/agent-report.mjs --query --baseline`. Run them through the PostHog connector for ToolDrawer project 817129. They select adjacent windows of seven complete days, excluding today, local builds and audit probes. For release comparisons, also constrain the release and align the periods and traffic mix.
+2. Generate the two HogQL queries with `node scripts/agent-report.mjs --query` and `node scripts/agent-report.mjs --query --baseline`. Run them through the PostHog connector for ToolDrawer project 817129. They select adjacent windows of seven complete days, excluding today and test traffic (local builds, audit probes, debug browsers and the historical QA windows). For release comparisons, also constrain the release and align the periods and traffic mix.
 3. Save the two complete JSON responses in ignored `dist/current.json` and `dist/baseline.json`. The reader accepts event arrays, flat rows, column and result arrays, or the connector's pipe-separated results with the generated header. Check the source row count for silent limits. An explicit next page, incomplete row or more than 200,000 events per window stops the report. Narrow both periods if necessary.
 4. Run `npm run --silent analytics:report -- dist/current.json dist/baseline.json`. The baseline is optional. Keep the temporary exports private and remove them after review. The local scorer needs no token and outputs counts, bounded categories and suggested investigations.
 5. Read `coverage`, the excluded counts and `handoffs.by_client_tool` before `next`. If an offer has no observed start, check opt-in, host origins, release and metadata delivery. For a continued search, inspect which suggestion was opened next. Stateless calls stay unlinked. For a rise in failures or missing endings, recreate the issue with synthetic data on the affected surface and add a regression test. Compare like-for-like runs after an approved release.
 
-The regression screen compares tool and surface groups with at least 30 observations and five distinct temporary groups in each window. It uses a multiple-comparison correction, routes concentrated increases to a watch list and includes starts without endings. Check missing delivery and runs crossing the window boundary first. Repeated requests, model routing and opt-in selection can bias these comparisons. The results direct investigation and do not establish causality.
+The regression screen compares tool and surface groups with at least 30 observations and five distinct temporary groups in each window. It uses a multiple-comparison correction, routes concentrated increases to a watch list and includes starts without endings.
+
+`regression.cohorts` repeats the screen for web and panel runs sliced by cohort: one dimension across all tools (such as `host_app` or `backend`), the tool with one dimension (tool × `host_app`, `client`, `platform`, `device_class`, `browser`, `gpu_vendor`, `backend` or `model`) and three device pairs (`platform` × `os_major`, `device_class` × `browser`, `backend` × `gpu_vendor`). The same minimums apply, the correction is split across the cohort tests, a cohort that holds every run of its parent is skipped as a repeat, and cohorts with identical counts in both windows (such as `claude_ios`, `ios` and `iphone`) are folded into one entry that lists the others under `aliases`. Each list keeps the 25 entries with the highest lower bound. Keys match `COHORT_KEYS` in [contracts.mjs](../scripts/loop/contracts.mjs). Every dimension except `model` is in basic diagnostics; `model` comes from detailed reports only. MCP calls carry no device labels, so they are compared by tool only. A run that ends before a model loads has no `backend`, `gpu_vendor` or `model`. Check missing delivery and runs crossing the window boundary first. Repeated requests, model routing and opt-in selection can bias these comparisons. The results direct investigation and do not establish causality.
 
 The weekly export no longer selects `td_error`, `td_model_load`, `td_panel` or `td_control`. No report module uses them, and control volume would fill the 200,000-row bound. The handoff and voice readers skip them if an older export contains them.
 
@@ -683,7 +687,7 @@ The scripts below define every chart offline. Running one prints its definitions
 
 The key needs insight, dashboard and query access. Read it inline as above and never write it to a file. PostHog limits insight descriptions to 400 characters; the publisher refuses longer ones. An empty chart before launch is expected.
 
-Adoption charts exclude `release = local`, any `audit_release` and `debug = true` ([posthog-scope.mjs](../scripts/posthog-scope.mjs)). The health tables, the top dashboard and the Voice charts also exclude known QA windows.
+Every chart, table, export and offline report excludes test traffic through one definition, [posthog-scope.mjs](../scripts/posthog-scope.mjs): `release = local`, any `audit_release`, `debug = true` and the historical QA windows, for every tool. `tests/test-traffic-scope.test.mjs` fails if a script writes its own copy.
 
 | Script | What it defines |
 | --- | --- |
@@ -706,7 +710,7 @@ The diagnostics tables (last 7 or 30 days):
 
 The time-to-first-value tables are: by tool and stage; by client (host app × input kind); by device class (device class × platform × backend); Text to Speech time to first words by client; gaps while streaming; and the longest gap distribution. Each shows inputs, p50 and p90, warm p50, cold p50 and p90, and cold-from-cache counts where they apply. The baseline figures above are in their descriptions.
 
-All tables exclude `release = 'local'`, audit releases and known QA windows. Booleans are compared as text so typed and string values both match. Every query ran without error against the live project on 2026-12-17.
+All tables exclude test traffic: `release = 'local'`, audit releases, debug browsers and known QA windows. Booleans are compared as text so typed and string values both match. Every query ran without error against the live project on 2026-12-17.
 
 ## What did someone do with an audio tool?
 
@@ -783,7 +787,7 @@ claiming playback coverage. A playback start only confirms player activity.
 
 ## Reading the 30-day health tables
 
-The six health tables in [app-health.mjs](../scripts/app-health.mjs) and seven [voice queries](../scripts/voice-health.mjs) exclude local releases, audit events and known QA windows. Run either module with Node to print the definitions offline. Check the saved insights after changing a query or the catalog. The catalog table embeds the live IDs when generated.
+The six health tables in [app-health.mjs](../scripts/app-health.mjs) and seven [voice queries](../scripts/voice-health.mjs) exclude local releases, audit events, debug browsers and known QA windows. Run either module with Node to print the definitions offline. Check the saved insights after changing a query or the catalog. The catalog table embeds the live IDs when generated.
 
 * [Usage and reliability](https://us.posthog.com/project/817129/dashboard/2504998) lists every live tool, the reported actions and gaps in the client sequence. Zero means no observation. A fresh random `view_id` and increasing `seq` belong to one consent period on one page. Count gaps across the whole view even when a host identifies itself late. Missing final batches and wholly silent views cannot be measured this way.
 * [MCP activity](https://us.posthog.com/project/817129/dashboard/2505016) separates protocol calls from panel reports. The server groups eligible requests in batches of up to 50. Notifications without IDs have no response to measure. A host can report its underlying provider. Only an explicit T3 name earns the T3 label. Opaque origins require a signed ticket.

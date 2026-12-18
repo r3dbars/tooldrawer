@@ -3,65 +3,18 @@
 // query-trends and the SQL insight with the connector's SQL query before saving.
 // scripts/analytics/voice.mjs remains the source for per-run release checks.
 import { pathToFileURL } from "node:url";
+import { QA_WINDOWS, qaWindow, adoptionFilters, adoptionSql } from "./posthog-scope.mjs";
 
-// Signed-in ChatGPT QA reached production analytics without an audit marker. Windows
-// come from docs/voice-verification.md and use the same half-open UTC seconds as
-// scripts/analytics/voice.mjs. Add later sessions with --qa-window FROM/TO.
-export const QA_WINDOWS = [
-  ["2026-12-14T20:13:00Z", "2026-12-14T20:14:30Z", "blocked panel"],
-  ["2026-12-14T20:14:30Z", "2026-12-14T20:16:55Z", "Nova recipe"],
-  ["2026-12-14T20:16:55Z", "2026-12-14T20:19:10Z", "George recipe"],
-  ["2026-12-14T20:48:10Z", "2026-12-14T20:51:30Z", "Nova repeat"],
-  ["2026-12-14T20:24:00Z", "2026-12-14T20:25:58Z", "retry recipe"],
-  ["2026-12-14T21:29:40Z", "2026-12-14T21:30:15Z", "retained panel"],
-  ["2026-12-14T21:31:16Z", "2026-12-14T21:34:38Z", "before tool refresh"],
-  ["2026-12-14T21:39:51Z", "2026-12-14T21:41:46Z", "Nova after refresh"],
-  ["2026-12-14T21:42:16Z", "2026-12-14T21:43:47Z", "George after refresh"],
-  ["2026-12-14T21:43:47Z", "2026-12-14T21:44:44Z", "Bella after refresh"],
-  ["2026-12-14T21:46:43Z", "2026-12-14T21:47:33Z", "Bella fresh panel"],
-  ["2026-12-14T21:49:17Z", "2026-12-14T21:50:20Z", "Bella longer opening"],
-  ["2026-12-14T22:25:36Z", "2026-12-14T22:27:36Z", "Nova 04c170b"],
-  ["2026-12-14T22:27:42Z", "2026-12-14T22:29:01Z", "George 04c170b"],
-  ["2026-12-14T22:29:01Z", "2026-12-14T22:30:17Z", "Bella 04c170b"],
-  // Added with --qa-window when the trend tiles were first saved on 2026-12-15.
-  ["2026-12-14T23:38:51Z", "2026-12-14T23:41:50Z", "saved session 1"],
-  ["2026-12-14T23:41:54Z", "2026-12-14T23:43:21Z", "saved session 2"],
-  ["2026-12-14T23:43:24Z", "2026-12-14T23:44:06Z", "saved session 3"],
-  ["2026-12-14T23:44:11Z", "2026-12-14T23:45:35Z", "saved session 4"],
-  ["2026-12-15T00:29:17Z", "2026-12-15T00:33:44Z", "saved session 5"],
-].map(([from, to, label]) => ({ from, to, label }));
-
-const unix = (s) =>
-  /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s) && new Date(Date.parse(s)).toISOString() === s.slice(0, 19) + ".000Z"
-    ? Date.parse(s) / 1000
-    : NaN;
-
-export function qaWindow(text) {
-  const [from, to, extra] = String(text).split("/");
-  const span = unix(to) - unix(from);
-  if (extra !== undefined || !(span > 0 && span <= 86400))
-    throw Error("Expected FROM/TO as UTC seconds such as 2026-12-15T10:00:00Z, at most one day apart");
-  return { from, to, label: "added" };
-}
-
-// Timestamp is never null, so this filter cannot drop events with missing properties.
-export function outsideQa(windows) {
-  const spans = windows.map(
-    ({ from, to }) => `(toUnixTimestamp(timestamp) >= ${unix(from)} AND toUnixTimestamp(timestamp) < ${unix(to)})`,
-  );
-  return "NOT (" + spans.join(" OR ") + ")";
-}
+// The QA windows and test-traffic exclusions live in scripts/posthog-scope.mjs. They are
+// re-exported here for older callers.
+export { QA_WINDOWS, outsideQa, qaWindow } from "./posthog-scope.mjs";
 
 const filter = (key, value, operator = "exact") => ({ type: "event", key, value, operator });
 const runs = { math: "hogql", math_hogql: "count(DISTINCT properties.run)" };
 
 export function voiceDashboard({ qaWindows = [] } = {}) {
   const windows = [...QA_WINDOWS, ...qaWindows.map((w) => qaWindow(w.from + "/" + w.to))];
-  const excluded = [
-    filter("release", "local", "is_not"),
-    {type:"event", key:"audit_release", operator:"is_not_set"},
-    { type: "hogql", key: outsideQa(windows) },
-  ];
+  const excluded = adoptionFilters({ qaWindows });
   const series = (event, filters = [], math = {}, label) => ({
     kind: "EventsNode",
     event: "td_" + event,
@@ -95,8 +48,8 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
     "      'started after last block', 'started before last block only') AS clue",
     "  FROM events",
     "  WHERE event = 'td_playback' AND properties.tool = 'voice' AND properties.action IN ('started', 'blocked')",
-    "    AND properties.release != 'local' AND properties.audit_release IS NULL AND properties.run IS NOT NULL",
-    "    AND timestamp >= now() - INTERVAL 30 DAY AND " + outsideQa(windows),
+    "    AND " + adoptionSql({ qaWindows }) + " AND properties.run IS NOT NULL",
+    "    AND timestamp >= now() - INTERVAL 30 DAY",
     "  GROUP BY run",
     "  HAVING countIf(properties.action = 'blocked') > 0",
     ")",
@@ -107,7 +60,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
   const dashboard = {
     name: "ToolDrawer Voice playback diagnostics",
     description:
-      "Opted-in Voice reports from the website and chat panels. Charts count events unless they say runs. A run is a random ID within one visit, never a person, and counts on each day it reports. Excludes release local (development and audit probes), any audit_release and documented signed-in QA windows, which also drops coincident customer events in those minutes. Groups under 30 runs are anecdotal.",
+      "Opted-in Voice reports from the website and chat panels. Charts count events unless they say runs. A run is a random ID within one visit, never a person, and counts on each day it reports. Excludes release local (development and audit probes), any audit_release, debug browsers and documented signed-in QA windows, which also drops coincident customer events in those minutes. Groups under 30 runs are anecdotal.",
   };
   const insights = [
     trend(
@@ -202,7 +155,7 @@ export function voiceDashboard({ qaWindows = [] } = {}) {
   return {
     dashboard,
     insights,
-    exclusions: { release: "local", audit_release: "any value", qa_windows: windows },
+    exclusions: { release: "local", audit_release: "any value", debug: "true", qa_windows: windows },
   };
 }
 
