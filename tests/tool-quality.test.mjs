@@ -310,7 +310,7 @@ test("the new benchmarks use the app's own code, which the panels share", () => 
     assert.ok(read("scripts/bench/run.mjs").includes('"' + mod + '.js"'), "run.mjs serves " + mod);
   }
   // The model runs in the app's serialized workers.
-  assert.match(read("scripts/bench/run.mjs"), /compactWorker\.toString\(\)[\s\S]*workflowModels\.toString\(\)/);
+  assert.match(read("scripts/bench/run.mjs"), /compactScript\(type, null\)[\s\S]*workflowModels\.toString\(\)/);
   // Shared pieces behave as the panels expect.
   const base = new Uint8ClampedArray([100, 100, 100, 255, 10, 20, 30, 0]);
   const diff = lumaDiff(base, [120, 255]);

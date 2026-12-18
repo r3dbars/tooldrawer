@@ -108,12 +108,12 @@ async function denoiser(legacy) {
   };
 }
 
-// The app's own model workers (src/tools/compact-worker.js and workflow-models.js), injected
-// by run.mjs as window.appWorkers. One worker per model; jobs run one at a time.
+// The app's own worker programs (compactScript in src/tools/compact-worker.js, and
+// workflow-models.js), injected by run.mjs as window.appWorkers. One worker per model; jobs run
+// one at a time.
 const workers = {};
-function appWorker(kind, type) {
-  const worker = workers[kind + type] ??= new Worker(URL.createObjectURL(
-    new Blob(["(" + window.appWorkers[kind] + ")()"], { type: "text/javascript" })));
+function appWorker(type) {
+  const worker = workers[type] ??= new Worker(URL.createObjectURL(new Blob([window.appWorkers[type]], { type: "text/javascript" })));
   return input => new Promise((resolve, reject) => {
     worker.onmessage = ({ data }) => {
       if (data?.error) reject(Error(data.error));
@@ -128,7 +128,7 @@ const rgbaOf = c => c.getContext("2d", { willReadFrequently: true }).getImageDat
 // Image Upscaler: the app's tiled ESPCN run, then its luminance merge at the default Detail over
 // the browser's smooth 3x enlargement, as the panel shows it.
 function upscaler() {
-  const run = appWorker("compact", "upscale");
+  const run = appWorker("upscale");
   return async small => {
     const { width, height } = small;
     const luma = await run({ width, height, rgb: rgbaOf(small) });
@@ -167,7 +167,7 @@ function contactPairs() {
 // remembered phrase and, through the app's BGE Micro worker, each related-wording question.
 // Returns the screenshots each query found, best first.
 async function screenshotSearch() {
-  const read = await ocr(false), embed = appWorker("compact", "cluster");
+  const read = await ocr(false), embed = appWorker("cluster");
   return async images => {
     const pages = [];
     for (const [index, image] of images.entries()) pages.push({ name: "shot-" + index, index, text: (await read(image)).trim() });
@@ -193,9 +193,9 @@ export async function load(id, task) {
   if (id === "rnnoise" || id === "jitsi") return denoiser(id === "jitsi");
   if (id === "espcn") return upscaler();
   // Trace My Toy: the app's TEED worker; the edge map is scored at the panel's default Detail.
-  if (id === "teed") { const run = appWorker("compact", "trace"); return c => run({ width: c.width, height: c.height, rgb: rgbaOf(c) }); }
+  if (id === "teed") { const run = appWorker("trace"); return c => run({ width: c.width, height: c.height, rgb: rgbaOf(c) }); }
   // Who Said What: the app's Pyannote worker, with its window alignment.
-  if (id === "pyannote") return appWorker("workflow", "speaker-turns");
+  if (id === "pyannote") return appWorker("speaker-turns");
   if (id === "rules") return contactPairs();
   if (id === "bge-micro") return screenshotSearch();
   installDelivery(files, self);

@@ -8,7 +8,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { alignTokenTimes, trimPauses } from "../../src/tools/inference.js";
 import { speechCuts } from "../../src/tools/transcribe-chunks.js";
-import { compactWorker } from "../../src/tools/compact-worker.js";
+import { compactScript } from "../../src/tools/compact-worker.js";
 import { workflowModels } from "../../src/tools/workflow-models.js";
 import { benchScores } from "./scores.mjs";
 import { appendScores } from "../loop/contracts.mjs";
@@ -92,8 +92,11 @@ async function measure(browser, row, voice) {
   await page.evaluate(fns => {
     window.appSpeech = Object.fromEntries(Object.entries(fns).map(([k, src]) => [k, (0, eval)("(" + src + ")")]));
   }, { alignTokenTimes: alignTokenTimes.toString(), trimPauses: trimPauses.toString(), speechCuts: speechCuts.toString() });
-  // The app's model workers are serialized the same way (compactScript, workflow-models.js).
-  await page.evaluate(src => { window.appWorkers = src; }, { compact: compactWorker.toString(), workflow: workflowModels.toString() });
+  // The app's own worker programs, built as infer() builds them.
+  await page.evaluate(src => { window.appWorkers = src; }, {
+    ...Object.fromEntries(["upscale", "trace", "cluster"].map(type => [type, compactScript(type, null)])),
+    "speaker-turns": "(" + workflowModels.toString() + ")()",
+  });
   report.profile = await page.evaluate(() => ({
     width: screen.width, touch: navigator.maxTouchPoints, gpu: Boolean(navigator.gpu),
     isolated: self.crossOriginIsolated, userAgent: navigator.userAgent,
