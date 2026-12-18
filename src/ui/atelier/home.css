@@ -532,6 +532,10 @@ html:has(dialog[open]) {
   width: 36px;
   height: 26px;
 }
+.find-hint {
+  margin: 12px 18px 0;
+  font-size: 13px;
+}
 #results {
   max-height: 51svh;
   overflow: auto;

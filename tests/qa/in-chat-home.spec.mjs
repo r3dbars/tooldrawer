@@ -656,6 +656,10 @@ test("@site the drawer lists the real catalog and opens any tool as its real pan
 
   // Search, then pick the top match.
   const field = drawer.getByRole("searchbox", { name: "Search tools" });
+  // A longer request that no tool matches word for word still suggests the right one.
+  await field.fill("remove hiss from my voice memo");
+  await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Audio Enhancer");
+  await expect(drawer.locator(".tdd-count")).toHaveText(/suggestion/);
   await field.fill("redact");
   await expect(drawer.locator(".tdd-item.is-top")).toHaveText("Redact");
   await expect(drawer.locator(".tdd-count")).toHaveText(/match/);

@@ -8,19 +8,40 @@ const searches = [
   ["MP4 to text", "transcribe"],
 ];
 
-for (const surface of ["home", "drawer"]) {
+// The homepage search dialog, the /tools directory and the in-tool switcher.
+const surfaces = {
+  home: {
+    path: "/",
+    open: page => page.getByRole("button", { name: "Search tools" }).click(),
+    scope: page => page.locator("dialog#find"),
+    result: (scope, id) => scope.locator(`#results a[href="/${id}"]`),
+  },
+  directory: {
+    path: "/tools",
+    scope: page => page.locator("body"),
+    result: (scope, id) => scope.locator(`.tool[data-tool="${id}"]`),
+  },
+  drawer: {
+    path: "/voice",
+    open: page => page.locator("#toolSwitch").click(),
+    scope: page => page.getByRole("dialog", { name: "Tool drawer" }),
+    result: (scope, id) => scope.locator(`button[data-tool="${id}"]`),
+  },
+};
+
+for (const [surface, { path, open, scope: within, result: find }] of Object.entries(surfaces)) {
   for (const [query, tool] of searches) {
     test(`@site ${surface} search keeps "${query}" local and shows ${tool}`, async ({ page }) => {
       await page.clock.install();
-      const home = surface === "home";
-      await page.goto(home ? "/" : "/voice");
-      if (!home) await page.locator("#toolSwitch").click();
-      const scope = home ? page : page.getByRole("dialog", { name: "Tool drawer" });
+      await page.goto(path);
+      await open?.(page);
+      const scope = within(page);
       const search = scope.getByRole("searchbox", { name: "Search tools" });
-      const result = id => scope.locator(home ? `#liveGroup a[href="/${id}"]` : `button[data-tool="${id}"]`);
+      const result = id => find(scope, id);
+      const other = tool === "upscale" ? "voice" : "upscale";
 
       // A disabled filter would leave every app visible.
-      await expect(result(tool === "upscale" ? "voice" : "upscale")).toBeVisible();
+      await expect(result(other)).toBeVisible();
       const leaks = [];
       const phrase = new RegExp(query.split(" ").join("(?:\\s|%20|\\+)+"), "i");
       page.context().on("request", request => {
@@ -31,7 +52,7 @@ for (const surface of ["home", "drawer"]) {
       });
 
       await search.fill(query);
-      await expect(result(tool === "upscale" ? "voice" : "upscale")).toBeHidden();
+      await expect(result(other)).toBeHidden();
       await expect(result(tool)).toBeVisible();
       await page.clock.runFor(1000); // Include debounced requests.
       expect(leaks, "Requests containing the search phrase").toEqual([]);

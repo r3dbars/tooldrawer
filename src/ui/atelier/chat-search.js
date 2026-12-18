@@ -38,6 +38,12 @@ function ensureSearchData() {
   }
   return searchDataP;
 }
+// Loose matches for a whole-sentence request are labelled as suggestions.
+const hint = document.createElement("p");
+hint.className = "find-hint";
+hint.textContent = "Suggested tools";
+hint.hidden = true;
+results.before(hint);
 const status = document.createElement("span");
 status.className = "sr";
 status.setAttribute("role", "status");
@@ -76,7 +82,8 @@ function render() {
     ensureSearchData().then(() => { if (dialog.open) render(); });
     return;
   }
-  const list = rank(tools, input.value);
+  const list = rank(tools, input.value, { suggest: true });
+  hint.hidden = !list.suggested;
   results.replaceChildren(...list.map(tool => {
     const link = document.createElement("a");
     link.href = tool.path;
@@ -97,7 +104,10 @@ function render() {
     return link;
   }));
   results.scrollTop = 0;
-  if (list.length) select(0);
+  if (list.length) {
+    select(0);
+    if (list.suggested) status.textContent = "Suggested tools. " + status.textContent;
+  }
   else status.textContent = results.textContent = "No matching tools. Try “audio” or “image”.";
 }
 

@@ -468,6 +468,11 @@ const status = document.createElement("p");
 status.setAttribute("role", "status");
 status.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap";
 find.append(status);
+const hint = document.createElement("p");
+hint.className = "find-hint";
+hint.textContent = "Suggested tools";
+hint.hidden = true;
+results.before(hint);
 input.setAttribute("aria-controls", "results");
 function say(text) {
   clearTimeout(spoken);
@@ -486,7 +491,8 @@ input.addEventListener("blur", reportSearch);
 input.addEventListener("keydown", e => { if (e.key === "Enter") reportSearch(); });
 function displayResults() {
   current = 0;
-  const list = rank(tools, input.value);
+  const list = rank(tools, input.value, { suggest: true });
+  hint.hidden = !list.suggested;
   results.replaceChildren(
     ...list.map((tool) => {
       const link = document.createElement("a");
@@ -507,7 +513,7 @@ function displayResults() {
   say(
     !list.length
       ? "No matching tools."
-      : `${list.length} ${list.length === 1 ? "tool" : "tools"}. ${list[0].name} selected. Use the up and down arrows to choose. Press Enter to open.`,
+      : `${list.suggested ? "Suggested: " : ""}${list.length} ${list.length === 1 ? "tool" : "tools"}. ${list[0].name} selected. Use the up and down arrows to choose. Press Enter to open.`,
   );
 }
 function highlight(n, announce) {

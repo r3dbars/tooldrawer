@@ -68,10 +68,12 @@ function filter(active) {
   for (const button of buttons) button.setAttribute('aria-pressed', String(button === selected));
   const all = selected === buttons[0];
   const query = input.value.trim();
-  let order;
+  let order, suggested = false;
   if (query) {
     const pool = catalog.filter(t => all || t.category === selected.textContent);
-    order = rank(pool, query).map(t => byId.get(t.id)).filter(Boolean);
+    const found = rank(pool, query, { suggest: true });
+    suggested = !!found.suggested;
+    order = found.map(t => byId.get(t.id)).filter(Boolean);
   } else {
     order = cards.filter(card => all || card.dataset.category === selected.textContent);
   }
@@ -79,7 +81,7 @@ function filter(active) {
   for (const card of cards) card.hidden = !visible.has(card);
   grid.append(...visible, ...cards.filter(card => !visible.has(card)));
   empty.hidden = visible.size !== 0;
-  filters.querySelector('output').textContent = visible.size + (visible.size === 1 ? ' tool' : ' tools');
+  filters.querySelector('output').textContent = visible.size + (suggested ? ' suggested' : '') + (visible.size === 1 ? ' tool' : ' tools');
 }
 for (const button of buttons) button.onclick = () => filter(button);
 input.oninput = () => filter();

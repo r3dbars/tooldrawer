@@ -528,12 +528,18 @@ function renderDrawerCats() {
 
 function syncDrawerCats() {
   const q = state.drawerQuery.trim();
+  let suggested = null;
   if (site && !q) drawerMatches = state.showAll ? TOOL_REGISTRY : drawerTools;
   else if (typeof __SITE_BUILD__ !== "undefined" && searchPending) drawerMatches = [];
-  else if (typeof __SITE_BUILD__ !== "undefined" && searchSite) drawerMatches = searchSite(q).map(toolById).filter(Boolean);
-  else drawerMatches = TOOL_REGISTRY.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
+  else if (typeof __SITE_BUILD__ !== "undefined" && searchSite) {
+    const found = searchSite(q);
+    drawerMatches = found.map(toolById).filter(Boolean);
+    // The site ranking falls back to loose matches itself; show them as suggestions.
+    if (found.suggested) suggested = drawerMatches;
+  } else drawerMatches = TOOL_REGISTRY.filter(t => toolMatchesQuery(t, q, state.drawerIntent));
   const helpers = getIntentHelpers();
-  state.suggestions = !site && !drawerMatches.length && helpers ? helpers.fallbackTools(q).map(drawerTool).filter(Boolean) : [];
+  state.suggestions = suggested ||
+    (!site && !drawerMatches.length && helpers ? helpers.fallbackTools(q).map(drawerTool).filter(Boolean) : []);
   const all = state.suggestions.length ? state.suggestions : drawerMatches;
   drawerCats.querySelectorAll("button[data-cat]").forEach((b) => {
     const cat = b.dataset.cat;

@@ -94,7 +94,7 @@ The phone and tablet profiles in this suite run in Chrome. For a Safari check on
 
 Run `npm run qa -- tests/qa/swarm/` for just these cases. They use synthetic text and built-in samples. To isolate one case, append a filter such as `--grep "Shorten pauses"`.
 
-- **Search** checks that the homepage and drawer show the expected tool, hide an unrelated tool and keep the search phrase out of network requests. Run `npm run qa -- swarm/suggestions` to measure how often the expected tool appears anywhere in the results for the 250 synthetic requests in `tests/fixtures/search-phrases.json`. This is a regression set used during tuning. It measures visibility, not first place or task completion.
+- **Search** checks that the homepage search, `/tools` and the tool switcher show the expected tool, hide an unrelated tool and keep the search phrase out of network requests. Run `npm run qa -- swarm/suggestions` to measure how often the expected tool appears anywhere in the results for the 250 synthetic requests in `tests/fixtures/search-phrases.json`, on the classic home and on the three surfaces that share the site ranking. When no tool matches every word of a longer request, those surfaces show up to three suggested tools. This is a regression set used during tuning. It measures visibility, not first place or task completion.
 - **Text to Speech** tries two samples at 320 px, then checks that Undo sample restores the original draft and voice without requesting a model.
 - **Spreadsheet** deletes a row or column, undoes the deletion and compares the downloaded CSV byte for byte with the edited copy.
 - **Extract** checks exact matches, formatting changes and a negated quote at 320 px. Editing the source must clear a stale highlight.

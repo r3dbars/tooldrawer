@@ -240,7 +240,8 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
   // Ranked hits first, in rank order; the rest of the drawer stays, quieter, after them.
   function apply(value, user, slide = true) {
     const q = value.trim();
-    const found = q ? rank(tools, q) : tools;
+    // A longer request that no tool matches in full still lights up to three suggestions.
+    const found = q ? rank(tools, q, { suggest: true }) : tools;
     const hit = new Set(found);
     const next = q ? [...found, ...tools.filter((t) => !hit.has(t))] : tools.slice();
     hits = found.length;
@@ -252,7 +253,8 @@ export function createDrawer(root, { onOpen, reducedMotion, featured = FEATURED 
       b.classList.toggle('is-top', !!q && i === 0 && hits > 0);
     });
     count.textContent = !tools.length ? 'Loading tools…' : !q ? tools.length + ' tools'
-      : hits === 0 ? 'No matches' : hits === 1 ? '1 match' : hits + ' matches';
+      : hits === 0 ? 'No matches' : found.suggested ? (hits === 1 ? '1 suggestion' : hits + ' suggestions')
+      : hits === 1 ? '1 match' : hits + ' matches';
     const pressed = q.toLowerCase();
     for (const c of chips) c.setAttribute('aria-pressed', String(c.dataset.q === pressed));
     roving(items.get(next[0]?.id));
