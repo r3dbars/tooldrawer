@@ -437,9 +437,9 @@ test("MCP JSON-RPC pre-serialized paths preserve headers, non-ASCII ids, callId 
   assert.equal(batchJson[2].id, "b3");
   assert.equal(batchJson[2].error.code, -32601);
 
-  // Empty batch
+  // Empty batch is an Invalid Request (JSON-RPC 2.0 section 6)
   const emptyBatch = await (await post([])).json();
-  assert.deepEqual(emptyBatch, []);
+  assert.deepEqual(emptyBatch, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request" } });
 });
 
 test("a warm landing page shows the new year after New Year's Eve", async () => {

@@ -345,6 +345,7 @@ const VOICE_PREFIX_RE = /^[ab][fm]_/;
 const OPENAI_UA_RE = /openai|chatgpt/i;
 const CLAUDE_UA_RE = /anthropic|claude/i;
 const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder();
 
 const MAX_ORIGINS = 16;
 function boundedSet(map, key, value, max = MAX_ORIGINS) {
@@ -997,6 +998,53 @@ function jsonRpcError(id, code, message, reason) {
   return tagReply(new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), JSON_CORS_INIT), null, code, reason);
 }
 
+function invalidRequest() {
+  return jsonRpcError(null, -32600, "Invalid Request");
+}
+
+// A read_aloud or audiobook draft rides in one tools/call. Model output limits
+// keep a real draft far below this, even with every character escaped.
+const MCP_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const MCP_MAX_BATCH = 50;
+const MCP_TOO_LARGE_INIT = Object.freeze({
+  status: 413,
+  headers: new Headers({ "content-type": "application/json", ...CORS_HEADER_OBJ }),
+});
+
+function tooLarge() {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request too large" } }), MCP_TOO_LARGE_INIT);
+}
+
+// Read at most limit bytes. Returns null once the body runs past it, so a
+// chunked upload without a length cannot fill memory before the check.
+async function readCapped(request, limit) {
+  if (!request.body) return new Uint8Array(0);
+  const reader = request.body.getReader();
+  const parts = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  if (parts.length === 1) return parts[0];
+  const out = new Uint8Array(size);
+  let pos = 0;
+  for (const part of parts) {
+    out.set(part, pos);
+    pos += part.byteLength;
+  }
+  return out;
+}
+
+// Exceptions inside an MCP call that the RPC metrics already recorded.
+const observedRpcErrors = new WeakSet();
+
 function replyCachedLaunch(id, origin, focused, tool, callId) {
   const entry = getDefaultLaunchEntry(origin, focused, tool);
   if (!callId) {
@@ -1006,9 +1054,14 @@ function replyCachedLaunch(id, origin, focused, tool, callId) {
 }
 
 async function handleRpc(msg, origin, pathname, getHostHint, callId) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) return invalidRequest();
   const { id, method, params } = msg;
-  if (id === undefined || id === null) {
+  // Only a missing id marks a notification. A null id is a malformed request.
+  if (id === undefined) {
     return new Response(null, CORS_202_INIT);
+  }
+  if ((typeof id !== "string" && typeof id !== "number") || msg.jsonrpc !== "2.0" || typeof method !== "string") {
+    return invalidRequest();
   }
 
   const focused = pathname === "/mcp/claude";
@@ -1496,15 +1549,16 @@ async function getHealthJsonBytes(origin, release) {
 }
 
 const worker = {
-  // Record a bounded category for an exception on a non-MCP route, then let it
-  // propagate exactly as before. MCP failures are recorded by mcp-analytics.
+  // Record a bounded category for an unexpected exception, then let it
+  // propagate exactly as before. MCP call failures already recorded by the RPC
+  // metrics or mcp-analytics are not counted twice.
   async fetch(request, env, ctx) {
     try {
       return await route(request, env, ctx);
     } catch (err) {
       try {
         const kind = serverRoute(new URL(request.url).pathname);
-        if (kind !== "mcp") {
+        if (kind !== "mcp" || !(err && typeof err === "object" && observedRpcErrors.has(err))) {
           const probe = request.headers.get("X-ToolDrawer-Probe");
           const scoped = probe === "smoke" || probe === "audit"
             ? Object.assign(Object.create(env || null), { PROBE: probe }) : env;
@@ -1552,9 +1606,13 @@ async function route(request, env, ctx) {
         let cachedHostHint;
         const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
         const metricsOn = env?.MCP_METRICS === "on" && env.PROBE !== "smoke";
+        const declared = request.headers.get("content-length");
+        if (declared !== null && !(Number(declared) <= MCP_MAX_BODY_BYTES)) return tooLarge();
         let body;
         try {
-          body = await request.json();
+          const raw = await readCapped(request, MCP_MAX_BODY_BYTES);
+          if (raw === null) return tooLarge();
+          body = JSON.parse(UTF8_DECODER.decode(raw));
         } catch {
           const response = jsonRpcError(null, -32700, "Parse error");
           if (metricsOn) observeRpc(env, request, { method: "parse_error" }, response, 0, getHostHint());
@@ -1579,6 +1637,7 @@ async function route(request, env, ctx) {
             return response;
           } catch (err) {
             thrown = err;
+            if ((metricsOn || analytics) && err && typeof err === "object") observedRpcErrors.add(err);
             throw err;
           } finally {
             if (metricsOn || analytics) {
@@ -1590,6 +1649,7 @@ async function route(request, env, ctx) {
         }
         try {
           if (!Array.isArray(body)) return await measured(body);
+          if (body.length === 0 || body.length > MCP_MAX_BATCH) return invalidRequest();
           const chunks = [];
           let totalBytes = 2; // '[' and ']'
           for (let i = 0; i < body.length; i++) {
@@ -1601,6 +1661,8 @@ async function route(request, env, ctx) {
               chunks.push(chunk);
             }
           }
+          // A batch of notifications alone gets no body.
+          if (chunks.length === 0) return new Response(null, CORS_202_INIT);
           const out = new Uint8Array(totalBytes);
           out[0] = 91; // '['
           let pos = 1;
