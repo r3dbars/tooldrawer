@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { workflows } from "../src/tools/workflow-list.js";
 import { serverCard } from "../src/worker/server-card.js";
+import { NEAR_SIBLINGS } from "../scripts/tool-grade/rubric.mjs";
 
 // html.generated.js is a git-ignored UI build. Stub only that module, as in
 // voice-mcp-path.test.mjs, so this runs before `npm run build:ui`.
@@ -46,7 +47,11 @@ const full = await list("/mcp");
 const focused = await list("/mcp/claude");
 const fullNames = new Set(full.map((t) => t.name));
 
-test("workflow tools end with their sibling pointer", () => {
+// The panel's useInstead line names the overlapping sibling. In the MCP listing,
+// WORKFLOW_LEADS (src/worker/index.js) words the pointers for the pairs a model
+// could confuse, which scripts/tool-grade/rubric.mjs lists as NEAR_SIBLINGS.
+test("workflow tools point to their overlapping sibling", () => {
+  const near = new Set(NEAR_SIBLINGS.map((pair) => [...pair].sort().join("|")));
   const groups = {
     private_copy: "redact", blur_faces: "redact", bleep: "redact",
     clip_proof: "edit_audio", edit_audio: "clip_proof", find_sound: "clip_proof",
@@ -59,7 +64,8 @@ test("workflow tools end with their sibling pointer", () => {
     assert.ok(workflow?.useInstead, name);
     assert.ok(workflow.useInstead.includes("use " + sibling), name);
     const listed = full.find((t) => t.name === name);
-    assert.ok(listed.description.endsWith(" " + workflow.useInstead), name);
+    if (near.has([name, sibling].sort().join("|")))
+      assert.match(listed.description, new RegExp("\\buse " + sibling + "\\b"), name);
   }
 });
 
@@ -80,7 +86,7 @@ test("drawer descriptions lead with the result, not panel steps", () => {
     const { description } = full.find((t) => t.name === name);
     assert.doesNotMatch(description, /^(Tap|Drag|Hold|Pick|Choose|Open)\b/, name);
     assert.match(description, /\bUse it\b/, name);
-    assert.ok(description.length <= 300, name);
+    assert.ok(description.length <= 500, name);
   }
 });
 

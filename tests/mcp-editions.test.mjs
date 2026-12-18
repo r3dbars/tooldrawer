@@ -34,8 +34,15 @@ test("focused tool descriptions do not route to unlisted tools", { skip }, async
   const focused = await list("/mcp/claude");
   const names = new Set(focused.map(t => t.name));
   const allNames = (await list("/mcp")).map(t => t.name).filter(n => !names.has(n));
+  // A route names the call ("use takes", "call caption"), lists it as a value or
+  // spells a call name with an underscore. Plain words such as "it takes 2
+  // replies" are not routes.
   for (const tool of focused) {
-    for (const other of allNames) assert.ok(!JSON.stringify(tool).includes(other), `${tool.name} mentions ${other}`);
+    const json = JSON.stringify(tool);
+    for (const other of allNames) {
+      const route = new RegExp(`\\b(?:use|call|with) ${other}\\b|"${other}"`);
+      assert.ok(!(other.includes("_") ? json.includes(other) : route.test(json)), `${tool.name} routes to ${other}`);
+    }
   }
 });
 

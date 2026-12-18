@@ -418,6 +418,9 @@ test("Subtitle translation and speaker turn weights are pinned with gzip copies 
       assert.ok(file.gzip < file.bytes);
       assert.equal(file.compact, undefined);
     }
+  }
+});
+
 test("each host switch records a fixed reason from the injected failure", async () => {
   const data = Buffer.from("small verified weights");
   const cases = [
