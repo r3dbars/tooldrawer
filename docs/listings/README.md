@@ -105,6 +105,7 @@ Pull request to `punkpeye/awesome-mcp-servers`, for the local package. Its contr
 1. Done: the page exists, and the mirror's root carries `glama.json` so `r3dbars` can claim it after signing in to Glama.
 2. Done: the public README's Listings section carries the badge and a link to the page.
 3. Done: [pull request 23676](https://github.com/punkpeye/awesome-mcp-servers/pull/23676), opened December 18, 2026 from the fork `r3dbars/awesome-mcp-servers`, adds the entry under Text-to-Speech. The list's automated check passed. Its bot asks that Glama has scored the server, so claim the page and check the score if review stalls.
+4. Ready in development, not yet mirrored: a root `Dockerfile` and `.dockerignore`. Glama marked the server page "Not graded" because it found no working Docker build, could not inspect it and saw 0 tools. The image runs `tooldrawer mcp` on stdio and answers `initialize` and `tools/list` with all local tools and no model downloads. The tool descriptions and annotations were also rewritten for Glama's tool definition score. After the next release and mirror update, claim the page as `r3dbars`, open its Dockerfile or build settings, start a build from the repository's `Dockerfile`, and check that it lists the tools and shows a grade.
 
 ## Smithery
 
