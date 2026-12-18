@@ -59,8 +59,11 @@ test("@upscale @mobile local PNG has real enhancement, seamless tiles and alpha"
   });
   const save = panel.getByText("Save PNG", { exact: true });
   await expect(save).toBeVisible({ timeout: 115000 });
-  await panel.getByText("View at 100%").tap();
   const viewport = panel.locator(".enlargement");
+  // A transparent input previews on a checkerboard so people can see the alpha survive.
+  await expect(viewport).toHaveClass(/\balpha\b/);
+  expect(await viewport.evaluate(e => getComputedStyle(e).backgroundImage)).toContain("conic-gradient");
+  await panel.getByText("View at 100%").tap();
   expect(await viewport.evaluate(e => e.scrollLeft)).toBeGreaterThan(0);
   await panel.getByText("Original", { exact: true }).tap();
   await expect(save).toBeDisabled();
@@ -119,6 +122,8 @@ test("@upscale @mobile sample improves fidelity to the original drawer artwork",
   const panel = page.getByRole("main");
   await panel.getByText("Try a sample").click();
   await expect(panel.getByText("Save PNG")).toBeVisible({ timeout: 115000 });
+  // The opaque sample keeps the plain well.
+  await expect(panel.locator(".enlargement")).not.toHaveClass(/\balpha\b/);
   const canvas = panel.locator("canvas");
   await canvas.evaluate(async c => {
     const image = new Image();

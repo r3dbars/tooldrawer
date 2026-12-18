@@ -499,8 +499,12 @@ async function enlarge(ctx, file, step) {
   }, true);
   const { width, height } = source;
   try {
+    const rgba = pixels(source).data;
+    // Check for transparency before the pixels go to the model worker.
+    let alpha = false;
+    for (let i = 3; i < rgba.length && !alpha; i += 4) alpha = rgba[i] < 255;
     step("model_infer");
-    const luma = await infer(ctx, "upscale", { width, height, rgb: pixels(source).data });
+    const luma = await infer(ctx, "upscale", { width, height, rgb: rgba });
     ctx.signal.throwIfAborted();
     step("output");
     ctx.measure?.("upscale_invalid_detail", 1, luma.length === width * height * 9 ? 0 : 1);
@@ -514,7 +518,7 @@ async function enlarge(ctx, file, step) {
     const p = base.data, q = adjusted.data;
     const n = p.length >>> 2;
     let baseDiff = null;
-    const viewport = el("div", "enlargement");
+    const viewport = el("div", alpha ? "enlargement alpha" : "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
