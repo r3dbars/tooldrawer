@@ -1,7 +1,27 @@
+import { installDelivery } from "./delivery.js";
+import { decodeKokoroCompact } from "./kokoro-compact.js";
+
+// Tools whose weights come through verified delivery once model-files.json
+// lists them: the pinned mirror, a compact file when one is listed, and the
+// original Hugging Face file as the last fallback. Others fetch the pinned file.
+const DELIVERED = { erase: "migan" };
+
+// The worker program for a compact tool. models is the loaded manifest, or null.
+export function compactScript(type, models) {
+  const key = DELIVERED[type], entry = key && models?.[key];
+  if (!entry) return "(" + compactWorker.toString() + ")()";
+  const lock = JSON.stringify({ [key]: entry }), names = JSON.stringify(Object.keys(entry.files));
+  // Delivery hashes every block, so it needs a secure context.
+  return `const delivered = self.crypto?.subtle ? ${names} : null;
+    if (delivered) (${installDelivery.toString()})(${lock}, self, undefined, undefined, ${decodeKokoroCompact.toString()});
+    (${compactWorker.toString()})(delivered);`;
+}
+
 // Serialized into a fresh worker by infer(). No file or document data goes in a URL.
 // A worker serves one model. It keeps the session for later jobs of its tool,
 // and a prepare message loads only weights already in Cache Storage.
-export function compactWorker() {
+// delivered lists the files that installDelivery serves for this worker.
+export function compactWorker(delivered) {
   let loaded;
   self.onmessage = async ({ data: { type, input, prepare } }) => {
     const tell = (status, fraction) => self.postMessage({ status, fraction });
@@ -54,7 +74,10 @@ export function compactWorker() {
         } catch {}
         if (prepare) throw Error("Not cached");
         fetched = true;
-        const response = await fetch(url, { credentials: "omit" });
+        // Delivery intercepts the library-style main URL and returns verified
+        // bytes. The cache keeps the pinned URL, so earlier downloads still count.
+        const source = delivered?.includes(file) ? "https://huggingface.co/" + repo + "/resolve/main/" + file : url;
+        const response = await fetch(source, { credentials: "omit" });
         if (!response.ok) throw Object.assign(Error("Download unavailable. Check your connection and try again."), { status: response.status });
         const bytes = await response.arrayBuffer();
         if (cache)

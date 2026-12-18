@@ -1,8 +1,23 @@
 ToolDrawer local browser tools
 
-These models and libraries load from their publishers. This file lists the
-sources and notices for additional tools. Apache License 2.0 text
-is available at /licenses/kokoro.txt and https://www.apache.org/licenses/LICENSE-2.0
+These models and libraries load from their publishers or from unchanged
+copies at models.tooldrawer.app. This file lists the sources and notices for
+additional tools. Apache License 2.0 text is available at /licenses/kokoro.txt
+and https://www.apache.org/licenses/LICENSE-2.0
+
+Changed model files
+
+ToolDrawer changed these files. Each is a smaller copy of the original with
+the same graph and lower-precision weights. The browser rebuilds the model
+from it, and falls back to the unchanged original if that fails.
+
+- Kokoro 82M ONNX (Apache-2.0), onnx/model.onnx and onnx/model_quantized.onnx
+  from https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/tree/1939ad2a8e416c0acfeecc08a694d14ef25f2231
+  ToolDrawer changed the stored weights to a compact lossy encoding.
+- MI-GAN (MIT), migan_pipeline_v2.onnx
+  from https://huggingface.co/andraniksargsyan/migan/tree/406830d0fa60666da0071c342ad2fbc8f30c5c64
+  ToolDrawer changed the stored weights to 16-bit floats. The MIT notice
+  below applies to the changed copy.
 
 Attention Heatmap — UniSal, LiteRT conversion (Apache-2.0)
 https://huggingface.co/litert-community/UniSal-Saliency-LiteRT

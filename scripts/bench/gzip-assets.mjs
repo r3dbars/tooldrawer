@@ -30,7 +30,9 @@ export function inventory() {
   // Read the pinned model declarations without running a worker.
   const compact = source("compact-worker");
   const entries = compact.matchAll(/([\w-]+)"?:\s*\[\s*"([^"]+)",\s*"([0-9a-f]{40})",\s*"([^"]+)"/g);
+  const mirrored = new Set(Object.values(models).map((m) => m.repo));
   for (const [, id, repo, revision, path] of entries) {
+    if (mirrored.has(repo)) continue;
     const root = "https://huggingface.co/" + repo + "/resolve/" + revision + "/";
     add(id, root + path);
     if (id === "fit-thread") add(id, root + path + "_data");

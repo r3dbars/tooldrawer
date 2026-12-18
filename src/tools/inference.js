@@ -1,5 +1,5 @@
 import {workflowModels} from "./workflow-models.js";
-import {compactWorker} from "./compact-worker.js";
+import {compactScript} from "./compact-worker.js";
 import { installDelivery } from "./delivery.js";
 import { helperCount } from "./engine.js";
 import { claim, keep, prepare } from "./warm.js";
@@ -213,7 +213,7 @@ function workerScript(type, models) {
   if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
     return new Blob(["(",workflowModels.toString(),")()"],{type:"text/javascript"});
   if (type !== "speech" && type !== "cutout") {
-    return new Blob(["(", compactWorker.toString(), ")()"], { type: "text/javascript" });
+    return new Blob([compactScript(type, models)], { type: "text/javascript" });
   }
   const key = type === "cutout" ? "ormbg-ONNX" : "whisper-tiny.en";
   if (!scripts.has(key)) {
@@ -240,7 +240,8 @@ function spawn(type, models) {
   }
 }
 
-const manifest = type => type === "speech" || type === "cutout"
+// Workers that download through verified delivery need the pinned hashes.
+const manifest = type => ["speech", "cutout", "erase"].includes(type)
   ? import("./model-manifest.js").then(m => m.models) : null;
 
 export function prepareModel(type) {

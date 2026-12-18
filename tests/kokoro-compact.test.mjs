@@ -51,8 +51,8 @@ test("manifest pins both compact Kokoro objects and their decoded hashes", () =>
   }
   assert.equal(fp.compact.decoded, "3c19021bc79254c645b4da1f56a2df8857377d46605fe822d7904e89499ce299");
   assert.equal(q8.compact.decoded, "e938defc8ff756e4ceb59893b65e771a30c788c152620a817807398eeee1dc2e");
-  // Only the two loader files have compact entries.
-  const compacted = Object.values(lock).flatMap(m => Object.entries(m.files || {}))
+  // Only the two loader files have compact Kokoro entries.
+  const compacted = Object.entries(kokoro)
     .filter(([, file]) => file.compact).map(([name]) => name);
   assert.deepEqual(compacted, ["onnx/model.onnx", "onnx/model_quantized.onnx"]);
 });

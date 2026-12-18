@@ -420,6 +420,7 @@ async function runBuild() {
     if (anyInDir(["voice", "audiobook", "listening-queue"])) dirModels["Kokoro-82M-v1.0-ONNX"] = modelFilesRaw["Kokoro-82M-v1.0-ONNX"];
     if (dirSet.has("transcribe")) dirModels["moonshine-tiny-ONNX"] = modelFilesRaw["moonshine-tiny-ONNX"];
     if (anyInDir(["cutout", "product-photos"])) dirModels["ormbg-ONNX"] = modelFilesRaw["ormbg-ONNX"];
+    if (dirSet.has("erase")) dirModels.migan = modelFilesRaw.migan;
     if (anyInDir(["caption", "clip", "clip-proof", "speaker-turns", "bleep", "edit-audio"])) dirModels["whisper-tiny.en"] = modelFilesRaw["whisper-tiny.en"];
     if (anyInDir(["extract", "spreadsheet", "redact", "missing-receipts", "support-ticket", "compare-estimates", "searchable-pdf", "find-screenshot"])) dirModels.tesseract = modelFilesRaw.tesseract;
     const dirManifest = manifestPlugin(dirModels, "directory");

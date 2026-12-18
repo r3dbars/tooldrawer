@@ -248,7 +248,8 @@ Add a `compact` object to the file's entry in [`src/tools/model-files.json`](../
 - `bytes`, `parts` and `sha256` describe the `.tdk` file itself. `parts` holds one base64 SHA-256 per 4 MiB block, the same as for originals.
 - `decoded` is the hex SHA-256 of the decoded ONNX file. Its length must equal the original's `bytes`.
 - Use exactly these four keys. No `gzip` key: compact objects have no gzip copy. The test `tests/kokoro-compact.test.mjs` enforces this, and `scripts/build-html.mjs` packs exactly these four fields into the built manifest.
-- Only the two Kokoro loader files have compact entries today. The test asserts that list, so update it when you add one.
+- Only the two Kokoro loader files and the Erase MI-GAN file have compact entries today. `tests/kokoro-compact.test.mjs` and `tests/compact-delivery.test.mjs` assert them, so update those when you add one.
+- A modified file needs a notice that says what changed. Add it to [`public/licenses/compact.txt`](../public/licenses/compact.txt). Apache-2.0 requires one for every changed file.
 
 ### Upload
 
