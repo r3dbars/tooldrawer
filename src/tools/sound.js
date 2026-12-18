@@ -419,32 +419,33 @@ function deferRow(row, height) {
 
 const normalize = (text) => text.toLowerCase().replace(/[^a-z0-9' ]/g, "");
 
-function indexTranscript(words) {
-  const offsets = [0];
-  const text = words
-    .map((word) => {
-      const part = normalize(word.text);
-      offsets.push(offsets.at(-1) + part.length + 1);
-      return part;
-    })
-    .join(" ");
+// Match whole words, so "the" does not find "other". The last query word may
+// be a prefix of a transcript word, so results stay visible while typing.
+// Words that normalize to nothing, such as a lone dash, are skipped.
+export function indexTranscript(words) {
+  const tokens = [];
+  words.forEach((word, index) => {
+    for (const text of normalize(word.text).split(" ")) if (text) tokens.push({ text, index });
+  });
 
   return (query) => {
-    const count = query.split(/\s+/).length;
+    const parts = normalize(query).split(" ").filter(Boolean);
     const hits = [];
-    // Keep the first occurrence at or after each window's start. A match
-    // must fit inside the same timed word window as the original search.
-    let match = -1;
-    for (let i = 0; i < words.length; i++) {
-      if (match < offsets[i]) match = text.indexOf(query, offsets[i]);
-      if (match === -1) break;
-      const end = Math.min(i + count, words.length);
-      if (match + query.length > offsets[end] - 1) continue;
+    if (!parts.length) return hits;
+    const last = parts.length - 1;
+    let previous = -1;
+    for (let i = 0; i + last < tokens.length; i++) {
+      if (tokens[i].index === previous) continue;
+      let k = 0;
+      while (k < last && tokens[i + k].text === parts[k]) k++;
+      if (k < last || !tokens[i + last].text.startsWith(parts[last])) continue;
+      const first = tokens[i].index, end = tokens[i + last].index + 1;
+      previous = first;
       hits.push({
-        start: words[i].start,
+        start: words[first].start,
         end: words[end - 1].end,
         text: words
-          .slice(Math.max(0, i - 3), end + 3)
+          .slice(Math.max(0, first - 3), end + 3)
           .map((word) => word.text)
           .join(" "),
       });

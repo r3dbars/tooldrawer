@@ -101,7 +101,25 @@ test("@youtube blocked lookup offers local timestamped import, full export and s
   await fits(page);
 });
 
-test("@youtube @mobile pasted timestamps become searchable locally without a lookup", async ({ page }) => {
+test("@youtube pasted transcript names the limit it passed, apart from an empty paste", async ({ page }) => {
+  await page.goto("/transcribe#youtube=" + id);
+  await page.locator("#yt-import summary").click();
+  const paste = page.locator("#yt-paste"), issue = page.locator("#yt-issue");
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("Paste the transcript text first.");
+  await paste.fill("0:00\n0:05");
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("No transcript words found. Paste the words, with or without timestamps.");
+  await paste.evaluate(el => { el.value = "Line.\n".repeat(15000); });
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("This transcript reaches the 15,000-line limit. Paste a shorter part.");
+  await paste.evaluate(el => { el.value = "x".repeat(500001); });
+  await page.locator("#yt-use").click();
+  await expect(issue).toHaveText("This transcript is over 500,000 characters. Paste a shorter part.");
+  await expect(page.locator("#tx-result")).toBeHidden();
+});
+
+test("@youtube @mobile pasted timestamps become searchable locally without a lookup",async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator.mediaDevices, "getDisplayMedia", { value: undefined });
   });

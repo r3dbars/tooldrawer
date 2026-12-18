@@ -184,3 +184,16 @@ test("audio cuts coalesce overlapping words and preserve untouched samples", () 
   assert.equal(cut[3000], pcm[9000]);
   assert.equal(cut.at(-1), pcm.at(-1));
 });
+test("audio cuts closer than both fades join, so no sample fades twice", () => {
+  const pcm = new Float32Array(16000).fill(1);
+  // 100 samples apart: the fade after the first cut and before the second would overlap.
+  const near = editPCM(pcm, [{ start: 0.25, end: 0.3 }, { start: 0.30625, end: 0.35 }], "cut");
+  assert.equal(near.length, 16000 - (5600 - 4000));
+  // One fade out and one fade in around the joined cut, nothing faded twice.
+  const fade = Array.from({ length: 64 }, (_, j) => j / 64);
+  assert.deepEqual(Array.from(near.subarray(4000 - 64, 4000 + 64)), [...fade.toReversed(), ...fade]);
+  assert.equal(near.filter((x) => x < 1).length, 128);
+  // Far enough apart, the kept gap stays.
+  const far = editPCM(pcm, [{ start: 0.25, end: 0.3 }, { start: 0.3125, end: 0.35 }], "cut");
+  assert.equal(far.length, 16000 - 800 - 600);
+});
