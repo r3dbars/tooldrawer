@@ -5,6 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { withBuildFiles } from "./build-output.mjs";
 
 const generatedUrl = new URL("../src/worker/html.generated.js", import.meta.url);
 const skip = !existsSync(generatedUrl) && "run npm run build:ui first";
@@ -58,7 +59,7 @@ test("Claude edition tool list, schemas and instructions omit YouTube", { skip }
 });
 
 test("Claude edition bundle ships no YouTube lookup or tab audio", { skip }, async () => {
-  const { DIRECTORY_HTML, UI_HTML } = await import(generatedUrl.href);
+  const { DIRECTORY_HTML, UI_HTML } = withBuildFiles(await import(generatedUrl.href));
   for (const name of [...YOUTUBE, "yt-form", "tooldrawer.app/youtube"]) {
     assert(!DIRECTORY_HTML.includes(name), `DIRECTORY_HTML contains ${name}`);
   }

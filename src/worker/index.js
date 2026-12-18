@@ -11,7 +11,7 @@ import { youtubeRoute } from "./youtube.js";
 import { directoryIds } from "../edition.js";
 import { workflows } from "../tools/workflow-list.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
-import { APP_BUILD, HOME_VERSION, HOME_CSS, CLIENT_JS, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
+import { APP_BUILD, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML_JSON, UI_HTML_JSON, UI_HASH, STANDALONE_HTML, STATIC_ASSETS } from "./html.generated.js";
 import {
   injectAppRouteMeta,
   renderDocsPage,
@@ -29,6 +29,7 @@ import { examples } from "../examples.js";
 import { guides } from "../guides.js";
 import { BASE_SECURITY_HEADERS, SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
 import { VERSION } from "../version.js";
+import { bytesEtag, cachedPage, etagMatches } from "./etag.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
@@ -388,15 +389,16 @@ let cachedDirectoryHtmlBytes = null;
 let cachedToolsListTailBytes = null;
 let cachedDirectoryToolsListTailBytes = null;
 
+// The build stores both chat resources already encoded as JSON strings.
 function getUiHtmlJsonBytes(focused) {
   if (focused) {
-    return cachedDirectoryHtmlJsonBytes ?? (cachedDirectoryHtmlJsonBytes = UTF8_ENCODER.encode(JSON.stringify(DIRECTORY_HTML)));
+    return cachedDirectoryHtmlJsonBytes ?? (cachedDirectoryHtmlJsonBytes = UTF8_ENCODER.encode(DIRECTORY_HTML_JSON));
   }
-  return cachedUiHtmlJsonBytes ?? (cachedUiHtmlJsonBytes = UTF8_ENCODER.encode(JSON.stringify(UI_HTML)));
+  return cachedUiHtmlJsonBytes ?? (cachedUiHtmlJsonBytes = UTF8_ENCODER.encode(UI_HTML_JSON));
 }
 
 function getDirectoryHtmlBytes() {
-  return cachedDirectoryHtmlBytes ?? (cachedDirectoryHtmlBytes = UTF8_ENCODER.encode(DIRECTORY_HTML));
+  return cachedDirectoryHtmlBytes ?? (cachedDirectoryHtmlBytes = UTF8_ENCODER.encode(JSON.parse(DIRECTORY_HTML_JSON)));
 }
 
 function getToolsListTailBytes(focused) {
@@ -1336,6 +1338,20 @@ const HOME_HTML_INIT = Object.freeze({
     ...SITE_HTML_SECURITY_HEADERS,
   }),
 });
+// Tool pages and the Claude directory pages change only with a deploy. Each
+// response carries an ETag, so a browser revalidates in one round trip after a
+// minute and may show its copy while it checks. COOP and COEP are response
+// headers, cached and revalidated with the page, so they need no no-store.
+const BUILD_HTML_CACHE = "public, max-age=60, stale-while-revalidate=600";
+const CLAUDE_HTML_INIT = Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": BUILD_HTML_CACHE,
+    ...SITE_HTML_SECURITY_HEADERS,
+  }),
+});
+const DIRECTORY_ETAG = '"' + DIRECTORY_HASH + '"';
 const TOOL_HTML_INITS = new Map();
 for (const tool of LIVE_TOOLS) {
   TOOL_HTML_INITS.set(
@@ -1344,7 +1360,7 @@ for (const tool of LIVE_TOOLS) {
       status: 200,
       headers: new Headers({
         "content-type": "text/html; charset=utf-8",
-        "cache-control": "no-store",
+        "cache-control": BUILD_HTML_CACHE,
         vary: "Accept",
         link: agentLinks(tool.path),
         "cross-origin-opener-policy": "same-origin",
@@ -1372,67 +1388,44 @@ const VOICE_ENGINE_INIT = Object.freeze({
   }),
 });
 
-const CHUNK_JS_INIT = Object.freeze({
+// Hashed chunks are plain static files (public/_headers). Versioned scripts and
+// styles are files too, under public/static/<version>/, read through ASSETS:
+// the exact ?v= is cached for good, a bare address for five minutes with an ETag,
+// and any other version answers with today's file, which must not be cached
+// under that address.
+const STATIC_IMMUTABLE = "public, max-age=31536000, immutable";
+const STATIC_BARE = "public, max-age=300";
+const staticInit = (type, cacheControl, etag) => Object.freeze({
   headers: new Headers({
-    "content-type": "text/javascript; charset=utf-8",
-    "cache-control": "public, max-age=31536000, immutable",
+    "content-type": type === "css" ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8",
+    "cache-control": cacheControl,
+    ...(etag ? { etag } : {}),
   }),
 });
-const CHUNK_JS_CORS_INIT = Object.freeze({
-  headers: new Headers({
-    "content-type": "text/javascript; charset=utf-8",
-    "cache-control": "public, max-age=31536000, immutable",
-    "access-control-allow-origin": "*",
-  }),
-});
-const CHUNK_MAP = new Map();
-for (const path of Object.keys(CHUNKS)) {
-  const cors = path === ENGINE_PATH || path.startsWith("/kokoro-local-") || path.startsWith("/moonshine-local-");
-  CHUNK_MAP.set(path, {
-    data: CHUNKS[path],
-    bytes: null,
-    init: cors ? CHUNK_JS_CORS_INIT : CHUNK_JS_INIT,
+const STATIC_ASSET_MAP = new Map();
+for (const [assetPath, { version, file, type }] of Object.entries(STATIC_ASSETS || {})) {
+  const etag = '"' + version + '"';
+  STATIC_ASSET_MAP.set(assetPath, {
+    version,
+    exactQuery: "?v=" + version,
+    file,
+    etag,
+    immutableInit: staticInit(type, STATIC_IMMUTABLE, etag),
+    bareInit: staticInit(type, STATIC_BARE, etag),
+    staleInit: staticInit(type, "no-store"),
   });
 }
 
-const STATIC_JS_IMMUTABLE_INIT = CHUNK_JS_INIT;
-const STATIC_JS_NO_STORE_INIT = Object.freeze({
-  headers: new Headers({
-    "content-type": "text/javascript; charset=utf-8",
-    "cache-control": "no-store",
-  }),
-});
-const STATIC_CSS_IMMUTABLE_INIT = Object.freeze({
-  headers: new Headers({
-    "content-type": "text/css; charset=utf-8",
-    "cache-control": "public, max-age=31536000, immutable",
-  }),
-});
-const STATIC_CSS_NO_STORE_INIT = Object.freeze({
-  headers: new Headers({
-    "content-type": "text/css; charset=utf-8",
-    "cache-control": "no-store",
-  }),
-});
-const STATIC_ASSET_MAP = new Map([
-  ["/tools.js", { version: JS_VERSION, exactQuery: "?v=" + JS_VERSION, data: TOOLS_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
-  ["/tools.css", { version: CSS_VERSION, exactQuery: "?v=" + CSS_VERSION, data: TOOLS_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
-  ["/guides.js", { version: GUIDE_VERSION, exactQuery: "?v=" + GUIDE_VERSION, data: GUIDE_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
-  ["/home.js", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: CLIENT_JS, bytes: null, immutableInit: STATIC_JS_IMMUTABLE_INIT, noStoreInit: STATIC_JS_NO_STORE_INIT }],
-  ["/home.css", { version: HOME_VERSION, exactQuery: "?v=" + HOME_VERSION, data: HOME_CSS, bytes: null, immutableInit: STATIC_CSS_IMMUTABLE_INIT, noStoreInit: STATIC_CSS_NO_STORE_INIT }],
-]);
-if (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.assets) {
-  for (const [assetPath, entry] of Object.entries(build.DESIGN.assets)) {
-    const isCss = entry.type === "css";
-    STATIC_ASSET_MAP.set(assetPath, {
-      version: entry.version,
-      exactQuery: "?v=" + entry.version,
-      data: entry.data,
-      bytes: null,
-      immutableInit: isCss ? STATIC_CSS_IMMUTABLE_INIT : STATIC_JS_IMMUTABLE_INIT,
-      noStoreInit: isCss ? STATIC_CSS_NO_STORE_INIT : STATIC_JS_NO_STORE_INIT,
-    });
+async function staticAssetResponse(asset, url, request, env, isHead) {
+  const search = url.search;
+  const v = search.length === 0 ? null : search === asset.exactQuery ? asset.version : url.searchParams.get("v");
+  const init = v === asset.version ? asset.immutableInit : v === null ? asset.bareInit : asset.staleInit;
+  if (init !== asset.staleInit && etagMatches(request.headers.get("if-none-match"), asset.etag)) {
+    return new Response(null, { status: 304, headers: init.headers });
   }
+  const file = await env?.ASSETS?.fetch(new Request(new URL(asset.file, url), { method: isHead ? "HEAD" : "GET" }));
+  if (!file?.ok) return new Response("Not Found", CORS_404_INIT);
+  return new Response(isHead ? null : file.body, init);
 }
 
 function toolDirectory(origin) {
@@ -1736,19 +1729,9 @@ async function route(request, env, ctx) {
     if (method === "GET" || method === "HEAD") {
       const isHead = method === "HEAD";
 
-      // Hot static assets and hashed JS chunks: single O(1) Map lookup with pre-encoded UTF-8 bytes.
+      // Versioned site scripts and styles. Hashed chunks never reach the Worker.
       const asset = STATIC_ASSET_MAP.get(pathname);
-      if (asset !== undefined) {
-        const search = url.search;
-        const current = search === asset.exactQuery || (search.length > 0 && url.searchParams.get("v") === asset.version);
-        const body = isHead ? null : (asset.bytes ?? (asset.bytes = UTF8_ENCODER.encode(asset.data)));
-        return new Response(body, current ? asset.immutableInit : asset.noStoreInit);
-      }
-      const chunk = CHUNK_MAP.get(pathname);
-      if (chunk !== undefined) {
-        const body = isHead ? null : (chunk.bytes ?? (chunk.bytes = UTF8_ENCODER.encode(chunk.data)));
-        return new Response(body, chunk.init);
-      }
+      if (asset !== undefined) return staticAssetResponse(asset, url, request, env, isHead);
 
       const site = url.hostname.endsWith(".workers.dev") ? "https://tooldrawer.app" : url.origin;
 
@@ -1865,12 +1848,10 @@ async function route(request, env, ctx) {
           if (env?.MCP_METRICS === "on") observeDiscovery(env, pathname, method, resourceHost(request), tool.id);
           return new Response(isHead ? null : toolMarkdownBytes(tool, site), getMdInit(site, pathname, false));
         }
-        return new Response(
-          isHead ? null : url.searchParams.get("comparison") === "1"
-            ? withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site))
-            : getToolHtmlBytes(site, pathname),
-          TOOL_HTML_INITS.get(pathname)
-        );
+        const page = url.searchParams.get("comparison") === "1"
+          ? UTF8_ENCODER.encode(withDemoSettings(injectAppRouteMeta(STANDALONE_HTML, pathname, site)))
+          : getToolHtmlBytes(site, pathname);
+        return cachedPage(request, isHead, page, await bytesEtag(page), TOOL_HTML_INITS.get(pathname));
       }
 
       const mdTool = LIVE_TOOL_BY_MD_PATH.get(pathname);
@@ -1880,7 +1861,7 @@ async function route(request, env, ctx) {
       }
 
       if (CLAUDE_ROUTE_SET.has(pathname)) {
-        return new Response(isHead ? null : getDirectoryHtmlBytes(), HTML_NO_STORE_INIT);
+        return cachedPage(request, isHead, isHead ? null : getDirectoryHtmlBytes(), DIRECTORY_ETAG, CLAUDE_HTML_INIT);
       }
 
       if (pathname.startsWith("/.well-known/agent-skills/")) {

@@ -114,7 +114,7 @@ async function demoPanel(url, worker, example) {
     return result;
   }
   const offer = await rpc("tools/call", { name, arguments: args });
-  const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || build.UI_HTML;
+  const baseHtml = (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.panelHtml) || JSON.parse(build.UI_HTML_JSON);
   const panelHtml = withDemoSettings(baseHtml);
   const entry = { panelHtml, offer, jsonBytes: new TextEncoder().encode(JSON.stringify({ panelHtml, offer })) };
   if (demoPanelCache.size >= MAX_DEMO_CACHE) demoPanelCache.delete(demoPanelCache.keys().next().value);

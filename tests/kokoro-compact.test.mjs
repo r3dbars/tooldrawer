@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { installDelivery } from "../src/tools/delivery.js";
+import { withBuildFiles } from "./build-output.mjs";
 import { decodeKokoroCompact } from "../src/tools/kokoro-compact.js";
 import { cachedKokoroQ8 } from "../src/tools/kokoro-patch.js";
 import lock from "../src/tools/model-files.json" with { type: "json" };
@@ -209,7 +210,7 @@ test("the Q8 rebuild skips a decoded FP32 entry without any request", async () =
 const generated = new URL("../src/worker/html.generated.js", import.meta.url);
 test("built chat and speech-frame bundles keep the decoder source self-contained", { skip: skipUnless(existsSync(generated), "no built bundle; run npm run build:ui first") }, async () => {
   need(existsSync(generated), "no built bundle; run npm run build:ui first");
-  const gen = await import(generated);
+  const gen = withBuildFiles(await import(generated));
   for (const [name, code] of [["UI_HTML", gen.UI_HTML], ["voice engine", gen.CHUNKS[gen.ENGINE_PATH]]]) {
     assert.ok(code.includes('"Unexpected compact model record"'), name + " pooled the decoder's strings");
     assert.ok(code.includes('"x-tooldrawer-decoded"'), name);

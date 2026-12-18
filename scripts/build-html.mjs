@@ -335,6 +335,34 @@ parentPort.on("message", async (jobs) => {
 });
 `;
 
+// Static files the build writes into public/. Bun names chunks by content hash,
+// so public/_headers can mark them immutable. Versioned scripts and styles go
+// under public/static/<version>/, where the Worker reads them through ASSETS to
+// answer /tools.js?v=… and friends. Both are git-ignored and rewritten each build.
+export const GENERATED_CHUNK = /^(?:chunk|panel|voice-engine|kokoro-local|moonshine-local)-[\w-]+\.js$/;
+export const STATIC_DIR = "static";
+
+export function writeStaticFiles({ chunks, design, versioned }, publicDir = path.join(root, "public")) {
+  for (const name of fs.readdirSync(publicDir)) {
+    if (GENERATED_CHUNK.test(name)) fs.rmSync(path.join(publicDir, name));
+  }
+  fs.rmSync(path.join(publicDir, STATIC_DIR), { recursive: true, force: true });
+  for (const [name, code] of Object.entries(chunks)) {
+    if (!GENERATED_CHUNK.test(name.slice(1))) throw Error(`Unexpected chunk name ${name}`);
+    fs.writeFileSync(path.join(publicDir, name.slice(1)), code);
+  }
+  const { assets = {}, ...rest } = design;
+  const staticAssets = {};
+  for (const [route, { version, data, type }] of Object.entries({ ...versioned, ...assets })) {
+    if (!/^[0-9a-f]{12}$/.test(version)) throw Error(`Unexpected version for ${route}`);
+    const file = `/${STATIC_DIR}/${version}${route}`;
+    fs.mkdirSync(path.dirname(path.join(publicDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(publicDir, file), data);
+    staticAssets[route] = { version, file, type };
+  }
+  return { design: rest, staticAssets };
+}
+
 async function runBuild() {
   // Stable client source fingerprint. A retained panel can outlive its serving Worker.
   const digest = crypto.createHash("sha256");
@@ -879,6 +907,7 @@ export function loadTool(id) {
     const siteCss = css + minifyCss(ui("guides.css")) + theme.replaceAll(".td-theme", ":is(.td-theme,.standalone)") + design.name + minifyCss(ui("atelier/guides.css")) + toolStyles;
     const version = crypto.createHash("sha256").update(siteCss).digest("hex").slice(0, 12);
     const home = outMap.get("home").replace(/<\/script/gi, "<\\/script");
+    const homeVersion = crypto.createHash("sha256").update(homeCSS + home).digest("hex").slice(0, 12);
 
     // Initialize the modules immediately. src/ui/embedded.js waits for the
     // stylesheet before it builds the panel. Wrap the bundle in a
@@ -922,9 +951,30 @@ export function loadTool(id) {
       .replace(/<script>\s*\/\*__INLINE_APP_JS__\*\/\s*<\/script>/, "");
     const hash = crypto.createHash("sha256").update(html).digest("hex").slice(0, 8);
 
+    // Hashed chunks and versioned scripts and styles ship as static files
+    // (wrangler.toml [assets]), so the Worker never parses them on a cold start.
+    const { design: workerDesign, staticAssets } = writeStaticFiles({
+      chunks, design,
+      versioned: {
+        "/tools.js": { version: jsVersion, data: js, type: "js" },
+        "/tools.css": { version: version, data: siteCss, type: "css" },
+        "/guides.js": { version: guideVersion, data: guideJs, type: "js" },
+        "/home.js": { version: homeVersion, data: home, type: "js" },
+        "/home.css": { version: homeVersion, data: homeCSS, type: "css" },
+      },
+    });
+    // The chat resources go out as JSON strings in resources/read. Encode them once here.
+    const exports = {
+      DESIGN: workerDesign, APP_BUILD: appBuild, ENGINE_PATH: enginePath,
+      DIRECTORY_HTML_JSON: JSON.stringify(directoryHtml), DIRECTORY_HASH: directoryHash,
+      CHUNK_PATHS: Object.keys(chunks), STATIC_ASSETS: staticAssets, SITE_TOOL_CHUNKS: siteToolChunks,
+      GUIDE_VERSION: guideVersion, STORY_HTML: storyHtml, HOME_VERSION: homeVersion,
+      JS_VERSION: jsVersion, CSS_VERSION: version, UI_HASH: hash,
+      UI_HTML_JSON: JSON.stringify(html), STANDALONE_HTML: standalone,
+    };
     fs.writeFileSync(
       path.join(root, "src/worker/html.generated.js"),
-      `export const DESIGN = ${JSON.stringify(design)};\nexport const APP_BUILD = ${JSON.stringify(appBuild)};\nexport const ENGINE_PATH = ${JSON.stringify(enginePath)};\nexport const DIRECTORY_HTML = ${JSON.stringify(directoryHtml)};\nexport const DIRECTORY_HASH = ${JSON.stringify(directoryHash)};\nexport const CHUNKS = ${JSON.stringify(chunks)};\nexport const SITE_TOOL_CHUNKS = ${JSON.stringify(siteToolChunks)};\nexport const GUIDE_JS = ${JSON.stringify(guideJs)};\nexport const GUIDE_VERSION = ${JSON.stringify(guideVersion)};\nexport const STORY_HTML = ${JSON.stringify(storyHtml)};\nexport const HOME_CSS = ${JSON.stringify(homeCSS)};\nexport const HOME_VERSION = ${JSON.stringify(crypto.createHash("sha256").update(homeCSS+home).digest("hex").slice(0,12))};\nexport const CLIENT_JS = ${JSON.stringify(home)};\nexport const TOOLS_JS = ${JSON.stringify(js)};\nexport const JS_VERSION = ${JSON.stringify(jsVersion)};\nexport const TOOLS_CSS = ${JSON.stringify(siteCss)};\nexport const CSS_VERSION = ${JSON.stringify(version)};\nexport const UI_HASH = ${JSON.stringify(hash)};\nexport const UI_HTML = ${JSON.stringify(html)};\nexport const STANDALONE_HTML = ${JSON.stringify(standalone)};\n`
+      Object.entries(exports).map(([name, value]) => `export const ${name} = ${JSON.stringify(value)};\n`).join("")
     );
     console.log(`Built ToolDrawer UI bundle: ${(html.length / 1024).toFixed(1)} KB (hash: ${hash})`);
     console.log(`Standalone: ${(standalone.length / 1024).toFixed(1)} KB`);
