@@ -607,9 +607,22 @@ Browser subrequests are counted in the bytes and the receipt (`subrequests`) but
 
 ### Triage on the audit cohort
 
-`npm run loop:triage -- --cohort audit --qa-run <current> [--baseline-run <baseline>]` replaces the pull step with `node scripts/loop/audit-cohort.mjs export`. It keeps only audit rows of the named runs (`isAuditTraffic` in `scripts/posthog-scope.mjs`: `release=local` with `audit_release`, plus a matching `qa_run`). The report drops test traffic by design, so each kept row's `release` becomes its `audit_release`, the commit the audit build ran, and the audit mark is removed. The export is marked `{cohort: "audit", qa_runs}` and stays in `dist/loop/audit/telemetry/`. Find and repro are the field steps unchanged. Without a baseline run, nothing can regress; findings can only be new.
+`npm run loop:triage -- --cohort audit --qa-run <current> [--baseline-run <baseline>] [--source local|posthog]` replaces the field pull with one export per named run. A run captured on this machine (`dist/audit-traffic/<id>/events.jsonl`) is read with `node scripts/loop/audit-cohort.mjs export`; any other run is pulled from PostHog (see [A production run](#a-production-run)). `--source` forces one. Either way the export keeps only audit rows of the named runs (`isAuditTraffic` in `scripts/posthog-scope.mjs`: `release=local` with `audit_release`, plus a matching `qa_run`). The report drops test traffic by design, so each kept row's `release` becomes its `audit_release`, the commit the audit build ran, and the audit mark is removed. The export is marked `{cohort: "audit", qa_runs}` and stays in `dist/loop/audit/telemetry/`. Find and repro are the field steps unchanged. Without a baseline run, nothing can regress; findings can only be new.
 
 Every finding from it gets `traffic: "audit"` and `qa_runs`, and an id prefixed `audit-`, so it never shares a ledger entry, brief or fix branch with a field finding. The findings file is `dist/loop/audit/findings.json`. Each brief opens with a **Cohort: audit** banner and has a `cohort` row, and its verification bar reruns the audit traffic instead of waiting for a field window. The audit ledger is `audit-ledger.jsonl` next to the field ledger. Mark an audit finding with `--cohort audit --mark <id> ...`. The field ledger and field exports are never read or written.
+
+### A production run
+
+A run sent to `https://tooldrawer.app` (owner's OK only) has no local capture: its rows go to PostHog like any other audit probe. `loop:triage --cohort audit` reads them there with no copy step:
+
+```sh
+npm run loop:triage -- --cohort audit --qa-run <current> --baseline-run <baseline> --source posthog [--days 2]
+npm run telemetry:pull -- audit-run --qa-run <id> [--days 2]            # one run alone, to dist/telemetry/audit-run-<id>.json
+```
+
+Without `--source`, a run whose capture is not on this machine comes from PostHog anyway, so a local baseline and a production current run can mix. Each pull is the read-only `audit-run` dataset of `npm run telemetry:pull` ([Pull telemetry without a copy step](telemetry.md#pull-telemetry-without-a-copy-step)). It runs one count and keyset pages of one HogQL `SELECT` that names all three audit marks (`release = 'local'`, a non-empty `audit_release`, the run's `qa_run`) in a fixed window of `--days` (default 2, at most 30) ending now. It converts the rows with the same `toExport()` as a local capture, so findings, ids and briefs match. Every pulled row must be an audit row of that run, or the pull refuses the whole response. A short page, a count that the pages do not match, zero rows or a row older than `--max-age` (default: the window) fails the pull, writes `complete: false` in its meta file and stops triage with exit 2. PostHog ingests within a minute or two; if the pull right after a run fails its count, wait and rerun. Credentials are the ones `telemetry:pull` already reads (`POSTHOG_PERSONAL_API_KEY`, or the Keychain item `posthog-personal-api-key`). Nothing is written to PostHog.
+
+`tests/audit-pull.test.mjs` covers the query text, refusal of any non-audit row, paging and incomplete pulls, empty runs, the window, and the whole path from a stubbed PostHog server through `loop:triage` to one audit finding.
 
 ### Exclusion
 
@@ -617,7 +630,7 @@ Audit rows carry `release=local`, `audit_release` and `qa_run`. `node scripts/lo
 
 ### Production volume
 
-Production runs need the owner's OK and are not scheduled. The PR that added this command carries an owner packet with the exact command, volume, what it touches and how to stop it.
+Production runs need the owner's OK and are not scheduled. The PR that added this command carries an owner packet with the exact command, volume, what it touches and how to stop it. After a production run, triage it from PostHog as [A production run](#a-production-run) shows; its baseline can be an earlier production run or, with a local capture, a local one.
 
 ## Rules
 
