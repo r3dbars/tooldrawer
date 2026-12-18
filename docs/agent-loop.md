@@ -19,6 +19,22 @@ An agent loop notices a metric move, finds who it affects, reproduces it, scores
 
 Two scores measure the same thing when `scoreKey()` matches: check, tool, metric and host (or OS).
 
+## Comparing two commits
+
+`npm run score -- compare <base> <head>` reads both commits' scores, matches them by `scoreKey()` and gives a verdict. It exits 0 to keep, 1 when any key regressed or went missing, and 2 on bad input such as an unknown ref or an invalid record. `--json` prints rows with stable fields `key`, `base`, `head`, `delta`, `tolerance` and `status`. `npm run score -- show [commit]` lists one commit's scores.
+
+A ref is a commit, a short sha, a git ref or a path to a `.jsonl` file. Add `:clean` or `:dirty` to compare a fix on a dirty tree with the clean commit under it, for example `HEAD:clean HEAD:dirty`.
+
+| Status | Meaning | Fails |
+| --- | --- | --- |
+| `regressed` | Moved the worse way beyond the tolerance, or the head fails its own threshold or a budget limit, even if the base failed too | yes |
+| `missing` | The base had a value and the head has none: the key is gone or the check skipped | yes |
+| `new` | Only the head has a value, and it meets its limits | no |
+| `changed` | Moved beyond the tolerance on a metric with no better direction | no |
+| `improved`, `unchanged` | Moved the better way, or stayed within the tolerance | no |
+
+Repeated records for one key at one commit are repeats. The comparison uses their median. The tolerance is the larger of the key's budget and three robust standard deviations of the difference (1.4826 × the median absolute deviation, pooled over both sides). A single record per side uses the budget alone. Budgets live in [`scripts/loop/budgets.mjs`](../scripts/loop/budgets.mjs). The first entry whose check, tool, metric and unit patterns match wins. Each entry gives an absolute or relative tolerance and optional hard limits. The proposed swap gates from [model benchmarks](model-benchmarks.md#proposed-swap-gates) are entries there. Times, bytes and memory may move 10%. Anything without a budget must not move the worse way. Pass `--budgets <file.mjs>` to try other budgets.
+
 ## Findings
 
 A finding is one field cohort whose metric moved. `validateFinding()` checks it. Cohort keys come from `COHORT_KEYS` and every value is a telemetry label. `repro` names a QA flow, device profile, site path or host app so the next step can reproduce it.

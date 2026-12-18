@@ -78,6 +78,8 @@ These are upstream declarations. Before redistribution, verify notices and trans
 
 ## Proposed swap gates
 
+The numeric gates below live in [`scripts/loop/budgets.mjs`](../scripts/loop/budgets.mjs). Change them there, not here. `node scripts/bench/scorecard.mjs <results.json> --budgets` checks every adapter against the shipped one for its task and exits 1 when any fails. `npm run score -- compare` applies the same budgets to score records ([agent loops](agent-loop.md#comparing-two-commits)). Listening votes, device flows and license review still need a person.
+
 Treat missing evidence as a hold. Re-run paired trials in alternating order on iPhone Safari and Android Chrome, at least five cold and five repeat runs per model per device. Verify the [device flows](device-qa.md), including export and handoff, with no crashes, failed loads or extra network destinations for user data. Require redistribution review, at least 20% lower median first time, repeat time or cold bytes, and no more than 10% regression on the other costs or peak memory. Use at least 30 distinct synthetic or openly licensed inputs per task, including long, noisy or difficult cases.
 
 | Task | Additional pass criteria |

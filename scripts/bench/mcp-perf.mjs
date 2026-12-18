@@ -4,7 +4,10 @@
 //
 //   node scripts/bench/mcp-perf.mjs [--out file.json] [--runs 3] [--iterations 200]
 //        [--cold-reps 3] [--rates 1,4] [--only server|app|init] [--voice] [--transcribe]
-//   node scripts/bench/mcp-perf.mjs --compare baseline.json candidate.json [--min-pct 5] [--all]
+//   node scripts/bench/mcp-perf.mjs --compare baseline.json candidate.json [--min-pct 5] [--all] [--allow-missing]
+//
+// --compare exits 1 when a value grew by at least --min-pct beyond the noise floor (every metric
+// here is lower-is-better) or a value the baseline had is gone (unless --allow-missing), 2 on bad input.
 //
 // Run `npm run build:ui` first: the Worker imports src/worker/html.generated.js.
 import { execFileSync } from "node:child_process";
@@ -24,9 +27,18 @@ const lpad = (s, n) => String(s).padStart(n);
 
 if (flag("compare")) {
   const [a, b] = argv.slice(argv.indexOf("--compare") + 1).filter(x => !x.startsWith("--"));
-  if (!a || !b) { console.error("usage: --compare a.json b.json [--min-pct 5] [--all]"); process.exit(2); }
-  compare(JSON.parse(readFileSync(a, "utf8")), JSON.parse(readFileSync(b, "utf8")), Number(opt("min-pct", 5)), flag("all"));
-  process.exit(0);
+  const minPct = Number(opt("min-pct", 5));
+  if (!a || !b || !(minPct >= 0)) { console.error("usage: --compare a.json b.json [--min-pct 5] [--all] [--allow-missing]"); process.exit(2); }
+  let reports;
+  try { reports = [a, b].map(file => JSON.parse(readFileSync(file, "utf8"))); if (!reports.every(r => r?.meta)) throw Error("not an mcp-perf report"); }
+  catch (e) { console.error(`Cannot read reports: ${e.message}`); process.exit(2); }
+  const { regressed, gone } = compare(reports[0], reports[1], minPct, flag("all"));
+  const failGone = gone.length && !flag("allow-missing");
+  if (regressed.length || failGone) {
+    console.log(`\nFAIL: ${regressed.length} value(s) regressed by ${minPct}% or more` + (failGone ? `, ${gone.length} value(s) missing from the candidate (--allow-missing to ignore)` : ""));
+    for (const k of [...regressed, ...(failGone ? gone : [])]) console.log("  " + k);
+  }
+  process.exit(regressed.length || failGone ? 1 : 0);
 }
 
 const git = (...args) => { try { return execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim(); } catch { return ""; } };
@@ -147,15 +159,18 @@ function compare(a, b, minPct, all) {
   const A = leaves(a), B = leaves(b);
   console.log(`A ${a.meta.sha}${a.meta.dirty ? "+dirty" : ""} (${a.meta.branch})   B ${b.meta.sha}${b.meta.dirty ? "+dirty" : ""} (${b.meta.branch})`);
   console.log(`Showing metrics that moved at least ${minPct}% (use --all for everything). Negative is smaller/faster.`);
-  const rows = [];
+  const rows = [], regressed = [], gone = [];
   for (const k of new Set([...Object.keys(A), ...Object.keys(B)])) {
-    const x = A[k], y = B[k];
-    if (x == null || y == null) { rows.push({ k, x, y, pct: null }); continue; }
+    // A count of cases that never became ready is absent when zero.
+    const x = A[k] ?? (k.endsWith("notReady") ? 0 : undefined), y = B[k] ?? (k.endsWith("notReady") ? 0 : undefined);
+    if (x == null || y == null) { rows.push({ k, x, y, pct: null }); if (y == null) gone.push(k); continue; }
     const pct = x === 0 ? (y === 0 ? 0 : Infinity) : (y - x) / Math.abs(x) * 100;
     // Differences below the measurement noise floor are hidden unless --all.
     const floor = / > (?:app|directory)\|/.test(k) ? 8 : /coldMs$/.test(k) ? 1.5 : 0.02;
     const tiny = /Ms$/.test(k) && Math.abs(y - x) < floor;
     if (all || (Math.abs(pct) >= minPct && !tiny)) rows.push({ k, x, y, pct });
+    // Every metric here is lower-is-better: growth past the threshold and noise floor is a regression.
+    if (pct >= minPct && pct > 0 && !tiny) regressed.push(k);
   }
   let last = "";
   for (const { k, x, y, pct } of rows) {
@@ -178,4 +193,5 @@ function compare(a, b, minPct, all) {
     const ma = med(ks.map(k => A[k])), mb = med(ks.map(k => B[k]));
     console.log("  " + pad(`app boot median across ${ks.length} cases ${m}@${rate}`, 62) + lpad(+ma.toFixed(1), 12) + lpad(+mb.toFixed(1), 12) + lpad(((mb - ma) / ma * 100).toFixed(1) + "%", 10));
   }
+  return { regressed, gone };
 }
