@@ -101,7 +101,10 @@ const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NON_ASCII_RUN_RE = /[^\x00-\x7f]+/g;
 const MARK_RE = /\p{Mark}/gu;
 const CURLY_APOS_RE = /’/g;
-const SPECIAL_ASCII_RE = /[&%]|\d+(?:\.\d+)*/g;
+// Money first, then grouped thousands (1,250), then plain or dotted numbers.
+const SPECIAL_ASCII_RE =
+  /[&%]|\$(?:\d{1,3}(?:,\d{3})+(?!\d)|\d+)(?:\.\d+)?(?: (?:[Tt]housand|[Mm]illion|[Bb]illion|[Tt]rillion)(?![A-Za-z]))?|\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?|\d+(?:\.\d+)*/g;
+const COMMA_RE = /,/g;
 const SPECIAL_ASCII_TEST_RE = /[%&\d]/;
 const TRAILING_DIGIT_RE = /\d$/;
 const HAS_ENGLISH_RE = /[a-zA-Z\u0250-\u02af]/;
@@ -127,6 +130,10 @@ function normalizeNonAscii(run) {
 
 function number(n) {
   if (n < 20) return digits[n];
+  if (n >= 1000000000) {
+    const r = n % 1000000000;
+    return number(Math.floor(n / 1000000000)) + " billion" + (r ? " " + number(r) : "");
+  }
   if (n >= 1000000) {
     const r = n % 1000000;
     return number(Math.floor(n / 1000000)) + " million" + (r ? " " + number(r) : "");
@@ -143,27 +150,70 @@ function number(n) {
   return tens[Math.floor(n / 10)] + (r ? " " + digits[r] : "");
 }
 
-function expandDigits(s) {
-  if (s.length > 9 || s.charCodeAt(0) === 48) {
-    let out = digits[s.charCodeAt(0) - 48];
-    for (let i = 1; i < s.length; i++) out += " " + digits[s.charCodeAt(i) - 48];
-    return out;
-  }
+function spellDigits(s) {
+  let out = digits[s.charCodeAt(0) - 48];
+  for (let i = 1; i < s.length; i++) out += " " + digits[s.charCodeAt(i) - 48];
+  return out;
+}
+
+// Up to 9 digits read as a count; longer runs and leading zeros (phone
+// numbers, codes, 007) are read digit by digit. Grouped digits (1,250,000)
+// are always a count, up to 12 digits.
+function expandDigits(s, grouped) {
+  if (s.length > (grouped ? 12 : 9) || s.charCodeAt(0) === 48) return spellDigits(s);
   return number(+s);
+}
+
+// A bare 1100-1999 is almost always a year: "nineteen ninety nine".
+function expandInteger(s) {
+  if (s.length === 4 && s < "2000" && s >= "1100") {
+    const hi = number(+s.slice(0, 2));
+    const lo = +s.slice(2);
+    return hi + (lo === 0 ? " hundred" : lo < 10 ? " oh " + digits[lo] : " " + number(lo));
+  }
+  return expandDigits(s);
+}
+
+// One dot is a decimal: fractional digits are read one by one ("three point
+// one four"). Several dots are a version or address: each part is a count.
+function expandAmount(whole, frac) {
+  const grouped = whole.indexOf(",") !== -1;
+  const out = expandDigits(grouped ? whole.replace(COMMA_RE, "") : whole, grouped);
+  return frac === undefined ? out : out + " point " + spellDigits(frac);
+}
+
+function replaceMoney(match) {
+  let end = match.indexOf(" ");
+  const scale = end === -1 ? "" : " " + match.slice(end + 1).toLowerCase();
+  if (end === -1) end = match.length;
+  const dot = match.indexOf(".");
+  const whole = match.slice(1, dot === -1 ? end : dot);
+  const frac = dot === -1 ? undefined : match.slice(dot + 1, end);
+  if (scale) return " " + expandAmount(whole, frac) + scale + " dollars ";
+  if (frac !== undefined && frac.length !== 2) return " " + expandAmount(whole, frac) + " dollars ";
+  const amount = expandAmount(whole);
+  const cents = frac === undefined ? 0 : +frac;
+  const centWords = cents ? number(cents) + (cents === 1 ? " cent" : " cents") : "";
+  if (centWords && amount === "zero") return " " + centWords + " ";
+  const out = " " + amount + (amount === "one" ? " dollar" : " dollars");
+  return out + (centWords ? " and " + centWords : "") + " ";
 }
 
 function replaceSpecialAscii(match) {
   const first = match.charCodeAt(0);
   if (first === 38) return " and ";
   if (first === 37) return " percent ";
+  if (first === 36) return replaceMoney(match);
   let dot = match.indexOf(".");
-  if (dot === -1) return expandDigits(match);
-  let out = expandDigits(match.slice(0, dot));
+  if (dot === -1) return match.indexOf(",") === -1 ? expandInteger(match) : expandAmount(match);
   let start = dot + 1;
-  while ((dot = match.indexOf(".", start)) !== -1) {
-    out += " point " + expandDigits(match.slice(start, dot));
-    start = dot + 1;
-  }
+  let next = match.indexOf(".", start);
+  if (next === -1) return expandAmount(match.slice(0, dot), match.slice(start));
+  let out = expandDigits(match.slice(0, dot));
+  do {
+    out += " point " + expandDigits(match.slice(start, next));
+    start = next + 1;
+  } while ((next = match.indexOf(".", start)) !== -1);
   return out + " point " + expandDigits(match.slice(start));
 }
 
