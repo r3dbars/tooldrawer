@@ -13,7 +13,7 @@ const pageSrc = read("public/in-chat/page.js");
 const audioSrc = read("src/tools/workflow-audio.js");
 
 const CLIP = ["home.clip_cut", "home.clip_play", "home.clip_save", "home.clip_undo"];
-const PAGE = ["atelier.chapter_link", "atelier.composer_edit", "atelier.composer_file", "atelier.composer_send",
+const PAGE = ["atelier.composer_edit", "atelier.composer_file", "atelier.composer_send",
   "atelier.footer_wave", "atelier.menu", "atelier.pip", "atelier.rail_stop"];
 
 test("the new labels are listed in their area and merged", () => {

@@ -2079,17 +2079,15 @@ function jumpTo(k, { instant = false } = {}) {
   kick();
 }
 function linkTo(ev) {
-  const a = ev.target.closest?.('a.st, a[data-k], a[data-chapter]');
+  const a = ev.target.closest?.('a.st, a[data-k]');
   if (!a || ev.defaultPrevented || ev.button > 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
-  const k = +(a.dataset.chapter ?? a.dataset.k ?? a.closest('[data-k]')?.dataset.k);
+  const k = +a.closest('[data-k]')?.dataset.k;
   if (!demo[k]) return;
   ev.preventDefault();
-  // index: the moment (0-5). The rail and the window's pips are separate controls; any other
-  // a[data-chapter] is the hero's "All tools" link.
-  control(a.closest('#rail') ? "atelier.rail_stop" : a.closest('#pips') ? "atelier.pip" : "atelier.chapter_link", { index: k });
+  control(ev.currentTarget === railEl ? "atelier.rail_stop" : "atelier.pip", { index: k });
   jumpTo(k);
 }
-railEl?.addEventListener('click', (ev) => { if (ev.target.closest('a.st')) linkTo(ev); });
+railEl?.addEventListener('click', linkTo);
 pipsEl?.addEventListener('click', linkTo);
 // Tabbing onto a stop or a pip shows that moment complete, ready to use.
 function focusStop(ev) {
@@ -2104,7 +2102,6 @@ function focusStop(ev) {
 }
 railEl?.addEventListener('focusin', focusStop);
 pipsEl?.addEventListener('focusin', focusStop);
-document.addEventListener('click', (ev) => { if (!ev.target.closest?.('#rail, #pips') && ev.target.closest?.('a[data-chapter]')) linkTo(ev); });
 // Tabbing into an exchange brings it into the window, in the same task, so the focused control
 // is already in view when the browser checks.
 threadEl.addEventListener('focusin', (ev) => bringToView(exchanges.find((x) => x.el.contains(ev.target))));
