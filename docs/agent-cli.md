@@ -109,7 +109,7 @@ No command replaces an existing output file unless you pass `--overwrite` (MCP: 
 
 ## The 6 local apps (7 MCP tools)
 
-The published 0.5.0 stdio MCP server exposes nine tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
+The published stdio MCP server exposes nine tools: `speak`, `transcribe`, `cutout`, `clean_audio`, `ocr`, `redact`, `youtube_transcript`, `convert_image`, and `image_info`.
 
 ### 1. Text to Speech — `speak` (Kokoro 82M ONNX)
 

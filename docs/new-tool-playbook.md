@@ -153,7 +153,7 @@ Host setup and connector checks are in [docs/host-acceptance.md](host-acceptance
 
 - [ ] Loads, errors and the first result are measured. No content leaves the device.
 
-**What exists.** `mountDrawer` already reports panel open, input given, first result and errors through [src/ui/metrics.js](../src/ui/metrics.js). `timeModel` in workflow-models.js and `watchLoad` in visual.js time model loads. The allowed values are fixed lists in [src/telemetry/vocab.js](../src/telemetry/vocab.js). The collector in [src/worker/observability.js](../src/worker/observability.js) enforces them. Read [docs/telemetry.md](telemetry.md), especially "Scrubbing and limits".
+**What exists.** `mountDrawer` already reports panel open, input given, first result and errors through [src/ui/metrics.js](../src/ui/metrics.js). `timeModel` in workflow-models.js and `watchLoad` in visual.js time model loads. The allowed values are fixed lists in [src/telemetry/vocab.js](../src/telemetry/vocab.js). The collector in [src/worker/observability.js](../src/worker/observability.js) enforces them. Read the [telemetry rules](telemetry.md#rules) and [scrubbing and limits](telemetry-reference.md#scrubbing-and-limits).
 
 **Files to touch.** `MODEL_IDS`, plus `MODEL_OF` in visual.js or `WORKFLOW_MODEL_IDS` in workflow-models.js. Use fixed `workflow.*` control IDs for new buttons.
 
