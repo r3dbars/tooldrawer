@@ -1,20 +1,12 @@
-// Direct setup links mirror src/connectors.js and src/ui/add-modal.js.
-const MCP_URL = "https://tooldrawer.app/mcp";
+// Links, steps and commands come from src/connectors.js. Setting a directory
+// listing there switches these buttons and steps to the public listing.
+import { HOSTED_MCP_URL as MCP_URL, SETUP, CLI_COMMANDS, listed } from "../../src/connectors.js";
 const MCP_NAME = "tooldrawer";
-const CLAUDE_CONNECTORS_URL =
-  "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=ToolDrawer&connectorUrl=" +
-  encodeURIComponent(MCP_URL);
-const CHATGPT_PLUGINS_URL = "https://chatgpt.com/plugins";
-export const CLI_COMMANDS = [
-  { id: "claude-code", name: "Claude Code", cmd: "claude mcp add --transport http --scope user tooldrawer " + MCP_URL },
-  { id: "codex", name: "Codex CLI", cmd: "codex mcp add tooldrawer --url " + MCP_URL },
-  { id: "gemini", name: "Gemini CLI", cmd: "gemini mcp add --transport http tooldrawer " + MCP_URL },
-];
 const b64json = (obj) => btoa(JSON.stringify(obj));
 export const LINKS = {
   mcp: MCP_URL,
-  claude: CLAUDE_CONNECTORS_URL,
-  chatgpt: CHATGPT_PLUGINS_URL,
+  claude: SETUP.claude.href,
+  chatgpt: SETUP.chatgpt.href,
   lmstudio: `lmstudio://add_mcp?name=${MCP_NAME}&config=${encodeURIComponent(b64json({ url: MCP_URL }))}`,
 };
 
@@ -646,7 +638,7 @@ const styles = `
 :host{display:block;color:var(--text);font:inherit}
 *{box-sizing:border-box}
 section{display:grid;grid-template-columns:minmax(0,1fr) var(--td-add-card,620px);gap:12px var(--td-add-gap,64px);align-items:center}
-canvas{grid-column:1;grid-row:1/5;width:100%;height:200px;touch-action:pan-y}
+canvas{grid-column:1;grid-row:1/4;width:100%;height:200px;touch-action:pan-y}
 h2{grid-column:2;margin-bottom:6px}
 h2{margin:0;font-size:clamp(34px,3.4vw,48px);font-weight:600;letter-spacing:-.045em;line-height:1.08}
 button,a,summary{color:inherit;font:inherit;letter-spacing:-.02em;cursor:pointer;text-decoration:none}
@@ -674,6 +666,14 @@ summary::after{content:"";border:solid currentColor;border-width:0 1.5px 1.5px 0
 details[open] summary::after{transform:rotate(225deg);margin-bottom:-3px}
 summary:hover{color:var(--text)}
 .commands{display:grid;gap:8px}
+.hosts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+[data-how]{border:1px solid var(--line2);border-radius:14px;background:var(--panel);padding:14px 16px;font-size:14px;line-height:1.5;color:var(--mid)}
+[data-how][data-current]{border-color:var(--line3);color:var(--text)}
+h3{margin:0 0 6px;font-size:15px;font-weight:600;color:var(--text);letter-spacing:-.02em}
+ol{margin:0 0 8px;padding-left:20px}
+li+li{margin-top:4px}
+[data-how] p{margin:6px 0 0;font-size:13px;color:var(--dim)}
+
 .commands a{font-size:14px;padding:0 14px;min-height:48px}
 [role=status]{position:absolute;font-size:13px;color:var(--gold);margin-top:5px}
 @media(min-width:1021px){.url:has([role=status]:not(:empty)) + details{margin-top:16px}}
@@ -694,6 +694,8 @@ summary:hover{color:var(--text)}
  .apps{gap:8px}
  a{padding:0 14px;min-height:52px}
  /* On a phone the two buttons stay side by side, under the two marks, as tiles. */
+ .hosts{grid-template-columns:minmax(0,1fr)}
+ [data-how][data-current]{order:-1}
  .apps a{position:relative;flex-direction:column;justify-content:center;gap:9px;min-height:92px;padding:16px 8px 14px;text-align:center}
  .apps .out{position:absolute;top:10px;right:10px;margin:0}
  .row{padding-left:10px}
@@ -707,8 +709,17 @@ summary:hover{color:var(--text)}
 function link(id, name, icon) {
   const web = id === "chatgpt" || id === "claude";
   const attrs = web ? 'target="_blank" rel="noopener noreferrer"' : '';
-  const hint = id === "chatgpt" ? 'title="Copy URL and open ChatGPT plugins"' : '';
+  // Custom setup needs the URL in ChatGPT, so that button also copies it.
+  const copies = id === "chatgpt" && !listed("chatgpt");
+  const hint = copies ? 'title="Copy URL and open ChatGPT plugins"' : '';
   return `<a href="${LINKS[id]}" data-scene="${id}" data-host="${web ? id : "code"}" ${attrs} ${hint}>${icon}Add to ${name}${ICON_OUT}</a>`;
+}
+
+function how(id) {
+  const { steps, phone, limits } = SETUP[id];
+  const name = id === "claude" ? "Claude" : "ChatGPT";
+  return `<div data-how="${id}"><h3>${name}</h3><ol>${steps.map(s => `<li>${s}</li>`).join("")}</ol>
+    <p>${phone}</p><p>${limits}</p></div>`;
 }
 
 function row(id, value, label) {
@@ -729,7 +740,10 @@ class TdAddToAi extends HTMLElement {
             ${link("claude","Claude",markSvg("claude"))}
           </div>
           <div class="url address">${row("url",MCP_URL,"URL")}<div role="status"></div><span class="feedback" aria-live="polite"></span></div>
-          <details><summary>${ICON_TERM}Terminal commands</summary>
+          <details class="how"><summary>Setup steps</summary>
+            <div class="hosts">${["chatgpt", "claude"].map(how).join("")}</div>
+          </details>
+          <details class="terminal"><summary>${ICON_TERM}Terminal commands</summary>
             <div class="commands">${CLI_COMMANDS.map(c => row(c.id,c.cmd,c.name + " command")).join("")}
             ${link("lmstudio","LM Studio","")}</div>
           </details>
@@ -749,9 +763,10 @@ class TdAddToAi extends HTMLElement {
       root.addEventListener("click", e => {
         const host = e.target.closest("[data-host]")?.dataset.host;
         const btn = e.target.closest("button[data-for]");
+        if (host && host !== "code") this.showSteps(host);
         if (host) this.dispatchEvent(new CustomEvent("install-open", {detail:e.target.closest("[data-scene]")?.dataset.scene}));
         if (host) this.dispatchEvent(new CustomEvent("tabchange", {detail:{tab:host}}));
-        if (btn || host === "chatgpt") this.copy(btn || root.querySelector(".url button"), !btn);
+        if (btn || (host === "chatgpt" && !listed("chatgpt"))) this.copy(btn || root.querySelector(".url button"), !btn);
       });
     }
     this.warmIO = new IntersectionObserver(entries => {
@@ -772,7 +787,8 @@ class TdAddToAi extends HTMLElement {
       const id = /^#add-(chatgpt|claude|code)$/.exec(location.hash)?.[1];
       if (!id) return;
       this.hero.setTab(id === "code" ? "both" : id);
-      this.shadowRoot.querySelector("details").open = id === "code";
+      this.shadowRoot.querySelector(".terminal").open = id === "code";
+      if (id !== "code") this.showSteps(id);
       // The page already records the initial hash, but same-page navigation needs a signal.
       if (event) this.dispatchEvent(new CustomEvent("tabchange", {detail:{tab:id}}));
     };
@@ -781,6 +797,13 @@ class TdAddToAi extends HTMLElement {
   }
 
   get _rm() { return this.motion.matches; }
+
+  // After someone picks a host, keep the rest of that host's setup in view.
+  showSteps(host) {
+    const root = this.shadowRoot;
+    root.querySelector(".how").open = true;
+    for (const card of root.querySelectorAll("[data-how]")) card.toggleAttribute("data-current", card.dataset.how === host);
+  }
 
   disconnectedCallback() {
     this.warmIO?.disconnect();

@@ -10,7 +10,7 @@ import { BRAND, TOOLS_CATALOG } from "./catalog.js";
 
 const FALLBACK_ORIGIN = "https://tooldrawer.app";
 const MCP_NAME = "tooldrawer";
-import { HOSTED_MCP_URL, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, SETUP, CLI_COMMANDS, PRIVACY_TIP, INVITES, LIBRARY_PROMPT } from "../connectors.js";
+import { HOSTED_MCP_URL, SETUP, listed, CLI_COMMANDS, PRIVACY_TIP, INVITES, LIBRARY_PROMPT } from "../connectors.js";
 
 const ESC_TEST = /[&<>"']/;
 const ESC_ALL = /[&<>"']/g;
@@ -322,13 +322,13 @@ function hostPanel(key, name, settingsUrl, limits, where) {
         <li class="step">
           <span class="step-n">1</span>
           <div class="step-tx">
-            <a class="btn" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer"${key === "chatgpt" ? " data-copy-on-open" : ""}>${key === "claude" ? "Connect Claude" : "Copy URL &amp; Open ChatGPT"} ${OUT}</a>
+            <a class="btn" href="${esc(settingsUrl)}" target="_blank" rel="noopener noreferrer"${key === "chatgpt" && !listed(key) ? " data-copy-on-open" : ""}>${key === "chatgpt" && !listed(key) ? "Copy URL &amp; Open ChatGPT" : esc(SETUP[key].action)} ${OUT}</a>
             <span>${esc(limits)}</span>
           </div>
         </li>
         <li class="step">
           <span class="step-n">2</span>
-          <div class="step-tx"><b>${key === "claude" ? "Confirm in Claude" : "Paste it in ChatGPT"}</b><span>${esc(where)}</span></div>
+          <div class="step-tx"><b>${listed(key) ? "Add it" : key === "claude" ? "Confirm in Claude" : "Paste it in ChatGPT"}</b><span>${esc(where)}</span></div>
         </li>
         <li class="step library-step">
           <span class="step-n">3</span>
@@ -354,16 +354,16 @@ function hostPanel(key, name, settingsUrl, limits, where) {
 const CLAUDE_PANEL_HTML = hostPanel(
   "claude",
   "Claude",
-  CLAUDE_CONNECTORS_URL,
-  "Claude Free allows one custom connector. On Team and Enterprise plans, ask an owner to add it.",
-  SETUP.claude.steps
+  SETUP.claude.href,
+  SETUP.claude.limits,
+  SETUP.claude.steps.join(" ") + " " + SETUP.claude.phone
 );
 const CHATGPT_PANEL_HTML = hostPanel(
   "chatgpt",
   "ChatGPT",
-  CHATGPT_PLUGINS_URL,
-  "This copies the URL and opens Plugins in your browser.",
-  SETUP.chatgpt.steps
+  SETUP.chatgpt.href,
+  listed("chatgpt") ? SETUP.chatgpt.limits : "This copies the URL and opens Plugins in your browser.",
+  SETUP.chatgpt.steps.join(" ") + " " + SETUP.chatgpt.phone
 );
 
 const SITE_TOKEN = "__TOOLDRAWER_SITE_ORIGIN__";
@@ -576,7 +576,7 @@ export const setupTabs = `    <div class="tabs" role="tablist" aria-label="Choos
     <p class="sheet-fine"><a href="/docs">Read the docs</a>.</p>`;
 
 // The homepage's <td-add-to-ai> without JavaScript: the same four parts in the same order.
-export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2><p><a href="${esc(CHATGPT_PLUGINS_URL)}">Add to ChatGPT</a> · <a href="${esc(CLAUDE_CONNECTORS_URL)}">Add to Claude</a></p><p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>Terminal commands</h3><ul>${CLI_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
+export const setupNoScript = `<section aria-label="Add ToolDrawer via MCP"><h2>Add to your AI</h2>${["chatgpt", "claude"].map(h => `<h3><a href="${esc(SETUP[h].href)}">Add to ${h === "claude" ? "Claude" : "ChatGPT"}</a></h3><ol>${SETUP[h].steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol><p>${esc(SETUP[h].phone)} ${esc(SETUP[h].limits)}</p>`).join("")}<p>MCP URL: <code>${esc(HOSTED_MCP_URL)}</code></p><h3>Terminal commands</h3><ul>${CLI_COMMANDS.map(c => `<li><b>${esc(c.name)}</b>: <code>${esc(c.cmd)}</code></li>`).join("")}<li><a href="${esc(DEEP_LINKS.lmstudio)}">Add to LM Studio</a></li></ul><p><a href="/docs">Read the docs</a></p></section>`;
 
 const BODY_POST_YEAR = ` ToolDrawer</span><a href="#top">Back to top ↑</a></div>
   </div>

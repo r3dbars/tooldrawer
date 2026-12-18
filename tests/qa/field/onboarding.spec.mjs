@@ -87,7 +87,7 @@ test("@connect @keyboard setup tabs point to the first usable sample", async ({ 
   const modal = page.locator("#addModal");
   const claude = modal.getByRole("tab", { name: "Claude" });
   const gpt = modal.getByRole("tab", { name: "ChatGPT" });
-  await expect(modal.getByRole("tabpanel")).toContainText("Turn on ToolDrawer in chat");
+  await expect(modal.getByRole("tabpanel")).toContainText("turn on ToolDrawer");
   await claude.press("ArrowRight");
   await expect(gpt).toBeFocused();
   await expect(modal.getByRole("tabpanel")).toContainText("type @ and select ToolDrawer");
@@ -103,7 +103,7 @@ test("@connect a shared URL opens the intended setup without sharing the senderâ
   const panel = page.locator("#panel-chatgpt");
   await panel.getByRole("button", { name: "Copy setup link" }).click();
   expect(await page.evaluate(() => window.copied)).toBe("https://tooldrawer.app/#add-chatgpt");
-  await expect(panel).toContainText("Create as a plugin, then Install");
+  await expect(panel).toContainText("Create as a plugin and Install");
   const [tab] = await Promise.all([
     page.waitForEvent("popup"),
     panel.getByRole("link", { name: /Open ChatGPT/ }).click(),

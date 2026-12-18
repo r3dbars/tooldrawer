@@ -1,5 +1,5 @@
 import { pageData, renderGuide } from "../guides.js";
-import { HOSTED_MCP_URL, CLI_COMMANDS } from "../connectors.js";
+import { HOSTED_MCP_URL, CLI_COMMANDS, SETUP, listed } from "../connectors.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteApps } from "../website.js";
 import { BRAND, TOOLS_CATALOG } from "./catalog.js";
@@ -523,6 +523,16 @@ function copyBlock(value, kind) {
     <p class="copy-status" role="status"></p>`;
 }
 
+// The same steps as the homepage setup. They switch to the directory listing
+// once its URL is set in src/connectors.js.
+function setupSteps(host) {
+  const { href, action, steps, phone, limits } = SETUP[host];
+  return `<p><a class="btn secondary" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(action)}</a></p>
+    <ol>${steps.map(step => `<li>${escapeHtml(step)}</li>`).join("")}</ol>
+    <p>${escapeHtml(phone)}</p>
+    <p>${escapeHtml(limits)}</p>`;
+}
+
 const DOCS_CARDS_HTML = [...LIVE_TOOLS, ...UPCOMING_TOOLS].map(renderCatalogCard).join("\n      ");
 const DOCS_CLI_HTML = CLI_COMMANDS.map(({ name, cmd }) => `<h3>${name}</h3>${copyBlock(cmd, "command")}`).join("");
 
@@ -546,12 +556,12 @@ export const renderDocsPage = makeOriginPageRenderer({
     <p>Use ToolDrawer’s remote MCP server URL. ToolDrawer needs no account or API key.</p>
     ${copyBlock(HOSTED_MCP_URL, "URL")}
     <h3>Claude</h3>
-    <p>On the web or desktop, open <strong>Customize → Connectors</strong>. Choose <strong>Add custom connector</strong>, paste the URL and select <strong>No sign-in</strong>. Enable ToolDrawer in chat. Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>.</p>
-    <p>Claude Free allows one custom connector. Team and Enterprise workspaces may need an owner to add it. <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Claude setup guide</a></p>
+    ${setupSteps("claude")}
+    <p>Claude supports <a href="https://support.claude.com/en/articles/13454812-use-interactive-connectors-in-claude">interactive tools on iOS and Android</a>. <a href="https://claude.com/docs/connectors/custom/add-unlisted">Claude setup guide</a></p>
     <p>For a smaller set of transcription and document tools, use <code>https://tooldrawer.app/mcp/claude</code> instead. Ask Claude to open ToolDrawer home to browse the tools.</p>
     <h3>ChatGPT</h3>
-    <p>On the web, open <strong>Plugins</strong>, select <strong>+</strong> and choose <strong>Add custom MCP server</strong>. Name it ToolDrawer, paste the URL, choose no authentication and review the permissions before creating the plugin. Install it, then type <strong>@</strong> in a new chat and select ToolDrawer.</p>
-    <p>Availability depends on your account and workspace settings. Your workspace administrator may need to enable custom connections. <a href="https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt">ChatGPT setup and availability</a></p>
+    ${setupSteps("chatgpt")}
+    <p><a href="${listed("chatgpt") ? "https://help.openai.com/en/articles/20001256-plugins-in-chatgpt" : "https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt"}">ChatGPT setup and availability</a></p>
     <p>If your chat can’t show a tool, open its link in your browser or choose a tool below.</p>
 
     <div class="callout">

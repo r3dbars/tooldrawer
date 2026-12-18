@@ -87,3 +87,20 @@ test("private install ZIP stays loadable in Codex and public review declares no 
     });
   }
 });
+
+test("Add buttons use the custom setup until a directory listing URL is set", async () => {
+  const { DIRECTORY_LISTINGS, SETUP, INVITES, CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL, listed } = await import("../src/connectors.js");
+  const pattern = { claude: /^https:\/\/claude\.ai\/directory\/connectors\/[a-z0-9-]+$/, chatgpt: /^https:\/\/chatgpt\.com\/\S+$/ };
+  for (const host of ["claude", "chatgpt"]) {
+    const url = DIRECTORY_LISTINGS[host];
+    if (url) assert.match(url, pattern[host]);
+    const setup = SETUP[host];
+    assert.equal(setup.href, url || { claude: CLAUDE_CONNECTORS_URL, chatgpt: CHATGPT_PLUGINS_URL }[host]);
+    assert.equal(listed(host), Boolean(url));
+    assert.ok(setup.steps.length >= 2 && setup.steps.every(Boolean), host);
+    assert.ok(setup.action && setup.phone && setup.limits, host);
+    assert.ok(setup.steps.at(-1).includes("ToolDrawer"), host);
+  }
+  assert.equal(INVITES.claude, SETUP.claude.href);
+  if (DIRECTORY_LISTINGS.chatgpt) assert.equal(INVITES.chatgpt, DIRECTORY_LISTINGS.chatgpt);
+});
