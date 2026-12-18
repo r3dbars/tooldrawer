@@ -2,9 +2,38 @@
 
 ## Check tool selection locally
 
-Run `node tests/discovery-bench.mjs --verbose` and repeat with `--holdout`. These commands exercise the same search function as `find_tool`. Each set contains ten synthetic, unbranded English requests per live tool. The first score counts requests where the intended tool ranks first. The second counts requests where it appears anywhere in the first three results.
+`node tests/discovery-bench.mjs --set <set>` scores `find_tool`'s search on one fixture set. Add `--verbose` to list the misses. Each set holds ten unbranded English requests per live tool in `tests/<set>/<tool id>.json`. A set may also hold `unsupported.json`: requests no tool can do. One of those passes only when search lists no ready tool and gives an `unsupported` label, so the agent can say so instead of offering a loosely related tool. **Top-1** counts requests where the intended tool ranks first, **top-3** where it is anywhere in the first three. An unsupported request counts the same for both.
 
-Both sets are now regression fixtures. The second was held back for the first evaluation, then reviewed during tuning. Use fresh requests to estimate performance on unseen language. The local `npm run check` requires at least 90% first-choice and 95% top-three matches per set. These thresholds measure catalog routing only. Use the separate checks below to measure external discovery.
+| Set | What it is | Use |
+| --- | --- | --- |
+| `queries` | The first ten requests per tool, mostly short. | Training |
+| `holdout` | Held back for the first evaluation, then reviewed during tuning. | Training |
+| `adversarial-dev` | Agent-style `find_tool` queries plus 70 unsupported requests. Same recipe as `adversarial`, from a separate run. | Training |
+| `holdout-v2` | Plain requests from people, written fresh in December 2026. | Sealed at first, see below |
+| `adversarial` | Agent-style queries: terse keyword strings, long task sentences with file paths, near-miss words, constraints such as offline or free, several wants in one request, typos and trade jargon. Plus 70 unsupported requests: near-miss file jobs and jobs outside the drawer. | Sealed at first, see below |
+
+`npm run check` runs every set with `--check` and the per-set minimums in `DISCOVERY_SETS` in the bench, and `--scores` writes score records (`discovery` check; `top1_rate`, `top3_rate` with a set prefix such as `adversarial_`, and `<prefix>unsupported_rate`). `npm run score -- compare <base> <head>` compares them.
+
+### How the sets were written
+
+A separate `claude -p` process wrote each new set from the public MCP description of every tool and a short brief, without the ranker or the older fixtures in view. Every label was reviewed by hand against the tool descriptions. Exact duplicates across sets were rewritten in the training copy. The sets were committed, with their baseline scores in the commit message, before any ranker change.
+
+### The rule for honest numbers
+
+A set you tune on becomes a training set. Report numbers from sets that were scored only after the last ranker change, and say which sets were seen during tuning. To measure again after more tuning, write a new set the same way (`tests/<name>/`, a new entry in `DISCOVERY_SETS`, and the set names in `scripts/check-fast.mjs`, `scripts/check.mjs` and `scripts/new-tool/plan.mjs`) and commit it before changing the ranker.
+
+RESULTS_PLACEHOLDER
+
+### How find_tool ranks
+
+`find_tool` calls `searchTools` in [src/worker/find-tool-search.js](../src/worker/find-tool-search.js). It adds the job vocabulary in [src/tools/search-terms.js](../src/tools/search-terms.js) to the catalog ranker in [src/worker/catalog.js](../src/worker/catalog.js):
+
+1. Misspelled key terms are read as meant ("transcibe", "backgroud"), except real words one letter away.
+2. Jobs no tool can finish get an `unsupported` label: the rules in [search-boundary.js](../src/tools/search-boundary.js) and, for `find_tool` only, [search-boundary-more.js](../src/tools/search-boundary-more.js).
+3. Each tool scores the words that point to its job: the input named, the result wanted, actions and trade words. A more specific tool's signal lowers its general sibling ("Spanish SRT to English" goes to Translate Subtitles, not Caption).
+4. A request of two or more words where no tool shows evidence of its job, only shared words such as "photo" or "pdf", gets `unsupported: "no-tool"`.
+
+The website search box and in-app suggestions use the lighter rankers in [rank.client.js](../src/ui/atelier/rank.client.js) and `catalog.js` without the job vocabulary, to keep the browser bundles and the self-contained chat panel within their size budgets. They share the rules in `search-boundary.js`.
 
 The [250-query discovery audit](search-audit.md) records a separate test of longer requests, including quote checks, silence removal and clipping. It includes the original results and a browser recheck after the catalog expanded.
 

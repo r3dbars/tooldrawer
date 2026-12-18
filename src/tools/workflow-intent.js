@@ -21,7 +21,7 @@ const intents = {
   "compare-estimates":
     /bids|contractors|(?:cost|price|includ|exclud|labor|scope).*estimates|competing (?:quotes?|estimates?)|(?:estimates|quotes).*(?:scope|includ|exclud|missing|delivery|cleanup|price|cost)|compare (?!.*versions).*(?:quotes|estimates)/,
   "find-screenshot":
-    /(?:find|locate|search|which|look up|where).*screenshots?|screenshots?.*(?:contains?|mentions?|shows?|says?)|screenshot search/,
+    /(?:find|locate|search|look up|where).*screenshots?|which (?:of (?:my |these |the )?)?screenshots?|screenshots?.*(?:contains?|mentions?|shows?|says?)|screenshot search/,
   "find-source":
     /(?:cite|citations?|find the source|source passage|page number|which page|page reference|which (?:file|document|pdf)|supporting evidence)|(?:search|find|where|which).*(?:pdfs|documents|clause|passage|mentions?|says).*?(?:page|support|contract|source|include|wording|across)|search (?:my |the |these )?(?:pdfs|documents)/,
   "listening-queue":
