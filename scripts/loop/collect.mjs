@@ -329,9 +329,11 @@ export function fromQaTests(tests, { git, at = new Date().toISOString(), run_id 
   return out;
 }
 
-function visitQa(group, out) {
-  for (const spec of group.specs || []) out.push(spec);
-  for (const sub of group.suites || []) visitQa(sub, out);
+function visitQa(group, out, titles = []) {
+  // Describe titles above each spec; the file-level suite's title is the file name.
+  const path = group.title && !group.title.endsWith(".spec.mjs") ? [...titles, group.title] : titles;
+  for (const spec of group.specs || []) out.push({ ...spec, describes: path });
+  for (const sub of group.suites || []) visitQa(sub, out, path);
 }
 
 /** A Playwright JSON report (dist/qa*\/results.json) → the tests fromQaTests reads. */
@@ -342,7 +344,7 @@ export function qaTestsFromReport(report, tools = new Map()) {
   return specs.flatMap(spec => {
     const flow = flowLabel(String(spec.file ?? bad("qa spec", "missing file")));
     const tags = [...new Set((spec.tags || []).map(t => t.replace(/^@/, "").toLowerCase()))];
-    const found = [...toolsFor(tags, flow, tools)].sort();
+    const found = [...toolsFor(tags, flow, tools, spec.describes)].sort();
     return (spec.tests || []).map(t => ({ flow, tools: found, outcome: t.status,
       duration_ms: (t.results || []).reduce((sum, r) => sum + (Number.isFinite(r.duration) ? r.duration : 0), 0) }));
   });

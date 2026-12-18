@@ -208,13 +208,16 @@ for (const g of GATES) {
 }
 
 test("qa adapter: a JSON report gives the same counts as the live reporter, all-skipped is skip", () => {
-  const report = { suites: [{ title: "e2e-audio.spec.mjs", specs: [], suites: [{ title: "group", specs: [
+  const report = { suites: [{ title: "e2e-audio.spec.mjs", specs: [], suites: [{ title: "transcribe", specs: [
+    { file: "e2e-audio.spec.mjs", tags: [], tests: [{ status: "unexpected", results: [{ duration: 5 }] }] }] }, { title: "group", specs: [
     { file: "e2e-audio.spec.mjs", tags: ["@voice"], tests: [{ status: "expected", results: [{ duration: 10 }] }, { status: "skipped", results: [] }] },
     { file: "perf/voice-loop.spec.mjs", tags: [], tests: [{ status: "skipped", results: [] }] }] }] }] };
-  const tests = qaTestsFromReport(report, new Map([["voice", "voice"]]));
-  assert.deepEqual(tests.map(t => t.flow), ["e2e-audio", "e2e-audio", "perf:voice-loop"]);
+  const tests = qaTestsFromReport(report, new Map([["voice", "voice"], ["transcribe", "transcribe"]]));
+  assert.deepEqual(tests.map(t => t.flow), ["e2e-audio", "e2e-audio", "e2e-audio", "perf:voice-loop"]);
+  assert.deepEqual(tests.map(t => t.tools), [["transcribe"], ["voice"], ["voice"], []], "a describe titled \"group\" names nothing");
   const rs = fromQaTests(tests, { git, at: "2026-12-18T00:00:00.000Z" });
   assert.equal(has(rs, "qa.e2e-audio", "passed", "voice").value, 1);
+  assert.equal(has(rs, "qa.e2e-audio", "failed", "transcribe").value, 1, "a describe titled with a tool id names it");
   assert.equal(has(rs, "qa.perf:voice-loop", "passed").verdict, "skip");
   assert.throws(() => fromQaTests([{ flow: "x", outcome: "weird", duration_ms: 1 }], { git }), /unknown outcome/);
   assert.ok(!JSON.stringify(rs).includes("group"), "titles stay out of records");

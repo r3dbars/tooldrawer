@@ -24,7 +24,9 @@ export default class ScoreReporter {
     const tests = this.suite.allTests().map(test => {
       const flow = flowLabel(relative(root, test.location.file).replaceAll("\\", "/"));
       const tags = [...new Set((test.tags || []).map(t => t.replace(/^@/, "").toLowerCase()))];
-      return { flow, tools: [...toolsFor(tags, flow, tools)].sort(), outcome: test.outcome(), duration_ms: test.results.reduce((s, r) => s + (r.duration || 0), 0) };
+      // titlePath: root, project, file, describes..., title. Only the describes can name a tool.
+      const describes = test.titlePath().slice(3, -1);
+      return { flow, tools: [...toolsFor(tags, flow, tools, describes)].sort(), outcome: test.outcome(), duration_ms: test.results.reduce((s, r) => s + (r.duration || 0), 0) };
     });
     if (!tests.length) return;
     try {
