@@ -282,7 +282,7 @@ Allowed data: `tool`, `on`, `rate_pct` (≤ 200), `position_s`, `jump_s`, `direc
 | `vision` | [vision.js](../src/telemetry/controls/vision.js) | Cutout, Attention, Grab, Charts, Takes |
 | `photos` | [photos.js](../src/telemetry/controls/photos.js) | Trace, Erase, Upscale, sticker |
 | `board` | [board.js](../src/telemetry/controls/board.js) | Whiteboard corners and finish, note grouping |
-| `video` | [video.js](../src/telemetry/controls/video.js) | YouTube caption search, jump and show more |
+| `video` | [video.js](../src/telemetry/controls/video.js) | YouTube caption search, jump and show more; Caption cue seek, TXT save, video render and video save; Clip play and set start or end from the playhead. Caption and Clip also use the `studio` IDs for SRT, VTT and WAV saves, cue edits, clip search, picks and typed points |
 | `delivery` | [delivery.js](../src/telemetry/controls/delivery.js) | Open in browser from a failed chat save, large-file browser link |
 | `host` | [host.js](../src/telemetry/controls/host.js) | Handoffs, open link, open site, send to chat |
 | `panel` | [panel.js](../src/telemetry/controls/panel.js) | Tab audio link in a card |
@@ -426,6 +426,7 @@ Do not add stages together. Work in parallel can overlap.
 | Moonshine (Speech to Text) | `moonshine`, `wasm` | Shared engine sequence | One timeline per cold load. Speech to Text no longer runs its own timer. |
 | Visual worker (Grab, Takes, Attention, Charts, Whiteboard) | `segment`, `vision`, `detect`; `wasm` | `start` → `cache_hit` or (`cache_miss` → `fetch_start`) → `fetch_done` → `verify_done` → `session_created` → `ready` → `first_infer` | Marks also cover warm prepares. `attempt` counts loads in one worker. A worker crash or 90 s silence fails the load at the stage after the last mark. |
 | OCR (Tesseract) | `ocr`, `wasm` | `start`, `fetch_start`/`cache_hit`, `fetch_done`, `session_created`, `ready`, `first_infer` | Middle stages come from the library's status strings. If the pinned language file fails, a `td_error` with `fallback: true` and a `fallback` mark at `attempt: 2` come before the backup source. |
+| Whisper speech worker (Caption, Clip, Clip Proof, Speaker Turns, Bleep, Edit Audio) | `whisper`, `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Cold workers only. Stages come from the worker's loading statuses and its first window, so `fetch_done` includes the runtime import and `session_created` has no time of its own. A cancel before `ready` sends `cancelled`. |
 | Workflow worker models | `ocr` (Handwriting), `segment` (Product Photos cutout), `translate`, `diarize`; `wasm` | `start` → `fetch_start` → `fetch_done`, `session_created`, `ready` together → `first_infer` | Stages come from the worker's status messages, so `fetch_done` through `ready` land at once. No cache or byte information. |
 | Blur Faces (BlazeFace) | `detect`, `wasm` | `start`, `fetch_start`, `fetch_done`, `session_created`, `ready`, `first_infer` | Main thread. |
 | Denoiser (Clean Audio) | `denoise`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` | `fetch_done` is the module import. `session_created` is Wasm compile and instantiate. `first_infer` comes from a separate timer around the first frame, so it has no `load_ms`. |
@@ -745,7 +746,9 @@ Known gaps:
 * `backend_chosen` and `context_limit` panel actions are never emitted.
 * The Audiobook narrator reports as tool `voice`. Speech to Text engines send no `tool` on their model events unless the caller passes one.
 * `/compare-apps` and the inline homepage scripts have no metrics module, so their failures are not reported.
-* Native video controls on Takes, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
+* Native video controls on Takes and Caption, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
+* The shared audio strip in Clip, Clip Proof and Speaker Turns sends `player.*` controls in detailed reports only. It sends no `td_playback`, so basic reports do not show playback in those tools.
+* The collector allows 60 requests a minute per IP. A fast session, such as several saves in a row in one card, can get a 429 twice and lose that batch. A shared network address shares the limit.
 * Mirror failures that fall back to the backup model host are only a stats flag. The mirror's reason is dropped.
 * A browser download blocked silently by a sandbox (no exception) cannot be detected.
 * `td_control` presses and coalesced key seeks that end by teardown without blur are not sent.
