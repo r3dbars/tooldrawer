@@ -37,7 +37,7 @@ Each adapter in `scripts/agent-trials/adapters/` builds a throwaway home for one
 
 ### Codex
 
-- `codex exec --json --ephemeral --skip-git-repo-check -s workspace-write`, with `CODEX_HOME` and `HOME` set to the throwaway home. Its `config.toml` holds `approval_policy = "never"`, network access for the shell and only the setup's MCP server.
+- `codex exec --json --ephemeral --skip-git-repo-check -s workspace-write`, with `CODEX_HOME` and `HOME` set to the throwaway home. Its `config.toml` holds `approval_policy = "never"`, network access for the shell and only the setup's MCP server, with `default_tools_approval_mode = "approve"`. Without that, `codex exec` refuses every local tool that writes a file ("MCP tool call requires approval, but approval policy is never") and the agent falls back to its own tools.
 - `--disable apps --disable plugins --disable remote_plugin`. Without these, a ChatGPT login brings the account's connected apps into every run, about 30 MCP namespaces, even with an empty `CODEX_HOME`.
 - The shell writes only to the work folder, the throwaway home and the model cache (`--add-dir`).
 - The model is the one named in the person's own `~/.codex/config.toml` (only that line is read), passed with `-m`, so the record names it. `--model` overrides it.

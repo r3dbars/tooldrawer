@@ -56,10 +56,11 @@ test("codex parser reads MCP calls, shell commands and the final answer", () => 
 test("codex config holds only the setup's server, a write sandbox and no approvals", () => {
   const remote = codex.configToml({ setup: "remote", mcpUrl: "https://tooldrawer.app/mcp" });
   assert.match(remote, /approval_policy = "never"/);
-  assert.match(remote, /\[mcp_servers\.tooldrawer\]\nurl = "https:\/\/tooldrawer\.app\/mcp"/);
+  assert.match(remote, /\[mcp_servers\.tooldrawer\]\nurl = "https:\/\/tooldrawer\.app\/mcp"\ndefault_tools_approval_mode = "approve"/);
   assert.equal((remote.match(/\[mcp_servers\./g) || []).length, 1);
   const local = codex.configToml({ setup: "local", localMcpCommand: LOCAL_CMD, env: { TOOLDRAWER_CACHE_DIR: "/c" } });
   assert.match(local, /\[mcp_servers\."tooldrawer-local"\]\ncommand = "\/usr\/bin\/node"\nargs = \["\/repo\/packages\/tooldrawer\/bin\/tooldrawer\.mjs", "mcp"\]/);
+  assert.match(local, /default_tools_approval_mode = "approve"/);
   assert.match(local, /\[mcp_servers\."tooldrawer-local"\.env\]\nTOOLDRAWER_CACHE_DIR = "\/c"/);
   assert.doesNotMatch(codex.configToml({ setup: "cli" }), /mcp_servers/);
 });

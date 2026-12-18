@@ -5,6 +5,10 @@
 //   config, AGENTS.md, skills, rules, hooks and MCP servers never load.
 // - `--disable apps --disable plugins --disable remote_plugin`: without these, a ChatGPT login
 //   brings the account's connected apps (about 30 MCP namespaces) into every run.
+// - `default_tools_approval_mode = "approve"` on our one server, as a person who added it and
+//   allowed its tools. Under the default ("auto") with approval_policy "never", `codex exec`
+//   rejects every local tool that writes a file: "MCP tool call requires approval, but approval
+//   policy is never".
 // - `-s workspace-write` with `--add-dir` for the model cache: the agent's shell writes only to
 //   the work folder, the throwaway home and the cache. Network stays on so `tooldrawer youtube`
 //   and model downloads work, as they would for a person.
@@ -69,10 +73,10 @@ const tomlString = v => JSON.stringify(String(v));
 
 export function configToml({ setup, mcpUrl, localMcpCommand, env = {} }) {
   const toml = [`approval_policy = "never"`, `sandbox_mode = "workspace-write"`, "", "[sandbox_workspace_write]", "network_access = true", ""];
-  if (setup === "remote") toml.push(`[mcp_servers.${HOSTED_SERVER}]`, `url = ${tomlString(mcpUrl)}`, "");
+  if (setup === "remote") toml.push(`[mcp_servers.${HOSTED_SERVER}]`, `url = ${tomlString(mcpUrl)}`, `default_tools_approval_mode = "approve"`, "");
   if (setup === "local") {
     const name = tomlString(LOCAL_SERVER);
-    toml.push(`[mcp_servers.${name}]`, `command = ${tomlString(localMcpCommand[0])}`, `args = [${localMcpCommand.slice(1).map(tomlString).join(", ")}]`, `startup_timeout_sec = 60`, `tool_timeout_sec = 300`);
+    toml.push(`[mcp_servers.${name}]`, `command = ${tomlString(localMcpCommand[0])}`, `args = [${localMcpCommand.slice(1).map(tomlString).join(", ")}]`, `startup_timeout_sec = 60`, `tool_timeout_sec = 300`, `default_tools_approval_mode = "approve"`);
     toml.push(`[mcp_servers.${name}.env]`, ...Object.entries(env).map(([k, v]) => `${k} = ${tomlString(v)}`), "");
   }
   return toml.join("\n");
