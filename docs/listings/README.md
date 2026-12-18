@@ -31,7 +31,24 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 ## Glama
 
-Glama already lists the remote at [glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer), picked up from the official registry. On December 18 it reported healthy, 46 tools, and a tool definition quality grade of B (3.2 of 5). Its notes: overlapping tools such as `redact`, `private_copy` and `blur_faces`, and a high tool count. The focused endpoints answer the second point.
+Glama already lists the remote at [glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer), picked up from the official registry. On December 18 it reported healthy, 46 tools, and a tool definition quality grade of B (3.2 of 5). Its notes: overlapping tools such as `redact`, `private_copy` and `blur_faces`, and a high tool count.
+
+**Overlapping tools.** Each description opens with its own purpose sentence (input, then result), names the sibling call to use where jobs overlap, and says where the work runs. [tests/mcp-tool-quality.test.mjs](../../tests/mcp-tool-quality.test.mjs) checks both endpoints. The pairs Glama named now read:
+
+| Call | Job | Points to |
+| --- | --- | --- |
+| `redact` | Cover names, emails, phone numbers and other details with solid boxes in an image, PDF or text, then save a flattened copy | `private_copy` for aliases across files, `support_ticket`, `blur_faces` |
+| `private_copy` | Swap names and contact details for consistent aliases across files, keep a local restore key, export the masked text | `redact` for solid boxes on an image or PDF |
+| `blur_faces` | Blur every face in a set of photos, choose who stays visible, save flattened PNGs | `redact` for names or numbers |
+
+No tool was removed or renamed.
+
+**High tool count.** Every tool keeps one direct call because hosts open a panel in one step, and a host that only sees `open_tool` must guess IDs. Clients that want fewer tools have two answers:
+
+- `https://tooldrawer.app/mcp/claude` is the focused edition: 16 document and transcription tools plus `find_tool` and `open_tool`, 18 calls in all.
+- On `/mcp`, `find_tool` and `open_tool` reach every tool, so a client can expose just those two.
+
+Glama scores the listing again after its next crawl. Record the new grade here when it changes.
 
 Claiming lets the owner manage the listing and see its health checks. Glama verifies a remote connector by the exact JSON it shows, served at `https://tooldrawer.app/.well-known/glama.json`, or by DNS. The Worker serves that path from the `GLAMA_CONNECTOR_CLAIM` secret and returns 404 while it is unset or not a JSON object.
 
