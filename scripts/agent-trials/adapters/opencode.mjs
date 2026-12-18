@@ -1,10 +1,19 @@
-// opencode adapter (first version; workstream F owns further work): `opencode run --format json`
-// with its own config file and throwaway XDG config and data folders. The default model is the
-// free opencode/big-pickle, which needs no login.
+// opencode adapter: `opencode run --format json` with its free default model, which needs no
+// login.
+//
+// Isolation, checked by a run that lists the MCP tools (docs/agent-trials.md#opencode):
+// - HOME, XDG_CONFIG_HOME, XDG_DATA_HOME, XDG_CACHE_HOME and XDG_STATE_HOME point into the
+//   throwaway home, and OPENCODE_CONFIG names our config file. The person's config, global
+//   AGENTS.md, plugins, sessions and saved logins never load.
+// - OPENCODE_DISABLE_CLAUDE_CODE=1: opencode otherwise reads ~/.claude/CLAUDE.md and Claude skills.
+// - opencode has no write sandbox of its own, so the run is wrapped in sandbox-exec: writes only
+//   to the work folder, the throwaway home and the model cache (./isolate.mjs).
+// - Tools: shell and file edits allowed, web fetch denied, the same as the Claude setups.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HOSTED_SERVER, LOCAL_SERVER, baseEnv, headlessCheck, jsonLines, runAgent } from "./common.mjs";
+import { sandboxed, scratchTmp, writeSkillInstructions } from "./isolate.mjs";
 
 export const cli = "opencode";
 export const DEFAULT_MODEL = "opencode/big-pickle";
@@ -17,31 +26,60 @@ export function version() {
   return cachedVersion;
 }
 
-export function build({ prompt, setup, mcpUrl, localMcpCommand, env, home, model }) {
-  mkdirSync(home, { recursive: true });
+export function config({ setup, mcpUrl, localMcpCommand, env = {} }) {
   const mcp = setup === "remote" ? { [HOSTED_SERVER]: { type: "remote", url: mcpUrl, enabled: true } }
-    : setup === "local" ? { [LOCAL_SERVER]: { type: "local", command: localMcpCommand, environment: env, enabled: true } } : {};
-  const file = join(home, "opencode.json");
-  writeFileSync(file, JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp, permission: { edit: "allow", bash: "allow", webfetch: "deny" } }));
-  const m = model || DEFAULT_MODEL;
-  return { cmd: "opencode", args: ["run", "--format", "json", "-m", m, prompt], env: baseEnv({ OPENCODE_CONFIG: file, XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"), ...env }), model: m };
+    : setup === "local" ? { [LOCAL_SERVER]: { type: "local", command: localMcpCommand, environment: env, enabled: true, timeout: 60000 } } : {};
+  return { $schema: "https://opencode.ai/config.json", mcp, autoupdate: false, share: "disabled",
+    permission: { edit: "allow", bash: "allow", webfetch: "deny", external_directory: "allow" } };
 }
 
-export function parse(text, servers = [HOSTED_SERVER, LOCAL_SERVER]) {
+export function build({ prompt, cwd, setup, mcpUrl, localMcpCommand, env = {}, home, model }) {
+  mkdirSync(home, { recursive: true });
+  const file = join(home, "opencode.json");
+  writeFileSync(file, JSON.stringify(config({ setup, mcpUrl, localMcpCommand, env }), null, 2));
+  if (setup === "cli") writeSkillInstructions(cwd);
+  const m = model || DEFAULT_MODEL;
+  const xdg = { XDG_CONFIG_HOME: join(home, "config"), XDG_DATA_HOME: join(home, "data"), XDG_CACHE_HOME: join(home, "cache"), XDG_STATE_HOME: join(home, "state") };
+  const command = {
+    cmd: "opencode", args: ["run", "--format", "json", "-m", m, prompt], model: m,
+    env: baseEnv({ HOME: home, TMPDIR: scratchTmp(home), ...xdg, OPENCODE_CONFIG: file, OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", OPENCODE_DISABLE_SHARE: "1", ...env }),
+  };
+  return sandboxed(command, { home, writable: [cwd, home, env.TOOLDRAWER_CACHE_DIR] });
+}
+
+// opencode names an MCP tool `<server>_<tool>`, with characters other than letters, digits, `_`
+// and `-` changed to `_`.
+const SERVER_NAMES = [HOSTED_SERVER, LOCAL_SERVER].flatMap(s => [s, s.replace(/[^\w-]/g, "_"), s.replace(/-/g, "_")]);
+
+// The first error the agent itself reported (provider error, rate limit), if any.
+export function agentError(text) {
+  const ev = jsonLines(text).find(e => e.type === "error");
+  return ev ? String(ev.error?.data?.message || ev.error?.message || ev.error?.name || "error").slice(0, 300) : null;
+}
+
+export function parse(text, servers = SERVER_NAMES) {
   const out = { model: null, toolCalls: [], shellCommands: [], finalText: "" };
-  const texts = [], known = [...servers].sort((a, b) => b.length - a.length);
+  const texts = [], known = [...new Set(servers)].sort((a, b) => b.length - a.length);
   for (const ev of jsonLines(text)) {
     const p = ev.part;
+    if (p?.modelID && !out.model) out.model = p.providerID ? `${p.providerID}/${p.modelID}` : p.modelID;
     if (ev.type === "text" && p?.text) texts.push(p.text);
     if (ev.type !== "tool_use" || !p) continue;
     const input = p.state?.input || {};
     if (p.tool === "bash" && input.command) { out.shellCommands.push(input.command); continue; }
     const server = known.find(s => p.tool?.startsWith(s + "_"));
-    if (server) out.toolCalls.push({ server, name: p.tool.slice(server.length + 1), args: input, error: p.state?.status === "error" });
+    if (server) out.toolCalls.push({ server: server.replace(/_/g, "-") === LOCAL_SERVER ? LOCAL_SERVER : server, name: p.tool.slice(server.length + 1), args: input, error: p.state?.status === "error" });
   }
   out.finalText = texts.join("\n");
   return out;
 }
 
-export const run = opts => runAgent({ cli, version, build, parse }, opts);
+export async function run(opts) {
+  const r = await runAgent({ cli, version, build, parse }, opts);
+  if (!r.error && !r.toolCalls.length && !r.finalText && !r.shellCommands.length) {
+    const failure = r.transcriptPath && existsSync(r.transcriptPath) ? agentError(readFileSync(r.transcriptPath, "utf8")) : null;
+    r.error = failure || `opencode gave no answer (exit ${r.exitCode})`;
+  }
+  return r;
+}
 export const available = () => headlessCheck({ cli, version, run });

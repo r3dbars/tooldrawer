@@ -63,10 +63,12 @@ export function subtitleCheck(text, { format, minCues = 1, words: want = [], ref
 // ---- files ----
 
 const SKIP_DIRS = new Set(["node_modules", ".cursor", ".claude", ".codex", ".opencode", ".git"]);
+// The skill the CLI setups place as project instructions is setup, not a result.
+const SKIP_FILES = new Set(["AGENTS.md"]);
 export function listFiles(dir, depth = 2, base = dir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir, { withFileTypes: true }).flatMap(d => {
-    if (d.name.startsWith(".") && d.isFile()) return [];
+    if ((d.name.startsWith(".") || (base === dir && SKIP_FILES.has(d.name))) && d.isFile()) return [];
     const p = join(dir, d.name);
     if (d.isDirectory()) return SKIP_DIRS.has(d.name) || depth <= 0 ? [] : listFiles(p, depth - 1, base);
     return [relative(base, p)];
