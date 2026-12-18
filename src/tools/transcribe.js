@@ -91,7 +91,10 @@ export function createTranscribeTool({
   let recTimer = 0;
   let recStart = 0;
 
-  const youtube = container.dataset.panel === "youtube";
+  // The Claude directory edition has no YouTube panel (src/edition.js). Test
+  // the build flag here, not directoryBuild, so the bundler folds this to
+  // false and drops the caption lookup and tab audio paths from that bundle.
+  const youtube = typeof __DIRECTORY_BUILD__ === "undefined" && container.dataset.panel === "youtube";
   // Telemetry labels. The speech model is Moonshine Tiny on the CPU.
   const toolId = youtube ? "youtube" : "transcribe";
   // The video a chat request filled in, to tell a prefilled lookup from a typed one.
@@ -102,7 +105,7 @@ export function createTranscribeTool({
   const sample = '<button type="button" class="tx-sample" id="tx-sampleBtn"></button>';
   container.innerHTML = `
     <div class="tx">
-      ${youtubeForm}
+      ${youtube ? youtubeForm : ""}
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
         <div class="tx-screen">
@@ -148,9 +151,8 @@ export function createTranscribeTool({
   const root = container.querySelector(".tx");
   const $ = (s) => root.querySelector(s);
   const dropEl = $("#tx-drop");
-  const usePaste = $("#yt-use");
-  const pasted = $("#yt-paste"), importer = $("#yt-import"), issue = $("#yt-issue");
-  const form = $("#yt-form"), link = $("#yt-url"), submit = $("#yt-submit");
+  const [usePaste, pasted, importer, issue, form, link, submit] = youtube
+    ? ["#yt-use", "#yt-paste", "#yt-import", "#yt-issue", "#yt-form", "#yt-url", "#yt-submit"].map($) : [];
   let fileInput = $("#tx-file"), pickerTimer;
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
@@ -389,7 +391,7 @@ export function createTranscribeTool({
     pickBtn.disabled = on;
     sampleBtn.disabled = on;
     recBtn.disabled = on;
-    usePaste.disabled = pasted.disabled = link.disabled = submit.disabled = on || !!recorder;
+    if (youtube) usePaste.disabled = pasted.disabled = link.disabled = submit.disabled = on || !!recorder;
     syncTab();
     onBusyChange?.(on);
   }
@@ -436,7 +438,7 @@ export function createTranscribeTool({
   });
 
   function sourceStatus() {
-    onStatusHtml?.(!form.hidden ? "<b>YouTube</b> · Online" :
+    onStatusHtml?.(youtube && !form.hidden ? "<b>YouTube</b> · Online" :
       engine.ready ? "<b>Moonshine</b> · Ready" : "<b>Moonshine</b> · Local");
   }
 
@@ -448,7 +450,11 @@ export function createTranscribeTool({
   function syncTab() {
     tabAudio?.update(importId, busy || !!recorder);
   }
-  if (youtube) mountTabAudio?.({
+  let syncLink = () => {};
+  // YouTube panel only: caption lookup, pasted transcripts and tab audio.
+  // Left unindented to keep history readable. Ends at "End YouTube panel".
+  if (youtube) {
+  mountTabAudio?.({
     form, importer, browserLink, videoUrl, announce, ready: transcribe,
     canStart: () => !busy && !recorder,
     lock(on) {
@@ -467,7 +473,7 @@ export function createTranscribeTool({
     tabAudio = control;
     syncTab();
   }).catch(err => reportError("ui", err, { tool: toolId })); // Captions and paste still work without tab sharing.
-  function syncLink() {
+  syncLink = () => {
     issue.hidden = true;
     const id = youtubeId(link.value);
     if (importId !== id) {
@@ -488,7 +494,7 @@ export function createTranscribeTool({
     }
     showError("");
     syncResult();
-  }
+  };
   link.oninput = syncLink;
 
   function displayCaptions(id, data) {
@@ -635,6 +641,7 @@ export function createTranscribeTool({
       }
     }
   };
+  } // End YouTube panel.
 
   // via: how a file arrived when the caller knows (drop, other). Never sent as text.
   async function transcribe(source, filename, kind, extra, via) {
@@ -780,7 +787,7 @@ export function createTranscribeTool({
           // A single chunk can transfer its buffer directly. Longer clips still
           // need independent slices so the worker doesn't detach later samples.
           let slice = totalChunks === 1 ? pcm : i < 0 ? pcm.slice(0, head) : pcm.slice(cuts[i], cuts[i + 1]);
-          if (kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
+          if (youtube && kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
           if (!slice) {
             if (i >= 0) texts[i] = null;
             flush();
@@ -859,7 +866,7 @@ export function createTranscribeTool({
         if (!queue.length) await new Promise(resolve => { wake = resolve; });
       }
       if (job !== current) return;
-      if (kind === "tab" && !heardAudio) {
+      if (youtube && kind === "tab" && !heardAudio) {
         setProgress(null);
         finish("empty",stats);
         showError("No sound captured. Share tab audio and play the video.");
@@ -1178,7 +1185,7 @@ export function createTranscribeTool({
     try {
       ok = await onSendToHost?.({
         tool: youtube ? "youtube_transcript" : "transcribe_audio",
-        summary: `${video ? "YouTube captions from " + video : "Local transcript from ToolDrawer"}:\n\n${lastTranscript}`,
+        summary: `${youtube && video ? "YouTube captions from " + video : "Local transcript from ToolDrawer"}:\n\n${lastTranscript}`,
         structured: { source: "tooldrawer", tool: youtube ? "youtube_transcript" : "transcribe_audio", transcript: lastTranscript, ...(video && { video }) },
       });
     } catch (err) {
@@ -1202,7 +1209,7 @@ export function createTranscribeTool({
   if (youtube) {
     dropEl.remove();
     form.hidden = false;
-  } else form.remove();
+  }
 
   return {
     id: container.dataset.panel,

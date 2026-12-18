@@ -1,5 +1,11 @@
 import { test, expect, download, fits } from "./fixture.mjs";
 
+// The web /youtube panel and the full /mcp edition still ship YouTube
+// Transcript; the Claude directory edition does not (src/edition.js,
+// tests/directory-edition.test.mjs). Every caption lookup here is
+// route-mocked: /api/youtube/* replies come from page.route and thumbnails
+// are aborted, so these flows never reach YouTube. The video id is synthetic.
+
 const id = "abcDE123_-4";
 const endpoint = "**/api/youtube/" + id;
 const cues = [{ ms: 1250, text: "Hello <b>world</b>." }, { ms: 65500, text: "A bright lemon." }];

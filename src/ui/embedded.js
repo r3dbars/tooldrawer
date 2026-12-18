@@ -42,4 +42,4 @@ const grokVoice = {
 };
 // The resource shell inflates its stylesheet while these modules initialize.
 // Same-origin website panels load a cached stylesheet link directly.
-(globalThis.toolDrawerStyles || Promise.resolve()).then(() => { boot(app, { connectHost, mountTabAudio, grokVoice }); });
+(globalThis.toolDrawerStyles || Promise.resolve()).then(() => { boot(app, { connectHost, mountTabAudio: typeof __DIRECTORY_BUILD__ === "undefined" ? mountTabAudio : undefined, grokVoice }); });
