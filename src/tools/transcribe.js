@@ -105,6 +105,7 @@ export function createTranscribeTool({
       ${youtubeForm}
       <div class="tx-hero" id="tx-drop">
         <input id="tx-file" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.flac,.webm,.mp4,.mov" hidden />
+        <input id="tx-capture" type="file" accept="audio/*" capture="user" hidden />
         <div class="tx-screen">
           <div class="meter" id="tx-meter" aria-hidden="true"></div>
           <span class="tx-sub">Recording <span id="tx-recTime" role="timer">0:00</span></span>
@@ -152,6 +153,15 @@ export function createTranscribeTool({
   const pasted = $("#yt-paste"), importer = $("#yt-import"), issue = $("#yt-issue");
   const form = $("#yt-form"), link = $("#yt-url"), submit = $("#yt-submit");
   let fileInput = $("#tx-file"), pickerTimer;
+  // Some chat hosts refuse the microphone inside the card without asking (Grok
+  // Bot on iPhone). A phone can still record through its own capture screen,
+  // which needs no microphone permission in the card. iOS only offers video
+  // capture to web pages; the transcript uses the sound track.
+  const captureInput = $("#tx-capture");
+  const phone = /iPhone|iPad|iPod|Android/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (/iPhone|iPad|iPod/.test(navigator.userAgent) || navigator.platform === "MacIntel") captureInput.accept = "video/*";
+  let micBlocked = false;
   const recBtn = $("#tx-recBtn");
   const recTimeEl = $("#tx-recTime");
   const meterEl = $("#tx-meter");
@@ -978,12 +988,14 @@ export function createTranscribeTool({
     if (!canTranscribeHere()) return;
     showError("");
     pauseReplay();
+    if (micBlocked) return openCapture();
     metric("action_taken", "mic_request");
     const policy = document.permissionsPolicy || document.featurePolicy;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined" ||
         policy?.allowsFeature?.("microphone") === false) {
       metric("action_taken", "mic_unavailable");
       reportError("record", { name: "NotSupportedError", message: "Microphone recording unavailable", code: "mic_unavailable" }, { tool: toolId });
+      if (phone) return useCapture();
       showError("Microphone recording is unavailable in this host. Choose a file instead.");
       return;
     }
@@ -1061,7 +1073,8 @@ export function createTranscribeTool({
       metric("action_taken", err?.name === "NotAllowedError" ? "mic_denied" : "mic_unavailable");
       reportError("record", err?.name === "NotAllowedError"
         ? { name: err.name, message: err.message, code: "mic_denied" } : err, { tool: toolId });
-      showError(err?.name === "NotAllowedError"
+      if (phone && err?.name === "NotAllowedError") useCapture();
+      else showError(err?.name === "NotAllowedError"
         ? "Microphone access blocked. Allow it in your app or browser, or choose a file."
         : "Microphone unavailable. Try again or choose a file.");
     } finally {
@@ -1095,6 +1108,31 @@ export function createTranscribeTool({
       pickerHelp();
     }
   }
+  // From here on Record opens the phone's recorder. Try it now; if the tap no
+  // longer counts as a user gesture, the next tap on Record opens it.
+  function useCapture() {
+    micBlocked = true;
+    showError(captureInput.accept === "video/*"
+      ? "This chat blocks the microphone, so Record uses your camera to capture sound. Only the audio is transcribed."
+      : "This chat blocks the microphone, so Record uses your phone's recorder.");
+    openCapture();
+  }
+  function openCapture() {
+    try {
+      captureInput.click();
+      metric("action_taken", "mic_capture");
+    } catch (err) {
+      reportError("record", err, { tool: toolId });
+    }
+  }
+  captureInput.onchange = () => {
+    const file = captureInput.files?.[0];
+    captureInput.value = "";
+    if (file && !container.hidden) {
+      showError("");
+      void transcribe(file, file.name || "recording.mov", "mic");
+    }
+  };
   fileInput.oncancel = () => {
     clearTimeout(pickerTimer);
     control("pick_cancel");

@@ -355,7 +355,7 @@ const actions = {
     "cache_clear", "cache_failed", "favorite", "unfavorite", "recent_clear",
     "tour_start", "tour_replay", "setup_host", "install_open", "library_filter",
     "tab_request", "tab_denied", "tab_missing_audio", "tab_started", "tab_failed",
-    "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "picker_cancel",
+    "mic_request", "mic_started", "mic_denied", "mic_unavailable", "mic_timeout", "mic_capture", "picker_cancel",
   ],
   host: [
     "connected",

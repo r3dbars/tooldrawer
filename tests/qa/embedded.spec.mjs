@@ -670,6 +670,32 @@ test("@mcp @transcribe @connectors @mic Grok Bot without microphone permission e
   expect(scripts).toEqual([]);
 });
 
+// On a physical iPhone, Grok Bot's card refuses getUserMedia without a prompt
+// (NotAllowedError). Record then opens the phone's own capture screen, which
+// needs no microphone permission in the card, and transcribes what it returns.
+test("@mcp @transcribe @connectors @mic Grok Bot iPhone records through the phone's capture screen when the card blocks the microphone", async ({ page, request }) => {
+  test.setTimeout(300_000);
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "userAgent", { value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_7 like Mac OS X)" });
+    Object.defineProperty(crypto, "subtle", { value: undefined });
+  });
+  const { panel } = await openGrokTranscribe(page, request, true, "microphone *");
+  await panel.evaluate(() => {
+    navigator.mediaDevices.getUserMedia = async () => { throw new DOMException("denied", "NotAllowedError"); };
+  });
+  expect(await panel.locator("#tx-capture").getAttribute("accept")).toBe("video/*");
+  expect(await panel.locator("#tx-capture").getAttribute("capture")).toBe("user");
+  const chooser = page.waitForEvent("filechooser");
+  await panel.locator("#tx-recBtn").click();
+  await expect(panel.locator("#tx-err")).toHaveText(/blocks the microphone, so Record uses your camera to capture sound/);
+  await (await chooser).setFiles(new URL("../../public/examples/jfk.wav", import.meta.url).pathname);
+  await expect(panel.locator("#tx-output")).toHaveText(/my fellow Americans,? ask not what your country can do for you/i, { timeout: 240_000 });
+  // Later taps go straight to the capture screen.
+  const again = page.waitForEvent("filechooser");
+  await panel.locator("#tx-recBtn").click();
+  await again;
+});
+
 test("@mcp @transcribe @connectors Grok Bot iPhone transcribes the sample inside the card without a worker", async ({ page, request }) => {
   test.setTimeout(300_000);
   await page.addInitScript(() => {
