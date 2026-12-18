@@ -664,6 +664,7 @@ export function createTranscribeTool({
     review.refresh();
     let failure = source ? "Could not read the file. Try choosing it again." :
       "Could not load the sample. Check your connection or choose a file.";
+    // A stuck read or decode ends with an honest error instead of spinning forever.
     const timeout = setTimeout(() => {
       if (job !== current) return;
       reportError(stats.stage === "decode" ? "input_decode" : fromSample ? "network" : "input_read",
@@ -672,7 +673,7 @@ export function createTranscribeTool({
       cancelJob();
       keepTake(take);
       showError(failure);
-    }, 45000);
+    }, 45000 + (source?.size || 0) / 2000); // Reading and decoding are local: give a large file 0.5 s more per MB.
     try {
       setProgress(3, source ? "Reading audio…" : "Fetching sample…");
       let sampleCache, sampleCopy;
@@ -842,7 +843,7 @@ export function createTranscribeTool({
       if (!words) metaEl.textContent = label;
       if (simple) $(".tx-deck-acts").hidden = !words;
       edit.hidden = simple || !words;
-      outputEl.textContent = lastTranscript || "No speech detected. Try another recording.";
+      outputEl.textContent = lastTranscript || "No speech detected. Try another file or recording.";
       if (words) firstWords();
       review.hidden = !words;
       review.refresh();

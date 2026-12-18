@@ -93,3 +93,23 @@ test("@transcribe @mobile file and mic come before the sample and help", async (
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(help).toBeFocused();
 });
+
+test("@transcribe a silent file says no speech and offers nothing to copy", async ({ page }) => {
+  // Ten seconds of digital silence at 16 kHz.
+  const samples = 16000 * 10, buffer = Buffer.alloc(44 + samples * 2);
+  buffer.write("RIFF", 0); buffer.writeUInt32LE(36 + samples * 2, 4); buffer.write("WAVEfmt ", 8);
+  buffer.writeUInt32LE(16, 16); buffer.writeUInt16LE(1, 20); buffer.writeUInt16LE(1, 22);
+  buffer.writeUInt32LE(16000, 24); buffer.writeUInt32LE(32000, 28); buffer.writeUInt16LE(2, 32);
+  buffer.writeUInt16LE(16, 34); buffer.write("data", 36); buffer.writeUInt32LE(samples * 2, 40);
+  await page.goto("/transcribe");
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("#tx-pickBtn").click();
+  await (await chooser).setFiles({ name: "quiet-room.wav", mimeType: "audio/wav", buffer });
+  const output = page.locator("#tx-output");
+  await expect(output).toHaveText("No speech detected. Try another file or recording.", { timeout: 120_000 });
+  await expect(page.locator("#tx-status")).toHaveText(/No speech detected/);
+  await expect(page.locator("#tx-copyBtn")).toBeHidden();
+  await expect(page.locator("#tx-txtBtn")).toBeHidden();
+  await expect(page.locator("#tx-meta")).toHaveText("quiet-room.wav");
+  await expect(page.locator("#tx-play")).toBeEnabled();
+});
