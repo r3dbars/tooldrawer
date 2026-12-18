@@ -22,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { loopHome } from "./history.mjs";
 
 export const SLOT_COUNT = 3;
-export const DEFAULT_POLL_MS = 15000;
+export const DEFAULT_POLL_MS = 3000; // one mkdir and three stats a round: cheap, and fair against hand-written retry loops
 const MIN = 60000;
 
 export const locksDir = (home = loopHome()) => join(home, "locks");
