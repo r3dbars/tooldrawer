@@ -325,9 +325,10 @@ npm run loop:targets -- --measure --cheap --repeat 2   # cheap targets twice: va
 QA_PORT=9175 npm run loop:targets -- --measure         # every target; heavy ones wait for a heavy-job slot
 npm run loop:targets -- --only blur-faces-recall --json
 npm run loop:targets -- --commit <sha>                 # rank another commit's stored scores
+npm run loop:targets -- --base <sha>                   # did each target move since <sha>?
 ```
 
-`--measure` runs each distinct score command once per repeat, cheap ones first, then heavy ones one at a time inside a heavy-job slot (`scripts/loop/slots.mjs` when present, else the same `mkdir locks/slot-<n>` protocol). It then saves `dist/scores` to the store (`score:history -- save`, skipped with `--no-save`), deletes its own `dist/bench-<QA_PORT>`, and exits 1 if any score command failed.
+`--measure` runs each distinct score command once per repeat, cheap ones first, then the heavy ones one after another inside a single heavy-job slot held for the batch (`scripts/loop/slots.mjs` when present, else the same `mkdir locks/slot-<n>` protocol). It then saves `dist/scores` to the store (`score:history -- save`, skipped with `--no-save`), deletes its own `dist/bench-<QA_PORT>`, and exits 1 if any score command failed.
 
 Each target has `id`, `tool` (null for app-wide), `kind` (`speed`, `size`, `quality`, `reliability`), the `check`, `metric` and `better` of the score record it reads, a `goal`, the `score` command, an optional `repro` command, `heavy`, `minutes`, `scope` (the files to read first) and `notes` (where the headroom likely is, not the fix). `tests/loop-targets.test.mjs` checks that every command, file and scope path exists, that bench targets name a real task, and that each metric name is one its scorer writes.
 
@@ -337,6 +338,8 @@ Ranking uses the median of the clean records for each target at the commit:
 - **Headroom.** The distance to the goal as a share of the goal when higher is better, or of the current value when lower is better (the share a fix could remove). Zero at or past the goal.
 - **Order.** Failing thresholds first, then by headroom, then the rest.
 - **Spread.** `max - min` over repeats at the commit. It is marked `noisy` when it is larger than the change `npm run score -- compare` tolerates for that key, because a fix could not be told from noise.
+
+`score compare` decides keep or revert: nothing regressed and nothing went missing. It cannot say whether the target itself got better. Some budgets are wide on purpose: Blur Faces may take up to 100 ms more per photo, so a 44 ms to 30 ms speedup compares as `unchanged`. `targetProgress(target, base, head)` (and `--base <sha>`) calls a target `improved` when its median moved toward the goal by more than the larger run-to-run spread of the two sides. With one run on each side it uses the compare budget instead, so measure timing targets at least twice on each side (`--repeat 2`). A fix counts when compare keeps it and its target is `improved`.
 
 Choosing targets:
 

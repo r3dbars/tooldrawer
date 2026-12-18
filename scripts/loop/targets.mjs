@@ -279,6 +279,28 @@ export function rankTargets(scores, { targets = TARGETS, budgets = BUDGETS, erro
   return rows.sort((a, b) => STATUS_ORDER[a.status] - STATUS_ORDER[b.status] || (b.headroom ?? -1) - (a.headroom ?? -1) || a.id.localeCompare(b.id));
 }
 
+// Did one target move between two commits? `score compare` says whether anything regressed; this
+// says whether the target itself improved. The noise is the larger run-to-run spread of the two
+// sides (max - min over repeats). With a single run on both sides it falls back to the budget
+// tolerance `score compare` uses, so run timing targets at least twice on each side.
+export function targetProgress(target, base, head, { budgets = BUDGETS } = {}) {
+  const side = scores => {
+    const recs = targetScores(target, scores);
+    const values = recs.map(r => r.value).filter(Number.isFinite);
+    return { recs, n: values.length, value: median(values), spread: values.length > 1 ? Math.max(...values) - Math.min(...values) : null };
+  };
+  const b = side(base), h = side(head);
+  if (b.value == null || h.value == null) return { id: target.id, base: b.value, head: h.value, delta: null, noise: null, verdict: "unmeasured" };
+  const delta = h.value - b.value;
+  const gain = target.better === "higher" ? delta : -delta;
+  const spreads = [b.spread, h.spread].filter(x => x != null);
+  const budget = budgetFor(b.recs[0], budgets);
+  const noise = spreads.length ? Math.max(...spreads) : budgetTolerance(budget, b.value);
+  const verdict = gain > noise ? "improved" : gain < -noise ? "worse" : "unchanged";
+  return { id: target.id, base: b.value, head: h.value, delta, noise, verdict,
+    headroom_before: headroom(target, b.value), headroom_after: headroom(target, h.value) };
+}
+
 const fmt = v => v == null ? "-" : Math.abs(v) >= 1000 ? String(Math.round(v)) : String(+v.toFixed(3));
 
 export function formatRanking(rows) {
@@ -328,8 +350,9 @@ function run(command, { env, cwd = ROOT }) {
   return { status: r.status ?? 1, seconds: Math.round((Date.now() - t) / 100) / 10 };
 }
 
-// Run each distinct score command of the chosen targets `repeat` times, cheap ones first, heavy
-// ones one at a time inside a slot. Returns { runs: [{command, status, seconds, heavy}], errors }.
+// Run each distinct score command of the chosen targets `repeat` times: cheap ones first, then the
+// heavy ones one after another inside a single heavy-job slot, held for the batch so a busy machine
+// is waited on once. Returns { runs: [{command, status, seconds, heavy}], errors }.
 export async function measureTargets(targets = TARGETS, { repeat = 1, owner = "loop-targets", env = process.env,
   runner = run, slot = withHeavySlot, log = console.error } = {}) {
   const commands = new Map();
@@ -339,17 +362,19 @@ export async function measureTargets(targets = TARGETS, { repeat = 1, owner = "l
     c.ids.push(t.id);
     commands.set(t.score, c);
   }
-  const ordered = [...commands.values()].sort((a, b) => Number(a.heavy) - Number(b.heavy));
+  const all = [...commands.values()];
   const runs = [], errors = {};
-  for (let i = 0; i < repeat; i++) {
-    for (const c of ordered) {
+  const batch = (list, i) => {
+    for (const c of list) {
       log(`\n[loop:targets] ${c.heavy ? "heavy " : ""}run ${i + 1}/${repeat}: ${c.command}`);
-      const go = () => runner(c.command, { env });
-      const result = c.heavy ? await slot(`${owner} ${c.ids[0]}`, go) : go();
+      const result = runner(c.command, { env });
       runs.push({ command: c.command, heavy: c.heavy, ...result });
       if (result.status !== 0) for (const id of c.ids) errors[id] = (errors[id] ?? 0) + 1;
     }
-  }
+  };
+  const cheap = all.filter(c => !c.heavy), heavy = all.filter(c => c.heavy);
+  for (let i = 0; i < repeat; i++) batch(cheap, i);
+  if (heavy.length) await slot(`${owner} ${heavy.length} heavy score commands`, () => { for (let i = 0; i < repeat; i++) batch(heavy, i); });
   return { runs, errors };
 }
 
@@ -361,14 +386,14 @@ export function cleanBenchOutput(port, root = ROOT) {
 
 // ---------------------------------------------------------------- CLI
 
-const USAGE = `npm run loop:targets -- [--measure] [--only id,...] [--cheap] [--repeat N] [--commit sha] [--json] [--no-save]`;
+const USAGE = `npm run loop:targets -- [--measure] [--only id,...] [--cheap] [--repeat N] [--commit sha] [--base sha] [--json] [--no-save]`;
 
 export async function main(argv = process.argv.slice(2), { out = console.log, err = console.error, env = process.env } = {}) {
   let values;
   try {
     ({ values } = parseArgs({ args: argv, options: {
       measure: { type: "boolean" }, only: { type: "string" }, cheap: { type: "boolean" }, repeat: { type: "string" },
-      commit: { type: "string" }, json: { type: "boolean" }, "no-save": { type: "boolean" }, help: { type: "boolean" },
+      commit: { type: "string" }, base: { type: "string" }, json: { type: "boolean" }, "no-save": { type: "boolean" }, help: { type: "boolean" },
     } }));
   } catch (e) { err(e.message + "\n" + USAGE); return 2; }
   if (values.help) { out(USAGE); return 0; }
@@ -396,13 +421,21 @@ export async function main(argv = process.argv.slice(2), { out = console.log, er
       err((saved.stdout || saved.stderr || "").trim());
     }
   }
-  let scores = [];
-  try { scores = loadScores(commit); } catch (e) { err("Cannot read stored scores: " + e.message); return 2; }
+  let scores = [], baseScores = null;
+  try {
+    scores = loadScores(commit);
+    if (values.base) baseScores = loadScores(values.base);
+  } catch (e) { err("Cannot read stored scores: " + e.message); return 2; }
   const rows = rankTargets(scores, { targets, errors: measured?.errors });
-  if (values.json) out(JSON.stringify({ commit, rows, runs: measured?.runs ?? null }, null, 2));
+  const progress = baseScores && targets.map(t => targetProgress(t, baseScores, scores));
+  if (values.json) out(JSON.stringify({ commit, rows, ...(progress && { base: values.base, progress }), runs: measured?.runs ?? null }, null, 2));
   else {
     out(`Hill-climb targets at ${commit.slice(0, 10)} (${targets.length} targets, ${new Set(targets.map(t => t.tool ?? "app")).size} tools)`);
     out(formatRanking(rows));
+    if (progress) {
+      out(`\nAgainst ${values.base}: improved means a move toward the goal larger than the run-to-run spread`);
+      out(progress.map(p => `${p.verdict.padEnd(10)} ${p.id.padEnd(26)} ${fmt(p.base)} -> ${fmt(p.head)}  (noise ${fmt(p.noise)})`).join("\n"));
+    }
     if (measured) out("\n" + measured.runs.map(r => `${r.status === 0 ? "ok  " : "FAIL"} ${r.seconds}s  ${r.command}`).join("\n"));
   }
   return measured && Object.keys(measured.errors).length ? 1 : 0;

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { TARGETS, KINDS, validateTargets, validateTarget, commandRefs, targetScores, headroom, rankTargets,
-  formatRanking, measureTargets, withHeavySlot, main } from "../scripts/loop/targets.mjs";
+  formatRanking, measureTargets, withHeavySlot, targetProgress, main } from "../scripts/loop/targets.mjs";
 import { pageAssets, staticImports, measurePage, pageScores, gzipBytes } from "../scripts/loop/page-bytes.mjs";
 import { fromMcpPerf } from "../scripts/loop/collect.mjs";
 import { score, validateScore } from "../scripts/loop/contracts.mjs";
@@ -122,16 +122,41 @@ test("rankTargets: spread over repeats, flagged noisy past the compare tolerance
   assert.equal(targetScores(target, [at(1), rec({ check: "c.ms", tool: null, metric: "t_ms", value: 2 })]).length, 1);
 });
 
-test("measureTargets runs each command once per repeat, cheap first, heavy inside a slot", async () => {
+test("targetProgress: improved only past the run-to-run spread, else the budget", () => {
+  const target = T("ms", { metric: "t_ms", better: "lower", goal: 30 });
+  const at = (v, commit = "abcdef1234567") => score({ git: { commit, dirty: false }, at: "2026-12-18T12:00:00.000Z",
+    check: "c.ms", tool: "voice", metric: "t_ms", value: v, unit: "ms", better: "lower" });
+  const base = [at(44), at(50)];
+  assert.equal(targetProgress(target, base, [at(30), at(32)]).verdict, "improved");
+  assert.equal(targetProgress(target, base, [at(42), at(45)]).verdict, "unchanged"); // within the 6 ms spread
+  assert.equal(targetProgress(target, base, [at(60), at(61)]).verdict, "worse");
+  const p = targetProgress(target, base, [at(30), at(32)]);
+  assert.equal(p.delta, -16);
+  assert.equal(p.noise, 6);
+  assert.equal(p.headroom_after, 1 / 31);
+  // One run each side: the budget tolerance (10% for ms) decides.
+  assert.equal(targetProgress(target, [at(100)], [at(95)]).verdict, "unchanged");
+  assert.equal(targetProgress(target, [at(100)], [at(80)]).verdict, "improved");
+  // An exact metric (bytes, quality) moves on any change when both sides repeat exactly.
+  const q = T("q", {});
+  const r = (v) => rec({ check: "c.q", tool: "voice", metric: "m", value: v });
+  assert.equal(targetProgress(q, [r(0.5), r(0.5)], [r(0.51), r(0.51)]).verdict, "improved");
+  assert.equal(targetProgress(q, [], [r(0.5)]).verdict, "unmeasured");
+});
+
+test("measureTargets runs each command once per repeat, cheap first, heavy in one slot", async () => {
   const targets = [T("h1", { score: "heavy-a", heavy: true }), T("c1", { score: "cheap" }), T("c2", { score: "cheap" }),
     T("h2", { score: "heavy-b", heavy: true })];
   const calls = [], slots = [];
   const runner = (command) => { calls.push(command); return { status: command === "heavy-b" ? 1 : 0, seconds: 0 }; };
   const slot = async (owner, fn) => { slots.push(owner); return fn(1); };
   const { runs, errors } = await measureTargets(targets, { repeat: 2, runner, slot, log: () => {} });
-  assert.deepEqual(calls, ["cheap", "heavy-a", "heavy-b", "cheap", "heavy-a", "heavy-b"]);
-  assert.equal(slots.length, 4);
-  assert.ok(slots.every(o => o.startsWith("loop-targets ")));
+  assert.deepEqual(calls, ["cheap", "cheap", "heavy-a", "heavy-b", "heavy-a", "heavy-b"]);
+  assert.deepEqual(slots, ["loop-targets 2 heavy score commands"]);
+  // No heavy command, no slot.
+  slots.length = 0;
+  await measureTargets([T("c3", { score: "cheap" })], { runner, slot, log: () => {} });
+  assert.equal(slots.length, 0);
   assert.equal(runs.length, 6);
   assert.deepEqual(errors, { h2: 2 });
 });
