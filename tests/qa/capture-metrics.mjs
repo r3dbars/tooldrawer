@@ -3,6 +3,17 @@ export const intercepted = new WeakSet();
 // through the same collector endpoint (/api/panel-events) the card used.
 export const ticketOf = new WeakMap();
 import { expect } from "@playwright/test";
+// The production collector answers an audit probe with X-ToolDrawer-Probe:
+// audit, and the page then adds probe:"audit" to every later event. The
+// collector removes the mark before validation, so a test checks it here and
+// reads the event without it. Locally nothing sets the mark.
+export function withoutAuditMark(event, prod) {
+  if (!event || typeof event !== "object" || !Object.hasOwn(event, "probe")) return event;
+  expect(prod, "probe mark outside a production audit run: " + JSON.stringify(event)).toBe(true);
+  expect(event.probe, "probe mark").toBe("audit");
+  const { probe, ...rest } = event;
+  return rest;
+}
 export async function capture(page) {
   const events = [];
   // Fulfil both browser and panel requests locally. No vendor or real collector.

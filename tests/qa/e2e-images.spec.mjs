@@ -1,5 +1,5 @@
 import { test, expect, rpc, localMedia } from "./fixture.mjs";
-import { intercepted } from "./capture-metrics.mjs";
+import { intercepted, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
@@ -235,7 +235,10 @@ async function record(page) {
       intercepted.add(req);
       const raw = req.postData() || "";
       const body = JSON.parse(raw);
-      const report = { raw, ticket: body.ticket, events: body.events ?? body };
+      // In production the relayed reply marks later events as audit. Check the
+      // mark and read the events without it, as the collector does; the raw
+      // body still goes out with it.
+      const report = { raw, ticket: body.ticket, events: (body.events ?? body).map((e) => withoutAuditMark(e, PROD)) };
       reports.push(report);
       if (PROD) {
         // Deliver for real, labelled as an audit probe, and keep the verdict.

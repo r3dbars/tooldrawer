@@ -17,7 +17,7 @@
 // E2E_LOG=<file> writes the sent event IDs for a later PostHog lookup.
 import { readFile, appendFile } from "node:fs/promises";
 import { test, expect, rpc, localMedia } from "./fixture.mjs";
-import { intercepted } from "./capture-metrics.mjs";
+import { intercepted, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 
@@ -69,7 +69,9 @@ async function reportSink() {
       status = res.status;
       accepted = Number(res.headers.get("x-accepted-events"));
     }
-    for (const e of events) sent.push(e);
+    // The reply below carries no probe header, so the page should not mark
+    // events. If it ever does, check the mark and read events without it.
+    for (const e of events) sent.push(withoutAuditMark(e, PROD));
     sent.statuses.push({ status, accepted, count: events.length, card });
     return route.fulfill({ status, headers: { "access-control-allow-origin": "*" } });
   }

@@ -12,7 +12,7 @@
 import { readFile, appendFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { test, expect, rpc, download, localMedia } from "./fixture.mjs";
-import { intercepted } from "./capture-metrics.mjs";
+import { intercepted, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
@@ -123,8 +123,10 @@ async function reports(page, collector) {
     const payload = JSON.parse(raw);
     const list = card ? payload.events : payload;
     // A page retries a refused batch once with the same event IDs.
+    // The reply below carries no probe header, so the page should not mark
+    // events. If it ever does, check the mark and read events without it.
     for (const e of list) {
-      if (!events.some(known => known.id === e.id)) events.push({ ...e, _ticket: !!payload.ticket });
+      if (!events.some(known => known.id === e.id)) events.push({ ...withoutAuditMark(e, PROD), _ticket: !!payload.ticket });
       seen.add(e.id);
     }
     const res = await collector.post(card ? "/api/panel-events" : "/api/events", raw,

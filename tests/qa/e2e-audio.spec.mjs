@@ -11,7 +11,7 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { test, expect, wav, download, rpc, localMedia } from "./fixture.mjs";
-import { intercepted, ticketOf } from "./capture-metrics.mjs";
+import { intercepted, ticketOf, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 import { CONTROL_SET } from "../../src/telemetry/controls/index.js";
@@ -51,6 +51,7 @@ const LEAKS = [NAME, "Marigold", "Pennington", "lantern", "harbor", "lighthouse"
 // its own. Every batch must be accepted whole.
 async function sink(page, worker) {
   const events = [], bodies = [], statuses = [], seen = new Set();
+  let marked = 0;
   worker ??= PROD ? null : await memoryWorker();
   await page.route(/\/api\/(panel-)?events$/, async route => {
     const req = route.request();
@@ -60,8 +61,12 @@ async function sink(page, worker) {
     bodies.push(raw);
     const body = JSON.parse(raw);
     const list = Array.isArray(body) ? body : body.events;
-    // A refused batch (429) is retried once with the same events.
-    for (const e of list) {
+    // A refused batch (429) is retried once with the same events. In
+    // production the relayed reply marks later events as audit; the checks
+    // read them without the mark, as the collector does.
+    for (const item of list) {
+      const e = withoutAuditMark(item, PROD);
+      if (e !== item) marked++;
       if (seen.has(e.id)) continue;
       seen.add(e.id);
       if (body.ticket) ticketOf.set(e, body.ticket);
@@ -85,7 +90,7 @@ async function sink(page, worker) {
     statuses.push({ status, accepted, size: list.length });
     return route.fulfill({ status, headers: { "access-control-allow-origin": "*", "x-accepted-events": accepted ?? "" }, body: "" });
   });
-  const reports = { events, bodies, statuses, worker };
+  const reports = { events, bodies, statuses, worker, marked: () => marked };
   sinks.push(reports);
   return reports;
 }
@@ -96,7 +101,8 @@ function delivered(reports) {
   const refused = reports.statuses.filter(s => s.status !== 202 && !(PROD && s.status === 429));
   expect(refused, "collector refused a batch").toEqual([]);
   for (const s of reports.statuses.filter(s => s.status === 202)) expect(Number(s.accepted), "accepted events").toBe(s.size);
-  if (PROD) test.info().annotations.push({ type: "collector", description: JSON.stringify(reports.statuses.map(s => s.status)) });
+  if (PROD) test.info().annotations.push({ type: "collector", description: JSON.stringify(reports.statuses.map(s => s.status)) +
+    ", " + reports.marked() + " events marked audit" });
 }
 
 // Production: after each test, list every report it sent (pass or fail), so a
@@ -328,8 +334,11 @@ async function cardChecks(reports, worker, tool) {
   expect(events.some(e => e.event === "tool_opened" && e.tool === tool)).toBe(true);
   noLeaks(bodies);
   if (worker) {
-    const rows = worker.rows.filter(r => r.event.startsWith("td_"));
-    expect(rows.length).toBe(events.length);
+    // A batch is recorded when the page sends it and stored once the collector
+    // finishes with it, so let one still in flight land.
+    const stored = () => worker.rows.filter(r => r.event.startsWith("td_"));
+    await expect.poll(() => stored().length - events.length).toBe(0);
+    const rows = stored();
     for (const r of rows) expect(r.properties.basic).toBe(true);
     expect(new Set(rows.map(r => r.uuid))).toEqual(new Set(events.map(e => e.id)));
     noLeaks([JSON.stringify(rows)]);
