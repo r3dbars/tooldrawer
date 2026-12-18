@@ -26,6 +26,26 @@ export function speechCuts(pcm, rate) {
   return cuts;
 }
 
+// First words wait for the first recognition run. A long opening chunk can
+// preview its first seconds as a draft: end the preview at the quietest point
+// between 4 and 8 seconds. Returns 0 when the chunk is too short to preview.
+export function firstCut(pcm, rate, end) {
+  if (!(end >= 12 * rate)) return 0;
+  let best = Infinity;
+  let cut = 0;
+  for (let at = 8 * rate; at >= 4 * rate; at -= rate / 50) {
+    let energy = 0;
+    for (let j = at - rate * .15; j < at + rate * .15; j += 4) {
+      energy += pcm[j] * pcm[j];
+    }
+    if (energy < best) {
+      best = energy;
+      cut = at;
+    }
+  }
+  return cut;
+}
+
 // Telemetry helpers. They only map an error to fixed labels; nothing here
 // reads audio, text or file names.
 const CACHE_CODES = new Set(["quota_exceeded", "cache_unavailable", "opfs_unavailable", "idb_failed", "storage_blocked"]);

@@ -7,7 +7,7 @@ import { pastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
-import { speechCuts, decodeFailure } from "./transcribe-chunks.js";
+import { speechCuts, firstCut, decodeFailure } from "./transcribe-chunks.js";
 import { mixMono } from "./mono.js";
 import { assetBase } from "./asset-base.js";
 import { resetPicker, save } from "./controls.js";
@@ -722,7 +722,11 @@ export function createTranscribeTool({
       let heardAudio = false;
       // Chunks are independent. Helper workers can take later ones while the
       // draft still fills in order, so the transcript matches a single worker.
+      // A long clip first previews its opening seconds (-1) as a draft. The
+      // first chunk still runs whole, so the transcript is unchanged.
+      const head = totalChunks > 1 ? firstCut(pcm, TARGET_SR, cuts[1]) : 0;
       const queue = Array.from({ length: totalChunks }, (_, i) => i), texts = [];
+      if (head) queue.unshift(-1);
       let shown = 0, wake;
       // Show the earliest chunk still in progress.
       const processing = () => {
@@ -746,10 +750,11 @@ export function createTranscribeTool({
         }
       };
       // Helpers start once the weights are cached and only load from cache.
-      // A single short chunk finishes before a helper could load.
+      // A single short chunk finishes before a helper could load. Count the
+      // chunks after the main worker's next one; the preview adds no helper.
       let assist = () => {
         assist = () => {};
-        for (let n = helperCount(queue.length - 1); n--;) {
+        for (let n = helperCount(totalChunks - 2); n--;) {
           const helper = createEngine("transcribe", { tool: "transcribe" });
           mine.push(helper);
           helper.warm(true).then(() => helper.ready && job === current && work(helper))
@@ -763,10 +768,10 @@ export function createTranscribeTool({
           if (main && engine.ready) assist();
           // A single chunk can transfer its buffer directly. Longer clips still
           // need independent slices so the worker doesn't detach later samples.
-          let slice = totalChunks === 1 ? pcm : pcm.slice(cuts[i], cuts[i + 1]);
+          let slice = totalChunks === 1 ? pcm : i < 0 ? pcm.slice(0, head) : pcm.slice(cuts[i], cuts[i + 1]);
           if (kind === "tab") slice = tabAudio.trim(slice, TARGET_SR);
           if (!slice) {
-            texts[i] = null;
+            if (i >= 0) texts[i] = null;
             flush();
             continue;
           }
@@ -809,6 +814,15 @@ export function createTranscribeTool({
           }
           if (job !== current) return;
           stats.execution = engine.execution;
+          if (i < 0) {
+            const text = res.text.trim();
+            if (text && !segments.length && texts[0] === undefined) {
+              draft.hidden = false;
+              draft.textContent = `[${fmtPad(0)}] ${text}`;
+              firstWords();
+            }
+            continue;
+          }
           compute += performance.now()-began;
           processed += seconds;
           stats.compute_ms = Math.round(compute);

@@ -114,6 +114,49 @@ test("@transcribe a silent file says no speech and offers nothing to copy", asyn
   await expect(page.locator("#tx-play")).toBeEnabled();
 });
 
+// Three copies of the public JFK sample with a second of silence between them.
+async function longSpeech() {
+  const bytes = await readFile(new URL("../../../public/examples/jfk.wav", import.meta.url));
+  const at = bytes.indexOf("data") + 8;
+  const speech = bytes.subarray(at, at + bytes.readUInt32LE(at - 4));
+  const gap = Buffer.alloc(32000);
+  const data = Buffer.concat([speech, gap, speech, gap, speech]);
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0); head.writeUInt32LE(36 + data.length, 4); head.write("WAVEfmt ", 8);
+  head.writeUInt32LE(16, 16); head.writeUInt16LE(1, 20); head.writeUInt16LE(1, 22);
+  head.writeUInt32LE(16000, 24); head.writeUInt32LE(32000, 28); head.writeUInt16LE(2, 32); head.writeUInt16LE(16, 34);
+  head.write("data", 36); head.writeUInt32LE(data.length, 40);
+  return Buffer.concat([head, data]);
+}
+
+test("@transcribe a long file shows its first words before the opening 25 seconds finish", async ({ page }) => {
+  await page.goto("/transcribe");
+  // Record every draft the person could see, in order.
+  await page.evaluate(() => {
+    window.drafts = [];
+    const draft = document.querySelector("#tx-draft");
+    new MutationObserver(() => {
+      if (!draft.hidden && draft.textContent && draft.textContent !== window.drafts.at(-1)) window.drafts.push(draft.textContent);
+    }).observe(draft, { childList: true, characterData: true, subtree: true, attributes: true });
+  });
+  await page.locator("#tx-file").setInputFiles({ name: "speech.wav", mimeType: "audio/wav", buffer: await longSpeech() });
+  const output = page.locator("#tx-output");
+  await expect(output).toBeVisible({ timeout: 120_000 });
+  const paragraphs = (await output.innerText()).split(/\n+/);
+  // Two chunks, stamped where each starts. The preview adds no paragraph.
+  expect(paragraphs).toHaveLength(2);
+  expect(paragraphs[0]).toMatch(/^\[00:00\] .*ask not what your country can do for you.*ask not what your country/i);
+  expect(paragraphs[1]).toMatch(/^\[00:2\d\] .*your country/i);
+  // The first draft shows the opening seconds, then the whole first chunk replaces it.
+  const drafts = await page.evaluate(() => window.drafts);
+  const words = text => text.toLowerCase().match(/[a-z']+/g) || [];
+  expect(drafts.length).toBeGreaterThan(1);
+  expect(drafts[0]).toMatch(/^\[00:00\] \S/);
+  expect(words(drafts[0]).length).toBeLessThan(words(paragraphs[0]).length / 2);
+  expect(words(drafts[0]).slice(0, 3)).toEqual(words(paragraphs[0]).slice(0, 3));
+  expect(drafts.at(-1)).toBe(paragraphs[0]);
+});
+
 test("@transcribe @mic recording loads the speech model before Stop", async ({ page }) => {
   await page.addInitScript(() => {
     const Native = window.Worker;

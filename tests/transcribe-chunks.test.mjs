@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { speechCuts } from "../src/tools/transcribe-chunks.js";
+import { speechCuts, firstCut } from "../src/tools/transcribe-chunks.js";
 import { helperCount } from "../src/tools/engine.js";
 import { infer, joinWindow } from "../src/tools/inference.js";
 
@@ -15,6 +15,17 @@ test("transcription follows pauses and measures later cuts from the previous bou
   const pcm = new Float32Array(54 * rate).fill(.5);
   for (const s of [22, 44]) pcm.fill(0, s * rate - 1280, s * rate + 1280);
   assert.deepEqual(speechCuts(pcm, rate), [0, 22 * rate, 44 * rate, pcm.length]);
+});
+
+test("a long opening chunk previews up to its quietest point between 4 and 8 seconds", () => {
+  const pcm = new Float32Array(30 * rate).fill(.5);
+  pcm.fill(0, 6.5 * rate - 2400, 6.5 * rate + 2400);
+  assert.equal(firstCut(pcm, rate, 25 * rate), 6.5 * rate);
+  // Without a pause the preview takes the full 8 seconds.
+  assert.equal(firstCut(new Float32Array(30 * rate).fill(.5), rate, 25 * rate), 8 * rate);
+  // Short openings and empty clips have no preview.
+  assert.equal(firstCut(pcm, rate, 12 * rate - 1), 0);
+  assert.equal(firstCut(new Float32Array(0), rate, undefined), 0);
 });
 
 test("helper workers only run on desktop-class devices and leave a core free", () => {
