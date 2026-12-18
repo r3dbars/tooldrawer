@@ -455,7 +455,7 @@ td {
 
 .foot {
   margin-top: 40px;
-  padding: 24px 0 48px;
+  padding: 24px 0 calc(48px + env(safe-area-inset-bottom));
   border-top: 1px solid var(--line);
   color: var(--quiet);
   font-size: 14px;
@@ -468,6 +468,15 @@ td {
   align-items: center;
   min-height: 44px;
   margin-block: -11px;
+}
+
+@media (max-width: 639px), (pointer: coarse) and (max-height: 520px) {
+  html {
+    scroll-padding-bottom: calc(124px + env(safe-area-inset-bottom));
+  }
+  .foot {
+    padding-bottom: calc(124px + env(safe-area-inset-bottom));
+  }
 }
 
 @media (max-width: 560px) {
