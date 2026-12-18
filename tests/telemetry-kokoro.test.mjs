@@ -278,7 +278,11 @@ test("the page forwards records through metrics, drops unknown fields and scrubs
   ], { tool: "voice", attempt: 2 });
   const added = diagnosticLog().slice(before);
   assert.deepEqual(added.map(e => [e.event, e.action]), [["model_load", "fetch_done"], ["model_load", "failed"], ["error", "model_fetch"]]);
-  assert.deepEqual(added[0].fields, { tool: "voice", attempt: 2, ms: 813, fetch_ms: 812, bytes_mb: 92, cache: false, backend: "javascript", asset: "weights", model_id: "kokoro" });
+  // Each forwarded load gets a random load ID at the page (telemetry-model-identity tests it).
+  assert.match(added[0].fields.load, /^[0-9a-f-]{36}$/);
+  delete added[0].fields.load;
+  assert.deepEqual(added[0].fields, { tool: "voice", attempt: 2, ms: 813, fetch_ms: 812, bytes_mb: 92, cache: false, backend: "javascript", asset: "weights", model_id: "kokoro",
+    model_rev: "kokoro-82m-v1-0-onnx-1939ad2", model_variant: "q8", runtime: "tooldrawer-js" });
   assert.equal(added[1].fields.err_code, "http_403");
   assert.equal(added[1].fields.status, 403);
   const error = added[2].fields;

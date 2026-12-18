@@ -66,7 +66,7 @@ Basic fields:
 | Envelope | `event`, `action`, `tool`, `client`, `surface`, `edition`, `visit`, `id`, `view_id`, `seq`, `elapsed_ms`, `missing_events`, `basic`, `debug` |
 | Device | `app_build`, `platform`, `device_class`, `browser`, `major`, `os_major`, `host_app`, `ram`, `cores`, `gpu`, `worker`, `isolated`, `touch`, `width` |
 | Runs and timings | `run`, `stage`, `problem`, `backend`, `gpu_vendor`, `execution`, `player`, `ms`, `load_ms`, `load_pct`, `first_ms`, `compute_ms`, `download_ms`, `init_ms`, `read_ms`, `import_ms`, `decode_ms`, `encode_ms`, `fetch_ms`, `verify_ms`, `session_ms`, `first_infer_ms`, `ttfb_ms`, `mount_ms` |
-| Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused`, `compact`, `mirror_fallback`, `fallback_reason` |
+| Models and files | `model_id`, `cache`, `transfer`, `asset`, `bytes_mb`, `mb`, `attempt`, `fallback`, `warm`, `format`, `reused`, `compact`, `mirror_fallback`, `fallback_reason`, `model_rev`, `model_variant`, `runtime`, `load` |
 | Playback and pressure | `generation_pct`, `audio_s`, `stalls`, `stall_ms`, `rate_pct`, `position_s`, `direction`, `jump_s`, `blocked_ms`, `long_tasks`, `heap_pct`, `hidden` |
 | Errors and panels | `err_name`, `err_code`, `status`, `online`, `mode`, `handshake_ms`, `on` |
 | First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |
@@ -314,7 +314,7 @@ The client API is in [src/ui/metrics.js](../src/ui/metrics.js). Every call is be
 | Event | Basic | Sentry | Client call | Budget per view |
 | --- | --- | --- | --- | --- |
 | `td_error` | Yes, without `err_msg` | Always | `reportError(stage, err, data)` | 25 |
-| `td_model_load` | Yes | Never | `modelTimer(model_id, {backend, attempt})` | 80 |
+| `td_model_load` | Yes | Never | `modelTimer(model_id, {backend, attempt, ...modelLabels(file, variant, library)})` | 80 |
 | `td_panel` | Yes | Never | `panelEvent(action, data)` | 60 |
 | `td_control` | No, rejected | Never | `control(id, data)` or `data-td-control` | 400 total, 80 per ID |
 | `td_ttfv` | Yes | Never | `inputGiven()` and `firstValue()` | 100 |
@@ -335,6 +335,7 @@ One event per failure, with the original error object, reported before the page 
 | `status` | HTTP status, 0–599, when known |
 | `online` | `navigator.onLine` at the time |
 | `model_id`, `backend`, `attempt` (≤ 10), `fallback`, `ms` | When the caller knows them |
+| `load` | Model stages only: the load the error belongs to, when known. Its `td_model_load` events carry the [model and runtime labels](#which-model-and-runtime-ran). |
 | `asset`, `transfer` | Which model file and how it arrived: `weights`, `tokenizer`, `lexicon`, `voice`, `runtime`, `other`; `stream`, `native`, `gzip`, `parts`, `cache`, `other` |
 | `format`, `bytes_mb` | MIME major type (`audio`, `video`, `image`, `text`, `application`, `other`) and size in MB (≤ 1024) |
 | `err_msg` | Detailed only. A scrubbed developer message, 1–160 characters. |
@@ -359,6 +360,8 @@ One timeline per cold model load. See [Model loading](#model-loading) for each e
 | action | `start`, `fetch_start`, `fetch_done`, `cache_hit`, `cache_miss`, `verify_done`, `decode_done`, `session_created`, `first_infer`, `ready`, `failed`, `fallback`, `cancelled` |
 | `model_id` | `kokoro`, `kokoro_compact`, `kitten`, `moonshine`, `whisper`, `parakeet`, `silero_vad`, `denoise`, `vision`, `segment`, `detect`, `ocr`, `embed`, `upscale`, `device_speech`, `yamnet`, `ner`, `translate`, `diarize`, `handwriting`, `face`, `other` |
 | `backend` | `javascript`, `webgpu`, `wasm`, `webgl`, `other` |
+| `load` | A random UUID for this one load. Every stage of the load carries it, including a `fallback` that retries on another backend. |
+| `model_rev`, `model_variant`, `runtime` | Which pinned file, weight variant and library version the load used. See [Which model and runtime ran](#which-model-and-runtime-ran). |
 | `ms` | Time since the previous mark. Worker-measured when the worker sent it. |
 | `fetch_ms`, `verify_ms`, `decode_ms`, `session_ms`, `first_infer_ms` | Stage totals, carried on every later event of the load |
 | `load_ms` | Start to `ready`, `failed` or `cancelled`, on the page clock |
@@ -593,6 +596,36 @@ Do not add stages together. Work in parallel can overlap.
 | YAMNet (Find Sound) | `yamnet`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the runtime, Wasm files and weights (`bytes_mb: 4`). `first_infer` is the first 1 s frame. |
 | Face Landmarker (sticker) | `vision`, `wasm` | `start` → `fetch_start` → `fetch_done` → `session_created` → `ready` → `first_infer` | `fetch_done` covers the bundle, Wasm and the 3.6 MB task file. |
 
+### Which model and runtime ran
+
+Every `td_model_load` carries a random `load` UUID. `modelTimer` makes one per timer, and `timer.load` returns it. A worker record forwarded with no ID gets a new one at `start`, and that tool's later stages for the same `model_id` share it. The tool's `td_run_finished`, `td_ttfv` and model-stage `td_error` events carry the tool's latest `load`, so a run joins the load that served it, warm or cold. A warm run names the earlier load. `td_run_started` carries no load, because a cold run's load starts after it.
+
+Three fixed labels say exactly what ran. The collector accepts only the listed values, and the client sends any other string as `other`.
+
+| Field | Values | Source |
+| --- | --- | --- |
+| `model_rev` | `<repo slug>-<first 7 hex of the pinned revision>`, such as `kokoro-82m-v1-0-onnx-1939ad2`. Tesseract, pinned by URL, uses its file's SHA-256. | Generated from [model-files.json](../src/tools/model-files.json) into [model-labels.js](../src/telemetry/model-labels.js) |
+| `model_variant` | `fp32`, `fp16`, `q8`, `q4`, `q4f16`, `compact`, `other` | The weight file the session loaded. `compact` means a decoded compact download (`compact: used`). |
+| `runtime` | `<library>-<version>`, such as `ort-1-23-2`, `transformers-4-3-2`, `kokoro-js-1-2-1`, `tesseract-6-0-1`, `mediapipe-vision-0-10-21`, `rnnoise-2025-1-5`; `tooldrawer-js` for the in-repo JavaScript Kokoro and Moonshine engines, whose version is `app_build` | Generated from the `package@version` pins in `src` |
+
+`node scripts/model-labels.mjs` regenerates the labels. `npm run add-model` runs it after changing the manifest. [telemetry-model-identity.test.mjs](../tests/telemetry-model-identity.test.mjs) fails when the file is stale, or when a `modelLabels(file, variant, library)` call names a file or library that is not pinned. A version bump without regenerating fails the test instead of sending unknown labels.
+
+| Engine | `model_rev` | `model_variant` | `runtime` |
+| --- | --- | --- | --- |
+| Shared engine, Kokoro | Kokoro | `fp32` on WebGPU, `q8` on Wasm, `compact` when the compact file served it | `kokoro-js-1-2-1` |
+| Shared engine, Moonshine | Moonshine | `q8` | `transformers-4-3-2` |
+| Shared engine and forwarded records, Kitten | none | none | `ort-1-22-0` |
+| JavaScript Kokoro and Moonshine workers | Kokoro, Moonshine | `q8` | `tooldrawer-js` |
+| Whisper speech worker, Cutout | Whisper, ormbg | `q8` | `transformers-4-3-2` |
+| Workflow models (Handwriting, Product Photos cutout, translate, diarize) | TrOCR, ormbg, none, none | `q8` | `transformers-4-3-2` |
+| Erase, Upscale, Trace, Note Sorter | migan for Erase, otherwise none | `q8` for the embedding model, otherwise none | `ort-1-23-2` |
+| OCR (Tesseract) | tesseract | `q8` (the integer `best_int` file) | `tesseract-6-0-1` |
+| Blur Faces, Face Landmarker | none | none | `mediapipe-vision-0-10-21` |
+| YAMNet | none | none | `mediapipe-audio-0-10-21` |
+| Denoiser | none | none | `rnnoise-2025-1-5` |
+
+These four fields are basic. They describe the app's files and libraries, not the person or the input, and `load` is a random ID like `run`.
+
 Related errors outside the timeline:
 
 * WebGPU: once per page, on devices that would otherwise use the GPU, `model_session` with `webgpu_unavailable` or `webgpu_no_adapter` (null adapter, a 1.5 s timeout or a software adapter). `gpu_vendor` comes from the adapter info.
@@ -611,7 +644,9 @@ Known gaps:
 * What Changed?, Wrong Client Check, Fit This Thread and Private Copy jobs in `infer()` still have no load timer. Their warm state is only visible through the drawer's own flag.
 * `face`, `handwriting` and `ner` are in the vocabulary but unused. Face Landmarker reports `vision`, and Handwriting reports `ocr`, shared with Tesseract.
 * Native fetch integrity in cards without Web Crypto cannot tell an integrity failure from a network failure. Both read as `fetch_failed`.
-* There is no load ID. A model funnel counts reports, not distinct loads. A load that falls back reports under both backends.
+* A load that falls back reports under both backends, with one `load` ID. Count distinct `load` values for distinct loads. Earlier builds send no `load`.
+* `model_rev` covers only files in `model-files.json`. Models pinned by revision in source (the visual worker, Kitten, YAMNet, BlazeFace, the embedding, upscale, trace, translate and diarize models) send no `model_rev`; their version is `app_build`. The visual worker sends no labels.
+* `model_variant` is left out where the file name does not say it (Erase can be served a compact or the original file; delivery does not report which to the page). A Kokoro model read from browser storage (`compact: cached`) keeps its dtype variant, since storage can hold either file.
 
 ## Panel lifecycle
 
@@ -923,7 +958,7 @@ Known gaps:
 
 * `backend_chosen` and `context_limit` panel actions are never emitted.
 * The Audiobook narrator reports as tool `voice`. Speech to Text engines send no `tool` on their model events unless the caller passes one.
-* `backend` is page-wide. An event that does not name its own backend carries the last one any engine reported, which can belong to another tool in the same card. `td_model_load`, `td_ttfv` and Speech to Text runs name theirs.
+* `backend` is per tool. An event that does not name its own backend carries the last one reported for its tool (`tool`, or the page's current tool), never another tool's. A tool that never set one sends none. The once-per-page Wasm block sets `javascript` for the current tool only. `gpu_vendor` describes the device and stays page-wide.
 * `/compare-apps` and the inline homepage scripts have no metrics module, so their failures are not reported.
 * Native video controls on Takes, Clean Audio stereo encode time and AudioContext suspend and resume rejections are not reported.
 * Media player `td_playback` cannot tell a person's pause from one the app makes, such as Clip stopping at the end of a range or one player pausing when another starts.

@@ -7,6 +7,7 @@ import { audioStrip } from "./transport.js";
 import { infer } from "./inference.js";
 import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, reportError } from "../ui/metrics.js";
+import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
 const rate = 16000;
 // MODEL_IDS has no sound classifier label yet; modelTimer records "other" until it does.
@@ -370,7 +371,7 @@ function modify(ctx, pcm, words) {
 async function sounds(ctx, pcm) {
   const cdn = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@0.10.21/";
   const tool = ctx.tool.id,
-    timer = modelTimer(SOUND_MODEL, { backend: "wasm" });
+    timer = modelTimer(SOUND_MODEL, { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-audio@0.10.21") });
   let model, stage = "model_fetch";
   try {
     timer.mark("start", { tool });

@@ -45,6 +45,9 @@ export const BASIC_DATA = Object.freeze([
   // Time to first value (fixed stage and input labels, and the setup step
   // before narration) and speech continuity counts.
   "ttfv_ms", "ttfv_stage", "input_kind", "setup_ms", "gaps", "gap_ms", "gap_max_ms",
+  // Which pinned model file, weight variant and library version a load used,
+  // and a random ID for that one load: facts about the app, not the person.
+  "model_rev", "model_variant", "runtime", "load",
 ]);
 
 export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA]);

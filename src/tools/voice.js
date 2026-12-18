@@ -246,7 +246,7 @@ export function createVoiceTool({
   function noteBackend(backend) {
     if (!backend || backend === knownBackend) return;
     knownBackend = backend;
-    setBackend(backend);
+    setBackend(backend, undefined, "voice");
   }
   // A seek by tap or key. A held key counts once, on its first press.
   function seekPress(name, from, repeat) {

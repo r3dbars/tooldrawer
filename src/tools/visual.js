@@ -51,7 +51,7 @@ export function watchLoad(worker, id) {
             timer = modelTimer(model_id, { backend: BACKEND, attempt: Math.min(10, ++attempt) });
             ready = false;
           }
-          if (data.load === "session_created") setBackend(BACKEND);
+          if (data.load === "session_created") setBackend(BACKEND, undefined, id);
           if (data.load === "ready") ready = true;
           last = data.load;
           // A fallback names why the preferred session failed, from its fixed code.

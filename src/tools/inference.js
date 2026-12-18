@@ -10,11 +10,21 @@ import { ERROR_CODES, ERROR_STAGES, FALLBACK_REASONS } from "../telemetry/vocab.
 // load's ready mark. Anything unexpected becomes "other".
 export const fallbackFields = reason => reason === undefined ? {}
   : { mirror_fallback: true, fallback_reason: FALLBACK_REASONS.includes(reason) ? reason : "other" };
+import { modelLabels } from "../telemetry/vocab.js";
 
 // Telemetry model labels (MODEL_IDS) for each worker type.
 const MODEL_OF = { speech: "whisper", cutout: "segment", cluster: "embed", compare: "embed", "fit-thread": "embed",
   upscale: "upscale", trace: "vision", erase: "vision", handwriting: "ocr" };
 const modelOf = type => MODEL_OF[type] || "other";
+// Pinned file, weights and library per worker type: inference() runs
+// Transformers, compactWorker runs onnxruntime-web. A variant is named only
+// where the file name says it; delivery can serve Erase a compact file.
+const TRANSFORMERS = "@huggingface/transformers@4.3.2", ORT = "onnxruntime-web@1.23.2";
+const LABELS_OF = {
+  speech: modelLabels("whisper-tiny.en", "q8", TRANSFORMERS), cutout: modelLabels("ormbg-ONNX", "q8", TRANSFORMERS),
+  cluster: modelLabels(null, "q8", ORT), upscale: modelLabels(null, null, ORT), trace: modelLabels(null, null, ORT),
+  erase: modelLabels("migan", null, ORT),
+};
 // Jobs whose cold model load infer() times itself. Workflow models are timed by
 // their caller (timeModel), and speech by its own tools.
 const TIMED = new Set(["cutout", "upscale", "trace", "erase", "cluster"]);
@@ -269,7 +279,7 @@ function speechLoad(tool) {
   const safe = f => { try { f(); } catch {} };
   let timer, fetching = false, ready = false;
   safe(() => {
-    timer = modelTimer("whisper", { backend: "wasm" });
+    timer = modelTimer("whisper", { backend: "wasm", ...LABELS_OF.speech });
     timer.mark("start", { tool });
   });
   const loaded = fallback_reason => safe(() => {
@@ -311,8 +321,8 @@ function loadClock(ctx, type) {
     start() {
       safe(() => {
         if (!on || clock) return;
-        setBackend("wasm");
-        clock = modelTimer(modelOf(type), { backend: "wasm" });
+        setBackend("wasm", undefined, tool);
+        clock = modelTimer(modelOf(type), { backend: "wasm", ...LABELS_OF[type] });
         clock.mark("start", { tool });
         state = "loading";
       });

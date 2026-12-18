@@ -3,6 +3,7 @@ import { el, button, line, save } from "./controls.js";
 import { raster } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { modelTimer, reportError } from "../ui/metrics.js";
+import { modelLabels } from "../telemetry/vocab.js";
 
 const REPORTED = Symbol.for("td.reported");
 
@@ -103,7 +104,7 @@ function waitFor(video, event, signal, action, ctx) {
 }
 // Face Landmarker load, timed by stage: runtime and model fetch, then session.
 async function landmarker(ctx) {
-  const timer = modelTimer("vision", { backend: "wasm" });
+  const timer = modelTimer("vision", { backend: "wasm", ...modelLabels(null, null, "@mediapipe/tasks-vision@0.10.21") });
   timer.mark("start", { tool: ctx.tool?.id });
   let stage = "model_fetch";
   try {

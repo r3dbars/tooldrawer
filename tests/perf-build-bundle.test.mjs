@@ -155,16 +155,19 @@ test("generated bundle exports preserve all invariants, budgets, hashes and synt
     assert.ok(gen.DIRECTORY_HTML.length < gen.UI_HTML.length - 50_000, "DIRECTORY_HTML should prune non-directory tools");
   }
 
-  // Worker chunks carry only their needed model entries.
+  // Worker chunks carry only their needed model entries. The telemetry label
+  // map (src/telemetry/model-labels.js) names every manifest key, so look for
+  // Whisper's pinned revision, which only its manifest entry carries.
+  const whisperEntry = JSON.parse(fs.readFileSync(path.join(root, "src/tools/model-files.json"), "utf8"))["whisper-tiny.en"].revision;
   const engineChunk = gen.CHUNKS[gen.ENGINE_PATH];
   assert.ok(engineChunk && engineChunk.includes("Kokoro-82M-v1.0-ONNX"));
-  assert.ok(!engineChunk.includes("whisper-tiny.en"), "voice-engine should not bundle Whisper manifest");
+  assert.ok(!engineChunk.includes(whisperEntry), "voice-engine should not bundle Whisper manifest");
   const localKey = Object.keys(gen.CHUNKS).find(k => k.startsWith("/kokoro-local-"));
   assert.ok(localKey, "missing kokoro-local chunk");
   const localChunk = gen.CHUNKS[localKey];
   new Script(localChunk);
   assert.ok(localChunk.includes("voices/af_heart.bin") && localChunk.includes("onnx/model_quantized.onnx"));
-  assert.ok(!localChunk.includes("whisper-tiny.en"), "kokoro-local should not bundle Whisper manifest");
+  assert.ok(!localChunk.includes(whisperEntry), "kokoro-local should not bundle Whisper manifest");
   assert.ok(!localChunk.includes("moonshine-tiny-ONNX"), "kokoro-local should not bundle Moonshine manifest");
 
   // Standalone HTML preserves all injectAppRouteMeta hooks.

@@ -47,9 +47,17 @@ test("@telemetry @transcribe website basic diagnostics report model loading and 
   basicOnly(all);
   const loads = all.filter(e => e.event === "model_load" && e.model_id === "moonshine").map(e => e.action);
   for (const stage of ["start", "fetch_start", "fetch_done", "session_created", "ready"]) expect(loads).toContain(stage);
+  // One load: every stage shares its ID and says exactly which file and library ran.
+  const stages = all.filter(e => e.event === "model_load" && e.model_id === "moonshine");
+  const load = stages[0].load;
+  expect(load).toMatch(/^[0-9a-f-]{36}$/);
+  for (const e of stages) expect(e, e.action).toMatchObject({ load, model_rev: "moonshine-tiny-onnx-a6da124", model_variant: "q8" });
+  expect(["transformers-4-3-2", "tooldrawer-js"]).toContain(stages.find(e => e.action === "ready").runtime);
+  expect(all.find(e => e.event === "run_finished" && e.tool === "transcribe")?.load, "the run names its load").toBe(load);
   const ttfv = all.find(e => e.event === "ttfv");
   expect(ttfv).toMatchObject({ tool: "transcribe", action: "first_words", input_kind: "file" });
   expect(ttfv.ttfv_ms).toBeGreaterThan(0);
+  expect(ttfv.load).toBe(load);
 
   // Nothing the person supplied: not the file name, not the transcript.
   const text = (await output.textContent()).toLowerCase();

@@ -32,6 +32,8 @@ const DISCLOSED = {
   mode: "card start-up", handshake_ms: "connection steps", on: "card start-up",
   ttfv_ms: "first useful result", ttfv_stage: "first useful result", input_kind: "how the input arrived",
   setup_ms: "first useful result", gaps: "pauses and gaps", gap_ms: "pauses and gaps", gap_max_ms: "pauses and gaps",
+  model_rev: "version of the app’s model file", model_variant: "weight format", runtime: "model library version",
+  load: "random ID for each model load",
 };
 
 test("the privacy page discloses every basic data field", () => {

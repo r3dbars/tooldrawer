@@ -7,6 +7,7 @@ import {
   HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
   FALLBACK_REASONS,
 } from "../telemetry/vocab.js";
+import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
 
@@ -463,6 +464,11 @@ const options = {
   transfer: TRANSFER_KINDS,
   ttfv_stage: TTFV_STAGES,
   input_kind: INPUT_KINDS,
+  // Exactly which pinned model file, weight variant and library version ran a
+  // load. Generated labels only (src/telemetry/model-labels.js).
+  model_rev: MODEL_REV_LABELS,
+  model_variant: MODEL_VARIANTS,
+  runtime: RUNTIMES,
 };
 const binary = new Set([
   "basic",
@@ -642,6 +648,9 @@ fieldRules.set("run", RULE_UUID);
 fieldRules.set("workflow", RULE_UUID);
 fieldRules.set("retry_of", RULE_UUID);
 fieldRules.set("call_id", RULE_CALL_ID);
+// A random ID for one model load, shared by its stages and the tool's runs.
+fieldRules.set("load", RULE_UUID);
+keyJsonPrefix.set("load", '"load":');
 // A scrubbed developer error message. Only on detailed `error` events.
 fieldRules.set("err_msg", RULE_ERR_MSG);
 // Validated upfront before the own-key loop:

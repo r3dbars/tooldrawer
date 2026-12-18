@@ -27,7 +27,7 @@ test("the basic contract is exactly this list", () => {
     assert.equal(BASIC_FIELD_SET.has(banned), false, banned);
   // Every basic field is one the collector already knows.
   const known = new Set([...Object.keys(eventSchema.options), ...Object.keys(eventSchema.numeric), ...eventSchema.binary,
-    "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "app_build"]);
+    "event", "action", "tool", "surface", "edition", "visit", "id", "view_id", "run", "load", "app_build"]);
   for (const k of BASIC_FIELD_SET) assert.ok(known.has(k), k);
   assert.ok(LIVE.length >= 40, "the live catalog loads");
 });
