@@ -55,5 +55,27 @@ test("@voice @desktop @keyboard voice navigation moves focus and selection toget
   await page.keyboard.press("Tab");
   await expectVoice("Bella");
   await expect(page.locator("#v-playBtn")).toHaveAccessibleName("Play");
+
+  // Escape closes the picker from a voice key and returns focus to its summary.
+  await page.keyboard.press("Escape");
+  await expect(group).toBeHidden();
+  await expect(summary).toBeFocused();
+  await expect(summary).toContainText("Bella");
+
+  // Escape also folds Examples, from a sample or from the Examples key itself.
+  const examples = page.locator("#v-examples");
+  await examples.focus();
+  await page.keyboard.press("Enter");
+  await expect(examples).toHaveAttribute("aria-expanded", "true");
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#v-chips .chip").first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#v-chips")).toBeHidden();
+  await expect(examples).toHaveAttribute("aria-expanded", "false");
+  await expect(examples).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await expect(page.locator("#v-chips")).toBeHidden();
+  await expect(page.locator("#v-reader")).toContainText("A tiny radio");
   expect(downloads).toEqual([]);
 });

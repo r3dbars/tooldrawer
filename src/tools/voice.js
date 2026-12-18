@@ -504,6 +504,14 @@ export function createVoiceTool({
     if (!chips.hidden) reportChoice("samples_opened");
     press("samples", { on: !chips.hidden });
   };
+  // Escape folds the open samples and returns focus to Examples. The chat
+  // panel already closes its actions row, samples included, on Escape.
+  if (!chat) bind(examples.closest(".stage"), "keydown", e => {
+    if (e.key !== "Escape" || chips.hidden || e.target === editor) return;
+    e.preventDefault();
+    examples.click();
+    examples.focus({ preventScroll: true });
+  });
   const chipPairs = Array.from(container.querySelectorAll(".chip[data-sample]"), c => [c, SAMPLES.find(x => x.id === c.dataset.sample), "false"]);
 
   const alternate = $("#v-alternate");
@@ -1949,6 +1957,15 @@ export function createVoiceTool({
     reportChoice("voices_opened");
   });
   pickerSummary.onclick = () => cue(picker.open ? "close" : "open");
+  // Escape closes the open picker from any voice or preview key and returns
+  // focus to Change voice, so Play is back in reach.
+  bind(picker, "keydown", e => {
+    if (e.key !== "Escape" || !picker.open) return;
+    e.preventDefault();
+    cue("close");
+    picker.open = false;
+    pickerSummary.focus({ preventScroll: true });
+  });
   bind(editBtn, "click", () => { if (isEditing) cue("done"); }, true);
 
   // ---------- Voices ----------
