@@ -1,5 +1,6 @@
 import { previewDigest } from "./clean-preview.mjs";
 import { test, expect, download, wav } from "./fixture.mjs";
+import { wavFile } from "./helpers/audio.mjs";
 
 // Clean Audio is a comparison. Someone stops at a moment, switches between
 // Original and Cleaned to hear the same words both ways, then saves the
@@ -44,20 +45,7 @@ function recording(seconds, seed) {
     const tone = 0.3 * Math.sin((2 * Math.PI * pitch * i) / RATE);
     samples[i] = Math.round(32767 * (tone + 0.05 * (state / 2 ** 31 - 1)));
   }
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0, "ascii");
-  header.writeUInt32LE(36 + samples.byteLength, 4);
-  header.write("WAVEfmt ", 8, "ascii");
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(1, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(RATE, 24);
-  header.writeUInt32LE(RATE * 2, 28);
-  header.writeUInt16LE(2, 32);
-  header.writeUInt16LE(16, 34);
-  header.write("data", 36, "ascii");
-  header.writeUInt32LE(samples.byteLength, 40);
-  return { samples, buffer: Buffer.concat([header, Buffer.from(samples.buffer)]) };
+  return { samples, buffer: wavFile(samples, RATE) };
 }
 
 // What the app writes for a decoded sample at a given gain.
