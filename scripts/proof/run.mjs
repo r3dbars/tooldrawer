@@ -73,8 +73,11 @@ export function makeScratch(mutation, { root = ROOT } = {}) {
       mkdirSync(dirname(join(dir, f)), { recursive: true });
       writeFileSync(join(dir, f), readFileSync(join(root, f)));
     }
-    const nm = join(root, "node_modules");
-    if (existsSync(nm)) symlinkSync(resolveLink(nm), join(dir, "node_modules"));
+    // The CLI package keeps its own dependencies (the phone proofs speak and transcribe with it).
+    for (const rel of ["node_modules", "packages/tooldrawer/node_modules"]) {
+      const nm = join(root, rel);
+      if (existsSync(nm) && existsSync(dirname(join(dir, rel)))) symlinkSync(resolveLink(nm), join(dir, rel));
+    }
     for (const e of mutation.patch || []) {
       const file = join(dir, e.file);
       const text = readFileSync(file, "utf8");

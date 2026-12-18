@@ -436,6 +436,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | `src/shared/` matches the web files | `node scripts/sync-cli-shared.mjs --check`. **Not** in `npm run check` or release. Run it yourself. |
 | MCP schema matches the catalog | `test/mcp-stdio.test.mjs` (keys, required, min, max, enum). Not in `npm run check`. |
 | Every MCP tool states purpose, when to use it and not, side effects and return value, with explicit, accurate annotations; `tools/list` downloads nothing | `test/mcp-quality.test.mjs`. Not in `npm run check`; `npm run check:fast` runs it for package changes. |
+| Every MCP tool scores at least 4.5 of 5 on the directory rubric and near siblings (such as `convert_image` and `image_info`) point to each other with "(use <tool>)" | `test/mcp-quality.test.mjs` with the hosted grader in `scripts/tool-grade`; `npm run tools:grade -- --server local -v` explains each score ([tool grading](tool-grading.md)). |
 | The Docker image installs the package, runs `tooldrawer mcp` as a non-root user and fetches no models | `tests/docker-image.test.mjs`, part of `npm run check`. No test builds the image. |
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. Not in `npm run check`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |

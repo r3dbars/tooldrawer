@@ -367,7 +367,7 @@ export const guides = {
   cutout: {
     input: "One photo such as JPG, PNG or WebP",
     output: "PNG with a transparent, white or dark background",
-    limit: "Large photos are scaled to about 3,200 pixels on the longest side.",
+    limit: "Photos up to 4,096 pixels on the longest side keep their full size. Larger photos are scaled down.",
     linkText: "Remove a photo background",
     title: "Free Background Remover | Transparent PNG",
     description: "Remove a photo background locally in your browser. Save a transparent PNG or give the subject a solid white or dark background.",

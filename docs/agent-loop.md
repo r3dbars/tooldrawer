@@ -19,21 +19,37 @@ An agent loop notices a metric move, finds who it affects, reproduces it, scores
 
 Two scores measure the same thing when `scoreKey()` matches: check, tool, metric and host (or OS).
 
-## Scores from existing gates
+## Score sources
 
-`npm run score:collect -- <kind> [file ...]` reads what a gate already wrote and appends scores at the commit that report describes (`--all` reads every default location, `--dry-run --json` prints without writing). Rerunning skips records already stored. A file that cannot be read or is malformed is named and fails the command; the other files are still stored. The discovery benchmark writes its own scores with `--scores`, which `npm run check` passes. Adapters live in `scripts/loop/collect.mjs`.
+Every gate writes its own score records when its run ends, pass or fail, through `writeGateScores()` in [`scripts/loop/gate-scores.mjs`](../scripts/loop/gate-scores.mjs). `GATES` there is the one list of gates. `tests/gate-scores.test.mjs` walks it and fails when a gate's entry point stops calling the writer with its id, or when a gate has no proof that it writes records (a real run for the cheap gates, injected runners or the gate's adapter on a fixture report for the heavy ones). To add a gate, add it to `GATES` and give it a proof there.
 
-| Gate and its output | `check` | `tool` | Metrics (`unit`, `better`) | Threshold |
+Records go to `dist/scores/<commit>.jsonl` in the checkout (`$TOOLDRAWER_SCORES_DIR` overrides it). A step or flow that did not run is `skip`, never `pass`. A run that broke before it could measure is `fail` with no value. `npm run check` also saves the commit's scores to the durable store when it finishes (see [score history](#score-history-and-baselines)).
+
+| Gate and what writes the records | `check` | `tool` | Metrics (`unit`, `better`) | Threshold |
 | --- | --- | --- | --- | --- |
+| `npm run check` · `scripts/check.mjs` | `check` | null | `step.<step>.passed` (bool) and `step.<step>.duration_ms` (ms, none) for each step in `STEPS`; `passed`, `failed`, `skipped` (count); `duration_ms` (ms, none) | each step `== 1`, `passed >= steps`, `failed <= 0` |
+| `npm run check:fast` · `scripts/check-fast.mjs` | `check-fast` | null | `passed`, `failed` (count); `duration_ms` (ms, lower) | `failed <= 0` |
+| `tests/discovery-bench.mjs` (writes by default; `--no-scores` skips) | `discovery` | tool id, or null for all | `top1_rate`, `top3_rate`, `holdout_` prefix for `--holdout` (ratio, higher) | all tools: ≥ 0.90 and ≥ 0.95 |
+| Every Playwright run with the QA config (`npm run qa`, the e2e families, `qa:voice`, fleet hosts) · `tests/qa/score-reporter.mjs` | `qa.<flow>`, such as `qa.e2e-audio` or `qa.perf:voice-loop` | null for the spec file; a registry tool id for each tool the spec covers (from its tags and file name) | `passed`, `failed`, `flaky` (count); `skipped` (count, none); `duration_ms` (ms, none) | `passed >= ran`, `failed <= 0`; a flow with no test run is `skip` |
+| `npm run bench:models` · `scripts/bench/run.mjs` | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
+| `scripts/bench/mcp-perf.mjs` (also `dist/mcp-perf/<sha>.json`) | `mcp-perf` | tool name for per-call rows | `module_init.median_ms`; `server.<endpoint>.<method>.{median_ms,p95_ms,cold_ms,gzip_bytes}`; `server.<endpoint>.call_<variant>.*` per tool; `tools_call.max_*`; `app.<app\|directory>.<rate>x.{ready_ms,median_fcp_ms,median_ready_ms,median_long_task_ms,not_ready}`; `voice\|transcribe.<run>.*_ms`, `.error` (all lower) | `not_ready <= 0`, `error == 0` |
+| `npm run qa:fleet` · `scripts/fleet/run.mjs` (also `dist/fleet/<id>/summary.json`) | `fleet.<suite>` | null; `env.host` is the target, `env.os/arch/node` the host's own, `seed` per run, `run_id` the fleet id | `host_passed` (bool); `passed`, `failed`, `missing` (count); `duration_ms` | `host_passed == 1`, `passed >= total`, `failed`/`missing <= 0` |
+| `npm run verify:local-package` · `scripts/verify-local-package.mjs` (also `dist/local-package/report-<os>-<arch>.json`) | `local-package` | package tool name (`speak`, `transcribe`, …), null for `cli`, `mcp`, `npm` | each perf key as reported, such as `speak.cli` (ms) or `speak.rtf` (x, lower); `checks_passed`, `checks_failed`, `checks_skipped` | each step's budget (`<=`), `checks_failed <= 0` |
+| `npm run qa:voice` · `scripts/voice-qa.mjs` (also `dist/qa*/voice-<mode>.json`) | `voice-qa` | `voice` | `<mode>.passed` (count, higher); bench: `bench.<phase>.{p50_ms,p95_ms}` for navigation, `warm.*` and `not_warm.*` (`play` is the whole play) | `passed >= required`; a run that left no receipt is `fail` |
+| `npm run qa:voice:gate` · `scripts/voice-gate.mjs` | `voice-gate` | `voice` | `ok` (bool), `problems` (count) at HEAD | `ok == 1` |
+| `npm run qa:voice:loop` · `scripts/voice-loop.mjs` | `voice-loop` | null | the step records of `check`, for steps `check`, `quick`, `sweep`, `bench`, `gate` | as `check` |
+| `npm run release` · `scripts/release.mjs` | `release` | null | `score_gate`, `allow_regression`, `published` (bool); `baseline_records`, `required_missing`, `compared`, `regressed`, `missing` (count) | `score_gate == 1`, `required_missing <= 0` |
 | `tests/discovery-bench.mjs --scores` | `discovery` | tool id, or null for all | `top1_rate`, `top3_rate`, `holdout_` prefix for `--holdout` (ratio, higher) | all tools: ≥ 0.90 and ≥ 0.95 |
-| `bench` · `dist/bench-<port>/results.json` (a fresh `npm run bench:models` appends the same scores itself) | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
+| `bench` · `dist/bench-<port>/results.json` (a fresh `npm run bench:models` appends the same scores itself) | `bench.<task>` for the shipped adapter, `bench.<task>.<adapter>` for a candidate | tool id from `scripts/bench/tool-metrics.mjs`; null for OCR | `completed` (bool); `first_ms`, `repeat_ms` (ms), `cold_bytes`; quality from `scripts/bench/scores.mjs`, such as `roundtrip_wer`, `wer.<clip>`, `cer`, `iou`, `alpha_mae`, `aligned_gain_db.<clip>`, `cell_f1.<case>`, `face_recall`, `chrf.<case>`, `psnr_gain_db.<case>`, `line_f.<case>`, `speaker_accuracy.<case>`, `pair_f1.<case>`, `top1_words.<case>`, `mrr_related.<case>` | `completed >= 1`; the shipped adapter's thresholds in `tool-metrics.mjs`; budgets in `scripts/loop/budgets.mjs` |
 | `mcp-perf` · `dist/mcp-perf/<sha>.json` | `mcp-perf` | tool name for per-call rows | `module_init.median_ms`; `server.<endpoint>.<method>.{median_ms,p95_ms,cold_ms,gzip_bytes}`; `server.<endpoint>.call_<variant>.*` per tool; `tools_call.max_*`; `app.<app\|directory>.<rate>x.{ready_ms,median_fcp_ms,median_ready_ms,median_long_task_ms,not_ready}`; `voice\|transcribe.<run>.*_ms`, `.error` (all lower) | `not_ready <= 0`, `error == 0` |
 | `fleet` · `dist/fleet/<id>/summary.json`, or `hosts/*/report.json` | `fleet.<suite>` | null; `env.host` is the target, `env.os/arch/node` the host's own, `seed` per run, `run_id` the fleet id | `host_passed` (bool); `passed`, `failed`, `missing` (count); `duration_ms` | `host_passed == 1`, `passed >= total`, `failed`/`missing <= 0` |
 | `local-package` · `dist/local-package/report-<os>-<arch>.json` | `local-package` | package tool name (`speak`, `transcribe`, …), null for `cli`, `mcp`, `npm` | each perf key as reported, such as `speak.cli` (ms) or `speak.rtf` (x, lower); `checks_passed`, `checks_failed`, `checks_skipped` | each step's budget (`<=`), `checks_failed <= 0` |
 | `voice` · `dist/qa*/voice-<mode>.json` | `voice-qa` | `voice` | `<mode>.passed` (count, higher); bench: `bench.<phase>.{p50_ms,p95_ms}` for navigation, `warm.*` and `not_warm.*` (`play` is the whole play) | `passed >= required` |
 | `voice` with one quick, sweep and bench receipt | `voice-gate` | `voice` | `ok` (bool), `problems` (count) at HEAD, the same check as `npm run qa:voice:gate` | `ok == 1` |
 
-The local-package report does not record its commit, so its scores go to the checkout's HEAD (or `--commit`). mcp-perf files name a short SHA; the collector expands it when the commit is known locally.
+`npm run score:collect -- <kind> [file ...]` reads the files older runs left behind and appends scores at the commit that report describes, with the same adapters (`scripts/loop/collect.mjs`). Kinds: `bench`, `mcp-perf`, `fleet`, `local-package`, `voice` and `qa` (`dist/qa*/results.json`). `--all` reads every default location, `--dry-run --json` prints without writing. Rerunning skips records already stored. A file that cannot be read or is malformed is named and fails the command; the other files are still stored.
+
+The local-package and Playwright reports do not record their commit, so collected scores go to the checkout's HEAD (or `--commit`). mcp-perf files name a short SHA; the collector expands it when the commit is known locally.
 
 ## Comparing two commits
 
@@ -61,8 +77,40 @@ Repeated records for one key at one commit are repeats. The comparison uses thei
 | `score:history -- baseline [--baseline <sha\|tag>]` | Picks the newest `live-*` release tag reachable from HEAD (not HEAD itself), else `git merge-base HEAD origin/main`. Exits 1 when the baseline has no stored scores: a missing baseline is never a pass |
 | `score:history -- trend <check> <metric> [--tool x] [--host h] [--last N]` | The key's latest run per tool and host across the newest N commits on HEAD that have one, with the change from the previous one |
 | `score:history -- list` | Stored commits and record counts |
+| `score:history -- save-merge [<ref>]` | Saves a merged commit's scores (default HEAD). With none measured there, copies the clean records of a stored commit with the identical tree, with the commit set to the merge. Exits 1 when neither exists |
+| `score:history -- install-hook` | Adds a `post-merge` hook that runs `save-merge` after a merge or pull into `dev`. Refuses to replace another hook |
+| `score:seed -- (--baseline \| <ref>) --port <QA_PORT>` | Runs the release's required checks at a commit in a temporary worktree and saves them. See [release gate](#release-gate) |
 
-Each takes `--json`. It never fetches, so run `git fetch --tags` first when the newest release matters. Scripts read a commit's scores with `loadScores(commit)` from `scripts/loop/history.mjs`, which merges `dist/scores` and the store and accepts short or full shas. Save after a gate run you may want to compare against later, and always on a release commit.
+Each takes `--json`. It never fetches, so run `git fetch --tags` first when the newest release matters. Scripts read a commit's scores with `loadScores(commit)` from `scripts/loop/history.mjs`, which merges `dist/scores` and the store and accepts short or full shas.
+
+History saves itself at these points:
+
+- `npm run check` saves everything `dist/scores` holds for HEAD when it ends, pass or fail, so the scores of every gate run at that commit go with it.
+- `npm run release` saves the candidate's scores before it compares and tags, then the gate's records, and again after the publish succeeds.
+- A merge into `dev`: `npm run dev:merge -- <branch>` merges in a checkout of `dev` and saves the merged commit's scores. For a pull request merged on GitHub, run `git fetch origin dev && npm run score:history -- save-merge origin/dev`. A branch rebased on `dev` and merged by fast-forward, squash or merge commit has the same tree as its head, so the head's `npm run check` scores carry over. When the tree differs, run `npm run check` at the merge. `npm run score:history -- install-hook` makes every local merge or pull into `dev` do this on its own; it writes to the repository's shared hooks folder, so every worktree gets it.
+
+Save by hand (`score:history -- save`) after any other gate run you may want to compare against later.
+
+## Release gate
+
+`npm run release` runs `npm run check`, then compares the candidate's stored scores with the last release's before it can publish (`scripts/loop/release-scores.mjs`). The baseline is the newest `live-*` tag reachable from HEAD, as `score:history -- baseline` picks it. Only records from a clean tree count. It refuses when:
+
+- the candidate has no stored scores for a required check: `check`, `discovery` (both folders), `local-package`, and bench quality for every tool in `TOOL_METRICS` with its own metric. The release itself runs `check` and `local-package`; run the bench at the candidate before releasing, or `npm run score:seed -- <sha> --port <QA_PORT>` in a heavy-job slot;
+- the baseline has no stored scores. A missing baseline is never a pass;
+- a key of those checks regressed or went missing (`score compare` statuses). Candidate adapters (`bench.<task>.<adapter>`) and other gates stay in history but do not hold a release.
+
+The owner can accept named regressions with `--allow-regression "<reason>"` on both the check and the publish run. The release prints every regressed key, records `allow_regression = 1` in its `release` scores (never the reason) and puts the reason and the keys in the release tag message. It does not cover a missing baseline or a missing required check.
+
+Seed a baseline once per release that has none, in a heavy-job slot:
+
+```sh
+git fetch --tags origin
+npm run score:history -- baseline              # which release, and whether it has scores
+npm run score:seed -- --baseline --port 9341   # check, local-package and every required bench task
+npm run score:history -- baseline              # now exits 0
+```
+
+`score:seed` checks the commit out in a temporary worktree with this checkout's `node_modules`, runs this checkout's `check` runner there, the commit's own `verify-local-package` and `bench:models -- --run <task>` for each required task, converts their reports with the current adapters and saves the records to the store. A task the old commit does not have is listed as failed and left out; the comparison then shows it as new. `--only check,local-package,bench`, `--tasks a,b`, `--keep` and `--dry-run` narrow or show the plan.
 
 ## Fast check
 
@@ -84,7 +132,7 @@ A finding is one field cohort whose metric moved. `validateFinding()` checks it.
 | Field | Meaning |
 | --- | --- |
 | `id` | Metric plus a hash of the cohort, so the same problem keeps the same id week to week |
-| `source` | The report section it came from: `regressions`, `runs`, `quality`, `demand`, `handoffs`, `journeys`, `performance`, `experiments`, `chatgpt_voice` |
+| `source` | The report section it came from: `regressions`, `runs`, `quality`, `demand`, `handoffs`, `journeys`, `performance`, `experiments`, `chatgpt_voice`; or `sentry` and `edge` from the [edge readers](telemetry.md#sentry-and-mcp-edge-findings) |
 | `metric` | A rate where higher is worse (`failed_rate`, `unfinished_rate`, `unhelpful_rate`, `issue_rate.<check>`, `handoff_no_start_rate`, `search_no_follow_up_rate`, `voice_startup.<outcome>_rate`), a p95 in ms (`ms_p95.cold.uncached`), or a count (`discovery_miss.<category>`) |
 | `current`, `baseline` | The value in each window. For the experiment, current is treatment and baseline is control. Null when unknown |
 | `lower`, `upper` | Confidence bounds on the change (current minus baseline). Null when the report has no bound |
@@ -112,7 +160,8 @@ The report's `next` lists data-health notes first (unconfirmed delivery, stale p
 
 ## Pulling production telemetry
 
-`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. Datasets: `agent-current`, `agent-baseline`, `funnel`, `sessions`, and `sentry-issues` and `cf-mcp` once their tokens exist. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty`, newest row older than `--max-age`), 2 credential not set. See [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
+`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. Datasets: `agent-current`, `agent-baseline`, `funnel`, `sessions`, `agents` (agent use in the wild, read by `npm run report:agents`, which can write `agents-wild` field scores with `--scores`), and `sentry-issues`, `cf-mcp` and `agents-cf` once their tokens exist. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty`, newest row older than `--max-age`), 2 credential not set. See [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
+`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. Datasets: `agent-current`, `agent-baseline`, `diagnostics-current`, `diagnostics-baseline`, `funnel`, `sessions`, `sentry-issues` (Sentry error events per issue) and `cf-mcp` (MCP requests and Worker failures from Cloudflare Analytics Engine). Tokens come from environment variables or macOS Keychain items: `posthog-personal-api-key`, `sentry-auth-token` and `cloudflare-api-token`. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty`, newest row older than `--max-age`), 2 credential not set or refused. See [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
 
 ```sh
 npm run telemetry:pull -- agent-current
@@ -162,9 +211,12 @@ Each plan gives up to three local commands, each with what it covers and what it
 
 1. **Pull**: `npm run telemetry:pull -- agent-current` and `agent-baseline` into `dist/telemetry/`, plus `diagnostics-current` and `diagnostics-baseline` when the pull script offers them.
 2. **Find**: `npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json --findings-out dist/loop/findings.json`. Every finding must pass `validateFinding()`.
-3. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows.
-4. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
-5. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting and status, so a finding is briefed once.
+3. **Edge sources**: `npm run telemetry:pull -- sentry-issues` and `cf-mcp`, then `npm run analytics:sentry` and `analytics:mcp-edge` with `--findings-out dist/loop/findings-<source>.json`. Their findings join `dist/loop/findings.json`, so the next steps treat them like PostHog's. A Sentry brief names the issue id and says to keep event text out of commits and PRs.
+4. **Repro**: `node scripts/loop/repro.mjs dist/loop/findings.json --json` maps findings to QA flows. It lists flows with Playwright, so run `npm run build:ui` once in a fresh checkout.
+5. **Brief**: each regressed finding at or above `--min-severity` (default `high`) gets `dist/loop/briefs/<finding-id>.md`. A brief holds the cohort, current and baseline values with bounds, n, window, the repro plan, the guides to read, the verification bar (`npm run score -- compare <base> <head>`: the repro passes, nothing regresses) and the privacy rules. It holds labels and numbers only, never event rows.
+6. **Remember**: `~/.local/share/tooldrawer-loop/ledger.jsonl` (or `$TOOLDRAWER_LOOP_HOME/ledger.jsonl`) keeps each finding's first and last sighting and status, so a finding is briefed once.
+
+Each source runs when its credential exists. When `telemetry:pull` exits 2 for a source (token not set or refused), the runner logs that step as `skipped` with the reason and goes on with the other sources. Skipped PostHog means no report step. If no source has a credential, the run exits 2. A source that fails for another reason is named in the step log and `next` and makes the run exit 2, but the other sources still brief. A fixed finding is only verified in a run where its own source ran.
 
 If a step's command is not in the checkout, the runner reports it as `step unavailable`. When pull is missing, it uses exports already in `dist/telemetry/`. When repro is missing, the brief uses the finding's own repro hint. When find is missing, nothing can be judged and the run stops.
 
@@ -172,7 +224,7 @@ If a step's command is not in the checkout, the runner reports it as `step unava
 | --- | --- |
 | 0 | No new regressions to brief. Known ones may still be open. |
 | 1 | It wrote at least one new, escalated or reopened brief. |
-| 2 | A required step was unavailable, failed or wrote invalid findings. |
+| 2 | A required step was unavailable, failed or wrote invalid findings, a source failed, or no source had a credential. |
 
 The runner writes local files only. It never opens issues, pushes, starts agents or schedules anything. It prints the next commands instead.
 
@@ -199,7 +251,7 @@ npm run loop:triage -- --mark <finding-id> wont_fix
 npm run loop:triage -- --exports <dir> --out <dir> --release-repo <git dir>
 ```
 
-- `--exports <dir>` skips the pull and reads `agent-current.json` and `agent-baseline.json` (and both diagnostics files, when present) from that folder: exports pulled earlier, or synthetic ones. A missing export stops the run with exit 2.
+- `--exports <dir>` skips the pull and reads `agent-current.json` and `agent-baseline.json` (and both diagnostics files, when present) from that folder: exports pulled earlier, or synthetic ones. A missing PostHog export stops the run with exit 2. `sentry-issues.json` and `cf-mcp.json` are read when present, with their `.meta.json`; a missing one skips that source without a network call.
 - `--out <dir>` writes `findings.json` and `briefs/` there instead of `dist/loop`.
 - `--release-repo <git dir>` reads `live-*` release tags from that checkout instead of the current one, for a checkout without the tags fetched.
 

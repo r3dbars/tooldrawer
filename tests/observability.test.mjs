@@ -196,8 +196,10 @@ test("every reporting action, category and numeric bound survives the event cont
     });
   }
   for (const [key, values] of Object.entries(options)) {
-    for (const value of values) assert.ok(validEvent({...event, [key]: value}), key);
-    assert.ok(!validEvent({...event, [key]: "unexpected"}));
+    // How a visit arrived belongs only on a website page view.
+    const base = ["ref_cat", "via"].includes(key) ? {...event, event: "page_viewed", action: "home", surface: "web"} : event;
+    for (const value of values) assert.ok(validEvent({...base, [key]: value}), key);
+    assert.ok(!validEvent({...base, [key]: "unexpected"}));
   }
   for (const key of binary) {
     for (const value of [true, false]) assert.ok(validEvent({...event, [key]: value}), key);

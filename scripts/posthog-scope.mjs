@@ -81,6 +81,10 @@ export function adoptionFilters({ qaWindows = [] } = {}) {
 }
 export const ADOPTION_FILTERS = Object.freeze(adoptionFilters().map(Object.freeze));
 
+// Why a chart is parked (kept in code, off the dashboards; scripts/posthog-publish.mjs).
+export const PARKED_DETAILED = "Detailed (opt-in) events only. Restore when posthog-publish --check shows data.";
+export const park = (def, reason) => ({ ...def, parked: reason });
+
 // The same rule for rows already exported, for offline reports that read files.
 // timestamp is optional: without one the QA windows cannot apply.
 const QA_MS = QA_WINDOWS.map(({ from, to }) => [unix(from) * 1000, unix(to) * 1000]);

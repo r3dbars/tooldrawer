@@ -71,7 +71,15 @@ export const BASIC_DATA = Object.freeze([
 export const BASIC_LINK = Object.freeze(["call_id"]);
 export const BASIC_LINK_EVENTS = Object.freeze(["run_started", "run_finished"]);
 
-export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA, ...BASIC_LINK]);
+// How a website visit arrived, on the visit's first page_viewed only: a fixed
+// referrer category computed in the browser (never the host name or address)
+// and the label from one of our own listing links (`?via=`), only when it is in
+// the allowlist. Both from src/telemetry/vocab.js. metrics.js and the collector
+// each check this themselves.
+export const BASIC_ENTRY = Object.freeze(["ref_cat", "via"]);
+export const BASIC_ENTRY_EVENTS = Object.freeze(["page_viewed"]);
+
+export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA, ...BASIC_LINK, ...BASIC_ENTRY]);
 export const BASIC_FIELD_SET = new Set(BASIC_FIELDS);
 export const BASIC_EVENT_SET = new Set(BASIC_EVENTS);
 

@@ -9,6 +9,7 @@ import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, reportError } from "../ui/metrics.js";
 import { modelLabels } from "../telemetry/vocab.js";
 import { editShape } from "../telemetry/vocab.js";
+import { turnAt, speakerLabel } from "./speaker-labels.js";
 const rate = 16000;
 // MODEL_IDS has no sound classifier label yet; modelTimer records "other" until it does.
 const SOUND_MODEL = "yamnet";
@@ -547,7 +548,7 @@ async function speakers(ctx, pcm, words) {
   let uncovered = 0;
   for (const w of words) {
     const mid = (w.start + w.end) / 2;
-    const t = turns.find((t) => t.start <= mid && t.end >= mid);
+    const t = turnAt(turns, mid);
     if (!t) uncovered++;
     const id = t?.id ?? blocks.at(-1)?.id ?? 0;
     const last = blocks.at(-1);
@@ -572,7 +573,7 @@ async function speakers(ctx, pcm, words) {
   }
   for (const [index, b] of blocks.entries()) {
     b.pick = select("Speaker at " + timestamp(b.start), { 0: "A", 1: "B" });
-    b.pick.value = String(b.id % 2);
+    b.pick.value = String(speakerLabel(b.id));
     b.pick.addEventListener("change", () => ctl(ctx, "studio.speaker_pick", { index, count: blocks.length }));
     b.area = editor(b.text, "Words at " + timestamp(b.start));
     editSession(b.area, (shape) => ctl(ctx, "studio.turn_edit", { ...shape, index }));

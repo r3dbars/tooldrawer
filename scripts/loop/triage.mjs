@@ -6,7 +6,8 @@
 //   npm run loop:triage -- --exports <dir> [--out <dir>] [--release-repo <git dir>]
 //
 // Pull → find → repro → brief → remember. Each step is one of the agreed commands, run as a
-// subprocess. A step that is not in this checkout yet is reported as "unavailable", never skipped
+// subprocess. Every source with a credential is pulled: PostHog, Sentry and Cloudflare. A source
+// whose credential is missing (telemetry:pull exit 2) is skipped with its reason logged. A step that is not in this checkout yet is reported as "unavailable", never skipped
 // silently. The runner writes local files only: it never opens issues, pushes, starts agents or
 // schedules anything. It prints the next commands and exits 0 when there is nothing new, 1 when it
 // wrote a brief for a new (or reopened) regression, and 2 when a step broke.
@@ -24,6 +25,16 @@ export const STATUSES = ["open", "brief_written", "fixed_pending_release", "veri
 export const EXIT = { clean: 0, new_findings: 1, broken: 2 };
 const SEV_RANK = { high: 3, medium: 2, low: 1 };
 const DAY = 86400000;
+// telemetry:pull exits 2 when a credential is not set or refused.
+const NO_CREDENTIAL = 2;
+// Which source a finding came from: the edge readers set their own; every other source is a
+// section of the PostHog report.
+export const originOf = source => source === "sentry" ? "sentry" : source === "edge" ? "cloudflare" : "posthog";
+// Sources beyond PostHog: the dataset to pull and the npm script that reads it into findings.
+export const EDGE_SOURCES = [
+  { source: "sentry", dataset: "sentry-issues", reader: "analytics:sentry" },
+  { source: "cloudflare", dataset: "cf-mcp", reader: "analytics:mcp-edge" },
+];
 
 export function ledgerPath(env = process.env) {
   const home = env.TOOLDRAWER_LOOP_HOME || join(os.homedir(), ".local", "share", "tooldrawer-loop");
@@ -57,6 +68,7 @@ function entry(prev, f, patch) {
     v: LEDGER_VERSION, id: f?.id ?? prev.id, status: prev?.status ?? "open",
     metric: f?.metric ?? prev?.metric, cohort: f?.cohort ?? prev?.cohort ?? {},
     severity: f?.severity ?? prev?.severity, first_seen: prev?.first_seen, last_seen: prev?.last_seen,
+    ...((f?.source ?? prev?.source) && { source: f?.source ?? prev?.source }),
     ...(prev?.brief && { brief: prev.brief }), ...(prev?.fix_commit && { fix_commit: prev.fix_commit }),
     ...(prev?.release && { release: prev.release, release_at: prev.release_at }), ...(prev?.reopened && { reopened: prev.reopened }),
     ...(prev?.verified && { verified: prev.verified }),
@@ -124,11 +136,13 @@ export function defaultRunner({ cwd = process.cwd(), timeout = 10 * 60000 } = {}
       find: () => scriptMentions(cwd, "analytics:report", "--findings-out"),
       repro: () => existsSync(join(cwd, "scripts/loop/repro.mjs")),
       score: () => !!packageScripts(cwd).score,
+      read: source => !!packageScripts(cwd)[EDGE_SOURCES.find(e => e.source === source)?.reader],
     },
     pull: (dataset, out, extra = []) => npm("telemetry:pull", [dataset, "--out", out, ...extra]),
     find: (current, baseline, out, diagnostics = []) => npm("analytics:report",
       [current, baseline, "--findings-out", out, ...(diagnostics.length ? ["--diagnostics", ...diagnostics] : [])]),
     repro: findings => exec(process.execPath, ["scripts/loop/repro.mjs", findings, "--json"]),
+    read: (source, file, out) => npm(EDGE_SOURCES.find(e => e.source === source).reader, [file, "--findings-out", out]),
   };
 }
 
@@ -183,6 +197,12 @@ export function plansById(json) {
 
 // ---- Briefs ----
 
+// Where an edge finding's numbers came from and how to look closer. Labels and ids only.
+const SOURCE_NOTE = {
+  sentry: f => `Source: Sentry error events in production${/^sentry-issue-\d+$/.test(f.id) ? `, issue \`${f.id.slice(13)}\`` : ""}. Open it in Sentry for stack frames; keep event text, messages and frames out of commits, PRs and issues. Recount with \`npm run telemetry:pull -- sentry-issues\` and \`npm run analytics:sentry\`.`,
+  cloudflare: () => "Source: MCP requests and Worker failures in Cloudflare Analytics Engine (`tooldrawer_mcp`). Recount with `npm run telemetry:pull -- cf-mcp` and `npm run analytics:mcp-edge`; `-- --query` prints the SQL.",
+};
+
 const GUIDES = {
   base: [["AGENTS.md", "how we build, where things are"], ["docs/agent-loop.md", "score and finding records, this loop"],
     ["docs/telemetry.md", "Rules section first"], ["docs/browser-qa.md", "reproduce with synthetic input"],
@@ -236,6 +256,7 @@ export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } =
     `Field metric \`${f.metric}\` ${f.direction} for one cohort (severity ${f.severity}). Reproduce it, fix it in a worktree off \`dev\`, and prove the fix with scores. Do not push, merge, release or deploy.`,
     "",
     ...(note ? [note, ""] : []),
+    ...(SOURCE_NOTE[originOf(f.source)] ? [SOURCE_NOTE[originOf(f.source)](f), ""] : []),
     "## Finding",
     "",
     "| Field | Value |", "| --- | --- |",
@@ -280,7 +301,8 @@ export function renderBrief(f, { plan, planNote, note, scoreAvailable = true } =
 
 const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 
-// steps: { available: {pull, pullDataset, find, repro, score}, pull(ds, out), find(cur, base, out), repro(file) }
+// steps: { available: {pull, pullDataset, find, repro, score, read}, pull(ds, out), find(cur, base, out), repro(file),
+//          read(source, file, out) }
 // Each run returns { status, stdout, stderr }. Dependencies are injected so tests need no network.
 // pull: false reads exports already in telemetryDir (agent-current.json, agent-baseline.json, and the
 // diagnostics pair when both are there) instead of pulling them.
@@ -293,9 +315,11 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   const broken = why => result({ code: EXIT.broken, briefs: [], next: [why], findings: 0 });
   const file = ds => join(telemetryDir, ds + ".json");
 
-  // 1. Pull
+  // 1. Pull PostHog. A missing key skips PostHog; the edge sources still run.
   mkdirSync(telemetryDir, { recursive: true });
   mkdirSync(out, { recursive: true });
+  let posthog = true;
+  const skipped = [], failedSources = [];
   for (const ds of ["agent-current", "agent-baseline"]) {
     if (!pull) {
       if (existsSync(file(ds))) { step("pull:" + ds, "skipped", "using existing " + file(ds)); continue; }
@@ -309,11 +333,12 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     }
     // An empty baseline window is data (a new project or a quiet week), not a broken step.
     const r = steps.pull(ds, file(ds), ds.endsWith("-baseline") ? ["--allow-empty"] : []);
+    if (r.status === NO_CREDENTIAL) { step("pull:" + ds, "skipped", "credential not set: " + tail(r.stderr)); posthog = false; skipped.push("posthog"); break; }
     if (r.status !== 0 || !existsSync(file(ds))) { step("pull:" + ds, "failed", tail(r.stderr)); return broken("Pull failed for " + ds + "."); }
     step("pull:" + ds, "ok", rowsOf(file(ds)) === 0 ? "empty window: findings can only be new, never regressed" : undefined);
   }
   const pulledDiagnostics = [];
-  for (const ds of ["diagnostics-current", "diagnostics-baseline"]) {
+  for (const ds of posthog ? ["diagnostics-current", "diagnostics-baseline"] : []) {
     if (!pull) {
       if (existsSync(file(ds))) { step("pull:" + ds, "skipped", "using existing " + file(ds)); pulledDiagnostics.push(file(ds)); }
       continue;
@@ -327,22 +352,59 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
 
   // 2. Find
   const findingsFile = join(out, "findings.json");
-  if (!steps.available.find()) {
-    step("find", "unavailable", "analytics:report has no --findings-out in this checkout");
-    return broken("Step unavailable: npm run analytics:report -- ... --findings-out (item 8).");
-  }
   rmSync(findingsFile, { force: true });
-  const fr = steps.find(file("agent-current"), file("agent-baseline"), findingsFile,
-    pulledDiagnostics.length === 2 ? pulledDiagnostics : []);
-  if (fr.status !== 0 || !existsSync(findingsFile)) { step("find", "failed", tail(fr.stderr)); return broken("analytics:report failed."); }
-  let findings, invalid = 0;
-  try {
-    const raw = readJson(findingsFile).findings;
+  let findings = [], invalid = 0, findDoc = null;
+  const validOnly = raw => {
     if (!Array.isArray(raw)) throw Error("findings is not a list");
-    findings = raw.filter(f => { try { validateFinding(f); return true; } catch { invalid++; return false; } });
-  } catch (e) { step("find", "failed", "unreadable findings file: " + e.message); return broken("Findings file is unreadable."); }
-  if (invalid) { step("find", "failed", invalid + " findings failed validateFinding"); return broken("analytics:report wrote invalid findings."); }
-  step("find", "ok", findings.length + " findings");
+    return raw.filter(f => { try { validateFinding(f); return true; } catch { invalid++; return false; } });
+  };
+  if (posthog) {
+    if (!steps.available.find()) {
+      step("find", "unavailable", "analytics:report has no --findings-out in this checkout");
+      return broken("Step unavailable: npm run analytics:report -- ... --findings-out (item 8).");
+    }
+    const fr = steps.find(file("agent-current"), file("agent-baseline"), findingsFile,
+      pulledDiagnostics.length === 2 ? pulledDiagnostics : []);
+    if (fr.status !== 0 || !existsSync(findingsFile)) { step("find", "failed", tail(fr.stderr)); return broken("analytics:report failed."); }
+    try { findDoc = readJson(findingsFile); findings = validOnly(findDoc.findings); }
+    catch (e) { step("find", "failed", "unreadable findings file: " + e.message); return broken("Findings file is unreadable."); }
+    if (invalid) { step("find", "failed", invalid + " findings failed validateFinding"); return broken("analytics:report wrote invalid findings."); }
+    step("find", "ok", findings.length + " findings");
+  }
+
+  // 2b. Edge sources: pull and read each one that has a credential. A source that fails is named
+  // and makes the run exit 2, but the other sources still brief.
+  // pull: false reads an edge export already in telemetryDir and skips the source without one.
+  for (const { source, dataset } of EDGE_SOURCES) {
+    if (!pull) {
+      if (!existsSync(file(dataset))) { step("pull:" + dataset, "skipped", "no export at " + file(dataset)); continue; }
+      step("pull:" + dataset, "skipped", "using existing " + file(dataset));
+    } else {
+      if (!steps.available.pull() || !steps.available.pullDataset(dataset)) { step("pull:" + dataset, "unavailable", "dataset not offered"); continue; }
+      const r = steps.pull(dataset, file(dataset), ["--allow-empty"]);
+      if (r.status === NO_CREDENTIAL) { step("pull:" + dataset, "skipped", "credential not set: " + tail(r.stderr)); skipped.push(source); continue; }
+      if (r.status !== 0 || !existsSync(file(dataset))) { step("pull:" + dataset, "failed", tail(r.stderr)); failedSources.push(dataset); continue; }
+      step("pull:" + dataset, "ok", rowsOf(file(dataset)) + " rows");
+    }
+    if (!steps.available.read?.(source)) { step("find:" + source, "unavailable", "no reader for " + dataset + " in this checkout"); failedSources.push(dataset); continue; }
+    const sourceFile = join(out, "findings-" + source + ".json");
+    rmSync(sourceFile, { force: true });
+    const rr = steps.read(source, file(dataset), sourceFile);
+    let got;
+    try {
+      if (rr.status !== 0 || !existsSync(sourceFile)) throw Error(tail(rr.stderr) || "no findings file");
+      const before = invalid;
+      got = validOnly(readJson(sourceFile).findings);
+      if (invalid > before) throw Error(invalid - before + " findings failed validateFinding");
+    } catch (e) { step("find:" + source, "failed", e.message); failedSources.push(dataset); continue; }
+    const known = new Set(findings.map(f => f.id));
+    findings.push(...got.filter(f => !known.has(f.id)));
+    step("find:" + source, "ok", got.length + " findings");
+  }
+  if (!posthog && !EDGE_SOURCES.some(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")) && !failedSources.length)
+    return broken("No source had a credential: set POSTHOG_PERSONAL_API_KEY, SENTRY_AUTH_TOKEN or CLOUDFLARE_API_TOKEN, or their Keychain items.");
+  // One file for the repro step and for people: every source's findings.
+  writeFileSync(findingsFile, JSON.stringify({ ...(findDoc ?? { v: 1 }), generated_at: now.toISOString(), findings }, null, 2) + "\n");
 
   // 3. Repro
   let plans = new Map(), planNote;
@@ -406,8 +468,12 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   }
 
   const pending = [];
+  // Absence proves a fix only when the finding's source ran this time.
+  const ran = new Set([...(posthog ? ["posthog"] : []),
+    ...EDGE_SOURCES.filter(e => log.some(s => s.step === "find:" + e.source && s.state === "ok")).map(e => e.source)]);
   for (const prev of known.values()) {
     if (prev.status !== "fixed_pending_release" || seen.has(prev.id)) continue;
+    if (!ran.has(originOf(prev.source))) { pending.push({ ...prev, unchecked: true }); continue; }
     const rel = releases.get(prev.id);
     if (rel?.live) updates.push(entry(prev, null, { ...relPatch(prev.id), status: "verified_in_field", verified: stamp }));
     else {
@@ -420,13 +486,16 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
 
   for (const b of briefs) next.push(`Start a fixer agent in a fresh worktree off dev with brief ${b.path} (${b.why}, ${b.severity}).`);
   for (const b of briefs) next.push(`When its fix lands on dev: npm run loop:triage -- --mark ${b.id} fixed --commit <sha>`);
-  for (const p of pending) next.push(p.release
+  for (const p of pending) next.push(p.unchecked ? `Could not check ${p.id}: its source (${originOf(p.source)}) did not run.` : p.release
     ? `Waiting for a full field window after ${p.release} to verify ${p.id}.`
     : `Waiting for a release that contains ${p.fix_commit} (${p.id}). Releases need Justin's OK.`);
   const below = regressed.filter(f => SEV_RANK[f.severity] < SEV_RANK[minSeverity]).length;
   if (below) next.push(`${below} regressed findings below ${minSeverity}; rerun with --min-severity ${minSeverity === "high" ? "medium" : "low"} to brief them.`);
-  return result({ code: briefs.length ? EXIT.new_findings : EXIT.clean, findings: findings.length, regressed: regressed.length,
-    briefs, next, ledger, verified: updates.filter(u => u.status === "verified_in_field").map(u => u.id) });
+  for (const ds of failedSources) next.push(`The ${ds} source failed this run, so its findings are missing. See the step log.`);
+  if (skipped.length) next.push(`Skipped for lack of a credential: ${skipped.join(", ")}. See docs/telemetry.md for the Keychain items.`);
+  return result({ code: failedSources.length ? EXIT.broken : briefs.length ? EXIT.new_findings : EXIT.clean, findings: findings.length,
+    regressed: regressed.length, briefs, next, ledger, skipped, failed: failedSources,
+    verified: updates.filter(u => u.status === "verified_in_field").map(u => u.id) });
 }
 
 // ---- Demo: synthetic exports and findings, no network ----

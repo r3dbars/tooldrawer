@@ -1,8 +1,11 @@
 import { fixtures } from "./fixtures.mjs";
 import { errors, audioStats, maskScores, cleanupScores } from "./metrics.mjs";
-import { load } from "./models.mjs";
-import { wordTiming, tableScores, regionScores, binaryMask, boxMask, coverage, chrF } from "./quality.mjs";
+import { load, smooth3x } from "./models.mjs";
+import { wordTiming, tableScores, regionScores, binaryMask, boxMask, coverage, chrF, psnr, lineScores, speakerAccuracy,
+  pairScores, rankScores } from "./quality.mjs";
 import { tableRows, receipt } from "/formats.js";
+import { traceThreshold } from "/photo-detail.js";
+import { turnAt, speakerLabel } from "/speaker-labels.js";
 
 // Scores for the tool quality tasks. Each returns numbers only.
 function toolScore(task, reference, out, input) {
@@ -25,6 +28,27 @@ function toolScore(task, reference, out, input) {
   if (task === "translate-subtitles")
     return { chrf: chrF(out, reference), cues: out.length, empty: out.filter(t => !t?.trim()).length };
   if (task === "transcribe-hard") return errors(reference, out, "word");
+  if (task === "upscale") {
+    // Gain over the smooth enlargement the panel starts from. A 3 px border is left out.
+    const { width, height, rgba } = reference;
+    const enhanced = psnr(rgba, out, width, height, 3), smooth = psnr(rgba, smooth3x(input), width, height, 3);
+    return { psnr: enhanced, smoothPsnr: smooth, gainDb: enhanced - smooth };
+  }
+  if (task === "trace") {
+    const { width, height, outline } = reference, threshold = traceThreshold();
+    return lineScores(outline, Uint8Array.from(out.subarray(0, width * height), e => (e > threshold ? 1 : 0)), width, height, 3);
+  }
+  if (task === "speaker-turns") {
+    // The panel labels each word by the turn around it, else the previous word's speaker.
+    let last;
+    const labelAt = t => speakerLabel(last = turnAt(out, t)?.id ?? last ?? 0);
+    return { turns: out.length, ...speakerAccuracy(reference, labelAt) };
+  }
+  if (task === "clean-contacts") return pairScores(reference, out);
+  if (task === "find-screenshot") {
+    const { words, related } = rankScores(out.map(h => ({ mode: h.mode, rank: h.pages.indexOf(reference[h.query]) + 1 })));
+    return { queries: words.queries, wordsTop1: words.top1, wordsMrr: words.mrr, relatedTop1: related.top1, relatedMrr: related.mrr };
+  }
   return null;
 }
 
@@ -79,15 +103,15 @@ export async function prepare(task, id) {
         const output = await infer(cases[0].input);
         timings.push(performance.now() - start);
         if (task === "voice" || task === "cleanup") audioStats(output, task === "voice" ? 24000 : 48000);
-        // No face found is a scored miss, not a failed run.
-        else if (task !== "blur-faces" && !(output.length ?? output.lines?.length)) throw Error("Empty repeat");
+        // No face, speaker turn or suggested pair found is a scored miss, not a failed run.
+        else if (!["blur-faces", "speaker-turns", "clean-contacts"].includes(task) && !(output.length ?? output.lines?.length)) throw Error("Empty repeat");
       }
       for (const c of cases.slice(1)) outputs.push(await infer(c.input));
       return { repeatMs: timings, medianMs: [...timings].sort((a, b) => a - b)[1] };
     },
     async score() {
       const scores = [];
-      for (const [i, { name, input, reference }] of cases.entries()) {
+      for (const [i, { name, seed, input, reference }] of cases.entries()) {
         const out = outputs[i];
         const tool = toolScore(task, reference, out, input);
         if (tool) {
@@ -96,7 +120,12 @@ export async function prepare(task, id) {
             words: reference.map(w => [w.text, +w.start.toFixed(3), +w.end.toFixed(3)]),
             heard: out.map(w => [w.text, +w.start.toFixed(3), +w.end.toFixed(3)]),
           };
-          scores.push({ name, ...tool, ...(typeof out === "string" && { text: out }), ...words });
+          // Turns heard, as [speaker, start, end], for the same reason.
+          const turns = task === "speaker-turns" && {
+            said: reference.map(t => [t.id, +t.start.toFixed(2), +t.end.toFixed(2)]),
+            heard: out.map(t => [t.id, +t.start.toFixed(2), +t.end.toFixed(2)]),
+          };
+          scores.push({ name, ...(Number.isInteger(seed) && { seed }), ...tool, ...(typeof out === "string" && { text: out }), ...words, ...turns });
         } else if (task === "voice") {
           const stats = audioStats(out, 24000);
           const ctx = new OfflineAudioContext(1, Math.round(out.length * 2 / 3), 16000);

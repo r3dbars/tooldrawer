@@ -94,6 +94,19 @@ export const HOST_APPS = [
   "grok", "cursor", "vscode", "codex", "t3", "other",
 ];
 
+// How a website visit arrived (`ref_cat` on the first page_viewed of a visit).
+// Computed in the browser from the referrer's host name; the name itself never
+// leaves the page. See src/telemetry/entry.js.
+export const REF_CATS = ["direct", "internal", "search", "ai_chat", "github", "npm", "mcp_dir", "social", "other"];
+// Labels our own listing links carry as `?via=<label>` (`via` on the same
+// page_viewed). Anything not in this list is dropped in the browser and refused
+// by the collector. Add a label here before a listing uses it.
+export const VIA_LABELS = [
+  "glama", "mcp_registry", "awesome_remote", "awesome_mcp", "docker", "cline", "mcpservers", "mcp_so",
+  "pulsemcp", "lobehub", "mcp_market", "cursor_dir", "npm", "github", "producthunt", "hn", "reddit",
+  "newsletter", "demo",
+];
+
 // Voice labels the speech tools ship. Device voices are always "device": a
 // system voice name can be personal and never becomes a label.
 export const VOICE_IDS = [
