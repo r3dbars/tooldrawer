@@ -356,7 +356,7 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. Not in `npm run check`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |
-| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before main moves or the site deploys (`tests/release-package.test.mjs`). |
+| `packages/tooldrawer/package.json` version matches `server.json`, and npm already has that version | `scripts/release.mjs` stops before the site deploys or main moves (`tests/release-package.test.mjs`). |
 | `localCli` commands exist in the CLI | Nothing. Check by hand. |
 
 None of the package tests run in `npm run check`. Run them yourself before handoff.

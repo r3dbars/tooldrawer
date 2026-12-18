@@ -80,34 +80,58 @@ async function release() {
   }
 
   const date = new Date().toISOString().slice(0, 10).replaceAll("-", "");
-  const tag = "live-" + date + "-" + sha.slice(0, 7);
-  // Check again just before main moves: the check above may be minutes old.
-  requirePublishedPackage();
-  // Normal fast-forward push. Never overwrite an unrelated main commit.
-  run("git", "push", "origin", sha + ":refs/heads/main");
-  requireState(git("ls-remote", "origin", "refs/heads/main").split(/\s/)[0] === sha,
-    "Remote main has moved. Stopping before deployment.");
-  requireState(git("rev-parse", "HEAD") === sha && !git("status", "--porcelain"),
-    "Working tree changed. Stopping before deployment.");
-  run(wrangler, "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha,
-    "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on",
-    ...(secrets ? ["--secrets-file", secrets] : []));
+  await publishRelease(sha, "live-" + date + "-" + sha.slice(0, 7), { secrets });
+}
 
-  const site = "https://tooldrawer.app";
+export const rollbackCommand = sha => "wrangler rollback --message \"Roll back ToolDrawer " + sha.slice(0, 7) + "\"";
+
+// Deploy and prove the site before main moves, so a failed deploy or smoke
+// check leaves main and the tags untouched and the same command can retry.
+export async function publishRelease(sha, tag, {
+  secrets, site = "https://tooldrawer.app", run: exec = run, git: gitOut = git,
+  fetch: get = fetch, delay: wait = delay, log = console.log, published = requirePublishedPackage,
+  wrangler: wranglerBin = wrangler,
+} = {}) {
+  // Check again just before the site goes live: the check above may be minutes old.
+  published();
+  // verify() saw origin/main inside dev. Stop if main moved since then.
+  requireState(gitOut("ls-remote", "origin", "refs/heads/main").split(/\s/)[0] === gitOut("rev-parse", "origin/main"),
+    "Remote main has moved. Integrate it into dev and review again. Nothing was deployed.");
+  requireState(gitOut("rev-parse", "HEAD") === sha && !gitOut("status", "--porcelain"),
+    "Working tree changed. Stopping before deployment.");
+  // A failed deploy may not have replaced the live version. Rolling back then
+  // would drop the version before it, so check what is live first.
+  const stopped = (why, deployed = true) => Error(why + "\nMain and tags were not changed. " + (deployed
+    ? "Production now serves " + sha.slice(0, 7) + ". To restore the previous Worker version run:\n  "
+    : "Run wrangler deployments list. Only if it shows ToolDrawer " + sha + " as current, restore the previous version with:\n  ") +
+    rollbackCommand(sha));
+  try {
+    exec(wranglerBin, "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha,
+      "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on",
+      ...(secrets ? ["--secrets-file", secrets] : []));
+  } catch (error) { throw stopped("Cloudflare deploy failed: " + error.message, false); }
+
   let live = false;
   for (let n = 0; n < 10; n++) {
     try {
-      const res = await fetch(site + "/health", { signal: AbortSignal.timeout(5000), cache: "no-store" });
+      const res = await get(site + "/health", { signal: AbortSignal.timeout(5000), cache: "no-store" });
       if (res.ok && (await res.json()).release === sha) { live = true; break; }
     } catch { /* Allow for propagation before verifying the deployment. */ }
-    await delay(2000);
+    await wait(2000);
   }
-  requireState(live, "Cloudflare deployment could not be verified. Check production before retrying.");
-  run("node", "tests/mcp-smoke.mjs", site);
-  run("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString());
-  run("git", "push", "origin", "refs/tags/" + tag);
-  console.log("Health and MCP checks passed for " + tag + ". Still on dev.");
-  console.log("Signed-in host checks are pending. Review npm run verify:connectors -- --status for Claude, ChatGPT and Grok Bot before declaring connector acceptance.");
+  if (!live) throw stopped("Cloudflare deployment could not be verified at " + site + "/health.");
+  try { exec("node", "tests/mcp-smoke.mjs", site); }
+  catch (error) { throw stopped("MCP smoke check failed on " + site + ": " + error.message); }
+
+  // Normal fast-forward push. Never overwrite an unrelated main commit.
+  try { exec("git", "push", "origin", sha + ":refs/heads/main"); }
+  catch (error) { throw stopped("Pushing main failed: " + error.message); }
+  requireState(gitOut("ls-remote", "origin", "refs/heads/main").split(/\s/)[0] === sha,
+    "Remote main does not point at " + sha + " after the push. Production serves it. Check main before retrying.");
+  exec("git", "tag", "-a", tag, sha, "-m", "Health and MCP smoke checks passed on " + site + " at " + new Date().toISOString());
+  exec("git", "push", "origin", "refs/tags/" + tag);
+  log("Health and MCP checks passed for " + tag + ". Still on dev.");
+  log("Signed-in host checks are pending. Review npm run verify:connectors -- --status for Claude, ChatGPT and Grok Bot before declaring connector acceptance.");
 }
 
 // Run as a script; a test imports the checks without releasing.
