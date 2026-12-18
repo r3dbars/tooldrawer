@@ -173,7 +173,10 @@ const branchStem = id => "loop/fix-" + id.replace(/[^a-z0-9_-]+/g, "-").replace(
 
 // Why a candidate cannot run now, or null. openPrs: head branch names of open loop PRs, or null
 // when GitHub could not be asked. newCommits(since, scope) -> true when the base has commits there.
-export function skipReason(c, { entry, openPrs, newCommits, running = [], cooldownDays = DEFAULTS.cooldownDays, now = new Date() }) {
+// The npm script a repro command runs: "npm run bench:discovery -- --check" -> "bench:discovery".
+export const scriptOf = cmd => String(cmd || "").replace(/^(?:QA_[A-Z_]+=\S+ )*/, "").match(/^npm run (\S+)/)?.[1] ?? null;
+
+export function skipReason(c, { entry, openPrs, newCommits, running = [], baseScripts = null, cooldownDays = DEFAULTS.cooldownDays, now = new Date() }) {
   if (entry?.status === "wont_fix") return "wont_fix";
   const live = running.find(r => r.id === c.id);
   if (live) return `a fix run is in progress (${live.run}, pid ${live.pid})`;
@@ -192,6 +195,8 @@ export function skipReason(c, { entry, openPrs, newCommits, running = [], cooldo
   }
   if (c.at_best) return "already at its best possible value";
   if (!c.repro) return "no runnable repro command";
+  const script = scriptOf(c.repro);
+  if (baseScripts && script && !baseScripts.has(script)) return `repro script ${script} is not in the base's package.json`;
   return null;
 }
 
@@ -270,6 +275,11 @@ export function defaultDeps({ root = REPO, base = DEFAULTS.base } = {}) {
       if (r.status !== 0) return null;
       try { return JSON.parse(r.stdout).map(p => p.headRefName); } catch { return null; }
     },
+    // npm scripts in the base's package.json; null when it cannot be read.
+    baseScripts() {
+      const r = spawnSync("git", ["show", base + ":package.json"], { cwd: root, encoding: "utf8" });
+      try { return r.status === 0 ? new Set(Object.keys(JSON.parse(r.stdout).scripts || {})) : null; } catch { return null; }
+    },
     newCommits(since, scope) {
       const r = spawnSync("git", ["log", "-1", "--format=%H", "--since=" + since, base, "--", ...scope], { cwd: root, encoding: "utf8" });
       return r.status === 0 && r.stdout.trim() !== "";
@@ -286,7 +296,8 @@ export function plan({ ledger: ledgerFile = ledgerPath(), root = REPO, home = lo
   const openPrs = deps.openPrs();
   // Fix runs still going, from this loop or a loop:fix started by hand.
   const running = listRuns({ home }).filter(r => !r.summary && r.state.status === "running" && ownerLive(r.state)).map(r => r.state);
-  for (const c of candidates) c.skip = skipReason(c, { entry: ledger.get(c.id), openPrs, newCommits: deps.newCommits, running, cooldownDays, now });
+  const baseScripts = deps.baseScripts?.() ?? null;
+  for (const c of candidates) c.skip = skipReason(c, { entry: ledger.get(c.id), openPrs, newCommits: deps.newCommits, running, baseScripts, cooldownDays, now });
   const picks = candidates.filter(c => !c.skip).slice(0, max);
   return { candidates, picks, open_prs_checked: openPrs !== null };
 }

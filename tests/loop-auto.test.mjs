@@ -5,7 +5,7 @@ import { tmpdir, hostname } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { EXIT, benchCandidates, compareCandidates, findingCandidates, fixArgs, marginOf, mergeCandidates, parseArgs, plan, protectFor,
+import { EXIT, scriptOf, benchCandidates, compareCandidates, findingCandidates, fixArgs, marginOf, mergeCandidates, parseArgs, plan, protectFor,
   reapAutoRuns, renderTargetBrief, skipReason, targetCandidates, targetId, writeBriefs } from "../scripts/loop/auto.mjs";
 import { EXIT as FIX_EXIT } from "../scripts/loop/fix.mjs";
 import { interruptRun, listRuns, readLock, reapRuns, takeRunLock, writeJson } from "../scripts/loop/runs.mjs";
@@ -85,6 +85,9 @@ test("skip rules: wont_fix, an open fix pull request, a revert in cooldown witho
   // The newer ledger shape: a fix_runs list and a reverted status.
   assert.match(skipReason(c, { ...base, entry: { status: "reverted", fix_runs: [{ verdict: "keep" }, { verdict: "revert", at: new Date(NOW - DAY).toISOString() }] } }), /cooldown/);
   assert.equal(skipReason({ ...c, repro: null }, base), "no runnable repro command");
+  assert.equal(skipReason(c, { ...base, baseScripts: new Set(["qa"]) }), "repro script bench:discovery is not in the base's package.json");
+  assert.equal(skipReason(c, { ...base, baseScripts: new Set(["bench:discovery"]) }), null);
+  assert.equal(scriptOf("QA_PORT=9 npm run qa -- voice"), "qa");
   assert.match(skipReason(c, { ...base, running: [{ id: "target.holdout", run: "r9", pid: 42 }] }), /fix run is in progress \(r9, pid 42\)/);
   const [best] = targetCandidates(latestOf([rec("discovery", null, "top1_rate", 1, { op: ">=", value: 0.9 })]), [T("t", "top1_rate")]);
   assert.equal(best.at_best, true);
