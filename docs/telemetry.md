@@ -133,14 +133,31 @@ For MCP search, the Worker derives a fixed task category from the query. Web and
 ## Run an agent review
 
 1. Run `npm run analytics:report -- --demo` for a synthetic example of an agent finding a tool and the host confirming an export.
-2. Generate the two HogQL queries with `node scripts/agent-report.mjs --query` and `node scripts/agent-report.mjs --query --baseline`. Run them through the PostHog connector for ToolDrawer project 817129. They select adjacent windows of seven complete days, excluding today, local builds and audit probes. For release comparisons, also constrain the release and align the periods and traffic mix.
-3. Save the two complete JSON responses in ignored `dist/current.json` and `dist/baseline.json`. The reader accepts event arrays, flat rows, column and result arrays, or the connector's pipe-separated results with the generated header. Check the source row count for silent limits. An explicit next page, incomplete row or more than 200,000 events per window stops the report. Narrow both periods if necessary.
-4. Run `npm run --silent analytics:report -- dist/current.json dist/baseline.json`. The baseline is optional. Keep the temporary exports private and remove them after review. The local scorer needs no token and outputs counts, bounded categories and suggested investigations.
+2. Pull both windows with `npm run telemetry:pull -- agent-current` and `npm run telemetry:pull -- agent-baseline` (see [Pull telemetry without a copy step](#pull-telemetry-without-a-copy-step)). They run the same queries that `node scripts/agent-report.mjs --query` and `--query --baseline` print, read-only, against ToolDrawer project 817129. They select adjacent windows of seven complete days, excluding today, local builds and audit probes. For release comparisons, also constrain the release and align the periods and traffic mix.
+3. Without a key, print the two queries instead, run them through the PostHog connector and save the complete responses in ignored files. The reader accepts event arrays, flat rows, column and result arrays, or the connector's pipe-separated results with the generated header. Check the source row count for silent limits. An explicit next page, incomplete row or more than 200,000 events per window stops the report. Narrow both periods if necessary.
+4. Run `npm run --silent analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json`. The baseline is optional. Keep the temporary exports private and remove them after review. The local scorer needs no token and outputs counts, bounded categories and suggested investigations.
 5. Read `coverage`, the excluded counts and `handoffs.by_client_tool` before `next`. If an offer has no observed start, check opt-in, host origins, release and metadata delivery. For a continued search, inspect which suggestion was opened next. Stateless calls stay unlinked. For a rise in failures or missing endings, recreate the issue with synthetic data on the affected surface and add a regression test. Compare like-for-like runs after an approved release.
 
 The regression screen compares tool and surface groups with at least 30 observations and five distinct temporary groups in each window. It uses a multiple-comparison correction, routes concentrated increases to a watch list and includes starts without endings. Check missing delivery and runs crossing the window boundary first. Repeated requests, model routing and opt-in selection can bias these comparisons. The results direct investigation and do not establish causality.
 
 The weekly export no longer selects `td_error`, `td_model_load`, `td_panel` or `td_control`. No report module uses them, and control volume would fill the 200,000-row bound. The handoff and voice readers skip them if an older export contains them.
+
+### Pull telemetry without a copy step
+
+`npm run telemetry:pull -- <dataset>` runs a dataset's read-only query and writes `dist/telemetry/<dataset>.json` in the shape its reader accepts (`{columns, results}`), plus `<dataset>.meta.json` with `fetched_at`, `query_sha256` (of the query `--query` prints), `window`, `rows`, `pages`, `newest` and `complete`. `npm run telemetry:pull -- --list` names the datasets and their readers.
+
+| Dataset | Query | Reader |
+| --- | --- | --- |
+| `agent-current`, `agent-baseline` | `exportQuery()` in `scripts/analytics/export.mjs` | `npm run analytics:report` |
+| `funnel` | `funnelQuery()`, `--days 7` | `npm run report:funnel` |
+| `sessions` | `sessionsQuery()`, `--since 24h` | `npm run analytics:sessions` |
+| `sentry-issues` | Unresolved Sentry issues, `--since 24h`: ids, levels and counts, never titles | none yet |
+| `cf-mcp` | `cfQuery()` against Analytics Engine, `--since 24h` | none yet |
+
+- **Credentials.** PostHog datasets read `POSTHOG_PERSONAL_API_KEY` (query read scope). On macOS, when it is unset, the script reads the Keychain item `posthog-personal-api-key` inline. `sentry-issues` needs `SENTRY_AUTH_TOKEN` and `SENTRY_ORG` (optional numeric `SENTRY_PROJECT`); `cf-mcp` needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. A key only travels in the Authorization header and is never printed or written. A missing credential exits 2 and changes no file.
+- **Paging.** The Query API caps rows per response, so the agent exports page by `(timestamp, uuid)` with a keyset cursor (`--page-size`, default 10,000). A count of the window runs first. The pull refuses a window over 200,000 rows, a duplicate row across pages, a page that says it has more, and any total that differs from the count.
+- **Failing loudly.** Any HTTP error, a cut-off response, zero rows (unless `--allow-empty`) or a newest row older than `--max-age` (default `36h`, measured from the window end, so the baseline allows its seven-day offset) exits 1. The failed pull writes the meta file with `complete: false` and a `reason`, and deletes the older data file so no reader picks up a stale window.
+- **Privacy.** The files hold exactly what the printed queries return and stay in ignored `dist/`. Delete them after review. Report row counts, pages and timings, never event contents.
 
 ## Funnel by host
 

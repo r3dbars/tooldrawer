@@ -37,7 +37,8 @@
     "analytics:report": "node scripts/agent-report.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",
     "report:funnel": "node scripts/analytics/funnel.mjs",
-    "score:history": "node scripts/loop/history.mjs"
+    "score:history": "node scripts/loop/history.mjs",
+    "telemetry:pull": "node scripts/telemetry-pull.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4"

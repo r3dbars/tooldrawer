@@ -15,21 +15,39 @@ const keys = [
   ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
 ];
 
-export function exportQuery(previous = false) {
+// A keyset cursor: the timestamp and uuid of the last row of the previous page.
+export const CURSOR_TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?$/;
+export const CURSOR_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Options for paged pulls (scripts/telemetry-pull.mjs):
+//   after  { timestamp, uuid } of the last row already fetched; rows strictly after it follow
+//   limit  rows per page, at most MAX_EVENTS + 1
+//   count  return one row with the window's total row count instead of the rows
+export function exportQuery(previous = false, { after, limit = MAX_EVENTS + 1, count = false } = {}) {
+  if (!Number.isInteger(limit) || limit < 1 || limit > MAX_EVENTS + 1) throw Error("Export page size out of range");
+  if (after && !(CURSOR_TIMESTAMP.test(after.timestamp ?? "") && CURSOR_UUID.test(after.uuid ?? "")))
+    throw Error("Invalid export cursor");
+  if (after && count) throw Error("A count covers the whole window");
   // Diagnostic events (td_error, td_model_load, td_panel, td_control) feed no report module and
   // td_control is high volume, so they would only use up the bounded export.
   const events = ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)]
     .filter(name => !isDiagnostic(name));
+  const ts = after && "toDateTime('" + after.timestamp + "')", id = after && "toUUID('" + after.uuid + "')";
+  const from = "toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY";
+  const to = "toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : "");
   return [
-    "SELECT uuid, timestamp, distinct_id, event,",
-    keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
+    ...(count ? ["SELECT count() AS `rows`, toString(" + from + ") AS window_from, toString(" + to + ") AS window_to"] : [
+      "SELECT uuid, timestamp, distinct_id, event,",
+      keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
+    ]),
     "FROM events",
     "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
     "  AND properties.release != 'local' AND properties.audit_release IS NULL",
     "  AND (properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
-    "  AND timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
-    "  AND timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
-    "ORDER BY timestamp, uuid LIMIT " + (MAX_EVENTS + 1),
+    "  AND timestamp >= " + from,
+    "  AND timestamp < " + to,
+    ...(after ? ["  AND (timestamp > " + ts + " OR (timestamp = " + ts + " AND uuid > " + id + "))"] : []),
+    ...(count ? [] : ["ORDER BY timestamp, uuid LIMIT " + limit]),
   ].join("\n");
 }
 

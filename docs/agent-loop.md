@@ -49,6 +49,15 @@ A finding is one field cohort whose metric moved. `validateFinding()` checks it.
 - It prints each choice and the reason, and lists changed files that nothing covers. Check those another way.
 - Options: `--dry-run` lists the plan, `--files a,b` pretends only those files changed, `--all` runs everything, `--base <ref>` compares with another ref, `--json` prints the plan and results as JSON, `--no-scores` skips recording.
 - Each run appends `check-fast` scores (`passed`, `failed`, `duration_ms`) to `dist/scores/<commit>.jsonl`. Each unit test file and each check counts as one step.
+## Pulling production telemetry
+
+`npm run telemetry:pull -- <dataset>` fetches a dataset with no copy step and writes `dist/telemetry/<dataset>.json` plus `<dataset>.meta.json`. Datasets: `agent-current`, `agent-baseline`, `funnel`, `sessions`, and `sentry-issues` and `cf-mcp` once their tokens exist. A loop should read the meta file first and stop unless `complete` is `true`. Exit codes: 0 pulled, 1 failed or incomplete (HTTP error, cut-off or mismatched pages, zero rows without `--allow-empty`, newest row older than `--max-age`), 2 credential not set. See [the telemetry guide](telemetry.md#pull-telemetry-without-a-copy-step).
+
+```sh
+npm run telemetry:pull -- agent-current
+npm run telemetry:pull -- agent-baseline
+npm run analytics:report -- dist/telemetry/agent-current.json dist/telemetry/agent-baseline.json
+```
 
 ## Rules
 
