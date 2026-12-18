@@ -63,6 +63,7 @@ for (const [name, options] of [
   const { steps, io } = fakeRelease(options);
   await assert.rejects(publishRelease(sha, tag, io),
     /Main and tags were not changed\..*\n  wrangler rollback --message "Roll back ToolDrawer aaaaaaa"/s);
+  if (name === "deploy") await assert.rejects(publishRelease(sha, tag, io), /Only if it shows ToolDrawer a{40} as current/);
   assert.ok(!steps.some(step => step.startsWith("git")), steps.join());
 });
 

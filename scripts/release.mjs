@@ -96,13 +96,17 @@ export async function publishRelease(sha, tag, {
     "Remote main has moved. Integrate it into dev and review again. Nothing was deployed.");
   requireState(gitOut("rev-parse", "HEAD") === sha && !gitOut("status", "--porcelain"),
     "Working tree changed. Stopping before deployment.");
-  const stopped = why => Error(why + "\nMain and tags were not changed. Production may now serve " + sha.slice(0, 7) +
-    ". To restore the previous Worker version run:\n  " + rollbackCommand(sha));
+  // A failed deploy may not have replaced the live version. Rolling back then
+  // would drop the version before it, so check what is live first.
+  const stopped = (why, deployed = true) => Error(why + "\nMain and tags were not changed. " + (deployed
+    ? "Production now serves " + sha.slice(0, 7) + ". To restore the previous Worker version run:\n  "
+    : "Run wrangler deployments list. Only if it shows ToolDrawer " + sha + " as current, restore the previous version with:\n  ") +
+    rollbackCommand(sha));
   try {
     exec("wrangler", "deploy", "--tag", tag, "--message", "ToolDrawer " + sha, "--var", "RELEASE_SHA:" + sha,
       "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on",
       ...(secrets ? ["--secrets-file", secrets] : []));
-  } catch (error) { throw stopped("Cloudflare deploy failed: " + error.message); }
+  } catch (error) { throw stopped("Cloudflare deploy failed: " + error.message, false); }
 
   let live = false;
   for (let n = 0; n < 10; n++) {
