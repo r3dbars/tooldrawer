@@ -203,10 +203,12 @@ test("Claude and ChatGPT visitors find their own next steps and the privacy rule
   assert.deepEqual(hrefs, [CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL]);
   for (const name of ["Claude on desktop, web and iPhone", "ChatGPT on the web and iPhone"]) assert.match(text, new RegExp(name));
   // Each step matches the site's own setup copy, so the two never drift apart.
-  assert.match(text, /Choose Continue → No sign-in → Add\. Turn on ToolDrawer in chat\./);
-  assert.ok(text.includes(SETUP.claude.steps[2]), "Claude iPhone step");
+  assert.ok(text.includes(SETUP.claude.steps[1]), "Claude auth step");
+  assert.ok(text.includes(SETUP.claude.steps[2]), "Claude chat step");
+  assert.ok(text.includes(SETUP.claude.phone), "Claude phone note");
   assert.ok(text.includes(SETUP.chatgpt.steps[1]), "ChatGPT URL step");
-  assert.ok(text.includes(SETUP.chatgpt.steps[2]), "ChatGPT iPhone step");
+  assert.ok(text.includes(SETUP.chatgpt.steps[2]), "ChatGPT chat step");
+  assert.ok(text.includes(SETUP.chatgpt.phone), "ChatGPT phone note");
   assert.ok(text.includes(FILE_PRIVACY), "privacy rule");
 });
 
@@ -217,6 +219,6 @@ test("the site's coding-agent commands are the ones verified here", () => {
   );
   for (const host of ["claude", "chatgpt"]) {
     assert.equal(SETUP[host].steps.length, 3, host);
-    assert.match(SETUP[host].steps.at(-1), /^On iPhone, add it once on /, host);
+    assert.match(SETUP[host].phone, /^On a phone, /, host);
   }
 });
