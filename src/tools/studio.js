@@ -252,6 +252,7 @@ export function mountDrawer(tool, options) {
       start = urls.length;
     // A run that streamed speech reports its gaps (Audiobook chapters).
     const heard = () => ctx.continuity?.() || {};
+    let done = false;
     signal.onabort = () => {
       finish("cancelled", heard());
       for (const url of urls.splice(start)) URL.revokeObjectURL(url);
@@ -304,8 +305,7 @@ export function mountDrawer(tool, options) {
       retry.onclick = null;
       notice.textContent = "";
       finish("step_complete", {warm:ctx.warm, ...heard()});
-      if (clean && !container.hidden && document.activeElement === document.body)
-        body.querySelector(".round")?.focus({preventScroll:true});
+      done = true;
       options.onResult?.();
       options.onCacheChanged?.();
     } catch (e) {
@@ -342,6 +342,10 @@ export function mountDrawer(tool, options) {
       if (job === local) {
         job = null;
         view();
+        // The pressed start button is gone and the result is no longer inert.
+        // Put keyboard focus on the result a tool marks, not the page body.
+        if (done && !container.hidden && document.activeElement === document.body)
+          body.querySelector(clean ? ".round" : "[data-focus-result]")?.focus({preventScroll:true});
       }
     }
   }
