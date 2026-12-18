@@ -36,10 +36,21 @@ test.describe("@mobile @site iOS Safari floating bottom capsule clearance", () =
           const main = page.getByRole("main");
           await expect(main).toBeVisible();
 
-          // On /voice, the primary Play control stays visible at rest.
+          // On /voice, the primary Play control stays visible at rest, and at 390x844
+          // the footer sits cleanly above the floating bottom pill zone even at scrollTop = 0.
           if (path === "/voice") {
             const playBox = await page.locator("#v-playBtn").boundingBox();
             expect(playBox.y + playBox.height, `${path} Play visible at ${label}`).toBeLessThanOrEqual(viewport.height + 1);
+            if (viewport.width === 390 && viewport.height === 844) {
+              const atRest = await page.evaluate(() => {
+                const footer = document.getElementById("standaloneBar");
+                const rect = footer.getBoundingClientRect();
+                return { scrollY: window.scrollY, bottom: Math.round(rect.bottom) };
+              });
+              expect(atRest.scrollY).toBe(0);
+              // Leave >= 148px at 390x844 (~94px+ even inside Safari's ~790px inner viewport after status bar).
+              expect(viewport.height - atRest.bottom, "/voice footer clears floating pill at rest on 390x844").toBeGreaterThanOrEqual(148);
+            }
           }
 
           // Scroll to the bottom and verify the footer clears the floating pill.
