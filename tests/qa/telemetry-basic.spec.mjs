@@ -124,3 +124,30 @@ test("@telemetry an audit page marks the reports it sends while closing and on l
   await expect.poll(() => fresh.evaluate(() => sessionStorage.getItem("td-probe"))).toBe("audit");
   await fresh.close();
 });
+
+test("@telemetry an audit page named for a QA run puts that run on every report, including on close", async ({ page }) => {
+  const run = process.env.QA_RUN;
+  const bodies = [];
+  await page.route("**/api/events", async route => {
+    const req = route.request();
+    if (req.method() === "POST") {
+      intercepted.add(req);
+      bodies.push(req.postData() || "");
+    }
+    await route.fulfill({ status: 202 });
+  });
+  const events = () => bodies.flatMap(b => JSON.parse(b));
+  await page.goto("/voice?td_probe=audit&td_qa_run=" + run);
+  await expect.poll(() => events().some(e => e.event === "page_viewed"), { timeout: 15_000 }).toBe(true);
+  expect(await page.evaluate(() => sessionStorage.getItem("td-qa-run"))).toBe(run);
+  await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+  await expect.poll(() => events().some(e => e.event === "lifecycle" && e.action === "exit"), { timeout: 15_000 }).toBe(true);
+  for (const e of events()) {
+    expect([e.probe, e.qa_run], e.event + "/" + e.action).toEqual(["audit", run]);
+    const { probe, qa_run, ...rest } = e;
+    expect(validEvent(rest), JSON.stringify(e)).toBe(true);
+  }
+  // A later page in the tab keeps the run; ?td_probe=0 clears it with the probe.
+  await page.goto("/?td_probe=0");
+  expect(await page.evaluate(() => sessionStorage.getItem("td-qa-run"))).toBe(null);
+});

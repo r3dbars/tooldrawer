@@ -54,6 +54,12 @@ export async function returnBand(dir = getCacheDir(), now = Date.now()) {
   return band;
 }
 
+// QA audit mode: a test runner that turns diagnostics on and sets QA_RUN to a
+// run id in this exact format (src/telemetry/qa-run.js in the ToolDrawer repo)
+// sends its reports as audit rows for that run, kept out of usage counts.
+const QA_RUN_RE = /^[a-z0-9]{10}(?:-[a-z0-9]{2,16})?$/;
+export const qaRun = () => QA_RUN_RE.test(process.env.QA_RUN || "") ? process.env.QA_RUN : undefined;
+
 export async function measure(tool, version, client, offline, run) {
   const mode = process.env.TOOLDRAWER_DIAGNOSTICS;
   if (offline || process.env.DO_NOT_TRACK === "1" || !["1","lab"].includes(mode)) return run();
@@ -71,12 +77,15 @@ export async function measure(tool, version, client, offline, run) {
     try {
       row.return_band = await returnBand().catch(() => "unknown");
       const body = JSON.stringify(row);
+      const audit = qaRun();
       if (mode === "lab") {
         await appendFile(join(homedir(), ".local/share/tooldrawer-qa/cli-lab.jsonl"),
-          JSON.stringify({...row, at: Date.now()})+"\n", {mode:0o600});
+          JSON.stringify({...row, at: Date.now(), ...(audit ? {qa_run: audit} : {})})+"\n", {mode:0o600});
       } else {
         await fetch("https://tooldrawer.app/api/local-events", {method:"POST", body,
-          headers:{"Content-Type":"application/json"},redirect:"error",signal:AbortSignal.timeout(1200)});
+          headers:{"Content-Type":"application/json",
+            ...(audit ? {"X-ToolDrawer-Probe":"audit", "X-ToolDrawer-QA-Run":audit} : {})},
+          redirect:"error",signal:AbortSignal.timeout(1200)});
       }
     } catch { /* Diagnostics must never change tool output or exit status. */ }
   }

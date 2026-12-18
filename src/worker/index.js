@@ -1,5 +1,6 @@
 import { localEvents } from "./local-events.js";
 import { issueTicket } from "./panel-ticket.js";
+import { validQaRun } from "../telemetry/qa-run.js";
 import { sample } from "./sample.js";
 import { homepage, stylePage, compareApps, livePanel, withDemoSettings } from "./site.js";
 import * as build from "./html.generated.js";
@@ -1532,8 +1533,10 @@ const worker = {
         const kind = serverRoute(new URL(request.url).pathname);
         if (kind !== "mcp") {
           const probe = request.headers.get("X-ToolDrawer-Probe");
+          const run = request.headers.get("X-ToolDrawer-QA-Run");
           const scoped = probe === "smoke" || probe === "audit"
-            ? Object.assign(Object.create(env || null), { PROBE: probe }) : env;
+            ? Object.assign(Object.create(env || null), { PROBE: probe },
+              probe === "audit" && validQaRun(run) ? { PROBE_RUN: run } : {}) : env;
           observeServerError(scoped, ctx, kind, err, 500);
         }
       } catch {
@@ -1558,6 +1561,10 @@ async function route(request, env, ctx) {
     if (probe === "smoke" || probe === "audit") {
       env = Object.assign(Object.create(env || null), { PROBE: probe });
     }
+    // A QA runner may name its run (src/telemetry/qa-run.js). Kept only on audit
+    // traffic and only in the strict format; anything else is ignored here.
+    const qaRun = request.headers.get("X-ToolDrawer-QA-Run");
+    if (probe === "audit" && validQaRun(qaRun)) env.PROBE_RUN = qaRun;
 
     // Only these four short homepage samples are routed through the Worker.
     if ((method === "GET" || method === "HEAD") &&
@@ -1578,6 +1585,9 @@ async function route(request, env, ctx) {
         // this opt-in to MCP, with the explicit smoke/audit header taking priority.
         if (!env?.PROBE && url.searchParams.get("td_probe") === "audit")
           env = Object.assign(Object.create(env || null), { PROBE: "audit" });
+        // The same connector URL may name its QA run with ?td_qa_run=.
+        if (env?.PROBE === "audit" && !env.PROBE_RUN && validQaRun(url.searchParams.get("td_qa_run")))
+          env = Object.assign(Object.create(env), { PROBE_RUN: url.searchParams.get("td_qa_run") });
         const origin = url.origin;
         let cachedHostHint;
         const getHostHint = () => (cachedHostHint === undefined ? (cachedHostHint = resourceHost(request)) : cachedHostHint);
@@ -1604,7 +1614,7 @@ async function route(request, env, ctx) {
             if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
               try {
                 ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family, {
-                  audit: env.PROBE === "audit", parts: url.searchParams.get("td_parts") === "1",
+                  audit: env.PROBE === "audit", parts: url.searchParams.get("td_parts") === "1", run: env.PROBE_RUN,
                 });
               }
               catch { /* Reporting must never prevent a launch. */ }

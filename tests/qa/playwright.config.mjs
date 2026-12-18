@@ -1,5 +1,6 @@
 import { defineConfig } from "@playwright/test";
 import { fileURLToPath } from "node:url";
+import { newQaRun, validQaRun } from "../../src/telemetry/qa-run.js";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const port = Number(process.env.QA_PORT || 8937);
@@ -7,9 +8,15 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid
 const host = "127.0.0.1:" + port;
 const baseURL = "http://" + host;
 const out = root + "dist/qa" + (process.env.QA_PORT ? "-" + port : "");
+// One QA run id per invocation (or the runner's QA_RUN). Workers inherit it, audit
+// requests carry it, and the JSON report keeps it in config.metadata.qa_run so the
+// results and the run's events can be joined. See docs/browser-qa.md.
+process.env.QA_RUN ||= newQaRun();
+if (!validQaRun(process.env.QA_RUN)) throw Error("Invalid QA_RUN");
 
 export default defineConfig({
   testDir: ".", workers: 1, retries: 0, forbidOnly: true,
+  metadata: { qa_run: process.env.QA_RUN },
   timeout: 180_000, expect: { timeout: 10_000 },
   outputDir: out + "/results",
   reporter: [["list"], ["json", { outputFile: out + "/results.json" }],

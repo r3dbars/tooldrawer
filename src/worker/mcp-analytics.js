@@ -1,6 +1,6 @@
 // PostHog MCP Analytics event contract. Only compiled tool names, descriptions,
 // bounded categories and server-generated identifiers cross the boundary.
-import { clientFamily, deliverPostHogRaw, editionFromUrl, replyOutcome, rpcSummary } from "./observability.js";
+import { auditRun, clientFamily, deliverPostHogRaw, editionFromUrl, replyOutcome, rpcSummary } from "./observability.js";
 import { classifyIntent } from "../tools/intent-category.js";
 import { getToolById, TOOLS_CATALOG } from "./catalog.js";
 import { classifyError, ERROR_CODES, ERROR_NAMES, errorName } from "../telemetry/vocab.js";
@@ -485,7 +485,9 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, ht
     (isBatch ? "true" : "false") +
     ',"surface":"mcp","$mcp_http_client":"' +
     httpClient +
-    '"';
+    '"' +
+    // An audit request may name its QA run; the router validated the format.
+    (isAudit && auditRun(env) ? ',"qa_run":"' + auditRun(env) + '"' : "");
 
   const sharedSuffix =
     (isAudit ? cachedAuditSuffix : cachedProdSuffix) +

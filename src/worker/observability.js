@@ -8,6 +8,11 @@ import {
 } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
+import { validQaRun } from "../telemetry/qa-run.js";
+
+// The QA run an audit request named (X-ToolDrawer-QA-Run or ?td_qa_run=), set
+// by the router only on audit traffic. Never present on real traffic.
+export const auditRun = env => env?.PROBE === "audit" && validQaRun(env.PROBE_RUN) ? env.PROBE_RUN : undefined;
 
 const live = TOOLS_CATALOG.filter((t) => t.status === "live");
 const ids = new Set(["home", ...live.map((t) => t.id)]);
@@ -271,6 +276,7 @@ export function observeRpc(env, request, msg, response, elapsed, hostHint, batch
         first,
         env.PROBE === "audit" ? "audit-" + rel : rel,
         batch ? "batch" : "single",
+        ...(auditRun(env) ? [auditRun(env)] : []),
       ],
       doubles: [elapsed, count, response?.status || 500],
     });
@@ -312,6 +318,7 @@ export function observeDiscovery(env, path, method, host, tool) {
         "none",
         env.PROBE === "audit" ? "audit-" + rel : rel,
         method,
+        ...(auditRun(env) ? [auditRun(env)] : []),
       ],
       doubles: [0, 0, 0],
     });
@@ -614,7 +621,7 @@ const RULE_ERR_MSG = -5;
 const fieldRules = new Map();
 // Signed, collector-only fields need a serializer entry but must not be
 // accepted as fields submitted by the browser.
-const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":']]);
+const keyJsonPrefix = new Map([["mcp_family", '"mcp_family":'], ["qa_run", '"qa_run":']]);
 for (const [key, list] of Object.entries(options)) {
   if (!safeSchemaStrRe.test(key)) schemaStringsSafe = false;
   for (const v of list) {
@@ -794,6 +801,7 @@ function buildSentryBodyTrusted(dsn, e, environment, releaseJson) {
   if (e.browser !== undefined) tags += (tags ? "," : "") + '"browser":"' + e.browser + '"';
   if (e.model !== undefined) tags += (tags ? "," : "") + '"model":"' + e.model + '"';
   if (e.client !== undefined) tags += (tags ? "," : "") + '"client":"' + e.client + '"';
+  if (e.qa_run !== undefined) tags += (tags ? "," : "") + '"qa_run":"' + e.qa_run + '"';
   return (
     '{"event_id":"' +
     event_id +
@@ -857,6 +865,7 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
       browser: e.browser,
       model: e.model,
       client: e.client,
+      qa_run: e.qa_run,
     },
   };
   return (
@@ -870,7 +879,7 @@ function buildSentryBodyUntrusted(dsn, e, environment, release) {
   );
 }
 
-const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "backend", "model_id", "host_app", "platform", "browser", "app_build", "status"];
+const sentryErrorTags = ["tool", "surface", "err_name", "err_code", "backend", "model_id", "host_app", "platform", "browser", "app_build", "status", "qa_run"];
 
 // A `td_error` event grouped by tool, stage and reason. The scrubbed message
 // goes in `extra`, never in a tag, the message or the fingerprint.
@@ -1301,6 +1310,7 @@ function phRelease(env) {
   const isAudit = env.PROBE === "audit";
   const props = { release: isAudit ? "local" : env.RELEASE_SHA || "local" };
   if (isAudit && env.RELEASE_SHA !== undefined) props.audit_release = env.RELEASE_SHA;
+  if (auditRun(env)) props.qa_run = auditRun(env);
   return props;
 }
 
@@ -1352,7 +1362,7 @@ export function observeServerError(env, ctx, route, err, status = 500) {
       usage.writeDataPoint({
         indexes: ["server"],
         blobs: ["server_error", r, "none", err_code, err_name, "none", "none", "none",
-          env.PROBE === "audit" ? "audit-" + rel : rel, "error"],
+          env.PROBE === "audit" ? "audit-" + rel : rel, "error", ...(auditRun(env) ? [auditRun(env)] : [])],
         doubles: [0, 0, s],
       });
     }
@@ -1534,20 +1544,37 @@ export async function collect(request, env, ctx, card = false) {
     // sent while the page closes can lose the probe header. Like the header, the
     // mark only moves reports out of adoption counts. It is never forwarded.
     let audit = ticket?.audit === true;
+    // A page may also mark the QA run it belongs to. Like the probe mark it is
+    // removed before validation; the collector re-adds a checked run below.
+    const runMarks = new Map();
     for (const e of events)
-      if (e && typeof e === "object" && Object.hasOwn(e, "probe")) {
-        if (e.probe === "audit") audit = true;
-        delete e.probe;
+      if (e && typeof e === "object") {
+        if (Object.hasOwn(e, "probe")) {
+          if (e.probe === "audit") audit = true;
+          delete e.probe;
+        }
+        if (Object.hasOwn(e, "qa_run")) {
+          runMarks.set(e, e.qa_run);
+          delete e.qa_run;
+        }
       }
     if (audit && !env.PROBE) env = Object.assign(Object.create(env), { PROBE: "audit" });
+    // A QA run id rides only on audit traffic. The signed ticket wins, then the
+    // request header, then the page's mark. A run id on real traffic, or a
+    // malformed one, is refused: the request with the header, or the marked event.
+    const runHeader = request.headers.get("X-ToolDrawer-QA-Run");
+    const probed = audit || !!env.PROBE;
+    if (runHeader !== null && (!probed || !validQaRun(runHeader))) return reject(env, ctx, card, "schema", 400, headers);
+    const batchRun = env.PROBE === "audit" ? ticket?.qa_run || runHeader || undefined : undefined;
     const accepted = [];
     let stripped = 0, basicStripped = 0;
     for (let i = 0; i < events.length; i++) {
       const e = events[i];
       // Basic card diagnostics need a signed ticket. Basic website events come
       // only from the same origin, like detailed ones.
+      const mark = runMarks.get(e);
       if (e && typeof e === "object" && (e.surface === "panel") === panel && (!card || clients.includes(e.client)) &&
-          (e.basic !== true || !panel || card)) {
+          (e.basic !== true || !panel || card) && (mark === undefined || (probed && validQaRun(mark)))) {
         const hadMsg = Object.hasOwn(e, "err_msg"), before = Object.keys(e).length;
         stripUnsafeFields(e);
         const lostMsg = hadMsg && !Object.hasOwn(e, "err_msg");
@@ -1556,6 +1583,9 @@ export async function collect(request, env, ctx, card = false) {
         if (validEvent(e)) {
           // Collector-only field. Never trust a family supplied by the panel.
           if (ticket?.family) e.mcp_family = ticket.family;
+          // Collector-only too: the run is set here, from audit traffic only.
+          const run = env.PROBE === "audit" ? batchRun || mark : undefined;
+          if (run) e.qa_run = run;
           accepted.push(e);
         }
       }
@@ -1574,6 +1604,10 @@ export async function collect(request, env, ctx, card = false) {
     if (env.PROBE === "audit") {
       headers["Access-Control-Expose-Headers"] += ", X-ToolDrawer-Probe";
       headers["X-ToolDrawer-Probe"] = "audit";
+      if (batchRun) {
+        headers["Access-Control-Expose-Headers"] += ", X-ToolDrawer-QA-Run";
+        headers["X-ToolDrawer-QA-Run"] = batchRun;
+      }
     }
     ctx.waitUntil(schemaStringsSafe ? forwardTrusted(env, accepted) : forward(env, accepted));
     try {

@@ -6,15 +6,20 @@ import { pathToFileURL } from "node:url";
 import { validEvent } from "../src/worker/observability.js";
 import { reconcileSentry } from "./analytics/sentry-receipts.mjs";
 import { connectorRows } from "./analytics/export.mjs";
+import { newQaRun, validQaRun } from "../src/telemetry/qa-run.js";
 
 const steps = [
   ["run_started","script"], ["run_finished","ready"], ["playback","blocked"],
   ["playback","started"], ["export","requested"], ["export","declined"],
 ];
+// Exports of a manifest without a QA run (older probes) have no qa_run column.
 const columns = ["uuid","event","action","release","audit_release"];
+const runColumns = [...columns, "qa_run"];
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const base = "https://tooldrawer.app";
-function validate({ids, release, sent_at}) {
+// A manifest names its QA run (scripts/loop/qa-run.mjs). Older manifests have none.
+function validate({ids, release, sent_at, qa_run}) {
+  if (qa_run !== undefined && !validQaRun(qa_run)) throw Error("Invalid QA run");
   if (sent_at !== undefined && (!Number.isSafeInteger(sent_at) || sent_at < 1 || sent_at > 4102444800))
     throw Error("Invalid send time");
   if (!Array.isArray(ids) || ids.length !== steps.length || new Set(ids).size !== steps.length ||
@@ -29,15 +34,16 @@ export function probeQuery(manifest, attempt = 0) {
   // Change the query text on each re-read without changing which rows qualify.
   const window = time == null ? "timestamp > now() - INTERVAL 24 HOUR" :
     "toUnixTimestamp(timestamp) >= " + (time - 60) + " AND toUnixTimestamp(timestamp) < " + (time + 120);
-  return "SELECT uuid, event, properties.action AS action, properties.release AS release, properties.audit_release AS audit_release " +
+  return "SELECT uuid, event, properties.action AS action, properties.release AS release, properties.audit_release AS audit_release, " +
+    "properties.qa_run AS qa_run " +
     "FROM events WHERE " + window + " AND uuid IN (" +
     manifest.ids.map(id => "'" + id + "'").join(",") + ") LIMIT 20 -- read " + attempt;
 }
 
-export async function sendProbe(release, send = fetch) {
-  const manifest = {release, ids:steps.map(() => randomUUID())};
+export async function sendProbe(release, send = fetch, qa_run = process.env.QA_RUN || newQaRun()) {
+  const manifest = {release, qa_run, ids:steps.map(() => randomUUID())};
   validate(manifest);
-  const headers = {"X-ToolDrawer-Probe":"audit"};
+  const headers = {"X-ToolDrawer-Probe":"audit", "X-ToolDrawer-QA-Run":qa_run};
   const health = await send(base + "/health",{headers,redirect:"error",signal:AbortSignal.timeout(10000)});
   if (!health.ok || (await health.json()).release !== release) throw Error("Live release mismatch");
   const visit = randomUUID(), run = randomUUID();
@@ -55,7 +61,7 @@ export async function sendProbe(release, send = fetch) {
 
 export function verifyProbe(manifest, posthog, sentry) {
   validate(manifest);
-  const records = typeof posthog?.results === "string" ? connectorRows(posthog.results, columns) : posthog;
+  const records = typeof posthog?.results === "string" ? connectorRows(posthog.results, manifest.qa_run === undefined ? columns : runColumns) : posthog;
   const partial = input => input?.next || input?.hasMore || input?.has_more || input?.offset > 0;
   if (partial(posthog) || partial(sentry)) throw Error("Incomplete vendor export");
   if (Array.isArray(sentry?.results)) {
@@ -73,9 +79,9 @@ export function verifyProbe(manifest, posthog, sentry) {
   const events = records.map(r => ({uuid:r.uuid,event:r.event,properties:r}));
   const matches = steps.filter(([event,action],i) => records.filter(r => r.uuid === manifest.ids[i] &&
     r.event === "td_" + event && r.action === action && r.release === "local" &&
-    r.audit_release === manifest.release).length === 1).length;
+    r.audit_release === manifest.release && (manifest.qa_run === undefined || r.qa_run === manifest.qa_run)).length === 1).length;
   const receipt = reconcileSentry(events, sentry, {environment:"audit"});
-  return {release:manifest.release, expected:steps.length, matched_posthog:matches, sentry:receipt,
+  return {release:manifest.release, qa_run:manifest.qa_run, expected:steps.length, matched_posthog:matches, sentry:receipt,
     ok:records.length === steps.length && matches === steps.length && receipt.failures === 1 && receipt.ok};
 }
 
@@ -87,7 +93,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       mkdirSync("dist", {recursive:true});
       const manifest = await sendProbe(arg);
       writeFileSync(path, JSON.stringify(manifest), {flag:"wx",mode:0o600});
-      console.log("Accepted six audit events. Keep the query local. Manifest saved at " + path);
+      console.log("Accepted six audit events for QA run " + manifest.qa_run + ". Keep the query local. Manifest saved at " + path);
       console.log(probeQuery(manifest));
     } else if (cmd === "--query" && arg && extra.length <= 1) {
       console.log(probeQuery(JSON.parse(readFileSync(arg,"utf8")), Number(extra[0] ?? 0)));

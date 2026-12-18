@@ -23,7 +23,7 @@ import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 
 const PROD = process.env.E2E_TARGET === "prod";
 const SITE = "https://tooldrawer.app";
-const AUDIT = { "X-ToolDrawer-Probe": "audit" };
+const AUDIT = { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": process.env.QA_RUN };
 
 // Fictional content only. None of these may appear in any report.
 const PRIVATE = ["Quenby", "Marisol", "Wrenfield", "Tobias", "Ashdale", "Corwin", "Varnum", "Elspeth", "Pemberly",

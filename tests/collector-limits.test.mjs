@@ -174,3 +174,66 @@ test("a probe-marked failure reaches Sentry in the audit environment and its rec
   // The same rows never pass as production evidence.
   assert.equal(reconcileSentry(events, rows).ok, false);
 });
+
+test("a QA run id rides only on audit traffic and reaches PostHog, Sentry and the page", async t => {
+  const bodies = capture(t);
+  const env = { APP_METRICS: "on", RELEASE_SHA: "abc123", ...PH, SENTRY_DSN: "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1",
+    EVENT_LIMIT: limiter(100), EVENT_IP_LIMIT: limiter(100) };
+  const run = "k3j4h5g6f7";
+  const send = async (events, headers) => {
+    const c = ctx();
+    const audit = headers?.["X-ToolDrawer-Probe"] === "audit";
+    const reply = await collect(post(events, undefined, headers), audit ? Object.assign(Object.create(env), { PROBE: "audit" }) : env, c);
+    await Promise.all(c.jobs);
+    const sent = bodies.splice(0);
+    const ph = sent.filter(b => b.url.includes("posthog")).flatMap(b => JSON.parse(b.body).batch);
+    const sentry = sent.filter(b => b.url.includes("sentry")).map(b => b.body.split("\n").filter(Boolean).map(l => JSON.parse(l)).find(p => p.tags).tags);
+    return { reply, ph, sentry };
+  };
+  const failure = visit => event(visit, { event: "error", action: "model_fetch", tool: "voice", err_name: "TypeError", err_code: "http_503", status: 503 });
+  const failed = visit => event(visit, { event: "run_finished", action: "failed", tool: "voice", run: randomUUID() });
+
+  // The runner's header names the run; the reply tells the page.
+  const headed = await send([event(randomUUID()), failure(randomUUID()), failed(randomUUID())],
+    { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run });
+  assert.equal(headed.reply.status, 202);
+  assert.equal(headed.reply.headers.get("X-ToolDrawer-QA-Run"), run);
+  assert.match(headed.reply.headers.get("Access-Control-Expose-Headers"), /X-ToolDrawer-QA-Run/);
+  assert.equal(headed.ph.length, 3);
+  for (const r of headed.ph) assert.deepEqual([r.properties.qa_run, r.properties.release], [run, "local"]);
+  assert.equal(headed.sentry.length, 2);
+  for (const tags of headed.sentry) assert.equal(tags.qa_run, run);
+
+  // A page closing without headers still marks both the probe and its run.
+  const visit = randomUUID();
+  const closing = await send([event(visit, { probe: "audit", qa_run: run }), failed(visit)].map((e, i) => i ? { ...e, probe: "audit", qa_run: run } : e));
+  assert.equal(closing.reply.status, 202);
+  assert.equal(closing.reply.headers.get("X-Accepted-Events"), "2");
+  for (const r of closing.ph) assert.equal(r.properties.qa_run, run);
+  assert.equal(closing.sentry[0].qa_run, run);
+
+  // Never on real traffic: a run header without the audit probe refuses the
+  // request, and a run mark without a probe mark refuses that event.
+  const bare = await send([event(randomUUID())], { "X-ToolDrawer-QA-Run": run });
+  assert.equal(bare.reply.status, 400);
+  assert.equal(bare.ph.length, 0);
+  const unmarked = await send([event(randomUUID(), { qa_run: run }), event(randomUUID())]);
+  assert.equal(unmarked.reply.status, 202);
+  assert.equal(unmarked.reply.headers.get("X-Accepted-Events"), "1");
+  assert.equal(unmarked.ph.length, 1);
+  assert.equal(unmarked.ph[0].properties.qa_run, undefined);
+  assert.equal(unmarked.ph[0].properties.release, "abc123");
+  assert.equal(unmarked.reply.headers.get("X-ToolDrawer-QA-Run"), null);
+
+  // A malformed run is refused even on audit traffic, and is never forwarded.
+  for (const bad of ["Robin Example", "https://example.com/x", "abc", "a1b2c3d4e5-x", "a1b2c3d4e5f6g7"]) {
+    assert.equal((await send([event(randomUUID())], { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": bad })).reply.status, 400, bad);
+    const marked = await send([event(randomUUID(), { probe: "audit", qa_run: bad })]);
+    assert.equal(marked.reply.status, 400, bad);
+    assert.equal(marked.ph.length, 0);
+  }
+  // Basic events keep only basic fields, then get the collector's run.
+  const basic = await send([event(randomUUID(), { basic: true })], { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run });
+  assert.equal(basic.reply.status, 202);
+  assert.equal(basic.ph[0].properties.qa_run, run);
+});

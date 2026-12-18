@@ -1,4 +1,5 @@
-import { deliverPostHogRaw } from "./observability.js";
+import { auditRun, deliverPostHogRaw } from "./observability.js";
+import { validQaRun } from "../telemetry/qa-run.js";
 
 const labels = {
   tool: ["speak","transcribe","cutout","clean-audio","ocr","redact","youtube","convert-image","image-info"],
@@ -34,9 +35,18 @@ export async function localEvents(request, env, ctx) {
     return reply(429);
   const row = await request.json().catch(() => null);
   if (!validLocalEvent(row)) return reply(400);
-  if (!env.PROBE && env.RELEASE_SHA && env.RELEASE_SHA !== "local") {
-    const properties = {...row, release:env.RELEASE_SHA, distinct_id:crypto.randomUUID(),
-      $geoip_disable:true, $process_person_profile:false};
+  // A QA run id belongs only on probe traffic and only in the strict format.
+  const runHeader = request.headers.get("X-ToolDrawer-QA-Run");
+  if (runHeader !== null && (!env.PROBE || !validQaRun(runHeader))) return reply(400);
+  // Smoke checks send nothing. An audit run (a QA runner's CLI) is kept, marked
+  // like other audit rows (release "local", audit_release, qa_run), so it stays
+  // out of adoption counts but a QA run can still find its own rows.
+  if (env.PROBE !== "smoke" && env.RELEASE_SHA && env.RELEASE_SHA !== "local") {
+    const audit = env.PROBE === "audit";
+    const run = auditRun(env);
+    const properties = {...row, release:audit ? "local" : env.RELEASE_SHA,
+      ...(audit ? {audit_release:env.RELEASE_SHA} : {}), ...(run ? {qa_run:run} : {}),
+      distinct_id:crypto.randomUUID(), $geoip_disable:true, $process_person_profile:false};
     ctx.waitUntil(deliverPostHogRaw(env, JSON.stringify({api_key:env.POSTHOG_PROJECT_TOKEN,
       batch:[{event:"tooldrawer_local_run", properties}]})));
   }

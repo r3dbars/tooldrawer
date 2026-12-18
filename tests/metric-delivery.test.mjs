@@ -75,6 +75,58 @@ test("ordinary pages never send the mark and ?td_probe=0 clears it", async t => 
   assert.equal(sessionStorage.getItem("td-probe"), null);
 });
 
+test("?td_qa_run= with an audit probe puts that run on every report; it never rides without the probe", async t => {
+  const run = "r4t5y6u7i8";
+  const requests = page(t, { search: "?td_probe=audit&td_qa_run=" + run });
+  const { startMetrics, begin } = await import("../src/ui/metrics.js?qa-run-url");
+  startMetrics("app");
+  begin("voice", "script")("ready");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  const events = requests.flat();
+  assert.ok(events.length >= 2);
+  for (const e of events) assert.deepEqual([e.probe, e.qa_run], ["audit", run], e.event);
+  assert.ok(events.every(e => { const { qa_run, ...rest } = e; return validEvent(stripped(rest)); }));
+  assert.equal(sessionStorage.getItem("td-qa-run"), run);
+});
+
+test("a malformed or unprobed QA run is ignored, and ?td_probe=0 clears the run too", async t => {
+  for (const [search, key] of [["?td_qa_run=r4t5y6u7i8", "qa-run-bare"], ["?td_probe=audit&td_qa_run=Robin%20Example", "qa-run-bad"]]) {
+    const requests = page(t, { search });
+    const { startMetrics, begin } = await import("../src/ui/metrics.js?" + key);
+    startMetrics("app");
+    begin("voice", "script")("ready");
+    window.dispatchEvent(new Event("pagehide"));
+    await tick();
+    assert.ok(requests.flat().every(e => e.qa_run === undefined), search);
+    assert.equal(sessionStorage.getItem("td-qa-run"), null, search);
+  }
+  page(t, { search: "?td_probe=0" });
+  sessionStorage.setItem("td-probe", "audit");
+  sessionStorage.setItem("td-qa-run", "r4t5y6u7i8");
+  const { startMetrics } = await import("../src/ui/metrics.js?qa-run-off");
+  startMetrics("app");
+  assert.equal(sessionStorage.getItem("td-qa-run"), null);
+});
+
+test("a probe reply that names its run marks later reports with that run", async t => {
+  const run = "o1p2a3s4d5-m5";
+  const requests = page(t, {
+    reply: n => new Response(null, { status: 202, headers: n === 1 ? { "X-ToolDrawer-Probe": "audit", "X-ToolDrawer-QA-Run": run } : {} }),
+  });
+  const { startMetrics, begin } = await import("../src/ui/metrics.js?qa-run-echo");
+  startMetrics("app");
+  const finish = begin("voice", "script");
+  await tick();
+  assert.ok(requests[0].every(e => e.qa_run === undefined));
+  finish("ready");
+  window.dispatchEvent(new Event("pagehide"));
+  await tick();
+  const closing = requests.slice(1).flat();
+  assert.ok(closing.length);
+  for (const e of closing) assert.deepEqual([e.probe, e.qa_run], ["audit", run], e.event);
+});
+
 test("a busy collector gets a second, later retry before a batch counts as lost", async t => {
   const statuses = [429, 429, 202];
   const requests = page(t, { reply: n => new Response(null, { status: statuses[n - 1] ?? 202 }) });

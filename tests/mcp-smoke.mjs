@@ -2,10 +2,14 @@ import { wordmarkSvg, siteName, iconSvg } from "../src/brand.js";
 import { AGENT_COMMANDS, CLI_COMMANDS } from "../src/connectors.js";
 import { deepStrictEqual } from "node:assert";
 import { createHash } from "node:crypto";
+import { currentQaRun } from "../scripts/loop/qa-run.mjs";
 
 const RAW_BASE = process.argv[2] || process.env.TOOLDRAWER_URL || "http://127.0.0.1:8787";
 const BASE = RAW_BASE.replace(/\/+$/, "");
 const ORIGIN = new URL(BASE).origin;
+// Smoke traffic writes no product events, but every request still names this
+// QA run, so any log line it causes joins this run's output.
+const QA_RUN = currentQaRun();
 
 function assert(condition, message) {
   if (!condition) {
@@ -29,6 +33,7 @@ async function rpcResponse(method, params = {}, id = 1, extraHeaders = {}, path 
     headers: {
       "content-type": "application/json",
       "X-ToolDrawer-Probe": "smoke",
+      "X-ToolDrawer-QA-Run": QA_RUN,
       ...extraHeaders,
     },
     body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
@@ -44,7 +49,7 @@ async function rpc(method, ...args) {
 }
 
 async function getRoute(pathname) {
-  const res = await fetch(`${BASE}${pathname}`, { headers: { "X-ToolDrawer-Probe": "smoke" } });
+  const res = await fetch(`${BASE}${pathname}`, { headers: { "X-ToolDrawer-Probe": "smoke", "X-ToolDrawer-QA-Run": QA_RUN } });
   const text = await res.text();
   return { status: res.status, headers: res.headers, text };
 }
@@ -706,4 +711,4 @@ const focusedCsp = (await focused("resources/list")).result.resources[0]._meta.u
 for (const domain of ["https://storage.googleapis.com", "https://i.ytimg.com"])
   assert(![...focusedCsp.connectDomains, ...focusedCsp.resourceDomains].includes(domain), `focused CSP must omit ${domain}`);
 assert((await getRoute("/claude/youtube")).status !== 200, "focused edition has no YouTube route");
-console.log("ALL TOOLDRAWER SMOKE CHECKS PASSED");
+console.log("ALL TOOLDRAWER SMOKE CHECKS PASSED (qa_run " + QA_RUN + ")");
