@@ -2425,3 +2425,91 @@ for (const corrupt of [false, true]) test("@connectors @voice Grok iPhone progre
   expect(asked).toEqual(corrupt ? ["compact","original"] : ["compact"]);
   if (!corrupt) await expect.poll(() => reports.some(e => e.compact === "used")).toBe(true);
 });
+
+test("@mcp @transcribe @telemetry ChatGPT card routed to transcribe emits no voice/kokoro adapter capability", async ({ page, request }) => {
+  await page.context().addInitScript(() => {
+    window.__adapterRequests = 0;
+    const adapter = { info: { vendor: "Apple" }, features: new Set(["shader-f16"]), limits: { maxBufferSize: 2 ** 31 }, isFallbackAdapter: false };
+    Object.defineProperty(Navigator.prototype, "gpu", {
+      configurable: true,
+      get: () => ({
+        requestAdapter: async () => { window.__adapterRequests++; return adapter; },
+      }),
+    });
+  });
+  const { post, offer } = await memoryWorker();
+  await connect(page, request, false, "ChatGPT");
+  const events = await capture(page);
+  const frame = page.frameLocator("iframe");
+
+  const txResp = await post("/mcp", { jsonrpc: "2.0", id: "tx-1", method: "tools/call", params: { name: "transcribe_audio", arguments: {} } });
+  const txResult = (await txResp.json()).result;
+  expect(txResult._meta["tooldrawer/report"]).toBeTruthy();
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), txResult);
+
+  await expect(frame.locator('main[data-panel="transcribe"]')).toBeVisible();
+  await expect.poll(() => events.some(e => e.event === "capability" && e.action === "snapshot"), { timeout: 15_000 }).toBe(true);
+  expect(await frame.locator("body").evaluate(() => window.__adapterRequests)).toBe(0);
+  expect(events.filter(e => e.event === "capability" && e.action === "adapter")).toEqual([]);
+  expect(events.every(e => validEvent(structuredClone(e)))).toBe(true);
+
+  // Switching to read_aloud on the same card probes WebGPU once and tags it voice/kokoro.
+  const voiceResult = await offer(radio);
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), voiceResult);
+  await expect(frame.locator("#v-reader")).toHaveText(radio);
+  await expect.poll(() => events.some(e => e.event === "capability" && e.action === "adapter"), { timeout: 15_000 }).toBe(true);
+  expect(await frame.locator("body").evaluate(() => window.__adapterRequests)).toBe(1);
+  const adapters = events.filter(e => e.event === "capability" && e.action === "adapter");
+  expect(adapters).toHaveLength(1);
+  expect(adapters[0]).toMatchObject({ tool: "voice", model_id: "kokoro", gpu_adapter: true, gpu_vendor: "apple" });
+});
+
+test("@mcp @transcribe ChatGPT CSP blocking blob media replays via Web Audio without MediaError", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const { post } = await memoryWorker();
+  await connect(page, request, true, "ChatGPT", null, "media-src 'self' https://tooldrawer.app");
+  const events = await capture(page);
+  const frame = page.frameLocator("iframe");
+
+  const txResp = await post("/mcp", { jsonrpc: "2.0", id: "tx-2", method: "tools/call", params: { name: "transcribe_audio", arguments: {} } });
+  const txResult = (await txResp.json()).result;
+  expect(txResult._meta["tooldrawer/report"]).toBeTruthy();
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), txResult);
+
+  const panel = frame.locator('main[data-panel="transcribe"]');
+  await expect(panel).toBeVisible();
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans/i, { timeout: 120_000 });
+  await expect.poll(() => events.some(e => e.event === "run_finished" && e.tool === "transcribe" && e.action === "ready"), { timeout: 10_000 }).toBe(true);
+
+  // CSP blocked blob: on <audio>, so review player switched to Web Audio without MediaError or hiding.
+  const listen = panel.locator("#tx-listen");
+  await expect(listen).toBeVisible();
+  await expect(panel.locator("#tx-err")).toBeHidden();
+  await expect.poll(() => panel.locator("#tx-original").evaluate(el => el.hasAttribute("src"))).toBe(false);
+  expect(events.filter(e => e.event === "error" && e.action === "playback")).toEqual([]);
+
+  // Play, verify active state and advancing position, seek via ArrowRight, and pause.
+  const play = panel.locator("#tx-play");
+  const seek = panel.getByRole("slider", { name: "Recording position" });
+  await play.click();
+  await expect(play).toHaveClass(/\bplaying\b/);
+  await expect(play).toHaveAccessibleName("Pause recording");
+  await expect.poll(() => seek.evaluate(el => el.valueAsNumber), { timeout: 10_000 }).toBeGreaterThan(0.1);
+
+  await seek.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect.poll(() => seek.evaluate(el => el.valueAsNumber)).toBeGreaterThan(4.5);
+  await expect(panel.locator("#tx-listen > span")).toHaveText(/^0:0[0-6]$/);
+
+  await play.click();
+  await expect(play).not.toHaveClass(/\bplaying\b/);
+  await expect(play).toHaveAccessibleName("Play recording");
+  expect(events.filter(e => e.event === "error" && e.action === "playback")).toEqual([]);
+});
