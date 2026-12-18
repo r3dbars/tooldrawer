@@ -2191,7 +2191,7 @@ function runCode(code, op, a, b, c, d, args, attr, pool) {
     case 22: return multiply(a, b, true);
     case 23: return multiply(a, b, false, c.d[0]);
     case 24:
-    case 25: return conv(args, attr);
+    case 25: return conv(args, attr, pool?.conv);
     case 26: return upsample(args, attr);
     case 27: return spectrum(args);
     case 28: return [recurrent(args)];
@@ -2407,6 +2407,9 @@ function* evaluateGraph(graph, ids, style, inspect, cooperative) {
   const slots = new Array(plan.numSlots);
   const canPool = !inspect || (inspect.length > 0 && inspect.length <= 2);
   const pool = canPool ? { f32: new Map(), u8: new Map() } : null;
+  // During the trial, reuse dead activation buffers for the large generator
+  // convolutions too. External weights and live aliases never enter the pool.
+  if (pool && graph.weightGates) pool.conv = pool.f32;
   const owned = canPool ? new Map() : null;
   const externalBuffers = canPool ? new Set() : null;
   const styleBuf = style?.buffer;
