@@ -20,7 +20,7 @@
     "models": "node scripts/models.mjs",
     "add-model": "node scripts/add-model.mjs",
     "new-tool": "node scripts/new-tool.mjs",
-    "qa": "playwright test --config=tests/qa/playwright.config.mjs",
+    "qa": "node scripts/qa/run.mjs",
     "qa:connectors": "npm run qa -- tests/qa/embedded.spec.mjs --grep @connectors",
     "qa:directory": "npm run qa -- tests/qa/directory-acceptance.spec.mjs",
     "qa:lab": "npm run qa -- --grep @lab",
