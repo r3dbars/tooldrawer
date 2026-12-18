@@ -70,6 +70,14 @@ Use the [QA dashboard](https://us.posthog.com/project/817129/dashboard/2526361) 
 
 The 3090 machine is excluded. Current schedules use local machine services outside Git. A sleeping or logged-out Mac can miss a slot. The daily check compares expected slots to actual results. Do not count a manual retry as a second machine.
 
+### Interpret control coverage and historical usage
+
+Count distinct registered labels from passing cases only. Keep the run ID, target and build alongside each count. A follow-up can demonstrate a missing control without making the original run green. Do not present a union across revisions as a complete run on one build. Skips, reporting suppression and error cases cannot substitute for a successful tool journey.
+
+The shell cases cover the current homepage, `?atelier=1`, the classic tour and detached MCP resources. They include conditional paths such as a blocked clipboard, chat fallback and an oversized export. The take picker uses fixed detector scores and the memory warning uses a simulated Blob size. Verify model quality and actual large-file delivery separately.
+
+For historical `tooldrawer_local_run` counts, use a half-open UTC interval and count marked rows separately. Treat a local release, a populated `audit_release`, or a true `debug` or `synthetic` flag as marked. The remainder is **unknown** without independent evidence. A scheduled QA window can overlap other activity. Never relabel individual events from timing, platform, version or duration. Keep diagnostics off in local test processes and publish only the opt-in synthetic receipts.
+
 ### Run the browser matrix locally
 
 Use Chrome, the normal QA dependencies and the verified model cache described in [browser QA](browser-qa.md). In Bash or Zsh, use a new output directory so a receipt cannot be overwritten.

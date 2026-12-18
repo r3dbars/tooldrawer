@@ -43,9 +43,12 @@ async function verify() {
   await checkRelease();
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const result = await interview(client, surface, q => terminal.question(q));
+    const result = await interview(client, surface, q => terminal.question(q), async path => {
+      try { return await readFile(path); }
+      catch { throw Error("Cannot read the synthetic WAV. No host result recorded."); }
+    });
     await checkRelease();
-    const record = { ...result, sha, method: "manual-v2", endpoint: HOSTED_MCP_URL, checkedAt: new Date().toISOString() };
+    const record = { ...result, sha, method: "manual-v3", endpoint: HOSTED_MCP_URL, checkedAt: new Date().toISOString() };
     await mkdir(dir, { recursive: true, mode: 0o700 });
     const path = dir + "/" + client + "-" + surface + "-" + crypto.randomUUID() + ".json";
     await writeFile(path, JSON.stringify(record, null, 2) + "\n", { flag: "wx", mode: 0o600 });

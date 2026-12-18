@@ -9,7 +9,8 @@ const tools = new Set(TOOLS_CATALOG.map(t=>t.id));
 const statusOf = (spec, test) => {
   if (test.status === "flaky") return "flaky";
   if (test.status === "skipped") return "skipped";
-  if (test.results?.length !== 1) return "blocked";
+  if (!test.results?.length) return "blocked";
+  if (test.results.length > 1) return test.results.at(-1).status === "passed" ? "flaky" : "failed";
   return spec.ok && test.status === "expected" && test.results[0].status === "passed" ? "passed" : "failed";
 };
 const duration = n => Number.isFinite(n) && n >= 0 ? { duration_ms: Math.min(Math.round(n),86400000) } : {};
@@ -19,7 +20,8 @@ function scenario(title) {
   if (/globalPrivacyControl|Global Privacy Control/.test(title)) return "gpc";
   if (/@error\b|forced failure|blocked model|unreadable/.test(title) && !/every control/.test(title)) return "error";
   if (/every control|every .*control/.test(title)) return "controls";
-  if (/basic|off switch/.test(title)) return "basic";
+  if (/privacy page keeps|card switch stops|(?:website|web|card|telemetry the) off switch (?:stops|sends)/i.test(title)) return "off";
+  if (/basic/.test(title)) return "basic";
   if (/export|WAV|TXT|save/.test(title)) return "export";
   return "journey";
 }
@@ -69,7 +71,7 @@ export function fullMatrix(report, plan) {
   }
   for (const tool of tools) for (const qa_surface of ["web","panel"]) {
     if (!matrix.rows.some(row=>row.tool===tool && [qa_surface,"both"].includes(row.qa_surface)
-      && !["dnt","gpc","error"].includes(row.qa_case))) {
+      && row.qa_status==="passed" && !["dnt","gpc","off","error"].includes(row.qa_case))) {
       matrix.rows.push({tool,qa_case:"missing",qa_status:"blocked",qa_surface});
     }
   }

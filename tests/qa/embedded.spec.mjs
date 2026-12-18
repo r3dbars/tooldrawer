@@ -91,7 +91,8 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
       }
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: host, version: "1" },
-        hostCapabilities: ["Grok Bot", "Links only"].includes(host) ? { openLinks: {} } :
+        hostCapabilities: host === "File links" ? { openLinks: {}, downloadFile: {} } :
+          ["Grok Bot", "Links only"].includes(host) ? { openLinks: {} } :
           { updateModelContext: { structuredContent: {} }, downloadFile: {} }, hostContext: {},
       } : {};
       event.source.postMessage({ jsonrpc: "2.0", id, result }, "*");
@@ -1148,12 +1149,17 @@ test("@voice @mcp Links-only host plays inline when the engine takes six seconds
   expect(await page.evaluate(() => window.opened)).toEqual([]);
 });
 
-test("@voice @mcp Links-only host recovers when the speech frame never answers", async ({ page, request }) => {
+test("@e2e @voice @mcp simulated Links-only host recovers when the speech frame never answers", async ({ page, request }) => {
   const text = "The red kite sailed over the dunes.";
   const voice = "am_michael";
   await connect(page, request, true, "Links only", null,
     "script-src 'unsafe-inline' https:; frame-src https://tooldrawer.app", true);
   await page.route("https://tooldrawer.app/voice-engine.html*", route => route.abort());
+  const events = await capture(page);
+  const panel = page.frameLocator("iframe");
+  await openVoiceLibrary(panel);
+  await panel.getByText("Device & privacy").click();
+  await panel.getByRole("checkbox", { name: /Share tool use/ }).check();
   const result = await rpc(request, "tools/call", { name: "read_aloud", arguments: { text, voice } });
   await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
     jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
@@ -1180,6 +1186,11 @@ test("@voice @mcp Links-only host recovers when the speech frame never answers",
     target, "https://tooldrawer.app/voice?voice=am_michael",
   ]);
   expect(await page.evaluate(() => window.sent)).toEqual([]);
+
+  await alt.locator(".retry").click();
+  await expect.poll(() => events.filter(e => e.event === "control" && e.surface === "panel").map(e => e.action))
+    .toEqual(expect.arrayContaining(["voice.device_open_draft", "voice.retry"]));
+  expect(JSON.stringify(events)).not.toContain("Private edit");
 
   // Exercise the actual standalone player with the URL the host received.
   const [first] = await page.evaluate(() => window.opened);
@@ -1784,7 +1795,7 @@ for (const failure of ["download", "startup"]) test("@connectors @voice Grok Bot
   expect(await page.evaluate(() => [window.opened, window.sent])).toEqual([[], []]);
 });
 
-test("@connectors @voice Grok Bot iPhone preserves the article when the inline runtime cannot load", async ({page,request}) => {
+test("@e2e @connectors @voice simulated Grok Bot iPhone preserves the article when the inline runtime cannot load", async ({page,request}) => {
   const downloads = [];
   page.on("request", r => { if (/kokoro-local|models\.tooldrawer|\.wasm/.test(r.url())) downloads.push(r.url()); });
   await page.addInitScript(() => {
@@ -1799,6 +1810,11 @@ test("@connectors @voice Grok Bot iPhone preserves the article when the inline r
   });
   const text = (await (await import("node:fs/promises")).readFile(new URL("../../scripts/iphone-voice/river.txt",import.meta.url),"utf8")).trim();
   await connect(page,request,false,"Grok Bot",null,"script-src 'unsafe-inline' https:; frame-src 'none'",true);
+  const events = await capture(page);
+  const panel = page.frameLocator("iframe");
+  await openVoiceLibrary(panel);
+  await panel.getByText("Device & privacy").click();
+  await panel.getByRole("checkbox", { name: /Share tool use/ }).check();
   const result = await rpc(request,"tools/call",{name:"read_aloud",arguments:{text}});
   await page.evaluate(params=>document.querySelector("iframe").contentWindow.postMessage({
     jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
@@ -1845,6 +1861,10 @@ test("@connectors @voice Grok Bot iPhone preserves the article when the inline r
   await expect(alt.getByText("Open article in browser")).toHaveCount(0);
   await alt.getByText("Copy text").click();
   expect(await alt.evaluate(() => window.copied)).toBe("Private edit");
+  await expect.poll(() => events.filter(e => e.event === "control" && e.surface === "panel").map(e => e.action))
+    .toEqual(expect.arrayContaining(["voice.device_listen", "voice.device_open_article", "voice.device_copy_text"]));
+  expect(events.every(e => validEvent(structuredClone(e)))).toBe(true);
+  expect(JSON.stringify(events)).not.toContain("Private edit");
   const site = await page.context().newPage();
   await site.goto(link.pathname + link.search + link.hash);
   await expect(site.locator("#v-reader")).toHaveText(text);
@@ -2217,3 +2237,54 @@ test("@mcp home result opens the library in a simulated Codex host", async ({ pa
   await app.getByText("Make a voiceover from a script", { exact: true }).click();
   await expect(app.locator("#v-playBtn")).toBeVisible();
 });
+
+for (const large of [false, true]) {
+  const action = large ? "delivery.large_file_browser" : "delivery.open_in_browser";
+  test("@e2e simulated card: browser handoff for " + action, async ({page, request}) => {
+    await connect(page, request, false, large ? "File links" : "Links only", null,
+      "script-src 'unsafe-inline' https:; media-src blob: https://tooldrawer.app");
+    const events = await capture(page);
+    const frame = page.frameLocator("iframe");
+    await openVoiceLibrary(frame);
+    await frame.getByText("Device & privacy").click();
+    await frame.getByRole("checkbox", { name: /Share tool use/ }).check();
+    const deliver = async (name, args) => {
+      const result = await rpc(request, "tools/call", { name, arguments: args });
+      await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+        jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+      }, "*"), result);
+    };
+    await deliver("read_aloud", { text: radio, voice: "af_nova" });
+    await expect(frame.locator("#v-reader")).toHaveText(radio);
+    await frame.locator("#v-playBtn").click();
+    const save = frame.locator("#v-wavBtn");
+    await expect(save).toBeEnabled();
+    // Exercise the memory warning without allocating or transferring a 32 MiB recording.
+    if (large) await save.evaluate(() => {
+      const { get } = Object.getOwnPropertyDescriptor(Blob.prototype, "size");
+      Object.defineProperty(Blob.prototype, "size", {
+        get() { return this.type.startsWith("audio/") ? 32 * 1024 * 1024 : get.call(this); },
+      });
+    });
+    await save.click();
+    const dialog = frame.locator("dialog.host-save");
+    await expect(dialog).toContainText(large ? "32 MiB" : "This chat cannot save files");
+    await dialog.getByRole("link").click();
+    await expect.poll(() => page.evaluate(() => window.opened)).toEqual(["https://tooldrawer.app/voice"]);
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect.poll(() => events.filter(e => e.action === action).length).toBe(1);
+    expect(events.some(e => e.action === "host.open_link")).toBe(false);
+    if (!large) {
+      await deliver("transcribe_audio", {});
+      await frame.locator("#tx-pickBtn").click();
+      await frame.locator("#tx-err a").click();
+      await expect.poll(() => page.evaluate(() => window.opened)).toEqual([
+        "https://tooldrawer.app/voice", "https://tooldrawer.app/transcribe",
+      ]);
+      await expect.poll(() => events.filter(e => e.action === "host.open_link").length).toBe(1);
+    }
+    expect(await page.evaluate(() => [window.sent, window.saves])).toEqual([[], []]);
+    expect(events.every(e => validEvent(structuredClone(e)))).toBe(true);
+    expect(JSON.stringify(events)).not.toMatch(/windowsill|https?:\/\//i);
+  });
+}
