@@ -76,6 +76,53 @@ export const TOOL_METRICS = {
       "cutout-hard": { "boundary_f.hair": { op: ">=", value: 0.95 }, "iou.hair-busy": { op: ">=", value: 0.8 } },
     },
   },
+  upscale: {
+    tasks: ["upscale"], reference: "scripts/bench/references.mjs",
+    // Measured at the panel's default Detail: +1.16 dB over the smooth enlargement on text,
+    // +1.18 dB on shapes (25.4 and 31.3 dB PSNR).
+    thresholds: { upscale: {
+      "psnr_gain_db.text": { op: ">=", value: 1 },
+      "psnr_gain_db.shapes": { op: ">=", value: 1 },
+    } },
+  },
+  trace: {
+    tasks: ["trace"], reference: "scripts/bench/references.mjs",
+    // Measured line F (3 px): plain 1.00, soft (faded, out of focus, grainy) 0.97.
+    thresholds: { trace: {
+      "line_f.plain": { op: ">=", value: 0.97 },
+      "line_f.soft": { op: ">=", value: 0.93 },
+    } },
+  },
+  "speaker-turns": {
+    tasks: ["speaker-turns"], reference: "scripts/bench/references.mjs",
+    // Measured speaker accuracy of the panel's A/B labels: 1.00 for a male and a female voice,
+    // 0.69 for two similar voices at 10 dB.
+    thresholds: { "speaker-turns": {
+      "speaker_accuracy.two-voices": { op: ">=", value: 0.97 },
+      "speaker_accuracy.similar-voices-10db": { op: ">=", value: 0.65 },
+    } },
+  },
+  "clean-contacts": {
+    tasks: ["clean-contacts"], reference: "scripts/bench/references.mjs",
+    // Measured pair F1: easy 1.00; messy 0.56 (5 of 8 suggestions right, 5 of 10 merges found:
+    // swapped letters and reversed names are missed, one-letter look-alikes are suggested).
+    thresholds: { "clean-contacts": {
+      "pair_f1.easy": { op: ">=", value: 0.95 },
+      "pair_f1.messy": { op: ">=", value: 0.5 },
+    } },
+  },
+  "find-screenshot": {
+    tasks: ["find-screenshot"], reference: "scripts/bench/references.mjs",
+    // Measured top 1 of 10: light 10/10 words and related; crowded and dark 10/10 words, 4/10
+    // related (MRR 0.67).
+    thresholds: { "find-screenshot": {
+      "top1_words.light": { op: ">=", value: 0.9 },
+      "top1_related.light": { op: ">=", value: 0.9 },
+      "top1_words.crowded-dark": { op: ">=", value: 0.9 },
+      "mrr_related.crowded-dark": { op: ">=", value: 0.6 },
+    } },
+  },
+  "find-source": { same: "find-screenshot" },
   // Earlier tasks: thresholds from the proposed swap gates and the December 11 and 17 runs.
   voice: { tasks: ["voice"], reference: "scripts/bench/fixtures.mjs", thresholds: { voice: { roundtrip_wer: { op: "<=", value: 0.05 } } } },
   "clean-audio": { tasks: ["cleanup"], reference: "scripts/bench/fixtures.mjs", thresholds: { cleanup: { "aligned_gain_db.0db": { op: ">=", value: 3 } } } },
@@ -86,9 +133,9 @@ export const TOOL_METRICS = {
 // Tools with only pass/fail sample checks so far. Shrink this list; never grow it: a new tool
 // gets a TOOL_METRICS entry from `npm run new-tool` instead.
 export const PENDING = [
-  "youtube", "audiobook", "trace", "erase", "compare", "client-check", "fit-thread", "dumpling", "upscale",
-  "cluster", "find-source", "private-copy", "clip-proof", "support-ticket", "compare-estimates", "speaker-turns",
-  "product-photos", "searchable-pdf", "clean-contacts", "feedback", "fill-forms", "find-screenshot", "handwriting",
+  "youtube", "audiobook", "erase", "compare", "client-check", "fit-thread", "dumpling",
+  "cluster", "private-copy", "clip-proof", "support-ticket", "compare-estimates",
+  "product-photos", "searchable-pdf", "feedback", "fill-forms", "handwriting",
   "listening-queue", "find-sound", "attention", "charts", "grab", "whiteboard", "takes",
 ];
 
@@ -97,6 +144,7 @@ export const SHIPPED = {
   voice: "kokoro", transcribe: "moonshine", ocr: "best-int", cutout: "ormbg", cleanup: "rnnoise",
   caption: "whisper-words", spreadsheet: "best-int", "missing-receipts": "best-int", "blur-faces": "blazeface",
   "translate-subtitles": "opus-mt", "transcribe-hard": "moonshine", "cutout-hard": "ormbg",
+  upscale: "espcn", trace: "teed", "speaker-turns": "pyannote", "clean-contacts": "rules", "find-screenshot": "bge-micro",
 };
 
 // The tool a task's scores belong to.
