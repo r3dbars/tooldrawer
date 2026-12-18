@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { runTriage, readLedger, markFinding, recordFindings, ledgerPath, plansById, renderBrief, guidesFor, demoFindings, EXIT } from "../scripts/loop/triage.mjs";
+import { runTriage, readLedger, markFinding, recordFindings, recordFixRun, ledgerPath, plansById, renderBrief, guidesFor, demoFindings, EXIT } from "../scripts/loop/triage.mjs";
 
 const NOW = new Date("2026-12-18T00:00:00Z");
 const WINDOW = { from: "2026-12-11T00:00:00Z", to: "2026-12-18T00:00:00Z" };
@@ -250,6 +250,22 @@ test("a fix whose release covers the whole window but still regresses is reopene
   const r = run(ctx, fakeSteps(), { releaseOf: () => ({ tag: "live-20261201-abc1234", at: "2026-12-01T00:00:00Z" }) });
   assert.equal(r.code, EXIT.new_findings);
   assert.equal(r.briefs[0].why, "reopened");
+});
+
+test("a loop:fix outcome is recorded without changing the status and survives later runs", () => {
+  const ctx = setup();
+  run(ctx, fakeSteps());
+  assert.throws(() => recordFixRun({ ledger: ctx.ledger, id: "nope", run: { verdict: "keep" } }), /No ledger entry/);
+  assert.throws(() => recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", run: { verdict: "maybe" } }), /verdict/);
+  recordFixRun({ ledger: ctx.ledger, id: "voice-run-failed-phone", now: NOW, run: { verdict: "revert", step: "compare", head: "abc1234" } });
+  let e = readLedger(ctx.ledger).get("voice-run-failed-phone");
+  assert.equal(e.status, "brief_written");
+  assert.deepEqual(e.fix_run, { at: NOW.toISOString(), verdict: "revert", step: "compare", head: "abc1234" });
+  run(ctx, fakeSteps(), { now: new Date("2026-12-19T00:00:00Z") });
+  e = readLedger(ctx.ledger).get("voice-run-failed-phone");
+  assert.equal(e.fix_run.verdict, "revert");
+  const first = run(setup(), fakeSteps());
+  assert.ok(first.next.some(n => n === "Or let the loop do it, gated by scores, ending in a PR for owner approval: npm run loop:fix -- voice-run-failed-phone"));
 });
 
 test("wont_fix findings are tracked but never re-briefed", () => {

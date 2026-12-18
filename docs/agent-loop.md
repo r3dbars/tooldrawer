@@ -205,6 +205,8 @@ The report's `next` lists data-health notes first (unconfirmed delivery, stale p
 
 Each plan gives up to three local commands, each with what it covers and what it does not. A cohort on Linux or with a hardware GPU also gets a fleet command (`npm run qa:fleet -- <suite> <host>`). Some cohorts need hardware or clients the harness lacks: iOS or Safari, a real Android phone, a signed-in chat client, Windows, or a host with no simulated version. For those the plan says `not reproducible locally` and names the check in [device QA](device-qa.md) or [host acceptance](host-acceptance.md). `status` is `local` only when a flow covers the whole cohort with no manual step. Otherwise it is `partial`, `manual` or `none`. The harness is desktop Chrome with emulated viewports and simulated hosts, so a pass there is not a pass on the device.
 
+A `discovery_miss.<category>` finding has no QA flow. Its plan runs the discovery benchmark (`npm run bench:discovery -- --check --verbose`) and is `partial`, because the benchmark's queries are synthetic, not the field phrasing.
+
 ## Triage loop
 
 `npm run loop:triage` takes production data to a fix plan in one command. It runs the other loop commands as subprocesses, in order:
@@ -260,6 +262,7 @@ npm run loop:triage -- --record <findings.json>   # findings from another source
 The weekly report finds only what its windows can test. A problem seen elsewhere, such as a Sentry group or a cohort too small for the regression screen, goes in with `--record`: a file of finding records (`{findings: [...]}` or a list) that each pass `validateFinding()`. A new id starts `open`; a known one only moves its last sighting. Then `--mark` works on it like any other.
 
 For each new brief, start a fixer agent in a fresh worktree off `dev` and give it the brief. After the fix lands on `dev`, mark it fixed. Release it the usual way, with Justin's OK. Later runs move it to verified.
+For each new brief, run `npm run loop:fix -- <finding-id>` (below), or start a fixer agent by hand in a fresh worktree off `dev`. After the fix lands on `dev`, mark it fixed. Release it the usual way, with Justin's OK. Later runs move it to verified.
 
 ### Scheduling it
 
@@ -269,6 +272,47 @@ Today the loop runs only when someone starts it. A schedule would be new infrast
 - **Worker cron**: a Cloudflare cron trigger runs only steps 1 and 2 and stores labels and counts. It cannot run Git, QA or agents, so a person or agent still runs the rest locally. It adds a hosted job and its storage.
 
 Either way the runner stays the same, and outward actions (issues, pushes, releases) stay with a person.
+
+## Fixer loop
+
+`npm run loop:fix -- <finding-id>` hands one brief to a headless agent and keeps its work only when the gates pass. A kept fix becomes a pull request against `dev` for the owner to review. The loop never merges.
+
+1. **Worktree**: reads the finding's ledger entry and brief, fetches `origin/dev` (or `--base <ref>`), and creates branch `loop/fix-<finding-id>` (with `-2`, `-3` when taken) in a worktree under the loop home. A second, detached worktree at the base runs the base side of each check. Both share the checkout's `node_modules` when the lockfiles list the same packages (the package's own version may differ); otherwise they run `npm ci`. The brief goes to `dist/loop/brief.md` in the worktree, outside Git.
+2. **Agent**: `claude -p --model claude-opus-5-5` with the brief, the gates and the rules as its prompt, bounded by `--max-turns 60`, `--max-budget-usd 25` and a 40 minute timeout (`--max-turns`, `--max-budget-usd`, `--timeout-min` change them). `--agent-cmd <executable>` runs another command instead, with the prompt file in `LOOP_FIX_PROMPT`; the tests and the revert demo use it.
+3. **Commit**: the runner commits whatever the agent changed. No change is a revert. A change to the gate itself (`scripts/loop/`, `scripts/check-fast.mjs`, `scripts/check.mjs`, `.github/`, `.claude/`) is a revert.
+4. **Gates**, in order:
+   - The brief's first repro command (or `--repro "npm run ..."`) must pass on the fix. It also runs on the base, as evidence. `{port}` becomes `--port`, else `QA_PORT`, else 9116. Every step gets that `QA_PORT`.
+   - `npm run check:fast -- --base <base>` must pass on the fix. When its only failures are up to three unit test files, those files rerun once with `node --test`. A pass then counts, and the pull request names the files as flaky. Failed checks never rerun.
+   - Both sides run the score commands from a clean `dist/scores`: the discovery benchmark (`--scores` and `--scores --holdout`) plus each `--score "<command>"`. Then `score-cli compare` from the runner's own checkout, so a fix cannot change its own budgets, must say keep: nothing regressed or missing.
+   - Something must measurably improve: a score moved the better way, or the repro failed on the base.
+5. **Keep**: pushes the branch, makes sure the `needs-owner-approval` label exists, and opens a pull request against `dev` with that label. Its body holds the verdict, the gates, the scores table, the agent's summary and the brief. `--no-pr` stops before the push.
+
+| Exit | Meaning | Worktree | Pull request |
+| --- | --- | --- | --- |
+| 0 | Keep | Removed once the pull request is open; the branch stays | Opened against `dev`, waiting for the owner |
+| 1 | Revert: a gate failed, nothing changed, nothing improved or the gate files changed | Kept for inspection | None |
+| 2 | Broken: a step could not run (base, worktree, agent error or timeout, scores, compare, push, `gh`) | Kept for inspection | None |
+
+Each run appends a `fix_run` to the finding's ledger entry: verdict, step, base, head, branch, pull request number and the comparison counts. The status does not change, because a pull request is not a fix on `dev`. Logs, the settings file, the pull request body and `summary.json` go to `fix-runs/<run>/` in the loop home. Worktrees go to `worktrees/<run>/`. Base and head scores are also saved to the score store.
+
+### The fixer's permissions
+
+The runner writes a settings file for each run (`fixerSettings()` in `scripts/loop/fix.mjs`) and starts `claude` with `--permission-mode dontAsk`, `--permission-prompts none`, `--setting-sources project`, `--strict-mcp-config` and `--disable-slash-commands`. Anything not allowed is denied without a prompt, and deny rules beat allow rules. A trial run checked this: an edit in the worktree and `npm test` ran; `git push`, `curl`, a `node` network call and writes outside the worktree were denied.
+
+- **Allowed**: reading and editing inside the worktree, reading the shared `node_modules`, and Bash commands that start with the npm scripts for checks, tests, QA, benchmarks and scores, `node --test`, `node tests/`, read-only Git (`status`, `diff`, `log`, `show`, `blame`, `grep`), and read-only shell tools.
+- **Denied**: `git push`, `commit`, `checkout`, `reset`, `rebase`, `merge`, `fetch`, `remote`, `config` and other Git writes; `gh`, `curl`, `wget`, `ssh`, `npx`, `wrangler`; `npm install`, `ci` and `publish`; release, deploy, dev server, telemetry pull, fleet and connector checks; web fetch and search; subagents; edits to `.git` and to the gate files.
+- **Sandbox**: every Bash command runs in the OS sandbox. It writes only in the worktree and the temp folder, reaches only local servers, and cannot retry outside the sandbox. Worker checks that probe the model mirror (the status check in `mcp-smoke`) fail inside it, so the agent's own `check:fast` may fail there. The runner's `check:fast` runs outside the sandbox and is the gate.
+
+The runner itself commits, pushes and calls `gh`, and only after the gates pass.
+
+Known gap: the gates run the fix's own code (the repro, `check:fast` and the score commands) outside the sandbox, with the runner's network and Git credentials. The agent cannot push or reach the network during its session, but a test it writes runs unsandboxed in the gates. Run `loop:fix` only where that is acceptable, and review every pull request before merging.
+
+```sh
+npm run loop:triage -- --min-severity low          # writes briefs and ledger entries
+npm run loop:fix -- <finding-id>                   # agent, gates, then a PR on keep
+npm run loop:fix -- <finding-id> --score "npm run bench:models -- --run voice" --port 4620
+npm run loop:fix -- <finding-id> --agent-cmd ./my-agent.sh --no-pr
+```
 
 ## Rules
 
