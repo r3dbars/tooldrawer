@@ -435,7 +435,7 @@ const options = {
   device_class: ["iphone","ipad","android","computer","other"],
   direction: ["forward","backward"],
   // Compact Kokoro weights: used, cached (served from browser storage), or why the original was downloaded.
-  compact: ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory"],
+  compact: ["used", "cached", "guard", "off", "download", "hash", "decode", "size", "memory", "patch_stalled"],
   platform: ["mac", "windows", "ios", "android", "linux", "other"],
   surface: ["web", "panel"],
   edition: ["full", "focused"],
