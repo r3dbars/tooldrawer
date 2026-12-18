@@ -51,3 +51,18 @@ test("a partial browser report cannot pass the full web and panel matrix",()=>{
   assert(rows.some(r=>r.qa_surface==="web" && r.qa_case==="capture"));
   assert(!rows.some(r=>r.qa_surface==="panel" && r.qa_case==="capture"));
 });
+
+test("a skipped journey or a privacy suppression check cannot fill a tool slot", () => {
+  const skipped = spec("a","skipped",CONTROLS[0]);
+  const off = spec("b","expected",CONTROLS[1]);
+  off.title = "@voice card switch stops every report through save";
+  const failed = spec("c","unexpected",CONTROLS[2]);
+  failed.tests[0].results = [{status:"failed"}, {status:"timedOut"}];
+  const report = {specs:[skipped, off, failed]};
+  const {rows} = fullMatrix(report, report);
+  assert.equal(rows.find(r => r.qa_id === failed.id).qa_status, "failed");
+  assert.equal(rows.find(r => r.qa_id === off.id).qa_case, "off");
+  assert(rows.some(r => r.tool === "voice" && r.qa_surface === "panel" && r.qa_case === "missing"));
+  off.title = "@voice card: saves through the host with basic diagnostics, then the off switch stops them";
+  assert(!fullMatrix(report, report).rows.some(r => r.tool === "voice" && r.qa_surface === "panel" && r.qa_case === "missing"));
+});

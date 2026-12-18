@@ -19,6 +19,10 @@ Run `npm run verify:connectors -- --status` to see the latest manual result for 
 
 Use an authorized account with synthetic content. Check natural discovery before naming ToolDrawer. Test inline library, audible speech, exported WAV, copied sample transcript, privacy and a fresh chat. Record a browser handoff separately. The command checks the release before and after, saves one private manual report in `dist/connector-acceptance/`, and exits unsuccessfully for incomplete checks. These are tester observations. They cannot establish the identity of a remote client or prove which cached panel ran. Keep the deeper checks below for debugging.
 
+Before sending synthetic prompts, confirm that the MCP request, panel reports and any browser handoff will be isolated from usage analytics. A website audit link does not mark a separate chat session. If the client cannot isolate these requests, record the blocker and stop before prompting. Never change an account to bypass this check.
+
+A manual pass needs a client version, inline panels and a host save. Supply only the local path to the reopened synthetic WAV. The verifier inspects PCM format, level and clipping locally. It keeps the generated phrase, SHA-256, bytes and duration, discarding the path and pasted transcript. A browser save is a fallback. Missing file evidence leaves a run partial, including earlier reports that lacked this check. The person still checks that the saved speech matches the phrase and number.
+
 ## How to verify a build
 
 Run `npm run check` for discovery, transport, worker metadata and the SDK client. Run the following local Chrome suites using an unused port. Set `QA_MODEL_CACHE=1` if the verified public models are already cached. The [browser guide](browser-qa.md) explains the fixtures and reports.
