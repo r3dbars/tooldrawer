@@ -188,8 +188,8 @@ export function createTranscribeTool({
       if (listening) replay?.("end");
       listening = false;
     });
-    // One seek per release or key press. On the web the player moves the
-    // range itself for arrow keys, so those never reach change.
+    // One seek per release or key press. The player moves the range itself
+    // for arrow keys, so those never reach change.
     const seek = $("#tx-listen input");
     seek.addEventListener("change", () => replay?.("seek"));
     seek.addEventListener("keydown", e => {

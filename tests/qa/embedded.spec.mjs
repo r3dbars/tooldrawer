@@ -611,6 +611,24 @@ test("@mcp @transcribe @keyboard Cancel in the chat panel keeps keyboard focus f
   await expect(record).toBeFocused();
 });
 
+test("@mcp @transcribe @keyboard Grok Bot arrow keys move the chat panel recording by five seconds", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1280, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "Grok Bot");
+  release();
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans/i, { timeout: 120_000 });
+  const seek = panel.getByRole("slider", { name: "Recording position" });
+  const audio = panel.locator("#tx-original");
+  await seek.focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(seek).toHaveAttribute("aria-valuetext", "0:05 of 0:11");
+  await expect.poll(() => audio.evaluate(a => a.currentTime)).toBeCloseTo(5, 1);
+  await expect(panel.locator("#tx-listen > span")).toHaveText("0:06");
+  await page.keyboard.press("ArrowLeft");
+  await expect(seek).toHaveAttribute("aria-valuetext", "0:00 of 0:11");
+  await expect.poll(() => audio.evaluate(a => a.currentTime)).toBe(0);
+});
+
 test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
   await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
   const frame = page.frameLocator("iframe");
