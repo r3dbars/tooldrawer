@@ -1,5 +1,7 @@
-// A reader for the pinned Kokoro Q8 graph only. The caller must verify the
-// model's SHA-256 first. This is not a loader for user-supplied ONNX files.
+// A reader for pinned graphs only (Kokoro Q8, Moonshine Tiny Q8). The caller
+// must verify the model's SHA-256 first. This is not a loader for
+// user-supplied ONNX files. `full` also keeps graph input and output names,
+// If branches and whole tensor attributes, which the Kokoro graph never uses.
 const utf8 = new TextDecoder();
 const ASCII = Array.from({ length: 128 }, (_, i) => String.fromCharCode(i));
 // A stable telemetry reason (ERROR_CODES) for a file this reader cannot read.
@@ -221,7 +223,7 @@ function parseTensor(bytes, buf, baseOffset, dv, start, end, initial) {
   return tensor;
 }
 
-function parseAttr(bytes, buf, baseOffset, dv, start, end, attrs) {
+function parseAttr(bytes, buf, baseOffset, dv, start, end, attrs, full) {
   let i = start;
   let nameStart = -1,
     nameEnd = 0;
@@ -230,6 +232,8 @@ function parseAttr(bytes, buf, baseOffset, dv, start, end, attrs) {
     sEnd = 0;
   let tStart = -1,
     tEnd = 0;
+  let gStart = -1,
+    gEnd = 0;
 
   while (i < end) {
     let tag = bytes[i++];
@@ -277,6 +281,11 @@ function parseAttr(bytes, buf, baseOffset, dv, start, end, attrs) {
           tStart = fStart;
           tEnd = i;
         }
+      } else if (num === 6 && full) {
+        if (gStart === -1) {
+          gStart = fStart;
+          gEnd = i;
+        }
       }
     } else if (wire === 5) {
       if (num === 2 && f === undefined) f = dv.getFloat32(i, true);
@@ -286,7 +295,16 @@ function parseAttr(bytes, buf, baseOffset, dv, start, end, attrs) {
     }
   }
 
-  attrs[decodeStr(bytes, nameStart, nameEnd)] =
+  const name = decodeStr(bytes, nameStart, nameEnd);
+  if (full && gStart !== -1) {
+    attrs[name] = parseGraph(bytes, buf, baseOffset, dv, gStart, gEnd, true);
+    return;
+  }
+  if (full && tStart !== -1) {
+    attrs[name] = parseTensor(bytes, buf, baseOffset, dv, tStart, tEnd, null);
+    return;
+  }
+  attrs[name] =
     f !== undefined
       ? f
       : iv !== undefined
@@ -298,7 +316,7 @@ function parseAttr(bytes, buf, baseOffset, dv, start, end, attrs) {
             : parseTensor(bytes, buf, baseOffset, dv, tStart, tEnd, null).d[0];
 }
 
-function parseNode(bytes, buf, baseOffset, dv, start, end, index, last) {
+function parseNode(bytes, buf, baseOffset, dv, start, end, index, last, full) {
   let i = start;
   const inputs = [],
     outputs = [],
@@ -336,7 +354,7 @@ function parseNode(bytes, buf, baseOffset, dv, start, end, index, last) {
           opEnd = i;
         }
       } else if (num === 5) {
-        parseAttr(bytes, buf, baseOffset, dv, fStart, i, attrs);
+        parseAttr(bytes, buf, baseOffset, dv, fStart, i, attrs, full);
       }
     } else if (wire === 5) {
       i += 4;
@@ -348,7 +366,7 @@ function parseNode(bytes, buf, baseOffset, dv, start, end, index, last) {
   return { op: decodeStr(bytes, opStart, opEnd), attrs, inputs, outputs };
 }
 
-export function parseModel(bytes) {
+export function parseModel(bytes, full = false) {
   const buf = bytes.buffer;
   const baseOffset = bytes.byteOffset;
   const dv = new DataView(buf, baseOffset, bytes.byteLength);
@@ -388,11 +406,47 @@ export function parseModel(bytes) {
 
   if (graphStart === -1) throw Object.assign(TypeError("Missing Kokoro graph"), { code: "bad_format" });
 
-  // 2. Parse GraphProto initializers (field 5) and nodes (field 1)
+  return parseGraph(bytes, buf, baseOffset, dv, graphStart, graphEnd, full);
+}
+
+// The name of a graph input or output (ValueInfoProto field 1).
+function valueName(bytes, start, end) {
+  let i = start;
+  while (i < end) {
+    let tag = bytes[i++];
+    if (tag >= 128) {
+      tag = readVarintSlow(bytes, i, tag);
+      i = nextPos;
+    }
+    const wire = tag & 7;
+    if (wire === 0) {
+      while (bytes[i++] >= 128) {}
+    } else if (wire === 2) {
+      let size = bytes[i++];
+      if (size >= 128) {
+        size = readVarintSlow(bytes, i, size);
+        i = nextPos;
+      }
+      if (tag >>> 3 === 1) return decodeStr(bytes, i, i + size);
+      i += size;
+    } else if (wire === 5) {
+      i += 4;
+    } else {
+      throw formatError("Unexpected graph field");
+    }
+  }
+  return "";
+}
+
+// GraphProto initializers (field 5), nodes (field 1) and, in full mode,
+// input (11) and output (12) names.
+function parseGraph(bytes, buf, baseOffset, dv, graphStart, graphEnd, full) {
   const initial = new Map(),
     last = new Map(),
     nodes = [];
-  i = graphStart;
+  const inputs = full ? [] : undefined,
+    outputs = full ? [] : undefined;
+  let i = graphStart;
   while (i < graphEnd) {
     let tag = bytes[i++];
     if (tag >= 128) {
@@ -414,7 +468,11 @@ export function parseModel(bytes) {
       if (num === 5) {
         parseTensor(bytes, buf, baseOffset, dv, fStart, i, initial);
       } else if (num === 1) {
-        nodes.push(parseNode(bytes, buf, baseOffset, dv, fStart, i, nodes.length, last));
+        nodes.push(parseNode(bytes, buf, baseOffset, dv, fStart, i, nodes.length, last, full));
+      } else if (full && num === 11) {
+        inputs.push(valueName(bytes, fStart, i));
+      } else if (full && num === 12) {
+        outputs.push(valueName(bytes, fStart, i));
       }
     } else if (wire === 5) {
       i += 4;
@@ -422,5 +480,5 @@ export function parseModel(bytes) {
       throw formatError("Unexpected Kokoro graph field");
     }
   }
-  return { initial, nodes, last };
+  return full ? { initial, nodes, last, inputs, outputs } : { initial, nodes, last };
 }

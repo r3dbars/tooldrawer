@@ -5,6 +5,9 @@ import { phonemes, groups } from "./english.js";
 import { packVoice } from "../voice-pcm.js";
 import lock from "../model-files.json" with { type: "json" };
 import { isAbort, loadRecorder, recordError, setTelemetrySink, tagError, withCode } from "./telemetry.js";
+import { compressedModel, downloadModel, mirrorSpec, verifiedAsset } from "./fetch.js";
+
+export { compressedModel, downloadModel };
 
 const files = lock["Kokoro-82M-v1.0-ONNX"].files;
 const utf8 = new TextDecoder();
@@ -19,83 +22,8 @@ const LEXICON_OPTIONS = {
 
 function assetSpec(name) {
   let spec = assetSpecs.get(name);
-  if (spec) return spec;
-  const file = files[name];
-  const hex = file.sha256;
-  let bin = "";
-  for (let i = 0; i < hex.length; i += 2) {
-    bin += String.fromCharCode(parseInt(hex.slice(i, i + 2), 16));
-  }
-  spec = {
-    url: "https://models.tooldrawer.app/v1/" + hex + ".bin",
-    options: {
-      integrity: "sha256-" + btoa(bin),
-      credentials: "omit",
-    },
-    bytes: file.bytes,
-  };
-  assetSpecs.set(name, spec);
+  if (!spec) assetSpecs.set(name, spec = mirrorSpec(files[name]));
   return spec;
-}
-
-// Native fetch integrity also works in opaque workers with no SubtleCrypto.
-// No script, voiceover text or audio is sent to the model or dictionary host.
-// Native fetch integrity can buffer the entire response before exposing a
-// reader. Where Web Crypto is available, verify before parsing instead.
-// `load` is an optional loadRecorder for telemetry. It never changes the transfer.
-export async function downloadModel(spec, signal, progress, load) {
-  const response = await fetch(spec.url, {
-    credentials:"omit", referrerPolicy:"no-referrer", signal, cache:spec.options.cache,
-  });
-  if (!response.ok || !response.body)
-    throw withCode(Error("Model download failed"), response.ok ? "not_supported" : undefined, response.status);
-  const reader = response.body.getReader();
-  const bytes = new Uint8Array(spec.bytes);
-  let offset = 0, reported = 0;
-  for (;;) {
-    const {value, done} = await reader.read();
-    if (done) break;
-    if (offset + value.length > bytes.length) {
-      await reader.cancel();
-      throw withCode(Error("Model download too large"), "size_mismatch");
-    }
-    bytes.set(value, offset);
-    offset += value.length;
-    if (offset - reported >= 500000 || offset === bytes.length) {
-      progress({mb:offset / 1e6});
-      reported = offset;
-    }
-  }
-  if (offset !== bytes.length) throw withCode(Error("Model download incomplete"), "truncated");
-  load?.mark("fetch_done", {bytes_mb:offset / 1e6, status:response.status, transfer:"stream"});
-  const hashed = performance.now();
-  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-  if ("sha256-" + btoa(String.fromCharCode(...hash)) !== spec.options.integrity)
-    throw tagError(withCode(Error("Model download integrity mismatch"), "hash_mismatch"), "model_verify");
-  load?.mark("verify_done", {}, performance.now() - hashed);
-  return bytes;
-}
-
-// HTTP decoding precedes native integrity verification. Pin both representations
-// to the same original ONNX bytes, even in cards without Web Crypto.
-export async function compressedModel(spec, signal, progress, load) {
-  const read = async url => {
-    // The opaque card may have only the browser HTTP cache. The gzip URL
-    // includes its digest and native SRI still verifies the decoded model.
-    const cache = url !== spec.url ? "force-cache" : "no-store";
-    const request = {...spec, url, options:{...spec.options, cache}};
-    if (progress && signal && globalThis.crypto?.subtle) return downloadModel(request, signal, progress, load);
-    progress?.({phase:"buffered-download", compressed:url !== spec.url});
-    return verifiedAsset(request, signal, load);
-  };
-  try {
-    return await read(spec.url + ".gz");
-  } catch (error) {
-    signal?.throwIfAborted();
-    // The uncompressed copy still loads. Keep why the compressed one did not.
-    recordError("model_fetch", error, "kokoro", {fallback:true, transfer:"gzip"});
-    return read(spec.url);
-  }
 }
 
 // Fixed asset labels for telemetry. Voice files are one label, never a name.
@@ -141,17 +69,6 @@ async function loadAsset(name, spec, signal, progress, load) {
     progress({phase:"buffered-download"});
   }
   return verifiedAsset(spec, signal, load);
-}
-
-// Native fetch integrity verifies inside fetch, so there is no separate
-// verify stage here. An integrity failure looks like a network error.
-async function verifiedAsset(spec, signal, load) {
-  const response = await fetch(spec.url, signal ? {...spec.options, signal, referrerPolicy:"no-referrer"} : spec.options);
-  if (!response.ok) throw withCode(Error("Model download failed"), undefined, response.status);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.length !== spec.bytes) throw withCode(Error("Model download incomplete"), "truncated");
-  load?.mark("fetch_done", {bytes_mb:bytes.length / 1e6, status:response.status, transfer:"native"});
-  return bytes;
 }
 
 // CMUdict data via cmu-pronouncing-dictionary (ISC). Read only the JSON object.

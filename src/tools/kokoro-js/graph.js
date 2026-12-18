@@ -2511,3 +2511,7 @@ function* evaluateGraph(graph, ids, style, inspect, cooperative) {
   }
   return waveform;
 }
+
+// Shared with the Moonshine runner (src/tools/moonshine-js/graph.js), which
+// reuses these kernels for the ops whose ONNX semantics they already cover.
+export { runCode, OP_CODE };
