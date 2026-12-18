@@ -1,3 +1,4 @@
+import { measure } from "./core/diagnostics.mjs";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
@@ -371,6 +372,14 @@ function formatHumanList() {
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {
+  const first = String(argv?.[0] ?? "").toLowerCase();
+  const tool = LOCAL_TOOLS.find(t => t.cliName === (COMMAND_ALIASES.get(first) ?? first));
+  const skip = !tool || argv.some(x => ["--help","-h","--offline"].includes(x));
+  const run = () => executeCli(argv, io);
+  return skip ? run() : measure(tool.cliName, VERSION, null, false, run);
+}
+
+async function executeCli(argv, io) {
   const stdin = io.stdin ?? process.stdin;
   const stdout = io.stdout ?? process.stdout;
   const stderr = io.stderr ?? process.stderr;

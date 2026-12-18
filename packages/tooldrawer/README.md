@@ -2,7 +2,7 @@
 
 **Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents.**
 
-Run six everyday media and document tools directly on your machine—no accounts, no cloud keys, and no file uploads:
+Run seven everyday media and document tools directly on your machine—no accounts, no cloud keys, and no file uploads:
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -14,7 +14,7 @@ Run six everyday media and document tools directly on your machine—no accounts
 | `redact` | `redact` | Tesseract 4 English + PII matcher | ~3 MB (0 MB for plain text) |
 | `youtube` | `youtube_transcript` | Public YouTube captions + local parser | 0 MB |
 
-Requires Node.js >= 20. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `flac`, `mp4`) use system `ffmpeg` when installed; WAV files work natively with zero extra dependencies.
+Requires Node.js >= 20.9. Non-WAV audio formats (`mp3`, `m4a`, `ogg`, `webm`, `flac`, `mp4`) use system `ffmpeg` when installed; WAV files work natively with zero extra dependencies.
 
 ---
 
@@ -164,3 +164,15 @@ const transcript = await transcribe({ inputPath: audio.path, format: "text" });
 ## License
 
 MIT — [tooldrawer.app](https://tooldrawer.app)
+
+### Optional usage reports
+
+Reporting is off by default. Set `TOOLDRAWER_DIAGNOSTICS=1` for the CLI or
+the local MCP server to send one anonymous summary per tool attempt to
+https://tooldrawer.app/api/local-events. Remove the setting to stop.
+`--offline`, MCP offline requests and `DO_NOT_TRACK=1` suppress reporting.
+Reports include the command, CLI or MCP, recognized MCP client family, OS,
+package version, success, elapsed time, asset cache hits, network attempts,
+downloaded bytes and download time. They exclude arguments, file names,
+contents, output, raw client names and persistent identifiers. The endpoint
+receives the network address as part of the connection. Counts measure runs.

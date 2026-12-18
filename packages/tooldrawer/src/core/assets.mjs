@@ -1,3 +1,4 @@
+import { assetLookup, download } from "./diagnostics.mjs";
 import { statSync } from "node:fs";
 import { lstat, readdir, readFile, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -73,7 +74,8 @@ function isGzipBuffer(buf) {
   return buf.length >= 2 && buf[0] === 0x1f && buf[1] === 0x8b;
 }
 
-async function downloadBuffer(
+function downloadBuffer(...args) { return download(downloadBufferImpl, args); }
+async function downloadBufferImpl(
   url,
   { expectedTotal = 0, modelKey, fileName, onProgress, signal, headers } = {},
 ) {
@@ -178,7 +180,8 @@ async function downloadBuffer(
   }
 }
 
-export async function fetchAsset(
+export function fetchAsset(...args) { return assetLookup(fetchAssetImpl, args); }
+async function fetchAssetImpl(
   modelKey,
   fileName,
   { preferCompact = false, offline = false, onProgress, signal } = {},
@@ -365,7 +368,8 @@ async function downloadAsset(file, modelKey, fileName, cacheDir, preferCompact, 
   );
 }
 
-export async function ensureTesseractLangDir({ offline = false, onProgress, signal } = {}) {
+export function ensureTesseractLangDir(...args) { return assetLookup(ensureTesseractLangDirImpl, args); }
+async function ensureTesseractLangDirImpl({ offline = false, onProgress, signal } = {}) {
   signal?.throwIfAborted();
   const tesseract = manifest.tesseract;
   const fileName = "eng.traineddata.gz";
