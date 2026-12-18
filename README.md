@@ -116,7 +116,11 @@ Each live tool has a guide in `src/guides.js`. The Worker renders it before Java
 
 ### Listings
 
-ToolDrawer is not yet listed in the official MCP Registry, the Claude Connectors Directory or the ChatGPT plugin directory. `server.json` is the registry manifest, published by the manual **Publish ToolDrawer to the MCP Registry** workflow after a release. Current status, listing copy and the steps for each directory are in [distribution](docs/distribution.md) and [directory submission](docs/connector-submission.md).
+[![ToolDrawer MCP server](https://glama.ai/mcp/servers/r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/servers/r3dbars/tooldrawer)
+
+On [ToolDrawer's Glama page](https://glama.ai/mcp/servers/r3dbars/tooldrawer) you can browse the server's tools, check its quality score and try it online with the [MCP Inspector](https://glama.ai/mcp/inspector) before installing anything.
+
+The official MCP Registry lists ToolDrawer as `io.github.r3dbars/tooldrawer`. It is not yet in the Claude Connectors Directory or the ChatGPT plugin directory. `server.json` is the registry manifest, published by the manual **Publish ToolDrawer to the MCP Registry** workflow after a release. Current status, listing copy and the steps for each directory are in [distribution](docs/distribution.md) and [directory submission](docs/connector-submission.md).
 
 ## Privacy Policy
 
