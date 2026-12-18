@@ -1,7 +1,7 @@
 // Offline PostHog payloads. This script does not read credentials or write to a project.
 // scripts/posthog-publish.mjs validates and saves them.
 import { pathToFileURL } from "node:url";
-import { ADOPTION_FILTERS } from "./posthog-scope.mjs";
+import { ADOPTION_FILTERS, PARKED_DETAILED, park } from "./posthog-scope.mjs";
 const filter = (key, value, operator = "exact") => ({ type: "event", key, value, operator });
 
 function tile(name, description, event, property, filters = [], aggregate = {}) {
@@ -32,8 +32,8 @@ export const dashboard = {
 };
 export const insights = [
   ...[["voice", "Text to Speech"], ["transcribe", "Speech to Text"], ["clean-audio", "Audio Enhancer"]]
-    .map(([id, title]) => tile(title + " controls", "Opted-in control actions, including repeat taps. Compare with run outcomes and export confirmations.",
-      "audio_control", "action", [filter("tool", id)])),
+    .map(([id, title]) => park(tile(title + " controls", "Opted-in control actions, including repeat taps. Compare with run outcomes and export confirmations.",
+      "audio_control", "action", [filter("tool", id)]), PARKED_DETAILED)),
   tile("Starts by tool", "Includes examples and individual workflow steps.", "run_started", "tool"),
   tile("Where work starts", "Website and embedded panel starts, including samples.", "run_started", "surface"),
   tile(
@@ -72,13 +72,14 @@ export const insights = [
     "fallback",
     [filter("tool", "voice")],
   ),
+  // audio_s is basic; processed_s is detailed only, so a sum of it stayed empty in production.
   tile(
     "Transcription seconds",
-    "Completed audio chunks including samples and partial jobs. Caption imports add no inference time.",
+    "Source audio seconds on finished Speech to Text runs, by surface, from basic reports. Includes samples and failed runs. Caption imports carry no audio seconds.",
     "run_finished",
     "surface",
     [filter("tool", "transcribe")],
-    { math: "sum", math_property: "processed_s" },
+    { math: "sum", math_property: "audio_s" },
   ),
   tile(
     "Export steps",
@@ -86,13 +87,13 @@ export const insights = [
     "export",
     "action",
   ),
-  tile(
+  park(tile(
     "Website actions",
     "Selected controls only. Search text and clipboard contents stay local.",
     "action_taken",
     "action",
     [filter("surface", "web")],
-  ),
+  ), PARKED_DETAILED),
   // Diagnostics. The detailed tables are in scripts/app-health.mjs.
   tile("Errors by stage", "Every reported error, including basic card diagnostics. Stage is where it failed.", "error", "action"),
   tile("Error reasons", "Fixed error codes. Unknown means the error matched no known pattern.", "error", "err_code"),
@@ -107,7 +108,7 @@ export const insights = [
     filter("action", "^handshake_", "regex"),
   ]),
   tile("Panel mode", "Restricted, full or standalone, as each panel reports it.", "panel", "mode", [filter("action", "mode")]),
-  tile("Controls used", "Opted-in detailed reports only. A drag or editing session counts once.", "control", "action"),
+  park(tile("Controls used", "Opted-in detailed reports only. A drag or editing session counts once.", "control", "action"), PARKED_DETAILED),
   // Time to first value (basic, on by default) and Text to Speech start and continuity.
   ...ttfvTiles(),
 ];
@@ -130,6 +131,8 @@ function ttfvTiles() {
     "run_finished", "gaps", [filter("tool", "voice"), filter("gaps", "is_set", "is_set")]));
   out.push(tile("Text to Speech longest gap p90 by client", "Streamed runs only. Longest single gap, milliseconds.",
     "run_finished", "host_app", [filter("tool", "voice"), filter("gaps", "is_set", "is_set")], { math: "p90", math_property: "gap_max_ms" }));
+  // A flat 0 here is data: streamed runs arrived and none had a gap.
+  out.at(-1).description += " 0 means the streamed runs had no gap.";
   return out;
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
