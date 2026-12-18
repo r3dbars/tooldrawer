@@ -46,7 +46,7 @@ export const GENERATED = {
 
 const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];
 // Fixture sets scored by tests/discovery-bench.mjs (DISCOVERY_SETS there holds their thresholds).
-export const DISCOVERY_SET_NAMES = ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial"];
+export const DISCOVERY_SET_NAMES = ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2"];
 
 // Checks beyond `node --test`. A check runs when a changed file is under one of `paths`, or when
 // a changed file is reachable from one of `roots` (only directly when `shallow`).

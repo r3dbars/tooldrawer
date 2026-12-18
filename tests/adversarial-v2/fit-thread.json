@@ -1,0 +1,12 @@
+[
+  "trim long chat for context",
+  "user has ./support_thread_export.txt with 900 messages and wants only the ones relevant to the billing bug, short enough to paste into a fresh AI chat",
+  "pick the important parts of a huge conversation so I can continue it somewhere else without hitting the limit",
+  "rank conversation messages by relevance offline, no upload, chat log is private",
+  "from this long project chat, keep the messages about the launch date under 8000 characters and let me hand them to a new assistant session",
+  "select relevent mesages from a long thread for a new chat",
+  "context window budget: retrieve top-k messages from a conversation history for a given question to seed a new session prompt",
+  "condense chat history to what matters for my next question",
+  "free local way to fit the key parts of ./team_chat_march.md into a character limit for handoff",
+  "which messages in this long email thread matter for the question about the refund policy, keep it under 4000 chars"
+]

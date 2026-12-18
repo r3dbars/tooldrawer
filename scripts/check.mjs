@@ -12,7 +12,7 @@ run("node", "scripts/add-model.mjs", "--check");
 run("node", "scripts/sync-cli-shared.mjs", "--check");
 run("node", "scripts/build-search-model.mjs", "--check");
 // Same sets as DISCOVERY_SET_NAMES in scripts/check-fast.mjs.
-for (const set of ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial"])
+for (const set of ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2"])
   run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--scores", "--set", set);
 run("node", "tests/metrics-smoke.mjs");
 run("wrangler", "deploy", "--dry-run");

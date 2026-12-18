@@ -21,6 +21,10 @@ export const DISCOVERY_SETS = {
   // A second training set: exact duplicates of other sets removed, so 5 to 10 per tool.
   "dev-2": { top1: 0.9, top3: 0.95, minPerTool: 5 },
   "dev-3": { top1: 0.9, top3: 0.95, minPerTool: 5 },
+  // Second sealed round, written after the first sealed sets were scored. Exact
+  // duplicates of training phrases dropped, so 5 to 10 per tool.
+  "holdout-v3": { top1: 0.9, top3: 0.95, minPerTool: 5 },
+  "adversarial-v2": { top1: 0.9, top3: 0.95, minPerTool: 5 },
   adversarial: { top1: 0.9, top3: 0.95 },
 };
 
