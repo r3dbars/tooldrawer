@@ -20,9 +20,35 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
   const copy = modal.locator('[data-copy="mcp"]');
   const press = key => page.keyboard.press(key);
 
+  // Focused tools such as Speech to Text hide All tools, so step over it only where it shows.
+  const allTools = page.locator("#allToolsLink");
+  const tabToSwitcher = async () => {
+    await press("Tab");
+    if (await allTools.isVisible()) {
+      await expect(allTools).toBeFocused();
+      await press("Tab");
+    }
+    await expect(switcher).toBeFocused();
+  };
+  const shiftTabToAdd = async () => {
+    await press("Shift+Tab");
+    if (await allTools.isVisible()) {
+      await expect(allTools).toBeFocused();
+      await press("Shift+Tab");
+    }
+    await expect(add).toBeFocused();
+  };
+
   await expect(add).toBeVisible();
-  await press("Tab"); // Home
-  await press("Tab"); // Docs
+  await press("Tab");
+  await expect(page.locator("#td-skip")).toBeFocused();
+  await press("Tab");
+  await expect(page.locator("#topbar .tb-brand")).toBeFocused();
+  await press("Tab");
+  await expect(page.locator("#td-actions")).toBeFocused();
+  await press("Tab");
+  await expect(page.locator("#topbar .tb-link")).toHaveText("Docs");
+  await expect(page.locator("#topbar .tb-link")).toBeFocused();
   await press("Tab");
   await expect(add).toBeFocused();
 
@@ -35,9 +61,7 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
 
   for (const tool of ["transcribe", "upscale"]) {
     await test.step("Switch to " + tool + " and open Add to chat", async () => {
-      await press("Tab"); // All tools
-      await press("Tab");
-      await expect(switcher).toBeFocused();
+      await tabToSwitcher();
       await press("Enter");
       await expect(switcher).toHaveAttribute("aria-expanded", "true");
       await expect(search).toBeFocused();
@@ -54,9 +78,7 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
       await expect(switcher).toHaveAttribute("aria-expanded", "false");
       await expect(switcher).toBeFocused();
 
-      await press("Shift+Tab");
-      await press("Shift+Tab");
-      await expect(add).toBeFocused();
+      await shiftTabToAdd();
       await press("Space");
       await expect(copy).toBeFocused();
       await press("Shift+Tab");
@@ -69,7 +91,9 @@ test("@desktop @keyboard drawer and Add to chat trap and restore focus across to
       await press("Enter");
       await expect(modal.locator("#cliList")).toBeVisible();
       await close.focus();
-      await checkWrap(page, close, modal.locator("#cliList button").last());
+      await expect(modal.locator("#cliList button").last()).toBeVisible();
+      // The open Terminal commands section ends the dialog, so focus wraps from its last control.
+      await checkWrap(page, close, modal.locator("details[open]").locator("a[href], button").last());
       await advanced.press("Enter");
       await close.focus();
       await press("Control+k");

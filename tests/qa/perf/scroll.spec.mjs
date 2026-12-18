@@ -22,9 +22,14 @@ test("@mobile the very first swipe carries through the title into the tour", asy
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(80);
   await expect(page.locator(".mast .skip")).toBeVisible();
   await expect(page.locator(".mast .home-mark")).toBeHidden();
-  await page.locator(".mast .skip").click();
+  // The drawer art paints once the tour reaches it.
+  await page.locator(".drawer-art").scrollIntoViewIfNeeded();
   await expect(art).toHaveAttribute("data-painted", "");
   await expect(page.locator(".drawer-art").getByRole("button")).toHaveCount(4);
+  // Skip leaves the tour for the scrolling homepage's drawer (tour-exit.spec.mjs covers the details).
+  await page.locator(".mast .skip").click();
+  await page.waitForURL(url => url.pathname === "/" && url.hash === "#drawer" && !url.searchParams.has("tour"));
+  await expect(page.locator("#drawer")).toBeInViewport();
 });
 
 test("@mobile the tour has stable spacing as browser controls move", async ({ page }) => {

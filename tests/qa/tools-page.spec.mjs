@@ -15,10 +15,18 @@ test("@site @mobile all tools is reachable after the demos, from the homepage an
   await expect(page.locator("#drawerBrowse")).toHaveAttribute("href", "/tools");
   await page.keyboard.press("Escape");
   await page.setViewportSize({width: 1280, height: 900});
+  // Speech to Text keeps its desktop header to the job, so All tools is in the switcher there.
+  await expect(page.locator("#allToolsLink")).toBeHidden();
+  await page.locator("#toolSwitch").click();
+  await page.locator("#drawerBrowse").click();
+  await expect(page).toHaveURL("/tools");
+  await page.locator('a[href="/voice"]').click();
+  await expect(page.getByRole("main")).toHaveAttribute("data-panel", "voice");
   await page.locator("#allToolsLink").click();
   await expect(page).toHaveURL("/tools");
   await page.getByRole("link", {name:"ToolDrawer home"}).click();
-  await page.getByRole("link", {name:"All tools", exact:true}).click();
+  // On the desktop homepage, All tools is a chapter of the story; the header's Tools link opens the directory.
+  await page.locator('a[data-td-control="atelier.nav_tools"]').click();
   await expect(page).toHaveURL("/tools");
 });
 

@@ -34,18 +34,36 @@ async function checkDialog(page, dialog, first, opener) {
   await expect(opener).toBeFocused();
 }
 
-for (const [path, ready] of [["/", "#toolSearch"], ["/voice", "#v-playBtn"]]) {
-  test(`@design @motion ${path} stays still and supports keyboard setup with reduced motion`, async ({ page }) => {
-    await page.goto(path);
-    await expect(page.locator(ready)).toBeVisible();
-    await expectStillPage(page);
+test("@design @motion / stays still and supports keyboard setup with reduced motion", async ({ page }) => {
+  // The homepage sets up in place: Add to your AI jumps to the setup section
+  // instead of opening a dialog.
+  await page.goto("/");
+  const opener = page.locator("header.top").getByRole("link", { name: "Add to your AI" });
+  await expect(opener).toBeVisible();
+  await expectStillPage(page);
 
-    const opener = page.locator("[data-open-add]:visible").first();
-    await opener.press("Enter");
-    const dialog = page.getByRole("dialog", { name: path === "/" ? "Where do you chat?" : /Add ToolDrawer/i });
-    await checkDialog(page, dialog, dialog.getByRole("button", { name: "Close", exact: true }), opener);
-  });
-}
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#add$/);
+  const chatgpt = page.getByRole("link", { name: "Add to ChatGPT", exact: true });
+  await expect(page.locator("#add")).toBeInViewport();
+  await expect(chatgpt).toBeInViewport();
+  await expectStillPage(page);
+  // Tab continues from the setup section, not from the header.
+  await page.keyboard.press("Tab");
+  await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest("#add"))).toBe(true);
+});
+
+test("@design @motion /voice stays still and supports keyboard setup with reduced motion", async ({ page }) => {
+  await page.goto("/voice");
+  await expect(page.locator("#v-playBtn")).toBeVisible();
+  await expectStillPage(page);
+
+  const opener = page.locator("[data-open-add]:visible").first();
+  await opener.press("Enter");
+  const dialog = page.getByRole("dialog", { name: /Add ToolDrawer/i });
+  await checkDialog(page, dialog, dialog.getByRole("button", { name: "Close", exact: true }), opener);
+});
 
 test("@design @motion Voice drawer keeps keyboard focus with reduced motion", async ({ page }) => {
   await page.goto("/voice");

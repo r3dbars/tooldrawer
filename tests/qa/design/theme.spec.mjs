@@ -61,15 +61,25 @@ async function expectContrast(locator, minimum) {
   expect(contrast, String(locator)).toBeGreaterThanOrEqual(minimum);
 }
 
-test("@design Add to your AI uses bright orange and honors increased contrast", async ({ page }) => {
-  for (const [url, selector] of [["/#connect", "#connect .primary"], ["/#drawer", ".action-track .btn"], ["/voice", "#topbar .add-btn"]]) {
+test("@design Add to your AI is a high-contrast ink key and honors increased contrast and dark mode", async ({ page }) => {
+  // The site moved from orange to the quiet ink palette: the key is the
+  // page's text color with the page's surface color for its label.
+  for (const [url, selector, ink, face] of [
+    ["/", 'header.top a.btn-primary[href="#add"]', "rgb(10, 10, 11)", "rgb(238, 238, 240)"],
+    ["/?tour=1#connect", "#connect .primary", "rgb(255, 255, 255)", "rgb(39, 39, 41)"],
+    ["/voice", "#topbar .add-btn", "rgb(255, 255, 255)", "rgb(41, 41, 44)"],
+  ]) {
+    await page.emulateMedia({ colorScheme: "light", contrast: "no-preference" });
     await page.goto(url);
     const button = page.locator(selector);
-    await expect(button).toHaveCSS("color", "rgb(255, 255, 255)");
-    await expect(button).toHaveCSS("background-color", "rgb(255, 99, 43)");
+    await expect(button).toHaveText("Add to your AI");
+    await expect(button).toHaveCSS("color", ink);
+    await expect(button).toHaveCSS("background-color", face);
+    await expectContrast(button, 4.5);
     await page.emulateMedia({ contrast: "more" });
     await expectContrast(button, 4.5);
-    await page.emulateMedia({ contrast: "no-preference" });
+    await page.emulateMedia({ colorScheme: "dark", contrast: "no-preference" });
+    await expectContrast(button, 4.5);
   }
 });
 
@@ -179,21 +189,25 @@ test("@voice @mcp a host script survives auditioning another voice on a phone", 
   expect(await panel.locator("body").evaluate(el => el.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("@site-art the site pairs the violet wordmark and controls with a white Play label", async ({ page }) => {
+test("@site-art the site pairs the ink wordmark and controls with a white Play label", async ({ page }) => {
   await page.goto("/voice");
+  // Shared speech controls: an ink Play key with a white label, quiet ink
+  // controls around it and a gold accent on the wordmark.
   const play = page.locator("#v-playBtn .cap");
   await expect(play).toHaveCSS("color", "rgb(255, 255, 255)");
-  await expect(play).toHaveCSS("background-color", "rgb(255, 84, 40)");
-  await expect(play).toHaveCSS("font-size", "20px");
-  await expectContrast(play, 3);
-  for (const selector of ["#toolSwitch", "#v-speed", "#sound", "#v-voiceMeta"]) {
-    await expect(page.locator(selector)).toHaveCSS("color", "rgb(84, 33, 226)");
+  await expect(play).toHaveCSS("background-color", "rgb(23, 23, 23)");
+  await expect(play).toHaveCSS("font-size", "18px");
+  await expectContrast(play, 4.5);
+  for (const selector of ["#toolSwitch", "#sound", "#v-voiceMeta"]) {
+    await expect(page.locator(selector)).toHaveCSS("color", "rgb(41, 41, 44)");
   }
+  await expect(page.locator("#v-speed")).toHaveCSS("color", "rgb(23, 23, 23)");
   await page.evaluate(() => document.fonts.ready);
   const lines = await page.locator("#toolSwitchName").evaluate(el => el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight));
   expect(lines).toBeCloseTo(1, 1);
-  const logo = await page.locator(".tb-brand").evaluate(el => decodeURIComponent(getComputedStyle(el).backgroundImage));
-  expect(logo).toContain("#5421e2");
+  const brand = page.locator(".tb-brand");
+  await expect(brand).toHaveCSS("color", "rgb(41, 41, 44)");
+  await expect(brand.locator("svg rect[fill]")).toHaveCSS("fill", "rgb(243, 196, 67)");
   await page.emulateMedia({ contrast: "more" });
   await expectContrast(play, 4.5);
 });

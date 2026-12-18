@@ -18,10 +18,12 @@ test("@desktop @keyboard arrows keep search focused and Enter opens the highligh
   await expect(image).toHaveAttribute("src", "/art/flat/voice.svg");
   await expect.poll(() => image.evaluate(el => el.naturalWidth)).toBe(180);
   const selected = drawer.locator("button[data-tool].kb");
+  // The shared site search ranks a title that starts with the query first, as
+  // the homepage and /tools do: "Speech to Text" before "Text to Speech".
   await search.fill("speech");
-  await expect(selected).toHaveAttribute("data-tool", "voice");
+  await expect(selected).toHaveAttribute("data-tool", "transcribe");
 
-  for (const [key, tool] of [["ArrowDown", "transcribe"], ["ArrowUp", "voice"], ["ArrowDown", "transcribe"]]) {
+  for (const [key, tool] of [["ArrowDown", "voice"], ["ArrowUp", "transcribe"], ["ArrowUp", "transcribe"], ["ArrowDown", "voice"], ["ArrowUp", "transcribe"]]) {
     await page.keyboard.press(key);
     await expect(selected).toHaveAttribute("data-tool", tool);
     await expect(drawer.locator('button[data-tool][tabindex="0"]')).toHaveCount(1);

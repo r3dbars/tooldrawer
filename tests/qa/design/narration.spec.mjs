@@ -1,16 +1,26 @@
 import { test, expect } from "../fixture.mjs";
 
 test("@voice switching to document and back keeps both drafts", async ({ page }) => {
+  // The website shows five apps, so it has no Script and Document toggle.
+  // Switch with the tool switcher, as a visitor would.
+  const switchTo = async (query, path) => {
+    await page.locator("#toolSwitch").click();
+    const search = page.getByRole("dialog", { name: "Tool drawer" }).getByRole("searchbox");
+    await search.fill(query);
+    await expect(page.locator("#toolDrawer button.dr-item.kb")).toHaveAttribute("data-tool", path);
+    await search.press("Enter");
+    await expect(page).toHaveURL(new RegExp("/" + path + "$"));
+  };
   await page.goto("/voice");
+  await expect(page.locator("#voiceModes")).toBeHidden();
   await page.locator("#v-editBtn").click();
   await page.locator("#v-editor").fill("Here is my script.");
-  await page.locator("#voiceModes [data-voice-mode=audiobook]").click();
-  await expect(page).toHaveURL(/\/audiobook$/);
+  await switchTo("audiobook", "audiobook");
   const article = page.getByLabel("Or paste an article to narrate…");
   await article.fill("Chapter one. A different draft.");
   await page.getByRole("button", { name: "Set up chapters" }).click();
   await expect(page.getByLabel("Narrator", { exact: true }).locator("option")).toHaveCount(8);
-  await page.locator("#voiceModes [data-voice-mode=voice]").click();
+  await switchTo("text to speech", "voice");
   await expect(page.locator("#v-reader")).toHaveText("Here is my script.");
   await page.goBack();
   await expect(page.getByLabel("Book text")).toHaveValue("Chapter one. A different draft.");

@@ -59,15 +59,19 @@ test("@mobile @iphone Duo preserves edits, selection and active playback through
   expect(await editor.evaluate(el => el.value.slice(el.selectionStart, el.selectionEnd))).toBe("tiny radio");
   await page.locator("#v-editBtn").tap();
   await expect(page.locator("#v-reader")).toHaveText(text);
-  await page.locator("#v-playBtn").tap();
-  await page.waitForFunction(() => !player.paused && player.src.startsWith("blob:") && player.currentTime > 0.1,
-    null, { timeout: 120000 });
-  const src = await page.evaluate(() => player.src);
+  // New speech streams through Web Audio while it renders, so follow the
+  // shared playhead on the waveform rather than the media element.
+  const playKey = page.locator("#v-playBtn");
+  const position = () => page.locator("#v-wave").evaluate(c => Number(c.getAttribute("aria-valuenow")));
+  await playKey.tap();
+  await expect(playKey).toHaveAccessibleName("Pause", { timeout: 120000 });
+  await expect.poll(position, { timeout: 120000 }).toBeGreaterThan(0.1);
   for (const size of [cover, inner, cover]) {
-    const time = await page.evaluate(() => player.currentTime);
+    const time = await position();
     await page.setViewportSize(size);
-    await page.waitForFunction(t => !player.paused && player.currentTime > t + 0.1, time, { timeout: 3000 });
-    expect(await page.evaluate(() => player.src)).toBe(src);
+    // Still the same take, still moving forward: a restart would drop back to 0.
+    await expect.poll(position, { timeout: 3000, intervals: [50] }).toBeGreaterThan(time + 0.1);
+    await expect(playKey).toHaveAccessibleName("Pause");
     await expect(page.locator("#v-voiceMeta")).toContainText("Adam");
     const stage = await page.locator(".stage").boundingBox();
     const deck = await page.locator(".deck").boundingBox();
