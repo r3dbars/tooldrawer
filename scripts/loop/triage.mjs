@@ -3,6 +3,7 @@
 //   npm run loop:triage [-- --min-severity high|medium|low] [--json] [--demo]
 //   npm run loop:triage -- --mark <finding-id> fixed --commit <sha>
 //   npm run loop:triage -- --mark <finding-id> wont_fix
+//   npm run loop:triage -- --exports <dir> [--out <dir>] [--release-repo <git dir>]
 //
 // Pull → find → repro → brief → remember. Each step is one of the agreed commands, run as a
 // subprocess. A step that is not in this checkout yet is reported as "unavailable", never skipped
@@ -281,8 +282,10 @@ const readJson = file => JSON.parse(readFileSync(file, "utf8"));
 
 // steps: { available: {pull, pullDataset, find, repro, score}, pull(ds, out), find(cur, base, out), repro(file) }
 // Each run returns { status, stdout, stderr }. Dependencies are injected so tests need no network.
+// pull: false reads exports already in telemetryDir (agent-current.json, agent-baseline.json, and the
+// diagnostics pair when both are there) instead of pulling them.
 export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "dist/telemetry", minSeverity = "high",
-  now = new Date(), releaseOf = gitReleaseOf, settleDays = 7 } = {}) {
+  now = new Date(), releaseOf = gitReleaseOf, settleDays = 7, pull = true } = {}) {
   if (!SEVERITIES.includes(minSeverity)) throw Error("--min-severity must be one of " + SEVERITIES.join(", "));
   const log = [];
   const step = (name, state, detail) => log.push({ step: name, state, ...(detail && { detail }) });
@@ -294,6 +297,11 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   mkdirSync(telemetryDir, { recursive: true });
   mkdirSync(out, { recursive: true });
   for (const ds of ["agent-current", "agent-baseline"]) {
+    if (!pull) {
+      if (existsSync(file(ds))) { step("pull:" + ds, "skipped", "using existing " + file(ds)); continue; }
+      step("pull:" + ds, "failed", file(ds) + " is missing");
+      return broken("No export at " + file(ds) + ".");
+    }
     if (!steps.available.pull()) {
       if (existsSync(file(ds))) { step("pull:" + ds, "unavailable", "telemetry:pull is not in this checkout; using existing " + file(ds)); continue; }
       step("pull:" + ds, "unavailable", "telemetry:pull is not in this checkout and " + file(ds) + " is missing");
@@ -306,6 +314,10 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   }
   const pulledDiagnostics = [];
   for (const ds of ["diagnostics-current", "diagnostics-baseline"]) {
+    if (!pull) {
+      if (existsSync(file(ds))) { step("pull:" + ds, "skipped", "using existing " + file(ds)); pulledDiagnostics.push(file(ds)); }
+      continue;
+    }
     if (!steps.available.pull() || !steps.available.pullDataset(ds)) { step("pull:" + ds, "unavailable", "dataset not offered"); continue; }
     const r = steps.pull(ds, file(ds), ["--allow-empty"]);
     step("pull:" + ds, r.status === 0 ? "ok" : "failed", r.status === 0 ? undefined : tail(r.stderr));
@@ -450,13 +462,18 @@ export async function demoSteps() {
 
 function parse(argv) {
   const o = { minSeverity: "high", json: false, demo: false };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
+  let i = 0, a;
+  const dir = () => { const v = argv[++i]; if (!v || v.startsWith("--")) throw Error(a + " needs a folder"); return v; };
+  for (; i < argv.length; i++) {
+    a = argv[i];
     if (a === "--json") o.json = true;
     else if (a === "--demo") o.demo = true;
     else if (a === "--min-severity") o.minSeverity = argv[++i];
     else if (a === "--mark") { o.mark = argv[++i]; o.status = argv[++i]; }
     else if (a === "--commit") o.commit = argv[++i];
+    else if (a === "--exports") o.exports = dir();
+    else if (a === "--out") o.out = dir();
+    else if (a === "--release-repo") o.releaseRepo = dir();
     else throw Error("Unknown argument " + a);
   }
   return o;
@@ -464,7 +481,7 @@ function parse(argv) {
 
 function print(r, json) {
   if (json) return console.log(JSON.stringify(r, null, 2));
-  for (const s of r.steps) console.log(`${s.state === "ok" ? "ok " : s.state === "unavailable" ? "-- " : "!! "} ${s.step}: ${s.state === "unavailable" ? "step unavailable" : s.state}${s.detail ? " (" + s.detail + ")" : ""}`);
+  for (const s of r.steps) console.log(`${s.state === "ok" ? "ok " : s.state === "unavailable" || s.state === "skipped" ? "-- " : "!! "} ${s.step}: ${s.state === "unavailable" ? "step unavailable" : s.state}${s.detail ? " (" + s.detail + ")" : ""}`);
   console.log(`\n${r.findings} findings, ${r.regressed ?? 0} regressed, ${r.briefs.length} new briefs.` + (r.verified?.length ? ` Verified in field: ${r.verified.join(", ")}.` : ""));
   if (r.ledger) console.log("Ledger: " + r.ledger);
   if (r.next.length) console.log("\nNext:\n" + r.next.map(n => "  " + n).join("\n"));
@@ -473,7 +490,7 @@ function print(r, json) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let o;
   try { o = parse(process.argv.slice(2)); } catch (e) {
-    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open");
+    console.error(e.message + "\nUsage: npm run loop:triage -- [--min-severity high|medium|low] [--json] [--demo] [--exports <dir>] [--out <dir>] [--release-repo <git dir>]\n       npm run loop:triage -- --mark <finding-id> fixed --commit <sha> | wont_fix | open");
     process.exit(EXIT.broken);
   }
   try {
@@ -490,7 +507,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       r = runTriage({ steps: await demoSteps(), ledger: join(dir, "ledger.jsonl"), out: dir, telemetryDir: join(dir, "telemetry"),
         minSeverity: o.minSeverity, releaseOf: () => null });
       r.source = "synthetic";
-    } else r = runTriage({ steps: defaultRunner(), ledger: ledgerPath(), minSeverity: o.minSeverity });
+    } else r = runTriage({ steps: defaultRunner(), ledger: ledgerPath(), minSeverity: o.minSeverity,
+      ...(o.exports && { telemetryDir: o.exports, pull: false }), ...(o.out && { out: o.out }),
+      ...(o.releaseRepo && { releaseOf: commit => gitReleaseOf(commit, o.releaseRepo) }) });
     print(r, o.json);
     process.exit(r.code);
   } catch (e) {
