@@ -121,9 +121,9 @@ export const proof = {
     const ctxHost = host("context");
     const outcomes = ctxHost?.outcomes || [];
     const first = outcomes[0]?.run;
-    checks.push(check("context host: first outcome after the run", first && first.tool === "voice" && first.status === "ok" && first.output_kind === "audio" && first.saved === "no" && MS_BANDS.includes(first.ms_band),
+    checks.push(check("context host: first outcome after the run", !!first && first.tool === "voice" && first.status === "ok" && first.output_kind === "audio" && first.saved === "no" && MS_BANDS.includes(first.ms_band),
       "voice ok audio saved no, a fixed time band", first ? [first.tool, first.status, first.output_kind, "saved " + first.saved, first.ms_band].join(" ") : "no outcome"));
-    checks.push(check("context host: text is the fixed sentence for those labels", first && outcomes[0].text === sentence(first) && outcomes[0].content_items === 1,
+    checks.push(check("context host: text is the fixed sentence for those labels", !!first && outcomes[0].text === sentence(first) && outcomes[0].content_items === 1,
       first ? sentence(first).slice(0, 60) : "a sentence", outcomes[0]?.text ? outcomes[0].text.slice(0, 60) + " (" + outcomes[0].content_items + " item)" : "none"));
     const last = outcomes.at(-1)?.run;
     checks.push(check("context host: a host save turns the outcome to saved yes", ctxHost?.saves >= 1 && last?.saved === "yes" && last?.status === "ok",
@@ -143,16 +143,16 @@ export const proof = {
       "cutout failed, err_code label, no content", failed ? [failed.run?.tool, failed.run?.status, failed.run?.err_code, failed.content_items + " content"].join(" ") : "no outcome"));
 
     const none = host("no-context");
-    checks.push(check("host without model context gets nothing after a finished run", none && none.run_ended >= 1 && none.context_updates === 0 && !none.methods.includes("ui/update-model-context") && !none.methods.includes("ui/message"),
+    checks.push(check("host without model context gets nothing after a finished run", !!none && none.run_ended >= 1 && none.context_updates === 0 && !none.methods.includes("ui/update-model-context") && !none.methods.includes("ui/message"),
       "run ended, 0 context updates", none ? "runs ended " + none.run_ended + ", " + none.context_updates + " context updates" : "no evidence"));
     const gpc = host("privacy-signal");
-    checks.push(check("Global Privacy Control: no outcome after a finished run", gpc && gpc.run_ended >= 1 && gpc.outcomes.length === 0,
+    checks.push(check("Global Privacy Control: no outcome after a finished run", !!gpc && gpc.run_ended >= 1 && gpc.outcomes.length === 0,
       "run ended, 0 outcomes", gpc ? "runs ended " + gpc.run_ended + ", " + gpc.outcomes.length + " outcomes" : "no evidence"));
     const diag = host("diagnostics-off");
     const d = diag?.diagnostics || {};
-    checks.push(check("Card diagnostics off: no outcome after a finished run", diag && d.off_runs >= 1 && d.off_outcomes === 0,
+    checks.push(check("Card diagnostics off: no outcome after a finished run", !!diag && d.off_runs >= 1 && d.off_outcomes === 0,
       "run ended while off, 0 outcomes", diag ? "runs ended " + d.off_runs + ", " + d.off_outcomes + " outcomes while off" : "no evidence"));
-    checks.push(check("Card diagnostics on again: the next run's outcome arrives", diag && d.on_outcomes >= 1 && diag.outcomes[0]?.run?.status === "ok",
+    checks.push(check("Card diagnostics on again: the next run's outcome arrives", !!diag && d.on_outcomes >= 1 && diag.outcomes[0]?.run?.status === "ok",
       "1 or more ok outcomes after turning on", diag ? d.on_outcomes + " outcomes, first " + (diag.outcomes[0]?.run?.status ?? "none") : "no evidence"));
 
     return { checks, evidence: {

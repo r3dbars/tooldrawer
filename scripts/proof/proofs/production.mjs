@@ -71,13 +71,22 @@ async function serveLocally(dir, release, port, log) {
   const args = ["dev", "--local", "--ip", "127.0.0.1", "--port", String(port), "--inspector-port", "0",
     "--local-upstream", "127.0.0.1:" + port, "--persist-to", join(dir, ".wrangler-proof"), "--show-interactive-dev-session=false",
     "--var", "RELEASE_SHA:" + release, "--var", "MCP_METRICS:on", "--var", "MCP_POSTHOG:on", "--var", "APP_METRICS:on"];
-  const child = spawn("wrangler", args, { cwd: dir, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  // Not detached: wrangler and workerd stay in this proof's process group, which the runner stops
+  // on a timeout. A normal stop ends the whole tree here.
+  const child = spawn("wrangler", args, { cwd: dir, stdio: ["ignore", "pipe", "pipe"] });
   let tail = "";
   for (const s of [child.stdout, child.stderr]) s.on("data", d => { tail = (tail + d).slice(-2000); });
+  const tree = pid => {
+    let kids = [];
+    try { kids = execFileSync("pgrep", ["-P", String(pid)], { encoding: "utf8" }).split("\n").filter(Boolean).map(Number); } catch {}
+    return [pid, ...kids.flatMap(tree)];
+  };
+  const signal = (pids, sig) => { for (const p of pids) try { process.kill(p, sig); } catch {} };
   const stop = async () => {
-    try { process.kill(-child.pid, "SIGTERM"); } catch {}
-    for (let i = 0; i < 20 && child.exitCode === null && child.signalCode === null; i++) await delay(250);
-    try { process.kill(-child.pid, "SIGKILL"); } catch {}
+    const pids = tree(child.pid);
+    signal(pids, "SIGTERM");
+    for (let i = 0; i < 20 && pids.some(alive); i++) await delay(250);
+    signal(pids, "SIGKILL");
   };
   const origin = "http://127.0.0.1:" + port;
   for (let i = 0; i < 240; i++) {
@@ -88,6 +97,8 @@ async function serveLocally(dir, release, port, log) {
   await stop();
   throw Error("wrangler dev did not answer /health on port " + port + ": " + tail.split("\n").filter(Boolean).slice(-3).join(" | "));
 }
+
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 async function get(url, init = {}) {
   let last;
@@ -175,8 +186,8 @@ export const proof = {
       git(ctx.root, "fetch", "--quiet", "--tags", "origin");
       const tags = liveTags(ctx.root);
       const [live, prev] = tags;
-      checks.push(check("newest live tag names a commit", live && HEX40.test(live.sha) && prev, "two live-* tags, newest a 40-hex commit", live ? live.tag + " " + live.sha.slice(0, 12) : "none"));
-      if (!live || !prev) return { checks, evidence };
+      // No tag to compare against is a setup failure, not a finding about production.
+      if (!live || !prev || !HEX40.test(live.sha) || !HEX40.test(prev.sha)) throw Error("Need two live-* tags naming commits; found " + tags.length);
       evidence.live_tag = live.tag;
       evidence.previous_tag = prev.tag;
 
@@ -221,7 +232,7 @@ export const proof = {
       const modelFiles = readFileSync(join(clean, "src/tools/model-files.json"), "utf8");
       const lockSha = sha256(JSON.stringify(JSON.parse(modelFiles)));
       checks.push(check("/api/status manifest_sha is the tag's model lock", s.manifest_sha === lockSha, lockSha.slice(0, 16), String(s.manifest_sha).slice(0, 16)));
-      checks.push(check("/api/status models match the tag's pinned models", sameList(s.models, want.models) && s.models?.length > 0 && s.models.every(m => m.bytes > 0 && m.files > 0),
+      checks.push(check("/api/status models match the tag's pinned models", sameList(s.models, want.models) && s.models?.length > 0 && s.models.every(m => m.bytes > 0 && m.files > 0) === true,
         want.models.map(m => m.id).join(","), (s.models || []).map(m => m.id + ":" + m.files).join(",")));
       checks.push(check("/api/status tool counts", sameList(s.tools, want.tools) && s.tools.live > 0 && s.tools.live <= s.tools.total, JSON.stringify(want.tools), JSON.stringify(s.tools)));
       checks.push(check("/api/status reporting switches are on", sameList(s.metrics, { app: "on", mcp: "on", posthog: "on" }), "app,mcp,posthog on", JSON.stringify(s.metrics)));
@@ -270,7 +281,8 @@ export const proof = {
 
       // The same release from start to end: a deploy during the run would mix two builds.
       const healthEnd = await json(target + "/health");
-      checks.push(check("/health release unchanged during the run", healthEnd.body.release === healthStart.body.release, healthStart.body.release, healthEnd.body.release));
+      // About the environment, not the release: infra, so it never counts as catching a mutation.
+      checks.push({ ...check("/health release unchanged during the run", healthEnd.body.release === healthStart.body.release, healthStart.body.release, healthEnd.body.release), infra: true });
       return { checks, evidence };
     } finally {
       for (const f of cleanup.reverse()) { try { await f(); } catch {} }
