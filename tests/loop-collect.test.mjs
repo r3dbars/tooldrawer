@@ -1,4 +1,5 @@
 import { test } from "node:test";
+import { benchScores } from "../scripts/bench/scores.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -42,35 +43,38 @@ const benchReport = () => ({
   ],
 });
 
-test("bench: quality, timings and a failed adapter become scores, never text", () => {
+test("bench: old reports use the bench's own score names, never text", () => {
   const rs = fromBench(benchReport());
   rs.forEach(validateScore);
   assert.ok(rs.every(r => r.commit === SHA && r.at === "2026-12-18T10:00:00.000Z"));
-  const wer = rs.find(r => r.check === "bench.transcribe" && r.metric === "moonshine.wer");
-  assert.equal(wer.value, 0.2);
-  assert.equal(wer.n, 2);
-  assert.equal(wer.better, "lower");
-  assert.equal(wer.tool, "transcribe");
-  assert.equal(find(rs, "moonshine.wer.10db").value, 0.3);
-  assert.equal(find(rs, "kokoro.roundtrip_wer").value, 0);
-  assert.equal(find(rs, "kokoro.rss_delta_mib").verdict, "skip");
-  assert.equal(find(rs, "ormbg.iou").value, 0.85);
-  assert.equal(find(rs, "ormbg.alpha_mae").better, "lower");
-  assert.equal(find(rs, "rnnoise.snr_gain_db").unit, "db");
-  assert.equal(find(rs, "rnnoise.snr_gain_db").tool, "clean-audio");
-  assert.equal(find(rs, "fast.completed").verdict, "fail");
-  assert.equal(find(rs, "moonshine.completed").verdict, "pass");
+  const at = (check, metric) => rs.find(r => r.check === check && r.metric === metric);
+  // Shipped adapters write check bench.<task>; a candidate gets its own check (bench.<task>.<adapter>).
+  assert.equal(at("bench.transcribe", "wer.10db").value, 0.3);
+  assert.equal(at("bench.transcribe", "wer.10db").better, "lower");
+  assert.equal(at("bench.transcribe", "wer.10db").tool, "transcribe");
+  assert.equal(at("bench.voice", "roundtrip_wer").value, 0);
+  assert.ok(Math.abs(at("bench.cutout", "iou").value - 0.85) < 1e-9);
+  assert.equal(at("bench.cutout", "alpha_mae").better, "lower");
+  assert.equal(at("bench.cleanup", "aligned_gain_db.10db").unit, "db");
+  assert.equal(at("bench.ocr.fast", "completed").verdict, "fail");
+  assert.equal(at("bench.transcribe", "completed").verdict, "pass");
+  // The same rows a fresh bench run would append.
+  assert.deepEqual(rs.map(r => r.check + "|" + r.metric), benchReport().results.flatMap(row =>
+    benchScores(row, { git: { commit: SHA, dirty: false }, at: "2026-12-18T10:00:00.000Z" })).map(r => r.check + "|" + r.metric));
   noText(rs, "quick brown", "private sentence", "deadline", "example.com");
 });
 
-test("bench: missing or malformed input is an error", () => {
+test("bench: missing or malformed input is an error, a missing value is never a pass", () => {
   assert.throws(() => fromBench({ head: SHA, dirty: false, utc: "2026-12-18T10:00:00Z", results: [] }), /no results/);
   const r = benchReport();
   delete r.results[0].scores[0].rate;
-  assert.throws(() => fromBench(r), /Missing rate/);
+  assert.equal(fromBench(r).find(x => x.check === "bench.transcribe" && x.metric === "wer.clean").verdict, "skip");
   const t = benchReport();
-  t.results[0].task = "dance";
+  t.results[0].task = "Dance Party";
   assert.throws(() => fromBench(t), /unknown task/);
+  const u = benchReport();
+  delete u.results[0].scores;
+  assert.throws(() => fromBench(u), /missing scores/);
   assert.throws(() => fromBench({ ...benchReport(), head: "nogit" }), /git sha/);
   assert.throws(() => fromBench({ ...benchReport(), utc: undefined }), /ISO time/);
 });

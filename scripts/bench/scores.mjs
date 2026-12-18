@@ -45,12 +45,12 @@ const QUALITY = {
 };
 QUALITY["missing-receipts"] = QUALITY.spreadsheet;
 
-export function benchScores(row, { run_id, git } = {}) {
+export function benchScores(row, { run_id, git, at } = {}) {
   const shipped = SHIPPED[row.task] === row.id;
   const tool = toolOf(row.task);
   const check = "bench." + row.task + (shipped ? "" : "." + key(row.id));
   const thresholds = (shipped && TOOL_METRICS[tool]?.thresholds?.[row.task]) || {};
-  const base = { check, tool, ...(run_id && { run_id }), ...(git && { git }) };
+  const base = { check, tool, ...(run_id && { run_id }), ...(git && { git }), ...(at && { at }) };
   const values = row.error || !Array.isArray(row.scores) ? [] : (QUALITY[row.task]?.(row.scores) ?? []);
   const seen = new Set(values.map((v) => v.metric));
   // A gate whose metric is missing (a failed row or case) is recorded as not measured.

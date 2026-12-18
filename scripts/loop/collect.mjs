@@ -13,6 +13,7 @@
 //   npm run score:collect -- --all            every known output under dist/
 //   options: --dry-run (print, do not write)  --json  --dir <scores dir>  --commit <sha>
 import { execFileSync } from "node:child_process";
+import { benchScores } from "../bench/scores.mjs";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -80,47 +81,17 @@ export function fromDiscovery(result, { git, at = new Date().toISOString() } = {
 
 // ---------------------------------------------------------------- model bench
 
-// Bench task → catalog tool id. OCR has no single tool of its own.
-const BENCH_TOOL = { voice: "voice", transcribe: "transcribe", cutout: "cutout", cleanup: "clean-audio", ocr: null };
-
-/** scripts/bench/run.mjs results.json → scores (timings, memory, bytes and quality per adapter). */
+/** scripts/bench/run.mjs results.json → scores. Uses the bench's own naming (scripts/bench/scores.mjs), so
+ *  scores collected from an old report match the ones a new bench run appends, and the budgets apply to both. */
 export function fromBench(report) {
   if (!isObject(report) || !Array.isArray(report.results) || !report.results.length) bad("bench report", "no results");
-  const s = builder({ git: { commit: sha(report.head, "bench head"), dirty: bool(report.dirty, "bench dirty") }, at: time(report.utc, "bench utc") });
-  const out = [];
-  report.results.forEach((row, i) => {
-    if (!isObject(row) || !Object.hasOwn(BENCH_TOOL, row.task)) bad(`bench row ${i}`, "unknown task " + JSON.stringify(row?.task));
-    const id = slug(row.id, null) ?? bad(`bench row ${i}`, "missing adapter id");
-    const base = { check: "bench." + row.task, tool: BENCH_TOOL[row.task] };
-    const m = (metric, value, unit, better, extra) => out.push(s({ ...base, metric: id + "." + metric, value, unit, better, ...extra }));
-    m("completed", row.error ? 0 : 1, "bool", "higher", { threshold: { op: "==", value: 1 } });
-    if (row.error) return;
-    quality(row); // the scorecard's own validation: throws on a missing or out-of-range field
-    const opt = (k, what) => (row[k] == null ? null : num(row[k], `${row.task}/${id} ${what}`));
-    m("cold_bytes", opt("coldBytes", "coldBytes"), "bytes", "lower");
-    m("first_ms", opt("firstMs", "firstMs"), "ms", "lower");
-    m("repeat_ms", opt("medianMs", "medianMs"), "ms", "lower");
-    m("rss_delta_mib", opt("deltaMiB", "deltaMiB"), "mib", "lower");
-    // Clip names are fixture labels ("clean", "10dB", "invoice-0.5"); dots would blur the metric path.
-    const clips = row.scores.map((c, j) => ({ name: slug(String(c.name ?? "").replace(/\./g, "-"), "clip" + j), c }));
-    const pooled = (get, metric) => {
-      const parts = clips.map(({ c }) => get(c));
-      const pooledRate = parts.every(p => p.edits != null && p.count) ?
-        parts.reduce((a, p) => a + p.edits, 0) / parts.reduce((a, p) => a + p.count, 0) : mean(parts.map(p => p.rate));
-      m(metric, round(pooledRate), "ratio", "lower", { n: parts.length });
-      clips.forEach(({ name }, j) => m(metric + "." + name, round(parts[j].rate ?? parts[j].edits / parts[j].count), "ratio", "lower"));
-    };
-    const meanOf = (key, metric, unit, better) => {
-      m(metric, round(mean(clips.map(({ c }) => c[key]))), unit, better, { n: clips.length });
-      clips.forEach(({ name, c }) => m(metric + "." + name, round(c[key]), unit, better));
-    };
-    if (row.task === "transcribe") pooled(c => c, "wer");
-    else if (row.task === "ocr") pooled(c => c, "cer");
-    else if (row.task === "voice") pooled(c => c.wer, "roundtrip_wer");
-    else if (row.task === "cutout") { meanOf("iou", "iou", "ratio", "higher"); meanOf("alphaMAE", "alpha_mae", "ratio", "lower"); }
-    else meanOf("alignedGainDb", "snr_gain_db", "db", "higher");
+  const git = { commit: sha(report.head, "bench head"), dirty: bool(report.dirty, "bench dirty") }, at = time(report.utc, "bench utc");
+  return report.results.flatMap((row, i) => {
+    if (!isObject(row) || typeof row.task !== "string" || !LABEL.test(row.task)) bad(`bench row ${i}`, "unknown task " + JSON.stringify(row?.task));
+    slug(row.id, null) ?? bad(`bench row ${i}`, "missing adapter id");
+    if (!row.error && !Array.isArray(row.scores)) bad(`bench row ${i}`, "missing scores");
+    return benchScores(row, { git, at });
   });
-  return out;
 }
 
 // ---------------------------------------------------------------- MCP perf

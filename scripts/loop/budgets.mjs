@@ -19,7 +19,7 @@
 
 export const BUDGETS = [
   // Proposed swap gates (docs/model-benchmarks.md, "Proposed swap gates").
-  { check: "bench.voice", metric: "wer", abs: 0.01, gate: "swap", why: "Round-trip WER within 1 percentage point of Kokoro" },
+  { check: "bench.voice", metric: ["wer", "roundtrip_wer"], abs: 0.01, gate: "swap", why: "Round-trip WER within 1 percentage point of Kokoro" },
   { check: "bench.voice", metric: "clipped_ratio", limits: [{ op: "<", value: 0.001 }], gate: "swap", why: "Under 0.1% clipped samples" },
   { check: "bench.transcribe", metric: "wer*", abs: 0.01, gate: "swap", why: "Within 1 WER point per noise band" },
   { check: "bench.ocr", metric: "cer*", abs: 0.005, gate: "swap", why: "CER within 0.5 points of baseline" },
