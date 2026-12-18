@@ -582,7 +582,7 @@ const TOOLS = {
       await t.pick({ name: "Broken-board.png", mimeType: "image/png", buffer: Buffer.from("not really a picture of a board") });
       await expect(t.panel.locator(".readout .note")).not.toHaveText("", { timeout: 120_000 });
       await expect(t.panel.locator("progress")).toBeHidden();
-      return { stage: /^(input_decode|run)$/, code: "decode_failed" };
+      return { stage: "input_decode", code: "decode_failed" };
     },
   },
 
@@ -1153,6 +1153,27 @@ for (const [id, spec] of Object.entries(TOOLS)) {
     });
   });
 }
+
+// A picture neither the bitmap decoder nor the image fallback can read is one
+// failure: one td_error with a fixed code, not one per decoder.
+test("@e2e @telemetry whiteboard: an unreadable picture sends one error with a fixed code", async ({ page }) => {
+  const collector = await sink();
+  const collected = await reports(page, collector);
+  await page.goto("/whiteboard");
+  await TOOLS.whiteboard.fail(harness(page, page, "whiteboard", "web"));
+  await settle(collected, ev => ev.some(e => e.event === "run_finished" && e.tool === "whiteboard" && e.action === "failed"), "failed run");
+  // A second report followed the first within milliseconds; give it time to arrive.
+  await page.waitForTimeout(1500);
+  await collected.idle();
+  const errors = collected.events.filter(e => e.event === "error");
+  expect(errors, JSON.stringify(errors)).toHaveLength(1);
+  expect(errors[0]).toMatchObject({ action: "input_decode", err_code: "decode_failed", err_name: "EncodingError", tool: "whiteboard", basic: true });
+  expect(errors[0]).not.toHaveProperty("err_msg");
+  const runs = collected.events.filter(e => e.event === "run_finished" && e.tool === "whiteboard").map(e => e.action);
+  expect(runs).toEqual(["failed"]);
+  noLeaks(TOOLS.whiteboard, collected.events, collector.rows);
+  checkBatches(collected.batches);
+});
 
 // Privacy signals and the website off switch stop every report.
 for (const [label, init] of [

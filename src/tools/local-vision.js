@@ -111,22 +111,29 @@ export async function readPDF(file, ctx, visit) {
   }
 }
 async function decodePhoto(file) {
+  // Some webviews can decode a camera photo only through an image element. The
+  // first failure is reported only if that fallback works, so a file neither
+  // can read sends one error with a fixed code.
+  let first;
   if (typeof createImageBitmap === "function") {
     try {
       return await createImageBitmap(file, { imageOrientation: "from-image" });
     } catch (e) {
-      // Some webviews can decode a camera photo only through an image element.
-      reportOnce("input_decode", e, { fallback: true });
+      first = e;
     }
   }
   const image = el("img");
   const url = URL.createObjectURL(file);
   try {
     await new Promise((resolve, reject) => {
-      image.onload = resolve;
+      image.onload = () => {
+        if (first) reportOnce("input_decode", first, { fallback: true });
+        resolve();
+      };
       image.onerror = () => {
         const e = new Error("Could not open this photo. Try a JPG, PNG or WebP.");
         reportOnce("input_decode", fault("decode_failed", "EncodingError"), {}, e);
+        markReported(first);
         reject(e);
       };
       image.src = url;
