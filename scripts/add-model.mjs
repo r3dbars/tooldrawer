@@ -278,6 +278,13 @@ async function runAdd(opts, log) {
   if (manifestFile === MANIFEST) {
     const result = await syncSharedFiles();
     log.log(result.updated.length ? "Synced the CLI copy (packages/tooldrawer/src/shared/model-files.json)." : "CLI copy already in sync.");
+    // The collector accepts only generated model_rev labels.
+    const labels = await import("./model-labels.mjs");
+    const next = labels.render();
+    if (await readFile(labels.OUT, "utf8").catch(() => "") !== next) {
+      await writeFile(labels.OUT, next);
+      log.log("Updated the model telemetry labels (src/telemetry/model-labels.js).");
+    }
   } else {
     log.log("Custom --manifest: skipped the CLI sync.");
   }

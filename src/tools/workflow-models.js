@@ -1,8 +1,12 @@
 import { modelTimer, setBackend } from "../ui/metrics.js";
+import { modelLabels } from "../telemetry/vocab.js";
 
 // Model labels for telemetry (MODEL_IDS values). Unlisted types load as "other".
 export const WORKFLOW_MODEL_IDS = { handwriting: "ocr", cutout: "segment", "translate-subtitles": "translate", "speaker-turns": "diarize" };
 const REPORTED = Symbol.for("td.reported");
+// Every workflow model runs Q8 weights on Transformers (workflowModels, and
+// inference() for the cutout). Pinned manifest entries name their revision.
+const WORKFLOW_FILES = { handwriting: "trocr-small-handwritten", cutout: "ormbg-ONNX" };
 
 // Page side. Time one infer() job of a worker model from the status messages
 // it already sends: "Loading…" statuses are the download, the first other
@@ -21,8 +25,9 @@ export async function timeModel(ctx, type, work) {
     timer.done({ tool });
   });
   safe(() => {
-    setBackend("wasm");
-    timer = modelTimer(WORKFLOW_MODEL_IDS[type] ?? "other", { backend: "wasm" });
+    setBackend("wasm", undefined, tool);
+    timer = modelTimer(WORKFLOW_MODEL_IDS[type] ?? "other",
+      { backend: "wasm", ...modelLabels(WORKFLOW_FILES[type], "q8", "@huggingface/transformers@4.3.2") });
     timer.mark("start", { tool });
     status = ctx.status;
     if (typeof status !== "function") return;

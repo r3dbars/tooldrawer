@@ -50,7 +50,7 @@ export function watchLoad(worker, id) {
             timer = modelTimer(model_id, { backend: BACKEND, attempt: Math.min(10, ++attempt) });
             ready = false;
           }
-          if (data.load === "session_created") setBackend(BACKEND);
+          if (data.load === "session_created") setBackend(BACKEND, undefined, id);
           if (data.load === "ready") ready = true;
           last = data.load;
           timer?.mark(data.load, { tool: id, bytes_mb: data.bytes_mb });

@@ -4,6 +4,7 @@
 // Control IDs live in ./controls/index.js. Import them from there so bundles
 // that only classify errors do not carry the control registry.
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { MODEL_REVS, RUNTIME_LABELS } from "./model-labels.js";
 
 // Error constructor or DOMException names we expect. Anything else is "other".
 export const ERROR_NAMES = [
@@ -117,6 +118,26 @@ export const TTFV_STAGES = ["first_words", "first_audio", "first_preview", "firs
 export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", "tab", "link", "paste", "other"];
 
 export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm", "imagination", "google", "microsoft", "other", "none"];
+
+// Exactly which model and runtime ran a load (`td_model_load`). `model_rev`
+// names a file pinned in src/tools/model-files.json and `runtime` an inference
+// library version pinned in src, both generated into model-labels.js.
+// `tooldrawer-js` is the in-repo JavaScript engine (Kokoro, Moonshine), whose
+// version is the app build. `model_variant` is the weight file the session
+// loaded: its dtype, or `compact` for a decoded compact download.
+export const MODEL_REV_LABELS = [...Object.values(MODEL_REVS), "other"];
+export const RUNTIMES = [...Object.values(RUNTIME_LABELS), "tooldrawer-js", "other"];
+export const MODEL_VARIANTS = ["fp32", "fp16", "q8", "q4", "q4f16", "compact", "other"];
+// The three labels for one load: a manifest key, a variant and a pinned
+// `package@version` (or `tooldrawer-js`). Unknown keys leave a label out.
+export function modelLabels(repo, model_variant, runtime) {
+  const out = {};
+  if (MODEL_REVS[repo]) out.model_rev = MODEL_REVS[repo];
+  if (MODEL_VARIANTS.includes(model_variant)) out.model_variant = model_variant;
+  const lib = RUNTIME_LABELS[runtime] ?? (RUNTIMES.includes(runtime) ? runtime : undefined);
+  if (lib) out.runtime = lib;
+  return out;
+}
 
 // Scrubbing lives in a dependency-free module; re-exported here unchanged.
 import { MAX_MSG, scrubMessage, isScrubbedMessage } from "./scrub.js";

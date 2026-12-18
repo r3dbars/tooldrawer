@@ -5,6 +5,15 @@
 // Anything unexpected is dropped. This never throws into the caller.
 import { metric, reportError, setBackend } from "../../ui/metrics.js";
 import { MODEL_STAGES, ERROR_STAGES, MODEL_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, errorFields } from "../../telemetry/vocab.js";
+import { modelLabels } from "../../telemetry/vocab.js";
+
+// Worker records come from the in-repo JavaScript engines (Kokoro and
+// Moonshine Q8, versioned by the app build) and from Kitten on onnxruntime-web.
+const LABELS = {
+  kokoro: modelLabels("Kokoro-82M-v1.0-ONNX", "q8", "tooldrawer-js"),
+  moonshine: modelLabels("moonshine-tiny-ONNX", "q8", "tooldrawer-js"),
+  kitten: modelLabels(null, null, "onnxruntime-web@1.22.0"),
+};
 
 const INTS = {
   ms: 86400000, fetch_ms: 86400000, verify_ms: 86400000, decode_ms: 86400000, session_ms: 86400000,
@@ -48,13 +57,13 @@ function forwardOne(r, context) {
   const model_id = MODEL_IDS.includes(r.model_id) ? r.model_id : "other";
   if (r.kind === "model_load" && MODEL_STAGES.includes(r.stage)) {
     budget--;
-    const fields = { ...bounded({ ...r.fields, ms: r.ms }, context), model_id };
+    const fields = { ...bounded({ ...r.fields, ms: r.ms }, context), model_id, ...LABELS[model_id] };
     if (r.err && (r.stage === "failed" || r.stage === "fallback")) {
       const { err_name, err_code, status } = errorFields(rebuild(r.err));
       Object.assign(fields, { err_name, err_code }, status ? { status } : {});
     }
     metric("model_load", r.stage, fields);
-    if (r.stage === "ready" && fields.backend) setBackend(fields.backend);
+    if (r.stage === "ready" && fields.backend) setBackend(fields.backend, undefined, fields.tool);
   } else if (r.kind === "error" && ERROR_STAGES.includes(r.stage)) {
     budget--;
     const { tool, attempt, backend, fallback, asset, transfer, bytes_mb } = bounded(r.fields, context);

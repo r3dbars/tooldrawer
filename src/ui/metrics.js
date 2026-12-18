@@ -6,6 +6,7 @@ import { watchPressure } from "./pressure.js";
 import { returnBand } from "./return-band.js";
 import { errorFields, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES, HOST_APPS, GPU_VENDORS, VOICE_IDS,
   BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, ERROR_NAMES } from "../telemetry/vocab.js";
+import { MODEL_REV_LABELS, MODEL_VARIANTS, RUNTIMES } from "../telemetry/vocab.js";
 import { CONTROL_SET } from "../telemetry/controls/index.js";
 import { hostApp, isWebview, osMajor } from "../telemetry/host-app.js";
 import { BASIC_DATA, BASIC_DEVICE, BASIC_OFF_KEY, basicEvent, privacySignal } from "../telemetry/basic.js";
@@ -310,14 +311,16 @@ function enable(on) {
 }
 
 export function metric(event, action, data = {}) {
+  // The local log shows the same tool context (backend, load) that is sent.
+  data = withToolContext(event, action, data);
   record(event, action, data, send(event, action, data));
 }
 
 // Queue one event. Returns whether it was queued for this consent period.
 function send(event, action, data) {
+  data = withToolContext(event, action, data);
   if (!visit || !canSend()) return false;
   try {
-    if (context.backend || context.gpu_vendor) data = { ...context, ...data };
     // Every event carries its offset into the view, so a timeline needs no batch time.
     const elapsed_ms = Math.min(86400000, Math.max(0, Math.round(performance.now() - viewStart)));
     // An independent allowlist keeps new fields and interaction events opt-in.
@@ -405,7 +408,8 @@ export function diagnosticSummary() {
     platform: d.platform,
     browser: d.browser,
     os_major: d.os_major,
-    backend: context.backend,
+    // Local only: the current tool's backend, else the last one any tool set.
+    backend: toolContext.get(tool)?.backend ?? lastBackend,
     gpu_vendor: context.gpu_vendor,
     reporting: !visit ? "off" : basic ? "basic" : "detailed",
     debug,
@@ -437,6 +441,9 @@ const enums = {
   asset: ASSET_KINDS, transfer: TRANSFER_KINDS, compact: COMPACT_OUTCOMES,
   format: ["audio", "video", "image", "text", "application", "other"],
 };
+// Generated model labels: an unknown string still says a label was sent.
+const modelLabelSets = { model_rev: MODEL_REV_LABELS, model_variant: MODEL_VARIANTS, runtime: RUNTIMES };
+const LOAD_LABELS = Object.keys(modelLabelSets);
 
 // Keep only allowlisted keys with the expected shape. Drops anything else.
 function clean(data, keys) {
@@ -447,7 +454,8 @@ function clean(data, keys) {
     if (v === undefined || v === null) continue;
     if (k in caps) { if (typeof v === "number" && Number.isFinite(v)) out[k] = Math.min(caps[k], Math.max(0, Math.round(v))); }
     else if (flags.has(k)) { if (typeof v === "boolean") out[k] = v; }
-    else if (k === "run") { if (runId(v)) out[k] = v; }
+    else if (k === "run" || k === "load") { if (runId(v)) out[k] = v; }
+    else if (k in modelLabelSets) { if (typeof v === "string" && v) out[k] = modelLabelSets[k].includes(v) ? v : "other"; }
     else if (k === "backend") { const b = backendLabel(v); if (b) out[k] = b; }
     else if (k === "voice_id") { if (typeof v === "string") out[k] = VOICE_IDS.includes(v) ? v : "other"; }
     else if (k in enums) { if (enums[k].includes(v)) out[k] = v; }
@@ -462,15 +470,72 @@ function backendLabel(v) {
   return v === "js" ? "javascript" : v === "webgl2" ? "webgl" : BACKENDS.includes(v) ? v : "other";
 }
 
-export function setBackend(backend, gpu_vendor) {
+// Per-tool model context. One card or page can run several tools, so the
+// backend and the latest model load belong to a tool, never to the page.
+// gpu_vendor describes the device and stays page-wide.
+const toolContext = new Map(), modelLoads = new Map();
+let lastBackend;
+function noteBackend(id, backend) {
+  toolState(toolOf(id)).backend = lastBackend = backend;
+}
+// Events that name the tool's latest load when they do not carry their own.
+const LOAD_EVENTS = new Set(["run_finished", "ttfv", "error"]);
+const toolOf = id => typeof id === "string" && label.test(id) ? id : tool;
+function toolState(id) {
+  let state = toolContext.get(id);
+  if (!state) {
+    toolContext.set(id, state = {});
+    if (toolContext.size > 64) toolContext.delete(toolContext.keys().next().value);
+  }
+  return state;
+}
+
+// A model_load event joins its load (a new one on `start`, or the open load of
+// that tool and model) and updates the tool's context. Other events take the
+// tool's backend, and run endings, first values and model errors its load.
+function withToolContext(event, action, data) {
+  try {
+    const state = toolState(toolOf(data?.tool));
+    let out = data;
+    if (event === "model_load") {
+      const key = toolOf(data.tool) + "|" + data.model_id;
+      const load = runId(data.load) ? data.load : (action !== "start" && modelLoads.get(key)) || newId();
+      modelLoads.set(key, load);
+      if (modelLoads.size > 64) modelLoads.delete(modelLoads.keys().next().value);
+      if (state.load !== load) {
+        state.load = load;
+        for (const k of LOAD_LABELS) delete state[k];
+      }
+      for (const k of LOAD_LABELS) if (data[k]) state[k] = data[k];
+      if (backendLabel(data.backend)) noteBackend(data.tool, backendLabel(data.backend));
+      if (data.load !== load) out = { ...data, load };
+    } else {
+      const fill = {};
+      if (data.backend === undefined && state.backend) fill.backend = state.backend;
+      if (data.load === undefined && state.load && LOAD_EVENTS.has(event) &&
+          (event !== "error" || String(action).startsWith("model_"))) fill.load = state.load;
+      if (Object.keys(fill).length) out = { ...fill, ...data };
+    }
+    if (out.gpu_vendor === undefined && context.gpu_vendor) out = { ...out, gpu_vendor: context.gpu_vendor };
+    return out;
+  } catch {
+    return data;
+  }
+}
+
+// The backend a tool's model runs on. `id` defaults to the current tool.
+export function setBackend(backend, gpu_vendor, id) {
   try {
     const b = backendLabel(backend);
-    if (b) context.backend = b;
+    if (b) noteBackend(id, b);
     if (gpu_vendor !== undefined) context.gpu_vendor = GPU_VENDORS.includes(gpu_vendor) ? gpu_vendor : "other";
   } catch {}
 }
 
-const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms", "asset", "transfer", "format", "bytes_mb"];
+// An error names its load only. The load's labels are on its td_model_load
+// events, which keeps eight full detailed errors under the 8 KiB batch.
+const ERROR_KEYS = ["tool", "run", "model_id", "backend", "attempt", "fallback", "ms", "asset", "transfer", "format", "bytes_mb",
+  "load"];
 
 export function reportError(stage, err, data = {}) {
   try {
@@ -486,7 +551,7 @@ export function reportError(stage, err, data = {}) {
     const online = globalThis.navigator?.onLine;
     if (typeof online === "boolean") fields.online = online;
     const { err_msg, ...bounded } = local;
-    const out = { ...fields, ...bounded, ...(reporting() && err_msg && stage !== "host" ? { err_msg } : {}) };
+    const out = withToolContext("error", stage, { ...fields, ...bounded, ...(reporting() && err_msg && stage !== "host" ? { err_msg } : {}) });
     const sent = !!visit && spend("error", 25) && send("error", stage, out);
     record("error", stage, { ...out, ...(err_msg ? { err_msg } : {}) }, sent);
   } catch {}
@@ -495,13 +560,20 @@ export function reportError(stage, err, data = {}) {
 const LOAD_KEYS = ["tool", "run", "backend", "attempt", "bytes_mb", "cache", "fallback", "asset", "transfer", "compact"];
 const CUMULATIVE = { verify_done: "verify_ms", decode_done: "decode_ms", session_created: "session_ms", first_infer: "first_infer_ms" };
 
-export function modelTimer(model_id, { backend, attempt } = {}) {
-  const base = clean({ model_id: MODEL_IDS.includes(model_id) ? model_id : "other", backend, attempt }, ["model_id", "backend", "attempt"]);
+// labels: model_rev, model_variant and runtime (see modelLabels in vocab.js).
+// Every stage of one timer carries the same random `load` ID (timer.load). A
+// timer for a later stage of an earlier load passes that load's ID.
+export function modelTimer(model_id, { backend, attempt, load, ...labels } = {}) {
+  const base = clean({ model_id: MODEL_IDS.includes(model_id) ? model_id : "other", backend, attempt, ...labels },
+    ["model_id", "backend", "attempt", ...LOAD_LABELS]);
+  try { base.load = runId(load) ? load : newId(); } catch {}
   const start = now(), totals = {};
   let last = start, fetchStart, state = "open";
   const emit = (stage, extra, more) => {
     const t = now();
-    Object.assign(base, clean(extra, ["backend", "attempt"]));
+    // A stage can settle the backend, attempt or file variant (a compact
+    // Kokoro file is only known when the model is ready).
+    Object.assign(base, clean(extra, ["backend", "attempt", ...LOAD_LABELS]));
     // A stage the caller timed itself (for example in a Worker) keeps that time.
     const own = typeof extra?.ms === "number" && Number.isFinite(extra.ms) && extra.ms >= 0;
     const fields = { ...clean(extra, LOAD_KEYS), ...base, ms: Math.min(86400000, Math.round(own ? extra.ms : t - last)) };
@@ -511,7 +583,7 @@ export function modelTimer(model_id, { backend, attempt } = {}) {
     if (stage === "cache_hit" || stage === "cache_miss") totals.cache = stage === "cache_hit";
     if (["ready", "failed", "cancelled"].includes(stage)) totals.load_ms = Math.round(t - start);
     last = t;
-    const out = { ...fields, ...clean(totals, Object.keys(totals)), ...more };
+    const out = withToolContext("model_load", stage, { ...fields, ...clean(totals, Object.keys(totals)), ...more });
     noteLoad(stage, out);
     const sent = !!visit && spend("model_load", 80) && send("model_load", stage, out);
     record("model_load", stage, out, sent);
@@ -538,6 +610,7 @@ export function modelTimer(model_id, { backend, attempt } = {}) {
       } catch {}
     },
     done(extra) { mark("ready", extra); },
+    load: base.load,
   };
 }
 
@@ -557,7 +630,7 @@ export function panelEvent(action, data) {
   try {
     if (!PANEL_ACTIONS.includes(action)) return;
     const fields = clean(data, ["mode", "host_app", "handshake_ms", "backend", "gpu_vendor", "ms", "on"]);
-    if (fields.backend) context.backend = fields.backend;
+    if (fields.backend) noteBackend(tool, fields.backend);
     if (fields.gpu_vendor) context.gpu_vendor = fields.gpu_vendor;
     if (!fields.host_app) fields.host_app = currentHostApp();
     const sent = !!visit && spend("panel", 60) && send("panel", action, fields);
@@ -623,7 +696,7 @@ export function firstValue(id, stage, extra = {}) {
     }
     armed.delete(id);
     if (!TTFV_STAGES.includes(stage)) stage = "other";
-    const fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
+    let fields = { tool: id, ...clean({ model_id: entry.model_id, cache: entry.cache, transfer: entry.transfer }, TTFV_KEYS), ...clean(extra, TTFV_KEYS) };
     const warm = typeof extra?.warm === "boolean" ? extra.warm : entry.cold ? false : entry.warmBefore ? true : undefined;
     if (warm !== undefined) fields.warm = warm;
     if (warm) delete fields.cache;
@@ -631,6 +704,7 @@ export function firstValue(id, stage, extra = {}) {
     if (!fields.run) delete fields.run;
     if (entry.setup_ms !== undefined) fields.setup_ms = entry.setup_ms;
     Object.assign(fields, { ttfv_ms: elapsed(), ttfv_stage: stage, input_kind: entry.kind });
+    fields = withToolContext("ttfv", stage, fields);
     const sent = !!visit && spend("ttfv", 100) && send("ttfv", stage, fields);
     record("ttfv", stage, fields, sent);
   } catch {}
