@@ -43,7 +43,7 @@ function setup() {
 
 // The agent writes panel.txt (or edits what `edit` names). The bytes score reads panel.txt; a
 // timing score on the same command draws from `timing[side]` in turn, so tests control the noise.
-function fakeDeps({ panel = "97000", edit, timing = { base: [5], head: [5] }, timeouts = {} } = {}) {
+function fakeDeps({ panel = "97000", edit, timing = { base: [5], head: [5] }, timeouts = {}, bytesExit = {} } = {}) {
   const calls = { sh: [], agent: [] };
   const draws = { base: 0, head: 0 };
   return {
@@ -75,7 +75,7 @@ function fakeDeps({ panel = "97000", edit, timing = { base: [5], head: [5] }, ti
           rec({ check: "mcp-perf", tool: null, metric: "server.mcp.resources_read.gzip_bytes", value: Number(readFileSync(join(cwd, "panel.txt"), "utf8")), unit: "bytes", better: "lower" }),
           rec({ check: "mcp-perf", tool: null, metric: "server.mcp.resources_read.cold_ms", value: ms, unit: "ms", better: "lower" }),
         ], { dir: join(cwd, "dist/scores") });
-        return { status: 0 };
+        return { status: bytesExit[side] ?? 0 };
       }
       return { status: 127 };
     },
@@ -187,4 +187,21 @@ test("target and repeat options parse and validate", () => {
   // Rows need the target on both sides.
   const rec = (commit, v) => score({ check: "c", tool: null, metric: "m", value: v, unit: "ms", better: "lower", git: { commit, dirty: false } });
   assert.deepEqual(targetMoves([rec("aaaaaaa", 3)], [], "c/m"), []);
+});
+
+test("a repro that is also a score command is judged by the score run, not run twice more", () => {
+  const ctx = setup();
+  const deps = fakeDeps({ panel: "80000" });
+  const r = run(ctx, deps, { repro: "npm run bytes", extraScores: ["npm run bytes"], repeat: 2 });
+  // "npm run bytes" is unknown to the fake, so it exits 127 on both sides: the repro fails on head.
+  assert.equal(r.verdict, "revert");
+  assert.equal(r.step, "repro");
+  assert.deepEqual(r.gates.repro, { command: "npm run bytes", head: "fail", base: "fail", from_scores: true });
+  assert.equal(deps.calls.sh.filter(([c]) => c === "npm run bytes").length, 4, "two repeats a side, no extra repro runs");
+
+  // The score command's exit on each side is the repro result: base failed, head passes.
+  const d2 = fakeDeps({ panel: "80000", bytesExit: { base: 1 } });
+  const fixed = run(setup(), d2, { repro: "npm run bytes", extraScores: [BYTES] });
+  assert.equal(fixed.gates.repro.from_scores, undefined, "a repro that is not a score command runs on its own");
+  assert.equal(d2.calls.sh.filter(([c]) => c === "npm run bytes").length, 2);
 });

@@ -410,9 +410,12 @@ export function runFix(opts, deps = defaultDeps()) {
 
   const timeout = stepTimeoutMin * 60000;
   const env = { QA_PORT: String(port) };
-  // 5. Repro: must pass on head; on base it is evidence. A score target has none.
+  // 5. Repro: must pass on head; on base it is evidence. A score target has none. A repro that is
+  // also a score command (a bench brief) is judged by that score run's exit, not run twice more.
   stage("repro", { head: summary.head });
-  if (repro) {
+  const reproIsScore = Boolean(repro) && scores.includes(repro);
+  if (reproIsScore) summary.gates.repro = { command: repro, head: "pending", base: "pending", from_scores: true };
+  else if (repro) {
     const rh = deps.sh(repro, { cwd: headDir, env, timeout, log: logs("repro-head") });
     const rb = deps.sh(repro, { cwd: baseDir, env, timeout, log: logs("repro-base") });
     summary.gates.repro = { command: repro, head: rh.status === 0 ? "pass" : "fail", base: rb.status === 0 ? "pass" : "fail" };
@@ -442,15 +445,22 @@ export function runFix(opts, deps = defaultDeps()) {
   stage("scores");
   const files = {};
   const sides = [["base", baseDir, summary.base], ["head", headDir, summary.head]];
+  const reproExit = {};
   for (const [, dir] of sides) rmSync(join(dir, "dist/scores"), { recursive: true, force: true });
   for (let k = 0; k < repeat; k++) {
     for (const [side, dir] of sides) {
       for (const [i, cmd] of scores.entries()) {
         const r = deps.sh(cmd, { cwd: dir, env, timeout, log: logs(`scores-${side}-${i}${repeat > 1 ? "-" + (k + 1) : ""}`) });
         if (r.timedOut) return broken("scores", `score command ${i + 1} timed out on ${side} after ${stepTimeoutMin} min`);
+        if (reproIsScore && cmd === repro && !(side in reproExit)) reproExit[side] = r.status;
         if (r.status !== 0) say(`score command ${i + 1} exited ${r.status} on ${side} (its scores still count)`);
       }
     }
+  }
+  if (reproIsScore) {
+    Object.assign(summary.gates.repro, { head: reproExit.head === 0 ? "pass" : "fail", base: reproExit.base === 0 ? "pass" : "fail" });
+    say(`repro (first score run) head ${summary.gates.repro.head}, base ${summary.gates.repro.base}`);
+    if (reproExit.head !== 0) return revert("repro", "the repro command fails on the fix");
   }
   for (const [side, dir, sha] of sides) {
     files[side] = join(dir, "dist/scores", sha + ".jsonl");
