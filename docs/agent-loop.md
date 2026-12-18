@@ -19,6 +19,19 @@ An agent loop notices a metric move, finds who it affects, reproduces it, scores
 
 Two scores measure the same thing when `scoreKey()` matches: check, tool, metric and host (or OS).
 
+## Score history and baselines
+
+`dist/` is wiped between runs, so `npm run score:history` keeps scores in a local store outside Git: `~/.local/share/tooldrawer-loop/scores/<commit>.jsonl`, or `$TOOLDRAWER_LOOP_HOME/scores`. The store is append-only. Identical records are dropped and nothing is ever deleted.
+
+| Command | Does |
+| --- | --- |
+| `score:history -- save [<commit> \| --all]` | Copies `dist/scores` into the store (default: HEAD). Exits 1 when there was nothing to save |
+| `score:history -- baseline [--baseline <sha\|tag>]` | Picks the newest `live-*` release tag reachable from HEAD (not HEAD itself), else `git merge-base HEAD origin/main`. Exits 1 when the baseline has no stored scores: a missing baseline is never a pass |
+| `score:history -- trend <check> <metric> [--tool x] [--host h] [--last N]` | The key's latest run per tool and host across the newest N commits on HEAD that have one, with the change from the previous one |
+| `score:history -- list` | Stored commits and record counts |
+
+Each takes `--json`. It never fetches, so run `git fetch --tags` first when the newest release matters. Scripts read a commit's scores with `loadScores(commit)` from `scripts/loop/history.mjs`, which merges `dist/scores` and the store and accepts short or full shas. Save after a gate run you may want to compare against later, and always on a release commit.
+
 ## Findings
 
 A finding is one field cohort whose metric moved. `validateFinding()` checks it. Cohort keys come from `COHORT_KEYS` and every value is a telemetry label. `repro` names a QA flow, device profile, site path or host app so the next step can reproduce it.
