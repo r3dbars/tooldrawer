@@ -46,13 +46,14 @@ export const DEFAULT_SCORES = ["node tests/discovery-bench.mjs --scores", "node 
 // gates run from the fix's own tree, so this includes the npm scripts that define check:fast and the
 // repro (package.json) and the lockfile.
 // The measurement counts as the gate: score commands run each side's own copy of the bench, so a
-// fix that edits the queries, references, fixtures or scoring could move its own score. Bench
-// adapters (scripts/bench/models.mjs, browser.mjs) stay editable: making the bench call the app's
-// shared code is a real fix.
+// fix that edits the queries, references, fixtures or scoring could move its own score. The model
+// adapters (scripts/bench/models.mjs) stay editable: making the bench call the app's shared code
+// is a real fix.
 export const MEASURE_PATHS = ["tests/discovery-bench.mjs", "tests/queries/", "tests/holdout/", "scripts/bench/references/",
   "scripts/bench/references.mjs", "scripts/bench/quality.mjs", "scripts/bench/metrics.mjs", "scripts/bench/scores.mjs",
-  "scripts/bench/tool-metrics.mjs", "scripts/bench/fixtures.mjs", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs",
-  "scripts/bench/mcp-perf.mjs", "scripts/bench/mcp-perf-server.mjs", "scripts/bench/mcp-perf-app.mjs"];
+  "scripts/bench/scorecard.mjs", "scripts/bench/tool-metrics.mjs", "scripts/bench/fixtures.mjs", "scripts/bench/tool-fixtures.mjs",
+  "scripts/bench/browser.mjs", "scripts/bench/run.mjs", "scripts/bench/mcp-perf.mjs", "scripts/bench/mcp-perf-server.mjs",
+  "scripts/bench/mcp-perf-app.mjs", "scripts/bench/mcp-perf-serve.mjs", "scripts/bench/mcp-perf-voice.mjs"];
 export const GATE_PATHS = ["scripts/loop/", "scripts/check-fast.mjs", "scripts/check.mjs", ".github/", ".claude/",
   "package.json", "package-lock.json", ...MEASURE_PATHS];
 

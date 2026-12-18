@@ -6,6 +6,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, readdi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { runFix, defaultDeps, parseArgs, fixerSettings, fixerPrompt, targetMoves, splitTarget, prBody, EXIT, DEFAULT_SCORES,
   GATE_PATHS, MEASURE_PATHS, MIN_TARGET_GAIN, ALLOW_BASH } from "../scripts/loop/fix.mjs";
 import { readLedger } from "../scripts/loop/triage.mjs";
@@ -154,7 +155,8 @@ test("no-op control: a comment-only change on a noisy machine comes out REVERT, 
 test("a fix that edits the measurement (queries, references, fixtures, scoring) is refused", () => {
   for (const p of ["tests/queries/", "tests/discovery-bench.mjs", "scripts/bench/references/", "scripts/bench/tool-fixtures.mjs", "scripts/bench/run.mjs"])
     assert.ok(MEASURE_PATHS.includes(p) && GATE_PATHS.includes(p), p);
-  assert.ok(!GATE_PATHS.includes("scripts/bench/models.mjs"), "bench adapters stay editable");
+  assert.ok(GATE_PATHS.includes("scripts/bench/browser.mjs"), "it holds the scoring dispatch");
+  assert.ok(!GATE_PATHS.includes("scripts/bench/models.mjs"), "model adapters stay editable");
   const ctx = setup();
   const r = run(ctx, fakeDeps({ edit: cwd => writeFileSync(join(cwd, "tests/queries/voice.json"), '["make it say hello"]\n') }));
   assert.equal(r.verdict, "revert");
@@ -288,4 +290,9 @@ test("with --target the runner measures the base first and hands the agent its o
   const plain = fakeDeps({ panel: "80000" });
   run(setup(), plain);
   assert.doesNotMatch(plain.calls.agent[0].prompt, /measured the base/);
+});
+
+test("every measurement path exists, so a rename cannot quietly open the gate", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  for (const p of MEASURE_PATHS) assert.ok(existsSync(join(root, p)), p);
 });
