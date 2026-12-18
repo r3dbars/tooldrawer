@@ -33,6 +33,7 @@
     "bench:models": "node scripts/bench/run.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
     "analytics:sessions": "node scripts/analytics/sessions.mjs",
+    "analytics:diagnostics": "node scripts/analytics/diagnostics-summary.mjs",
     "report:funnel": "node scripts/analytics/funnel.mjs"
   },
   "dependencies": {

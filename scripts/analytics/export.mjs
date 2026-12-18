@@ -15,6 +15,17 @@ const keys = [
   ...Object.keys(eventSchema.numeric).filter(k => k === "ms" || k.endsWith("_ms")),
 ];
 
+// The seven-day windows and test-traffic exclusions of the weekly export, one clause per line.
+// Other weekly queries (scripts/analytics/diagnostics-summary.mjs) share them so both windows match.
+export function exportScope(previous = false) {
+  return [
+    "properties.release != 'local' AND properties.audit_release IS NULL",
+    "(properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
+    "timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
+    "timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
+  ];
+}
+
 export function exportQuery(previous = false) {
   // Diagnostic events (td_error, td_model_load, td_panel, td_control) feed no report module and
   // td_control is high volume, so they would only use up the bounded export.
@@ -25,10 +36,7 @@ export function exportQuery(previous = false) {
     keys.map(key => "  properties.`" + key + "` AS `" + key + "`").join(",\n"),
     "FROM events",
     "WHERE event IN (" + events.map(name => "'" + name + "'").join(", ") + ")",
-    "  AND properties.release != 'local' AND properties.audit_release IS NULL",
-    "  AND (properties.tool != 'voice' OR properties.tool IS NULL OR " + outsideQa(QA_WINDOWS) + ")",
-    "  AND timestamp >= toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY",
-    "  AND timestamp < toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : ""),
+    ...exportScope(previous).map(clause => "  AND " + clause),
     "ORDER BY timestamp, uuid LIMIT " + (MAX_EVENTS + 1),
   ].join("\n");
 }
