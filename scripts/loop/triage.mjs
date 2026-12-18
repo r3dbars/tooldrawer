@@ -124,8 +124,9 @@ export function defaultRunner({ cwd = process.cwd(), timeout = 10 * 60000 } = {}
       repro: () => existsSync(join(cwd, "scripts/loop/repro.mjs")),
       score: () => !!packageScripts(cwd).score,
     },
-    pull: (dataset, out) => npm("telemetry:pull", [dataset, "--out", out]),
-    find: (current, baseline, out) => npm("analytics:report", [current, baseline, "--findings-out", out]),
+    pull: (dataset, out, extra = []) => npm("telemetry:pull", [dataset, "--out", out, ...extra]),
+    find: (current, baseline, out, diagnostics = []) => npm("analytics:report",
+      [current, baseline, "--findings-out", out, ...(diagnostics.length ? ["--diagnostics", ...diagnostics] : [])]),
     repro: findings => exec(process.execPath, ["scripts/loop/repro.mjs", findings, "--json"]),
   };
 }
@@ -152,11 +153,17 @@ export function sanitizePlan(plan) {
 
 // repro.mjs --json may print an array or {plans|repros|results: [...]}; items name the finding by
 // id, finding_id or finding.id.
+// Row count of a pulled export ({columns, results} or a plain array); null when unreadable.
+function rowsOf(path) {
+  try { const j = JSON.parse(readFileSync(path, "utf8")); return Array.isArray(j) ? j.length : Array.isArray(j?.results) ? j.results.length : null; }
+  catch { return null; }
+}
+
 export function plansById(json) {
   const list = Array.isArray(json) ? json : json?.plans || json?.repros || json?.results || [];
   const map = new Map();
   for (const p of Array.isArray(list) ? list : []) {
-    const id = p?.finding_id ?? p?.id ?? p?.finding?.id;
+    const id = p?.finding_id ?? p?.id ?? (typeof p?.finding === "string" ? p.finding : p?.finding?.id);
     if (typeof id !== "string" || !LABEL.test(id)) continue;
     const { finding, finding_id, id: _, ...rest } = p;
     map.set(id, sanitizePlan(rest));
@@ -269,15 +276,18 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
       step("pull:" + ds, "unavailable", "telemetry:pull is not in this checkout and " + file(ds) + " is missing");
       return broken("Step unavailable: npm run telemetry:pull. Add it (item 5) or place exports at " + file(ds) + ".");
     }
-    const r = steps.pull(ds, file(ds));
+    // An empty baseline window is data (a new project or a quiet week), not a broken step.
+    const r = steps.pull(ds, file(ds), ds.endsWith("-baseline") ? ["--allow-empty"] : []);
     if (r.status !== 0 || !existsSync(file(ds))) { step("pull:" + ds, "failed", tail(r.stderr)); return broken("Pull failed for " + ds + "."); }
-    step("pull:" + ds, "ok");
+    step("pull:" + ds, "ok", rowsOf(file(ds)) === 0 ? "empty window: findings can only be new, never regressed" : undefined);
   }
+  const pulledDiagnostics = [];
   for (const ds of ["diagnostics-current", "diagnostics-baseline"]) {
     if (!steps.available.pull() || !steps.available.pullDataset(ds)) { step("pull:" + ds, "unavailable", "dataset not offered"); continue; }
-    const r = steps.pull(ds, file(ds));
+    const r = steps.pull(ds, file(ds), ["--allow-empty"]);
     step("pull:" + ds, r.status === 0 ? "ok" : "failed", r.status === 0 ? undefined : tail(r.stderr));
     if (r.status !== 0) return broken("Pull failed for " + ds + ".");
+    pulledDiagnostics.push(file(ds));
   }
 
   // 2. Find
@@ -287,7 +297,8 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
     return broken("Step unavailable: npm run analytics:report -- ... --findings-out (item 8).");
   }
   rmSync(findingsFile, { force: true });
-  const fr = steps.find(file("agent-current"), file("agent-baseline"), findingsFile);
+  const fr = steps.find(file("agent-current"), file("agent-baseline"), findingsFile,
+    pulledDiagnostics.length === 2 ? pulledDiagnostics : []);
   if (fr.status !== 0 || !existsSync(findingsFile)) { step("find", "failed", tail(fr.stderr)); return broken("analytics:report failed."); }
   let findings, invalid = 0;
   try {

@@ -178,3 +178,19 @@ test("the CLI writes the findings file and exits 1 only for regressions at the c
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("CLI: --findings-out and --fail-on combine with --diagnostics given last", async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { example } = await import("../scripts/agent-report.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "report-flags-"));
+  const cur = join(dir, "cur.json"), base = join(dir, "base.json"), diag = join(dir, "diag.json"), out = join(dir, "findings.json");
+  writeFileSync(cur, JSON.stringify(example()));
+  writeFileSync(base, JSON.stringify([]));
+  writeFileSync(diag, JSON.stringify({ columns: [], results: [] }));
+  execFileSync(process.execPath, ["scripts/agent-report.mjs", cur, base, "--findings-out", out, "--fail-on", "high", "--diagnostics", diag, diag],
+    { stdio: "pipe" });
+  assert.ok(Array.isArray(JSON.parse(readFileSync(out, "utf8")).findings));
+});

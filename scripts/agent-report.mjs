@@ -226,15 +226,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(exportQuery(args[1] === "--baseline"));
       process.exit(0);
     }
-    const flags = takeFindingFlags(args);
-    const build = args.at(-2) === "--build" ? args.pop() : undefined;
-    if (build !== undefined) args.pop();
-    if (args.length > 2 || args.includes("--build") || !args.length) throw Error();
     // Last: --diagnostics current.json [baseline.json], the separate aggregate from diagnostics-summary.mjs.
     const d = args.indexOf("--diagnostics");
     const diagFiles = d < 0 ? [] : args.splice(d).slice(1);
     if (d >= 0 && !(diagFiles.length && diagFiles.length <= 2 && diagFiles.every(f => !f.startsWith("--")))) throw Error();
     const diagnostics = diagFiles.length ? diagnosticsSummary(await read(diagFiles[0]), diagFiles[1] ? await read(diagFiles[1]) : undefined) : undefined;
+    const flags = takeFindingFlags(args);
+    const build = args.at(-2) === "--build" ? args.pop() : undefined;
+    if (build !== undefined) args.pop();
+    if (args.length > 2 || args.includes("--build") || !args.length) throw Error();
     const demo = input === "--demo";
     const current = demo ? example() : await read(input), baseline = args[1] ? await read(args[1]) : undefined;
     const result = report(current, baseline, {build, diagnostics});
