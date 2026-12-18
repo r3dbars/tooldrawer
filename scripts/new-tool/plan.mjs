@@ -83,8 +83,8 @@ export function plan(o) {
     add("src/examples.js", "after", "  ...Object.fromEntries(workflows.map(t=>[t.id,t.examplePrompt])),\n",
       `  ${q(o.id)}: ${q(o.example.replace(/[.!?]$/, "") + " and save the result for review.")},\n`, "example prompt");
     add("src/worker/index.js", "before", "];\n\nconst TOOLS = [",
-      `  // ${todo}: say what the person gets and name a sibling as \"use <call>.\" in its own sentence. tests/mcp-tool-quality.test.mjs checks the shape.
-  drawerTool(${q(o.snake)}, ${q(o.does + " Call with {}: the panel opens and the user chooses a file there, processed on the device.")}${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
+      `  // ${todo}: say what the person gets, name every confusable sibling as \"For <case> use <call>.\" in its own sentence, and end with a real limit. npm run tools:grade scores it (docs/tool-grading.md).
+  drawerTool(${q(o.snake)}, ${q(o.does + " ")} + panelCall(\"a file\") + \" Check the result before sharing.\"${o.text ? ", \"Optional text already in chat. Omit for private work.\"" : ""}),
 `, "MCP drawer tool");
     add("tests/qa/embedded.spec.mjs", "after", "const calls = [\n",
       `  [${q(o.snake)}, ${q(o.id)}, ${q(o.title)}, ${q(o.text ? "Continue" : pick)}${o.text ? ", { text: \"A short note from chat.\" }" : ""}],\n`, "embedded calls");

@@ -21,6 +21,7 @@ When delegating product work, include the user outcome and these guide paths in 
 | Pin, host, cache and fall back model files | [model delivery](docs/model-delivery.md) |
 | Run a model on GPU or CPU, desktop or phone | [local runtime](docs/local-runtime-plan.md), [device QA](docs/device-qa.md) |
 | Add or change an MCP tool or chat panel | [MCP tools](docs/mcp-tools.md), [host acceptance](docs/host-acceptance.md) |
+| Grade MCP tool descriptions and sibling overlap | [tool grading](docs/tool-grading.md); `npm run tools:grade` |
 | CLI and local stdio MCP | [agent CLI](docs/agent-cli.md) |
 | Reporting, privacy of events | [telemetry](docs/telemetry.md) (Rules section first) |
 | Tests, browser QA, benchmarks | [browser QA](docs/browser-qa.md), [model benchmarks](docs/model-benchmarks.md) |
