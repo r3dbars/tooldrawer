@@ -270,7 +270,7 @@ test("arguments, datasets and helpers", async () => {
   assert.throws(() => parseArgs(["a", "--out", "x.csv"]), /\.json/);
   assert.throws(() => parseArgs(["a", "--bogus"]), /Unknown option/);
   assert.equal(metaPath("dist/telemetry/funnel.json"), "dist/telemetry/funnel.meta.json");
-  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "sessions", "sentry-issues", "cf-mcp"]);
+  assert.deepEqual(Object.keys(DATASETS), ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline", "funnel", "sessions", "agents", "sentry-issues", "cf-mcp", "agents-cf"]);
   assert.equal(parseTime("2026-12-18 11:00:00"), Date.parse("2026-12-18T11:00:00Z"));
   assert.equal(parseTime("2026-12-18T11:00:00.123456-06:00"), Date.parse("2026-12-18T17:00:00.123Z"));
   await assert.rejects(pull("nope", {}, {}), /Unknown dataset/);
@@ -278,7 +278,7 @@ test("arguments, datasets and helpers", async () => {
   await assert.rejects(pull("agent-current", { maxAge: "soon" }, deps(fakePosthog([]).fetch, tmp())), /Durations/);
   const out = [];
   assert.equal(await main(["--list"], { log: s => out.push(s) }), 0);
-  assert.equal(out.length, 8);
+  assert.equal(out.length, 10);
   assert.equal(await main(["cf-mcp"], { env: {}, log: () => {}, error: s => out.push(s) }), 2);
   assert.match(out.at(-1), /CLOUDFLARE_API_TOKEN not set/);
   assert.equal(await main(["agent-current", "--nope"], { error: () => {} }), 1);

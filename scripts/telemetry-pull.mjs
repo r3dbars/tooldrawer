@@ -26,6 +26,7 @@ import { MAX_EVENTS } from "./analytics/handoffs.mjs";
 import { funnelQuery, MAX_ROWS as FUNNEL_MAX_ROWS } from "./analytics/funnel.mjs";
 import { sessionsQuery, cfQuery, MAX_ROWS as SESSIONS_MAX_ROWS } from "./analytics/sessions.mjs";
 import { diagnosticsQuery, MAX_ROWS as DIAGNOSTICS_MAX_ROWS } from "./analytics/diagnostics-summary.mjs";
+import { agentsQuery, agentsCfQuery, DEFAULT_DAYS as AGENTS_DAYS, MAX_ROWS as AGENTS_MAX_ROWS } from "./analytics/agents.mjs";
 
 export const OUT_DIR = "dist/telemetry";
 export const PAGE_SIZE = 10000;
@@ -55,10 +56,16 @@ export const DATASETS = {
     window: o => ({ days: o.days ?? 7 }), time: null, reader: "npm run report:funnel -- <file>" },
   sessions: { source: "posthog", sql: o => sessionsQuery({ since: o.since ?? "24h" }), limit: SESSIONS_MAX_ROWS + 1, max: SESSIONS_MAX_ROWS,
     window: o => ({ since: o.since ?? "24h" }), time: "timestamp", reader: "npm run analytics:sessions -- <file>" },
+  // Agent use in the wild: MCP calls and the panel runs they led to, two rolling windows ending now.
+  agents: { source: "posthog", sql: o => agentsQuery({ days: o.days ?? AGENTS_DAYS }), limit: AGENTS_MAX_ROWS, max: AGENTS_MAX_ROWS - 1,
+    window: o => ({ days: o.days ?? AGENTS_DAYS, rolling: true }), time: "timestamp", reader: "npm run report:agents -- <file>" },
   "sentry-issues": { source: "sentry", max: SENTRY_MAX_ROWS, window: o => ({ since: o.since ?? "24h" }), time: null, emptyOk: true,
     reader: "none yet" },
   "cf-mcp": { source: "cloudflare", sql: o => cfQuery({ since: o.since ?? "24h" }), max: CF_LIMIT - 1,
     window: o => ({ since: o.since ?? "24h" }), time: "minute", reader: "none yet" },
+  "agents-cf": { source: "cloudflare", sql: o => agentsCfQuery({ days: o.days ?? AGENTS_DAYS }), max: CF_LIMIT - 1,
+    window: o => ({ days: o.days ?? AGENTS_DAYS, rolling: true }), time: null, emptyOk: true,
+    reader: "npm run report:agents -- <agents file> --cf <file>" },
 };
 
 // ---- Credentials ----

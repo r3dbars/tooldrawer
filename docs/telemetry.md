@@ -189,6 +189,8 @@ The weekly export no longer selects `td_error`, `td_model_load`, `td_panel` or `
 | `sessions` | `sessionsQuery()`, `--since 24h` | `npm run analytics:sessions` |
 | `sentry-issues` | Unresolved Sentry issues, `--since 24h`: ids, levels and counts, never titles | none yet |
 | `cf-mcp` | `cfQuery()` against Analytics Engine, `--since 24h` | none yet |
+| `agents` | `agentsQuery()` in `scripts/analytics/agents.mjs`, `--days 28` | `npm run report:agents` ([Agent use in the wild](#agent-use-in-the-wild)) |
+| `agents-cf` | `agentsCfQuery()` against Analytics Engine, `--days 28` | `npm run report:agents` (cross-check) |
 
 - **Credentials.** PostHog datasets read `POSTHOG_PERSONAL_API_KEY` (query read scope). On macOS, when it is unset, the script reads the Keychain item `posthog-personal-api-key` inline. `sentry-issues` needs `SENTRY_AUTH_TOKEN` and `SENTRY_ORG` (optional numeric `SENTRY_PROJECT`); `cf-mcp` needs `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. A key only travels in the Authorization header and is never printed or written. A missing credential exits 2 and changes no file.
 - **Paging.** The Query API caps rows per response, so the agent exports page by `(timestamp, uuid)` with a keyset cursor (`--page-size`, default 10,000). A count of the window runs first. The pull refuses a window over 200,000 rows, a duplicate row across pages, a page that says it has more, and any total that differs from the count.
@@ -245,6 +247,67 @@ Proposals, not implemented. Each needs Justin's approval and a privacy page chan
 1. **Basic web return band.** Send `return_band` in basic reports and keep the last active day (a number, no ID) in `localStorage` by default. This changes the promise that basic reports store nothing in `localStorage`. Turning basic off would remove the key.
 2. **Card return band through the host.** Where a host offers per-app storage that the person controls, keep only the last day there and send the band. No supported host offers this today. Do not use web storage in cards.
 3. **Aggregate proxy for remote MCP.** Compare weekly distinct MCP sessions with activation per host over time. This shows trend, not return. Do not key on a host-provided user or account ID, even hashed, because that is a stable personal ID. Do not add server-side storage of last-seen days without approval, because that is new hosted state.
+
+## Agent use in the wild
+
+`npm run report:agents` counts real agent use of ToolDrawer by agent client: who calls, which tool they pick, and whether the panel the call opened finished and saved. It compares the last 28 days with the 28 days before.
+
+```sh
+npm run telemetry:pull -- agents [--days 28]       # PostHog, read-only, into dist/telemetry/agents.json
+npm run telemetry:pull -- agents-cf [--days 28]    # optional Cloudflare cross-check (needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID)
+npm run --silent report:agents                     # Markdown tables
+npm run --silent report:agents -- --json           # the same numbers as JSON
+npm run --silent report:agents -- --scores         # also append score records to dist/scores/<commit>.jsonl
+npm run --silent report:agents -- --demo           # synthetic example
+```
+
+The pull holds every `$mcp_tool_call`, every panel `td_run_started`, `td_run_finished` and `td_export`, and every `tooldrawer_local_run` in two rolling windows that end at the pull time. Each row has fixed labels and three random IDs (MCP session, call and run). Test traffic is kept and marked with the shared rule in [posthog-scope.mjs](../scripts/posthog-scope.mjs), so the report can show both counts. The report prints labels and counts only, never an ID. Delete the pull after review.
+
+### Definitions
+
+| Column | Meaning |
+| --- | --- |
+| client | `$mcp_client_name` mapped onto `claude-ai` (`claude`), `claude-code`, `claude-desktop`, `chatgpt` (`openai`, `chatgpt`), `codex`, `cursor`, `vscode` (`vscode`, `github-copilot`), `t3`, `other` (a known family with no label here, such as `grok`) and `unknown` (no name, or a name the Worker does not recognize). |
+| sessions | Signed MCP sessions whose first `tools/call` falls in the window. This is the unit for "first calls". |
+| repeat sessions | Sessions that made two or more calls. This is the unit for "came back". |
+| one-off calls | Calls from a client that did not echo the session header (`session_evidence = request`). They cannot be followed, so they are not sessions. |
+| find_tool, open_tool, direct | Calls by route (`search`, `open`, `direct`). Per-tool counts are in the second table. |
+| panel offers | Calls that returned a panel (`outcome_category = panel`). |
+| linked runs | Panel offers whose call ID came back on a card run ([Basic call link](#basic-call-link)). |
+| ok, failed, cancelled, no end | The linked run's ending: `ready` or `step_complete`; `failed`, `timeout`, `blocked` or `empty`; `cancelled`; or no `td_run_finished` yet. |
+| saved | The linked run started a save (`td_export` `browser_started` or `host_confirmed`, same `run`). |
+| host app | The card's `host_app` on the linked run. MCP calls carry no host app, so it is known only through the join. |
+| local package | `tooldrawer_local_run` by `agent` and `surface`. One install is one cache folder: `return_band = first` is a new install and `same_day`, `week`, `month` or `later` is a returning one. |
+
+**What counts as an install.** Remote MCP has no install ID, by design: a signed session lasts 30 minutes and nothing survives between conversations ([Return within seven days](#return-within-seven-days)). So for hosted MCP the report counts sessions, and "repeat" means more calls in the same session, not a return visit days later. A client that opens a new session per conversation (ChatGPT does) shows one session per call. Only the local package measures return, through its opt-in `return_band`.
+
+### How to read it
+
+1. Read **Coverage** first. It says how much of the traffic the other tables can see:
+   * *client reported its name* and *client known*: the share of calls with a client label. The rest is `unknown`.
+   * *session followed*: the share of calls on a session that can be followed.
+   * *join*: linkable panel offers that came back on a card run. Offers before `CALL_LINK_SINCE` (the first release whose basic cards send the call ID) do not count. A low join rate is a broken or blocked link (no card diagnostics, a host that drops tool metadata, a card that never rendered), not low completion. Completion rates are only as good as this number.
+   * *panel runs carrying a call ID*: the card side of the join. A card sends the call ID only on the first run after a call, so later runs in the same panel stay unlinked.
+   * *runs linked to a call outside the pull*: a card named a call ID the pull never saw. It should stay near 0.
+   * *PostHog real calls / Cloudflare real calls*: PostHog delivery against the Worker's own count. Cloudflare can only drop audit traffic, so PostHog reads somewhat lower once debug browsers and the historical QA windows are left out.
+2. Then read **By agent client**: each cell is `current (previous)`.
+3. The last table shows real and test events side by side, so a QA burst cannot pass as adoption.
+
+Every input is self-reported and none is authenticated. The team's own use without an audit mark counts as real. Use the [QA connector](#enable-independently) for test traffic.
+
+### Score records
+
+`--scores` writes one [score record](agent-loop.md#score-records) per client and measure for the current window: `check: "agents-wild"`, `source: "field"`, metrics `<client>.sessions`, `.repeat_sessions`, `.calls`, `.panel_offers`, `.linked_runs`, `.ok_runs`, `.saved`, `.join_rate` and `.ok_rate` (client `all` included), `coverage.client_known`, `coverage.session_followed`, `coverage.call_id`, `coverage.join`, `coverage.card_runs_with_call_id`, and `local.<agent>.<surface>.runs` and `.returning`. `at` is the pull time. Rates with no denominator are `null` with verdict `skip`. Save them past `dist/` with `npm run score:history -- save`.
+
+### Scheduling
+
+Nothing runs it on a schedule yet. A scheduled job would run, read-only:
+
+```sh
+npm run telemetry:pull -- agents && npm run --silent report:agents -- --scores && npm run score:history -- save
+```
+
+It needs the PostHog key (and the Cloudflare token and account ID for `agents-cf`) in that environment. A schedule is new infrastructure; see [Scheduling it](agent-loop.md#scheduling-it).
 
 ## Reading quality and performance
 
