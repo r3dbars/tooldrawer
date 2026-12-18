@@ -121,6 +121,25 @@ test("a mutation run that throws is infrastructure, and an env mutation is compa
   assert.deepEqual(r.mutations.map(m => m.outcome), ["infrastructure", "caught"]);
 });
 
+test("an environment check marked infra never catches a mutation, and --mutate-only reuses a stored clean run", async () => {
+  // The mutation breaks only the environment check (as a deploy mid-run would): not caught.
+  const s = setup({ dev: `export const proof = { id: "dev", title: "dev", mutations: [
+      { id: "env-only", describe: "Breaks the environment", env: { MOVED: "1" } },
+      { id: "real", describe: "Breaks the output", env: { BROKEN: "1" } }],
+    async run(ctx) { return { checks: [
+      { name: "release unchanged", pass: !ctx.env.MOVED, expected: "same", observed: ctx.env.MOVED ? "moved" : "same", infra: true },
+      { name: "output", pass: !ctx.env.BROKEN, expected: "ok", observed: ctx.env.BROKEN ? "blank" : "ok" }] }; } };` });
+  assert.equal(await main([], { log: quiet, proofDir: s.proofDir, outBase: s.outBase, root: s.repo }), 0);
+  const lines = [];
+  assert.equal(await main(["--mutate-only"], { log: l => lines.push(l), proofDir: s.proofDir, outBase: s.outBase, root: s.repo }), 1);
+  const stamps = readdirSync(s.outBase).sort();
+  const r = JSON.parse(readFileSync(join(s.outBase, stamps.at(-1), "report.json"), "utf8")).proofs[0];
+  assert.equal(r.baseline.stored, stamps[0], "the clean run from a moment ago is the baseline");
+  assert.match(lines.join("\n"), /stored clean run/);
+  assert.deepEqual(r.mutations.map(m => m.outcome), ["infrastructure", "caught"]);
+  assert.equal(r.mutations[0].reason, "only environment checks failed");
+});
+
 test("a proof that blocks the event loop is killed on timeout, along with what it started, and its slot is freed", async () => {
   const s = setup({ hang: `import { spawn } from "node:child_process";
     import { writeFileSync } from "node:fs";
@@ -168,6 +187,16 @@ test("a partial run says which proofs it left out", async () => {
   // A forgotten id list is an error, not "run everything".
   assert.equal(await main(["--only"], { log: quiet, proofDir: s.proofDir, outBase: s.outBase, root: s.repo }), 2);
   assert.equal(await main(["--only", "--mutate"], { log: quiet, proofDir: s.proofDir, outBase: s.outBase, root: s.repo }), 2);
+});
+
+test("two runs started in the same second keep both reports", async () => {
+  const ok = `export const proof = { id: "one", title: "one", async run() { return { checks: [{ name: "x", pass: true, expected: 1, observed: 1 }] }; } };`;
+  const s = setup({ one: ok });
+  const codes = await Promise.all([1, 2].map(() => main([], { log: quiet, proofDir: s.proofDir, outBase: s.outBase, root: s.repo })));
+  assert.deepEqual(codes, [0, 0]);
+  const kept = readdirSync(join(s.home, "proofs"));
+  assert.equal(kept.length, 2);
+  for (const f of kept) assert.equal(JSON.parse(readFileSync(join(s.home, "proofs", f), "utf8")).verdict, "pass");
 });
 
 test("a mutation may not patch the proof, the runner or a path outside the repo", () => {

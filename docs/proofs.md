@@ -36,16 +36,16 @@ Each run writes `dist/proof/<UTC stamp>/report.json` and `report.md`, plus each 
 A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in [`scripts/proof/contract.mjs`](../scripts/proof/contract.mjs): an id, a title, what it needs (`slot`, `network`, `production`, `iphone`, `keychain`), its mutations and `run(ctx)`.
 
 - `run(ctx)` returns `{ checks, evidence }`. Each check is `{ name, pass, expected, observed }`, with values taken from the real output. The proof passes only with at least one check and every check passing. `pass` must be the boolean `true`: `check("exit 0", r.status, ...)` fails, and the check's name says why.
-- Throw when the proof's own setup fails (a build, a spawn, no phone) instead of returning a failing check, so a broken setup is never mistaken for a broken feature.
+- Throw when the proof's own setup fails (a build, a spawn, no phone) instead of returning a failing check, so a broken setup is never mistaken for a broken feature. Mark a check about the environment rather than the feature (a physical phone, the release did not change mid-run) with `infra: true`: it still fails the proof, but never counts as catching a mutation.
 - `ctx.root` is the checkout to exercise. Run the feature's own scripts from `ctx.root` as subprocesses, never by importing them from the proof, so a mutation in a scratch worktree is what actually runs.
 - A mutation breaks the feature, never the assertion. A `patch` mutation (`file`, `find`, `replace`, with `find` occurring exactly once) is applied in a scratch worktree at HEAD plus the working tree's changes. It may not patch `scripts/proof/`, the proof tests or a path outside the repo, and a patch that leaves a `.js`, `.mjs`, `.cjs` or `.json` file unparsable is rejected. For a target outside the repo, such as production or a phone, the proof reads `ctx.mutation` and applies its own break to the page under test, for example a script that corrupts the tool's output before the check reads it.
-- A mutation counts as caught only when it makes a check fail that passes without it. Patch mutations are compared with a control run of the same proof in a scratch worktree without the patch, which also shows when the scratch worktree lacks something the proof needs (an ignored or generated file). Other mutations are compared with the clean run. Each mutation's report row lists the checks it failed and the ones that only it failed.
+- A mutation counts as caught only when it makes a check fail that passes without it. Patch mutations are compared with a control run of the same proof in a scratch worktree without the patch, which also shows when the scratch worktree lacks something the proof needs (an ignored or generated file). Other mutations are compared with the clean run; with `--mutate-only`, that is a stored clean run of the same proof at the same commit from the last day, or a fresh one. Each mutation's report row lists the checks it failed and the ones that only it failed.
 
 | Mutation outcome | Meaning |
 | --- | --- |
 | caught | A check failed that passes without the mutation |
 | NOT CAUGHT | Every check still passed |
-| NOT CAUGHT (infrastructure) | The proof threw or timed out, the run without the mutation could not finish, or the only failing checks also fail without the mutation |
+| NOT CAUGHT (infrastructure) | The proof threw or timed out, the run without the mutation could not finish, or the only failing checks are `infra` checks or also fail without the mutation |
 | NOT CAUGHT (invalid mutation) | The patch did not apply, or left a file that does not parse |
 - Proofs that need `slot` take one of the three shared heavy-job slots before running.
 

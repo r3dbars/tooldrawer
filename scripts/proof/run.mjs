@@ -176,11 +176,27 @@ async function runOne(p, { root, outDir, mutation, timeoutMs, log }) {
     result = { error: String(e?.message || e).split("\n")[0].slice(0, 400) };
   } finally { release(); live.delete(release); }
   const error = result.error || null;
-  const checks = (Array.isArray(result.checks) ? result.checks : []).map(c => check(String(c?.name || "unnamed"), c?.pass, c?.expected, c?.observed));
+  const checks = (Array.isArray(result.checks) ? result.checks : []).map(c => ({ ...check(String(c?.name || "unnamed"), c?.pass, c?.expected, c?.observed),
+    ...(c?.infra === true && { infra: true }) }));
   return {
     verdict: error ? "fail" : verdict({ checks }), error, checks, evidence: result.evidence || {},
     ms: Date.now() - started,
   };
+}
+
+// The newest stored clean run of a proof at this commit from the last day, so --mutate-only on a
+// slow proof (a phone, production) need not repeat a clean run that just happened.
+function storedRun(id, commit, { dir = join(loopHome(), "proofs"), maxAgeMs = 86400000 } = {}) {
+  if (!existsSync(dir)) return null;
+  for (const f of readdirSync(dir).filter(f => /^\d{4}-\d{2}-\d{2}T\d{6}Z\.json$/.test(f)).sort().reverse()) {
+    try {
+      const r = JSON.parse(readFileSync(join(dir, f), "utf8"));
+      if (Date.now() - Date.parse(r.started_at) > maxAgeMs) return null;
+      const row = r.commit === commit && r.proofs?.find(x => x.id === id && (x.verdict === "pass" || x.verdict === "fail") && !x.error);
+      if (row) return { verdict: row.verdict, error: null, checks: row.checks || [], ms: row.ms, stamp: r.stamp };
+    } catch {}
+  }
+  return null;
 }
 
 // ---- Was a mutation caught, and for the right reason? ----
@@ -188,7 +204,8 @@ async function runOne(p, { root, outDir, mutation, timeoutMs, log }) {
 // caught          a check failed that passes without the mutation (in the baseline run)
 // not_caught      every check passed
 // infrastructure  the proof threw or timed out, the baseline itself could not run, or the only
-//                 failing checks also fail without the mutation
+//                 failing checks also fail without the mutation or are marked `infra` (the
+//                 environment, such as the device or the release, rather than the feature)
 // invalid         the mutation could not be applied, or left a file that does not parse
 export function classify(res, baseline) {
   const failed = res.checks.filter(c => !c.pass).map(c => c.name);
@@ -196,9 +213,11 @@ export function classify(res, baseline) {
   if (res.error) return { outcome: "infrastructure", caught: false, failed, new_failures: [], reason: "the proof did not finish: " + res.error };
   if (baseline?.error) return { outcome: "infrastructure", caught: false, failed, new_failures: [], reason: "the run without the mutation did not finish: " + baseline.error };
   const before = new Set((baseline?.checks || []).filter(c => !c.pass).map(c => c.name));
-  const fresh = failed.filter(n => !before.has(n));
+  const infra = new Set(res.checks.filter(c => c.infra).map(c => c.name));
+  const fresh = failed.filter(n => !before.has(n) && !infra.has(n));
   if (fresh.length) return { outcome: "caught", caught: true, failed, new_failures: fresh, reason: null };
-  if (failed.length) return { outcome: "infrastructure", caught: false, failed, new_failures: [], reason: "only checks that also fail without the mutation failed" };
+  if (failed.length) return { outcome: "infrastructure", caught: false, failed, new_failures: [],
+    reason: failed.every(n => infra.has(n)) ? "only environment checks failed" : "only checks that also fail without the mutation, or environment checks, failed" };
   return { outcome: "not_caught", caught: false, failed, new_failures: [], reason: res.verdict === "pass" ? "every check passed" : "no check failed" };
 }
 
@@ -271,8 +290,18 @@ export async function main(argv = process.argv.slice(2), { log = console.error, 
 }
 
 async function runAll(o, proofs, chosen, { log, outBase, root }) {
-  const stamp = stampNow();
+  // Reserve a stamp no other run holds, here or in the shared history (runs from other threads
+  // may start in the same second). The placeholder is not a report until this run replaces it.
+  const keep = join(loopHome(), "proofs");
+  mkdirSync(keep, { recursive: true });
+  let stamp, t = Date.now();
+  for (;; t += 1000) {
+    stamp = stampNow(new Date(t));
+    if (existsSync(join(outBase, stamp))) continue;
+    try { writeFileSync(join(keep, stamp + ".json"), '{"v":0,"reserved":true}\n', { flag: "wx" }); break; } catch {}
+  }
   const outRoot = join(outBase, stamp);
+  mkdirSync(outRoot, { recursive: true });
   const report = { v: 1, stamp, started_at: new Date().toISOString(), commit: git(root, "rev-parse", "HEAD"),
     dirty: !!git(root, "status", "--porcelain"),
     mode: o.mutateOnly ? "mutate-only" : o.mutate ? "proof+mutate" : "proof",
@@ -317,9 +346,14 @@ async function runAll(o, proofs, chosen, { log, outBase, root }) {
       for (const m of muts) {
         const patched = (m.patch || []).length > 0;
         if (!patched && !clean) {
-          log("  clean run as the baseline for mutations without a patch");
-          clean = await runOne(p, { root, outDir: join(outRoot, p.id, "baseline"), mutation: null, timeoutMs, log });
-          row.baseline = { verdict: clean.verdict, error: clean.error, failed_checks: clean.checks.filter(c => !c.pass).map(c => c.name), ms: clean.ms };
+          clean = storedRun(p.id, report.commit);
+          if (clean) log("  baseline for mutations without a patch: stored clean run " + clean.stamp);
+          else {
+            log("  clean run as the baseline for mutations without a patch");
+            clean = await runOne(p, { root, outDir: join(outRoot, p.id, "baseline"), mutation: null, timeoutMs, log });
+          }
+          row.baseline = { verdict: clean.verdict, error: clean.error, failed_checks: clean.checks.filter(c => !c.pass).map(c => c.name), ms: clean.ms,
+            ...(clean.stamp && { stored: clean.stamp }) };
         }
         const outDir = join(outRoot, p.id, "mutation-" + m.id);
         const res = patched ? await inScratch(p, m, outDir, m) : await runOne(p, { root, outDir, mutation: m, timeoutMs, log });
@@ -339,8 +373,6 @@ async function runAll(o, proofs, chosen, { log, outBase, root }) {
   mkdirSync(outRoot, { recursive: true });
   writeFileSync(join(outRoot, "report.json"), JSON.stringify(report, null, 2) + "\n");
   writeFileSync(join(outRoot, "report.md"), markdown(report));
-  const keep = join(loopHome(), "proofs");
-  mkdirSync(keep, { recursive: true });
   writeFileSync(join(keep, stamp + ".json"), JSON.stringify(report, null, 2) + "\n");
   if (o.json) console.log(JSON.stringify(report, null, 2));
   else console.log(markdown(report));

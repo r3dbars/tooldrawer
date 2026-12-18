@@ -19,6 +19,9 @@
 //
 // A check is { name, pass, expected, observed }. expected and observed are short strings or numbers
 // taken from the real output: a transcript, a sample count, a ledger status, never "done".
+// Add `infra: true` to a check about the environment rather than the feature (the device is a
+// physical phone, the release did not change mid-run): it still fails the proof, but its failure
+// never counts as catching a mutation.
 // A proof passes only when it returns at least one check and every check passes. Throwing fails it.
 // Throw for a failure of the proof's own setup (a build, a spawn, a missing phone) rather than
 // returning a failing check: a mutation run that throws counts as an infrastructure failure, never
