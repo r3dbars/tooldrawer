@@ -389,7 +389,8 @@ for (const [route, marker] of [
   assert(page.text.includes(siteName) && page.text.includes(iconSvg), `${route} should render the ToolDrawer brand icon`);
   if (route === "/docs") {
     assert(page.text.includes("<code>https://tooldrawer.app/mcp</code>"), "Hosted connector instructions must work outside localhost");
-    for (const cli of CLI_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
+    for (const cli of AGENT_COMMANDS) assert(page.text.includes(cli.cmd), cli.name + " command differs from setup");
+    for (const cli of CLI_COMMANDS) assert(!page.text.includes(cli.cmd), cli.name + " hosted command should not be on /docs");
     for (const toolName of ["find_tool", "open_tool", "read_aloud", "transcribe_audio", "cutout", "clean_audio", "upscale", "youtube_transcript"]) {
       assert(page.text.includes(`>${toolName}<`), `/docs missing documentation for ${toolName}`);
     }

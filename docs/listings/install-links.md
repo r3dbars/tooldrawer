@@ -15,7 +15,7 @@ The site's setup offers ChatGPT, Claude, Copy URL, terminal commands and an LM S
 
 ## README block
 
-Paste under **Connect ToolDrawer** in `README.md`, after the hosted URL:
+In `README.md` under **Quick start**, the first section a visitor sees. **Connect ToolDrawer** points back to it:
 
 ```markdown
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer&config=eyJ1cmwiOiJodHRwczovL3Rvb2xkcmF3ZXIuYXBwL21jcCJ9)
@@ -23,14 +23,14 @@ Paste under **Connect ToolDrawer** in `README.md`, after the hosted URL:
 [![Install in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Install_ToolDrawer-24bfa5?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode-insiders%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer%2522%252C%2522type%2522%253A%2522http%2522%252C%2522url%2522%253A%2522https%253A%252F%252Ftooldrawer.app%252Fmcp%2522%257D)
 ```
 
-Paste under **Quick start** in `packages/tooldrawer/README.md`. It shows on npm after the next package release:
+At the top of `packages/tooldrawer/README.md`, under the tagline. It shows on npm after the next package release:
 
 ```markdown
 [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInRvb2xkcmF3ZXIiLCJtY3AiXX0%3D)
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522tooldrawer%2522%252C%2522mcp%2522%255D%257D)
 ```
 
-After the Glama claim, add the score badge to `README.md`:
+In `README.md` under **Listings**, the connector score badge:
 
 ```markdown
 [![ToolDrawer MCP connector](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer/badges/score.svg)](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer)

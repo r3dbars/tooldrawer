@@ -1,4 +1,5 @@
 import test from "node:test";
+import { deflateRawSync } from "node:zlib";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -6,6 +7,8 @@ import { installDelivery } from "../src/tools/delivery.js";
 import { decodeKokoroCompact } from "../src/tools/kokoro-compact.js";
 import { cachedKokoroQ8 } from "../src/tools/kokoro-patch.js";
 import lock from "../src/tools/model-files.json" with { type: "json" };
+
+import { sha256, stride, parts as earlyParts } from "../src/tools/kokoro-js/early-pins.js";
 
 const STRIDE = 4194304;
 const R2 = "https://models.tooldrawer.app/v1/";
@@ -255,11 +258,56 @@ test("Voice reports the compact outcome on its load and on warm runs", () => {
   assert.match(voice, /compact:COMPACT_OUTCOMES\.includes\(compact\) \? compact : undefined/);
 });
 
+test("deferred Q8 matches the regular decoder for packed and wider tables", async () => {
+  // One block with four interleaved states, nonuniform channel steps and a
+  // partial last row. Exercise both limits of the 8/12/12-bit lookup.
+  const decode = new Function("return " + decodeKokoroCompact.toString())();
+  for (const [freq, base] of [
+    [[4095, 1, 4095, 1], -128],
+    [[2048, 2048, 2048, 2048], 124],
+    [[4096, 2048, 2048, 0], -1],
+    [[2048, 2048, 2048, 2048], 125],
+  ]) {
+    const n = 19, side = Buffer.alloc(16);
+    side.set([2, 5, 254, 1]);
+    freq.forEach((f, i) => side.writeUInt16LE(f, 4 + 2 * i));
+    const record = [3, 0, n, 3, 2, base, 4, 0, 4, 12, 1, 0, 2, 1];
+    const json = Buffer.from(JSON.stringify({onnx:n, side:side.length, skel:0, t:[record]}));
+    const size = Buffer.alloc(4);
+    size.writeUInt32LE(json.length);
+    const header = deflateRawSync(Buffer.concat([size, json, side]));
+    const wire = Buffer.alloc(8 + header.length + 64 + (header.length % 2)).subarray(header.length % 2);
+    wire.write("TDK1");
+    wire.writeUInt32LE(header.length, 4);
+    wire.set(header, 8);
+    const words = new Uint16Array(wire.buffer, wire.byteOffset + 8 + header.length);
+    words.fill(0xace1);
+    words.set([1, 0, 1, 4095, 1, 4096, 1, 8191]);
+    const expected = await decode(wire);
+    let unpack;
+    const actual = await decode(wire, (_, __, fn) => { unpack = fn; });
+    assert.ok(actual.every(value => value === 0));
+    unpack();
+    assert.deepEqual(actual, expected);
+    assert.ok(actual.some(value => value !== 0));
+  }
+});
+
+test("early checkpoints match the current compact model", () => {
+  assert.equal(sha256, q8.compact.sha256);
+  assert.equal(earlyParts.length, Math.ceil(q8.compact.bytes / stride));
+  assert.ok(stride < STRIDE);
+});
+
 test("workerless Q8 waits only for verified weights and rejects late failures before reuse",
   {skip: !localCompact(q8, "q8small_v2.tdk") && SKIP}, async t => {
     const { progressiveGraph } = await import("../src/tools/kokoro-js/progressive.js");
     const bytes = localCompact(q8, "q8small_v2.tdk");
-    let sent, cancelled, verified, corrupt, progress;
+    let sent, cancelled, verified, mode, progress, resume, fetched;
+    // Pause just after the header. An eager reader must be able to open
+    // the graph before the rest arrives and resume without another gate.
+    const boundary = 2 * stride;
+    const pause = () => new Promise(resolve => { resume = resolve; });
     t.mock.method(globalThis, "fetch", async (url, options) => {
       assert.equal(url, R2 + q8.compact.sha256 + ".bin");
       assert.equal(options.credentials, "omit");
@@ -267,30 +315,43 @@ test("workerless Q8 waits only for verified weights and rejects late failures be
       sent = 0;
       cancelled = verified = false;
       return new Response(new ReadableStream({
-        pull(controller) {
-          const part = bytes.slice(sent, sent + STRIDE);
-          if (corrupt && sent === STRIDE) part[3] ^= 1;
+        async pull(controller) {
+          if (sent === boundary) await pause();
+          // Split some checkpoints across reads and straddle others.
+          const part = bytes.slice(sent, sent + (sent < STRIDE ? stride : stride - 53));
+          if (mode === "tail" && sent + part.length === bytes.length) part[part.length - 1] ^= 1;
+          if (mode === "corrupt" && sent === STRIDE) part[3] ^= 1;
+          if (mode === "truncated" && sent === STRIDE) return controller.close();
           sent += part.length;
           controller.enqueue(part);
-          if (sent === bytes.length) controller.close();
+          if (sent === bytes.length) {
+            if (mode === "extra") controller.enqueue(Uint8Array.of(0));
+            controller.close();
+          }
         },
         cancel() { cancelled = true; },
       }, {highWaterMark:0}));
     });
-    for (const mode of ["corrupt", "abort", "decoded", "success"]) {
-      corrupt = mode === "corrupt";
+    for (mode of ["corrupt", "abort", "truncated", "extra", "tail", "decoded", "success"]) {
+      const drained = new Promise(resolve => { fetched = resolve; });
       const ctl = new AbortController();
       const file = mode === "decoded" ? {...q8, compact:{...q8.compact, decoded:q8.sha256}} : q8;
-      const trial = await progressiveGraph(file, ctl.signal, e => { progress = e.mb; }, {mark(){}}, out => {
+      const trial = await progressiveGraph(file, ctl.signal, e => { progress = e.mb; }, {mark(stage){ if (stage === "fetch_done") fetched(); }}, out => {
         assert.equal(hex(out), q8.compact.decoded);
         verified = true;
       });
-      assert.equal(sent, STRIDE);
+      assert.equal(sent, boundary);
       assert.equal(verified, false);
       const gates = trial.graph.weightGates.filter(Boolean);
       await gates.shift()();
       assert.ok(sent < bytes.length);
       if (mode === "abort") ctl.abort();
+      resume();
+      if (mode === "success") {
+        await drained;
+        assert.equal(sent, bytes.length);
+        assert.equal(verified, false);
+      }
       const finish = async () => { for (const gate of gates) await gate(); };
       if (mode === "success") {
         await finish();
@@ -298,10 +359,37 @@ test("workerless Q8 waits only for verified weights and rejects late failures be
         assert.equal(trial.graph.weightGates, undefined);
         assert.ok(progress > 90);
       } else {
-        await assert.rejects(finish, mode === "abort" ? {name:"AbortError"} : {code:"hash_mismatch"});
+        const code = {truncated:"truncated", extra:"size_mismatch"}[mode] || "hash_mismatch";
+        await assert.rejects(finish, mode === "abort" ? {name:"AbortError"} : {code});
         await trial.cancel();
         assert.equal(verified, false);
-        if (mode !== "decoded") assert.equal(cancelled, true);
+        if (mode === "corrupt" || mode === "abort") assert.equal(cancelled, true);
       }
     }
+  });
+
+
+test("aborting the last compact checksum does not wait for a trailing read",
+  {skip: !localCompact(q8, "q8small_v2.tdk") && SKIP, timeout: 20000}, async t => {
+    const { progressiveGraph } = await import("../src/tools/kokoro-js/progressive.js");
+    const bytes = localCompact(q8, "q8small_v2.tdk");
+    const ctl = new AbortController();
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    t.mock.method(crypto.subtle, "digest", async (alg, slice) => {
+      const hash = await digest(alg, slice);
+      if (slice.byteLength === bytes.length % stride) ctl.abort();
+      return hash;
+    });
+    let reads = 0;
+    t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+      pull(controller) {
+        assert.equal(++reads, 1, "read after the final checksum was cancelled");
+        controller.enqueue(bytes);
+      }
+    }, {highWaterMark:0})));
+    const trial = await progressiveGraph(q8, ctl.signal, () => {}, { mark() {} }, () => assert.fail("published aborted model"));
+    await assert.rejects(async () => {
+      for (const gate of trial.graph.weightGates) if (gate) await gate();
+    }, {name:"AbortError"});
+    assert.equal(reads, 1);
   });

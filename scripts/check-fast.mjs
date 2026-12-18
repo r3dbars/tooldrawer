@@ -44,6 +44,8 @@ export const GENERATED = {
   "dist/home.js": ["src/ui/home.js"],
 };
 
+const WORKER_PATHS = ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"];
+
 // Checks beyond `node --test`. A check runs when a changed file is under one of `paths`, or when
 // a changed file is reachable from one of `roots` (only directly when `shallow`).
 // `worker: true` checks run against one local Worker, started once.
@@ -60,11 +62,15 @@ export const CHECKS = [
   { id: "wrangler-dry-run", run: [["wrangler", "deploy", "--dry-run"]],
     roots: ["src/worker/index.js"], paths: ["src/worker/", "wrangler.toml"] },
   { id: "mcp-smoke", worker: true, run: [["node", "tests/mcp-smoke.mjs", "$BASE"]],
-    roots: ["tests/mcp-smoke.mjs"], paths: ["src/worker/", "wrangler.toml", "tests/runtime-worker.js"] },
-  { id: "mcp-client", worker: true, run: [["node", "tests/mcp-client.mjs", "$BASE"]], roots: ["tests/mcp-client.mjs"] },
-  { id: "directory-acceptance", worker: true, run: [["node", "tests/directory-acceptance.mjs", "$BASE"]], roots: ["tests/directory-acceptance.mjs"] },
-  { id: "search-smoke", worker: true, run: [["node", "tests/search-smoke.mjs", "$BASE"]], roots: ["tests/search-smoke.mjs"] },
-  { id: "agent-smoke", worker: true, run: [["node", "tests/agent-smoke.mjs", "$BASE"]], roots: ["tests/agent-smoke.mjs"] },
+    roots: ["tests/mcp-smoke.mjs"], paths: WORKER_PATHS },
+  { id: "mcp-client", worker: true, run: [["node", "tests/mcp-client.mjs", "$BASE"]],
+    roots: ["tests/mcp-client.mjs"], paths: WORKER_PATHS },
+  { id: "directory-acceptance", worker: true, run: [["node", "tests/directory-acceptance.mjs", "$BASE"]],
+    roots: ["tests/directory-acceptance.mjs"], paths: WORKER_PATHS },
+  { id: "search-smoke", worker: true, run: [["node", "tests/search-smoke.mjs", "$BASE"]],
+    roots: ["tests/search-smoke.mjs"], paths: WORKER_PATHS },
+  { id: "agent-smoke", worker: true, run: [["node", "tests/agent-smoke.mjs", "$BASE"]],
+    roots: ["tests/agent-smoke.mjs"], paths: WORKER_PATHS },
 ];
 
 // ---- Static scan ---------------------------------------------------------------------------

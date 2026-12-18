@@ -2,9 +2,14 @@
 
 **Zero-upload, zero-API-key local AI CLI and stdio MCP server for coding agents.**
 
-Image conversion and inspection require version 0.5.0 or later. For published setup instructions, see [Install ToolDrawer](https://tooldrawer.app/install).
+[![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/install-mcp?name=tooldrawer-local&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsInRvb2xkcmF3ZXIiLCJtY3AiXX0%3D)
+[![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_tooldrawer--local-0098FF?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode%3Amcp%2Finstall%3F%257B%2522name%2522%253A%2522tooldrawer-local%2522%252C%2522type%2522%253A%2522stdio%2522%252C%2522command%2522%253A%2522npx%2522%252C%2522args%2522%253A%255B%2522-y%2522%252C%2522tooldrawer%2522%252C%2522mcp%2522%255D%257D)
 
-Run ten everyday media, image and document tools directly on your machine—no accounts, no cloud keys, and no file uploads:
+Each button adds the local stdio server (`npx -y tooldrawer mcp`) to your editor after you confirm it there. Commands for Claude Code, Codex CLI, Gemini CLI and others are under [Stdio MCP server setup](#stdio-mcp-server-setup) and on the [install page](https://tooldrawer.app/install).
+
+Free, with no account or API key. Image conversion and inspection need version 0.5.0 or later, and `upscale` needs 0.6.0. Check yours with `npx -y tooldrawer --version`. For published setup instructions, see [Install ToolDrawer](https://tooldrawer.app/install).
+
+Run ten everyday media, image and document tools directly on your machine, with no accounts, no cloud keys and no file uploads:
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |
@@ -25,7 +30,7 @@ Requires Node.js >= 20.10. On Linux x64, `onnxruntime-node`'s postinstall downlo
 
 ## Quick start (CLI)
 
-Run directly with `npx -y tooldrawer` or install globally with `npm i -g tooldrawer`.
+Run directly with `npx -y tooldrawer` or install globally with `npm i -g tooldrawer`. Each model downloads once on first use.
 
 > From a repository checkout run `npm ci --prefix packages/tooldrawer`, then use `node packages/tooldrawer/bin/tooldrawer.mjs` wherever this page says `npx -y tooldrawer`.
 
@@ -203,7 +208,7 @@ const web = await convertImage({ inputPath: "photo.jpg", format: "webp", width: 
 
 ## Contributing
 
-To add a tool, change shared files, bump the version or publish, follow [Maintaining the package](https://github.com/r3dbars/tooldrawer/blob/dev/docs/agent-cli.md#maintaining-the-package). In short:
+To add a tool, change shared files, bump the version or publish, follow [Maintaining the package](https://github.com/r3dbars/tooldrawer/blob/main/docs/agent-cli.md#maintaining-the-package). In short:
 
 - Add the tool in `src/tools/`, `src/catalog.mjs`, `src/cli.mjs`, `src/mcp-server.mjs`, `src/core/prepare.mjs` and `src/index.mjs`.
 - Never edit `src/shared/`. Run `node scripts/sync-cli-shared.mjs` from the repo root.

@@ -50,6 +50,8 @@ try {
     ["plugin/assets/tooldrawer.png", 512, appIconSvg, false],
     ["public/icon-512.png", 512, appIconSvg, false],
     ["public/icon-dark-512.png", 512, appIconDarkSvg, false],
+    // Directory listings that want a 400 × 400 icon.
+    ["public/listing/icon-400.png", 400, appIconSvg, false],
   ]) {
     writeFileSync(path, await renderPng(size, art, fillBackground));
   }

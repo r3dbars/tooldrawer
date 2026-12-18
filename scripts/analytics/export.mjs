@@ -45,7 +45,7 @@ export function exportQuery(previous = false, { after, limit = MAX_EVENTS + 1, c
   // td_control is high volume, so they would only use up the bounded export.
   const events = ["$mcp_tool_call", ...Object.keys(eventSchema.actions).map(name => "td_" + name)]
     .filter(name => !isDiagnostic(name));
-  const ts = after && "toDateTime('" + after.timestamp + "')", id = after && "toUUID('" + after.uuid + "')";
+  const ts = after && "toDateTime64('" + after.timestamp + "', 6)", id = after && "toUUID('" + after.uuid + "')";
   const from = "toStartOfDay(now()) - INTERVAL " + (previous ? 14 : 7) + " DAY";
   const to = "toStartOfDay(now())" + (previous ? " - INTERVAL 7 DAY" : "");
   return [

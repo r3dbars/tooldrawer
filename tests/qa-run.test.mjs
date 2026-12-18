@@ -40,9 +40,18 @@ test("a runner sets the id once and uses it for headers, URLs and HogQL", () => 
 test("Analytics Engine rows and Worker events carry the run only on audit traffic", async t => {
   const { observeDiscovery, observeServerError, auditRun } = await import("../src/worker/observability.js");
   const run = "w2e3r4t5y6";
-  const points = [], bodies = [];
-  t.mock.method(globalThis, "fetch", async (_, init) => { bodies.push(JSON.parse(init.body)); return new Response(); });
-  const base = { MCP_METRICS: "on", APP_METRICS: "on", RELEASE_SHA: "abc123", POSTHOG_PROJECT_TOKEN: "synthetic",
+  const DSN = "https://" + "a".repeat(32) + "@o1.ingest.sentry.io/1";
+  const points = [], phBodies = [], sentryItems = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    if (String(url).includes("sentry.io")) {
+      const [, , item] = init.body.split("\n").filter(Boolean).map(l => JSON.parse(l));
+      sentryItems.push(item);
+    } else {
+      phBodies.push(JSON.parse(init.body));
+    }
+    return new Response();
+  });
+  const base = { MCP_METRICS: "on", APP_METRICS: "on", RELEASE_SHA: "abc123", SENTRY_DSN: DSN, POSTHOG_PROJECT_TOKEN: "synthetic",
     POSTHOG_REGION: "us", MCP_USAGE: { writeDataPoint: p => points.push(p) } };
   const jobs = [], ctx = { waitUntil: j => jobs.push(j) };
   assert.equal(auditRun({ ...base, PROBE: "audit", PROBE_RUN: run }), run);
@@ -59,8 +68,11 @@ test("Analytics Engine rows and Worker events carry the run only on audit traffi
     assert.equal(discovery.blobs[10], expected);
     assert.equal(failure.blobs[10], expected);
     assert.equal(discovery.blobs.length, expected ? 11 : 10);
-    const [row] = bodies.splice(0).flatMap(b => b.batch);
+    const [row] = phBodies.splice(0).flatMap(b => b.batch);
     assert.equal(row.event, "td_server_error");
     assert.equal(row.properties.qa_run, expected);
+    const [sentry] = sentryItems.splice(0);
+    assert.equal(sentry.tags.qa_run, expected);
+    if (expected === undefined) assert.equal("qa_run" in sentry.tags, false);
   }
 });

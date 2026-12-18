@@ -24,6 +24,7 @@ When delegating product work, include the user outcome and these guide paths in 
 | CLI and local stdio MCP | [agent CLI](docs/agent-cli.md) |
 | Reporting, privacy of events | [telemetry](docs/telemetry.md) (Rules section first) |
 | Tests, browser QA, benchmarks | [browser QA](docs/browser-qa.md), [model benchmarks](docs/model-benchmarks.md) |
+| Prove the whole system end to end | [proofs](docs/proofs.md): `npm run proof` |
 
 ## Models
 

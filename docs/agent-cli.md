@@ -1,6 +1,15 @@
 # ToolDrawer CLI & Local MCP for Coding Agents
 
-ToolDrawer 0.6.0 runs all six homepage tools from a terminal or a local agent. Use the hosted connector to open the same tools in Claude or ChatGPT.
+ToolDrawer 0.6.0 runs all six homepage tools from a terminal or a local agent. It is free and needs no account or API key. Use the hosted connector to open the same tools in Claude or ChatGPT.
+
+`upscale` needs 0.6.0 or later. 0.5.2 has every other command here. Check with `npx -y tooldrawer --version`; `npx` can reuse an older cached copy, so pin `npx -y tooldrawer@latest` if the version is old.
+
+Copy-paste check for a coding agent. It makes a WAV and reads it back. With the published 0.6.0 on December 18, 2026 the transcript matched the sentence word for word:
+
+```sh
+npx -y tooldrawer speak "The red kite sailed over the dunes." -o voiceover.wav --json
+npx -y tooldrawer transcribe voiceover.wav --json
+```
 
 | Homepage | CLI | Local MCP | Claude and ChatGPT via `/mcp` |
 | --- | --- | --- | --- |
@@ -89,9 +98,31 @@ Then replace `npx -y tooldrawer mcp` with:
 node /path/to/repo/packages/tooldrawer/bin/tooldrawer.mjs mcp
 ```
 
+### Running in Docker
+
+The root `Dockerfile` builds the stdio server from `packages/tooldrawer` on `node:24-slim`. MCP directories such as Glama build it to inspect the server. It installs production dependencies with `--ignore-scripts`, holds no model weights and fetches none while building or starting, so `initialize` and `tools/list` answer offline. Models download on first use into `/home/node/.cache/tooldrawer`. ffmpeg and Poppler are not included.
+
+```sh
+docker build -t tooldrawer .
+docker run -i --rm -v "$PWD:/work" -w /work -e TD_SPEECH_DIR=/work \
+  -v tooldrawer-models:/home/node/.cache/tooldrawer tooldrawer
+```
+
+`tests/docker-image.test.mjs` checks the Dockerfile, `.dockerignore` and `glama.json` without Docker. If you change what the package publishes, update the `COPY` lines and `.dockerignore` together.
+
 `local/speech/` is a separate stdio proof for Text to Speech only (`text_to_speech`, `open_speech`, with the review player). See [its README](../local/speech/README.md). New CLI tools go in `packages/tooldrawer`, not there.
 
-> If you only want remote tool discovery and browser handoff links instead of local execution, connect the hosted Streamable HTTP endpoint `https://tooldrawer.app/mcp` (for example `claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp`).
+### Hosted server instead
+
+If you only want remote tool discovery and browser handoff links instead of local execution, connect the hosted Streamable HTTP endpoint `https://tooldrawer.app/mcp`:
+
+```sh
+claude mcp add --transport http --scope user tooldrawer https://tooldrawer.app/mcp
+codex mcp add tooldrawer --url https://tooldrawer.app/mcp
+gemini mcp add -s user --transport http tooldrawer https://tooldrawer.app/mcp
+```
+
+The six `mcp add` commands on this page were run on December 18, 2026 with Claude Code 2.1.352, codex-cli 0.178.0 and Gemini CLI 0.74.1, each against a scratch home folder. Each wrote the expected entry, and Claude Code reported the hosted server as connected.
 
 ## CLI contract and discovery
 
@@ -378,7 +409,7 @@ The CLI shares code and mirrored models with the web app through `src/shared/`. 
 3. **Write `src/tools/<tool>.mjs`.** Load weights only with `fetchAsset(modelKey, fileName, { offline, onProgress, signal })`. Write output with `atomicWriteFile`. Throw `inputError`, `networkError` or `unsupportedError` from `src/core/errors.mjs` so exit codes stay right. Never upload user input.
 4. **Add the catalog entry** to `LOCAL_TOOLS` in `src/catalog.mjs`. Set `cliName` (kebab-case) and `mcpName` (snake_case). Write `jsonSchema.input` and `jsonSchema.output`.
 5. **Add the CLI command.** In `src/cli.mjs` add a `case` to the `switch` in `runCli` (copy `cutout`), a `COMMAND_HELP` entry, and a `COMMAND_ALIASES` entry if the MCP name differs. Import the tool lazily inside the `case`. Support `--json`, `--quiet`, `--offline` and `-o`.
-6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Wrap model calls in `enqueueInference`. Pick `WRITE_LOCAL_ANNOTATIONS`, `READ_LOCAL_ANNOTATIONS` or `READ_NETWORK_ANNOTATIONS`.
+6. **Add the MCP tool.** In `src/mcp-server.mjs` add `server.registerTool` with a `z.strictObject` schema whose keys, required fields, `minimum`, `maximum` and `enum` match the catalog. Wrap model calls in `enqueueInference`. Pick `WRITE_LOCAL_ANNOTATIONS` for any tool with an `outputPath` (it replaces a file there, so it is destructive), `READ_LOCAL_ANNOTATIONS` only when the tool writes nothing, or `WRITE_NETWORK_ANNOTATIONS` when it reaches a public site. Override `idempotentHint: false` if each call makes a new file. Write the description as: purpose; `Use it` for when; `Not for` with the sibling tool to use instead; what downloads or leaves the machine; and what it `Returns`. `test/mcp-quality.test.mjs` enforces this for every listed tool.
 7. **Let people prepare it offline.** Add the model files to `targets` in `src/core/prepare.mjs` and the tool name to its error text and the `cache` help.
 8. **Export it** from `src/index.mjs`.
 9. **Update the counts and lists.** Help uses the catalog count. Update the tool lists in `test/cli.test.mjs`, `EXPECTED_TOOLS` in `test/mcp-stdio.test.mjs`, this doc and `packages/tooldrawer/README.md`.
@@ -392,6 +423,7 @@ npm ci --prefix packages/tooldrawer                  # package deps (separate fr
 node scripts/sync-cli-shared.mjs --check             # shared files match the web app
 node --test packages/tooldrawer/test/cli.test.mjs    # CLI contract, no model downloads
 node --test packages/tooldrawer/test/cache.test.mjs  # cache and lock logic, mocked fetch
+node --test packages/tooldrawer/test/mcp-quality.test.mjs  # tool definitions and annotations, network blocked
 npm test --prefix packages/tooldrawer                # all suites; e2e and mcp-stdio download ~90 MB of models
 ```
 
@@ -403,6 +435,8 @@ Without models, `node packages/tooldrawer/bin/tooldrawer.mjs redact --text "Mail
 | --- | --- |
 | `src/shared/` matches the web files | `node scripts/sync-cli-shared.mjs --check`. **Not** in `npm run check` or release. Run it yourself. |
 | MCP schema matches the catalog | `test/mcp-stdio.test.mjs` (keys, required, min, max, enum). Not in `npm run check`. |
+| Every MCP tool states purpose, when to use it and not, side effects and return value, with explicit, accurate annotations; `tools/list` downloads nothing | `test/mcp-quality.test.mjs`. Not in `npm run check`; `npm run check:fast` runs it for package changes. |
+| The Docker image installs the package, runs `tooldrawer mcp` as a non-root user and fetches no models | `tests/docker-image.test.mjs`, part of `npm run check`. No test builds the image. |
 | `--json` prints one JSON object and right exit codes | `test/cli.test.mjs`. Not in `npm run check`. |
 | Downloads match size and SHA-256 | `fetchAsset` in `src/core/assets.mjs`, at runtime. `test/cache.test.mjs`. |
 | `server.json` version equals root `package.json` version | `tests/server-manifest.test.mjs`, part of `npm run check`. |

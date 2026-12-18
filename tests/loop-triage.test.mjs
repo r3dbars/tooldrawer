@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -96,6 +96,23 @@ test("a missing pull step is reported as unavailable, and existing exports are u
   assert.equal(r2.code, EXIT.new_findings);
   assert.ok(!steps.calls.some(c => c[0] === "pull"));
   assert.match(r2.steps[0].detail, /using existing/);
+});
+
+test("pull: false reads exports already in the folder and never pulls", () => {
+  const ctx = setup();
+  const steps = fakeSteps({ available: { pullDataset: () => true } });
+  let r = run(ctx, steps, { pull: false });
+  assert.equal(r.code, EXIT.broken);
+  assert.match(r.next[0], /No export at .*agent-current\.json/);
+  assert.deepEqual(steps.calls, []);
+
+  for (const ds of ["agent-current", "agent-baseline", "diagnostics-current", "diagnostics-baseline"])
+    writeFileSync(join(ctx.telemetryDir, ds + ".json"), "[]");
+  r = run(ctx, steps, { pull: false });
+  assert.equal(r.code, EXIT.new_findings);
+  assert.ok(!steps.calls.some(c => c[0] === "pull"));
+  assert.deepEqual(r.steps.filter(s => s.step.startsWith("pull:")).map(s => s.state), ["skipped", "skipped", "skipped", "skipped"]);
+  assert.match(r.steps[0].detail, /using existing/);
 });
 
 test("optional diagnostics datasets are pulled only when offered", () => {
@@ -254,6 +271,47 @@ test("--demo runs end to end on synthetic data in a scratch folder", () => {
   const bad = spawnSync(process.execPath, [script, "--nope"], { cwd, encoding: "utf8" });
   assert.equal(bad.status, EXIT.broken);
   assert.match(bad.stderr, /Usage/);
+});
+
+test("--exports, --out and --release-repo run the real steps on given exports, folders and tags", () => {
+  const dir = mkdtempSync(join(tmpdir(), "triage-cli-"));
+  const script = fileURLToPath(new URL("../scripts/loop/triage.mjs", import.meta.url));
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const env = { ...process.env, TOOLDRAWER_LOOP_HOME: join(dir, "home") };
+  const cli = args => spawnSync(process.execPath, [script, ...args], { cwd: root, encoding: "utf8", env });
+
+  // Missing exports: broken, and nothing written to the given --out.
+  let r = cli(["--exports", join(dir, "none"), "--out", join(dir, "loop"), "--json"]);
+  assert.equal(r.status, EXIT.broken, r.stderr);
+  assert.match(JSON.parse(r.stdout).next[0], /No export at/);
+  assert.equal(cli(["--exports"]).status, EXIT.broken);
+  assert.match(cli(["--out", "--json"]).stderr, /--out needs a folder/);
+
+  // Empty exports: the real find step runs, finds nothing and writes findings under --out.
+  const exp = join(dir, "exports");
+  mkdirSync(exp);
+  for (const ds of ["agent-current", "agent-baseline"]) writeFileSync(join(exp, ds + ".json"), "[]");
+  r = cli(["--exports", exp, "--out", join(dir, "loop"), "--json"]);
+  assert.equal(r.status, EXIT.clean, r.stderr);
+  assert.deepEqual(JSON.parse(r.stdout).steps.slice(0, 2).map(s => s.state), ["skipped", "skipped"]);
+  assert.ok(existsSync(join(dir, "loop", "findings.json")));
+
+  // --release-repo: releases come from that repo's live-* tags.
+  const repo = join(dir, "repo");
+  mkdirSync(repo);
+  const g = (...a) => spawnSync("git", a, { cwd: repo, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "T", GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "T", GIT_COMMITTER_EMAIL: "t@example.com", GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z", GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z" } }).stdout.trim();
+  g("init", "-q"); g("commit", "-q", "--allow-empty", "--no-gpg-sign", "-m", "fix");
+  const sha = g("rev-parse", "HEAD");
+  g("tag", "live-test-1");
+  mkdirSync(join(dir, "home"), { recursive: true });
+  writeFileSync(join(dir, "home", "ledger.jsonl"), JSON.stringify({ v: 1, id: "voice-run-failed-phone", status: "fixed_pending_release",
+    metric: "failed_rate", cohort: { tool: "voice" }, severity: "high", fix_commit: sha }) + "\n");
+  r = cli(["--exports", exp, "--out", join(dir, "loop"), "--release-repo", repo, "--json"]);
+  assert.equal(r.status, EXIT.clean, r.stderr);
+  const e = readLedger(join(dir, "home", "ledger.jsonl")).get("voice-run-failed-phone");
+  assert.equal(e.status, "verified_in_field");
+  assert.equal(e.release, "live-test-1");
 });
 
 test("a brief keeps the repro plan's runnable QA commands and drops shell tricks", async () => {

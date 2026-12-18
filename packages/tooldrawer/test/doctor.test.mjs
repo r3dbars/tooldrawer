@@ -172,6 +172,9 @@ describe("doctor checks", () => {
     assert.ok(compareVersions("20.9.9", MIN_NODE) < 0);
     assert.ok(compareVersions("24.0.0", MIN_NODE) > 0);
     assert.deepEqual(compareModels(modelRows(manifest), statusBody().models), []);
+    assert.equal(probePath({}), null);
+    assert.equal(probePath({ empty: { files: {} } }), null);
+    assert.equal(probePath(null), null);
     assert.equal(resolveSite(""), "https://tooldrawer.app");
     assert.equal(resolveSite("https://example.com/some/path"), "https://example.com");
     assert.equal(resolveSite("http://localhost:9118"), "http://localhost:9118");

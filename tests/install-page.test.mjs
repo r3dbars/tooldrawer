@@ -27,6 +27,10 @@ const pre = (id) => {
   return copyText(decode(match[1]));
 };
 
+// Directories that link back to the site need this page to link to them.
+const GLAMA_LISTING_URL = "https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer";
+const MCP_REGISTRY_URL = "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.r3dbars%2Ftooldrawer/versions/latest";
+
 // Published release these commands were run against on December 18, 2026.
 const RELEASE = "0.6.0";
 // `npx -y tooldrawer@0.6.0 list --json` on that date.
@@ -104,8 +108,9 @@ test("every asset is local and exists", () => {
     assert.match(from, /^\.\/[\w-]+\.js$/);
     assert.ok(existsSync(new URL("install/" + from.slice(2), PUBLIC)), `${from} exists`);
   }
-  // Outbound links only, never resources: npm and the two chat apps' connector settings.
-  const outbound = ["https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL];
+  // Outbound links only, never resources: the listings (Glama, the MCP Registry, npm)
+  // and the two chat apps' connector settings.
+  const outbound = [GLAMA_LISTING_URL, MCP_REGISTRY_URL, "https://www.npmjs.com/package/tooldrawer", CLAUDE_CONNECTORS_URL, CHATGPT_PLUGINS_URL];
   for (const [, href] of html.matchAll(/<a\b[^>]*\shref="(https?:[^"]+)"/g)) assert.ok(outbound.includes(decode(href)), href);
 });
 
@@ -233,4 +238,12 @@ test("the site's coding-agent commands are the ones verified here", () => {
     assert.equal(SETUP[host].steps.length, 3, host);
     assert.match(SETUP[host].phone, /^On a phone, /, host);
   }
+});
+
+test("the footer says where ToolDrawer is listed, after setup", () => {
+  const foot = html.match(/<footer class="foot">([\s\S]*?)<\/footer>/)?.[1];
+  assert.ok(foot, "footer");
+  assert.match(decode(foot), /Listed on Glama, the MCP Registry and npm/);
+  for (const url of [GLAMA_LISTING_URL, MCP_REGISTRY_URL]) assert.ok(foot.includes(`href="${url}"`), url);
+  assert.ok(html.indexOf("Listed on") > html.indexOf('id="chat-apps"'), "below every setup step");
 });
