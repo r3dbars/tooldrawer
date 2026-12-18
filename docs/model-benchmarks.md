@@ -98,6 +98,22 @@ Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heav
 - **WebGPU.** q8 takes 10.7 s because `ConvInteger` falls back to the CPU. FP32 takes 62–82 ms and FP16 51–57 ms after a first run of about 470 ms. Mask IoU against q8 is 0.998–0.9999, with a maximum alpha difference of 12–22 and 108 on one ambiguous synthetic image.
 - **A float graph rebuilt from the shipped q8 weights.** Replacing each `DynamicQuantizeLinear`, `ConvInteger`, `Cast` and `Mul` chain with a `Conv` on dequantized weights keeps the 44 MB download. It takes 63–93 ms on WebGPU, unchanged on WASM, and uses about 176 MB of weights in memory. IoU against q8 is 0.9984–0.99999, with a maximum alpha difference of 5–9 and 104 on the same ambiguous image. WASM produces the same mask, so the difference comes from dropping activation quantization, not from the GPU. Shipping it needs the WebGPU runtime build, a WASM fallback and checks on phones.
 
+## Repeat runs and first downloads
+
+Measured December 17, 2026 in desktop Chrome 159 on the shared M5 Max under heavy load (load average 50–180), with `tests/qa/perf/tool-latency.spec.mjs`. Base `c36c669` and this change ran in alternating passes with network replayed from disk. Each cell is the median of three repeats in the same page after Start over. Compare within a row.
+
+| Tool | Repeat, base (ms) | Repeat, now (ms) | What changed |
+| --- | ---: | ---: | --- |
+| Blur Faces | 312–337 | 44–47 | The face detector stays loaded while the tool is open. |
+| Extract | 664–758 | 314–345 | One Tesseract engine per open scanning tool, prepared on open from the cached English model. |
+| Searchable PDF | 708–725 | 297–340 | Same engine reuse. |
+| Caption | 2437–2502 | 1594–2038 | The Whisper worker is prepared on open from cached weights and kept. |
+| Cutout | 8776–8980 | 7429–8510 | Same for OR-MBG. Over 95% is the session run (see above). |
+
+Every output hash matched the base. Handwriting's cold read downloaded each TrOCR weight file twice, because a failed cached-only warm-up let its pending loads reach the network. A cold read now transfers 66.7 MB instead of 132.7 MB, and the CPU-only runtime build is 1.8 MB on the wire instead of 4.1 MB. Text was identical on 25 lines, and Translate Subtitles and Speaker Turns outputs were identical on synthetic sets. Moving Handwriting to transformers 4.3.1 changed 17 of 25 lines, so it stays on 3.8.1.
+
+Cold first-run bytes on the real network: Cutout 33.1 MB, Caption 27.7 MB, Erase 30.1 MB, Handwriting 66.7 MB, Find Sound 5.5 MB, Searchable PDF 4.3 MB, Extract 4.1 MB, Clean Audio 3.1 MB, Blur Faces 2.4 MB, Upscale 2.2 MB.
+
 ## Photo Upscaler and Note Sorter
 
 These tools use pinned, unmodified publisher files in the [compact worker](../src/tools/compact-worker.js). The [public notices](../public/licenses/compact.txt) include the MIT notice and a reference to the Apache license. No new model binaries are distributed in the app. The first run also downloads ONNX Runtime Web and, for notes, the tokenizer library. Model sizes below exclude runtime code.
