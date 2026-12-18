@@ -15,6 +15,7 @@ import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { APP_BUILD, HOME_VERSION, HOME_CSS, CLIENT_JS, ENGINE_PATH, DIRECTORY_HASH, DIRECTORY_HTML, CHUNKS, GUIDE_JS, GUIDE_VERSION, UI_HTML, UI_HASH, STANDALONE_HTML, TOOLS_CSS, CSS_VERSION, TOOLS_JS, JS_VERSION } from "./html.generated.js";
 import {
   injectAppRouteMeta,
+  renderSearchPage,
   renderDocsPage,
   renderSupportPage,
   renderProPage,
@@ -28,6 +29,7 @@ import { agentIndexBytes, fullReferenceBytes, agentLinks, toolMarkdownBytes, car
 import { serverCard } from "./server-card.js";
 import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
+import { SEARCH_PAGES } from "../search-pages.js";
 import { guides } from "../guides.js";
 import MODEL_FILES from "../tools/model-files.json" with { type: "json" };
 import { buildStatus, createMirrorCheck, manifestSha, mirrorProbePath, modelSummaries } from "./status.js";
@@ -1225,7 +1227,8 @@ function brandSlogan() {
     : "Your AI is the brain. ToolDrawer is the hands.";
 }
 
-const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), "/docs", "/install", "/privacy", "/terms"];
+const SEARCH_PAGE_PATHS = SEARCH_PAGES.map(page => page.path);
+const publicPaths = ["/", "/tools", ...LIVE_TOOLS.map(tool => tool.path), ...SEARCH_PAGE_PATHS, "/docs", "/install", "/privacy", "/terms"];
 const PUBLIC_PATH_SET = new Set(publicPaths);
 const CLAUDE_ROUTE_SET = new Set(["home", ...directoryIds].map(id => "/claude/" + id));
 const HEALTH_BRAND = typeof BRAND?.name === "string" ? BRAND.name : "ToolDrawer";
@@ -1308,6 +1311,18 @@ for (const tool of LIVE_TOOLS) {
   );
 }
 
+// Task pages run the same app, so they need the same isolation headers.
+const SEARCH_HTML_INITS = new Map(SEARCH_PAGE_PATHS.map(path => [path, Object.freeze({
+  status: 200,
+  headers: new Headers({
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "no-store",
+    link: `<${path}>; rel="canonical", </tools.json>; rel="service-desc"; type="application/json"`,
+    "cross-origin-opener-policy": "same-origin",
+    "cross-origin-embedder-policy": "require-corp",
+  }),
+})]));
+
 const VOICE_ENGINE_BYTES = UTF8_ENCODER.encode(
   `<!doctype html><title>ToolDrawer local speech</title><script type="module" src="${ENGINE_PATH}"></script>`
 );
@@ -1387,6 +1402,8 @@ if (build.DESIGN && typeof build.DESIGN === "object" && build.DESIGN.assets) {
   }
 }
 
+const TASK_PAGES_BY_TOOL = Map.groupBy(SEARCH_PAGES, page => page.tool);
+
 function toolDirectory(origin) {
   return {
     name: BRAND.name,
@@ -1408,6 +1425,9 @@ function toolDirectory(origin) {
         limitation: guides[tool.id].limit,
         example: examples[tool.id],
         guideUrl: origin + tool.path + ".md",
+        ...(TASK_PAGES_BY_TOOL.has(tool.id) ? {
+          taskPages: TASK_PAGES_BY_TOOL.get(tool.id).map(page => ({ url: origin + page.path, title: page.h1 })),
+        } : {}),
         examplePrompt: tool.examplePrompt,
         inputSchema: TOOLS_BY_NAME.get(tool.mcpToolName).inputSchema,
       };
@@ -1473,6 +1493,19 @@ function getToolHtmlBytes(site, pathname) {
     byPath = boundedSet(toolHtmlCache, site, new Map());
   }
   const bytes = UTF8_ENCODER.encode(injectAppRouteMeta(STANDALONE_HTML, pathname, site));
+  byPath.set(pathname, bytes);
+  return bytes;
+}
+
+function getSearchHtmlBytes(site, pathname) {
+  let byPath = toolHtmlCache.get(site);
+  if (byPath !== undefined) {
+    const cached = byPath.get(pathname);
+    if (cached !== undefined) return cached;
+  } else {
+    byPath = boundedSet(toolHtmlCache, site, new Map());
+  }
+  const bytes = UTF8_ENCODER.encode(renderSearchPage(STANDALONE_HTML, pathname, site));
   byPath.set(pathname, bytes);
   return bytes;
 }
@@ -1888,6 +1921,11 @@ async function route(request, env, ctx) {
           }
           return new Response(isHead ? null : token, CHALLENGE_200_INIT);
         }
+      }
+
+      const searchInit = SEARCH_HTML_INITS.get(pathname);
+      if (searchInit !== undefined) {
+        return new Response(isHead ? null : getSearchHtmlBytes(site, pathname), searchInit);
       }
 
       const tool = LIVE_TOOL_BY_PATH.get(pathname);

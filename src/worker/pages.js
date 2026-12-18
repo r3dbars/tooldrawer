@@ -1,4 +1,6 @@
-import { pageData, renderGuide } from "../guides.js";
+import { guides, pageData, renderGuide } from "../guides.js";
+import { SEARCH_PAGE_BY_PATH, plainText, linkedHtml } from "../search-pages.js";
+import { SEARCH_PATHS } from "../search-paths.js";
 import { HOSTED_MCP_URL, CLI_COMMANDS, SETUP, listed } from "../connectors.js";
 import { iconLinks, shareImage, shareImageAlt, iconSvg, siteName } from "../brand.js";
 import { websiteCatalog } from "./site-tools.js";
@@ -389,6 +391,125 @@ export function injectAppRouteMeta(html, pathname, origin) {
 
   if (originMap) originMap[pathname] = rendered;
   return rendered;
+}
+
+// ---------- Task pages ----------
+// A task page is the tool's own page under a search-shaped headline, with
+// honest notes and real questions below the tool. The app reads the tool from
+// the path (src/search-paths.js), so the tool works exactly as on its own page.
+const SEARCH_CSS = `<style>
+.sp-hero{max-width:var(--page-width,832px);margin:0 auto;padding:clamp(4px,1.5vw,12px) clamp(12px,3vw,24px) clamp(12px,2.4vw,22px);font-family:var(--sans);color:var(--text)}
+.sp-hero h1{margin:0;font-size:clamp(26px,5vw,40px);line-height:1.1;font-weight:760;letter-spacing:-.045em;text-wrap:balance}
+.sp-hero p{margin:10px 0 0;max-width:62ch;color:var(--soft);font-size:clamp(15px,1.8vw,17px);line-height:1.45;letter-spacing:-.01em;text-wrap:pretty}
+#search-page{max-width:var(--page-width,832px);margin:8px auto 0;padding:20px clamp(16px,3vw,24px) 28px;border-top:1px solid var(--line);color:var(--soft);font:400 15px/1.6 var(--sans)}
+#search-page h2{margin:26px 0 6px;color:var(--text);font-size:18px;line-height:1.3;font-weight:650;letter-spacing:-.02em;text-wrap:balance}
+#search-page>section:first-child>h2{margin-top:0}
+#search-page h3{margin:16px 0 2px;color:var(--text);font-size:15px;line-height:1.4;font-weight:600}
+#search-page p{margin:0 0 8px;max-width:68ch}
+#search-page :is(ol,ul){margin:6px 0 8px;padding-left:1.4em;max-width:68ch}
+#search-page li{margin-block:4px;padding-left:2px}
+#search-page a{color:var(--text);text-decoration-color:var(--line-strong);text-underline-offset:3px}
+#search-page nav{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#search-page nav a{display:inline-flex;align-items:center;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:999px;text-decoration:none;font-weight:500}
+@media(hover:hover){#search-page a:hover{text-decoration-color:var(--td-gold,currentColor)}#search-page nav a:hover{border-color:var(--line-strong)}}
+@media print{.sp-hero,#search-page{max-width:none}}
+</style>`;
+
+const TOOL_BY_ID = new Map(LIVE_TOOLS.map((tool) => [tool.id, tool]));
+const linkLabel = (path) => SEARCH_PATHS[path]?.[1] ?? guides[path.slice(1)].linkText;
+const searchText = (text) => linkedHtml(text, escapeHtml);
+
+function searchSection({ h, p = [], steps, list }) {
+  const items = steps || list;
+  const tag = steps ? "ol" : "ul";
+  return `<section><h2>${escapeHtml(h)}</h2>${p.map((text) => `<p>${searchText(text)}</p>`).join("")}${
+    items ? `<${tag}>${items.map((text) => `<li>${searchText(text)}</li>`).join("")}</${tag}>` : ""
+  }</section>`;
+}
+
+const searchBodyCache = new Map();
+function searchBody(page) {
+  let parts = searchBodyCache.get(page.path);
+  if (parts) return parts;
+  const name = escapeHtml(websiteApps[page.tool]);
+  const faq = page.faq.map(({ q, a }) => `<h3>${escapeHtml(q)}</h3><p>${searchText(a)}</p>`).join("");
+  const related = page.related.map((path) => `<a href="${escapeHtml(path)}">${escapeHtml(linkLabel(path))}</a>`).join("");
+  parts = {
+    hero: `<header class="sp-hero" id="search-hero" data-search-page="${page.tool}"><h1>${escapeHtml(page.h1)}</h1><p>${escapeHtml(page.lede)}</p></header>\n`,
+    article: `\n<article id="search-page" data-search-page="${page.tool}" aria-label="About ${name}">${page.sections.map(searchSection).join("")}
+      <section><h2>Questions</h2>${faq}</section>
+      <section><h2>More free tools</h2><nav aria-label="Related tools">${related}<a href="/tools">All tools</a></nav></section></article>`,
+  };
+  searchBodyCache.set(page.path, parts);
+  return parts;
+}
+
+function searchHead(page, tool, origin) {
+  const url = origin + page.path;
+  const app = pageData(tool.id, origin).schema;
+  const { "@context": context, ...appNode } = app;
+  const ld = {
+    "@context": context,
+    "@graph": [
+      {
+        "@type": "FAQPage",
+        "@id": url + "#page",
+        url,
+        name: page.h1,
+        description: page.description,
+        isPartOf: { "@id": origin + "/#website" },
+        about: { "@id": app["@id"] },
+        mainEntity: page.faq.map(({ q, a }) => ({
+          "@type": "Question",
+          name: q,
+          acceptedAnswer: { "@type": "Answer", text: plainText(a) },
+        })),
+      },
+      appNode,
+    ],
+  };
+  const title = escapeHtml(page.title);
+  const desc = escapeHtml(page.description);
+  const escUrl = escapeHtml(url);
+  return `<title>${title}</title>
+<meta name="description" content="${desc}">
+<link rel="canonical" href="${escUrl}">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${desc}">
+<meta property="og:url" content="${escUrl}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="ToolDrawer">
+<meta property="og:image" content="${escapeHtml(origin + "/art/" + tool.id + ".webp")}">
+<meta property="og:image:alt" content="ToolDrawer ${escapeHtml(websiteApps[tool.id])} icon">
+<meta name="twitter:card" content="summary">
+<link rel="alternate" type="application/json" href="/tools.json" title="ToolDrawer tool catalog">
+<script type="application/ld+json">${JSON.stringify(ld).replaceAll("<", "\\u003c")}</script>
+<noscript><style>#app,#topbar .add-btn,#standaloneBar{display:none}</style></noscript>${SEARCH_CSS}`;
+}
+
+/** The HTML for a task page, or null when the path is not one. */
+export function renderSearchPage(html, pathname, origin) {
+  const page = SEARCH_PAGE_BY_PATH.get(pathname);
+  const tool = page && TOOL_BY_ID.get(page.tool);
+  if (!tool) return null;
+  const site = String(origin);
+  const rendered = injectAppRouteMeta(html, tool.path, site);
+  const meta = getToolRouteMeta(tool);
+  const toolHead = ORIGIN_SPECIAL_RE.test(site)
+    ? buildToolHead(meta, escapeHtml(site), jsonEscapeFragment(site))
+    : buildToolHead(meta, site, site);
+  const { hero, article } = searchBody(page);
+  let out = rendered.replace(toolHead, () => searchHead(page, tool, site));
+  const intro = out.indexOf('<div class="intro" id="intro"');
+  if (intro !== -1) out = out.slice(0, intro) + hero + out.slice(intro);
+  const guide = out.indexOf(meta.guideBlock);
+  if (guide !== -1) {
+    // The tool guide links to every task page for its tool. Drop the link to this one.
+    const self = `<a href="${page.path}">${escapeHtml(SEARCH_PATHS[page.path][1])}</a>`;
+    const end = guide + meta.guideBlock.length;
+    out = out.slice(0, guide) + meta.guideBlock.replace(self, "") + article + out.slice(end);
+  }
+  return out;
 }
 
 // Pro stays in the footer only. Home and the legal pages collapse on small

@@ -4,6 +4,7 @@ import { examples } from "../examples.js";
 import { HOSTED_MCP_URL, LOCAL_CLI_EXAMPLES } from "../connectors.js";
 import { serverCardJson, aiCatalogJson } from "./server-card.js";
 import { KOKORO_VOICES } from "../tools/kokoro-voices.js";
+import { SEARCH_PAGES } from "../search-pages.js";
 
 const MAX_ORIGINS = 16;
 const encoder = new TextEncoder();
@@ -130,6 +131,13 @@ function getAgentIndexEntry(site) {
     toolLines += `- [${g.linkText}](${site}${t.path}.md) · [Open in browser](${site}${t.path}): \`${t.mcpToolName}\` · ${g.description}`;
   }
 
+  let taskLines = "";
+  for (let i = 0; i < SEARCH_PAGES.length; i++) {
+    const page = SEARCH_PAGES[i];
+    if (i > 0) taskLines += "\n";
+    taskLines += `- [${page.h1}](${site}${page.path}): ${page.description}`;
+  }
+
   const text = `${AGENT_INDEX_HEAD}${linkSection(site)}
 
 ${LOCAL_CLI_SECTION}
@@ -137,6 +145,12 @@ ${LOCAL_CLI_SECTION}
 ## Tools
 
 ${toolLines}
+
+## Free tools by task
+
+These pages open the same tools in the browser, with notes on privacy and limits.
+
+${taskLines}
 
 ## Reference
 

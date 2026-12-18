@@ -11,6 +11,7 @@ import { diagnostics } from "../tools/capabilities.js";
 import { watchCapabilities } from "../telemetry/capabilities.js";
 import { websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
+import { searchPageTool } from "../search-paths.js";
 import {
   TOOL_REGISTRY,
   TOOL_CATEGORIES,
@@ -237,6 +238,9 @@ function initialTab() {
     return { id: "youtube", explicit: true };
   }
   if (byPath) return { id: byPath.id, explicit: true };
+  // A task page (src/search-paths.js) opens its tool without changing the address.
+  const task = !directoryBuild && toolById(searchPageTool(location.pathname));
+  if (task) return { id: task.id, explicit: true };
   return { id: TOOL_REGISTRY[0].id, explicit: false };
 }
 
@@ -1157,7 +1161,7 @@ function setupStandalone(installAddDialog) {
     syncTitle(id);
   });
 
-  if (toolByPath(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
+  if (toolByPath(window.location.pathname) || searchPageTool(window.location.pathname) || new URLSearchParams(window.location.search).has("tab")) {
     syncTitle(state.activeTab);
   }
   if (window.location.hash === "#drawer" && !state.modalOpen) openDrawer();
