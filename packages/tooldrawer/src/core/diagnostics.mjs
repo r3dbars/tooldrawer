@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { appendFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { getCacheDir } from "./assets.mjs";
 
 const active = new AsyncLocalStorage();
 const agents = new Map([
@@ -31,6 +32,28 @@ export async function download(fn, args) {
   }
 }
 
+// Coarse return band, as on the website's opted-in reports. Only the UTC day
+// number of the last reported run is kept, in the cache directory. No ID.
+const DAY_MS = 86400000;
+export const REPORT_DAY_FILE = "report-day";
+export async function returnBand(dir = getCacheDir(), now = Date.now()) {
+  const today = Math.floor(now / DAY_MS);
+  const file = join(dir, REPORT_DAY_FILE);
+  let band;
+  try {
+    const raw = (await readFile(file, "utf8")).trim();
+    const gap = /^\d{1,9}$/.test(raw) ? today - Number(raw) : NaN;
+    band = !(gap >= 0) ? "unknown" : gap === 0 ? "same_day" : gap <= 7 ? "week" : gap <= 30 ? "month" : "later";
+  } catch (err) {
+    band = err?.code === "ENOENT" ? "first" : "unknown";
+  }
+  try {
+    await mkdir(dir, {recursive:true});
+    await writeFile(file, String(today), {mode:0o600});
+  } catch { /* A read-only cache only loses the band. */ }
+  return band;
+}
+
 export async function measure(tool, version, client, offline, run) {
   const mode = process.env.TOOLDRAWER_DIAGNOSTICS;
   if (offline || process.env.DO_NOT_TRACK === "1" || !["1","lab"].includes(mode)) return run();
@@ -46,6 +69,7 @@ export async function measure(tool, version, client, offline, run) {
   } finally {
     row.ms = Math.round(performance.now() - start);
     try {
+      row.return_band = await returnBand().catch(() => "unknown");
       const body = JSON.stringify(row);
       if (mode === "lab") {
         await appendFile(join(homedir(), ".local/share/tooldrawer-qa/cli-lab.jsonl"),

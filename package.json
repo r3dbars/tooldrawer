@@ -29,7 +29,8 @@
     "package:plugin": "node scripts/package-plugin.mjs",
     "bench:models": "node scripts/bench/run.mjs",
     "analytics:report": "node scripts/agent-report.mjs",
-    "analytics:sessions": "node scripts/analytics/sessions.mjs"
+    "analytics:sessions": "node scripts/analytics/sessions.mjs",
+    "report:funnel": "node scripts/analytics/funnel.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/ext-apps": "^2.0.4"
