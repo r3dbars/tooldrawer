@@ -14,6 +14,25 @@ test("Grok Voice converts English and bounds long phoneme sequences without drop
   assert.throws(() => groups("...", {}), /English/);
 });
 
+test("CPU voice and the CLI say ordinals, money, times, years and titles as words", () => {
+  // Unknown words are spelled letter by letter, so "3rd" used to become
+  // "threerd" and was spelled out, and "Dr." was the dictionary's "drive".
+  const dict = { dr: "D R AY1 V", doctor: "D AA1 K T ER0", mr: "M IH1 S T ER0", third: "TH ER1 D", seven: "S EH1 V AH0 N" };
+  const says = (text, words) => assert.equal(phonemes(text, dict), phonemes(words, dict), text);
+  says("March 3rd, the 21st and 100th day.", "March third, the twenty first and one hundredth day.");
+  says("Gate B12, 10x, MP3", "Gate B twelve, ten x, MP three");
+  says("It costs $1,234.56 or $2.4 million.", "It costs one thousand two hundred thirty four dollars and fifty six cents or two point four million dollars.");
+  says("$1, $0.99, £1.01, €900", "one dollar, ninety nine cents, one pound and one penny, nine hundred euros");
+  says("At 8:00, 9:05 and 12:30.", "At eight o'clock, nine oh five and twelve thirty.");
+  says("In 2026, the 1990s, 1905, 1900 and 2005.", "In twenty twenty six, the nineteen nineties, nineteen oh five, nineteen hundred and two thousand five.");
+  says("Dr. Okafor met Mr. Reyes. It was 72°F.", "Doctor Okafor met mr Reyes. It was seventy two degrees Fahrenheit.");
+  // a.m. and p.m. are letters; "a" alone would be the article. Keep the stop only at a sentence end.
+  assert.equal(phonemes("7 a.m. third", dict), "sˈɛvən A ɛm θˈɜːɹd");
+  assert.equal(phonemes("7 p.m. Third", dict), "sˈɛvən pi ɛm. θˈɜːɹd");
+  // Plain words, decimals and lowercase titles keep their old reading.
+  says("Main Dr. is 3.14 long. I am 3 amps.", "Main dr. is three point fourteen long. I am three amps.");
+});
+
 test("Kokoro CPU convolution respects integer zero points and zero padding", () => {
   const x = { s: [1, 1, 3], d: Uint8Array.of(4, 5, 6) };
   const w = { s: [1, 1, 3], d: Uint8Array.of(4, 5, 6) };

@@ -100,6 +100,8 @@ test("@voice @keyboard edit, blanks, decimals, links, copy, error and retry", as
   await editor.fill(text);
   await editor.press("Escape");
   await expect(page.locator("#v-reader")).toHaveText(text);
+  // Escape returns focus to Edit text, not to the top of the page.
+  await expect(page.locator("#v-editBtn")).toBeFocused();
   await page.getByRole("button", { name: "Copy text" }).click();
   expect(await page.evaluate(() => window.copied)).toBe(text);
   await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw Error("Blocked"); }; });

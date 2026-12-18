@@ -96,7 +96,6 @@ for (const [code, sound] of Object.entries(phones)) {
   phonesUK[code + "2"] = "ˌ" + ukSound;
 }
 
-const NEEDS_PREPROCESS_RE = /[^\x00-\x7f]|[%&\d]/;
 const NON_ASCII_RE = /[^\x00-\x7f]/;
 const NON_ASCII_RUN_RE = /[^\x00-\x7f]+/g;
 const MARK_RE = /\p{Mark}/gu;
@@ -217,6 +216,77 @@ function replaceSpecialAscii(match) {
   return out + " point " + expandDigits(match.slice(start));
 }
 
+// Say written forms the way a reader would before digits become words:
+// ordinals, money, clock times, years, a.m. and p.m., Dr. before a name and
+// degrees. Without this, "3rd" became "threerd" and was spelled letter by
+// letter, "Dr." was read as "drive", "Mr." ended a sentence and "$5" lost its unit. Rules follow the
+// web runtime's normalizer. No lookbehind: older iOS WebKit rejects it.
+const SPOKEN_TEST_RE = /\d|[$£€°]|\b(?:Dr|Mrs?|Ms)\./;
+const YEAR_RE = /(^|[^\d,.$£€])(1[1-9]|20)(\d\d)(s?)(?!\d|,\d|\.\d)/g;
+const GROUPED_RE = /\d{1,3}(?:,\d{3})+(?!\d)/g;
+const MONEY_RE = /([$£€])\s?(\d+(?:\.\d+)?)(?:\s(hundred|thousand|million|billion|trillion)\b)?/gi;
+const TIME_RE = /\b(\d{1,2}):([0-5]\d)\b(?!:\d)/g;
+const MERIDIEM_RE = /(\d)\s?([ap])\.?m\b(\.?)(\s*)(?=(.?))/gi;
+const ORDINAL_RE = /\b(\d{1,9})(st|nd|rd|th)\b/gi;
+const DIGIT_LETTER_RE = /(\d)([A-Za-z])/g;
+const LETTER_DIGIT_RE = /([A-Za-z])(\d)/g;
+const DEGREES_RE = /\s?°\s?([CF]\b)?/g;
+const TITLE_RE = /\b(Dr|Mrs?|Ms)\.(?=\s+[A-Z])/g;
+const IRREGULAR_ORDINALS = { one: "first", two: "second", three: "third", five: "fifth", eight: "eighth", nine: "ninth", twelve: "twelfth" };
+// A verbatim phoneme span, for letters the dictionary reads as a word ("a").
+const IPA_START = "\u0002", IPA_END = "\u0003";
+
+function year(_, before, high, low, plural) {
+  const n = +low;
+  // "2005" stays "two thousand five"; "1905" is "nineteen oh five".
+  if (high === "20" && n < 10) return before + high + low + plural;
+  const tail = n === 0 ? "hundred" : n < 10 ? "oh " + digits[n] : number(n);
+  // "1990s" is "nineteen nineties".
+  return before + high + " " + (plural ? tail.replace(/y$/, "ie") + "s" : tail);
+}
+
+function money(_, sign, amount, scale) {
+  const unit = sign === "$" ? "dollar" : sign === "£" ? "pound" : "euro";
+  if (scale) return amount + " " + scale.toLowerCase() + " " + unit + "s";
+  const dot = amount.indexOf(".");
+  const whole = dot === -1 ? amount : amount.slice(0, dot);
+  const main = whole + " " + unit + (whole === "1" ? "" : "s");
+  if (dot === -1) return main;
+  const fraction = amount.slice(dot + 1);
+  if (fraction.length > 2) return amount + " " + unit + "s";
+  const cents = parseInt(fraction.padEnd(2, "0"), 10);
+  const coin = sign === "£" ? (cents === 1 ? "penny" : "pence") : cents === 1 ? "cent" : "cents";
+  if (!cents) return main;
+  return (+whole ? main + " and " : "") + cents + " " + coin;
+}
+
+function meridiem(_, digit, letter, dot, space, next) {
+  // Keep the full stop when "p.m." also ends the sentence.
+  const end = dot && (next === "" || (next >= "A" && next <= "Z"));
+  return digit + " " + IPA_START + spellLetters(letter.toLowerCase() + "m") + IPA_END + (end ? "." : "") + space;
+}
+
+function ordinal(_, digits, suffix) {
+  if (digits.charCodeAt(0) === 48) return digits + " " + suffix;
+  const words = number(+digits);
+  const at = words.lastIndexOf(" ") + 1;
+  const last = words.slice(at);
+  const nth = IRREGULAR_ORDINALS[last] || (last.endsWith("y") ? last.slice(0, -1) + "ieth" : last + "th");
+  return words.slice(0, at) + nth;
+}
+
+function spoken(s) {
+  if (s.includes("°")) s = s.replace(DEGREES_RE, (_, unit) => " degrees" + (unit ? (unit === "C" ? " Celsius" : " Fahrenheit") : ""));
+  s = s.replace(TITLE_RE, (_, title) => (title === "Dr" ? "Doctor" : title));
+  s = s.replace(YEAR_RE, year)
+    .replace(GROUPED_RE, (m) => m.replaceAll(",", ""))
+    .replace(MONEY_RE, money)
+    .replace(MERIDIEM_RE, meridiem)
+    .replace(TIME_RE, (_, h, m) => (+m === 0 ? h + " o'clock" : m[0] === "0" ? h + " oh " + m[1] : h + " " + m))
+    .replace(ORDINAL_RE, ordinal);
+  return s.replace(DIGIT_LETTER_RE, "$1 $2").replace(LETTER_DIGIT_RE, "$1 $2");
+}
+
 function fallbackPhone(phone, british) {
   const code = phone.replace(TRAILING_DIGIT_RE, "");
   if (phone === "AH0") return "ə";
@@ -253,10 +323,9 @@ function resolveWord(key, dict, british, phoneTable, cache) {
 
 export function phonemes(text, dict, british = false) {
   let s = text;
-  if (NEEDS_PREPROCESS_RE.test(s)) {
-    if (NON_ASCII_RE.test(s)) s = s.replace(NON_ASCII_RUN_RE, normalizeNonAscii);
-    if (SPECIAL_ASCII_TEST_RE.test(s)) s = s.replace(SPECIAL_ASCII_RE, replaceSpecialAscii);
-  }
+  if (NON_ASCII_RE.test(s)) s = s.replace(NON_ASCII_RUN_RE, normalizeNonAscii);
+  if (SPOKEN_TEST_RE.test(s)) s = spoken(s);
+  if (SPECIAL_ASCII_TEST_RE.test(s)) s = s.replace(SPECIAL_ASCII_RE, replaceSpecialAscii);
 
   let cache = null;
   if (dict && typeof dict === "object") {
@@ -305,6 +374,11 @@ export function phonemes(text, dict, british = false) {
       out = out ? out + " " + ipa : ipa;
     } else if (c > 32 && c <= 63 && (c === 46 || c === 44 || c === 63 || c === 33 || c === 58 || c === 59)) {
       out += s[i++];
+    } else if (c === 2 && s.indexOf(IPA_END, i) !== -1) {
+      const end = s.indexOf(IPA_END, i);
+      const ipa = s.slice(i + 1, end);
+      out = out ? out + " " + ipa : ipa;
+      i = end + 1;
     } else {
       i++;
     }
