@@ -158,127 +158,128 @@ const DRAWER_TOOLS = [
   drawerTool("dumpling", "Turn a selfie into an animated dumpling sticker. Pick a photo or a short video with one clearly visible face. Preview the dumpling acting out your expression. Files are chosen locally."),
 ];
 
-const TOOLS = [
-  {
-    name: "read_aloud",
-    title: "Text to Speech",
-    description:
-      "Create a voiceover from a script or read a draft aloud. Preview eight voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
-    annotations: { ...TOOL_ANNOTATIONS },
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        text: {
-          type: "string",
-          description: "The text to read aloud using Kokoro voice.",
-        },
-        voice: {
-          type: "string",
-          enum: KOKORO_VOICES,
-          description: "Optional voice ID (default: af_heart).",
-        },
-      },
-      required: ["text"],
-    },
-    _meta: { ...UI_TOOL_META },
-  },
-  {
-    name: "transcribe_audio",
-    title: "Transcribe Audio",
-    description:
-      "Turn speech into a written document. Choose this for transcripts with or without timestamps, meeting notes, dictation or finding a quote by time. Call with {} before the user picks a recording or microphone. Sharing is optional. Check a quote compares wording with the transcript only. For YouTube links use youtube_transcript.",
-    annotations: { ...TOOL_ANNOTATIONS },
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {},
-    },
-    _meta: { ...UI_TOOL_META },
-  },
-  {
-    name: "youtube_transcript",
-    title: "YouTube Transcript",
-    description: "Open a searchable transcript panel for public YouTube captions. Pass youtube_url to prefill a link. The user selects Get transcript and can share the result with chat.",
-    annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
-    inputSchema: {
-      type: "object", additionalProperties: false,
-      properties: { youtube_url: { type: "string", description: "Optional HTTPS YouTube video link." } },
-    },
-    _meta: { ...UI_TOOL_META },
-  },
-  ...DRAWER_TOOLS,
-  {
-    name: "find_tool",
-    title: "Find a Local Tool in ToolDrawer",
-    description:
-      "Find a local tool by the desired outcome. Returns matching tools, call names and browser links without opening a panel. Use a generic query without private material. Omit the query to list all tools.",
-    annotations: { ...TOOL_ANNOTATIONS },
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        query: {
-          type: "string",
-          description: "What the user wants to do, or leave empty to list all tools.",
-        },
-      },
-    },
-  },
-  {
-    name: "open_tool",
-    title: "Open a ToolDrawer Tool",
-    description:
-      "For requests to open or browse ToolDrawer use tool_id home. For a specific task open a local panel by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
-    annotations: { ...TOOL_ANNOTATIONS },
-    inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      properties: {
-        tool_id: {
-          type: "string",
-          description: "Use home for the interactive library, or a tool ID from find_tool.",
-        },
-        text: {
-          type: "string",
-          description: "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
-        },
-        voice: {
-          type: "string",
-          description: "Optional voice ID or name (for voice).",
-        },
-      },
-      required: ["tool_id"],
-    },
-    _meta: { ...UI_TOOL_META },
-  },
-];
-
 const directoryUri = `ui://tooldrawer/claude-${DIRECTORY_HASH}.html`;
 const directoryMeta = {
   ui: { resourceUri: directoryUri }, "ui/resourceUri": directoryUri,
 };
 const DIRECTORY_ID_SET = new Set(directoryIds);
 const directoryNames = new Set(directoryIds.map(id => getToolById(id).mcpToolName));
-const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name === "open_tool" || t.name === "find_tool")
-  .map(t => {
-    if (t.name === "find_tool") return t;
-    const entry = { ...t, _meta: directoryMeta };
-    if (t.name === "transcribe_audio") {
-      // The focused edition has no YouTube lookup, so it takes no video link.
-      const { youtube_url, ...properties } = t.inputSchema.properties;
-      entry.description = t.description.replace(/ For YouTube links use youtube_transcript\.$/, "");
-      entry.inputSchema = { ...t.inputSchema, properties };
-    }
-    if (t.name === "open_tool") {
-      entry.description = "Open ToolDrawer with tool_id home to browse, or open a document or transcription tool from find_tool.";
-      entry.inputSchema = { ...t.inputSchema, properties: {
-        tool_id: { type: "string", enum: ["home", ...directoryIds] },
-        text: { type: "string", description: "Optional text for a panel that accepts pasted text." },
-      }};
-    }
-    return entry;
-  });
+
+// Both editions come from one builder. The focused Claude edition (/mcp/claude)
+// keeps only directory tools plus find_tool and open_tool, and its wording
+// never points at tools it does not list.
+function buildTools(focused) {
+  const meta = () => (focused ? directoryMeta : { ...UI_TOOL_META });
+  const tools = [
+    {
+      name: "read_aloud",
+      title: "Text to Speech",
+      description:
+        "Create a voiceover from a script or read a draft aloud. Preview eight voices and save a WAV. Opens a player for text already in chat. For private text call open_tool with only tool_id voice. For chapter narration use audiobook.",
+      annotations: { ...TOOL_ANNOTATIONS },
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          text: {
+            type: "string",
+            description: "The text to read aloud using Kokoro voice.",
+          },
+          voice: {
+            type: "string",
+            enum: KOKORO_VOICES,
+            description: "Optional voice ID (default: af_heart).",
+          },
+        },
+        required: ["text"],
+      },
+      _meta: meta(),
+    },
+    {
+      name: "transcribe_audio",
+      title: "Transcribe Audio",
+      description:
+        "Turn speech into a written document. Choose this for transcripts with or without timestamps, meeting notes, dictation or finding a quote by time. Call with {} before the user picks a recording or microphone. Sharing is optional. Check a quote compares wording with the transcript only." +
+        // The focused edition has no YouTube lookup.
+        (focused ? "" : " For YouTube links use youtube_transcript."),
+      annotations: { ...TOOL_ANNOTATIONS },
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {},
+      },
+      _meta: meta(),
+    },
+    {
+      name: "youtube_transcript",
+      title: "YouTube Transcript",
+      description: "Open a searchable transcript panel for public YouTube captions. Pass youtube_url to prefill a link. The user selects Get transcript and can share the result with chat.",
+      annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
+      inputSchema: {
+        type: "object", additionalProperties: false,
+        properties: { youtube_url: { type: "string", description: "Optional HTTPS YouTube video link." } },
+      },
+      _meta: meta(),
+    },
+    ...DRAWER_TOOLS.map(t => (focused ? { ...t, _meta: meta() } : t)),
+    {
+      name: "find_tool",
+      title: "Find a Local Tool in ToolDrawer",
+      description:
+        "Find a local tool by the desired outcome. Returns matching tools, call names and browser links without opening a panel. Use a generic query without private material. Omit the query to list all tools.",
+      annotations: { ...TOOL_ANNOTATIONS },
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          query: {
+            type: "string",
+            description: "What the user wants to do, or leave empty to list all tools.",
+          },
+        },
+      },
+    },
+    {
+      name: "open_tool",
+      title: "Open a ToolDrawer Tool",
+      description: focused
+        ? "Open ToolDrawer with tool_id home to browse, or open a document or transcription tool from find_tool."
+        : "For requests to open or browse ToolDrawer use tool_id home. For a specific task open a local panel by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
+      annotations: { ...TOOL_ANNOTATIONS },
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        properties: focused
+          ? {
+              tool_id: { type: "string", enum: ["home", ...directoryIds] },
+              text: { type: "string", description: "Optional text for a panel that accepts pasted text." },
+            }
+          : {
+              tool_id: {
+                type: "string",
+                description: "Use home for the interactive library, or a tool ID from find_tool.",
+              },
+              text: {
+                type: "string",
+                description: "Optional text already in chat for Text to Speech, Audiobook, Redact, What Changed?, Wrong Client Check, Fit This Thread or Note Sorter. Pick private files in the local panel.",
+              },
+              voice: {
+                type: "string",
+                description: "Optional voice ID or name (for voice).",
+              },
+            },
+        required: ["tool_id"],
+      },
+      _meta: meta(),
+    },
+  ];
+  return focused
+    ? tools.filter(t => directoryNames.has(t.name) || t.name === "open_tool" || t.name === "find_tool")
+    : tools;
+}
+
+const TOOLS = buildTools(false);
+const directoryTools = buildTools(true);
 
 // O(1) module-load dispatch tables and static catalog projections.
 const CATALOG_LIST = Array.isArray(TOOLS_CATALOG) ? TOOLS_CATALOG : [];
