@@ -153,10 +153,11 @@ const canSend = () => {
 
 // A native QA connector can select a test transfer without any custom headers.
 // Only the collector can verify the signature and classify its reports.
+export const testVoiceEarly = () => !!activePanelTicket() && panelTicket.includes(".audit.early.");
 export const testVoiceParts = () => !!activePanelTicket() && panelTicket.includes(".audit.parts.");
 
 export function acceptPanelTicket(value) {
-  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:parts\.)?(?:qa-[a-z0-9]{10}(?:-[a-z0-9]{2,16})?\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
+  if (typeof value !== "string" || !/^\d{13}\.[a-f0-9-]{36}\.(?:[a-z0-9]{2,6}\.(?:audit\.(?:(?:parts|early)\.)?(?:qa-[a-z0-9]{10}(?:-[a-z0-9]{2,16})?\.)?)?)?[A-Za-z0-9+/]{43}=$/.test(value)) return;
   if (rejectedTickets.has(value)) return;
   if (value === panelTicket) {
     showDiagnostics();

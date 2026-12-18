@@ -58,6 +58,10 @@ function forwardOne(r, context) {
   if (r.kind === "model_load" && MODEL_STAGES.includes(r.stage)) {
     budget--;
     const fields = { ...bounded({ ...r.fields, ms: r.ms }, context), model_id, ...LABELS[model_id] };
+    if (model_id === "kokoro" && ["used", "cached"].includes(r.fields?.compact)) {
+      fields.compact = r.fields.compact;
+      fields.model_variant = "compact";
+    }
     if (r.err && (r.stage === "failed" || r.stage === "fallback")) {
       const { err_name, err_code, status } = errorFields(rebuild(r.err));
       Object.assign(fields, { err_name, err_code }, status ? { status } : {});

@@ -2373,3 +2373,55 @@ for (const large of [false, true]) {
     expect(JSON.stringify(events)).not.toMatch(/windowsill|https?:\/\//i);
   });
 }
+
+for (const corrupt of [false, true]) test("@connectors @voice Grok iPhone progressive Q8 " +
+  (corrupt ? "falls back to the original on corrupt weights" : "speaks with only the compact model"), async ({page,request}) => {
+  test.skip(process.env.QA_MODEL_CACHE !== "1", "Requires verified Kokoro weights");
+  const endpoint = "/mcp?td_probe=audit&td_early=1";
+  const worker = await memoryWorker(endpoint);
+  const text = "The red kite flew home.";
+  const file = models["Kokoro-82M-v1.0-ONNX"].files["onnx/model_quantized.onnx"];
+  const asked = [], reports = [];
+  await page.addInitScript(() => Object.defineProperty(navigator, "userAgent", {value:"iPhone"}));
+  page.on("request", req => {
+    if (req.redirectedFrom()) return;
+    if (req.url().includes(file.compact.sha256)) asked.push("compact");
+    if (req.url().includes(file.sha256)) asked.push("original");
+  });
+  await connect(page, request, true, "Grok Bot", null,
+    "script-src 'unsafe-inline' https://tooldrawer.app; worker-src 'none'; media-src data:; frame-src 'none'", true, undefined, async route => {
+      const req = route.request();
+      intercepted.add(req);
+      const res = await worker.post("/api/panel-events", req.postDataJSON(), req.headers());
+      reports.push(...req.postDataJSON().events);
+      await route.fulfill({status:res.status, headers:Object.fromEntries(res.headers), body:""});
+    });
+  await page.route("https://tooldrawer.app/kokoro-local-*.js", async route =>
+    route.fulfill({response:await request.get(new URL(route.request().url()).pathname)}));
+  if (corrupt) await page.route("https://models.tooldrawer.app/v1/" + file.compact.sha256 + ".bin", route =>
+    route.fulfill({headers:{"access-control-allow-origin":"*"}, body:Buffer.alloc(4194304)}));
+  const result = (await (await worker.post(endpoint,{jsonrpc:"2.0",id:1,method:"tools/call",
+    params:{name:"read_aloud",arguments:{text,voice:"am_michael"}}})).json()).result;
+  expect(result._meta["tooldrawer/report"]).toContain(".audit.early.");
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc:"2.0",method:"ui/notifications/tool-result",params,
+  },"*"),result);
+  const frame = page.frameLocator("iframe");
+  await expect(frame.locator("#v-reader")).toHaveText(text);
+  expect(asked).toEqual([]);
+  await frame.locator("body").evaluate(() => {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function() {
+      if (this.src.startsWith("data:audio/wav") && this.src.length > 1000) window.tone = this;
+      return play.call(this);
+    };
+  });
+  await frame.locator("#v-playBtn").tap();
+  await expect.poll(() => asked.length, {timeout:15000}).toBe(corrupt ? 2 : 1);
+  await expect.poll(() => frame.locator("body").evaluate(() => window.tone?.currentTime || 0),
+    {timeout:120000}).toBeGreaterThan(0);
+  const src = await frame.locator("body").evaluate(() => window.tone.src);
+  expect(wav(Buffer.from(src.split(",")[1],"base64"))).toBeGreaterThan(1);
+  expect(asked).toEqual(corrupt ? ["compact","original"] : ["compact"]);
+  if (!corrupt) await expect.poll(() => reports.some(e => e.compact === "used")).toBe(true);
+});

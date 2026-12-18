@@ -406,6 +406,7 @@ async function runBuild() {
     }
     const q8Name = "onnx/model_quantized.onnx";
     kokoroLocalFiles[q8Name].parts = modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[q8Name].parts;
+    kokoroLocalFiles[q8Name].compact = modelFilesRaw["Kokoro-82M-v1.0-ONNX"].files[q8Name].compact;
     const kokoroLocalManifest = manifestPlugin(null, "kokoro-local", {
       stripExamplePrompt: false,
       customContents: `export default ${JSON.stringify({ "Kokoro-82M-v1.0-ONNX": { files: kokoroLocalFiles } })}`,

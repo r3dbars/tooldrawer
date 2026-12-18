@@ -2385,6 +2385,10 @@ export async function synthesizeInPage(graph, ids, style, inspect, signal) {
       signal?.throwIfAborted();
       const step = steps.next();
       if (step.done) return step.value;
+      if (step.value) {
+        await step.value; // A progressive model is waiting for the next verified tensor.
+        continue;
+      }
       await new Promise(resolve => {
         if (typeof MessageChannel === "undefined") return setTimeout(resolve, 0);
         channel ??= new MessageChannel();
@@ -2436,6 +2440,7 @@ function* evaluateGraph(graph, ids, style, inspect, cooperative) {
       yield;
       deadline = performance.now() + 16;
     }
+    if (graph.weightGates?.[i]) yield graph.weightGates[i]();
     const node = compiled[i];
     const inSlots = node.inSlots;
     const inLen = inSlots.length;

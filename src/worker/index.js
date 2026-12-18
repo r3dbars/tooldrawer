@@ -1700,7 +1700,8 @@ async function route(request, env, ctx) {
             if (ref && message?.method === "tools/call" && env.APP_METRICS === "on") {
               try {
                 ref.ticket = await issueTicket(env.MCP_SESSION_KEY, Date.now(), analytics.family, {
-                  audit: env.PROBE === "audit", parts: url.searchParams.get("td_parts") === "1", run: env.PROBE_RUN,
+                  audit: env.PROBE === "audit", parts: url.searchParams.get("td_parts") === "1",
+                  early: url.searchParams.get("td_early") === "1", run: env.PROBE_RUN,
                 });
               }
               catch { /* Reporting must never prevent a launch. */ }

@@ -254,3 +254,54 @@ test("Voice reports the compact outcome on its load and on warm runs", () => {
   assert.match(voice, /stats\.compact \?\? engine\.compact/);
   assert.match(voice, /compact:COMPACT_OUTCOMES\.includes\(compact\) \? compact : undefined/);
 });
+
+test("workerless Q8 waits only for verified weights and rejects late failures before reuse",
+  {skip: !localCompact(q8, "q8small_v2.tdk") && SKIP}, async t => {
+    const { progressiveGraph } = await import("../src/tools/kokoro-js/progressive.js");
+    const bytes = localCompact(q8, "q8small_v2.tdk");
+    let sent, cancelled, verified, corrupt, progress;
+    t.mock.method(globalThis, "fetch", async (url, options) => {
+      assert.equal(url, R2 + q8.compact.sha256 + ".bin");
+      assert.equal(options.credentials, "omit");
+      assert.equal(options.referrerPolicy, "no-referrer");
+      sent = 0;
+      cancelled = verified = false;
+      return new Response(new ReadableStream({
+        pull(controller) {
+          const part = bytes.slice(sent, sent + STRIDE);
+          if (corrupt && sent === STRIDE) part[3] ^= 1;
+          sent += part.length;
+          controller.enqueue(part);
+          if (sent === bytes.length) controller.close();
+        },
+        cancel() { cancelled = true; },
+      }, {highWaterMark:0}));
+    });
+    for (const mode of ["corrupt", "abort", "decoded", "success"]) {
+      corrupt = mode === "corrupt";
+      const ctl = new AbortController();
+      const file = mode === "decoded" ? {...q8, compact:{...q8.compact, decoded:q8.sha256}} : q8;
+      const trial = await progressiveGraph(file, ctl.signal, e => { progress = e.mb; }, {mark(){}}, out => {
+        assert.equal(hex(out), q8.compact.decoded);
+        verified = true;
+      });
+      assert.equal(sent, STRIDE);
+      assert.equal(verified, false);
+      const gates = trial.graph.weightGates.filter(Boolean);
+      await gates.shift()();
+      assert.ok(sent < bytes.length);
+      if (mode === "abort") ctl.abort();
+      const finish = async () => { for (const gate of gates) await gate(); };
+      if (mode === "success") {
+        await finish();
+        assert.equal(verified, true);
+        assert.equal(trial.graph.weightGates, undefined);
+        assert.ok(progress > 90);
+      } else {
+        await assert.rejects(finish, mode === "abort" ? {name:"AbortError"} : {code:"hash_mismatch"});
+        await trial.cancel();
+        assert.equal(verified, false);
+        if (mode !== "decoded") assert.equal(cancelled, true);
+      }
+    }
+  });

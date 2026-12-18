@@ -1604,7 +1604,7 @@ export function createVoiceTool({
           if (event.phase === "ready") {
             if (loading) loadEvent("ready", 100, event.compact);
             loading = false;
-            resumed = performance.now();
+            resumed = performance.now() - (event.overlap_ms || 0);
             for (const k of TIMING_KEYS) if (event[k] != null) stats[k] = event[k];
           }
           if (job !== revision) return;
