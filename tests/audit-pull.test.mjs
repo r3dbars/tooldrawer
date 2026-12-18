@@ -240,7 +240,7 @@ test("--qa-run is required for audit-run, refused elsewhere, and checked before 
 
 // ---- Triage ----
 
-test("auto source reads a captured run locally and an uncaptured run from PostHog", () => {
+test("auto source reads a captured local run locally, and a production or uncaptured run from PostHog", () => {
   const cwd = tmp();
   mkdirSync(join(cwd, "dist/audit-traffic", BASE_RUN), { recursive: true });
   writeFileSync(join(cwd, "dist/audit-traffic", BASE_RUN, "events.jsonl"), "");
@@ -251,8 +251,15 @@ test("auto source reads a captured run locally and an uncaptured run from PostHo
   const r = s.pull("agent-current", join(cwd, "cur.json"));
   assert.deepEqual(calls, [["audit-run", ["--qa-run", RUN, "--days", "5"]]]);
   assert.equal(r.detail, "run a1b2c3d4e5 from PostHog");
+  // A run whose receipt says it went to production is read from PostHog even with a stray capture.
+  mkdirSync(join(cwd, "dist/audit-traffic", RUN), { recursive: true });
+  writeFileSync(join(cwd, "dist/audit-traffic", RUN, "events.jsonl"), "");
+  writeFileSync(join(cwd, "dist/audit-traffic", RUN, "receipt.json"), JSON.stringify({ v: 1, qa_run: RUN, target: "production" }));
+  writeFileSync(join(cwd, "dist/audit-traffic", BASE_RUN, "receipt.json"), JSON.stringify({ v: 1, qa_run: BASE_RUN, target: "local" }));
+  assert.deepEqual(auditSteps({ currentRun: RUN, baselineRun: BASE_RUN, cwd, runner }).sources, { [RUN]: "posthog", [BASE_RUN]: "local" });
   assert.deepEqual(auditSteps({ currentRun: RUN, baselineRun: BASE_RUN, cwd, runner, source: "posthog" }).sources, { [RUN]: "posthog", [BASE_RUN]: "posthog" });
   assert.deepEqual(auditSteps({ currentRun: RUN, cwd, runner, source: "local" }).sources, { [RUN]: "local" });
+  assert.deepEqual(auditSteps({ currentRun: OTHER_RUN, cwd, runner }).sources, { [OTHER_RUN]: "posthog" });
   // PostHog runs need the audit-run dataset in this checkout.
   const old = { available: { pullDataset: () => false }, pull: () => ({ status: 0 }) };
   assert.equal(auditSteps({ currentRun: RUN, cwd, runner: old, source: "posthog" }).available.pull(), false);

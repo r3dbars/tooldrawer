@@ -185,9 +185,9 @@ export function plansById(json) {
 // two sources:
 //   local    a run captured by a local audit Worker: scripts/loop/audit-cohort.mjs export
 //   posthog  a run that went to production: npm run telemetry:pull -- audit-run --qa-run <id>
-// source "auto" (the default) reads a run locally when its capture exists and from PostHog when it
-// does not. Find and repro are the field steps unchanged. `sources` records which source each run
-// used.
+// source "auto" (the default) reads a run from PostHog when its receipt says it went to production
+// or no capture of it exists here, and locally otherwise. Find and repro are the field steps
+// unchanged. `sources` records which source each run used.
 export const AUDIT_SOURCES = ["auto", "local", "posthog"];
 export function auditSteps({ currentRun, baselineRun, source = "auto", days, captureRoot = CAPTURE_ROOT,
   cwd = process.cwd(), runner = defaultRunner({ cwd }) } = {}) {
@@ -197,7 +197,11 @@ export function auditSteps({ currentRun, baselineRun, source = "auto", days, cap
     return { status: r.status ?? 1, stdout: r.stdout || "", stderr: r.error ? r.error.message : r.stderr || "" };
   };
   const root = join(cwd, captureRoot);
-  const sourceOf = run => source !== "auto" ? source : existsSync(capturePath(run, root)) ? "local" : "posthog";
+  const sentTo = run => {
+    try { return JSON.parse(readFileSync(join(dirname(capturePath(run, root)), "receipt.json"), "utf8")).target; } catch { return null; }
+  };
+  const sourceOf = run => source !== "auto" ? source
+    : sentTo(run) !== "production" && existsSync(capturePath(run, root)) ? "local" : "posthog";
   const runs = [currentRun, baselineRun].filter(Boolean);
   const sources = Object.fromEntries(runs.map(r => [r, sourceOf(r)]));
   const needs = new Set(Object.values(sources));
