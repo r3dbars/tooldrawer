@@ -331,7 +331,7 @@ These were measured, so don't retry them without a new idea (sources in `lab/*/N
 
 The encoder, judge and data are in a gitignored research folder on one machine: `dist/tensor/` of the `research/lossless-model-codec-1217` worktree. Only the browser decoder and delivery code are in the repo.
 
-**Decision: not copied into `scripts/compress/` yet.** The core is about 2,350 lines, which is close to the size limit, but it is not clean enough to move as is:
+**Decision: not in the repo yet.** The plan is a new `scripts/compress/` folder, which does not exist. The core is about 2,350 lines, which is close to the size limit, but it is not clean enough to move as is:
 
 - It reads data from six other lab folders: `O08/q8map.json`, `O16/harness/` (judge base and inputs), `O17/inputs.json` (calibration sentences), `O27/sens.json` (sensitivity), `O31` (GPTQ core) and the `kokoro/` folder.
 - It has hard-coded absolute paths and temporary scratch folders (`O31_SCRATCH`, `/private/tmp/...`) for the captured activations and the GPTQ cache.
