@@ -1,4 +1,4 @@
-import { pastedCaptions } from "../src/tools/pasted-captions.js";
+import { pastedCaptions, readPastedCaptions } from "../src/tools/pasted-captions.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { videoUrl, youtubeId } from "../src/youtube.js";
@@ -105,6 +105,14 @@ test("paste handles YouTube's split and inline timestamps, subtitles and plain t
   assert.deepEqual(pastedCaptions("No time here."), [{ ms: null, text: "No time here." }]);
   assert.deepEqual(pastedCaptions("0:00\n0:05"), []);
   assert.deepEqual(pastedCaptions("x".repeat(500001)), []);
+});
+
+test("paste names the limit an over-limit transcript passed, apart from an empty one", () => {
+  assert.deepEqual(readPastedCaptions(""), { cues: [], limit: null });
+  assert.deepEqual(readPastedCaptions("0:00\n0:05"), { cues: [], limit: null });
+  assert.deepEqual(readPastedCaptions("x".repeat(500001)), { cues: [], limit: "characters" });
+  assert.deepEqual(readPastedCaptions("a\n".repeat(15000)), { cues: [], limit: "captions" });
+  assert.deepEqual(readPastedCaptions("0:01 Hello"), { cues: [{ ms: 1000, text: "Hello" }], limit: null });
 });
 
 function chunked(text, size) {

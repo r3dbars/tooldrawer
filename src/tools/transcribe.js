@@ -3,7 +3,7 @@ import { reviewPlayer, bindReviewPlayer, formatTime as fmt } from "../ui/compone
 import { copyResult } from "./controls.js";
 import { begin, firstValue, inputGiven, metric, outcome, reportError, control as tdControl } from "../ui/metrics.js";
 import { editShape } from "../telemetry/vocab.js";
-import { pastedCaptions } from "./pasted-captions.js";
+import { readPastedCaptions } from "./pasted-captions.js";
 import { youtubeId, videoUrl } from "../youtube.js";
 import { youtubeForm, captionView, reportCaptionLookup } from "./youtube.js";
 import { canCompile, recordBlock } from "./capabilities.js";
@@ -554,10 +554,12 @@ export function createTranscribeTool({
     }
     inputGiven("youtube", "paste");
     const finish = begin("youtube", "paste");
-    const cues = pastedCaptions(pasted.value);
+    const { cues, limit } = readPastedCaptions(pasted.value);
     if (!cues.length) {
       finish("empty");
-      issue.textContent = "Paste transcript text up to 500,000 characters.";
+      issue.textContent = limit === "characters" ? "This transcript is over 500,000 characters. Paste a shorter part."
+        : limit === "captions" ? "This transcript has more than 15,000 lines. Paste a shorter part."
+        : "Paste the transcript text first.";
       issue.hidden = false;
       pasted.focus();
       return;
