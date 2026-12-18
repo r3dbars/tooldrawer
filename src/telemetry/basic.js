@@ -10,6 +10,7 @@
 export const BASIC_EVENTS = Object.freeze([
   "page_viewed", "tool_opened", "run_started", "run_finished", "voice_load", "model_load",
   "playback", "export", "error", "issue", "lifecycle", "panel", "host", "ttfv",
+  "capability",
 ]);
 export const BASIC_HOST_ACTIONS = Object.freeze(["connected", "failed", "launch_failed"]);
 
@@ -43,6 +44,12 @@ export const BASIC_DATA = Object.freeze([
   // Time to first value (fixed stage and input labels, and the setup step
   // before narration) and speech continuity counts.
   "ttfv_ms", "ttfv_stage", "input_kind", "setup_ms", "gaps", "gap_ms", "gap_max_ms",
+  // Device capability bands (td_capability): Wasm features, WebGPU adapter
+  // facts, a storage quota band, recording formats and why a model ran on
+  // the CPU. Coarse yes/no flags and bands only (docs/telemetry.md).
+  "wasm_simd", "wasm_threads", "sab", "storage_band", "persisted",
+  "rec_audio", "rec_mp4", "rec_webm", "canvas_stream",
+  "gpu_adapter", "gpu_probe", "gpu_fallback", "gpu_f16", "gpu_subgroups", "gpu_buf", "gpu_bind", "cpu_reason",
 ]);
 
 export const BASIC_FIELDS = Object.freeze([...BASIC_ENVELOPE, ...BASIC_DEVICE, ...BASIC_DATA]);

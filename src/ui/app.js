@@ -7,6 +7,7 @@ import { assetBase } from "../tools/asset-base.js";
 import { remember } from "./recent-tools.js";
 import { getIntentHelpers, loadIntentHelpers, getLibrary, loadLibrary } from "./app-extras.js";
 import { diagnostics } from "../tools/capabilities.js";
+import { watchCapabilities } from "../telemetry/capabilities.js";
 import { websiteApps, websiteIcon } from "../website.js";
 import { directoryBuild } from "../edition.js";
 import {
@@ -1192,6 +1193,8 @@ export async function boot(host, { loadSiteSearch, syncPage, connectHost, mountT
   app = host;
   const embedded = app && window.self !== window.top;
   startMetrics(embedded ? "panel" : "app", !!embedded);
+  // One capability snapshot per page, after the first reported tool open.
+  watchCapabilities();
   // Upgrade the static, no-script heading into the same switcher in both hosts.
   const heading = introEl.querySelector("h1");
   heading.replaceChildren(switchBtn);

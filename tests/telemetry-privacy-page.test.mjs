@@ -31,6 +31,12 @@ const DISCLOSED = {
   mode: "card start-up", handshake_ms: "connection steps", on: "card start-up",
   ttfv_ms: "first useful result", ttfv_stage: "first useful result", input_kind: "how the input arrived",
   setup_ms: "first useful result", gaps: "pauses and gaps", gap_ms: "pauses and gaps", gap_max_ms: "pauses and gaps",
+  wasm_simd: "WebAssembly SIMD", wasm_threads: "threads support", sab: "shared memory",
+  storage_band: "storage quota band", persisted: "storage is persistent",
+  rec_audio: "recording formats", rec_mp4: "recording formats", rec_webm: "recording formats", canvas_stream: "recording formats",
+  gpu_adapter: "GPU adapter", gpu_probe: "GPU adapter", gpu_fallback: "software GPU", gpu_f16: "two GPU features",
+  gpu_subgroups: "two GPU features", gpu_buf: "memory-limit bands", gpu_bind: "memory-limit bands",
+  cpu_reason: "why a model ran on the processor",
 };
 
 test("the privacy page discloses every basic data field", () => {

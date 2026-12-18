@@ -5,6 +5,7 @@ import { TOOLS_CATALOG } from "./catalog.js";
 import {
   ERROR_NAMES, ERROR_CODES, ERROR_STAGES, MODEL_STAGES, MODEL_IDS, PANEL_ACTIONS, PANEL_MODES,
   HOST_APPS, GPU_VENDORS, VOICE_IDS, BACKENDS, ASSET_KINDS, TRANSFER_KINDS, COMPACT_OUTCOMES, TTFV_STAGES, INPUT_KINDS, isScrubbedMessage, errorName, classifyError,
+  CAPABILITY_ACTIONS, CPU_REASONS, GPU_LIMIT_BANDS, GPU_PROBES, STORAGE_BANDS,
 } from "../telemetry/vocab.js";
 import { CONTROLS, CONTROL_SET } from "../telemetry/controls/index.js";
 import { BASIC_FIELD_SET, basicEvent } from "../telemetry/basic.js";
@@ -410,6 +411,8 @@ const actions = {
   control: CONTROLS,
   // Time to first value: input to the first useful result, one per input.
   ttfv: TTFV_STAGES,
+  // Device capability bands: one snapshot, one adapter summary, backend choices.
+  capability: CAPABILITY_ACTIONS,
 };
 const options = {
   intent: intentCategories,
@@ -460,6 +463,12 @@ const options = {
   transfer: TRANSFER_KINDS,
   ttfv_stage: TTFV_STAGES,
   input_kind: INPUT_KINDS,
+  // td_capability bands and reasons.
+  cpu_reason: CPU_REASONS,
+  gpu_buf: GPU_LIMIT_BANDS,
+  gpu_bind: GPU_LIMIT_BANDS,
+  gpu_probe: GPU_PROBES,
+  storage_band: STORAGE_BANDS,
 };
 const binary = new Set([
   "basic",
@@ -476,6 +485,9 @@ const binary = new Set([
   "sample",
   "saveData",
   "on", "drag", "online", "webview", "debug",
+  // td_capability flags.
+  "wasm_simd", "wasm_threads", "sab", "persisted", "rec_audio", "rec_mp4", "rec_webm", "canvas_stream",
+  "gpu_adapter", "gpu_fallback", "gpu_f16", "gpu_subgroups",
 ]);
 const numeric = {
   items: 1000000, issues: 1000000, rank: 1000, words: 1000000, cues: 1000000, status: 599,

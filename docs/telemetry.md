@@ -55,7 +55,7 @@ What is stored:
 * Detailed web consent is `td-metrics-v1 = on` with a random `td-metrics-v1-epoch` per consent period. Opting in removes the off flag. Unchecking detailed falls back to basic, unless basic is off.
 * A card keeps everything in memory. It never touches web storage. A previous website opt-in never enables a panel. A panel gets fresh IDs when diagnostics begin or the reporting level changes.
 
-Basic events: `page_viewed`, `tool_opened`, `run_started`, `run_finished`, `voice_load`, `model_load`, `playback`, `export`, `error`, `issue`, `lifecycle`, `panel`, `ttfv`, and `host` with action `connected`, `failed` or `launch_failed` only.
+Basic events: `page_viewed`, `tool_opened`, `run_started`, `run_finished`, `voice_load`, `model_load`, `playback`, `export`, `error`, `issue`, `lifecycle`, `panel`, `ttfv`, `capability`, and `host` with action `connected`, `failed` or `launch_failed` only.
 
 Basic fields:
 
@@ -68,6 +68,7 @@ Basic fields:
 | Playback and pressure | `generation_pct`, `audio_s`, `stalls`, `stall_ms`, `rate_pct`, `position_s`, `direction`, `jump_s`, `blocked_ms`, `long_tasks`, `heap_pct`, `hidden` |
 | Errors and panels | `err_name`, `err_code`, `status`, `online`, `mode`, `handshake_ms`, `on` |
 | First value | `ttfv_ms`, `ttfv_stage`, `input_kind`, `setup_ms`, `gaps`, `gap_ms`, `gap_max_ms` |
+| Device capabilities | `wasm_simd`, `wasm_threads`, `sab`, `storage_band`, `persisted`, `rec_audio`, `rec_mp4`, `rec_webm`, `canvas_stream`, `gpu_adapter`, `gpu_probe`, `gpu_fallback`, `gpu_f16`, `gpu_subgroups`, `gpu_buf`, `gpu_bind`, `cpu_reason` (see [`td_capability`](#td_capability)) |
 
 Never basic: `td_control`, `td_interaction`, `td_audio_control`, search and intent actions, `td_feedback`, `td_quality`, `td_artifact`, `td_demo`, other `td_host` actions and experiment assignment. Detailed-only fields include `err_msg`, `call_id`, `voice_id`, `chars`, `chars_added`, `chars_removed`, `index`, `count`, `drag`, `drag_ms`, `requested`, `model`, `intent`, `matches`, `words`, `return_band`, `workflow`, `retry_of`, `webview` and `saveData`.
 
@@ -261,6 +262,7 @@ The client API is in [src/ui/metrics.js](../src/ui/metrics.js). Every call is be
 | `td_panel` | Yes | Never | `panelEvent(action, data)` | 60 |
 | `td_control` | No, rejected | Never | `control(id, data)` or `data-td-control` | 400 total, 80 per ID |
 | `td_ttfv` | Yes | Never | `inputGiven()` and `firstValue()` | 100 |
+| `td_capability` | Yes | Never | [capabilities.js](../src/telemetry/capabilities.js) | One `snapshot` and one `adapter` per page; one `backend` per tool, model and backend |
 | `td_server_error` | Worker only | Never | Worker | 20 per minute per isolate |
 | `td_collector_rejects` | Worker only | Never | Worker | One summary per minute per isolate |
 
@@ -375,6 +377,27 @@ One per input. See [Time to first value](#time-to-first-value-and-speech-continu
 | `warm` | `true` when a model was already loaded and none loaded since the input; `false` when a load ran after the input; omitted when unknown |
 | `cache`, `transfer` | From a model load after the input. Omitted on warm values. |
 | `model_id`, `backend`, `run` | When known |
+
+### `td_capability`
+
+What the device can do, and where each tool ran its model. [capabilities.js](../src/telemetry/capabilities.js) sends it. Every probe is best effort and never changes a decision.
+
+| Action | When | Fields |
+| --- | --- | --- |
+| `snapshot` | Once per page, on idle after the first tool open that was reported. Nothing is probed while reporting is off. | `wasm_simd`, `wasm_threads` (`WebAssembly.validate` of a tiny module each, never compiled or run), `sab` (SharedArrayBuffer exists; `isolated` is already on every event), `storage_band`, `persisted`, `rec_audio`, `rec_mp4`, `rec_webm`, `canvas_stream` |
+| `adapter` | Once per page, only when a tool asks for a WebGPU adapter. The request is shared through `requestAdapterOnce`, so the page asks once. | `gpu_adapter`; with an adapter `gpu_vendor`, `gpu_fallback` (software adapter), `gpu_f16` (`shader-f16`), `gpu_subgroups` (`subgroups`), `gpu_buf` (`maxBufferSize`), `gpu_bind` (`maxStorageBufferBindingSize`); without one `gpu_probe`: `null`, `timeout` (1.5 s) or `error`. `tool` and `model_id` name the first caller. |
+| `backend` | Where a tool chose to run a model: once per tool, model and backend per page. A GPU run that falls back to the CPU sends a second record. | `model_id`, `backend`, `gpu_vendor`, and `cpu_reason` whenever the backend is not `webgpu` or `webgl` |
+
+Values:
+
+* `storage_band`: `navigator.storage.estimate()` quota in decimal order-of-magnitude bands: `lt1g`, `1g` (1–10 GB), `10g`, `100g` (100 GB and up). `persisted` is `navigator.storage.persisted()`. Either is left out when the browser refuses, as an opaque card may.
+* `gpu_buf`, `gpu_bind`: power-of-two bands `lt128m`, `128m`, `256m`, `512m`, `1g`, `2g`, `4g` (4 GiB and up), each band from its value up to the next.
+* `rec_mp4`, `rec_webm`: `MediaRecorder.isTypeSupported` for the two types video export tries ([video.js](../src/tools/video.js)). `rec_audio`: MediaRecorder exists, which Speech to Text and tab capture need. `canvas_stream`: `canvas.captureStream` exists.
+* `cpu_reason`, first match wins: `save_data`, `slow_net` (2G or 3G), `low_ram` (under 8 GB), `ipad`, `mobile` (Android, iPhone, iPod; the voice player may use an iPhone GPU) from the page; `no_webgpu` (no `navigator.gpu`), `no_adapter` (null, timed out, rejected or software adapter); `gpu_failed` (the GPU run failed and retried on the CPU); `small_model` (the small voice was chosen); `cpu_only` (the model runs only on the CPU here: Moonshine, the quick voices); `policy_other` (anything else).
+
+Today the shared engine ([engine.js](../src/tools/engine.js)) records `backend` for Text to Speech, Audiobook, Speech to Text and the voice frame, which relays its choice and adapter summary to the outer page as `capability` notes. The `model_load` `fallback` for missing WebGPU now carries the calling tool and model instead of always `voice` and `kokoro`. Engines that always run on the CPU and never choose (the image, vision, Whisper and workflow workers) send no `backend` record yet; their `model_load` events already say `wasm`.
+
+Why these are basic. Every value is a yes/no flag or one of at most seven bands, and the visit ID that groups them lasts 30 minutes at most, so they cannot follow a person between visits. Most flags follow from the browser and major version that basic already sends. The bands are coarse on purpose: browsers already round adapter limits into a few tiers, and the quota bands are a factor of ten wide because quota tracks free disk space. Nothing here sends an adapter's description, architecture or exact limits, an exact quota or usage, a codec list or a feature list beyond the two named features.
 
 ### `td_server_error`
 
@@ -504,7 +527,7 @@ Do not add stages together. Work in parallel can overlap.
 
 Related errors outside the timeline:
 
-* WebGPU: once per page, on devices that would otherwise use the GPU, `model_session` with `webgpu_unavailable` or `webgpu_no_adapter` (null adapter, a 1.5 s timeout or a software adapter). `gpu_vendor` comes from the adapter info.
+* WebGPU: once per page, on devices that would otherwise use the GPU, a `model_load` `fallback` with `webgpu_unavailable` or `webgpu_no_adapter` (null adapter, a 1.5 s timeout or a software adapter), labelled with the tool and model that asked. `gpu_vendor` comes from the adapter info. The adapter summary and the reason for the CPU are in [`td_capability`](#td_capability).
 * Wasm compile blocked: once per page, `model_session` with `wasm_compile`, and the backend becomes `javascript`.
 * Worker errors: `worker_failed` before boot (the page falls back to in-page work), `worker_crashed` after boot. In an opaque card, where Chrome never starts a module worker, the in-page fallback is expected: it is a `model_load` `fallback` with `execution: main`, `err_name` and `err_code`, not an error.
 * Storage estimate refused in an opaque card: a `lifecycle` `storage_blocked` with `err_name` and `err_code`, not an error. Elsewhere it stays a `storage` error.

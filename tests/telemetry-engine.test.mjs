@@ -215,7 +215,10 @@ test("a relay frame sends bounded notes that the outer engine turns into one tim
   }, { gpu: null });
   const inner = createEngine("voice", { relay: note => notes.push(note) });
   await assert.rejects(inner.run(voice));
-  assert.deepEqual(notes.map(n => n.kind + ":" + n.stage), ["model_load:start", "model_load:fetch_start", "error:model_fetch"]);
+  assert.deepEqual(notes.map(n => n.kind + ":" + n.stage), ["capability:backend", "model_load:start", "model_load:fetch_start", "error:model_fetch"]);
+  // The frame's backend choice says why it stayed on the CPU.
+  const { gpu_vendor, ...choice } = notes[0].fields;
+  assert.deepEqual(choice, { tool: "voice", model_id: "kokoro", backend: "wasm", cpu_reason: "no_webgpu" });
   const error = notes.at(-1);
   assert.equal(error.err.code, "fetch_failed");
   assert.doesNotMatch(JSON.stringify(notes), /example\.com|private/);
