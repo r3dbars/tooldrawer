@@ -38,6 +38,8 @@ Run `npm run qa -- tests/qa/in-chat-home.spec.mjs tests/qa/in-chat-audio.spec.mj
 
 Run `npm run qa -- tests/qa/e2e-images.spec.mjs` after changing Cutout, Erase, Upscale, Blur Faces, Product Photos, Trace, Find a Screenshot or Grab, or their reports. Each tool runs on the website and in a simulated ChatGPT card with synthetic pictures. The spec presses every control in its catalog, checks the saved file, and replays the reports through the Worker in memory. It covers basic, detailed and off on both surfaces, Global Privacy Control and Do Not Track, and one blocked model download per tool. With `E2E_PROD=1` the website and card flows run against production as `X-ToolDrawer-Probe: audit`, and `E2E_OUT=<file>` lists the event IDs to look up in PostHog.
 
+Run `npm run qa -- grab-engine.spec.mjs` after changing Grab's model or worker. It taps one of two touching synthetic objects, checks the exported PNG against the known shape and that every opaque pixel matches the original, picks the other object without a second download, and blocks the ONNX runtime to check the MagicTouch fallback.
+
 The homepage tests exercise all five panels, check the space before setup and the footer, and switch the dot logos with both hover and keyboard focus. They also check the rendered editor colors with motion enabled. Setup tests verify the ChatGPT clipboard and popup with a mock destination, the Claude link, the decoded Grok Build and VS Code settings, and the terminal commands. A passing run leaves actual client installation and physical phone interaction unverified.
 
 ## Mobile scrolling and chat panel size
@@ -70,7 +72,7 @@ Run `node tests/isolated-voice-cache.mjs` after the UI build and model cache set
 
 HTTP cache reuse in an isolated frame varies by browser and eviction. Only the same-origin control requires zero asset bytes on the next card. These results cover simulated frames on desktop, and need separate verification in each signed-in host.
 
-ToolDrawer stores public model files in the current browser storage partition. Verified Kokoro files share the web loader's keys, and the dictionary and MediaPipe models use the compact model cache. Tesseract stores its English language data under a digest-specific IndexedDB key. Clear cache removes those entries. Host storage policies, eviction and private browsing can cause fresh downloads. An installed model still needs its runtime scripts. Run `npm run qa -- tests/qa/stress/cache.spec.mjs tests/qa/stress/storage.spec.mjs` to check clearing and denied storage.
+ToolDrawer stores public model files in the current browser storage partition. Verified Kokoro files share the web loader's keys, and the dictionary, EdgeTAM and MediaPipe models use the compact model cache. Tesseract stores its English language data under a digest-specific IndexedDB key. Clear cache removes those entries. Host storage policies, eviction and private browsing can cause fresh downloads. An installed model still needs its runtime scripts. Run `npm run qa -- tests/qa/stress/cache.spec.mjs tests/qa/stress/storage.spec.mjs` to check clearing and denied storage.
 
 
 ## Check an interruption or a mobile complaint

@@ -102,7 +102,7 @@ async function session(ctx, work) {
     }
     const watched = loads.get(w);
     if (watched) watched.reported = false;
-    const result = await work(async (canvas, strokes) => {
+    const result = await work(async (canvas, strokes, photo) => {
       signal.throwIfAborted();
       const image = await createImageBitmap(canvas).catch((error) => {
         reportOnce("input_decode", error, { tool: id });
@@ -131,7 +131,7 @@ async function session(ctx, work) {
             if (data.load || data.fail) return;
             data.error ? reject(known(Error(data.error))) : resolve(data.result);
           };
-          w.postMessage({ image, id, source: sources[id], strokes }, [image]);
+          w.postMessage({ image, id, source: sources[id], strokes, photo }, [image]);
         });
       } finally {
         clearTimeout(timeout);
@@ -214,7 +214,10 @@ function point(canvas, event) {
   const r = canvas.getBoundingClientRect();
   return [clamp((event.clientX - r.left) / r.width), clamp((event.clientY - r.top) / r.height)];
 }
+// Each photo gets its own key, so the worker encodes it once and later taps only decode.
+let photos = 0;
 function grab(ctx, photo) {
+  const key = ++photos;
   const output = surface(photo.width, photo.height),
     pick = surface(photo.width, photo.height);
   const g = pick.getContext("2d"),
@@ -257,7 +260,7 @@ function grab(ctx, photo) {
     draw();
     ctx.run(async (job) => {
       const mask = await session(job, (infer) =>
-        infer(photo, [{ point: [{ x, y }], brushMode: 1, isCompleted: true }]),
+        infer(photo, [{ point: [{ x, y }], brushMode: 1, isCompleted: true }], key),
       );
       job.signal.throwIfAborted();
       const c = output.getContext("2d"),

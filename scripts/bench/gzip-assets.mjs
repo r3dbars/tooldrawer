@@ -1,7 +1,7 @@
 // Inventory the browser app's shipped models. A shared model is measured once.
 import { readFileSync } from "node:fs";
 import { kittenRuntime } from "../../src/tools/kitten.js";
-import { sources } from "../../src/tools/visual-model.js";
+import { sources, sourceFiles } from "../../src/tools/visual-model.js";
 import models from "../../src/tools/model-files.json" with { type: "json" };
 
 const source = (name) => readFileSync(new URL("../../src/tools/" + name + ".js", import.meta.url), "utf8");
@@ -25,7 +25,7 @@ export function inventory() {
     for (const [url, sha] of kittenRuntime().kittenAssets(newer))
       add(newer ? "Kitten 0.8" : "Kitten 0.2", url, sha);
   }
-  for (const [id, [url, sha]] of Object.entries(sources)) add(id, url, sha);
+  for (const id of Object.keys(sources)) for (const [url, sha] of sourceFiles(id)) add(id, url, sha);
 
   // Read the pinned model declarations without running a worker.
   const compact = source("compact-worker");

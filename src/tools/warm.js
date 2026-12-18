@@ -63,9 +63,15 @@ export function claim(key) {
   return worker;
 }
 
-// After a successful job, keep the worker if its tool is still open.
+// After a successful job, keep the worker if its tool is still open. A job that
+// started before the prepared worker arrived has loaded the model and may hold
+// per-input state, so it replaces an idle worker that has never run a job.
+const used = new WeakSet();
 export function keep(key, worker) {
-  if (idle.get(key) !== null) return false;
+  const current = idle.get(key);
+  if (current === undefined || (current && used.has(current))) return false;
+  current?.terminate();
+  used.add(worker);
   park(key, worker);
   return true;
 }

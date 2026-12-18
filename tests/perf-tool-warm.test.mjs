@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { prepare, prepareEngine, hold, claim, keep, release } from "../src/tools/warm.js";
 import { compactWorker } from "../src/tools/compact-worker.js";
-import { visualWorker, sources } from "../src/tools/visual-model.js";
+import { visualWorker, sources, sourceFiles } from "../src/tools/visual-model.js";
 import { workflowModels } from "../src/tools/workflow-models.js";
 import { inference } from "../src/tools/inference.js";
 
@@ -85,6 +85,21 @@ test("engine slots keep one engine per open tool, even when nothing was prepared
   prepareEngine("ocr:y", () => undefined);
   assert.equal(keep("ocr:y", engine()), true);
   release("ocr:y");
+});
+
+test("a job that started before the prepared worker arrived replaces it, keeping its loaded model", async () => {
+  const prepared = new MockWorker(), early = new MockWorker();
+  prepare("e", () => prepared, { prepare: true });
+  assert.equal(claim("e"), undefined, "the first tap lands before the prepared worker exists");
+  await tick();
+  assert.equal(keep("e", early), true);
+  assert.equal(prepared.terminated, true);
+  assert.equal(claim("e"), early);
+  // A worker that has run a job is not replaced by a later concurrent one.
+  assert.equal(keep("e", early), true);
+  assert.equal(keep("e", new MockWorker()), false);
+  assert.equal(claim("e"), early);
+  release("e");
 });
 
 // Run a serialized worker with mocked imports, cache and network.
@@ -211,6 +226,98 @@ test("workflowModels answers Transformers' main-revision file checks from the pi
   } finally {
     delete globalThis.self;
   }
+});
+
+// Grab: every pinned file is cached as its own URL, and the digest mock returns
+// that file's pinned SHA-256, so the worker verifies each one.
+function grabFiles() {
+  const cached = new Map(), shas = new Map();
+  for (const [url, sha] of sourceFiles("grab")) {
+    cached.set(url, new TextEncoder().encode(url));
+    shas.set(url, sha);
+  }
+  const digest = async (algorithm, bytes) => {
+    const sha = shas.get(new TextDecoder().decode(bytes));
+    return Uint8Array.from(sha.match(/../g), (h) => parseInt(h, 16)).buffer;
+  };
+  return { cached, digest };
+}
+const tap = (photo, x = 0.25, y = 0.5) => ({
+  id: "grab",
+  source: sources.grab,
+  image: { width: 2048, height: 1024, close() {} },
+  strokes: [{ point: [{ x, y }], brushMode: 1, isCompleted: true }],
+  photo,
+});
+
+test("visualWorker grab encodes each photo once, decodes every tap and keeps the best mask", async () => {
+  const runs = { encoder: 0, decoder: [] };
+  const grid = 256 * 256;
+  const ort = {
+    env: { wasm: {} },
+    Tensor: class { constructor(type, data, dims) { Object.assign(this, { type, data, dims }); } },
+    InferenceSession: {
+      create: async (graph, { externalData: [{ path }] }) =>
+        path.startsWith("vision_encoder")
+          ? { run: async () => (runs.encoder++, { "image_embeddings.0": 0, "image_embeddings.1": 1, "image_embeddings.2": 2 }) }
+          : {
+              run: async (feeds) => {
+                runs.decoder.push(feeds);
+                // Mask 1 scores highest and covers the left half; the others cover nothing or everything.
+                const masks = new Float32Array(3 * grid).fill(-10);
+                masks.fill(10, 2 * grid);
+                for (let y = 0; y < 256; y++) masks.fill(10, grid + y * 256, grid + y * 256 + 128);
+                return { iou_scores: { data: Float32Array.of(0.4, 0.9, 0.7) }, pred_masks: { data: masks }, object_score_logits: { data: [3] } };
+              },
+            },
+    },
+  };
+  const { cached, digest } = grabFiles();
+  const cold = harness(visualWorker, ort, { digest });
+  await cold.self.onmessage({ data: { ...tap(1), prepare: true } });
+  assert.deepEqual(cold.fetched, [], "preparing never downloads");
+  assert.deepEqual(cold.posted, []);
+
+  const warm = harness(visualWorker, ort, { digest, cached });
+  for (const data of [tap(1), tap(1, 0.75, 0.5), tap(2)]) await warm.self.onmessage({ data });
+  assert.deepEqual(warm.fetched, []);
+  assert.equal(runs.encoder, 2, "one encoding per photo");
+  assert.equal(runs.decoder.length, 3, "one decode per tap");
+  const [first, second] = runs.decoder;
+  assert.deepEqual([...first.input_points.data], [256, 512]);
+  assert.deepEqual(first.input_points.dims, [1, 1, 1, 2]);
+  assert.deepEqual([...first.input_labels.data], [1n]);
+  assert.deepEqual([...second.input_points.data], [768, 512]);
+  assert.equal(first["image_embeddings.2"], 2);
+  const [result] = warm.posted.filter((m) => "result" in m).map((m) => m.result);
+  assert.deepEqual([result.width, result.height], [1024, 512], "longest side capped at 1024");
+  assert.ok(result.alpha[256 * 1024 + 100] > 0.99, "inside the chosen mask");
+  assert.ok(result.alpha[256 * 1024 + 900] < 0.01, "outside the chosen mask");
+  assert.ok(!warm.posted.some((m) => m.load === "fallback" || "error" in m));
+});
+
+test("visualWorker grab falls back to MagicTouch when EdgeTAM cannot start", async () => {
+  let setImage = 0;
+  const imports = {
+    env: { wasm: {} },
+    InferenceSession: { create: async () => { throw new Error("no available backend found"); } },
+    FilesetResolver: { forVisionTasks: async () => ({}) },
+    InteractiveSegmenter: {
+      createFromModelBuffer: async () => ({
+        setImage: () => setImage++,
+        segment: () => ({ width: 2, height: 1, getAsFloat32Array: () => Float32Array.of(1, 0), close() {} }),
+      }),
+    },
+  };
+  const { cached, digest } = grabFiles();
+  const w = harness(visualWorker, imports, { digest, cached });
+  await w.self.onmessage({ data: tap(7) });
+  await w.self.onmessage({ data: tap(7, 0.6, 0.6) });
+  assert.equal(setImage, 1, "the fallback also reuses the photo");
+  const stages = w.posted.filter((m) => m.load).map((m) => m.load);
+  assert.deepEqual(stages.slice(0, 5), ["start", "cache_hit", "fetch_done", "verify_done", "fallback"]);
+  assert.equal(stages.filter((s) => s === "start").length, 1, "one load timeline");
+  assert.deepEqual(w.posted.filter((m) => "result" in m).map((m) => [...m.result.alpha]), [[1, 0], [1, 0]]);
 });
 
 test("workflowModels blocks model downloads while preparing and reuses the pipeline", async () => {

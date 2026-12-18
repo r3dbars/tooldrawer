@@ -30,7 +30,7 @@ test("benchmark inventory covers each current tool and shared model", () => {
     "find-sound": "YAMNet",
     attention: "UniSal",
     charts: "PP-DocLayout-S",
-    grab: "MagicTouch",
+    grab: "EdgeTAM",
     whiteboard: "M-LSD Tiny",
     takes: "Gesture Recognizer",
     upscale: "ESPCN", cluster: "BGE Micro",

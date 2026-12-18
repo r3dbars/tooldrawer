@@ -259,7 +259,7 @@ export const DRAWERS = [
       "grab",
       "Grab Anything",
       "Images",
-      "MagicTouch",
+      "EdgeTAM",
       "Tap one object to lift it out of a photo.",
       "tap select magic touch grab object isolate transparent png",
       "Tap to cut out one object in my photo",
@@ -267,7 +267,7 @@ export const DRAWERS = [
       "Choose a photo",
       "JPG, PNG or WebP",
     ),
-    size: "30.5 MB",
+    size: "14.7 MB",
     visual: true,
   },
   {

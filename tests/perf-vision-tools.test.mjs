@@ -596,7 +596,7 @@ test("visual.attention and visual.grab match reference pixel-for-pixel including
         return el;
       };
       const ctx = {
-        tool: { id: "grab", model: "MagicTouch" },
+        tool: { id: "grab", model: "EdgeTAM" },
         signal: new AbortController().signal,
         status() {},
         measure() {},

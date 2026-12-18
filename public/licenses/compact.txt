@@ -25,7 +25,11 @@ https://huggingface.co/litert-community/UniSal-Saliency-LiteRT
 Whiteboard Rescue — M-LSD Tiny, LiteRT conversion (Apache-2.0)
 https://huggingface.co/litert-community/M-LSD-tiny-LiteRT
 
-Grab Anything and Keep That Take — MediaPipe model bundles (Apache-2.0)
+Grab Anything — EdgeTAM, ONNX conversion (Apache-2.0)
+https://huggingface.co/onnx-community/EdgeTAM-ONNX
+https://github.com/facebookresearch/EdgeTAM
+
+Grab Anything fallback and Keep That Take — MediaPipe model bundles (Apache-2.0)
 https://huggingface.co/litert-community/MediaPipe-InteractiveSegmenter-MagicTouch
 https://huggingface.co/litert-community/MediaPipe-GestureRecognizer
 
