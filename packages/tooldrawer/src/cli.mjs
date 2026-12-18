@@ -10,9 +10,9 @@ import { LOCAL_TOOLS, findTool } from "./catalog.mjs";
 const VERSION = (() => {
   try {
     const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
-    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.5.1";
+    return typeof pkg.version === "string" && pkg.version ? pkg.version : "0.5.2";
   } catch {
-    return "0.5.1";
+    return "0.5.2";
   }
 })();
 

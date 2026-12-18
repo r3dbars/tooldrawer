@@ -29,7 +29,7 @@ export function diagnostics(connected, canShare) {
   let storage = false;
   try { storage = !!self.caches; } catch { /* Restricted storage. */ }
   const no = "unavailable";
-  return "ToolDrawer 0.5.1" +
+  return "ToolDrawer 0.5.2" +
     "\nView: " + (connected ? "MCP" : self === top ? "browser" : "embedded") +
     "\nWebAssembly: " + (canCompile() ? "available" : "blocked") +
     "\nCache API: " + (storage ? "present" : no) +

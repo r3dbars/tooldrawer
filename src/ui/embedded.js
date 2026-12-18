@@ -11,7 +11,7 @@ import { panelEvent, reportError, onDiagnostic, diagnosticSummary } from "./metr
 import { hostApp } from "../telemetry/host-app.js";
 import { canCompile } from "../tools/capabilities.js";
 
-const app = new App({ name: "tooldrawer", version: "0.5.1" }, {});
+const app = new App({ name: "tooldrawer", version: "0.5.2" }, {});
 // Before boot, so mount, handshake and teardown are timed from the start.
 // watchPanel is the only source of td_panel mount, mode and handshake events
 // and of the handshake error report in every panel build.

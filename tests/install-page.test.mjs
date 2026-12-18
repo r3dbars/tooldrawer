@@ -26,8 +26,8 @@ const pre = (id) => {
 };
 
 // Published release these commands were run against on December 18, 2026.
-const RELEASE = "0.5.1";
-// `npx -y tooldrawer@0.5.1 list --json` on that date.
+const RELEASE = "0.5.2";
+// `npx -y tooldrawer@0.5.2 list --json` on that date.
 const PUBLISHED_TOOLS = [
   { mcpName: "speak", cliName: "speak" },
   { mcpName: "transcribe", cliName: "transcribe" },

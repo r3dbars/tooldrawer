@@ -32,7 +32,7 @@ const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const SERVER_INFO = {
   name: "tooldrawer",
-  version: "0.5.1",
+  version: "0.5.2",
 };
 
 const CSP_CONFIG = {

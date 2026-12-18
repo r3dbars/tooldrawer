@@ -375,7 +375,7 @@ console.log(`OpenAI challenge route OK (status ${challengeRes.status})`);
 // 5. MCP initialize
 const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {} }, 1);
 assert(init.serverInfo?.name === "tooldrawer", `serverInfo.name expected tooldrawer, got ${init.serverInfo?.name}`);
-assert(init.serverInfo?.version === "0.5.1", `serverInfo.version expected 0.5.1, got ${init.serverInfo?.version}`);
+assert(init.serverInfo?.version === "0.5.2", `serverInfo.version expected 0.5.2, got ${init.serverInfo?.version}`);
 assert(init.protocolVersion === "2025-06-18", "Supported revision should be preserved");
 const unknown = await rpc("initialize", { protocolVersion: "2099-01-01", capabilities: {} });
 assert(unknown.protocolVersion === "2025-06-18", "Unknown revisions must negotiate a supported fallback");
