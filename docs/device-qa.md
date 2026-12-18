@@ -15,8 +15,8 @@ For how each device picks GPU, CPU or plain JavaScript, see [running models on t
 
 Cover at least these runtime paths when a change touches models (from `src/tools/engine.js`, `src/tools/voice.js`, `src/ui/grok-voice.js`):
 
-- **iPhone Safari, website.** Voice may use WebGPU with the 326 MB FP32 file, else CPU Q8.
-- **iPad, Android Chrome, iPadOS desktop mode.** Voice always uses CPU Q8.
+- **iPhone Safari, website.** Voice uses CPU Q8. Check that it plays; a page that reloads on its own while loading the voice is a memory crash.
+- **iPad, Android Chrome, iPadOS desktop mode.** Voice always uses CPU Q8, like iPhone.
 - **iPhone in a restricted chat panel.** Voice runs in the `tooldrawer.app/voice-engine.html` frame on CPU.
 - **Claude on iPhone or iPad.** Uses the compact Kokoro files like every other host. Check `compact` in its reports: `used` means the small file worked; anything else means it fell back to the original.
 - **Grok Bot on iPhone.** Pure-JavaScript Kokoro in the card, no worker, no WASM.

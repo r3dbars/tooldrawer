@@ -32,7 +32,7 @@ Libraries load from `cdn.jsdelivr.net`. `engine-runtime.js` retries the library 
 
 - Data saver is on, or the connection reports 2g or 3g (`deferVoiceDownload`).
 - `navigator.deviceMemory` is below 8.
-- The user agent is Android, iPad or iPod. An iPhone may use the GPU only when the caller passes `allowIPhoneGPU`. `src/tools/voice.js` passes it only when the panel is not restricted. The speech frame never passes it.
+- The user agent is Android, iPhone, iPad or iPod. Only the CPU-versus-GPU measurement page in `scripts/iphone-voice/` passes `allowIPhoneGPU`; Text to Speech never does. On a physical iPhone 14 Pro Max (December 2026) the 326 MB WebGPU session crashed the page after the download, before any error could be reported, and Safari reloaded it until it gave up. Reports showed 7 iPhone GPU starts and none ready. Turn it back on only with a physical-phone benchmark that reaches `ready`.
 - iPadOS in desktop mode (`MacIntel` with touch points).
 - `navigator.gpu` is missing, `requestAdapter()` takes over 1.5 s or returns null, or the adapter is a software fallback.
 
@@ -63,7 +63,7 @@ Inside the pure-JavaScript Kokoro engine, `kokoro-js/accelerator.js` uses WebGL 
 
 | Where | What happens | Code |
 | --- | --- | --- |
-| Website, unrestricted chat panel | Worker plus WebGPU or WASM, as above. iPhone may use WebGPU. | `voice.js`, `engine.js` |
+| Website, unrestricted chat panel | Worker plus WebGPU or WASM, as above. iPhone uses WASM. | `voice.js`, `engine.js` |
 | Framed panel that cannot compile WASM (restricted) | Voice loads a hidden frame from `https://tooldrawer.app/voice-engine.html`. The frame probes its own GPU and storage, but never lets an iPhone use the GPU. Other model tools refuse and link to the browser. | `voice-frame.js`, `src/ui/voice-engine.js` |
 | Opaque-origin sandbox (`self.origin === "null"`) | The frame must echo a random fragment before it gets any input. No Web Crypto, so downloads use native fetch integrity and show a buffered phase. The stall timer is four times longer. | `voice-frame.js`, `engine.js` `progress()` |
 | Grok Bot, desktop | No WASM and no nested frame. The pinned `kokoro-local-<hash>.js` script is fetched with SRI and run as a blob worker. | `src/ui/grok-voice.js` `localWorker` |
