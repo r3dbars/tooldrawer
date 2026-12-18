@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import ort from "onnxruntime-node";
 import sharp from "sharp";
 import { fetchAsset } from "../core/assets.mjs";
@@ -211,7 +210,7 @@ export async function cutout({
     height = decoded.info.height;
   } catch (err) {
     if (signal?.aborted) throw err;
-    const heic = heicError(err, absInput, await readFile(absInput).catch(() => null));
+    const heic = heicError(err, absInput);
     if (heic) throw heic;
     throw inputError(
       `Could not decode image: ${err?.message || err}`,

@@ -522,12 +522,17 @@ describe("tooldrawer end-to-end verification", () => {
     const centerAlpha = alphaAt(256, 260);
     assert.ok(centerAlpha > 200, `Expected center (256,260) alpha > 200, got ${centerAlpha}`);
     // Like the web app, no faint 1 to 4 haze and a solid subject reaches 255.
-    let faint = 0, full = 0;
+    let faint = 0, full = 0, near = 0, lowEdge = 0, highEdge = 0;
     for (let i = 3; i < rgba.length; i += 4) {
       if (rgba[i] > 0 && rgba[i] < 5) faint++;
+      if (rgba[i] > 250 && rgba[i] < 255) near++;
       if (rgba[i] === 255) full++;
+      if (rgba[i] >= 5 && rgba[i] < 30) lowEdge++;
+      if (rgba[i] > 200 && rgba[i] <= 250) highEdge++;
     }
     assert.equal(faint, 0, "faint background pixels");
+    assert.equal(near, 0, "nearly opaque pixels left at 251 to 254");
+    assert.ok(lowEdge > 0 && highEdge > 0, `Expected soft edges to survive, got ${lowEdge} and ${highEdge}`);
     assert.ok(full > 512 * 512 * 0.05, `Expected solid mug pixels, got ${full}`);
 
     // White square 256x256 export

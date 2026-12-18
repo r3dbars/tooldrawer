@@ -12,18 +12,22 @@ async function inspect(page, bytes) {
     g.drawImage(bitmap, 0, 0);
     bitmap.close();
     const data = g.getImageData(0, 0, width, height).data;
-    let clear = 0, solid = 0, outside = 0, faint = 0, full = 0;
+    let clear = 0, solid = 0, outside = 0, faint = 0, full = 0, near = 0, lowEdge = 0, highEdge = 0;
     for (let i = 3; i < data.length; i += 4) {
       if (data[i] === 0) clear++;
       else if (data[i] >= 250) solid++;
       if (data[i] > 0 && data[i] < 5) faint++;
+      if (data[i] > 250 && data[i] < 255) near++;
       if (data[i] === 255) full++;
+      // Soft edges just inside each snap point must survive.
+      if (data[i] >= 5 && data[i] < 30) lowEdge++;
+      if (data[i] > 200 && data[i] <= 250) highEdge++;
       // The single flower fits inside the central square. A cutout that
       // retains the scenery can still contain plenty of transparent pixels.
       const x = (i >> 2) % width;
       if (Math.abs(x - width / 2) > height / 2 && data[i] > 32) outside++;
     }
-    return { width, height, clear, solid, outside, faint, full, total: width * height };
+    return { width, height, clear, solid, outside, faint, full, near, lowEdge, highEdge, total: width * height };
   }, bytes.toString("base64"));
 }
 
@@ -66,7 +70,10 @@ test("@cutout @example the daisy sample saves a real transparent cutout", async 
   expect(result.outside, "background outside the flower").toBeLessThan(result.total * 0.001);
   // The model's mask stops at 254 and leaves a faint 1 to 4 behind the subject.
   expect(result.faint, "faint background pixels").toBe(0);
+  expect(result.near, "nearly opaque pixels left at 251 to 254").toBe(0);
   expect(result.full, "fully opaque daisy pixels").toBeGreaterThan(result.total * 0.15);
+  expect(result.lowEdge, "soft edge pixels at alpha 5 to 29").toBeGreaterThan(result.total * 0.0005);
+  expect(result.highEdge, "soft edge pixels at alpha 201 to 250").toBeGreaterThan(result.total * 0.0005);
 });
 
 // Draw a synthetic photo: a round orange subject on a soft blue-green backdrop,
