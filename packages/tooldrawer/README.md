@@ -7,9 +7,9 @@
 
 Each button adds the local stdio server (`npx -y tooldrawer mcp`) to your editor after you confirm it there. Commands for Claude Code, Codex CLI, Gemini CLI and others are under [Stdio MCP server setup](#stdio-mcp-server-setup) and on the [install page](https://tooldrawer.app/install).
 
-Image conversion and inspection require version 0.5.0 or later.
+Free, with no account or API key. Image conversion and inspection need version 0.5.0 or later, and `upscale` needs 0.6.0. Check yours with `npx -y tooldrawer --version`. For published setup instructions, see [Install ToolDrawer](https://tooldrawer.app/install).
 
-Run ten everyday media, image and document tools directly on your machine—no accounts, no cloud keys, and no file uploads:
+Run ten everyday media, image and document tools directly on your machine, with no accounts, no cloud keys and no file uploads:
 
 | CLI command | MCP tool | Model | First-run download |
 | --- | --- | --- | --- |

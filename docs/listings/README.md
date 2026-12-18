@@ -21,9 +21,22 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 **Tags** · `text-to-speech`, `speech-to-text`, `transcription`, `background-removal`, `noise-reduction`, `ocr`, `redaction`, `local-ai`, `no-api-key`
 
-**Icon** · `plugin/assets/tooldrawer.png` (512 × 512 PNG) or `https://tooldrawer.app/favicon.svg`. Cline wants 400 × 400: `npx -y sharp-cli -i plugin/assets/tooldrawer.png -o tooldrawer-400.png resize 400 400`, kept out of Git.
+**Icon** · `plugin/assets/tooldrawer.png` (512 × 512 PNG) or `https://tooldrawer.app/favicon.svg`. For forms that want 400 × 400, such as Cline's, use `https://tooldrawer.app/listing/icon-400.png`.
 
-**Images** · A 1280 × 640 social card is at [social-preview.png](social-preview.png), for GitHub and any directory that wants a banner. The repository has no product screenshots. Directories that accept a gallery can use the tool illustrations at `https://tooldrawer.app/art/<tool>.webp`, for example `voice`, `transcribe`, `cutout`, `clean-audio` and `redact`. For real panel screenshots, use the set planned for [the Claude listing](../connector-submission.md#fix-before-submitting): sample inputs only, cropped to the panel.
+**Images** · A 1280 × 640 social card is at [social-preview.png](social-preview.png), for GitHub and any directory that wants a banner. Real panel screenshots of the six website tools, each showing a result from synthetic input: a fictional bakery script, a synthetic voice memo, the built-in drawer photo and street recording, and fictional captions. They are served from `https://tooldrawer.app/listing/` once a release includes them; until then use the files in `public/listing/`.
+
+| Tool | 1280 × 800 PNG | Same as WebP | 800 × 800 close-up |
+| --- | --- | --- | --- |
+| Text to Speech | `voice.png` | `voice.webp` | `voice-square.webp` |
+| Speech to Text | `transcribe.png` | `transcribe.webp` | `transcribe-square.webp` |
+| Background Remover | `cutout.png` | `cutout.webp` | `cutout-square.webp` |
+| Audio Enhancer | `clean-audio.png` | `clean-audio.webp` | `clean-audio-square.webp` |
+| Image Upscaler | `upscale.png` | `upscale.webp` | `upscale-square.webp` |
+| YouTube Transcript | `youtube.png` | `youtube.webp` | `youtube-square.webp` |
+
+**Demo** · `voiceover-demo.mp4` (H.264 with sound, 1100 × 780, 31 seconds, 0.4 MB), `voiceover-demo.webm` and the poster `voiceover-demo-poster.webp`, in the same folder. It pastes a fictional bakery script into Text to Speech, picks the Nova voice, plays it with the words lit and saves the WAV.
+
+Regenerate the screenshots with `QA_PORT=8962 node scripts/listing-media.mjs` against a local Worker, and the 400 × 400 icon with `node scripts/render-brand.mjs`. Claude's directory wants its own set from the focused build; see [the Claude listing](../connector-submission.md#fix-before-submitting).
 
 **Auth** · None. **Transport** · Streamable HTTP for the remote; stdio for `npx -y tooldrawer mcp`. **Pricing** · Free.
 
@@ -31,7 +44,24 @@ Use the name **ToolDrawer** and the links from [distribution](../distribution.md
 
 ## Glama
 
-Glama already lists the remote at [glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer), picked up from the official registry. On December 18 it reported healthy, 46 tools, and a tool definition quality grade of B (3.2 of 5). Its notes: overlapping tools such as `redact`, `private_copy` and `blur_faces`, and a high tool count. The focused endpoints answer the second point.
+Glama already lists the remote at [glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer](https://glama.ai/mcp/connectors/io.github.r3dbars/tooldrawer), picked up from the official registry. On December 18 it reported healthy, 46 tools, and a tool definition quality grade of B (3.2 of 5). Its notes: overlapping tools such as `redact`, `private_copy` and `blur_faces`, and a high tool count.
+
+**Overlapping tools.** Each description opens with its own purpose sentence (input, then result), names the sibling call to use where jobs overlap, and says where the work runs. [tests/mcp-tool-quality.test.mjs](../../tests/mcp-tool-quality.test.mjs) checks both endpoints. The pairs Glama named now read:
+
+| Call | Job | Points to |
+| --- | --- | --- |
+| `redact` | Cover names, emails, phone numbers and other details with solid boxes in an image, PDF or text, then save a flattened copy | `private_copy` for aliases across files, `support_ticket`, `blur_faces` |
+| `private_copy` | Swap names and contact details for consistent aliases across files, keep a local restore key, export the masked text | `redact` for solid boxes on an image or PDF |
+| `blur_faces` | Blur every face in a set of photos, choose who stays visible, save flattened PNGs | `redact` for names or numbers |
+
+No tool was removed or renamed.
+
+**High tool count.** Every tool keeps one direct call because hosts open a panel in one step, and a host that only sees `open_tool` must guess IDs. Clients that want fewer tools have two answers:
+
+- `https://tooldrawer.app/mcp/claude` is the focused edition: 16 document and transcription tools plus `find_tool` and `open_tool`, 18 calls in all.
+- On `/mcp`, `find_tool` and `open_tool` reach every tool, so a client can expose just those two.
+
+Glama scores the listing again after its next crawl. Record the new grade here when it changes.
 
 Claiming lets the owner manage the listing and see its health checks. Glama verifies a remote connector by the exact JSON it shows, served at `https://tooldrawer.app/.well-known/glama.json`, or by DNS. The Worker serves that path from the `GLAMA_CONNECTOR_CLAIM` secret and returns 404 while it is unset or not a JSON object.
 
@@ -46,7 +76,7 @@ The public repository could instead carry `glama.json` at its root. Add it in th
 
 ## awesome-remote-mcp-servers
 
-Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The link is under Registry and listings at `https://tooldrawer.app/docs#listings`, with a test in `tests/public-trust-pages.test.mjs`. It goes live with the next release.
+Pull request to `punkpeye/awesome-remote-mcp-servers`. It requires a Glama connector badge, a reachable endpoint that answers `initialize`, a star on the repository from the account that opens the pull request, and **a link from tooldrawer.app to the Glama listing**. A README or the Glama page itself does not count. The link is under Registry and listings at `https://tooldrawer.app/docs#listings`, with a test in `tests/public-trust-pages.test.mjs`. It goes live with the next release. The footer of `/install` also links Glama, the MCP Registry and npm.
 
 Entry, alphabetical under **Multimedia**:
 

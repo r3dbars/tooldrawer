@@ -16,6 +16,7 @@ import { health as appHealth } from "../scripts/app-health.mjs";
 import { health as voiceHealth } from "../scripts/voice-health.mjs";
 import { funnelQuery } from "../scripts/analytics/funnel.mjs";
 import { channelsQuery } from "../scripts/analytics/channels.mjs";
+import { agentsQuery } from "../scripts/analytics/agents.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const SCOPE = "scripts/posthog-scope.mjs";
@@ -93,6 +94,7 @@ test("every query that counts real use applies the whole filter, QA windows on a
     baseline: exportQuery(true),
     funnel: funnelQuery({ days: 7 }),
     channels: channelsQuery(),
+    agents: agentsQuery({ days: 28 }),
     ...Object.fromEntries([...appHealth, ...voiceHealth].map((t) => [t.name, t.query.source.query])),
   };
   for (const [name, q] of Object.entries(queries)) assert.ok(q.includes(ADOPTION_SQL), name);

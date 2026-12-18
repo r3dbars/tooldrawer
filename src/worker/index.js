@@ -107,95 +107,122 @@ function drawerTool(name, description, textDescription) {
   };
 }
 
-// MCP descriptions are written for the model choosing a call. Each one says
-// what the person gets, which sibling to use instead where jobs overlap, and
-// that the call only opens a panel. Name a sibling as "use <call>." in its
-// own sentence: the focused edition drops sentences that name a call it lacks.
-// tests/mcp-tool-quality.test.mjs checks these rules.
-const PANEL_FILES = "Call with {}: the panel opens and the user chooses ";
-const ON_DEVICE = " there, processed on the device.";
+// MCP descriptions are written for the model choosing a call. Each one opens with
+// what the person gets, says when to use it, names the sibling to use for every
+// job it could be confused with, says what the call itself does and returns, and
+// ends with a real limit. Name a sibling as "use <call>." in its own sentence: the
+// focused edition drops sentences that name a call it lacks.
+// tests/mcp-tool-quality.test.mjs and tests/tool-grade.test.mjs check these rules;
+// docs/tool-grading.md explains them.
+const AFTER_CALL = "processed on the device, and results stay there until saved or sent. The original never changes.";
+const panelCall = (inputs) => `Call with {}: it opens the panel and returns its webUrl; the user picks ${inputs} there, ${AFTER_CALL}`;
+const textCall = (passText, panelStep) =>
+  `${passText} Otherwise call with {}: it opens the panel and returns its webUrl; the user ${panelStep} there, ${AFTER_CALL}`;
 
-// Workflow descriptions: this lead, then the inputs and the guide's limit.
-// A workflow without a lead falls back to its tagline.
+// Workflow descriptions: this lead, the panel sentence built from the inputs, then
+// the limit. WORKFLOW_LIMITS words the limit for a model; without one the guide's
+// limit stands in. A workflow without a lead falls back to its tagline.
 const WORKFLOW_LEADS = {
-  find_source: "Find the passage in PDFs, scans or text files that answers a question, and see which file and page it is on. To search screenshots by remembered words use find_screenshot.",
-  private_copy: "Swap names and contact details for consistent aliases across several files, keep a local restore key, and export the masked text. To cover details with solid boxes on an image or PDF use redact.",
-  clip_proof: "Save a spoken quote as evidence: a WAV with a few seconds of context around it plus the timestamped quote. For a trimmed excerpt with no context use clip.",
-  missing_receipts: "Match receipts against a card statement CSV and export the charges that have no receipt. To turn receipts into a CSV of totals use spreadsheet.",
-  blur_faces: "Blur every face in a set of photos, choose who stays visible, and save flattened PNG copies. To cover names or numbers use redact.",
-  support_ticket: "Turn screenshots of a problem into a step-by-step bug report as text, with account details masked. To cover details on the screenshots themselves use redact.",
-  compare_estimates: "Line up two to four bids or quotes from different sources and see which items each one includes or leaves out. For two versions of the same document use compare.",
-  speaker_turns: "Label who spoke when in a two-person recording and keep only one speaker's turns. For a plain transcript use transcribe_audio.",
-  product_photos: "Batch product photos into matching 1200 × 1200 PNGs with each item centered on white for a shop listing. For one photo with a transparent background use cutout.",
-  searchable_pdf: "Combine scanned pages or photos into one PDF with a hidden text layer, so its words can be searched and copied. For plain text use extract.",
-  bleep: "Mute or bleep chosen words in a recording while keeping its length and timing, and save the edited WAV. To delete words and shorten the recording use edit_audio.",
-  clean_contacts: "Find duplicate contacts in a CSV, even with different spellings, and merge them into one cleaned CSV with a merge history.",
-  feedback: "Group survey replies or customer feedback into themes, with counts and the original quotes behind each theme. For a quick topic sort of notes use cluster.",
-  translate_subtitles: "Translate a Spanish SRT or WebVTT subtitle file into English and keep every cue's timing. To make subtitles from speech use caption.",
-  edit_audio: "Cut words, false starts or filler out of a recording by crossing them out in its transcript, and save the shorter WAV. To mute words in place use bleep.",
-  fill_forms: "Enter answers once and fill them into the matching fields of several fillable PDF forms, then save the completed PDFs.",
-  find_screenshot: "Search many screenshots for the one that shows words you remember, and copy the matching text. To find a passage and its page in documents use find_source.",
-  handwriting: "Read handwriting one line at a time into editable text you can check and copy. For printed text use extract.",
-  listening_queue: "Pick sections from several documents and hear them read in order as narrated WAV chapters. For one whole document use audiobook.",
-  find_sound: "Find non-speech sounds such as applause, laughter or music in a recording and save each match as a WAV clip. To find spoken words use clip.",
+  find_source: "Search PDFs, scans or text files for the passage that answers a question, with file and page. Use it to cite a source, not to summarize. For screenshots use find_screenshot. For chat logs use fit_thread. For searchable scans use searchable_pdf.",
+  private_copy: "Swap names and contact details for consistent aliases across files and export the masked text, with a local restore key. Use it to share text, not to keep layout. For solid boxes use redact. For a bug report use support_ticket.",
+  clip_proof: "Save a spoken quote as evidence: a WAV with a few seconds of context on each side, plus the quote and its timestamp. Use it to cite speech, not to edit it. For a tight excerpt with no context use clip. To find applause or laughter use find_sound.",
+  missing_receipts: "Match receipts against a card statement CSV and export a CSV of the charges that have no receipt. Use it before an expense report, not to total receipts. To read receipt totals into a CSV instead use spreadsheet.",
+  blur_faces: "Blur every face in a set of photos, choose who stays visible, and save blurred PNG copies. Use it before sharing photos, not for text. To cover names, numbers or other text with solid boxes use redact. To paint out an object use erase.",
+  support_ticket: "Turn screenshots of a problem into a step-by-step bug report as text, with account details masked. Use it to file a ticket, not to edit images. To cover details on the images use redact. For aliases in documents use private_copy.",
+  compare_estimates: "Line up two to four bids or quotes from different sources and see which items each one includes or leaves out. Use it before choosing an offer. For two versions of the same document use compare instead.",
+  speaker_turns: "Label who spoke when in a short two-person recording and keep only one speaker's turns. Use it for interviews, not groups. For a plain transcript of everyone use transcribe_audio. To find and trim one quote use clip.",
+  product_photos: "Batch product photos into matching 1200 × 1200 PNGs with each item centered on white for a shop. Use it for catalog sets, not one portrait. For one photo with a transparent background use cutout. To lift one object from a busy photo use grab.",
+  searchable_pdf: "Combine scanned pages or photos into one PDF with a hidden text layer, so its words can be searched and copied. Use it to keep the look, not to edit text. For editable text use extract. To find an answer use find_source. To hide details use redact.",
+  bleep: "Mute or bleep chosen words in a recording, keep its length, and save the edited WAV. Use it to censor words, not to shorten audio. To delete words and shorten it use edit_audio. To reduce background noise use clean_audio.",
+  clean_contacts: "Find duplicate contacts in a CSV, even with different spellings, and merge them into one clean CSV with a merge log. Use it for address book exports, not for expense data. For unmatched card charges use missing_receipts instead.",
+  feedback: "Group survey replies or customer feedback into themes, with counts and the original quotes behind each theme. Use it to report what customers said, not for a quick sort. For a quick topic sort without counts use cluster instead.",
+  translate_subtitles: "Translate a Spanish SRT or WebVTT subtitle file into English and keep every cue's timing. Use it when subtitles exist, not to make them. To make new subtitles from speech use caption instead.",
+  edit_audio: "Cut words, false starts or filler out of a recording by crossing them out in its transcript, and save the shorter WAV. To mute words but keep the length use bleep. To keep one quote use clip. To reduce noise use clean_audio.",
+  fill_forms: "Fill the matching fields of several fillable PDF forms from answers typed once, and save completed copies. Use it for repeated paperwork, not for scanned forms. To copy a scan's text use extract. For searchable scans use searchable_pdf.",
+  find_screenshot: "Search many screenshots for the one that shows words you remember, and copy its matching text. Use it for many screenshots, not documents. For documents use find_source. To copy all the text from one screenshot use extract.",
+  handwriting: "Read handwriting one line at a time into editable text you can check and copy. Use it for handwritten notes, not printed text. For printed text use extract. To make a scan searchable use searchable_pdf.",
+  listening_queue: "Narrate chosen sections from several documents in order as WAV chapters. Use it for parts of several files, not one book. For one whole document in chapters use audiobook. For a short script in a chosen voice use read_aloud.",
+  find_sound: "Find non-speech sounds such as applause, laughter or music in a recording and save each match as a WAV clip. Use it for non-speech moments, not for words. To find spoken words use clip. To save a quote with context as evidence use clip_proof.",
+};
+const WORKFLOW_LIMITS = {
+  find_source: "Matches may lack context.",
+  private_copy: "Names can be missed; the key is lost on starting over.",
+  clip_proof: "It needs English speech; check the original first.",
+  speaker_turns: "It handles two speakers in short English clips; labels can switch.",
+  product_photos: "Use one product per photo; check glass and clear items.",
+  searchable_pdf: "English OCR may miss words.",
+  clean_contacts: "It needs a name or email column; a match may be two people.",
+  feedback: "It takes 2 to 120 English replies.",
+  translate_subtitles: "It takes up to 150 cues; review idioms after translating.",
+  edit_audio: "It needs English; check the joins.",
+  fill_forms: "It fills standard text fields only, not signatures.",
+  find_screenshot: "Search uses recognized English text, so colors and shapes alone will not match.",
+  handwriting: "It needs clear English handwriting cropped to one horizontal line.",
+  listening_queue: "Speech is English; short sections play sooner.",
+  find_sound: "Sound labels are predictions, so check each clip by ear.",
+  blur_faces: "Inspect every photo, since a face can be missed.",
+  bleep: "Word edges are estimated and can miss speech, so review the full audio.",
+  missing_receipts: "The CSV needs Date, Merchant and Amount headers.",
+  compare_estimates: "Review the source lines, since an unclear item may still carry a cost.",
+  support_ticket: "The report is text only; check it before sharing.",
 };
 
 const DRAWER_TOOLS = [
-  ...workflows.map(t => drawerTool(t.mcpToolName, (WORKFLOW_LEADS[t.mcpToolName] ?? t.tagline) + " " + PANEL_FILES + t.inputs + ON_DEVICE + " " + guides[t.id].limit)),
+  ...workflows.map(t => drawerTool(t.mcpToolName, [WORKFLOW_LEADS[t.mcpToolName] ?? t.tagline, panelCall(t.inputs), WORKFLOW_LIMITS[t.mcpToolName] ?? guides[t.id].limit].join(" "))),
   drawerTool(
     "redact",
-    "Cover names, emails, phone numbers and other sensitive details with solid boxes in an image, PDF or text, then save a flattened copy to share. The user checks every page. To swap names for aliases across several files use private_copy. To make a bug report from screenshots use support_ticket. To blur faces use blur_faces. Call with {} unless the text is already in chat. Files and private text are chosen in the panel and processed on the device.",
+    "Cover names, emails and numbers with solid boxes in an image, PDF or text, and save a flat copy. For aliases use private_copy. To blur faces use blur_faces. For a bug report use support_ticket. For a wrong client name use client_check. " + textCall("Pass text only if it is already in chat.", "adds files or text"),
     "Optional text already in chat to redact. Omit for private text: the user pastes it in the panel."
   ),
   drawerTool(
     "clean_audio",
-    "Reduce fan noise, hiss and background sound behind speech, optionally shorten pauses, and save a mono WAV. For a transcript use transcribe_audio. To remove chosen words use edit_audio. " + PANEL_FILES + "audio or video" + ON_DEVICE
+    "Reduce fan noise, hiss and background sound behind speech, optionally shorten pauses, and save a mono WAV. Use it for voice recordings, not for songs. To delete chosen words use edit_audio. To mute words in place use bleep. For a transcript use transcribe_audio. " + panelCall("audio or video") + " It is designed for speech only."
   ),
   drawerTool(
     "cutout",
-    "Remove the background behind the main subject of one photo and save a transparent PNG, or a flattened PNG on white or dark. To pick one object by tapping use grab. For a matching set of shop images use product_photos. To cover private details use redact. " + PANEL_FILES + "a photo" + ON_DEVICE
+    "Remove the background behind the main subject of one photo and save a transparent PNG, or a flattened PNG on white or dark. Use it for one subject, not for several. To lift one tapped object use grab. To paint out a distraction use erase. For a set of shop images use product_photos. " + panelCall("a photo") + " Check fine edges such as hair."
   ),
   drawerTool(
     "extract",
-    "Copy printed text from a screenshot, photo or scanned PDF with OCR, then edit it and save TXT. Check a quote compares wording with the extracted text. For rows and columns use spreadsheet. For handwriting use handwriting. To keep the scan as a searchable PDF use searchable_pdf. " + PANEL_FILES + "an image or PDF" + ON_DEVICE
+    "Copy printed text from a screenshot, photo or scan, and save TXT. Use it for words, not to keep layout. For tables use spreadsheet. For handwriting use handwriting. For searchable PDFs use searchable_pdf. For figures use charts. For screenshots use find_screenshot. " + panelCall("an image or PDF") + " Faint text may be misread."
   ),
   drawerTool(
     "spreadsheet",
-    "Turn receipts or a photographed table into editable rows and save a CSV. Receipt mode gives one total per page. For plain text use extract. To find card charges with no receipt use missing_receipts. " + PANEL_FILES + "images or PDFs" + ON_DEVICE
+    "Turn receipts or a photographed table into editable rows and save a CSV, with one total per receipt page. Use it for totals and tables, not for prose. For plain text use extract. For charges with no receipt use missing_receipts. To save a table as an image use charts. " + panelCall("images or PDFs") + " Receipt mode reads totals only."
   ),
   drawerTool(
     "caption",
-    "Make subtitles timed to play in sync with a video, edit the cues, and save SRT or WebVTT or, where supported, a captioned video. Use only for on-screen captions or subtitle files. For a readable transcript use transcribe_audio. To translate Spanish subtitles use translate_subtitles. " + PANEL_FILES + "a video or recording with English speech" + ON_DEVICE
+    "Make subtitles timed to a video's speech, edit the cues, and save SRT, WebVTT or a captioned video. Use only for on-screen captions. For a readable transcript use transcribe_audio. To translate Spanish subtitles use translate_subtitles. For YouTube use youtube_transcript. " + panelCall("an English video or recording")
   ),
   drawerTool(
     "audiobook",
-    "Narrate one long PDF, article or book in chapters and save WAV audio. For a short script use read_aloud. To combine sections from several files use listening_queue. Pass text only if the article is already in chat. Otherwise call with {}: the user chooses a PDF, TXT or Markdown file in the panel, processed on the device.",
+    "Narrate one long PDF, article or book in chapters and save WAV audio. For a short script use read_aloud. To combine sections from several files use listening_queue. " + textCall("Pass text only if the article is already in chat.", "chooses a PDF, TXT or Markdown file") + " Each part takes up to 30,000 characters.",
     "Optional article or book text already in chat to narrate in chapters. Omit for private files: the user chooses them in the panel."
   ),
   drawerTool(
     "clip",
-    "Find a spoken quote in an English recording by searching its transcript, trim it, and save just that excerpt as audio. For a quote with surrounding context and a timestamp use clip_proof. To cut words out of the whole recording use edit_audio. " + PANEL_FILES + "audio or video" + ON_DEVICE
+    "Find a spoken quote in an English recording by its transcript, trim it, and save the excerpt as audio. For the quote with context use clip_proof. To cut words from the whole file use edit_audio. For laughter use find_sound. For video takes use takes. " + panelCall("audio or video") + " The clip is audio only."
   ),
   drawerTool(
     "upscale",
-    "Enlarge a small photo to 3× its width and height and save a PNG. Takes JPG, PNG or WebP up to 0.6 megapixels. Estimated detail can change lettering. To remove a background use cutout. " + PANEL_FILES + "the image" + ON_DEVICE
+    "Enlarge a small photo to 3× its width and height and save a PNG. Use it before printing a small image, not for large photos. To remove a background use cutout. " + panelCall("the image") + " It takes JPG, PNG or WebP up to 0.6 megapixels, and estimated detail can change lettering."
   ),
   drawerTool(
     "cluster",
-    "Sort a list of short English notes, ideas or comments into topic groups without dropping repeated lines, adjust the groups, and save TXT. For survey replies with counts and quotes per theme use feedback. To pick messages from a conversation use fit_thread. Call with {} unless the notes are already in chat. Files are chosen in the panel and processed on the device.",
+    "Sort short English notes or comments into topic groups without dropping repeated lines, and save TXT. Use it for brainstorms, not for surveys. For survey themes use feedback. For chat messages use fit_thread. " + textCall("Pass notes as text, one per line, only if already in chat.", "pastes the notes") + " It takes 2 to 120 lines.",
     "Optional notes already in chat, one per line. Omit for private notes: the user pastes them in the panel."
   ),
-  drawerTool("attention", "Predict which parts of a design, screenshot, poster or photo draw the eye first, as a heatmap overlay saved as PNG. Warm colors mean stronger predicted attention. It is an estimate and cannot measure eye movements or clicks. " + PANEL_FILES + "an image" + ON_DEVICE),
-  drawerTool("charts", "Find the figures, charts and tables in an unlocked PDF of up to 30 pages and save each as an image. Check each crop: the detector can miss figures or captions. For the page text use extract. To read table values into rows use spreadsheet. " + PANEL_FILES + "a PDF" + ON_DEVICE),
-  drawerTool("grab", "Tap one object in a photo to cut out just that object as a transparent PNG, even when the photo holds several things. Fine details and overlapping items can merge into the selection. To remove the background behind the main subject use cutout. To delete an object and fill the gap use erase. " + PANEL_FILES + "a photo" + ON_DEVICE),
-  drawerTool("whiteboard", "Straighten a whiteboard photo by dragging four corners to the board edges, soften shadows, and save the cleaned image. Faint marks can wash out. To copy the writing as text use extract. " + PANEL_FILES + "a photo showing the whole board" + ON_DEVICE),
-  drawerTool("takes", "Find the good takes in a video, marked by holding a thumbs-up after each one, adjust each take's start and end, and save its timing as TXT. Brief gestures can be missed. To find a spoken quote use clip. " + PANEL_FILES + "a video up to 2 minutes" + ON_DEVICE),
-  drawerTool("trace", "Turn a photo, such as a favorite toy, into a printable line-art coloring sheet. Adjust the detail and ink darkness, then save PNG or PDF. For an animated face sticker use dumpling. " + PANEL_FILES + "a photo with a simple background" + ON_DEVICE),
-  drawerTool("erase", "Paint over a small distraction in a photo, such as a leash or stray object, fill it in from the surroundings, and save a PNG. To cut an object out instead use grab. To hide faces use blur_faces. " + PANEL_FILES + "a photo" + ON_DEVICE),
-  drawerTool("compare", "Show what changed between two versions of the same document and save the changes as TXT. To compare bids from different sources for missing items use compare_estimates. Call with {} unless the earlier version is already in chat. The user adds the revision in the panel, and files are processed on the device.", "Optional earlier version already in chat. Omit for private work: the user pastes or chooses both versions in the panel."),
-  drawerTool("client_check", "Check a proposal or draft for leftover names of the wrong client before sending it. The user enters the intended recipient and the panel flags other client or company names. To cover names instead use redact. Call with {} unless the draft is already in chat. Files are chosen in the panel and processed on the device.", "Optional draft already in chat to check. Omit for private work: the user pastes or chooses it in the panel."),
-  drawerTool("fit_thread", "Rank the messages in a long conversation by relevance to a question and keep the ones that fit a character budget, to hand context to a new chat. To group notes by topic use cluster. Call with {} unless the conversation is already in chat. Files are chosen in the panel and processed on the device.", "Optional conversation already in chat, with speaker labels. Omit for private work: the user pastes it or chooses a text file in the panel."),
-  drawerTool("dumpling", "Turn a selfie or short face video into an animated dumpling that copies the expression, saved as a GIF sticker. For a coloring sheet use trace. " + PANEL_FILES + "a photo or short video with one clear face" + ON_DEVICE),
+  drawerTool("attention", "Predict which parts of a design, screenshot, poster or photo draw the eye first, as a heatmap overlay saved as PNG. Use it to check a layout before publishing, not to measure real clicks. To remove a distracting object from a photo use erase. " + panelCall("an image") + " It is an estimate, not eye tracking."),
+  drawerTool("charts", "Find the figures, charts and tables in an unlocked PDF of up to 30 pages and save each as an image. Use it to reuse figures, not for page text. For the page text use extract. To read table values into rows use spreadsheet. " + panelCall("a PDF") + " Check each crop: the detector can miss figures or captions."),
+  drawerTool("grab", "Lift one tapped object out of a photo as a transparent PNG, even when the photo holds several things. Use it for one of many objects, not for the main subject. To remove the whole background use cutout. To delete an object and fill the gap use erase. " + panelCall("a photo") + " Fine details and overlapping items can merge into the selection."),
+  drawerTool("whiteboard", "Straighten a whiteboard photo to its four corners, soften shadows, and save the cleaned image. Use it for board photos, not paper pages. To copy the writing as text use extract. For handwriting line by line use handwriting. " + panelCall("a photo of the whole board") + " Faint marks can wash out."),
+  drawerTool("takes", "Find the good takes in a video, each marked by a held thumbs-up, trim them, and save their timings as TXT. Use it after recording several attempts, not for audio. To find a spoken quote use clip instead. " + panelCall("a video up to 2 minutes") + " Brief gestures can be missed."),
+  drawerTool("trace", "Turn a photo, such as a favorite toy, into a printable line-art coloring sheet, and save PNG or PDF. Use it for coloring pages, not for photo edits. For an animated face sticker use dumpling. To cut the subject out on a clear background use cutout. " + panelCall("a photo with a simple background") + " Large, distinct shapes work best."),
+  drawerTool("erase", "Remove a small distraction from a photo, such as a leash or stray object, by filling it in from the surroundings, and save a new PNG. Use it for small spots, not for big areas. To lift an object out use grab. To remove the whole background use cutout. To hide faces use blur_faces. " + panelCall("a photo") + " The fill is invented; check edges."),
+  drawerTool("compare", "Show what changed between two versions of one document and save them as TXT. Use it for drafts, not for bids. For bids from different sources use compare_estimates. For a wrong client name use client_check. " + textCall("Pass the earlier version as text only if it is in chat.", "adds both versions") + " Similar lines may pair incorrectly.", "Optional earlier version already in chat. Omit for private work: the user pastes or chooses both versions in the panel."),
+  drawerTool("client_check", "Check a draft for leftover names of the wrong client before sending it. Use it before sending, not to hide names. To cover names instead use redact. To see changes between drafts use compare. " + textCall("Pass the draft as text only if it is in chat.", "enters the recipient and picks the draft") + " Logos and hidden text may be missed.", "Optional draft already in chat to check. Omit for private work: the user pastes or chooses it in the panel."),
+  drawerTool("fit_thread", "Rank a long conversation's messages by relevance to a question and export the ones that fit a character budget. Use it to hand context to a new chat. For documents use find_source. To group notes use cluster. Pass the conversation as text, with speaker labels, only if it is in chat; the panel opens with it loaded. Otherwise, call it with {}. Either way it returns the panel's webUrl, the user sets the question and budget there, and work is processed on the device.", "Optional conversation already in chat, with speaker labels. Omit for private work: the user pastes it or chooses a text file in the panel."),
+  drawerTool("dumpling", "Turn a selfie or short face video into an animated dumpling that copies the expression, saved as a GIF sticker. Use it for a fun chat sticker, not for photo edits. For a coloring sheet use trace. To cut a subject out use cutout. " + panelCall("a photo or short video with one clear face") + " Poor light can hide expressions."),
 ];
 
 const TOOLS = [
@@ -203,7 +230,7 @@ const TOOLS = [
     name: "read_aloud",
     title: "Text to Speech",
     description:
-      "Speak a short script or draft aloud in one of eight voices and save a WAV voiceover. Pass only the words to speak. For a long article or PDF in chapters use audiobook. To hear sections from several files in order use listening_queue. For private text call open_tool with only tool_id voice. Opens a player panel. Speech is generated on the device.",
+      "Speak a short script or draft aloud in one of eight English voices and save a WAV voiceover. Pass only the words to speak as text, and voice only if the user picked one. For a long article or PDF in chapters use audiobook. To hear sections from several files use listening_queue. For private text call open_tool with only tool_id voice. The call opens a player panel and returns its webUrl; speech is generated on the device, and the WAV downloads only when the user saves it.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -211,7 +238,7 @@ const TOOLS = [
       properties: {
         text: {
           type: "string",
-          description: "The exact words to speak, already in chat. No instructions or notes.",
+          description: "Required. The exact words to speak, already in chat, with no instructions or notes.",
         },
         voice: {
           type: "string",
@@ -227,7 +254,7 @@ const TOOLS = [
     name: "transcribe_audio",
     title: "Transcribe Audio",
     description:
-      "Turn speech in a recording or from the microphone into a readable transcript, with or without timestamps. Choose this for meeting notes, dictation or finding when something was said. For subtitles timed to a video use caption. To label two speakers use speaker_turns. For a YouTube link use youtube_transcript. Call with {}: the panel opens and the user picks a recording or the microphone there, processed on the device. Sharing the transcript with chat is optional.",
+      "Turn speech from a recording or microphone into a transcript, with or without timestamps. Use it for meeting notes, not for subtitles. For timed subtitles use caption. To label speakers use speaker_turns. For a YouTube link use youtube_transcript. For text in an image use extract. " + panelCall("a recording or microphone"),
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -239,7 +266,7 @@ const TOOLS = [
   {
     name: "youtube_transcript",
     title: "YouTube Transcript",
-    description: "Get the transcript of a public YouTube video from its published captions, in a searchable panel. Use only for YouTube links. For a recording or file use transcribe_audio. Pass youtube_url to prefill the link. The server looks up captions only after the user selects Get transcript, and sharing the result with chat is optional.",
+    description: "Get the transcript of a public YouTube video from its published captions, in a searchable panel. Use only for YouTube links. For a recording or file use transcribe_audio. To make timed subtitles from a video file use caption. Pass youtube_url to prefill the link, or omit it. The call opens the panel and returns its webUrl; the server looks up captions only after the user selects Get transcript, and the result reaches chat only if the user sends it. A video without captions has no transcript.",
     annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
     inputSchema: {
       type: "object", additionalProperties: false,
@@ -252,7 +279,7 @@ const TOOLS = [
     name: "find_tool",
     title: "Find a Local Tool in ToolDrawer",
     description:
-      "Search ToolDrawer's tools by the result the user wants. Returns matching tools with their call names and web links as text. Opens no panel and processes nothing. Use when no direct call clearly fits the request. To open a known tool, call it directly or use open_tool. Omit the query to list every tool.",
+      "Search ToolDrawer's tools by the result the user wants and return the matching tools, with their call names and web links, as text. Use it when no direct call clearly fits, not when one does. To open a known tool by its ID use open_tool. Pass query as a short generic phrase, such as remove a photo background, or omit it to list every tool. Opens no panel and processes nothing; the query reaches the ToolDrawer server. A job no tool can do returns only related tools.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -269,7 +296,7 @@ const TOOLS = [
     name: "open_tool",
     title: "Open a ToolDrawer Tool",
     description:
-      "Open any ToolDrawer panel by tool_id, or the whole tool library. Use tool_id home when the user asks to open or browse ToolDrawer, and voice for speech when the script is private or missing. For a specific task prefer its direct call. To search by task use find_tool. Files chosen in the panel are processed on the device. Text passed here reaches the ToolDrawer server.",
+      "Open one ToolDrawer tool, an interactive panel for one job, by tool_id, or the library with home, and return its webUrl. Use it to browse ToolDrawer or for a private script with tool_id voice, not for a task with its own call. For a script already in chat use read_aloud. To search by task use find_tool. Pass text only for the tools its text argument lists, and voice only with tool_id voice. Files chosen in the panel are processed on the device; text passed here reaches the ToolDrawer server.",
     annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
@@ -320,7 +347,7 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
       entry.inputSchema = { ...t.inputSchema, properties };
     }
     if (t.name === "open_tool") {
-      entry.description = "Open any ToolDrawer panel by tool_id, or the whole tool library. Use tool_id home when the user asks to open or browse ToolDrawer. For a specific document or transcription task prefer its direct call. To search by task use find_tool. Files chosen in the panel are processed on the device.";
+      entry.description = "Open one ToolDrawer tool, an interactive panel for a single job such as transcribe or extract, by tool_id, or the whole library with home, and return its webUrl. Use it when the user asks to browse ToolDrawer, not for a task that has its own call. To search by task use find_tool. Pass text only for the tools its text argument lists. Files chosen in the panel are processed on the device; text passed here reaches the ToolDrawer server. An unknown tool_id returns suggested IDs.";
       entry.inputSchema = { ...t.inputSchema, properties: {
         tool_id: { type: "string", enum: ["home", ...directoryIds], description: "home for the library, or the ID of a document or transcription tool." },
         text: { type: "string", description: "Optional text pasted in chat, for " + directoryIds.filter(id => TEXT_CAPABLE_TOOL_IDS.has(id)).join(", ") + ". Omit for private work." },
