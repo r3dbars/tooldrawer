@@ -40,7 +40,7 @@ Every constraint below was tested live on macOS + iOS across Claude Desktop (`Cl
    - Verified voices: `af_heart`, `af_bella`, `af_nova`, `af_sky`, `am_michael`, `am_adam`, `bf_emma`, `bm_george`
    - Features: instant play/pause, interactive waveform scrubber, clickable sentence follow-along, speed controls, WAV export
 2. **Audio File Transcriber (`transcribe_audio`)**
-   - Model: `onnx-community/moonshine-tiny-ONNX` (`q8`, `wasm`, ~50 MB) via `@huggingface/transformers@4.3.1`
+   - Model: `onnx-community/moonshine-tiny-ONNX` (`q8`, `wasm`, ~50 MB) via `@huggingface/transformers@4.3.2`
    - Features: local decode of MP3, M4A, WAV, OGG, WebM, MP4 into 16 kHz mono, 25s chunked timestamps, copy, and silent `updateModelContext()` handoff back to Claude/ChatGPT
 
 ## 4. Next Tool Ideas (Pluggable Registry)

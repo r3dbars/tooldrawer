@@ -91,14 +91,35 @@ export function workflowModels() {
     ]);
   }
 
+  const PINNED = {
+    "Xenova/trocr-small-handwritten": "02bea33ca09a70e2e2d91140a7e6e1a729606a5b",
+    "Xenova/opus-mt-es-en": "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480",
+    "onnx-community/pyannote-segmentation-3.0": "733a93b6473d019a773298e08cefa686894b1854",
+  };
   // Keep a loaded pipeline for later jobs. A prepare message reads cached
   // files only: any model download it would start fails instead. Only a job's
   // own load lifts the block, so a failed preparation's leftover requests
   // stay offline.
   let loaded, cachedOnly;
   const send = self.fetch.bind(self);
-  self.fetch = (url, options) => cachedOnly && /^https:\/\/huggingface\.co\//.test(url?.url ?? url)
-    ? Promise.reject(Error("Not cached")) : send(url, options);
+  self.fetch = async (url, options) => {
+    const hub = "https://huggingface.co/";
+    let href = String(url?.url ?? url);
+    // Transformers 4.3 checks which tokenizer and model files exist at "main",
+    // whatever revision it then loads. Ask about the pinned revision instead,
+    // and answer from the cache, so a cached model still loads offline.
+    const main = href.startsWith(hub) && /^(.+?)\/resolve\/main\/(.+)$/.exec(href.slice(hub.length));
+    if (main && PINNED[main[1]]) {
+      href = hub + main[1] + "/resolve/" + PINNED[main[1]] + "/" + main[2];
+      try {
+        const hit = await (await caches.open("transformers-cache")).match(href);
+        if (hit) return hit;
+      } catch { /* Cache Storage can be unavailable in embedded tools. */ }
+      url = href;
+    }
+    if (cachedOnly && href.startsWith(hub)) throw Error("Not cached");
+    return send(url, options);
+  };
   // The library keeps finished downloads under their pinned URLs. Preparing
   // skips the load unless both weight files are there, so a cold open never
   // starts a pipeline that could race a job's download.
@@ -117,16 +138,15 @@ export function workflowModels() {
     // Where a failure happened, for the page's error report.
     let stage = "model_fetch";
     try {
-      const cdn = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
+      // The same Transformers release as the speech and photo engines.
+      const cdn = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
       const { env, pipeline, RawImage, AutoProcessor, AutoModelForAudioFrameClassification } = await import(cdn);
       env.allowLocalModels = false;
-      const wasm = env.backends.onnx.wasm;
+      const wasm = env.backends.onnx.wasm, paths = wasm.wasmPaths;
       wasm.numThreads = 1;
-      // CPU only: the same ONNX Runtime release as the library's default, in
-      // the smaller, faster-starting build without WebGPU support. Results
-      // match the default build exactly.
-      const ort = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0-dev.20250409-89f8206ba4/dist/ort-wasm-simd-threaded.";
-      wasm.wasmPaths = { mjs: ort + "mjs", wasm: ort + "wasm" };
+      // CPU only: the library's own ONNX Runtime release, in the smaller,
+      // faster-starting build without WebGPU support.
+      for (const k in paths) paths[k] = paths[k].replace(".asyncify.", ".");
       const tell = (status, fraction) => self.postMessage({ status, fraction });
       const opts = {
         device: "wasm",
@@ -142,9 +162,10 @@ export function workflowModels() {
         line?.catch(() => {});
         let run = loaded && (await loaded.catch(() => null));
         if (!run) {
-          const [task, model, revision] = type === "handwriting"
-            ? ["image-to-text", "Xenova/trocr-small-handwritten", "02bea33ca09a70e2e2d91140a7e6e1a729606a5b"]
-            : ["translation", "Xenova/opus-mt-es-en", "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480"];
+          const [task, model] = type === "handwriting"
+            ? ["image-to-text", "Xenova/trocr-small-handwritten"]
+            : ["translation", "Xenova/opus-mt-es-en"];
+          const revision = PINNED[model];
           if (prepare && !(await stored(model, revision))) return;
           cachedOnly = prepare;
           run = await (loaded = pipeline(task, model, { ...opts, revision })).catch((e) => {
@@ -165,7 +186,7 @@ export function workflowModels() {
         }
       } else {
         const id = "onnx-community/pyannote-segmentation-3.0";
-        const config = { ...opts, revision: "733a93b6473d019a773298e08cefa686894b1854" };
+        const config = { ...opts, revision: PINNED[id] };
         const model = await AutoModelForAudioFrameClassification.from_pretrained(id, config);
         const process = await AutoProcessor.from_pretrained(id, config);
         stage = "model_infer";

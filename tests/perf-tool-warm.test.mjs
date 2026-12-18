@@ -183,6 +183,36 @@ test("visualWorker prepares only from cached weights and keeps the compiled mode
   assert.deepEqual(warm.posted.filter((m) => "result" in m).map((m) => [...m.result]), [[1], [1]]);
 });
 
+test("workflowModels answers Transformers' main-revision file checks from the pinned cached revision", async () => {
+  const hub = "https://huggingface.co/Xenova/opus-mt-es-en/resolve/";
+  const pinned = hub + "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480/";
+  const seen = [];
+  const lib = {
+    env: { backends: { onnx: { wasm: {} } } },
+    pipeline: async () => {
+      // The library probes tokenizer_config.json at "main" before loading the pinned files.
+      seen.push(await (await self.fetch(hub + "main/tokenizer_config.json", { headers: { Range: "bytes=0-0" } })).text());
+      await self.fetch(hub + "main/onnx/encoder_model_quantized.onnx", { headers: { Range: "bytes=0-0" } });
+      return async (text) => [{ translation_text: text }];
+    },
+  };
+  const { self, posted, fetched } = harness(workflowModels, lib, { cached: new Map([[pinned + "tokenizer_config.json", new TextEncoder().encode("{}")]]) });
+  globalThis.self = self;
+  try {
+    await self.onmessage({ data: { type: "translate-subtitles", input: ["hola"] } });
+    // The cached pinned file answers the check made at main.
+    assert.deepEqual(seen, ["{}"]);
+    // A file that is not cached is checked at the pinned revision, never at main.
+    assert.deepEqual(fetched, [pinned + "onnx/encoder_model_quantized.onnx"]);
+    assert.deepEqual(posted.filter((m) => "result" in m).map((m) => m.result), [["hola"]]);
+    // Other models and revisions pass through untouched.
+    await self.fetch("https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/config.json");
+    assert.equal(fetched.at(-1), "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/config.json");
+  } finally {
+    delete globalThis.self;
+  }
+});
+
 test("workflowModels blocks model downloads while preparing and reuses the pipeline", async () => {
   let built = 0;
   const lib = {

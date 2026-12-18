@@ -72,7 +72,7 @@ export async function load(id) {
     const tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", wasm);
     return async (text, voice = "af_heart") => (await tts.generate(text, { voice })).audio;
   }
-  const { pipeline, env } = await import(cdn + "@huggingface/transformers@4.3.1");
+  const { pipeline, env } = await import(cdn + "@huggingface/transformers@4.3.2");
   env.allowLocalModels = false;
   env.backends.onnx.wasm.numThreads = 1;
   if (id === "moonshine" || id === "whisper") {

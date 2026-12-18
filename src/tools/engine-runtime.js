@@ -78,9 +78,11 @@ function createRuntime(files, startTransfer, pack, compact, stats = {}) {
     // imports a separate copy of the library instead.
     const failed = Symbol.for("tooldrawer.failedSessions");
     const copy = self[failed] ? "?session=" + self[failed] : "";
+    // Voice is the one exception to Transformers 4.3.2: kokoro-js 1.2.1 ships
+    // its own Transformers 3.5.1 inside kokoro.web.js.
     const url = cdn + (voice
       ? "npm/kokoro-js@1.2.1/dist/kokoro.web.js"
-      : "npm/@huggingface/transformers@4.3.1") + copy;
+      : "npm/@huggingface/transformers@4.3.2") + copy;
     // Kokoro reads this getter before its error handler. The host can deny
     // access in either a worker or the direct fallback. Keep storage disabled.
     try { void self.caches; } catch (denied) {

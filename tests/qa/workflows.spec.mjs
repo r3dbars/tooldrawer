@@ -31,6 +31,28 @@ test("@feedback group only the selected CSV column and retain original row numbe
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
 
+test("@translate-subtitles a cached translation runs again with the model host unreachable", async ({ page }) => {
+  // Transformers 4.3 checks files at the main revision before loading a pinned
+  // one. Those checks must come from the cache, so a second run needs no host.
+  const translate = async () => {
+    await page.goto("/translate-subtitles");
+    const panel = page.locator('[data-panel="translate-subtitles"]');
+    await panel.getByText("Try a sample", { exact: true }).click();
+    await expect(panel.locator("progress")).toBeHidden({ timeout: 160000 });
+    expect(await panel.locator(".readout .note").textContent()).toBe("");
+    const srt = await download(page, panel.getByRole("button", { name: "Save SRT", exact: true }).first(), /srt$/);
+    return srt.toString();
+  };
+  expect(await translate()).toMatch(/00:00:02,500[\s\S]+(morning|hello|thank)/i);
+  const blocked = [];
+  await page.context().route(/^https:\/\/(huggingface\.co|hf\.co|[^/]*\.hf\.co)\//, route => {
+    blocked.push(route.request().url());
+    return route.abort("internetdisconnected");
+  });
+  expect(await translate()).toMatch(/00:00:02,500[\s\S]+(morning|hello|thank)/i);
+  expect(blocked).toEqual([]);
+});
+
 for (const tool of workflows)
   test("workflow " + tool.id, { tag: tool.id === "edit-audio" ? ["@lab"] : [] }, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 690 });

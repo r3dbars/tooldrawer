@@ -117,7 +117,7 @@ export function inference(model, photo, align) {
   // message reads only weights already in Cache Storage, never downloading.
   let loading, ready = false, helper = false, RawImage;
   const load = () => (async () => {
-    const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.1";
+    const url = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
     const lib = await import(url), { env, pipeline } = lib;
     RawImage = lib.RawImage;
     env.allowLocalModels = false;
