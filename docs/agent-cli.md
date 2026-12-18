@@ -363,7 +363,7 @@ None of the package tests run in `npm run check`. Run them yourself before hando
 
 ### Versions and publishing
 
-- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. `cli.mjs` and `mcp-server.mjs` fall back to a hard-coded `0.5.0` only if `package.json` cannot be read.
+- Keep three versions equal: root `package.json`, `server.json` (twice) and `packages/tooldrawer/package.json`. Code never repeats the number: the Worker, panel and site read it from `src/version.js` (root `package.json`), and the CLI and local MCP server read it from `packages/tooldrawer/src/version.mjs` (the package's own `package.json`). `tests/version.test.mjs` fails on a hard-coded copy.
 - There is no publish script. `npm run release -- --publish <sha>` deploys the website. Its `--publish` does not touch npm.
 - The site tells agents to run `npx -y tooldrawer`, so publish the package first. `npm run release` runs `npm view tooldrawer@<version> version` and stops until npm has the version in `packages/tooldrawer/package.json`.
 - Publishing to npm or the MCP Registry is a production release. Do it only when Justin explicitly asks. Never run `npm publish` on your own. `npm pack --dry-run` inside `packages/tooldrawer` is safe and shows the files that would ship.

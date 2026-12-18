@@ -540,7 +540,7 @@ async function runBuild() {
         entrypoints: [path.join(root, "src/ui/embedded.js")],
         target: "browser", minify: true, write: false,
         define: { ...define, __SITE_BUILD__: "undefined", __APP_BUILD__: JSON.stringify(appBuild) },
-        plugins: [focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
+        plugins: [inlineVersion, focused ? dirManifest : compactManifest, compactMcpClient, focused ? directoryPrune : liteChatApp],
       });
     };
 
@@ -597,6 +597,18 @@ export function loadTool(id) {
       },
     };
 
+    // src/version.js reads the root package.json. Swap it for a constant so the
+    // rest of package.json never ships to the page.
+    const appVersion = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).version;
+    const inlineVersion = {
+      name: "inline-version",
+      setup(build) {
+        build.onResolve({ filter: /\/version\.js$/ }, args =>
+          path.resolve(path.dirname(args.importer), args.path) === path.join(root, "src/version.js") ? { path: "version", namespace: "inline-version" } : undefined);
+        build.onLoad({ filter: /.*/, namespace: "inline-version" }, () => ({ contents: `export const VERSION=${JSON.stringify(appVersion)};`, loader: "js" }));
+      },
+    };
+
     // The voice-engine frame never starts metrics. Its engine runs in relay
     // mode (src/ui/voice-engine.js): model loading and error notes travel over
     // the frame's port to the outer page, which reports them. A failed WebAssembly
@@ -618,30 +630,30 @@ export function loadTool(id) {
     const buildsPromise = Promise.all([
       Bun.build({
         entrypoints: [path.join(root, "src/ui/standalone.js")],
-        plugins: [compactManifest, splitWebsiteTools],
+        plugins: [inlineVersion, compactManifest, splitWebsiteTools],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
         define: { __SITE_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/ui/embedded.js")],
-        plugins: [compactManifest, panelLightApp, splitWebsiteTools],
+        plugins: [inlineVersion, compactManifest, panelLightApp, splitWebsiteTools],
         target: "browser", minify: true, splitting: true, write: false, metafile: true,
         naming: { chunk: "panel-[hash].js" },
         define: { __SITE_BUILD__: "undefined", __PANEL_BUILD__: "true", __APP_BUILD__: JSON.stringify(appBuild) },
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/ui/voice-engine.js")],
-        plugins: [kokoroManifest, frameMetrics],
+        plugins: [inlineVersion, kokoroManifest, frameMetrics],
         target: "browser", minify: true, write: false,
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/tools/kokoro-js/worker.js")],
-        plugins: [kokoroLocalManifest],
+        plugins: [inlineVersion, kokoroLocalManifest],
         target: "browser", minify: true, write: false,
       }),
       Bun.build({
         entrypoints: [path.join(root, "src/tools/moonshine-js/worker.js")],
-        plugins: [moonshineLocalManifest],
+        plugins: [inlineVersion, moonshineLocalManifest],
         target: "browser", minify: true, write: false,
       }),
       buildChat({}),

@@ -7,6 +7,7 @@ import { makeWorker } from "../src/tools/engine-runtime.js";
 import { infer, joinWindow } from "../src/tools/inference.js";
 import { createEngine, onlySmallVoiceCached, preferSmallVoice, recordVoiceSpeed, deferVoiceDownload } from "../src/tools/engine.js";
 import { canCompile, diagnostics, recordBlock } from "../src/tools/capabilities.js";
+import { VERSION } from "../src/version.js";
 
 const STRIDE = 4 * 1024 * 1024;
 const sha = data => createHash("sha256").update(data).digest();
@@ -249,7 +250,7 @@ test("capabilities diagnostics format stays unchanged", () => {
   const text = diagnostics(false, true);
   const lines = text.split("\n");
   assert.equal(lines.length, 6);
-  assert.equal(lines[0], "ToolDrawer 0.5.2");
+  assert.equal(lines[0], "ToolDrawer " + VERSION);
   assert.match(lines[1], /^View: (MCP|browser|embedded)$/);
   assert.match(lines[2], /^WebAssembly: (available|blocked)$/);
   assert.match(lines[3], /^Cache API: (present|unavailable)$/);
