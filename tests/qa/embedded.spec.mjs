@@ -555,6 +555,42 @@ for (const host of ["Restricted", "Grok Bot"]) test(host + " @mcp @transcribe @c
   expect(await page.evaluate(() => window.sent)).toEqual([]);
 });
 
+// Hold the built-in sample so a chat transcription stays in progress.
+async function openHeldTranscribe(page, request, host) {
+  await connect(page, request, true, host);
+  let release;
+  const held = new Promise(resolve => release = resolve);
+  await page.route("https://tooldrawer.app/examples/jfk.wav", async route => {
+    await held;
+    await localMedia(route, { examples: true })?.catch(() => {});
+  });
+  const result = await rpc(request, "tools/call", { name: "transcribe_audio", arguments: {} });
+  await page.evaluate(params => document.querySelector("iframe").contentWindow.postMessage({
+    jsonrpc: "2.0", method: "ui/notifications/tool-result", params,
+  }, "*"), result);
+  const panel = page.frameLocator("iframe").locator('main[data-panel="transcribe"]');
+  await expect(panel).toBeVisible();
+  return { panel, release };
+}
+
+test("@mcp @transcribe a file dropped during a chat transcription leaves no stale notice on the result", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { panel, release } = await openHeldTranscribe(page, request, "ChatGPT");
+  await panel.locator("#tx-sampleBtn").click();
+  await expect(panel.locator("#tx-progLabel")).toHaveText("Fetching sample…");
+  await panel.locator("#tx-drop").evaluate(drop => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array(64)], "second-memo.wav", { type: "audio/wav" }));
+    drop.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
+  });
+  const error = panel.locator("#tx-err");
+  await expect(error).toHaveText("Finish the current recording or transcription first.");
+  release();
+  await expect(panel.locator("#tx-output")).toContainText(/my fellow americans\b.*your country/is, { timeout: 120_000 });
+  await expect(error).toBeHidden();
+  await expect(panel.locator("#tx-status")).toHaveText("Transcript ready");
+});
+
 test("@mcp @visual @connectors WebAssembly blocked by chat offers each browser tool before opening files", async ({ page, request }) => {
   await connect(page, request, false, "Restricted", null, "script-src 'unsafe-inline' blob: https:");
   const frame = page.frameLocator("iframe");

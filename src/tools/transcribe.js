@@ -372,8 +372,11 @@ export function createTranscribeTool({
     for (const btn of exportButtons) btn.classList.remove("done");
   }
 
+  const busyNote = "Finish the current recording or transcription first.";
   function setBusy(on) {
     busy = on;
+    // That notice only applies while intake is locked.
+    if (!on && errEl.textContent === busyNote) showError("");
     dropEl.setAttribute("aria-busy", on);
     pickBtn.disabled = on;
     sampleBtn.disabled = on;
@@ -882,7 +885,7 @@ export function createTranscribeTool({
   function handleFile(file, via) {
     if (!file) return;
     if (busy || recorder) {
-      showError("Finish the current recording or transcription first.");
+      showError(busyNote);
       return;
     }
     if (!looksLikeMedia(file)) {
