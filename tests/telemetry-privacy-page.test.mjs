@@ -31,6 +31,7 @@ const DISCLOSED = {
   mode: "card start-up", handshake_ms: "connection steps", on: "card start-up",
   ttfv_ms: "first useful result", ttfv_stage: "first useful result", input_kind: "how the input arrived",
   setup_ms: "first useful result", gaps: "pauses and gaps", gap_ms: "pauses and gaps", gap_max_ms: "pauses and gaps",
+  elapsed_band: "rough band for how long ago it started",
 };
 
 test("the privacy page discloses every basic data field", () => {
@@ -53,6 +54,12 @@ test("the privacy page names every basic device category", () => {
     assert.ok(words[field], `basic device field ${field} needs a line on /privacy and an entry here`);
     assert.ok(basic.includes(words[field]), `/privacy does not disclose ${field}`);
   }
+});
+
+test("the privacy page discloses the unfinished-run note in tab storage", () => {
+  for (const words of ["still running when the page was hidden or closed", "small note in tab storage",
+    "removed when the run ends"])
+    assert.ok(basic.includes(words), words);
 });
 
 test("the privacy page keeps its never-sent list", () => {

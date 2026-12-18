@@ -118,6 +118,14 @@ export const INPUT_KINDS = ["file", "drop", "text", "sample", "prefill", "mic", 
 
 export const GPU_VENDORS = ["apple", "nvidia", "amd", "intel", "qualcomm", "arm", "imagination", "google", "microsoft", "other", "none"];
 
+// Runs that stop without run_finished. The last stage a run reached (action of
+// run_hidden and run_closed, `stage` on run_interrupted), how the page that
+// found an unfinished run was loaded (action of run_interrupted) and a band
+// for how long ago that run started (`elapsed_band`).
+export const RUN_MARK_STAGES = ["work", "load", "read", "decode", "infer", "output"];
+export const NAV_TYPES = ["reload", "navigate", "back_forward", "other"];
+export const ELAPSED_BANDS = ["under_10s", "under_1m", "under_5m", "under_30m", "over_30m"];
+
 // Scrubbing lives in a dependency-free module; re-exported here unchanged.
 import { MAX_MSG, scrubMessage, isScrubbedMessage } from "./scrub.js";
 export { MAX_MSG, scrubMessage, isScrubbedMessage };

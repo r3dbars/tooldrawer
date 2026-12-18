@@ -19,7 +19,8 @@ const KEY = randomUUID();
 // Pin the contract so a change to it is a visible, reviewed change.
 test("the basic contract is exactly this list", () => {
   assert.deepEqual([...BASIC_EVENTS].sort(), ["error", "export", "host", "issue", "lifecycle", "model_load", "page_viewed",
-    "panel", "playback", "run_finished", "run_started", "tool_opened", "ttfv", "voice_load"]);
+    "panel", "playback", "run_closed", "run_finished", "run_hidden", "run_interrupted", "run_started", "tool_opened", "ttfv",
+    "voice_load"]);
   assert.deepEqual([...BASIC_HOST_ACTIONS], ["connected", "failed", "launch_failed"]);
   for (const banned of ["err_msg", "call_id", "voice_id", "chars", "chars_added", "chars_removed", "intent", "matches",
     "return_band", "workflow", "retry_of", "check", "items", "issues", "target", "experiment", "variant", "index", "count",
