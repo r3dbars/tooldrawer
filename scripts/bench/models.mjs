@@ -2,6 +2,11 @@ import { kittenRuntime } from "/kitten.js";
 import { installDelivery } from "/delivery.js";
 import files from "/model-files.json" with { type: "json" };
 import { detectTiled, canvasMaker } from "/face-tiles.js";
+import { lumaDiff, applyDetail, UPSCALE_DETAIL } from "/photo-detail.js";
+import { contactColumns, duplicate } from "/contact-match.js";
+import { passagesOf, rankPassages, searchPhrase } from "/passage-search.js";
+import { parseCSV } from "./quality.mjs";
+import { SCREENSHOTS } from "./references.mjs";
 
 const cdn = "https://cdn.jsdelivr.net/npm/";
 const wasm = { dtype: "q8", device: "wasm" };
@@ -103,12 +108,96 @@ async function denoiser(legacy) {
   };
 }
 
+// The app's own model workers (src/tools/compact-worker.js and workflow-models.js), injected
+// by run.mjs as window.appWorkers. One worker per model; jobs run one at a time.
+const workers = {};
+function appWorker(kind, type) {
+  const worker = workers[kind + type] ??= new Worker(URL.createObjectURL(
+    new Blob(["(" + window.appWorkers[kind] + ")()"], { type: "text/javascript" })));
+  return input => new Promise((resolve, reject) => {
+    worker.onmessage = ({ data }) => {
+      if (data?.error) reject(Error(data.error));
+      else if (data && "result" in data) resolve(data.result);
+    };
+    worker.onerror = e => reject(Error(e.message || "Worker failed"));
+    worker.postMessage({ type, input });
+  });
+}
+const rgbaOf = c => c.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, c.width, c.height).data;
+
+// Image Upscaler: the app's tiled ESPCN run, then its luminance merge at the default Detail over
+// the browser's smooth 3x enlargement, as the panel shows it.
+function upscaler() {
+  const run = appWorker("compact", "upscale");
+  return async small => {
+    const { width, height } = small;
+    const luma = await run({ width, height, rgb: rgbaOf(small) });
+    const base = smooth3x(small);
+    return applyDetail(base, lumaDiff(base, luma), UPSCALE_DETAIL / 100, new Uint8ClampedArray(base.length));
+  };
+}
+// The panel's starting point: the photo drawn at 3x with high-quality smoothing.
+export function smooth3x(small) {
+  const big = document.createElement("canvas");
+  big.width = small.width * 3;
+  big.height = small.height * 3;
+  const g = big.getContext("2d", { willReadFrequently: true });
+  g.imageSmoothingQuality = "high";
+  g.drawImage(small, 0, 0, big.width, big.height);
+  return g.getImageData(0, 0, big.width, big.height).data;
+}
+
+// Clean Contacts: every pair the app's rule would suggest, as if the person kept each pair
+// separate. No model and no download.
+function contactPairs() {
+  return async text => {
+    const [headers, ...rows] = parseCSV(text);
+    const { name, email } = contactColumns(headers), skipped = new Map(), pairs = [];
+    for (let pair; (pair = duplicate(rows, name, email, skipped));) {
+      const [i, j] = pair;
+      if (!skipped.has(rows[i])) skipped.set(rows[i], new Set());
+      skipped.get(rows[i]).add(rows[j]);
+      pairs.push(pair);
+    }
+    return pairs;
+  };
+}
+
+// Find a Screenshot: OCR each screenshot as the app does, then the app's passage search for each
+// remembered phrase and, through the app's BGE Micro worker, each related-wording question.
+// Returns the screenshots each query found, best first.
+async function screenshotSearch() {
+  const read = await ocr(false), embed = appWorker("compact", "cluster");
+  return async images => {
+    const pages = [];
+    for (const [index, image] of images.entries()) pages.push({ name: "shot-" + index, index, text: (await read(image)).trim() });
+    const { passages, lower } = passagesOf(pages);
+    const vectors = await embed(passages.map(p => p.text)), hits = [];
+    for (const [query, shot] of SCREENSHOTS.entries()) {
+      for (const [mode, phrase] of [["words", shot.words], ["related", shot.related]]) {
+        const q = searchPhrase(phrase);
+        const ranked = mode === "words" ? rankPassages(passages, lower, q)
+          : rankPassages(passages, lower, q, { vectors, target: (await embed([q]))[0] });
+        hits.push({ query, mode, pages: ranked.map(p => p.index) });
+      }
+    }
+    return hits;
+  };
+}
+
 export async function load(id, task) {
   if (id === "kitten08") return kitten(true);
   if (id === "kitten") return kitten();
   if (id === "best-int" || id === "fast") return ocr(id === "fast", task === "spreadsheet");
   if (id === "blazeface") return faces();
   if (id === "rnnoise" || id === "jitsi") return denoiser(id === "jitsi");
+  if (id === "espcn") return upscaler();
+  // Trace My Toy: the app's TEED worker; the edge map is scored at the panel's default Detail.
+  if (id === "teed") { const run = appWorker("compact", "trace"); return c => run({ width: c.width, height: c.height, rgb: rgbaOf(c) }); }
+  // Who Said What: the app's Pyannote worker, with its window alignment.
+  if (id === "pyannote") return appWorker("workflow", "speaker-turns");
+  if (id === "rules") return contactPairs();
+  if (id === "bge-micro") return screenshotSearch();
   installDelivery(files, self);
   if (id === "kokoro") {
     const { KokoroTTS } = await import(cdn + "kokoro-js@1.2.1/dist/kokoro.web.js");

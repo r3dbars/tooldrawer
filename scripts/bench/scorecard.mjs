@@ -20,6 +20,11 @@ const TOOL_TASKS = {
   "translate-subtitles": ["chrF", s => s.chrf.toFixed(1)],
   "transcribe-hard": ["WER", s => pct(s.rate)],
   "cutout-hard": ["IoU", s => s.iou.toFixed(3) + " (boundary F " + s.boundaryF.toFixed(2) + ")"],
+  upscale: ["PSNR gain dB", s => s.gainDb.toFixed(2) + " (" + s.psnr.toFixed(1) + " dB)"],
+  trace: ["Line F", s => s.f.toFixed(2) + " (P " + s.precision.toFixed(2) + ", R " + s.recall.toFixed(2) + ")"],
+  "speaker-turns": ["Speaker accuracy", s => pct(s.accuracy) + " (" + s.turns + " turns)"],
+  "clean-contacts": ["Pair F1", s => pct(s.f1) + " (" + s.right + "/" + s.pairs + " right, " + s.made + "/" + s.needed + " merges)"],
+  "find-screenshot": ["Top 1", s => pct(s.wordsTop1) + " words, " + pct(s.relatedTop1) + " related"],
 };
 const TASKS = new Set(["cleanup", "cutout", "transcribe", "voice", "ocr", ...Object.keys(TOOL_TASKS)]);
 const BAD_ID_RE = /[|\r\n]/;

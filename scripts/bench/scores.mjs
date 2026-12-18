@@ -7,7 +7,7 @@ import { TOOL_METRICS, SHIPPED, toolOf } from "./tool-metrics.mjs";
 const key = (name) => String(name).toLowerCase().replace(/[^a-z0-9_.:-]+/g, "-");
 const avg = (list, f) => (list.length ? list.reduce((t, s) => t + f(s), 0) / list.length : null);
 const each = (scores, metric, field, unit, better) =>
-  scores.map((s) => ({ metric: metric + "." + key(s.name), value: s[field] ?? null, unit, better }));
+  scores.map((s) => ({ metric: metric + "." + key(s.name), value: s[field] ?? null, unit, better, seed: s.seed }));
 const pooled = (scores, metric, unit = "ratio") => {
   const edits = scores.reduce((t, s) => t + (s.edits ?? 0), 0), count = scores.reduce((t, s) => t + (s.count ?? 0), 0);
   return { metric, value: count ? edits / count : null, unit, better: "lower", n: count };
@@ -42,6 +42,14 @@ const QUALITY = {
   "translate-subtitles": (s) => [...each(s, "chrf", "chrf", "score", "higher"),
     { metric: "empty_cues", value: s.reduce((t, x) => t + (x.empty ?? 0), 0), unit: "count", better: "lower",
       n: s.reduce((t, x) => t + (x.cues ?? 0), 0) }],
+  upscale: (s) => [...each(s, "psnr_gain_db", "gainDb", "db", "higher"), ...each(s, "psnr_db", "psnr", "db", "higher")],
+  trace: (s) => [...each(s, "line_f", "f", "ratio", "higher"), ...each(s, "line_precision", "precision", "ratio", "higher"),
+    ...each(s, "line_recall", "recall", "ratio", "higher")],
+  "speaker-turns": (s) => each(s, "speaker_accuracy", "accuracy", "ratio", "higher"),
+  "clean-contacts": (s) => [...each(s, "pair_f1", "f1", "ratio", "higher"), ...each(s, "pair_precision", "precision", "ratio", "higher"),
+    ...each(s, "merge_recall", "recall", "ratio", "higher")],
+  "find-screenshot": (s) => [...each(s, "top1_words", "wordsTop1", "ratio", "higher"), ...each(s, "top1_related", "relatedTop1", "ratio", "higher"),
+    ...each(s, "mrr_words", "wordsMrr", "ratio", "higher"), ...each(s, "mrr_related", "relatedMrr", "ratio", "higher")],
 };
 QUALITY["missing-receipts"] = QUALITY.spreadsheet;
 
@@ -63,8 +71,8 @@ export function benchScores(row, { run_id, git, at } = {}) {
   ];
   return [
     score({ ...base, metric: "completed", value: row.error ? 0 : 1, unit: "bool", better: "higher", threshold: { op: ">=", value: 1 } }),
-    ...[...values, ...cost].map(({ metric, value, unit, better, n }) => score({
-      ...base, metric, unit, better, n: Number.isInteger(n) ? n : row.scores?.length,
+    ...[...values, ...cost].map(({ metric, value, unit, better, n, seed }) => score({
+      ...base, metric, unit, better, n: Number.isInteger(n) ? n : row.scores?.length, ...(Number.isInteger(seed) && { seed }),
       value: Number.isFinite(value) ? value : null, threshold: thresholds[metric],
     })),
   ];

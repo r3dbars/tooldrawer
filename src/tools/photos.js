@@ -2,6 +2,7 @@ import { el, button, line, save, scrollSafe } from "./controls.js";
 import { raster, png } from "./local-vision.js";
 import * as vision from "./local-vision.js";
 import { infer } from "./inference.js";
+import { lumaDiff, applyDetail, traceThreshold, TRACE_DETAIL, UPSCALE_DETAIL } from "./photo-detail.js";
 import { control, reportError } from "../ui/metrics.js";
 
 const REPORTED = Symbol.for("td.reported");
@@ -220,15 +221,15 @@ async function traceSheet(ctx, file, step) {
     }
     let dirtyFull = false,
       disposed = false;
-    const detail = range("Detail", 1, 95, 55, draw, ctx, "photos.trace_detail"),
+    const detail = range("Detail", 1, 95, TRACE_DETAIL, draw, ctx, "photos.trace_detail"),
       ink = range("Ink", 20, 100, 90, draw, ctx, "photos.trace_ink");
     function draw() {
       if (disposed || ctx.signal?.aborted || !outline.width || !outline.height) return;
       const rawDetail = Number(detail.field?.value),
         rawInk = Number(ink.field?.value);
-      const detailVal = Number.isFinite(rawDetail) ? rawDetail : 55;
+      const detailVal = Number.isFinite(rawDetail) ? rawDetail : TRACE_DETAIL;
       const inkVal = Number.isFinite(rawInk) ? rawInk : 90;
-      const threshold = 0.86 - detailVal * 0.006;
+      const threshold = traceThreshold(detailVal);
       if (u32) {
         clampByte[0] = 255 - inkVal * 2.55;
         const full32 = GRAY32[clampByte[0]];
@@ -603,13 +604,12 @@ async function enlarge(ctx, file, step) {
     const base = pixels(photo);
     const adjusted = g.createImageData(photo.width, photo.height);
     const p = base.data, q = adjusted.data;
-    const n = p.length >>> 2;
     let baseDiff = null;
     const viewport = el("div", alpha ? "enlargement alpha" : "enlargement");
     viewport.append(photo);
     viewport.tabIndex = 0;
     viewport.setAttribute("aria-label", "Photo preview");
-    const detail = range("Detail", 0, 100, 50, draw, ctx, "photos.upscale_detail");
+    const detail = range("Detail", 0, 100, UPSCALE_DETAIL, draw, ctx, "photos.upscale_detail");
     const before = button("Original", () => show(true));
     tag(before, "photos.upscale_show_original");
     const after = button("Enhanced", () => show(false));
@@ -667,43 +667,9 @@ async function enlarge(ctx, file, step) {
       g.putImageData(original ? base : adjusted, 0, 0);
     }
     function draw() {
-      // Replace only luminance. Keep interpolated chroma and transparency,
-      // fading the correction at translucent edges to avoid a dark fringe.
-      const strength = Number(detail.field.value) / 100;
-      if (!baseDiff) {
-        baseDiff = new Float64Array(n);
-        for (let i = 0, k = 0; i < n; i++, k += 4) {
-          const r = p[k], g0 = p[k + 1], b = p[k + 2], a = p[k + 3];
-          const bd = ((luma[i] - (0.299 * r + 0.587 * g0 + 0.114 * b)) * a) / 255;
-          baseDiff[i] = bd;
-          const delta = bd * strength;
-          q[k] = r + delta;
-          q[k + 1] = g0 + delta;
-          q[k + 2] = b + delta;
-          q[k + 3] = a;
-        }
-      } else if (strength === 0) {
-        q.set(p);
-      } else {
-        const n2 = n & ~1;
-        let i = 0, k = 0;
-        for (; i < n2; i += 2, k += 8) {
-          const d0 = baseDiff[i] * strength;
-          const d1 = baseDiff[i + 1] * strength;
-          q[k] = p[k] + d0;
-          q[k + 1] = p[k + 1] + d0;
-          q[k + 2] = p[k + 2] + d0;
-          q[k + 4] = p[k + 4] + d1;
-          q[k + 5] = p[k + 5] + d1;
-          q[k + 6] = p[k + 6] + d1;
-        }
-        if (i < n) {
-          const d0 = baseDiff[i] * strength;
-          q[k] = p[k] + d0;
-          q[k + 1] = p[k + 1] + d0;
-          q[k + 2] = p[k + 2] + d0;
-        }
-      }
+      // Replace only luminance (photo-detail.js), keeping interpolated chroma and transparency.
+      baseDiff ??= lumaDiff(p, luma);
+      applyDetail(p, baseDiff, Number(detail.field.value) / 100, q);
       show(false);
     }
     draw();

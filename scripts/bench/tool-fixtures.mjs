@@ -2,7 +2,9 @@
 // from the seeded data in references.mjs: no evaluation audio or image is stored in Git.
 import { noisy } from "./metrics.mjs";
 import { CAPTION_SENTENCES, captionGaps, HARD_SPEECH, speechText, tableReference, receiptReferences,
-  faceLayout, strokeLayout } from "./references.mjs";
+  faceLayout, strokeLayout, upscaleScene, toyLayout, toyLabels, DIALOGUES, dialogueTurns, contactList,
+  SCREENSHOTS, SCREENSHOT_LOOKALIKES, SCREEN_FILLER } from "./references.mjs";
+import { rng, labelEdges } from "./quality.mjs";
 
 function canvas(w, h) {
   const el = document.createElement("canvas");
@@ -241,6 +243,171 @@ function strokesCase(name, seed, { strokes, length, background }) {
   return { name, input: bg.canvas.toDataURL(), reference };
 }
 
+// Image Upscaler: draw at three times the input size, then average each 3 by 3 block. The
+// drawing is the reference; the panel enlarges the small copy.
+function upscaleCase(name, seed, opts) {
+  const W = 720, H = 540, w = W / 3, h = H / 3, scene = upscaleScene(seed, { width: W, height: H, ...opts });
+  const c = canvas(W, H);
+  c.fillStyle = "hsl(" + scene.background + " 30% 88%)";
+  c.fillRect(0, 0, W, H);
+  for (const s of scene.shapes) {
+    c.save();
+    c.translate(s.x, s.y);
+    c.rotate(s.angle);
+    c.fillStyle = "hsl(" + s.hue + " 55% " + s.light + "%)";
+    if (s.kind === "circle") { c.beginPath(); c.arc(0, 0, s.size / 2, 0, Math.PI * 2); c.fill(); }
+    else if (s.kind === "rect") c.fillRect(-s.size / 2, -s.size / 3, s.size, s.size * 0.66);
+    else for (let k = 0; k < 6; k++) c.fillRect(-s.size / 2, -s.size / 2 + k * s.size / 6, s.size, s.size / 18);
+    c.restore();
+  }
+  c.fillStyle = "#1d232a";
+  for (const l of scene.lines) { c.font = l.size + "px Georgia, serif"; c.fillText(l.text, l.x, l.y); }
+  const hi = c.getImageData(0, 0, W, H).data, small = canvas(w, h), img = small.createImageData(w, h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      for (let k = 0; k < 4; k++) {
+        let sum = 0;
+        for (let dy = 0; dy < 3; dy++) for (let dx = 0; dx < 3; dx++) sum += hi[4 * ((3 * y + dy) * W + 3 * x + dx) + k];
+        img.data[4 * (y * w + x) + k] = Math.round(sum / 9);
+      }
+  small.putImageData(img, 0, 0);
+  return { name, seed, input: small.canvas, reference: { width: W, height: H, rgba: hi } };
+}
+
+// Trace My Toy: a toy of flat ellipses on plain paper, or faded into a grainy gradient with a
+// soft shadow and slightly out of focus. Only the borders between colours belong on the sheet.
+function toyCase(name, seed, { soft }) {
+  const size = 512, c = canvas(size, size), parts = toyLayout(seed, { width: size, height: size });
+  if (soft) {
+    const bg = c.createLinearGradient(0, 0, size * 0.3, size);
+    bg.addColorStop(0, "#d9cbb3");
+    bg.addColorStop(1, "#9c8a6e");
+    c.fillStyle = bg;
+    c.fillRect(0, 0, size, size);
+    c.filter = "blur(14px)";
+    c.fillStyle = "rgba(40,30,20,.45)";
+    c.beginPath();
+    c.ellipse(size / 2 + 26, size * 0.86, size * 0.26, size * 0.05, 0, 0, Math.PI * 2);
+    c.fill();
+    c.filter = "none";
+    c.globalAlpha = 0.5;
+  } else {
+    c.fillStyle = "#f4efe6";
+    c.fillRect(0, 0, size, size);
+  }
+  for (const p of parts) {
+    c.fillStyle = p.color;
+    c.beginPath();
+    c.ellipse(p.x, p.y, p.rx, p.ry, p.angle, 0, Math.PI * 2);
+    c.fill();
+  }
+  c.globalAlpha = 1;
+  if (soft) {
+    const focus = canvas(size, size);
+    focus.filter = "blur(1.5px)";
+    focus.drawImage(c.canvas, 0, 0);
+    const img = focus.getImageData(0, 0, size, size), r = rng(seed);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const d = (r() - 0.5) * 36;
+      for (let k = 0; k < 3; k++) img.data[i + k] = Math.max(0, Math.min(255, img.data[i + k] + d));
+    }
+    c.putImageData(img, 0, 0);
+  }
+  return { name, seed, input: c.canvas, reference: { width: size, height: size, outline: labelEdges(toyLabels(parts, size, size), size, size) } };
+}
+
+// Phrases of a clean recording: runs of 10 ms frames within 35 dB of its loudest frame, split
+// at pauses of 0.25 s or more. Phrases under 0.6 s are dropped. [start, end] sample offsets.
+function phrases(pcm, rate) {
+  const hop = rate / 100, frames = Math.floor(pcm.length / hop), level = new Float32Array(frames);
+  for (let f = 0; f < frames; f++) {
+    let sum = 0;
+    for (let i = f * hop; i < (f + 1) * hop; i++) sum += pcm[i] * pcm[i];
+    level[f] = 10 * Math.log10(sum / hop + 1e-12);
+  }
+  const loud = Math.max(...level) - 35, out = [];
+  let start = -1, quiet = 0;
+  for (let f = 0; f <= frames; f++) {
+    if (f < frames && level[f] >= loud) {
+      if (start < 0) start = f;
+      quiet = 0;
+    } else if (start >= 0 && (++quiet >= 25 || f === frames)) {
+      const end = f - quiet + 1;
+      if (end - start >= 60) out.push([start * hop, end * hop]);
+      start = -1;
+      quiet = 0;
+    }
+  }
+  return out;
+}
+
+// Who Said What: phrases from two voices' shipped samples, alternating with seeded pauses, so
+// each reference turn is exact.
+async function dialogueCases() {
+  const rate = 16000, cases = [];
+  for (const { name, seed, voices, db } of DIALOGUES) {
+    const pool = {};
+    for (const [who, voice] of Object.entries(voices)) {
+      pool[who] = [];
+      for (const clip of ["draft", "story"]) {
+        const pcm = await decode("/examples/speech/v1/" + voice + "-" + clip + ".mp3", rate);
+        for (const [a, b] of phrases(pcm, rate)) pool[who].push(pcm.slice(a, b));
+      }
+    }
+    const pieces = [], reference = [], used = { A: 0, B: 0 };
+    let t = 0;
+    for (const { who, gap } of dialogueTurns(seed)) {
+      t += gap;
+      const at = Math.round(t * rate), pcm = pool[who][used[who]++ % pool[who].length];
+      pieces.push([at, pcm]);
+      reference.push({ id: who, start: at / rate, end: (at + pcm.length) / rate });
+      t = (at + pcm.length) / rate;
+    }
+    const clean = new Float32Array(Math.ceil((t + 0.5) * rate));
+    for (const [at, pcm] of pieces) clean.set(pcm, at);
+    cases.push({ name, seed, input: db == null ? clean : noisy(clean, db), reference });
+  }
+  return cases;
+}
+
+// Clean Contacts: a CSV the way the person would choose it. The reference is the true person
+// behind each row, which the panel never sees.
+function contactsCase(name, seed, opts) {
+  const { headers, rows, person } = contactList(seed, opts);
+  return { name, seed, input: [headers, ...rows].map((r) => r.join(",")).join("\n"), reference: person };
+}
+
+// Find a Screenshot: phone screenshots with a title, the line to find and filler. The crowded
+// tier puts a look-alike before each one. The reference is each query's screenshot position.
+function screenshotsCase(name, seed, { dark, crowded }) {
+  const r = rng(seed), font = dark ? 12 : 17, width = 360, height = 640;
+  const shots = crowded ? SCREENSHOTS.flatMap((s, i) => [SCREENSHOT_LOOKALIKES[i], s]) : SCREENSHOTS;
+  const images = shots.map((shot) => {
+    const c = canvas(width, height);
+    c.fillStyle = dark ? "#1e2126" : "#ffffff";
+    c.fillRect(0, 0, width, height);
+    c.fillStyle = dark ? "#2b3038" : "#f1f3f5";
+    c.fillRect(0, 0, width, 56);
+    const filler = () => SCREEN_FILLER[Math.floor(r() * SCREEN_FILLER.length)];
+    const lines = [[shot.title, true], [filler()], [shot.key], [filler()], [filler()]];
+    let y = 36;
+    for (const [text, bold] of lines) {
+      c.font = (bold ? "bold " + (font + 4) : font) + "px Arial, sans-serif";
+      c.fillStyle = dark ? (bold ? "#d6dbe1" : "#9aa3ad") : bold ? "#111418" : "#2d3339";
+      // Wrap at the screen width, as an app would.
+      let row = "";
+      for (const word of text.split(" ")) {
+        if (row && c.measureText(row + " " + word).width > width - 32) { c.fillText(row, 16, y); y += font * 1.6; row = word; }
+        else row = row ? row + " " + word : word;
+      }
+      c.fillText(row, 16, y);
+      y += bold ? 52 : font * 2.4;
+    }
+    return c.canvas;
+  });
+  return { name, seed, input: images, reference: SCREENSHOTS.map((s) => shots.indexOf(s)) };
+}
+
 export async function toolFixtures(task) {
   if (task === "caption") return captionCases();
   if (task === "transcribe-hard") return hardSpeechCases();
@@ -260,6 +427,20 @@ export async function toolFixtures(task) {
   if (task === "cutout-hard") return [
     strokesCase("hair", 31, { strokes: 160, length: 70, background: "plain" }),
     strokesCase("hair-busy", 33, { strokes: 220, length: 90, background: "busy" }),
+  ];
+  if (task === "upscale") return [
+    upscaleCase("text", 71, { shapes: 2, lines: 6 }),
+    upscaleCase("shapes", 73, { shapes: 14, lines: 1 }),
+  ];
+  if (task === "trace") return [toyCase("plain", 51, { soft: false }), toyCase("soft", 53, { soft: true })];
+  if (task === "speaker-turns") return dialogueCases();
+  if (task === "clean-contacts") return [
+    contactsCase("easy", 41, { people: 16, duplicates: 6, variants: ["email", "spacing"] }),
+    contactsCase("messy", 43, { people: 18, duplicates: 10, variants: ["email", "typo", "spacing", "order"], lookalikes: 3 }),
+  ];
+  if (task === "find-screenshot") return [
+    screenshotsCase("light", 81, { dark: false, crowded: false }),
+    screenshotsCase("crowded-dark", 83, { dark: true, crowded: true }),
   ];
   if (task === "translate-subtitles") {
     const { tiers } = await (await fetch("/references/translate-es-en.json")).json();

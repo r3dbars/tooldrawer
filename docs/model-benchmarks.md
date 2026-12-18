@@ -63,7 +63,7 @@ Measured December 11, 2026 (Chicago) on a shared Apple M5 Max, macOS 27, Chrome 
 
 ## Tool quality metrics
 
-The first five tasks have continuous metrics, but on fixtures the shipped models already ace (0% WER, IoU 0.999). Most other tools only had pass/fail sample checks. These tasks add a metric to four more tools, a fifth that shares the OCR adapter, and a harder held-out tier for Transcribe and Cutout so a score has room to move. Every run appends [score records](agent-loop.md#score-records) to `dist/scores/<commit>.jsonl`: check `bench.<task>` for the shipped adapter, with the thresholds in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs), and `bench.<task>.<adapter>` for a candidate, without them. A failed row records `completed` as fail and each gate as skip.
+The first five tasks have continuous metrics, but on fixtures the shipped models already ace (0% WER, IoU 0.999). Most other tools only had pass/fail sample checks. These tasks add a metric to four more tools, a fifth that shares the OCR adapter, and a harder held-out tier for Transcribe and Cutout so a score has room to move. Five more cover the most-used tools that still lacked one: Image Upscaler, Trace My Toy, Who Said What, Clean Contacts and Find a Screenshot. Every run appends [score records](agent-loop.md#score-records) to `dist/scores/<commit>.jsonl`: check `bench.<task>` for the shipped adapter, with the thresholds in [tool-metrics.mjs](../scripts/bench/tool-metrics.mjs), and `bench.<task>.<adapter>` for a candidate, without them. A failed row records `completed` as fail and each gate as skip.
 
 | Task | Tool (also covers) | Input, built at run time | Metric ([quality.mjs](../scripts/bench/quality.mjs)) |
 | --- | --- | --- | --- |
@@ -74,8 +74,13 @@ The first five tasks have continuous metrics, but on fixtures the shipped models
 | `translate-subtitles` | Translate Subtitles | 24 Spanish cues with English references in [translate-es-en.json](../scripts/bench/references/translate-es-en.json): everyday, and hard (numbers, idioms, two-line cues) | Corpus chrF (sacreBLEU's default definition, 0–100) |
 | `transcribe-hard` | Transcribe | The shipped voice samples joined into 27–55 s clips: two voices at 5 dB white noise, four voices under 3 dB babble, two small-model voices at 0 dB. Cut near pauses with the app's `speechCuts` | WER per clip and pooled |
 | `cutout-hard` | Cutout | A subject with 160–220 hair-like strokes 1–3 px wide, on plain and busy ground | IoU, alpha MAE and boundary F-score (2 px tolerance) |
+| `upscale` | Image Upscaler | Shapes and lines of text drawn at 720 × 540, then shrunk to 240 × 180 by averaging each 3 × 3 block; text-heavy and shape-heavy | PSNR on luminance against the drawing, and its gain in dB over the smooth 3× enlargement the panel starts from (3 px border left out) |
+| `trace` | Trace My Toy | A toy of flat ellipses on plain paper, and faded into a grainy gradient with a soft shadow, slightly out of focus | Line precision, recall and F-score (3 px tolerance) of the ink at the panel's default Detail against the borders between colours |
+| `speaker-turns` | Who Said What | 12 turns of phrases cut at pauses from the shipped voice samples: a male and a female voice, and two similar female voices at 10 dB white noise | Speaker accuracy: the share of speech, in 10 ms frames, whose A/B label in the panel is right (0.25 s collar at turn edges, A and B may swap) |
+| `clean-contacts` | Clean Contacts | Fictional contact CSVs: easy (same email, extra spaces), and messy (also swapped letters, reversed names and three one-letter look-alikes who are other people) | Pair precision of the suggestions, merge recall and their F1 |
+| `find-screenshot` | Find a Screenshot (Find the Source) | Ten phone screenshots, each with one line to find; light at 17 px, and crowded and dark at 12 px with a same-topic look-alike before each | Top-1 rate and mean reciprocal rank for remembered words and for related wording |
 
-The Caption adapter uses the app's own `alignTokenTimes` and `trimPauses` and its padding of Whisper's word ends. Spreadsheet and Missing Receipts score the app's `tableRows` and `receipt` on the OCR output. Blur Faces uses the app's detector file, threshold and box padding; a test checks that they still match [workflow-images.js](../src/tools/workflow-images.js). The Moonshine adapter now stops at six tokens per second of audio, like the app's runtime; that left the earlier Transcribe scores unchanged.
+The newer tasks run the app's own model workers, serialized as the app serializes them (`compactWorker` for ESPCN, TEED and BGE Micro, `workflowModels` for Pyannote), and score the panel's own post-processing from small shared modules: the luminance merge and trace threshold in [photo-detail.js](../src/tools/photo-detail.js), the duplicate rule in [contact-match.js](../src/tools/contact-match.js), the search in [passage-search.js](../src/tools/passage-search.js) and the A/B labels in [speaker-labels.js](../src/tools/speaker-labels.js). Clean Contacts has no model: it lists every pair the rule would suggest if the person kept each pair separate. Find the Source uses the same search and model, so `find-screenshot` covers it. The Caption adapter uses the app's own `alignTokenTimes` and `trimPauses` and its padding of Whisper's word ends. Spreadsheet and Missing Receipts score the app's `tableRows` and `receipt` on the OCR output. Blur Faces uses the app's detector file, threshold and box padding; a test checks that they still match [workflow-images.js](../src/tools/workflow-images.js). The Moonshine adapter now stops at six tokens per second of audio, like the app's runtime; that left the earlier Transcribe scores unchanged.
 
 Measured December 18, 2026 on the shared Apple M5 Max, macOS 27, Chrome 159, application base `8b97679`, `QA_PORT=9117`, under load from other work. Shipped adapter first. Two earlier runs that day gave the same quality numbers.
 
@@ -93,6 +98,16 @@ Measured December 18, 2026 on the shared Apple M5 Max, macOS 27, Chrome 159, app
 | cutout-hard | ormbg | 35102705 | 12110 | 7935 | IoU 0.989 / 0.840, boundary F 1.00 / 0.70, MAE 0.010 / 0.049 (plain / busy) |
 | cutout-hard | modnet | 11508138 | 4515 | 918 | IoU 0.063 / 0.271, boundary F 0.22 / 0.35 |
 
+The five newer tasks were measured December 18, 2026 on the same machine with Chrome 159, application base `db25327` with this change, `QA_PORT` 4610–4619. Two runs gave the same quality numbers.
+
+| Task | Adapter | Cold bytes | First ms | Repeat ms | Quality |
+| --- | --- | ---: | ---: | ---: | --- |
+| upscale | espcn | 2236654 | 2533 | 961 | +1.16 dB text, +1.18 dB shapes over the smooth enlargement (PSNR 25.4 / 31.3 dB) |
+| trace | teed | 2245110 | 1963 | 430 | Line F 1.00 plain, 0.97 soft (precision and recall 0.97) |
+| speaker-turns | pyannote | 4398951 | 3117 | 927 | Speaker accuracy 100% two voices, 69% similar voices at 10 dB |
+| clean-contacts | rules | 0 | 2 | 1 | Pair F1 1.00 easy; 0.56 messy (5 of 8 suggestions right, 5 of 10 merges found) |
+| find-screenshot | bge-micro | 23756626 | 6639 | 1458 | Top 1 light 100% words, 100% related; crowded and dark 100% words, 40% related (MRR 0.67) |
+
 What this shows:
 
 - **Caption timing is coarse.** Whisper's word spans run edge to edge, so each word absorbs the 60–240 ms pause next to it. `trimPauses` only trims pauses of 150 ms or more. The largest errors come after a misheard word: "wait for me. The quiet owl" became "wait for the quiet snow", and "quiet" took over the missing word's time.
@@ -100,8 +115,11 @@ What this shows:
 - **Receipt fields need Fast.** On small, grainy receipts the shipped English model got 52% of merchant, date and total fields right and Fast 96%. On the dense table, the shipped model was slightly ahead (0.83 vs 0.78).
 - **Noise and many voices break both recognizers.** Under babble or 0 dB noise, Moonshine and Whisper repeat a phrase until the token limit, so WER passes 100%. Moonshine's six-tokens-per-second cap does not stop a loop inside a 25 s chunk.
 - **Thin strokes on a busy background are hard for OR-MBG.** It kept every stroke on plain ground (boundary F 1.00) but lost half of the boundary on a checkered one.
+- **Similar voices get mixed up.** Who Said What labels a male and a female voice perfectly, but with two similar voices under noise 31% of speech gets the wrong label. Pyannote's class 0 is silence and the speakers came out as ids 2 and 3. The worker's cross-window flip only swaps ids 0 and 1, so it never realigns these speakers between its 10 s windows. That is the first place to look.
+- **Clean Contacts misses common typos.** Its rule allows one changed letter, so swapped letters ("Jrodan") and reversed names ("Brennan Blair") are not suggested, while a different person one letter away is.
+- **Related wording cannot tell look-alikes apart.** Exact words found every screenshot, even next to a same-topic look-alike. Related wording found 4 of 10 first there, though it found all ten when each topic appeared once.
 
-The tool tasks download about 270 MB, plus about 100 MB of Kokoro to synthesize the caption words; fixture building is outside the cold-byte count. Synthetic inputs are a screen, not a field result. The caption words are synthesized one at a time, so they are cleaner than running speech. The faces are cartoons. Treat the thresholds as regression floors measured on these fixtures, not quality targets. The same limits apply as above: models load on a blank page, not through the app's worker, delivery or compact files.
+The tool tasks download about 300 MB, plus about 100 MB of Kokoro to synthesize the caption words; fixture building is outside the cold-byte count. Synthetic inputs are a screen, not a field result. The caption words are synthesized one at a time, so they are cleaner than running speech. The faces are cartoons. Treat the thresholds as regression floors measured on these fixtures, not quality targets. The same limits apply as above: models load on a blank page, not through the app's worker, delivery or compact files.
 
 ### Adding a metric to a tool
 
