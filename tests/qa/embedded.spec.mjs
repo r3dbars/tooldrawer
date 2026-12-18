@@ -2214,6 +2214,10 @@ test("@mcp home result opens the library in a simulated Codex host", async ({ pa
   }, "*"), result);
   const app = page.frameLocator("iframe");
   await expect(app.locator('main[data-panel="home"]')).toBeVisible();
+  // The status is built from text nodes: a bold label, then plain text.
+  await expect(app.locator("#statusText")).toHaveText("On device · Free");
+  await expect(app.locator("#statusText b")).toHaveText("On device");
   await app.getByText("Make a voiceover from a script", { exact: true }).click();
   await expect(app.locator("#v-playBtn")).toBeVisible();
+  await expect(app.locator("#statusText b")).toHaveCount(0);
 });

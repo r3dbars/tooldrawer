@@ -36,7 +36,7 @@ warm.cutout = "cutout";
 for (const id of "caption clip bleep clip-proof edit-audio".split(" ")) warm[id] = "speech";
 
 export function mountDrawer(tool, options) {
-  const { container, onStatusHtml } = options;
+  const { container, onStatus } = options;
   let pick = el("input"), pickerTimer, warmTimer;
   // Clean Audio uses the Speech to Text intake: one line and a shared key.
   const clean = tool.id === "clean-audio";
@@ -146,7 +146,7 @@ export function mountDrawer(tool, options) {
     }
     info.hidden = !busy && !notice.textContent;
     activity.hidden = info.hidden && retry.hidden;
-    onStatusHtml("<b>" + tool.model + " · </b>" + (busy ? "Working" : "Local"));
+    onStatus({ strong: tool.model + " · ", rest: busy ? "Working" : "Local" });
   };
   function warn(...message) {
     notice.replaceChildren(...message);
