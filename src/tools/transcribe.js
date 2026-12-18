@@ -865,7 +865,7 @@ export function createTranscribeTool({
       keepTake(take);
       finish("failed",stats,err);
       if (!failure) recordBlock("transcribe", "model-run");
-      showError(failure || modelError(err));
+      showError(failure || modelError(err, isStandalone()));
       if (!failure && !isStandalone()) errEl.append(" Open ", browserLink(), " to try in a browser.");
     } finally {
       finish("cancelled",stats);

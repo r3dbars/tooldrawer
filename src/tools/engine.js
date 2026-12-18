@@ -568,19 +568,23 @@ function retriesOnCpu(e) {
 
 // Plain advice for the person, chosen from a fixed code. Only a fixed code is
 // shown as the reference, never the raw message.
-export function modelError(err) {
+// A page already open in the browser (the website) cannot be sent to the browser.
+export function modelError(err, inBrowser = false) {
   const m = String(err?.message ?? "");
   if (/stalled|local engine stopped/i.test(m)) return m;
   const code = failureCode(err);
-  if (FRAME_ERRORS.has(err?.name)) return localMsg("model stopped. Retry or open the tool in your browser.");
+  const retry = inBrowser ? " Try again." : " Retry or open the tool in your browser.";
+  if (FRAME_ERRORS.has(err?.name)) return localMsg("model stopped." + retry);
   if (err?.name === QUOTA || code === "quota_exceeded" || /quota|storage full|not enough (disk )?space/i.test(m))
     return "There isn’t enough browser storage for the model. Free up space and try again.";
   const ref = " (Code: " + code + ")";
   if (CONNECTION.has(code)) return connMsg("Could not download the local model.") + ref;
   if (code === "truncated") return connMsg("The model download was interrupted.") + ref;
   if (/^http_4/.test(code)) return "The model server refused the download. Try again later." + ref;
-  if (BLOCKED.has(code)) return "This view blocked the model download. Open the tool in your browser." + ref;
-  if (code === "module_load_failed") return "Could not load the model code. Retry or open the tool in your browser." + ref;
+  if (BLOCKED.has(code)) return (inBrowser
+    ? "The model download was blocked. Allow it in your content blocker or network settings, then try again."
+    : "This view blocked the model download. Open the tool in your browser.") + ref;
+  if (code === "module_load_failed") return "Could not load the model code." + retry + ref;
   if (code === "hash_mismatch" || code === "size_mismatch") return "The model download was damaged. Try again." + ref;
-  return localMsg("model stopped. Retry or open the tool in your browser.") + (code === "unknown" ? "" : ref);
+  return localMsg("model stopped." + retry) + (code === "unknown" ? "" : ref);
 }

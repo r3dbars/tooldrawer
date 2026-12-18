@@ -56,6 +56,10 @@ test("only real network codes ask the person to check their connection", () => {
   assert.doesNotMatch(modelError(new Error("Forbidden")), connection);
   assert.doesNotMatch(modelError(new TypeError("Importing a module script failed.")), connection);
   assert.match(modelError(new TypeError("Importing a module script failed.")), /model code.*module_load_failed/);
+  // A website page is already in the browser: never send the person there.
+  for (const error of [new TypeError("Importing a module script failed."), new Error("Refused to load because it violates the Content Security Policy"), new Error("Something odd")])
+    assert.doesNotMatch(modelError(error, true), /in your browser/i);
+  assert.doesNotMatch(modelError(new TypeError("Importing a module script failed."), true), connection);
   assert.match(modelError(Object.assign(new Error("Corrupt model download: checksum mismatch"), { code: "hash_mismatch" })), /damaged/);
   assert.match(modelError(new Error("Refused to load because it violates the Content Security Policy")), /blocked.*csp_blocked/);
   assert.match(modelError(Object.assign(new Error("Write failed"), { name: "QuotaExceededError" })), /Free up space/);
