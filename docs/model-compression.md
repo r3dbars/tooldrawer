@@ -284,7 +284,7 @@ For a new model, add a guard like this for any host where the compact path is no
 
 ### Tests to copy
 
-- [`tests/kokoro-compact.test.mjs`](../tests/kokoro-compact.test.mjs): manifest shape, visible sizes, a real decode to the pinned hash (needs the `.tdk` files locally; set `KOKORO_COMPACT_DIR` or run `npm run models -- --cache`), fallback after a corrupted part, missing object, truncated object, decoder error, out of memory, wrong decoded size or hash, and the guard. It also checks that files without a compact entry never touch the compact path.
+- [`tests/kokoro-compact.test.mjs`](../tests/kokoro-compact.test.mjs): manifest shape, visible sizes, a real decode to the pinned hash (needs the `.tdk` files locally; set `KOKORO_COMPACT_DIR` or run `npm run models -- --cache`; without them these checks skip with a reason, and `REQUIRE_COMPACT=1` makes them fail instead), fallback after a corrupted part, missing object, truncated object, decoder error, out of memory, wrong decoded size or hash, and the guard. It also checks that files without a compact entry never touch the compact path.
 - [`tests/qa/kokoro-compact.spec.mjs`](../tests/qa/kokoro-compact.spec.mjs): in a real browser, the CPU voice downloads the compact object, decodes it and speaks, and exports a WAV. A corrupt compact object falls back to the original and still speaks. Needs `QA_MODEL_CACHE=1` and the compact file in `dist/qa-models`.
 
 ## 5. Results
