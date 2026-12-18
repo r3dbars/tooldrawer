@@ -432,8 +432,11 @@ export function runTriage({ steps, ledger, out = "dist/loop", telemetryDir = "di
   };
 
   // A fix counts as live in the field once a release containing it went out before the current
-  // window started, so the whole window ran the fixed code.
-  const windowFrom = findings.length ? Math.min(...findings.map(f => Date.parse(f.window.from))) : now.getTime() - settleDays * DAY;
+  // window started, so the whole window ran the fixed code. With no findings, the window is the
+  // report's own; only a report without one falls back to the clock.
+  const reportFrom = Date.parse(findDoc?.window?.from);
+  const windowFrom = findings.length ? Math.min(...findings.map(f => Date.parse(f.window.from)))
+    : Number.isFinite(reportFrom) ? reportFrom : now.getTime() - settleDays * DAY;
   const releases = new Map();
   for (const prev of known.values()) {
     if (prev.status !== "fixed_pending_release") continue;

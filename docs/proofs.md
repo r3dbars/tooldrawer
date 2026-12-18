@@ -16,7 +16,9 @@ npm run proof -- --mutate-only --only hill-climb
 | 1 | A proof failed, or a mutation went unnoticed |
 | 2 | Bad arguments or a broken proof file |
 
-A proof that cannot run, such as the phone proof with no phone attached, fails. It is never skipped as a pass.
+A proof that cannot run, such as the phone proof with no phone attached, fails. It is never skipped as a pass. A run with `--only` or `--skip` lists the proofs it left out at the top of its report.
+
+Each run happens in its own process group, so `--timeout-min` (default 60) stops a proof even when it blocks, along with anything it started, and frees its heavy-job slot. Stopping the runner with Ctrl-C does the same. A proof's own console output goes to stderr, never into the report on stdout.
 
 ## Proofs
 
@@ -33,15 +35,23 @@ Each run writes `dist/proof/<UTC stamp>/report.json` and `report.md`, plus each 
 
 A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in [`scripts/proof/contract.mjs`](../scripts/proof/contract.mjs): an id, a title, what it needs (`slot`, `network`, `production`, `iphone`, `keychain`), its mutations and `run(ctx)`.
 
-- `run(ctx)` returns `{ checks, evidence }`. Each check is `{ name, pass, expected, observed }`, with values taken from the real output. The proof passes only with at least one check and every check passing.
+- `run(ctx)` returns `{ checks, evidence }`. Each check is `{ name, pass, expected, observed }`, with values taken from the real output. The proof passes only with at least one check and every check passing. `pass` must be the boolean `true`: `check("exit 0", r.status, ...)` fails, and the check's name says why.
+- Throw when the proof's own setup fails (a build, a spawn, no phone) instead of returning a failing check, so a broken setup is never mistaken for a broken feature. Mark a check about the environment rather than the feature (a physical phone, the release did not change mid-run) with `infra: true`: it still fails the proof, but never counts as catching a mutation.
 - `ctx.root` is the checkout to exercise. Run the feature's own scripts from `ctx.root` as subprocesses, never by importing them from the proof, so a mutation in a scratch worktree is what actually runs.
-- A mutation breaks the feature, never the assertion. A `patch` mutation (`file`, `find`, `replace`, with `find` occurring exactly once) is applied in a scratch worktree at HEAD plus the working tree's changes. For a target outside the repo, such as production or a phone, the proof reads `ctx.mutation` and applies its own break to the page under test, for example a script that corrupts the tool's output before the check reads it.
-- A mutation counts as caught only when the proof ran and a check failed. An error while applying the mutation does not count.
+- A mutation breaks the feature, never the assertion. A `patch` mutation (`file`, `find`, `replace`, with `find` occurring exactly once) is applied in a scratch worktree at HEAD plus the working tree's changes. It may not patch `scripts/proof/`, the proof tests or a path outside the repo, and a patch that leaves a `.js`, `.mjs`, `.cjs` or `.json` file unparsable is rejected. For a target outside the repo, such as production or a phone, the proof reads `ctx.mutation` and applies its own break to the page under test, for example a script that corrupts the tool's output before the check reads it.
+- A mutation counts as caught only when it makes a check fail that passes without it. Patch mutations are compared with a control run of the same proof in a scratch worktree without the patch, which also shows when the scratch worktree lacks something the proof needs (an ignored or generated file). Other mutations are compared with the clean run; with `--mutate-only`, that is a stored clean run of the same proof at the same commit from the last day, or a fresh one. Each mutation's report row lists the checks it failed and the ones that only it failed.
+
+| Mutation outcome | Meaning |
+| --- | --- |
+| caught | A check failed that passes without the mutation |
+| NOT CAUGHT | Every check still passed |
+| NOT CAUGHT (infrastructure) | The proof threw or timed out, the run without the mutation could not finish, or the only failing checks are `infra` checks or also fail without the mutation |
+| NOT CAUGHT (invalid mutation) | The patch did not apply, or left a file that does not parse |
 - Proofs that need `slot` take one of the three shared heavy-job slots before running.
 
 ## The proof page
 
-`npm run proof:page` builds one self-contained page, `dist/proof/page.html`, from every stored report. It shows each proof's newest run, the expected and observed value behind each check, its recent history and whether each mutation was caught. `--manual <file.json>` adds checks a person did by hand, as `[{ "title", "date", "result": "pass" | "fail" | "waiting", "detail" }]`. The page holds what the reports hold: labels, numbers and local paths.
+`npm run proof:page` builds one self-contained page, `dist/proof/page.html`, from every stored report. It shows each proof's newest run, the expected and observed value behind each check, its recent history and whether each mutation was caught. `--manual <file.json>` adds checks a person did by hand, as `[{ "title", "date", "result": "pass" | "fail" | "waiting", "detail" }]`. A run older than `--max-age-days` (default 7) shows as stale and does not count toward the headline. The page holds what the reports hold: labels, numbers and local paths.
 
 ## Proofs
 
@@ -49,10 +59,10 @@ A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in 
 
 `scripts/proof/proofs/field-regression.mjs` plants a regression in synthetic telemetry and runs the real triage loop on it, from scratch, every run. It needs nothing outside the checkout and takes about 10 seconds.
 
-- **Plant.** Two windows of web runs in the `{columns, results}` shape `telemetry:pull` writes, with a meta file. Two tools on three browsers, 60 runs each from 12 temporary groups. Transcribe on Firefox fails 30 of 60 times; every other cohort fails once. Labels, counts and timings only, at fixed dates.
-- **Find, repro, brief, remember.** `node scripts/loop/triage.mjs --exports <dir> --out <dir> --release-repo <repo>` runs from `ctx.root` with `TOOLDRAWER_LOOP_HOME` set to a folder under the proof's output, so the real ledger is never touched. The real `analytics:report`, `scripts/loop/repro.mjs`, brief writer and ledger run. It builds the UI first when the checkout has none, because the repro mapper lists QA flows through Playwright. Checks: exit 1, the transcribe × Firefox finding is `regressed`, `high`, on `failed_rate` with a bound of at least 5 points, its brief names the cohort, carries the mapper's coverage line and the `npm run score -- compare` bar, the ledger says `brief_written`, and no healthy cohort regressed or was briefed (only the planted cohort and its parents, transcribe on the web and Firefox overall).
-- **Remembered.** The same exports again: exit 0, no brief.
-- **Fixed and verified.** `--mark <id> fixed --commit <sha>` with a commit from a scratch Git repo whose annotated `live-proof-1` tag is dated after the fix and before the next window. A healthy window then moves the finding to `verified_in_field` with that release.
+- **Plant.** Two windows of web runs in the `{columns, results}` shape `telemetry:pull` writes, with a meta file. Two tools on three browsers, 60 runs each from 12 temporary groups. Transcribe on Firefox fails 30 of 60 times, voice on Safari 13 of 60 (a medium rise); every other cohort fails once. Labels, counts and timings only, at fixed dates.
+- **Find, repro, brief, remember.** `node scripts/loop/triage.mjs --exports <dir> --out <dir> --release-repo <repo>` runs from `ctx.root` with `TOOLDRAWER_LOOP_HOME` set to a folder under the proof's output, so the real ledger is never touched. The real `analytics:report`, `scripts/loop/repro.mjs`, brief writer and ledger run. It builds the UI first when the checkout has none, because the repro mapper lists QA flows through Playwright. Checks: exit 1, the transcribe × Firefox finding is `regressed`, `high`, on `failed_rate` with a bound of at least 5 points, its brief names the cohort, carries the mapper's coverage line and the `npm run score -- compare` bar, the ledger says `brief_written`, and no healthy cohort regressed or was briefed. The briefs are exactly the planted cohort and its parents (transcribe on the web, Firefox overall), all high; the medium voice-on-Safari rise is found but not briefed.
+- **Remembered and escalated.** The same exports again: exit 0, no brief. With `--min-severity medium` the two medium rises (voice on Safari, voice on the web) are briefed as new. When voice then fails as often as transcribe, voice on the web turns high and is briefed again as `escalated`.
+- **Fixed and verified.** `--mark <id> fixed --commit <sha>` with a commit from a scratch Git repo whose annotated `live-proof-1` tag is dated day 16. A healthy window from day 10 to 16 started before the release: the finding stays `fixed_pending_release`. A healthy window from day 20 then moves it to `verified_in_field` with that release.
 - **Reopened.** A later window where the cohort fails again: exit 1, the ledger shows `brief_written` with `reopened`, and the new brief says the fix shipped in `live-proof-1` but the cohort still regressed.
 
 | Mutation | Breaks | Caught by |
@@ -62,3 +72,7 @@ A proof is `scripts/proof/proofs/<id>.mjs` exporting `proof`, with the shape in 
 | `screen-sign` | the regression screen skips rises instead of falls | stage 1 |
 | `ledger-forgets-briefs` | the ledger drops `brief_written` entries, so a finding is briefed twice | stages 2 to 4 |
 | `release-ignored` | the runner never finds the release tag that contains the fix | stages 3 and 4 |
+| `verify-before-release` | a window that started before the release verifies the fix | stage 3 |
+| `high-bound-loose` | `HIGH_BOUND` is 0.2, so a 9-point rise is only medium | stage 1 |
+| `brief-every-severity` | findings below `--min-severity` are briefed | stage 1 |
+| `no-escalation` | a briefed finding that turns high is never briefed again | stage 2 |

@@ -2,12 +2,13 @@
 // owner can check every proof in a minute: last run, pass or fail, the real values behind each
 // check and whether each mutation was caught.
 //
-//   npm run proof:page [-- --out dist/proof/page.html] [--manual <file.json>]
+//   npm run proof:page [-- --out dist/proof/page.html] [--manual <file.json>] [--max-age-days 7]
 //
 // Reads every $TOOLDRAWER_LOOP_HOME/proofs/<stamp>.json (default ~/.local/share/tooldrawer-loop).
 // For each proof it shows the newest run that included it, the newest mutation run, and the
 // recent history. --manual adds checks a person did by hand, as
-// [{ "title", "date", "result": "pass"|"fail"|"waiting", "detail" }].
+// [{ "title", "date", "result": "pass"|"fail"|"waiting", "detail" }]. A run older than
+// --max-age-days (default 7) is shown as stale and does not count as passing or caught.
 import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -49,29 +50,35 @@ export function summarize(reports) {
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const when = iso => iso ? new Date(iso).toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + " CT" : "never";
 
-export function render(summary, { manual = [], generatedAt = new Date().toISOString() } = {}) {
+export function render(summary, { manual = [], generatedAt = new Date().toISOString(), maxAgeDays = 7 } = {}) {
+  const fresh = iso => !!iso && Date.parse(generatedAt) - Date.parse(iso) <= maxAgeDays * 86400000;
   const ran = summary.filter(s => s.last);
-  const passing = ran.filter(s => s.last.verdict === "pass").length;
-  const caught = summary.filter(s => s.mutate && s.mutate.mutations.every(m => m.caught)).length;
+  const passing = ran.filter(s => s.last.verdict === "pass" && fresh(s.last.at)).length;
+  const caught = summary.filter(s => s.mutate && fresh(s.mutate.at) && s.mutate.mutations.every(m => m.caught)).length;
   const allGood = ran.length === summary.length && passing === summary.length && caught === summary.length && summary.length > 0;
   const headline = !summary.length ? "No proof has run yet"
     : allGood ? `All ${summary.length} proofs pass, and every one fails when its feature is broken`
     : `${passing} of ${summary.length} proofs pass · ${caught} of ${summary.length} catch their mutations`;
   const lamp = ok => `<span class="lamp ${ok ? "ok" : "bad"}">${ok ? "Pass" : "Fail"}</span>`;
+  const runLamp = l => !l ? '<span class="lamp bad">Not run</span>' : fresh(l.at) ? lamp(l.verdict === "pass")
+    : `<span class="lamp wait" title="Older than ${maxAgeDays} days">Stale ${l.verdict === "pass" ? "pass" : "fail"}</span>`;
+  const outcome = m => ({ caught: "Caught", infrastructure: "Not caught (infrastructure)", invalid: "Not caught (invalid mutation)" })[m.outcome || (m.caught ? "caught" : "")] || "Not caught";
   const rows = summary.map(s => {
     const l = s.last;
     const m = s.mutate?.mutations || [];
     const mc = m.filter(x => x.caught).length;
-    return `<tr><td><a href="#${esc(s.id)}">${esc(s.title)}</a></td><td>${l ? lamp(l.verdict === "pass") : '<span class="lamp bad">Not run</span>'}</td>
-      <td>${l ? l.checks.filter(c => c.pass).length + "/" + l.checks.length : "–"}</td><td>${m.length ? `<span class="${mc === m.length ? "" : "warn"}">${mc}/${m.length}</span>` : '<span class="warn">none run</span>'}</td><td>${esc(when(l?.at))}</td></tr>`;
+    const mFresh = s.mutate && fresh(s.mutate.at);
+    return `<tr><td><a href="#${esc(s.id)}">${esc(s.title)}</a></td><td>${runLamp(l)}</td>
+      <td>${l ? l.checks.filter(c => c.pass).length + "/" + l.checks.length : "–"}</td><td>${m.length ? `<span class="${mc === m.length && mFresh ? "" : "warn"}">${mc}/${m.length}${mFresh ? "" : " (stale)"}</span>` : '<span class="warn">none run</span>'}</td><td>${esc(when(l?.at))}</td></tr>`;
   }).join("");
   const spark = h => `<span class="spark">${h.map(x => `<i class="${x.verdict === "pass" ? "ok" : "bad"}" title="${esc(when(x.at) + " " + x.verdict)}"></i>`).join("")}</span>`;
   const details = summary.map(s => {
     const l = s.last;
     const checks = (l?.checks || []).map(c => `<tr><td>${lamp(c.pass)}</td><td>${esc(c.name)}</td><td><code>${esc(c.expected)}</code></td><td><code>${esc(c.observed)}</code></td></tr>`).join("");
-    const muts = (s.mutate?.mutations || []).map(m => `<li><b class="${m.caught ? "okt" : "badt"}">${m.caught ? "Caught" : "Not caught"}</b> ${esc(m.describe)}${m.failed_checks?.length ? ` <span class="dim">— failed: ${esc(m.failed_checks.join(", "))}</span>` : ""}${m.error && !m.caught ? ` <span class="dim">— ${esc(m.error)}</span>` : ""}</li>`).join("");
+    const muts = (s.mutate?.mutations || []).map(m => { const f = m.new_failures || m.failed_checks; const why = m.caught ? "" : m.reason || m.error;
+      return `<li><b class="${m.caught ? "okt" : "badt"}">${outcome(m)}</b> ${esc(m.describe)}${m.caught && f?.length ? ` <span class="dim">— failed: ${esc(f.join(", "))}</span>` : ""}${why ? ` <span class="dim">— ${esc(why)}</span>` : ""}</li>`; }).join("");
     const ev = l?.evidence && Object.keys(l.evidence).length ? `<details><summary>Evidence</summary><pre>${esc(JSON.stringify(l.evidence, null, 2))}</pre></details>` : "";
-    return `<section id="${esc(s.id)}"><h3>${esc(s.title)} ${l ? lamp(l.verdict === "pass") : ""}</h3>
+    return `<section id="${esc(s.id)}"><h3>${esc(s.title)} ${l ? runLamp(l) : ""}</h3>
       <p class="dim">Last run ${esc(when(l?.at))} at commit <code>${esc((l?.commit || "").slice(0, 12))}</code>${l?.dirty ? " with local changes" : ""} · ${l ? Math.round(l.ms / 1000) + " s" : ""} · history ${spark(s.history)}</p>
       ${l?.error ? `<p class="badt">${esc(l.error)}</p>` : ""}
       <div class="scroll"><table class="stack"><thead><tr><th>Result</th><th>Check</th><th>Expected</th><th>Observed</th></tr></thead><tbody>${checks}</tbody></table></div>
@@ -119,10 +126,11 @@ ${man}
 }
 
 function parse(argv) {
-  const o = { out: join(ROOT, "dist", "proof", "page.html"), manual: null };
+  const o = { out: join(ROOT, "dist", "proof", "page.html"), manual: null, maxAgeDays: 7 };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--out") o.out = resolve(argv[++i]);
     else if (argv[i] === "--manual") o.manual = resolve(argv[++i]);
+    else if (argv[i] === "--max-age-days") { o.maxAgeDays = Number(argv[++i]); if (!(o.maxAgeDays > 0)) throw Error("--max-age-days needs a positive number"); }
     else throw Error("Unknown argument " + argv[i]);
   }
   return o;
@@ -132,7 +140,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const o = parse(process.argv.slice(2));
     const manual = o.manual ? JSON.parse(readFileSync(o.manual, "utf8")) : [];
-    const html = render(summarize(loadReports()), { manual });
+    const html = render(summarize(loadReports()), { manual, maxAgeDays: o.maxAgeDays });
     mkdirSync(dirname(o.out), { recursive: true });
     writeFileSync(o.out, html);
     console.log(o.out);

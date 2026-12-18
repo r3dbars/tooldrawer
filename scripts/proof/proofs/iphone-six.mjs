@@ -114,12 +114,12 @@ export const proof = {
     const reports = Object.values(rows).reduce((a, r) => ({ unmarked: a.unmarked + (r.reports?.unmarked || 0),
       accepted: a.accepted + (r.reports?.accepted || 0) }), { unmarked: 0, accepted: 0 });
     const checks = [
-      check("physical iPhone Safari", receipt.device?.physical && receipt.device?.kind === "iPhone" && receipt.audit?.iphone,
-        "physical iPhone", receipt.device && `${receipt.device.physical ? "physical" : "simulator"} ${receipt.device.kind}`),
-      check("production release unchanged during the run", receipt.release_before === receipt.release_after,
-        receipt.release_before?.slice(0, 12), receipt.release_after?.slice(0, 12)),
-      check("reports marked as an audit probe", receipt.audit?.marked && reports.unmarked === 0,
-        "td_probe=audit with this run id, 0 unmarked", `marked ${!!receipt.audit?.marked}, unmarked ${reports.unmarked}, accepted ${reports.accepted}`),
+      { ...check("physical iPhone Safari", receipt.device?.physical && receipt.device?.kind === "iPhone" && receipt.audit?.iphone,
+        "physical iPhone", receipt.device && `${receipt.device.physical ? "physical" : "simulator"} ${receipt.device.kind}`), infra: true },
+      { ...check("production release unchanged during the run", receipt.release_before === receipt.release_after,
+        receipt.release_before?.slice(0, 12), receipt.release_after?.slice(0, 12)), infra: true },
+      { ...check("reports marked as an audit probe", receipt.audit?.marked && reports.unmarked === 0,
+        "td_probe=audit with this run id, 0 unmarked", `marked ${!!receipt.audit?.marked}, unmarked ${reports.unmarked}, accepted ${reports.accepted}`), infra: true },
     ];
     for (const tool of expected) {
       const r = rows[tool];
