@@ -28,12 +28,13 @@ import { prefersMarkdown } from "./accept.js";
 import { examples } from "../examples.js";
 import { guides } from "../guides.js";
 import { BASE_SECURITY_HEADERS, SITE_HTML_SECURITY_HEADERS } from "./security-headers.js";
+import { VERSION } from "../version.js";
 
 const UI_RESOURCE_URI = `ui://tooldrawer/app-${UI_HASH}.html`;
 const RESOURCE_MIME_TYPE = "text/html;profile=mcp-app";
 const SERVER_INFO = {
   name: "tooldrawer",
-  version: "0.5.2",
+  version: VERSION,
 };
 
 const CSP_CONFIG = {
