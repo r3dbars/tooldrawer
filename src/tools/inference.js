@@ -211,10 +211,13 @@ export function inference(model, photo, align) {
 const scripts = new Map();
 function workerScript(type, models) {
   if (["handwriting","translate-subtitles","speaker-turns"].includes(type)) {
-    // Handwriting weights come from the pinned mirror, gzip first, with the
-    // source as the fallback. The library keeps its own cache keys.
-    const entry = type === "handwriting" && models?.["trocr-small-handwritten"];
-    const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ "trocr-small-handwritten": entry })}, self);\n` : "";
+    // Weights come from the pinned mirror, gzip first, with the source as the
+    // fallback. Tokenizer and config files still load from the pinned
+    // Hugging Face revision. The library keeps its own cache keys.
+    const key = { handwriting: "trocr-small-handwritten", "translate-subtitles": "opus-mt-es-en",
+      "speaker-turns": "pyannote-segmentation-3.0" }[type];
+    const entry = models?.[key];
+    const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ [key]: entry })}, self);\n` : "";
     return new Blob([delivery, "(",workflowModels.toString(),")()"],{type:"text/javascript"});
   }
   if (type !== "speech" && type !== "cutout") {
@@ -246,7 +249,7 @@ function spawn(type, models) {
 }
 
 // Workers that download through verified delivery need the pinned hashes.
-const manifest = type => ["speech", "cutout", "erase", "handwriting"].includes(type)
+const manifest = type => ["speech", "cutout", "erase", "handwriting", "translate-subtitles", "speaker-turns"].includes(type)
   ? import("./model-manifest.js").then(m => m.models) : null;
 
 export function prepareModel(type) {

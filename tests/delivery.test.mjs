@@ -398,3 +398,23 @@ test("Handwriting weights are pinned with gzip copies on the mirror", async () =
     assert.equal(file.compact, undefined);
   }
 });
+
+test("Subtitle translation and speaker turn weights are pinned with gzip copies on the mirror", async () => {
+  const { default: lock } = await import("../src/tools/model-files.json", { with: { type: "json" } });
+  const workflows = await import("node:fs/promises").then((fs) => fs.readFile(new URL("../src/tools/workflow-models.js", import.meta.url), "utf8"));
+  for (const [key, repo, files] of [
+    ["opus-mt-es-en", "Xenova/opus-mt-es-en", ["onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"]],
+    ["pyannote-segmentation-3.0", "onnx-community/pyannote-segmentation-3.0", ["onnx/model_quantized.onnx"]],
+  ]) {
+    const entry = lock[key];
+    assert.equal(entry.repo ?? "onnx-community/" + key, repo);
+    // The worker asks Hugging Face for the same revision that the mirror copies came from.
+    assert.ok(workflows.includes(`"${repo}": "${entry.revision}"`), key + " revision matches workflow-models.js");
+    assert.deepEqual(Object.keys(entry.files), files);
+    for (const file of Object.values(entry.files)) {
+      assert.equal(file.parts.length, Math.ceil(file.bytes / 4194304));
+      assert.ok(file.gzip < file.bytes);
+      assert.equal(file.compact, undefined);
+    }
+  }
+});
