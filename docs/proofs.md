@@ -28,6 +28,7 @@ Each run happens in its own process group, so `--timeout-min` (default 60) stops
 | `iphone-six` | `iphone`, `production`, `network` | The six homepage tools run on the paired physical iPhone in Safari against production. It checks each saved WAV, PNG or TXT, and has one in-page mutation per tool. Setup: [device QA](device-qa.md#six-homepage-tools-on-a-physical-iphone) |
 | `iphone-files` | `iphone`, `production`, `network` | Speech to Text, Background Remover, Audio Enhancer and Image Upscaler on the same phone, each given a synthetic chosen file instead of its sample. Each saved result is scored against the known answer: WER, alpha IoU with the subject mask, noise floor and correlation with the clean speech, exact 3× size and PSNR. Six in-page mutations, at least one per check family. Setup: [device QA](device-qa.md#chosen-files-on-a-physical-iphone) |
 | `live-detection` | `keychain`, `network` | Today's production telemetry, read-only: PostHog, Sentry and Cloudflare pulls are whole and match counts taken straight from each source, test traffic stays out, and the real triage loop runs on them against a copy of the real ledger. Nothing is planted. [Details](#live-detection-detection-on-real-production-data) |
+| `ios-download-retry` | nothing | An iPhone voice download that the network dropped is named `fetch_failed` and retried once on the same backend, never after the model loaded, offline or for a code bug |
 
 ## Reports
 
@@ -119,3 +120,16 @@ While the PostHog baseline week predates telemetry, the proof records that produ
 | `finder-drops-source` | the edge finders build findings without a source | the independent field check and the per-source count |
 
 The Sentry `qa_run` filter is not exercised while Sentry holds no `qa_run` events in the window. The proof says so in its notes.
+### `ios-download-retry`: an iPhone voice download the network dropped is retried, and named
+
+`scripts/proof/proofs/ios-download-retry.mjs` covers a real-user failure. On iPhone the first Kokoro weights download sometimes failed with a `TypeError` that no message rule named. It was reported as `unknown`, a CPU load showed "The local model stopped", and a WebGPU load moved to the CPU. A second load in the same visit worked. It needs nothing outside the checkout and takes about a second.
+
+- **Replay.** `node scripts/repro/voice-download-typeerror.mjs --json` runs from `ctx.root`. It feeds the field shape (a `TypeError` at `model_fetch` for the weights, in three WebKit network wordings) through the real engine with a fake worker, one process per case. Checks: every transient failure ends in a loaded voice on the backend it chose, no report says `unknown`, a failure that persists tells the person to check the connection, one job makes at most two downloads, and a code bug or an offline phone gets no retry.
+- **Guards.** `node --test tests/engine.test.mjs tests/telemetry-engine.test.mjs` from `ctx.root`, which includes the voice file outage case: a failure after the model loaded must not download again.
+
+| Mutation | Breaks | Caught by |
+| --- | --- | --- |
+| `no-retry` | the engine never retries a dropped cold download | replay, unit tests |
+| `typeerror-unknown` | a `TypeError` at `model_fetch` is no longer a network failure | replay, unit tests |
+| `retry-after-ready` | the retry also runs after the model loaded | unit tests |
+| `code-bug-retried` | a `TypeError` worded like a code bug is retried | replay, unit tests |
