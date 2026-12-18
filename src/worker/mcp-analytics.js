@@ -178,6 +178,14 @@ const reChatGpt = /chatgpt/i;
 const reGithubCopilot = /github[- _]?copilot/i;
 const reVscode = /visual studio code|^vscode/i;
 const reWindsurf = /^windsurf/i;
+const reGemini = /gemini/i;
+const reZed = /^zed\b/i;
+const reCline = /\bcline\b/i;
+const reGoose = /\bgoose\b/i;
+const reLmStudio = /lm[- _]?studio/i;
+const reInspector = /inspector/i;
+// The default name an MCP SDK client sends when the app does not set its own.
+const reSdkDefault = /^mcp$/i;
 const reClientVersion = /^(\d{1,4}\.\d{1,3})(?:\.|$)/;
 
 const B64_ENC = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -315,8 +323,11 @@ function getBatchHead(token) {
 
 // Normalize known clients before export. A raw name may include a machine,
 // organization or account. Header hints remain lower confidence.
-function harness(name) {
-  if (typeof name !== "string") return "other";
+// "other" means no name was sent; "unlisted" means a name that matches nothing
+// here, so the raw text never leaves this function.
+export function harness(name) {
+  if (typeof name !== "string" || !hasNonWhitespace(name)) return "other";
+  if (name.length > 256) name = name.slice(0, 256);
   if (reClaudeCode.test(name)) return "claude-code";
   if (reClaudeDesktop.test(name)) return "claude-desktop";
   if (reCodex.test(name)) return "codex";
@@ -324,8 +335,20 @@ function harness(name) {
   if (reGithubCopilot.test(name)) return "github-copilot";
   if (reVscode.test(name)) return "vscode";
   if (reWindsurf.test(name)) return "windsurf";
-  return clientFamily(name);
+  if (reGemini.test(name)) return "gemini";
+  if (reZed.test(name)) return "zed";
+  if (reCline.test(name)) return "cline";
+  if (reGoose.test(name)) return "goose";
+  if (reLmStudio.test(name)) return "lm-studio";
+  if (reInspector.test(name)) return "inspector";
+  if (reSdkDefault.test(name.trim())) return "sdk-default";
+  const family = clientFamily(name);
+  return family === "other" ? "unlisted" : family;
 }
+
+// Without a reported name or a host hint, the HTTP client family is the only
+// per-call signal. Chat-host agents (claude, openai) already arrive as hints.
+const inferredFamilies = new Set(["node", "python", "curl"]);
 const ttl = 30 * 60 * 1000;
 
 // A signed correlation handle carries no authority over a tool or file. A
@@ -462,22 +485,28 @@ function getToolIndex(tools) {
   return index;
 }
 
-function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient = "other") {
+function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient = "other", headerProtocol) {
   const reported = s.client !== "other";
   const isAudit = env.PROBE === "audit";
   getReleaseFragments(env.RELEASE_SHA);
+  // A client that does not echo the session still names its protocol in the
+  // MCP-Protocol-Version header on every later request.
+  const protocol = s.protocol !== undefined ? s.protocol : headerProtocol;
   const protocolPart =
     s.protocolPart !== undefined
       ? s.protocolPart
-      : s.protocol !== undefined
-        ? ',"$mcp_protocol_version":' + JSON.stringify(s.protocol)
+      : protocol !== undefined
+        ? ',"$mcp_protocol_version":' + JSON.stringify(protocol)
         : "";
+  const inferred = !reported && !hostHint && inferredFamilies.has(httpClient);
   const clientJson = reported
     ? s.clientJson || JSON.stringify(s.client)
     : hostHint
       ? JSON.stringify(hostHint)
-      : '"unknown"';
-  const clientEvidence = reported ? "reported" : hostHint ? "hint" : "unknown";
+      : inferred
+        ? '"' + httpClient + '"'
+        : '"unknown"';
+  const clientEvidence = reported ? "reported" : hostHint ? "hint" : inferred ? "inferred" : "unknown";
   const sessionIdJson = s.idJson || '"' + s.id + '"';
   const sessionHeader = s.header;
 
@@ -773,10 +802,10 @@ function makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, ht
   };
 }
 
-async function finishAsync(sessionPromise, env, ctx, edition, isBatch, tools, server, hostHint, httpClient) {
+async function finishAsync(sessionPromise, env, ctx, edition, isBatch, tools, server, hostHint, httpClient, headerProtocol) {
   try {
     const s = await sessionPromise;
-    return makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient);
+    return makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol);
   } catch {
     return;
   }
@@ -796,6 +825,8 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
     const init = !isBatch && body?.method === "initialize" && body.id != null ? body : null;
     const secret = env.MCP_SESSION_KEY;
     const httpClient = httpClientFamily(request.headers.get("user-agent"));
+    const rawHeaderProto = init ? undefined : request.headers.get("mcp-protocol-version");
+    const headerProtocol = rawHeaderProto ? (protocolSet.has(rawHeaderProto) ? rawHeaderProto : "other") : undefined;
 
     if (init) {
       if (!secret || secret.length < 32) {
@@ -806,9 +837,9 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
           client: harness(init.params?.clientInfo?.name),
           protocol: protocolSet.has(rawProto) ? rawProto : defaultProtocol,
         };
-        return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient));
+        return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol));
       }
-      return finishAsync(issueSession(init, secret, edition), env, ctx, edition, isBatch, tools, server, hostHint, httpClient);
+      return finishAsync(issueSession(init, secret, edition), env, ctx, edition, isBatch, tools, server, hostHint, httpClient, headerProtocol);
     }
 
     if (secret && secret.length >= 32) {
@@ -827,12 +858,12 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
                 protocolPart: cached.protocolPart,
                 evidence: "continued",
               };
-              return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient));
+              return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol));
             }
             sessionCache.delete(header);
           }
           const s = { id: crypto.randomUUID(), evidence: "request", client: "other" };
-          return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient));
+          return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol));
         }
 
         const d1 = header.indexOf(".");
@@ -860,6 +891,7 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
                 server,
                 hostHint,
                 httpClient,
+                headerProtocol,
               );
             }
           }
@@ -868,7 +900,7 @@ export function mcpAnalytics(env, ctx, request, body, tools, server, hostHint) {
     }
 
     const s = { id: crypto.randomUUID(), evidence: "request", client: "other" };
-    return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient));
+    return Promise.resolve(makeRecorder(env, ctx, edition, isBatch, s, tools, server, hostHint, httpClient, headerProtocol));
   } catch {
     return RESOLVED_UNDEFINED;
   }

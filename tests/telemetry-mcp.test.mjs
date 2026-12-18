@@ -190,3 +190,112 @@ test("batches stay at 50 events per PostHog request and probes stay suppressed",
   const audit = await run([[call(1, "read_aloud", { text: "hi" }), panel()]], { env: { ...env, PROBE: "audit", RELEASE_SHA: "abc" } });
   assert.deepEqual([audit.events[0].properties.release, audit.events[0].properties.audit_release], ["local", "abc"]);
 });
+
+// Client identity: a reported name is matched against a fixed list in the Worker. A name off the
+// list is `unlisted`, kept apart from no name, and carried in the signed session so later calls
+// keep it. A client that never echoes the session is labelled from its HTTP client family only,
+// marked `inferred`. Names here are fictional.
+const KEY = "k".repeat(40);
+const keyed = { ...env, MCP_SESSION_KEY: KEY };
+const initMsg = (name, protocolVersion = "2025-11-25") => ({
+  jsonrpc: "2.0", id: 1, method: "initialize",
+  params: { protocolVersion, ...(name !== undefined && { clientInfo: { name, version: "3.1.0" } }), capabilities: {} },
+});
+
+async function initialize(name, headers = {}) {
+  const reply = tagReply(new Response("{}"), {});
+  const { raw, events } = await run([[initMsg(name), reply]], { env: keyed, headers });
+  return { raw, props: events[0].properties, session: reply.headers.get("Mcp-Session-Id") };
+}
+
+test("an unlisted client name is recorded as unlisted, never raw, and later calls keep it", async () => {
+  const name = "Larkspur Desk " + CANARY;
+  const init = await initialize(name, { "user-agent": "Larkspur/3.1 " + CANARY });
+  assert.ok(!init.raw.includes(CANARY) && !init.raw.includes("Larkspur"));
+  assert.deepEqual([init.props.$mcp_client_name, init.props.client_evidence, init.props.client_info], ["unlisted", "reported", true]);
+  assert.ok(init.session && !init.session.includes("Larkspur"));
+  const next = await run([[call(2, "read_aloud", { text: "hi" }), panel()]], { env: keyed, headers: { "mcp-session-id": init.session } });
+  const p = next.events[0].properties;
+  assert.deepEqual([p.$mcp_client_name, p.client_evidence, p.session_evidence], ["unlisted", "reported", "continued"]);
+  assert.ok(!next.raw.includes("Larkspur"));
+});
+
+test("a client that sends no name stays unknown, apart from unlisted", async () => {
+  for (const name of [undefined, "", "   "]) {
+    const init = await initialize(name);
+    assert.deepEqual([init.props.$mcp_client_name, init.props.client_evidence], ["unknown", "unknown"], JSON.stringify(name));
+  }
+});
+
+test("listed agent clients get their own fixed label", async () => {
+  const cases = [
+    ["gemini-cli-mcp-client", "gemini"], ["Zed", "zed"], ["Cline", "cline"], ["goose", "goose"], ["LM Studio", "lm-studio"],
+    ["mcp-inspector", "inspector"], ["mcp", "sdk-default"], ["windsurf-client", "windsurf"], ["Grok", "grok"],
+    ["claude-code", "claude-code"], ["Cursor IDE", "cursor"], ["Example Other Agent", "unlisted"],
+  ];
+  for (const [name, label] of cases) {
+    const init = await initialize(name);
+    assert.equal(init.props.$mcp_client_name, label, name);
+  }
+});
+
+test("without a session echo, the call names an inferred family and the header protocol", async () => {
+  const sessionless = async (headers) => (await run([[call(1, "read_aloud", { text: "hi" }), panel()]], { env: keyed, headers })).events[0].properties;
+  const node = await sessionless({ "user-agent": "node", "mcp-protocol-version": "2025-11-25" });
+  assert.deepEqual([node.$mcp_client_name, node.client_evidence, node.session_evidence, node.$mcp_protocol_version, node.$mcp_http_client],
+    ["node", "inferred", "request", "2025-11-25", "node"]);
+  const py = await sessionless({ "user-agent": "python-httpx/0.28", "mcp-protocol-version": "1999-" + CANARY });
+  assert.deepEqual([py.$mcp_client_name, py.client_evidence, py.$mcp_protocol_version], ["python", "inferred", "other"]);
+  const hinted = await sessionless({ "user-agent": "Claude-User" });
+  assert.deepEqual([hinted.client_evidence, hinted.$mcp_protocol_version], ["unknown", undefined],
+    "run() passes no host hint; the router's hint path is covered by mcp-smoke");
+  const browserish = await sessionless({ "user-agent": "Mozilla/5.0 " + CANARY });
+  assert.deepEqual([browserish.$mcp_client_name, browserish.client_evidence], ["unknown", "unknown"]);
+  const forged = await sessionless({ "user-agent": "curl/8.4.0", "mcp-session-id": "forged.session" });
+  assert.deepEqual([forged.$mcp_client_name, forged.client_evidence, forged.session_evidence], ["curl", "inferred", "request"]);
+  // A reported name always wins over the HTTP family.
+  const init = await initialize("Codex Example", { "user-agent": "node" });
+  assert.deepEqual([init.props.$mcp_client_name, init.props.client_evidence], ["codex", "reported"]);
+});
+
+test("a host hint still wins over an inferred family", async () => {
+  const pending = [];
+  const bodies = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (_, init) => (bodies.push(init.body), new Response("{}"));
+  try {
+    const request = new Request("https://tooldrawer.test/mcp", { method: "POST", headers: { "user-agent": "node" } });
+    const a = await mcpAnalytics(keyed, { waitUntil: (p) => pending.push(p) }, request, call(1, "read_aloud", { text: "hi" }), tools, server, "openai");
+    a.record(call(1, "read_aloud", { text: "hi" }), panel(), 1, crypto.randomUUID());
+    a.flush();
+    await Promise.all(pending);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  const p = JSON.parse(bodies[0]).batch[0].properties;
+  assert.deepEqual([p.$mcp_client_name, p.client_evidence], ["openai", "hint"]);
+});
+
+test("the card ticket family follows the session: listed families by name, unlisted as other, none without a name", async () => {
+  const family = async (name) => {
+    const init = await initialize(name);
+    const a = await mcpAnalytics(keyed, { waitUntil() {} }, new Request("https://tooldrawer.test/mcp", { method: "POST", headers: { "mcp-session-id": init.session } }),
+      call(2, "read_aloud", { text: "hi" }), tools, server);
+    return a.family;
+  };
+  assert.equal(await family("claude-code"), "claude");
+  assert.equal(await family("Larkspur Desk"), "other");
+  assert.equal(await family(undefined), undefined);
+});
+
+test("every recorded client name and evidence is in the schema vocabulary", async () => {
+  const { MCP_CLIENT_NAMES, MCP_CLIENT_EVIDENCE } = await import("../src/worker/observability.js");
+  const names = ["Claude", "claude-code", "Claude Desktop", "OpenAI", "ChatGPT", "codex", "Cursor", "GitHub Copilot", "Visual Studio Code",
+    "windsurf", "gemini", "Zed", "Cline", "goose", "LM Studio", "inspector", "mcp", "Grok", "t3", "Example Agent", undefined];
+  for (const name of names) {
+    const { props } = await initialize(name);
+    assert.ok(MCP_CLIENT_NAMES.includes(props.$mcp_client_name), String(name) + " -> " + props.$mcp_client_name);
+    assert.ok(MCP_CLIENT_EVIDENCE.includes(props.client_evidence));
+  }
+  for (const label of [...MCP_CLIENT_NAMES, ...MCP_CLIENT_EVIDENCE]) assert.match(label, /^[a-z0-9][a-z0-9_-]{0,39}$/);
+});
