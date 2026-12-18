@@ -39,7 +39,20 @@ export const CLI_ITEMS = ["reported", "valid", "accepted", "command", "outcome",
 // Only model_rev, model_variant and runtime may appear here, only for named live tools or CLI
 // commands ("cli.<command>"), and this list must reach empty. Every other gap fails the run.
 export const IDENTITY = ["model_rev", "model_variant", "runtime"];
-export const ALLOWLIST = Object.freeze({});
+// Measured on 2026-12-18 (dist/telemetry-coverage matrix). Remove an entry as soon as its labels
+// ship; checkAllowlist() rejects anything that is not an identity field of a known tool.
+const REV = ["model_rev"], REV_VARIANT = ["model_rev", "model_variant"], ALL = ["model_rev", "model_variant", "runtime"];
+export const ALLOWLIST = Object.freeze({
+  // Source-pinned embedding and name models (compact-worker.js, workflow models).
+  compare: REV, "client-check": REV, "fit-thread": REV, "private-copy": REV, cluster: REV, "find-source": REV, feedback: REV,
+  "speaker-turns": REV, "translate-subtitles": REV,
+  // Source-pinned image models and MediaPipe tasks: no pinned revision label and no variant in the file name.
+  upscale: REV_VARIANT, trace: REV_VARIANT, dumpling: REV_VARIANT, "blur-faces": REV_VARIANT, "find-sound": REV_VARIANT,
+  // RNNoise weights ship inside the pinned package; Erase can be served a compact or the original file.
+  "clean-audio": REV_VARIANT, erase: ["model_variant"], "cli.clean-audio": ["model_variant"],
+  // The visual worker sends no labels yet.
+  attention: ALL, charts: ALL, grab: ALL, whiteboard: ALL, takes: ALL,
+});
 
 export const liveTools = () => TOOLS_CATALOG.filter(t => t.status === "live");
 export const usesModel = tool => !tool.noModel;

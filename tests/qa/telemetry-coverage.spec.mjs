@@ -83,7 +83,63 @@ const FLOWS = {
   compare: page => review(page, "compare", "Compare versions"),
   "client-check": page => review(page, "client-check", "Check names"),
   "fit-thread": page => review(page, "fit-thread", "Find excerpts"),
+  // Tools whose sample shows a result before any model runs: take the next step a person would.
+  async erase(page) {
+    const root = await drawer(page, "erase");
+    const box = await root.locator("canvas.brush").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 12, box.y + box.height / 2, { steps: 4 });
+    await page.mouse.up();
+    await button(root, "Erase").click();
+    await drawerReady(root);
+  },
+  cluster: page => step(page, "cluster", "Group notes"),
+  handwriting: page => step(page, "handwriting", "Read line"),
+  async "find-source"(page) {
+    const root = await drawer(page, "find-source");
+    await root.locator(".wf-input").fill("delivery");
+    // Exact search needs no model; related wording runs the embedding model.
+    await button(root, "Related wording").click();
+    await drawerReady(root);
+  },
+  async grab(page) {
+    const root = await drawer(page, "grab");
+    await root.locator(".visual-touch").click({ timeout: 60_000 });
+    await drawerReady(root);
+  },
+  // The sample sticker is a fixed expression; a synthetic cartoon face runs Face Landmarker.
+  async dumpling(page) {
+    const root = await drawer(page, "dumpling");
+    await button(root, "Start over").click();
+    await root.locator('input[type="file"]').setInputFiles(await cartoonFace(page));
+    await drawerReady(root);
+  },
 };
+
+async function step(page, id, name) {
+  const root = await drawer(page, id);
+  await button(root, name).click();
+  await drawerReady(root);
+}
+
+// A drawn cartoon face, no person: an oval head, two eyes, a nose and a mouth.
+async function cartoonFace(page) {
+  const base64 = await page.evaluate(async () => {
+    const c = new OffscreenCanvas(400, 400), g = c.getContext("2d");
+    const o = (x, y, rx, ry, color) => { g.fillStyle = color; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill(); };
+    g.fillStyle = "#a7bdc8";
+    g.fillRect(0, 0, 400, 400);
+    o(200, 173, 123, 149, "#482919");
+    o(200, 202, 108, 136, "#efc5a3");
+    for (const x of [153, 247]) { o(x, 181, 23, 10, "#ffffff"); o(x, 181, 10, 10, "#352618"); }
+    o(200, 222, 12, 17, "#dca683");
+    o(200, 274, 38, 12, "#b65b49");
+    const blob = await c.convertToBlob({ type: "image/png" });
+    return btoa(Array.from(new Uint8Array(await blob.arrayBuffer()), b => String.fromCharCode(b)).join(""));
+  });
+  return { name: "face.png", mimeType: "image/png", buffer: Buffer.from(base64, "base64") };
+}
 
 async function review(page, id, name) {
   const root = await drawer(page, id);
