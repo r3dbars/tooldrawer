@@ -47,6 +47,11 @@ export const LOCAL_TOOLS = Object.freeze([
             minLength: 1,
             description: "Destination WAV file path.",
           },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
+          },
           compact: {
             type: "boolean",
             default: true,
@@ -102,6 +107,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Optional file path to write the transcript.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           format: {
             type: "string",
@@ -180,6 +190,11 @@ export const LOCAL_TOOLS = Object.freeze([
             minLength: 1,
             description: "Destination PNG file path.",
           },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
+          },
           background: {
             type: "string",
             default: "transparent",
@@ -245,6 +260,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Destination WAV file path.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           shortenPauses: {
             type: "boolean",
@@ -314,6 +334,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Optional path to write the extracted text or JSON output.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           offline: {
             type: "boolean",
@@ -385,6 +410,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Optional destination path for the redacted PNG, PDF, or text file.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           terms: {
             type: "array",
@@ -466,6 +496,11 @@ export const LOCAL_TOOLS = Object.freeze([
             minLength: 1,
             description: "Optional file path to save the transcript.",
           },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
+          },
           format: {
             type: "string",
             enum: ["json", "text", "srt", "vtt"],
@@ -540,6 +575,11 @@ export const LOCAL_TOOLS = Object.freeze([
             type: "string",
             minLength: 1,
             description: "Destination path. Its extension sets the format when format is omitted. Must differ from inputPath. Default: <name>-converted.<ext> beside the input.",
+          },
+          overwrite: {
+            type: "boolean",
+            default: false,
+            description: "Replace outputPath if a file already exists there (CLI: --overwrite). Never replaces the input file.",
           },
           format: {
             type: "string",

@@ -4,7 +4,7 @@ import { extname, resolve } from "node:path";
 import { promisify } from "node:util";
 import { encodeWav } from "../shared/encode-wav.js";
 import { inputError, unsupportedError } from "./errors.mjs";
-import { atomicWriteFile, ensureReadableFile, sha256 } from "./io.mjs";
+import { ensureReadableFile, sha256, writeOutputFile } from "./io.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -296,7 +296,7 @@ export async function decodeAudioToMono(inputPath, targetRate = 16000, { signal 
   };
 }
 
-export async function writeMonoWav(outputPath, samples, sampleRate) {
+export async function writeMonoWav(outputPath, samples, sampleRate, writeOptions = {}) {
   if (!Number.isFinite(sampleRate) || sampleRate <= 0) {
     throw inputError("Sample rate must be a positive number.");
   }
@@ -317,7 +317,7 @@ export async function writeMonoWav(outputPath, samples, sampleRate) {
 
   const blob = encodeWav([int16], sampleRate);
   const wavBuf = Buffer.from(await blob.arrayBuffer());
-  const resolvedPath = await atomicWriteFile(outputPath, wavBuf);
+  const resolvedPath = await writeOutputFile(outputPath, wavBuf, writeOptions);
 
   return {
     path: resolve(resolvedPath),
