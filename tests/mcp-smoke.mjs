@@ -400,8 +400,7 @@ for (const contract of CONTRACTS) {
   assert(tool.annotations?.readOnlyHint === true, `${tool.name} readOnlyHint !== true`);
   assert(tool.annotations?.destructiveHint === false, `${tool.name} destructiveHint !== false`);
   assert(tool.annotations?.idempotentHint === true, `${tool.name} idempotentHint !== true`);
-  // The full edition reaches YouTube through youtube_transcript and the YouTube panel open_tool can open.
-  assert(tool.annotations?.openWorldHint === ["youtube_transcript", "open_tool"].includes(tool.name), `${tool.name} unexpected openWorldHint`);
+  assert(tool.annotations?.openWorldHint === (tool.name === "youtube_transcript"), `${tool.name} unexpected openWorldHint`);
 }
 console.log("Tools & annotations OK:", toolNames.join(", "));
 

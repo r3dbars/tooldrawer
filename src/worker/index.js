@@ -230,8 +230,7 @@ const TOOLS = [
     title: "Open a ToolDrawer Tool",
     description:
       "For requests to open or browse ToolDrawer use tool_id home. For a specific task open a local panel by tool_id (for example 'voice' or 'transcribe'). Files selected inside the tool are processed locally. Text supplied through chat reaches the hosted MCP server.",
-    // The full edition can open the YouTube panel, which fetches public captions.
-    annotations: { ...TOOL_ANNOTATIONS, openWorldHint: true },
+    annotations: { ...TOOL_ANNOTATIONS },
     inputSchema: {
       type: "object",
       additionalProperties: false,
@@ -272,7 +271,6 @@ const directoryTools = TOOLS.filter(t => directoryNames.has(t.name) || t.name ==
       entry.inputSchema = { ...t.inputSchema, properties };
     }
     if (t.name === "open_tool") {
-      entry.annotations = { ...TOOL_ANNOTATIONS };
       entry.description = "Open ToolDrawer with tool_id home to browse, or open a document or transcription tool from find_tool.";
       entry.inputSchema = { ...t.inputSchema, properties: {
         tool_id: { type: "string", enum: ["home", ...directoryIds] },

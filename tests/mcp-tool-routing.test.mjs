@@ -84,9 +84,11 @@ test("drawer descriptions lead with the result, not panel steps", () => {
   }
 });
 
-test("only tools that can reach outside services declare an open world", () => {
+// open_tool and transcribe_audio take no URL. Only youtube_transcript fetches a
+// destination it is given (docs/connector-submission.md, annotation table).
+test("only tools that take a destination to fetch declare an open world", () => {
   const open = (tools) => tools.filter((t) => t.annotations.openWorldHint).map((t) => t.name).sort();
-  assert.deepEqual(open(full), ["open_tool", "youtube_transcript"]);
+  assert.deepEqual(open(full), ["youtube_transcript"]);
   assert.deepEqual(open(focused), []);
 });
 
