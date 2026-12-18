@@ -27,6 +27,7 @@ Each run happens in its own process group, so `--timeout-min` (default 60) stops
 | --- | --- | --- |
 | `iphone-six` | `iphone`, `production`, `network` | The six homepage tools run on the paired physical iPhone in Safari against production. It checks each saved WAV, PNG or TXT, and has one in-page mutation per tool. Setup: [device QA](device-qa.md#six-homepage-tools-on-a-physical-iphone) |
 | `iphone-files` | `iphone`, `production`, `network` | Speech to Text, Background Remover, Audio Enhancer and Image Upscaler on the same phone, each given a synthetic chosen file instead of its sample. Each saved result is scored against the known answer: WER, alpha IoU with the subject mask, noise floor and correlation with the clean speech, exact 3× size and PSNR. Six in-page mutations, at least one per check family. Setup: [device QA](device-qa.md#chosen-files-on-a-physical-iphone) |
+| `live-detection` | `keychain`, `network` | Today's production telemetry, read-only: PostHog, Sentry and Cloudflare pulls are whole and match counts taken straight from each source, test traffic stays out, and the real triage loop runs on them against a copy of the real ledger. Nothing is planted. [Details](#live-detection-detection-on-real-production-data) |
 
 ## Reports
 
@@ -93,3 +94,28 @@ npm run proof -- --host local --only field-regression   # the same steps in a fr
 | `high-bound-loose` | `HIGH_BOUND` is 0.2, so a 9-point rise is only medium | stage 1 |
 | `brief-every-severity` | findings below `--min-severity` are briefed | stage 1 |
 | `no-escalation` | a briefed finding that turns high is never briefed again | stage 2 |
+
+### `live-detection`: detection on real production data
+
+`scripts/proof/proofs/live-detection.mjs` runs the find step on what production holds today. It plants nothing and writes nothing outside its output folder. It needs the three Keychain items `telemetry:pull` reads (`posthog-personal-api-key`, `sentry-auth-token`, `cloudflare-api-token`) or their environment variables, and fails, naming what is missing, without them. It takes about 15 seconds.
+
+- **Pull.** `scripts/telemetry-pull.mjs` from `ctx.root` for `agent-current` and `agent-baseline` in pages of 100 rows, so paging really runs, then `sentry-issues` and `cf-mcp`. Each meta file says complete and matches its file's row count. Each export holds rows unless production has no events of that kind in its window at all. The PostHog windows are back to back and do not overlap, and the newest current row is within 36 hours of the window end. The edge windows end at the pull.
+- **Cross-check.** The proof counts the same things itself, with its own test-traffic rule: MCP tool calls, runs started and runs finished per window through HogQL; Sentry error events per window through the events API; MCP requests per window through Analytics Engine. PostHog and Sentry must match exactly, allowing only up to 1% (at least 2) more on the direct side for late-arriving events. Cloudflare's windows roll with the clock, so it allows 2% (at least 10) either way.
+- **Test traffic.** Production holds local-build, audit-marked and QA-window rows in the same windows. The exports hold none of them, `analytics:report` accepts every exported row and skips none, and no finding's cohort names a local or audit release.
+- **Find and triage.** `node scripts/loop/triage.mjs --json --exports <dir> --out <dir>` with `TOOLDRAWER_LOOP_HOME` seeded with a copy of the real ledger. It exits 0 or 1, never 2, and runs find on all three sources plus repro. Every finding passes the proof's own field check, written without `validateFinding`. Each edge reader, run on its own, reports no invalid findings and the same count that triage kept. `ctx.root`'s `validateFinding` accepts a real finding and rejects nine corrupted copies of it. Every entry of the real ledger keeps its status unless this run's data moved it, and the real ledger gains no line from the run.
+- **Evidence.** Rows, pages and windows per source, each cross-check's two numbers, test-traffic counts in production and in the exports, and findings by source, direction and severity. Labels and numbers only.
+
+While the PostHog baseline week predates telemetry, the proof records that production has no events there. Until then, PostHog findings can only be `new`, never `regressed`.
+
+| Mutation | Breaks | Caught by |
+| --- | --- | --- |
+| `pull-first-page` | the PostHog pull stops after its first page | the pull's own count, so its meta says incomplete |
+| `pull-silent-cap` | the same, and the pull no longer compares its rows with the window count | the direct HogQL cross-check alone: the first 100 rows are still fresh |
+| `export-drops-tool-calls` | the export query leaves out MCP tool calls in its count and its rows alike, so the pull looks whole | the direct HogQL cross-check |
+| `pull-keeps-test-traffic` | the shared filter no longer drops local builds and audit marks | test rows in the export, the cross-check and the report's skipped count |
+| `edge-keeps-audit` | the MCP edge query keeps audit probes | the Analytics Engine cross-check |
+| `validator-loose` | `validateFinding` accepts an unknown cohort dimension | the corrupted-copy check |
+| `finder-drops-window` | the edge finders build findings without a window | each reader's invalid count |
+| `finder-drops-source` | the edge finders build findings without a source | the independent field check and the per-source count |
+
+The Sentry `qa_run` filter is not exercised while Sentry holds no `qa_run` events in the window. The proof says so in its notes.

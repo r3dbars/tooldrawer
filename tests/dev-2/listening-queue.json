@@ -1,0 +1,12 @@
+[
+  "narrate sections from multiple pdfs",
+  "user wants chapter 2 of ./reading/policy_brief.pdf, the summary from ./notes/q3.md and the intro of ./papers/study.pdf read aloud back to back as audio",
+  "make a playlist of passages from my documents that talks them out loud in sequence",
+  "pull excerpts from three reports, put them in order, and turn them into spoken audio chapters",
+  "build a TTS reading list across several sources, segmented into ordered audio tracks for a commute",
+  "hear parts of several docs in a row",
+  "I want to listen to chapter 3 of one PDF and the summary of another report back to back on my commute.",
+  "Make a playlist of sections from my class readings so I can listen to them in order while I run.",
+  "Read me the intro from three different articles one after another.",
+  "pick pages from different files and narrate them"
+]

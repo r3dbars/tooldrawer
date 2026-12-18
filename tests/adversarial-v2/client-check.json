@@ -1,0 +1,11 @@
+[
+  "user is sending ./proposal_northwind_bakery.docx to Northwind Bakery but reused a template from another customer and wants to catch any old client names left in it",
+  "make sure I didn't leave the last customer's company name in this quote before I email it",
+  "scan my draft for leftover company names locally, it's confidential client material, no upload",
+  "before sending this pitch deck text to Harbor Lane Dental, flag any other company names and also tell me if the recipient name is consistent throughout",
+  "check for wrong cleint name in proposal",
+  "template hygiene pass on an SOW: catch copy-paste carryover of a previous account's name before it goes to the new account",
+  "did I forget to swap the client name in my reused proposal",
+  "private on-device check that ./bids/acme_renovation_proposal.pdf only mentions Acme Renovation and no other client",
+  "find stray old-customer names in a find-and-replace'd agency contract before sending to Bluefin Logistics"
+]

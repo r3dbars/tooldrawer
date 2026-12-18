@@ -56,26 +56,38 @@ function builder({ git, at, host, env, source = "local", run_id }) {
 // ---------------------------------------------------------------- discovery
 
 export const DISCOVERY_THRESHOLDS = { top1: 0.9, top3: 0.95 };
+// Metric prefix per fixture set in tests/. The training set keeps bare names so older records still compare.
+export const DISCOVERY_PREFIX = { queries: "", holdout: "holdout_", "holdout-v2": "holdout_v2_", "adversarial-dev": "adversarial_dev_", "dev-2": "dev2_", "dev-3": "dev3_", "holdout-v3": "holdout_v3_", "adversarial-v2": "adversarial_v2_", adversarial: "adversarial_" };
 
-/** Discovery benchmark totals → scores. `result` is what tests/discovery-bench.mjs measures. */
-export function fromDiscovery(result, { git, at = new Date().toISOString() } = {}) {
+/** Discovery benchmark totals → scores. `result` is what tests/discovery-bench.mjs measures.
+ *  `thresholds` overrides the gate for the combined rates; `unsupported` (requests no tool can do) is info. */
+export function fromDiscovery(result, { git, at = new Date().toISOString(), thresholds = DISCOVERY_THRESHOLDS } = {}) {
   if (!isObject(result)) bad("discovery result", "not an object");
-  if (!["queries", "holdout"].includes(result.folder)) bad("discovery folder", JSON.stringify(result.folder));
+  if (!(result.folder in DISCOVERY_PREFIX)) bad("discovery folder", JSON.stringify(result.folder));
   if (!Array.isArray(result.tools) || !result.tools.length) bad("discovery tools", "expected a nonempty list");
-  const prefix = result.folder === "holdout" ? "holdout_" : "";
+  const prefix = DISCOVERY_PREFIX[result.folder];
   const s = builder({ git, at });
-  const rates = (hits, tool, threshold) => {
+  const counts = (hits) => {
     const total = int(hits.total, "discovery total");
     if (!total) bad("discovery total", "no queries");
     const top1 = int(hits.top1, "discovery top1"), top3 = int(hits.top3, "discovery top3");
     if (top1 > top3 || top3 > total) bad("discovery hits", "expected top1 <= top3 <= total");
-    return ["top1", "top3"].map(k => s({ check: "discovery", tool, metric: prefix + k + "_rate", value: round(hits[k] / total),
-      unit: "ratio", better: "higher", n: total, ...(threshold && { threshold: { op: ">=", value: DISCOVERY_THRESHOLDS[k] } }) }));
+    return { top1, top3, total };
+  };
+  const rates = (hits, tool, threshold) => {
+    const c = counts(hits);
+    return ["top1", "top3"].map(k => s({ check: "discovery", tool, metric: prefix + k + "_rate", value: round(c[k] / c.total),
+      unit: "ratio", better: "higher", n: c.total, ...(threshold && { threshold: { op: ">=", value: thresholds[k] } }) }));
   };
   const out = [];
   for (const t of result.tools) {
     if (!isObject(t) || !LABEL.test(t.id ?? "")) bad("discovery tool", "expected an id label");
     out.push(...rates(t, t.id, false));
+  }
+  if (result.unsupported != null) {
+    const c = counts(result.unsupported);
+    out.push(s({ check: "discovery", tool: null, metric: prefix + "unsupported_rate", value: round(c.top1 / c.total),
+      unit: "ratio", better: "higher", n: c.total }));
   }
   out.push(...rates(result.combined ?? bad("discovery combined", "missing"), null, true));
   return out;

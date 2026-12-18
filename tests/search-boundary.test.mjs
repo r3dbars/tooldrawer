@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { runInNewContext } from "node:vm";
-import { searchCatalog } from "../src/worker/catalog.js";
+import { searchTools as searchCatalog } from "../src/worker/find-tool-search.js";
 import { rank } from "../src/ui/atelier/rank.client.js";
 import { siteTools } from "../src/worker/site-tools.js";
 import { searchBoundary } from "../src/tools/search-boundary.js";
@@ -61,7 +61,40 @@ const unsupported = {
   "make this photo smaller for email": ["compress", []],
   "translate a document": ["translate", ["translate-subtitles"]],
   "translate this pdf into french": ["translate", ["translate-subtitles"]],
+  "translate english srt subtitles to german": ["translate", ["translate-subtitles"]],
 };
+
+// More unsupported jobs that only find_tool knows (src/tools/search-boundary-more.js).
+const unsupportedFindTool = {
+  "csv to json": ["file-format", []],
+  "convert contacts.vcf to csv": ["file-format", []],
+  "split a pdf into one file per page": ["pdf-pages", []],
+  "rotate pages 2-4 of a scanned pdf": ["pdf-pages", []],
+  "remove the password from a pdf": ["pdf-pages", []],
+  "resize photos to 800px wide": ["photo-edit", []],
+  "fix red eye in party photos": ["photo-edit", []],
+  "stabilize shaky video": ["media-edit", []],
+  "speed up this lecture recording to 1.5x": ["media-edit", []],
+  "turn this clip into an animated gif": ["media-edit", []],
+  "clone my voice from a sample": ["make-audio", []],
+  "remove vocals from a song for karaoke": ["make-audio", []],
+  "generate an image of a lighthouse at night": ["make-image", []],
+  "design a logo for a bakery": ["make-image", []],
+  "summarize this pdf into bullet points": ["writing", []],
+  "proofread my essay for grammar": ["writing", []],
+  "fix the TypeError in my python script": ["code", []],
+};
+
+for (const [query, [id, instead]] of Object.entries(unsupportedFindTool)) {
+  test(`"${query}" gets an honest ${id} answer on find_tool`, () => {
+    const result = searchCatalog(query);
+    assert.deepEqual(result.liveMatches, [], `find_tool listed [${mcp(query)}]`);
+    assert.equal(result.boundary?.id, id);
+    assert.deepEqual(result.boundary.instead, instead);
+    assert.match(result.boundary.message, /^ToolDrawer can't /);
+    assert.doesNotMatch(result.boundary.message, /\u2014/, "no em dashes");
+  });
+}
 
 for (const [query, [id, instead]] of Object.entries(unsupported)) {
   test(`"${query}" gets an honest ${id} answer instead of loose matches`, () => {
@@ -99,6 +132,16 @@ const supported = {
   "mp4 to srt": "caption",
   "turn my selfie into a dumpling gif": "dumpling",
   "combine these scans into one pdf": "searchable-pdf",
+  "listen to this 40-page pdf in chapters on my commute": "audiobook",
+  "crop the figures out of a pdf as images": "charts",
+  "isolate the red bag from a cluttered photo as a transparent png for a collage": "grab",
+  "get the transcript of a youtube talk so I can summarize it": "youtube",
+  "turn my thesis pdf into audio so I can proofread by ear": "audiobook",
+  "line art trace of a toy photo for a coloring page": "trace",
+  "make this image 3x larger": "upscale",
+  "find where the background music starts in my podcast": "find-sound",
+  "make karaoke-style captions for my video": "caption",
+  "pull the messages about the deploy bug from this chat export": "fit-thread",
 };
 
 for (const [query, id] of Object.entries(supported)) {
@@ -108,10 +151,29 @@ for (const [query, id] of Object.entries(supported)) {
   });
 }
 
-test("no discovery or held-out request is treated as unsupported", () => {
-  for (const folder of ["queries", "holdout"]) {
+// A job outside every tool, with only shared words like "photo" or "pdf",
+// gets the general unsupported answer on find_tool.
+for (const query of ["book a flight to Denver", "what is the weather this weekend", "write a python script to sort a list",
+  "solve 2x + 3 = 7", "find a hotel near the beach"]) {
+  test(`"${query}" lists no tool on find_tool`, () => {
+    const result = searchCatalog(query);
+    assert.deepEqual(result.liveMatches, [], `find_tool listed [${mcp(query)}]`);
+    assert.ok(result.boundary, "an unsupported label");
+    assert.match(result.boundary.message, /^ToolDrawer can't /);
+  });
+}
+
+test("a one-word or browse request still lists tools", () => {
+  for (const query of ["pdf", "photo", "audio tools", "video"]) assert.ok(mcp(query).length, query);
+});
+
+test("no supported request in the tuned discovery sets is treated as unsupported", () => {
+  // holdout-v3 and adversarial-v2 hold known false unsupported answers (see
+  // docs/search-measurement.md); the discovery bench scores them.
+  for (const folder of ["queries", "holdout", "adversarial-dev", "dev-2", "dev-3", "holdout-v2", "adversarial"]) {
     const dir = new URL(`./${folder}/`, import.meta.url);
     for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+      if (file === "unsupported.json") continue;
       for (const query of JSON.parse(fs.readFileSync(new URL(file, dir), "utf8"))) {
         assert.equal(searchBoundary(query)?.id ?? null, null, `${folder}/${file}: ${query}`);
       }

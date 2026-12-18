@@ -14,7 +14,7 @@ const root = new URL("../", import.meta.url);
 // Use the wrangler pinned in package.json, never a global one.
 const wrangler = fileURLToPath(new URL("node_modules/.bin/wrangler", root));
 
-export const STEPS = ["build-ui", "unit-tests", "add-model", "sync-cli", "package-tests", "discovery", "discovery-holdout", "metrics-smoke",
+export const STEPS = ["build-ui", "unit-tests", "add-model", "sync-cli", "package-tests", "search-model", "discovery", "metrics-smoke",
   "wrangler-dry-run", "worker-start", "worker-delivery", "mcp-smoke", "mcp-client", "directory-acceptance", "search-smoke", "agent-smoke"];
 
 async function freeHost() {
@@ -44,8 +44,12 @@ export async function runSteps(steps, { cwd = process.cwd() } = {}) {
   await step("add-model", () => run("node", "scripts/add-model.mjs", "--check"));
   await step("sync-cli", () => run("node", "scripts/sync-cli-shared.mjs", "--check"));
   await step("package-tests", () => run("npm", "test", "--prefix", "packages/tooldrawer"));
-  await step("discovery", () => run("node", "tests/discovery-bench.mjs", "--check", "--scores"));
-  await step("discovery-holdout", () => run("node", "tests/discovery-bench.mjs", "--check", "--holdout", "--scores"));
+  await step("search-model", () => run("node", "scripts/build-search-model.mjs", "--check"));
+  // Every fixture set; the same list as DISCOVERY_SET_NAMES in scripts/check-fast.mjs.
+  await step("discovery", () => {
+    for (const set of ["queries", "holdout", "holdout-v2", "adversarial-dev", "dev-2", "dev-3", "adversarial", "holdout-v3", "adversarial-v2"])
+      run("node", "tests/discovery-bench.mjs", "--check", "--quiet", "--set", set);
+  });
   await step("metrics-smoke", () => run("node", "tests/metrics-smoke.mjs"));
   await step("wrangler-dry-run", () => run(wrangler, "deploy", "--dry-run"));
 

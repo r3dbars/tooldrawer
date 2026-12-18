@@ -293,21 +293,34 @@ function scoreTool({ entry, index, texts, wordsByInitial }, tokens, phrase) {
  * Search the drawer by plain keywords.
  * Blank queries return everything: live tools first, then the ones in the workshop.
  */
-export function searchCatalog(query, scope) {
-  const raw = typeof query === "string" ? query : "";
+const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
+const NO_TERMS = Object.freeze({ scores: new Map(), evidence: new Set() });
+// Weight of the job vocabulary in src/tools/search-terms.js against the keyword index.
+const TERM_WEIGHT = 3;
+
+/**
+ * `jobTerms` is src/tools/search-terms.js, passed in by find_tool through
+ * src/worker/find-tool-search.js. Browser bundles call without it, which keeps
+ * the job vocabulary out of the self-contained chat panel and the home page.
+ */
+export function searchCatalog(query, scope, jobTerms) {
+  const typed = typeof query === "string" ? query : "";
+  // Read misspelled key terms as meant ("transcibe", "backgroud") before any matching.
+  const raw = jobTerms ? normalize(typed).slice(0, 512).replace(/[a-z]+/g, jobTerms.correctWord) : typed;
   const phrase = normalize(raw);
   // Rank against the choices on screen so a hidden tool cannot set the threshold.
   const available = scope ? live.filter(t => scope[t.id]) : live;
-  const base = { query: raw, totalLive: available.length, totalCatalog: scope ? available.length : TOOLS_CATALOG.length };
+  const base = { query: typed, totalLive: available.length, totalCatalog: scope ? available.length : TOOLS_CATALOG.length };
 
   // An exact MCP name identifies one drawer, even when its words match other tools.
-  const direct = available.find((entry) => entry.mcpToolName === phrase || entry.name.toLowerCase() === phrase ||
-    entry.aliases.some((alias) => alias.toLowerCase() === phrase));
+  const exact = normalize(typed);
+  const direct = available.find((entry) => entry.mcpToolName === exact || entry.name.toLowerCase() === exact ||
+    entry.aliases.some((alias) => alias.toLowerCase() === exact));
   if (direct) return { ...base, liveMatches: [direct], upcomingMatches: [] };
 
   // A job no tool can finish, such as PDF to Word, gets an honest answer
   // rather than tools that only share a word with it.
-  const boundary = searchBoundary(raw);
+  const boundary = searchBoundary(raw, jobTerms?.boundaryRules);
   if (boundary) {
     const allowed = new Set(available.map((entry) => entry.id));
     boundary.instead = boundary.instead.filter((id) => allowed.has(id));
@@ -323,12 +336,19 @@ export function searchCatalog(query, scope) {
   searchIndex ??= TOOLS_CATALOG.map(indexTool);
   const preferred = workflowIntent(raw) || visualIntent(phrase);
   const index = scope ? searchIndex.filter(t => scope[t.entry.id]) : searchIndex;
+  const { scores: terms, evidence } = jobTerms ? jobTerms.scoreTerms(raw) : NO_TERMS;
   const scored = index.map(tool => {
     const match = scoreTool(tool, tokens, phrase);
     if (tool.entry.id === preferred) match.score += 35;
     else if (tool.entry.workflow) match.score *= .5;
+    match.score += TERM_WEIGHT * (terms.get(tool.entry.id) ?? 0);
     return match;
   });
+  // A request of a few words where no tool shows any sign of its job, only
+  // shared words like "photo" or "pdf", is a job ToolDrawer does not do.
+  if (jobTerms && tokens.length >= 2 && !scored.some((r) => evidence.has(r.entry.id) || r.entry.id === preferred || outcomeScore(r.entry.id, phrase) > 0)) {
+    return { ...base, liveMatches: [], upcomingMatches: [], boundary: { ...NO_TOOL, instead: [] } };
+  }
   // Drop weak hits that only brushed a long description, relative to the best match.
   const top = Math.max(0, ...scored.map((r) => r.score));
   const floor = Math.max(2, top * (preferred ? 0.21 : 0.4));
@@ -340,7 +360,13 @@ export function searchCatalog(query, scope) {
       .sort((a, b) => b.score - a.score || a.firstHit - b.firstHit || a.index - b.index)
       .map((r) => r.entry);
 
-  return { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon") };
+  const result = { ...base, liveMatches: rank("live"), upcomingMatches: rank("soon") };
+  if (jobTerms) {
+    // How far the first live tool leads the second, for find_tool's word model.
+    const [first = 0, second = 0] = scored.filter((r) => r.entry.status === "live").map((r) => r.score).sort((a, b) => b - a);
+    result.lead = first - second;
+  }
+  return result;
 }
 
 // The frozen catalog is indexed once. The first entry matching a key wins, as

@@ -14,13 +14,16 @@ const boundaryPhotoJob = /\b(?:background|transparent|cut ?out|bigger|larger|ups
 // Text you can listen to is a narration request, even when it names an audio format.
 const boundaryTextSource = /\b(?:text|notes?|script|article|draft|email|words|pdf|md|markdown|txt|book|ebook|chapters?|essay|story|document|paragraph|sentences?|selfie|captions?|subtitles?|srt|vtt)\b/;
 
+const boundaryOtherLanguage = /\b(?:german|french|italian|portuguese|japanese|chinese|korean|arabic|hindi|russian|dutch)\b/;
+
 const boundaryRules = [
   {
     id: "word-file",
     message: "ToolDrawer can't make Word files. It can copy editable text from a PDF or scan for you to paste into one.",
     instead: ["extract"],
     test: (q) =>
-      /(?<!how )\b(?:in)?to (?:an? |editable |microsoft |ms )*(?:word|docx?|google docs?)\b(?! for)/.test(q) &&
+      (/(?<!how )\b(?:in)?to (?:an? |editable |microsoft |ms )*(?:word|docx?|google docs?)\b(?! for)/.test(q) ||
+        /\b(?:docx?|word doc\w*) (?:version|file|copy|format)\b/.test(q)) &&
       /\b(?:convert\w*|turn|change|export|save|make|transform|switch|pdfs?|scan\w*|images?|photos?|pictures?|files?|documents?|jpe?g|png|text|txt|screenshots?)\b/.test(q),
   },
   {
@@ -28,7 +31,7 @@ const boundaryRules = [
     message: "ToolDrawer can't open or convert Word files.",
     instead: [],
     test: (q) =>
-      /\b(?:word|docx?|google docs?)(?: (?:doc|docs|document|documents|file|files))? (?:in)?to (?:an? )?(?:pdf|jpe?g|png|image|epub)\b/.test(q),
+      /\b(?:word|docx?|google docs?)(?: (?:doc|docs|document|documents|file|files|resume|letter))? (?:in)?to (?:an? )?(?:pdf|jpe?g|png|image|epub)\b/.test(q),
   },
   {
     id: "slides",
@@ -37,7 +40,8 @@ const boundaryRules = [
     test: (q) =>
       /\b(?:pptx?|powerpoint|keynote) (?:in)?to\b/.test(q) ||
       (/\b(?:convert\w*|turn|change|export|save|make|create|build|transform)\b/.test(q) &&
-        /\b(?:to|into|as|make|create|build) (?:an? |some )?(?:powerpoint|pptx?|keynote|slides|slide ?deck|slideshow|presentation)\b/.test(q)),
+        /\b(?:to|into|as|make|create|build) (?:an? |some )?(?:powerpoint|pptx?|keynote|slides|slide ?deck|slideshow|presentation)\b/.test(q)) ||
+      /\b(?:generate|make|create|build) (?:me )?(?:an? )?(?:slide ?deck|slides|powerpoint)\b/.test(q),
   },
   {
     id: "image-format",
@@ -74,18 +78,21 @@ const boundaryRules = [
     id: "translate",
     message: "ToolDrawer can't translate documents or text. It can translate Spanish subtitles into English.",
     instead: ["translate-subtitles"],
-    test: (q) => /\btranslat\w*\b/.test(q) && !/\b(?:subtitles?|captions?|srt|vtt|webvtt|spanish|cues?|video|movie|film)\b/.test(q),
+    test: (q) => /\btranslat\w*\b/.test(q) && (!/\b(?:subtitles?|captions?|srt|vtt|webvtt|spanish|cues?|video|movie|film)\b/.test(q) ||
+      // Subtitles in any pair but Spanish to English.
+      boundaryOtherLanguage.test(q) || /\benglish\b.*\b(?:in)?to spanish\b/.test(q)),
   },
 ];
 
 /**
  * Returns { id, message, instead } when ToolDrawer has no tool for the request,
- * otherwise null. `id` is a fixed label; `instead` holds tool ids.
+ * otherwise null. `id` is a fixed label; `instead` holds tool ids. `more` adds
+ * rules checked after these: find_tool passes the ones in search-boundary-more.js.
  */
-export function searchBoundary(query) {
+export function searchBoundary(query, more = []) {
   const q = " " + String(query ?? "").slice(0, 512).toLowerCase().replace(/[^a-z0-9]+/g, " ").trim() + " ";
   if (q.length < 4) return null;
-  for (const rule of boundaryRules) {
+  for (const rule of more.length ? [...boundaryRules, ...more] : boundaryRules) {
     if (rule.test(q)) return { id: rule.id, message: rule.message, instead: rule.instead.slice() };
   }
   return null;

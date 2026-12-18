@@ -1,0 +1,57 @@
+// The search behind find_tool: the catalog ranker plus the job vocabulary in
+// src/tools/search-terms.js (synonyms, trade words, typos and the evidence a
+// request needs before any tool is offered), then the word model in
+// src/tools/search-model.js as a second opinion. Kept apart from catalog.js so
+// the browser bundles, which also import the catalog, carry neither.
+// tests/discovery-bench.mjs measures this function. See docs/search-measurement.md.
+import { searchCatalog, getToolById, TOOLS_CATALOG } from "./catalog.js";
+import * as jobTerms from "../tools/search-terms.js";
+import { rankByModel } from "../tools/search-model.js";
+
+// How much more likely, in log terms, the model's first choice must be than the
+// ranker's before it overrules the ranker. Short requests give the model few
+// words to go on, so it needs a wider lead there.
+const MODEL_MARGIN = 3;
+const SHORT_WORDS = 4;
+const SHORT_MARGIN = 5;
+const LEAD_WEIGHT = 0.2;
+const NO_TOOL = Object.freeze({ id: "no-tool", message: "ToolDrawer can't help with this request." });
+const live = new Map(TOOLS_CATALOG.filter((t) => t.status === "live").map((t) => [t.id, t]));
+
+/** find_tool search with a given word model ranker; tests use it for cross-checks. */
+export function searchWith(rank) {
+  return (query, scope) => search(query, scope, rank);
+}
+
+/** find_tool search: same result shape as searchCatalog. */
+export const searchTools = searchWith(rankByModel);
+
+function search(query, scope, rank) {
+  const result = searchCatalog(query, scope, jobTerms);
+  // A named rule for a job no tool can do stands. So do blank, one-word and exact-name requests.
+  if (result.boundary && result.boundary.id !== NO_TOOL.id) return result;
+  if (typeof query !== "string" || query.trim().split(/\s+/).length < 2 || getToolById(query)) return result;
+  if (!result.boundary && result.liveMatches.length === result.totalLive) return result;
+
+  const current = result.boundary ? "unsupported" : result.liveMatches[0]?.id;
+  // A ranker pick far ahead of its runner-up came from a strong rule; trust it more.
+  const margin = (query.trim().split(/\s+/).length <= SHORT_WORDS ? SHORT_MARGIN : MODEL_MARGIN) + LEAD_WEIGHT * (result.lead ?? 0);
+  const ranked = rank(query)
+    .filter((r) => r.id === "unsupported" || (live.has(r.id) && (!scope || scope[r.id])))
+    // The ranker's own pick keeps a head start: the model must beat it by the margin.
+    .map((r) => ({ id: r.id, score: r.id === current ? r.score + margin : r.score }))
+    .sort((a, b) => b.score - a.score);
+  if (ranked.length < 2) return result;
+  const [best] = ranked;
+  if (best.id === current) return result;
+
+  if (best.id === "unsupported") {
+    return { ...result, liveMatches: [], upcomingMatches: [], boundary: { ...NO_TOOL, instead: [] } };
+  }
+  const chosen = live.get(best.id);
+  const rest = result.boundary
+    ? ranked.slice(1).filter((r) => r.id !== "unsupported").slice(0, 2).map((r) => live.get(r.id))
+    : result.liveMatches.filter((t) => t !== chosen);
+  const { boundary, ...found } = result;
+  return { ...found, liveMatches: [chosen, ...rest] };
+}
