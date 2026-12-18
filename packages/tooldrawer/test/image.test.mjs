@@ -217,6 +217,10 @@ describe("convert-image and image-info", () => {
     const res = await cliJson(["convert-image", heic, "--format", "jpeg"], 4);
     assert.equal(res.error.code, "unsupported");
     assert.match(res.error.hint, /JPEG/);
+    // Background Remover gives the same plain answer before loading a model.
+    const cut = await cliJson(["cutout", heic, "--offline"], 4);
+    assert.equal(cut.error.code, "unsupported");
+    assert.match(cut.error.hint, /JPEG/);
   });
 
   it("finds GPS only when the GPS block holds more than a version tag", () => {
