@@ -431,6 +431,42 @@
       }
     }
   },
+  "trocr-small-handwritten": {
+    "revision": "02bea33ca09a70e2e2d91140a7e6e1a729606a5b",
+    "repo": "Xenova/trocr-small-handwritten",
+    "files": {
+      "onnx/encoder_model_quantized.onnx": {
+        "bytes": 23082942,
+        "parts": [
+          "zCjtsWcgElURyDcRH85Pw3T6JqVTg94eNYzJyYIRCyI=",
+          "FEj8Plbk7QaEE0210cBrllivcZSP6AkODp1FbZWgOHs=",
+          "kN2KSygRlKgg/M4Au0VPOdYIjcrsFaDjZ1TzWUhC7aY=",
+          "Er7hCjQUoX+4c7FyksWlXsVf0mcaJTrgeQ4TnkCQHc4=",
+          "vsIX73xzPgHNHo+xIQXIMnA9W9D1Lcth1F0FtYW//H0=",
+          "NuxbAKaPAriZxtwO3Wq/kIcYCiR1ZwNINLpeY6qijCs="
+        ],
+        "sha256": "2f29edbd925f8a49c9c7d1349895f960cf09d2efdc76fe23f957048d476e0d03",
+        "gzip": 16504562
+      },
+      "onnx/decoder_model_merged_quantized.onnx": {
+        "bytes": 40527613,
+        "parts": [
+          "/VcJNkumKc+5kjrNAU/zk/znCRcno7SeAgldCPoNYoM=",
+          "8EmSPoqb2TfnLD6iKB44Z6jHD5cP9BvHDbrLIJsET6I=",
+          "0e3xm5AvxhXjMpBgKYmVqlenlpZKFHWM0RYbZrfJOg0=",
+          "FJ01y+mZoRrW++qY+vfH8VevwX8bEY0RtlQNW18e/lc=",
+          "h0Y8G88yDkMEZ+Zy0o6LkGkios83u2VNEEe6vJKqOXQ=",
+          "bZ4TT3EV5+WgV190dwuDxrBzXAY1X5zRTj6BQcW9dM0=",
+          "iZIyfrXMY4wajSS6H5lE/cb1x874texKVD4ZtpAMRHs=",
+          "8zhKC6fVtG4kHHEenq+Mi7z8usXp51c7rJZ2O5bR+2g=",
+          "zL2TaL7Xx1Q8EyWypgEH/+BDPe/P81mn3dgzrpJc6dU=",
+          "Jbq9L+ofa8gSSryg4ZBTm9DGn3MrFI2AUcdn7MiP6Iw="
+        ],
+        "sha256": "51076aa396ab5939c4668db9de901ad51765094b4c05c4c8c1f8ae2012ba1e08",
+        "gzip": 30363019
+      }
+    }
+  },
   "tesseract": {
     "base": "https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int/",
     "files": {

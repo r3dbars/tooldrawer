@@ -16,7 +16,7 @@ export function inventory() {
           : name.endsWith(".onnx")
             ? "Kokoro Q8"
             : "Kokoro voices and config"
-        : id;
+        : id === "trocr-small-handwritten" ? "handwriting" : id;
       const path = file.sha256 + (name.endsWith(".gz") ? "/" + name : ".bin");
       add(group, "https://models.tooldrawer.app/v1/" + path, file.sha256, name);
     }
@@ -59,8 +59,11 @@ export function inventory() {
             "generation_config.json",
           ];
     if (id !== "translate-subtitles") files.push("preprocessor_config.json");
-    for (const file of [...files, "config.json"])
+    for (const file of [...files, "config.json"]) {
+      // Files on the mirror are already listed above.
+      if (id === "handwriting" && models["trocr-small-handwritten"]?.files[file]) continue;
       add(id, "https://huggingface.co/" + repo + "/resolve/" + revision + "/" + file);
+    }
   }
   for (const [id, module] of [
     ["sticker", "sticker"],

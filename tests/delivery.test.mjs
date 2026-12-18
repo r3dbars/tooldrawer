@@ -231,3 +231,27 @@ test("denied storage permits immutable HTTP reuse only on the first mirror attem
   for (let i = 0; i < 2; i++) assert.equal(await (await scope.fetch(url)).text(), "voice");
   assert.deepEqual(modes, ["force-cache", "no-store", "no-store", "no-store"]);
 });
+
+test("a loader that requests the pinned revision URL gets the verified mirror copy", async () => {
+  const data = Buffer.alloc(4194304 + 37, 9), object = "https://models.tooldrawer.app/v1/" + sha(data).toString("hex") + ".bin";
+  const calls = [];
+  const scope = fixture(data, path => {
+    calls.push(path);
+    return path.endsWith(".gz") ? new Response(data) : new Response(null, { status: 503 });
+  }, {}, 4096);
+  const pinned = url.replace("/main/", "/pinned/");
+  assert.deepEqual(Buffer.from(await (await scope.fetch(pinned)).arrayBuffer()), data);
+  assert.deepEqual(calls, [object + ".gz"]);
+});
+
+test("Handwriting weights are pinned with gzip copies on the mirror", async () => {
+  const { default: lock } = await import("../src/tools/model-files.json", { with: { type: "json" } });
+  const trocr = lock["trocr-small-handwritten"];
+  assert.equal(trocr.repo + "@" + trocr.revision, "Xenova/trocr-small-handwritten@02bea33ca09a70e2e2d91140a7e6e1a729606a5b");
+  assert.deepEqual(Object.keys(trocr.files), ["onnx/encoder_model_quantized.onnx", "onnx/decoder_model_merged_quantized.onnx"]);
+  for (const file of Object.values(trocr.files)) {
+    assert.equal(file.parts.length, Math.ceil(file.bytes / 4194304));
+    assert.ok(file.gzip < file.bytes * 0.8);
+    assert.equal(file.compact, undefined);
+  }
+});

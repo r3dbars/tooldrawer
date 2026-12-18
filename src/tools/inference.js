@@ -210,8 +210,13 @@ export function inference(model, photo, align) {
 // Reuse the immutable script. A cancelled or failed job destroys its worker.
 const scripts = new Map();
 function workerScript(type, models) {
-  if (["handwriting","translate-subtitles","speaker-turns"].includes(type))
-    return new Blob(["(",workflowModels.toString(),")()"],{type:"text/javascript"});
+  if (["handwriting","translate-subtitles","speaker-turns"].includes(type)) {
+    // Handwriting weights come from the pinned mirror, gzip first, with the
+    // source as the fallback. The library keeps its own cache keys.
+    const entry = type === "handwriting" && models?.["trocr-small-handwritten"];
+    const delivery = entry ? `(${installDelivery.toString()})(${JSON.stringify({ "trocr-small-handwritten": entry })}, self);\n` : "";
+    return new Blob([delivery, "(",workflowModels.toString(),")()"],{type:"text/javascript"});
+  }
   if (type !== "speech" && type !== "cutout") {
     return new Blob([compactScript(type, models)], { type: "text/javascript" });
   }
@@ -241,7 +246,7 @@ function spawn(type, models) {
 }
 
 // Workers that download through verified delivery need the pinned hashes.
-const manifest = type => ["speech", "cutout", "erase"].includes(type)
+const manifest = type => ["speech", "cutout", "erase", "handwriting"].includes(type)
   ? import("./model-manifest.js").then(m => m.models) : null;
 
 export function prepareModel(type) {
