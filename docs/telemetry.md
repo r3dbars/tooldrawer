@@ -68,11 +68,15 @@ Open [MCP Analytics](https://us.posthog.com/project/817129/mcp-analytics), [MCP 
 | --- | --- |
 | `$mcp_initialize` | Negotiated protocol, normalized client, major and minor version when available, UI and elicitation capabilities |
 | `$mcp_tools_list` | Public names advertised by this edition, tool count |
-| `$mcp_tool_call` | Registered method, resolved tool ID, static description, known argument keys, route, input kind, top match, match count, status, duration, error category and random call ID |
+| `$mcp_tool_call` | Registered method, resolved tool ID, static description, known argument keys, route, input kind, top match, match count, result, duration, error category and random call ID |
 | `$mcp_resources_list`, `$mcp_resource_read` | Catalog and UI resource traffic with bounded resource category and outcome |
 | `td_host` | Opted-in panel receipt, unchanged or stale payload, busy state and context acknowledgment |
 
 ### Shape and failure properties
+
+The result of a call is in `outcome`, not `status`. No MCP event has a `status` property, so `properties.status` reads null. `outcome` holds the raw result (`panel_offered`, `matches`, `no_matches`, `not_found`, `ok` or a JSON-RPC code such as `-32602`). `outcome_category` groups it, `$mcp_is_error` is PostHog's failure flag and `http_status` is the HTTP reply. Browser `td_*` events use `status` for an HTTP status number, so the MCP events keep a separate name.
+
+PostHog typed `requested_protocol` as DateTime because its values look like dates. HogQL then returns `2025-06-18 00:00:00` for a version and null for `other` and `none`. Set the property type to String in PostHog's data management to read every value.
 
 Every `$mcp_*` event also carries:
 
