@@ -94,7 +94,8 @@ async function connect(page, request, host) {
       window.methods.push(method);
       if (method === "ui/open-link") window.opened.push(params.url);
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
-      if (method === "ui/update-model-context") window.sent.push(params);
+      // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name, version: "1" },

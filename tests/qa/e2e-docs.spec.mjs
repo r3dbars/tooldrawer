@@ -189,7 +189,8 @@ async function openCard(page, request, sink, id, name) {
       const { method, params, id } = event.data;
       window.methods.push(method);
       if (method === "ui/download-file") window.saves.push(params.contents[0].resource);
-      if (method === "ui/update-model-context") window.sent.push(params);
+      // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
       const result = method === "ui/initialize" ? {
         protocolVersion: params.protocolVersion, hostInfo: { name: "ChatGPT", version: "1" },

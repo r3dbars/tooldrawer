@@ -78,9 +78,10 @@ async function connect(page, request, models = false, host = "Claude", earlyOutp
         window.saves.push(params.contents[0].resource);
         if (window.stallDownload) return;
       }
-      if (method === "ui/update-model-context") window.sent.push(params);
+      // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       if (id == null) return;
-      if (method === "ui/update-model-context" && window.delaySend) {
+      if (method === "ui/update-model-context" && window.delaySend && !params?._meta?.["tooldrawer/run-outcome"]) {
         window.confirmSend = () => event.source.postMessage({ jsonrpc: "2.0", id, result: {} }, "*");
         return;
       }

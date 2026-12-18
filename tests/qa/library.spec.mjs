@@ -64,7 +64,8 @@ for (const focused of [true, false]) {
           hostCapabilities: { updateModelContext: { text: {} } }, hostContext: {},
         }});
         else if (method === "ui/notifications/initialized") post({ method: "ui/notifications/tool-result", params: result });
-        else if (method === "ui/update-model-context") window.sent.push(params);
+        else // A run outcome (labels only) is kept apart from what the person shared.
+      if (method === "ui/update-model-context") (params?._meta?.["tooldrawer/run-outcome"] ? (window.outcomes ||= []) : window.sent).push(params);
       });
       frame.srcdoc = html;
     }, { html: ui.text, result });

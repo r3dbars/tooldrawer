@@ -512,6 +512,7 @@ async function launch(name, tab, args) {
   assertUiMeta(result, label, uiUri);
   assert(payload.tab === tab, `${label} expected tab ${tab}, got ${payload.tab}`);
   assert(payload.note?.includes("webUrl"), `${label} missing webUrl fallback instructions`);
+  assert(payload.note.includes("tooldrawer_run status"), `${label} should say a run outcome may follow`);
   const url = new URL(payload.webUrl);
   assert(url.origin === ORIGIN && url.pathname === "/" + tab, `${label} incorrect fallback ${url}`);
   if (tab !== "voice") {
