@@ -269,8 +269,10 @@ test("@site @motion nothing plays before the first scroll, and a notch starts th
 });
 
 test("@site @motion with no scroll nothing starts by itself", async ({ page }) => {
+  // A fake clock runs seven seconds of the page's timers and frames at once.
+  await page.clock.install();
   await motionPage(page);
-  await page.waitForTimeout(7000);
+  await page.clock.runFor(7000);
   expect(await page.evaluate(() => window.tdStory.log.intent)).toBeNull();
   await expect(page.locator("#thread .moment.on")).toHaveCount(0);
   await expect(page.locator(".cue")).toBeVisible();
@@ -295,12 +297,21 @@ async function downAndBack(page, s, points, { ahead = 0.6, limit = () => Infinit
     expect(down.view, where).toBeGreaterThan(-1000);
   }
 }
+// Until two looks at the frame 300 ms apart are the same.
+async function steady(page) {
+  let last;
+  await expect.poll(async () => {
+    const now = JSON.stringify(await frameNow(page)), same = now === last;
+    last = now;
+    return same;
+  }, { message: "frame still moving", timeout: 20_000, intervals: [300] }).toBe(true);
+}
 // One slow pass to the end, waiting at each panel until it has its file and has settled.
 async function passToEnd(page, s) {
   for (let k = 0; k < 6; k++) {
     await scrub(page, at(s, k, 0.97), 1500);
     if (s.moments[k].beats.give != null) await expect.poll(async () => (await story(page)).moments[k].gave, { timeout: 20_000 }).toBe(true);
-    await page.waitForTimeout(1500);
+    await steady(page);
   }
 }
 const askCycle = (k, name, d) => k === 5 && /^\.composer\.(text|ready)/.test(d);
@@ -465,9 +476,15 @@ test("@site @motion the rail's dots and gold line follow the scroll, down and ba
   for (const [k, f] of [[0, 0.5], [1, 0.3], [2, 0.8], [3, 0.15], [4, 0.6], [5, 0.5], [3, 0.7], [1, 0.9], [0, 0.2]]) {
     const at = moments[k].c + moments[k].len * f;
     await scrollToY(page, at);
-    // Once the current stop's details have opened, which moves the pips below it.
-    await page.waitForTimeout(700);
-    rail = await railNow(page);
+    // Once the current stop's details have opened, which moves the pips below it,
+    // and the pips have stopped moving.
+    let pips;
+    await expect.poll(async () => {
+      const before = pips;
+      rail = await railNow(page);
+      pips = JSON.stringify(rail.pips);
+      return pips === before && rail.P === k && rail.current[k] === "step" && Math.abs(rail.end - fillEnd(rail)) <= 3;
+    }, { message: `chapter ${k} at ${f}`, intervals: [150] }).toBe(true);
     const where = `chapter ${k} at ${f}`;
     expect(rail.P, where).toBe(k);
     expect(rail.frac, where).toBeCloseTo(f, 2);
@@ -868,7 +885,7 @@ test("@site @mobile @motion on a phone a pip tap keeps at most three live panels
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
   const room = (await story(page)).moments.find(m => m.tool === "redact");
   await scrub(page, at(s, 2, 0.6), 3000);
-  await page.waitForTimeout(800);
+  await expect.poll(async () => (await events(page)).some(e => e.type === "park" && e.tool === "redact"), { timeout: 20_000 }).toBe(true);
   await scrub(page, room.c + room.len * 0.3, 3000);
   await expect(opened.locator(".frame.live")).toBeVisible({ timeout: 20_000 });
   await expect(opened.locator("iframe")).toHaveCount(1);

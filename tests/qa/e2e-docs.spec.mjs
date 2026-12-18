@@ -11,9 +11,10 @@
 // Worker running in memory, and every captured batch goes through the real
 // collector code in memory. Nothing reaches PostHog or Sentry.
 //
-// With E2E_TARGET=prod the same flows run against https://tooldrawer.app with
-// X-ToolDrawer-Probe: audit on every report and MCP call, so the events land in
-// PostHog as release=local with audit_release set to the deployed commit.
+// With E2E_PROD=1 (tests/qa/e2e-prod.config.mjs) or E2E_TARGET=prod the same
+// flows run against https://tooldrawer.app with X-ToolDrawer-Probe: audit on
+// every report and MCP call, so the events land in PostHog as release=local
+// with audit_release set to the deployed commit.
 // E2E_LOG=<file> writes the sent event IDs for a later PostHog lookup.
 import { readFile, appendFile } from "node:fs/promises";
 import { test, expect, rpc, localMedia, holdable } from "./fixture.mjs";
@@ -21,7 +22,7 @@ import { intercepted, withoutAuditMark } from "./capture-metrics.mjs";
 import { validEvent } from "../../src/worker/observability.js";
 import { BASIC_FIELD_SET, basicEvent } from "../../src/telemetry/basic.js";
 
-const PROD = process.env.E2E_TARGET === "prod";
+const PROD = process.env.E2E_PROD === "1" || process.env.E2E_TARGET === "prod";
 const SITE = "https://tooldrawer.app";
 const AUDIT = { "X-ToolDrawer-Probe": "audit" };
 

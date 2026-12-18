@@ -10,6 +10,8 @@ const out = root + "dist/qa" + (process.env.QA_PORT ? "-" + port : "");
 
 export default defineConfig({
   testDir: ".", workers: 1, retries: 0, forbidOnly: true,
+  // The tool latency pass has its own config (perf/latency.config.mjs).
+  testIgnore: ["**/perf/tool-latency.spec.mjs"],
   timeout: 180_000, expect: { timeout: 10_000 },
   outputDir: out + "/results",
   reporter: [["list"], ["json", { outputFile: out + "/results.json" }],
