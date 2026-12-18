@@ -77,11 +77,9 @@ test("MCP error insight bands every declared argument and latency reports p95 by
   // Drift check: the declared argument keys in the worker's tool schemas.
   const src = readFileSync("src/worker/index.js", "utf8");
   const declared = new Set();
-  for (const m of src.matchAll(/properties:\s*\{([\s\S]*?)\n\s{6}\}/g))
-    for (const k of m[1].matchAll(/^\s{8}([a-z_]+):/gm)) declared.add(k[1]);
-  if (/properties: textDescription \? \{ text:/.test(src)) declared.add("text");
-  // One-line schemas, such as youtube_transcript's.
-  for (const m of src.matchAll(/properties: \{ ([a-z_]+): \{ type:/g)) declared.add(m[1]);
+  // Every schema property is a string, written over several lines or on one.
+  for (const m of src.matchAll(/^\s+([a-z_]+): \{\n\s+type: "string"/gm)) declared.add(m[1]);
+  for (const m of src.matchAll(/([a-z_]+): \{ type: "string"/g)) declared.add(m[1]);
   assert.deepEqual([...declared].sort(), [...MCP_ARG_KEYS].sort());
   const errors = sql("Call errors");
   for (const k of MCP_ARG_KEYS) assert.ok(errors.includes(`properties.arg_${k}_band`), k);
