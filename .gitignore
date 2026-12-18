@@ -10,3 +10,10 @@ public/models/
 
 .dev.vars
 .dev.vars.*
+test-results/
+playwright-report/
+*.tgz
+coverage/
+.vscode/
+.idea/
+packages/*/node_modules
