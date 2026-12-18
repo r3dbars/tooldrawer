@@ -486,6 +486,8 @@ export function mountDrawer(tool, options) {
       const opened = activation, key = warm[tool.id], ocr = tool.model === "Tesseract";
       // Scanning tools keep their OCR engine between files while open.
       if (ocr) hold("ocr:" + tool.id);
+      // Blur Faces keeps its face detector between batches while open.
+      if (tool.id === "blur-faces") hold("detect:blur-faces");
       if (key || ocr) warmTimer = setTimeout(() => {
         if (opened !== activation || document.hidden || deferWarm() || !canCompile()) return;
         const failed = (err) => reportError("network", err, { tool: tool.id });
@@ -508,6 +510,7 @@ export function mountDrawer(tool, options) {
       clearTimeout(warmTimer);
       release(warm[tool.id]);
       release("ocr:" + tool.id);
+      if (tool.id === "blur-faces") release("detect:blur-faces");
       pick = resetPicker(pick);
       if (notice.querySelector("a")) warn();
       if (job) stop();

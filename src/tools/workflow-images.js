@@ -5,6 +5,7 @@ import { infer } from "./inference.js";
 import { raster, png, scanFiles } from "./local-vision.js";
 import { timeModel } from "./workflow-models.js";
 import { control, modelTimer, setBackend } from "../ui/metrics.js";
+import { claim, keep } from "./warm.js";
 
 // Telemetry: fixed image_tools.* labels, counts and positions only. Never a
 // file name, field name, answer or pixel. Calls never throw.
@@ -376,20 +377,27 @@ function maskEditor(ctx, original, boxes, index) {
     ),
   };
 }
+// The warm.js key under which an open Blur Faces drawer keeps its detector.
+export const DETECTOR = "detect:blur-faces";
 export async function images(ctx, files) {
   if (ctx.tool.id === "handwriting") return crop(ctx, await raster(files[0], true).catch(staged("input_decode")));
   const faces = ctx.tool.id === "blur-faces";
   const list = el("div", "wf-list"),
     results = [],
     masks = [];
-  let model, timer, step = "model_fetch", inferred = false;
+  let model, timer, step = "model_fetch", inferred = false, kept = false;
   // The face detector loads here, on the main thread, with MediaPipe's CPU (Wasm) runtime.
   const t = (f) => {
     try {
       f();
     } catch {}
   };
-  if (faces) {
+  // While Blur Faces stays open, a finished batch leaves its detector for the next one.
+  const held = faces ? claim(DETECTOR) : null;
+  if (held) {
+    model = held.model;
+    ctx.warm ??= true;
+  } else if (faces) {
     try {
       t(() => {
         setBackend("wasm");
@@ -463,8 +471,9 @@ export async function images(ctx, files) {
       }
       list.append(card);
     }
+    if (model) kept = keep(DETECTOR, { model, ready: Promise.resolve(), terminate: () => model.close() });
   } finally {
-    model?.close();
+    if (!kept) model?.close();
   }
   if (faces) ctx.measure?.("face_photos_without_detection", masks.length, masks.filter((m) => !m.detected.length).length);
   const go = button(
