@@ -14,7 +14,7 @@ const finding = (over = {}) => ({ v: 1, id: "voice-run-failed-phone", metric: "r
   n: 140, severity: "high", direction: "regressed", window: WINDOW, repro: { qa_flow: "voice-quick", url_path: "/voice" }, ...over });
 
 // Injected step runners: record calls, write the files the real commands would write.
-function fakeSteps({ findings = [finding()], available = {}, fail = {}, reproOut, rows = [] } = {}) {
+function fakeSteps({ findings = [finding()], available = {}, fail = {}, reproOut, rows = [], window } = {}) {
   const calls = [];
   return {
     calls,
@@ -23,7 +23,7 @@ function fakeSteps({ findings = [finding()], available = {}, fail = {}, reproOut
     find: (cur, base, out) => {
       calls.push(["find", cur, base]);
       if (fail.find) return { status: 1, stderr: "bad" };
-      writeFileSync(out, JSON.stringify({ findings: typeof findings === "function" ? findings() : findings }));
+      writeFileSync(out, JSON.stringify({ ...(window && { window }), findings: typeof findings === "function" ? findings() : findings }));
       return { status: 0 };
     },
     repro: file => { calls.push(["repro", file]); return fail.repro ? { status: 1, stderr: "x" } : { status: 0, stdout: JSON.stringify(reproOut ?? []) }; },
@@ -226,6 +226,21 @@ test("a fix is verified only after a full field window past its release", () => 
   assert.equal(e.status, "brief_written");
   assert.equal(e.fix_commit, undefined);
   assert.equal(e.first_seen, NOW.toISOString());
+});
+
+test("a quiet window that started before the release does not verify the fix, however late triage runs", () => {
+  const ctx = setup();
+  run(ctx, fakeSteps());
+  markFinding({ ledger: ctx.ledger, id: "voice-run-failed-phone", status: "fixed", commit: "abc1234" });
+  const mid = { tag: "live-20261214-abc1234", at: "2026-12-14T00:00:00Z" };
+  // No findings at all; the report's window (Dec 11 to 18) started before the Dec 14 release.
+  // Triage runs on Dec 30, long after the release.
+  const r = run(ctx, fakeSteps({ findings: [], window: WINDOW }), { releaseOf: () => mid, now: new Date("2026-12-30T00:00:00Z") });
+  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "fixed_pending_release");
+  assert.deepEqual(r.verified, []);
+  // The next report's window starts after the release: verified.
+  run(ctx, fakeSteps({ findings: [], window: { from: "2026-12-15T00:00:00Z", to: "2026-12-22T00:00:00Z" } }), { releaseOf: () => mid });
+  assert.equal(readLedger(ctx.ledger).get("voice-run-failed-phone").status, "verified_in_field");
 });
 
 test("a fix whose release covers the whole window but still regresses is reopened", () => {
