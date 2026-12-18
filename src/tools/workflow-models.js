@@ -92,11 +92,27 @@ export function workflowModels() {
   }
 
   // Keep a loaded pipeline for later jobs. A prepare message reads cached
-  // files only: any model download it would start fails instead.
+  // files only: any model download it would start fails instead. Only a job's
+  // own load lifts the block, so a failed preparation's leftover requests
+  // stay offline.
   let loaded, cachedOnly;
   const send = self.fetch.bind(self);
   self.fetch = (url, options) => cachedOnly && /^https:\/\/huggingface\.co\//.test(url?.url ?? url)
     ? Promise.reject(Error("Not cached")) : send(url, options);
+  // The library keeps finished downloads under their pinned URLs. Preparing
+  // skips the load unless both weight files are there, so a cold open never
+  // starts a pipeline that could race a job's download.
+  async function stored(model, revision) {
+    try {
+      const cache = await caches.open("transformers-cache");
+      const root = "https://huggingface.co/" + model + "/resolve/" + revision + "/onnx/";
+      for (const name of ["encoder_model_quantized.onnx", "decoder_model_merged_quantized.onnx"])
+        if (!(await cache.keys(root + name)).length) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
   self.onmessage = async ({ data: { type, input, prepare } }) => {
     // Where a failure happened, for the page's error report.
     let stage = "model_fetch";
@@ -104,7 +120,13 @@ export function workflowModels() {
       const cdn = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1";
       const { env, pipeline, RawImage, AutoProcessor, AutoModelForAudioFrameClassification } = await import(cdn);
       env.allowLocalModels = false;
-      env.backends.onnx.wasm.numThreads = 1;
+      const wasm = env.backends.onnx.wasm;
+      wasm.numThreads = 1;
+      // CPU only: the same ONNX Runtime release as the library's default, in
+      // the smaller, faster-starting build without WebGPU support. Results
+      // match the default build exactly.
+      const ort = "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0-dev.20250409-89f8206ba4/dist/ort-wasm-simd-threaded.";
+      wasm.wasmPaths = { mjs: ort + "mjs", wasm: ort + "wasm" };
       const tell = (status, fraction) => self.postMessage({ status, fraction });
       const opts = {
         device: "wasm",
@@ -115,23 +137,26 @@ export function workflowModels() {
       };
       let result = [];
       if (type === "handwriting" || type === "translate-subtitles") {
+        // Decode the photo while the model loads.
+        const line = type === "handwriting" && !prepare ? RawImage.read(input).then(trimLine) : null;
+        line?.catch(() => {});
         let run = loaded && (await loaded.catch(() => null));
         if (!run) {
-          cachedOnly = prepare;
           const [task, model, revision] = type === "handwriting"
             ? ["image-to-text", "Xenova/trocr-small-handwritten", "02bea33ca09a70e2e2d91140a7e6e1a729606a5b"]
             : ["translation", "Xenova/opus-mt-es-en", "eadfd7c658a9d8929ac3b8e996b68a68e2c7d480"];
+          if (prepare && !(await stored(model, revision))) return;
+          cachedOnly = prepare;
           run = await (loaded = pipeline(task, model, { ...opts, revision })).catch((e) => {
             loaded = null;
             throw e;
-          }).finally(() => (cachedOnly = false));
+          });
         }
         if (prepare) return;
         stage = "model_infer";
         if (type === "handwriting") {
           tell("Reading line…");
-          const line = await trimLine(await RawImage.read(input));
-          result = (await run(line, { max_new_tokens: 96 }))[0].generated_text;
+          result = (await run(await line, { max_new_tokens: 96 }))[0].generated_text;
         } else {
           for (const text of input) {
             tell("Translating cue " + (result.length + 1) + " of " + input.length, result.length / input.length);

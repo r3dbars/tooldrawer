@@ -58,6 +58,7 @@ function harness(fn, imports, { cached = new Map(), digest } = {}) {
     open: async () => ({
       match: async (url) => (cached.has(url) ? new Response(cached.get(url)) : undefined),
       put: async (url, response) => cached.set(url, new Uint8Array(await response.arrayBuffer())),
+      keys: async (url) => (cached.has(url) ? [{ url }] : []),
       delete: async () => {},
     }),
   };
@@ -166,4 +167,40 @@ test("workflowModels blocks model downloads while preparing and reuses the pipel
   } finally {
     delete globalThis.self;
   }
+});
+
+test("a failed handwriting preparation never downloads, even from loads it left running", async () => {
+  const root = "https://huggingface.co/Xenova/trocr-small-handwritten/resolve/02bea33ca09a70e2e2d91140a7e6e1a729606a5b/";
+  let built = 0, late;
+  const lib = {
+    env: { backends: { onnx: { wasm: {} } } },
+    RawImage: { read: async () => ({ data: new Uint8Array(12).fill(0), width: 2, height: 2, channels: 3 }) },
+    pipeline: async () => {
+      built++;
+      // One file is missing, so the pipeline fails. A sibling request that
+      // was still checking the cache tries the network afterwards.
+      late = new Promise((r) => setTimeout(r, 5)).then(() => self.fetch(root + "config.json")).then(() => "fetched", () => "blocked");
+      await self.fetch(root + "tokenizer.json");
+      return async () => [{ generated_text: "ok" }];
+    },
+  };
+  // With no cached weights a preparation does not even start the pipeline.
+  let { self, fetched } = harness(workflowModels, lib);
+  await self.onmessage({ data: { type: "handwriting", prepare: true } });
+  assert.equal(built, 0);
+  assert.deepEqual(fetched, []);
+
+  const cached = new Map([root + "onnx/encoder_model_quantized.onnx", root + "onnx/decoder_model_merged_quantized.onnx"].map((k) => [k, new Uint8Array(1)]));
+  ({ self, fetched } = harness(workflowModels, lib, { cached }));
+  await self.onmessage({ data: { type: "handwriting", prepare: true } });
+  assert.equal(built, 1);
+  assert.equal(await late, "blocked");
+  assert.deepEqual(fetched, []);
+  // A job then loads normally.
+  const posted = [];
+  self.postMessage = (m) => posted.push(m);
+  await self.onmessage({ data: { type: "handwriting", input: "blob:x" } });
+  assert.equal(built, 2);
+  assert.deepEqual(posted.at(-1), { result: "ok" });
+  assert.ok(fetched.length > 0);
 });
