@@ -7,18 +7,24 @@ import { siteTools } from "../src/worker/site-tools.js";
 
 const get = (path, init) => worker.fetch(new Request("https://tooldrawer.app" + path, init), {});
 
-test("the homepage describes itself in its lede's words and keeps the hero short", async () => {
+test("the homepage describes itself in its heading's and lede's words and keeps the hero short", async () => {
   const html = await (await get("/")).text();
+  const h1 = /<h1>([\s\S]*?)<\/h1>/.exec(html)?.[1].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
   const lede = /<p class="lede-copy">([^<]*)<\/p>/.exec(html)?.[1];
-  assert.equal(lede, HOME_DESCRIPTION);
-  assert.equal(HOME_DESCRIPTION, "A collection of free AI tools powered by open-weight models and your own compute. " +
-    "Use them here without signing up, or add them to ChatGPT or Claude.");
+  assert.equal(h1, "Free AI tools for audio, images and documents.");
+  assert.equal(HOME_DESCRIPTION, h1 + " " + lede);
+  assert.equal(HOME_DESCRIPTION, "Free AI tools for audio, images and documents. Every tool runs in your browser, so your files stay on your device. " +
+    "No account needed. Use them right here, or add them to ChatGPT or Claude.");
   for (const tag of ['<meta name="description" content="', '<meta property="og:description" content="', '<meta name="twitter:description" content="'])
     assert.ok(html.includes(tag + HOME_DESCRIPTION + '">'), tag);
   assert.ok(html.includes('"description":' + JSON.stringify(HOME_DESCRIPTION)), "JSON-LD description");
   assert.equal(html.includes(DESCRIPTION), false, "the tour's description is not on the homepage");
   const hero = html.slice(html.indexOf('<div class="lede">'), html.indexOf('<nav class="rail"'));
-  assert.ok(hero.includes("Add to your AI") && hero.includes("All tools"));
+  // A first visit can start a tool from the first screen: browse them all, or open a featured one.
+  assert.ok(hero.includes('<a class="btn btn-primary" href="/tools"') && hero.includes("Browse all tools"));
+  assert.ok(hero.includes('href="#add"') && hero.includes("Add to ChatGPT or Claude"));
+  assert.deepEqual([...hero.matchAll(/data-tool-card data-tool="([^"]+)"/g)].map(m => m[1]),
+    ["voice", "transcribe", "cutout", "clean-audio", "upscale", "youtube"]);
   assert.equal(hero.includes("No ToolDrawer account needed"), false);
   // The tour keeps its own description.
   assert.ok((await (await get("/?tour=1")).text()).includes(DESCRIPTION));
@@ -66,4 +72,18 @@ test("typed requests open the tool they name, and small talk opens nothing", asy
   for (const text of ["hi there", "hello", "hey", "test", "testing", "help", "thanks!", "what can you do?", "what can it do",
     "what else is in the drawer?", "show me all tools", "what tools do you have", "can you help me", "", "   "])
     assert.equal(matchTool(siteTools, text), null, JSON.stringify(text));
+});
+
+test("the Background Remover moment shows its result when its panel cannot load", async () => {
+  const html = await (await get("/")).text();
+  const cutout = html.slice(html.indexOf('data-tool="cutout" aria-label'), html.indexOf('data-tool="upscale" aria-label'));
+  const fallback = /<div class="fallback fb-pic">([\s\S]*?)<\/div>/.exec(cutout)?.[1] || "";
+  const src = /<img src="([^"]+)"/.exec(fallback)?.[1];
+  assert.equal(src, "/examples/daisy-cutout.webp");
+  assert.match(fallback, /href="\/cutout"/);
+  // A small, real file in public/ (served by the assets binding).
+  const { statSync, readFileSync } = await import("node:fs");
+  const file = new URL("../public" + src, import.meta.url);
+  assert.ok(statSync(file).size < 40_000);
+  assert.equal(readFileSync(file).subarray(8, 12).toString(), "WEBP");
 });

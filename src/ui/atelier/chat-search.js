@@ -243,7 +243,7 @@ function checkHash() {
 window.addEventListener("hashchange", checkHash);
 checkHash();
 
-// Featured tool shortcuts below the chat: which card, never the link itself.
+// Featured tool shortcuts in the hero: which card, never the link itself.
 document.querySelector(".tool-shortcuts")?.addEventListener("click", e => {
   if (!e.isTrusted) return;
   const card = e.target.closest?.("a[data-tool-card]");

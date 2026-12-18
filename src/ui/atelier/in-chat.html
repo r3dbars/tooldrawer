@@ -38,13 +38,15 @@
   <div class="story" id="chat-story">
     <div class="side">
       <div class="lede">
-        <h1>Free AI tools, <span class="soft">right in your chat.</span></h1>
-        <p class="lede-copy">A collection of free AI tools powered by open-weight models and your own compute. Use them here without signing up, or add them to ChatGPT or Claude.</p>
+        <h1>Free AI tools <span class="soft">for audio, images and documents.</span></h1>
+        <p class="lede-copy">Every tool runs in your browser, so your files stay on your device. No account needed. Use them right here, or add them to ChatGPT or Claude.</p>
         <div class="cta">
-          <a class="btn btn-primary" href="#add" data-td-control="atelier.add_hero">Add to your AI</a>
-          <a class="btn btn-ghost" href="#drawer" data-chapter="5">All tools</a>
+          <a class="btn btn-primary" href="/tools" data-td-control="atelier.all_tools">Browse all tools</a>
+          <a class="btn btn-ghost" href="#add" data-td-control="atelier.add_hero">Add to ChatGPT or Claude</a>
           <button type="button" data-search aria-label="Search tools" aria-haspopup="dialog" class="search-btn">Search tools</button>
         </div>
+        <p class="start-h" id="startTitle">Start with one</p>
+        <nav class="tool-shortcuts" aria-labelledby="startTitle"><!--cards--></nav>
       </div>
       <nav class="rail" id="rail" aria-label="In this chat">
         <p class="rail-h">In this chat</p>
@@ -64,7 +66,7 @@
       <section class="chat" id="chat" aria-label="Example chat">
         <div class="winbar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="title" aria-hidden="true">New chat</span><nav class="pips" id="pips" aria-label="In this chat"><ol><li data-k="0"><a href="#m-voice" data-k="0"><span class="sr">Text to Speech</span></a></li><li data-k="1"><a href="#m-transcribe" data-k="1"><span class="sr">Speech to Text</span></a></li><li data-k="2"><a href="#m-clean-audio" data-k="2"><span class="sr">Audio Enhancer</span></a></li><li data-k="3"><a href="#m-cutout" data-k="3"><span class="sr">Background Remover</span></a></li><li data-k="4"><a href="#m-upscale" data-k="4"><span class="sr">Image Upscaler</span></a></li><li data-k="5"><a href="#drawer" data-k="5"><span class="sr">All tools</span></a></li></ol><span class="nm" aria-hidden="true">In this chat</span></nav></div>
         <div class="view" id="view">
-          <p class="cue" aria-hidden="true"><i></i><i></i><i></i><span>Scroll to start the chat</span></p>
+          <p class="cue" aria-hidden="true"><i></i><i></i><i></i><span>Scroll to see them in a chat</span></p>
           <div class="thread" id="thread">
       <article class="moment" data-k="0" data-tool="voice" aria-label="Text to Speech, in chat">
         <div class="ex">
@@ -137,7 +139,7 @@
               <span class="status"></span>
             </div>
             <div class="frame" style="--fh:403px">
-              <div class="fallback"><span>Background Remover opens here.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/cutout">Open Background Remover</a></div>
+              <div class="fallback fb-pic"><img src="/examples/daisy-cutout.webp" alt="The daisy from daisy.png with its background removed" width="340" height="220" decoding="async" loading="lazy"><span>This is what Background Remover makes from daisy.png. Try it on your own photo.</span><a class="btn btn-ghost" data-td-control="atelier.frame_open_tool" href="/cutout">Open Background Remover</a></div>
             </div>
           </div>
         </div>
@@ -209,7 +211,6 @@
     <td-add-to-ai><noscript><!--setup--></noscript></td-add-to-ai>
   </div>
 
-  <nav class="tool-shortcuts" aria-label="Featured tools"><!--cards--></nav>
   <!-- ===== questions ===== -->
   <section class="section" id="faq" aria-labelledby="faqTitle">
     <div class="split">

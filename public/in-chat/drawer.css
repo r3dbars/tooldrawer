@@ -38,13 +38,15 @@
 .td-drawer .tdd-sugg button:hover,.td-drawer .tdd-sugg button[aria-pressed="true"]{color:var(--tdd-text);border-color:var(--tdd-line3)}
 .td-drawer .tdd-sugg button[aria-pressed="true"]{background:var(--tdd-raise)}
 .td-drawer .tdd-sugg button:focus-visible{border-radius:999px}
+/* the homepage's window is too short for the chips and the list (page.js fitDrawer) */
+.tight .td-drawer .tdd-sugg{display:none}
 
 /* The drawer: every tool as a pill with a dot. Each button is a 44px target; the
    pill inside it is what shows. Once the visitor uses the drawer the list scrolls
    inside itself; at its ends the wheel and touch carry on to the page (no
    overscroll containment). */
 .td-drawer .tdd-list{display:flex;flex-wrap:wrap;align-content:flex-start;column-gap:6px;row-gap:0;margin:0;padding:4px 12px 10px;list-style:none;
-  max-height:208px;overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent;
+  max-height:min(208px,var(--tdd-list-max,208px));overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.16) transparent;
   -webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),rgba(0,0,0,.25));mask-image:linear-gradient(to bottom,#000 calc(100% - 30px),rgba(0,0,0,.25))}
 .td-drawer .tdd-list.is-end{-webkit-mask-image:none;mask-image:none}
 .td-drawer:not(.is-engaged) .tdd-list{overflow-y:hidden}
@@ -80,7 +82,7 @@
 @media (max-width:520px){
   .td-drawer .tdd-head{padding:0 13px}
   .td-drawer .tdd-find{padding:10px 10px 2px}
-  .td-drawer .tdd-list{max-height:232px;padding:4px 10px 10px}
+  .td-drawer .tdd-list{max-height:min(232px,var(--tdd-list-max,232px));padding:4px 10px 10px}
   .td-drawer .tdd-foot{padding-left:13px}
 }
 /* 16px on phones, so focusing the field does not zoom the page */

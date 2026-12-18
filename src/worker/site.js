@@ -9,9 +9,9 @@ const cards = Object.keys(websiteApps).filter(id => id !== "youtube").map(id =>
   `<a href="/${id}" data-tool-card data-tool="${id}" class="item">${websiteApps[id]}</a>`
 ).join("");
 
-// The homepage describes itself in its lede's own words; the tour keeps DESCRIPTION.
-export const HOME_DESCRIPTION = "A collection of free AI tools powered by open-weight models and your own compute. " +
-  "Use them here without signing up, or add them to ChatGPT or Claude.";
+// The homepage describes itself in its heading's and lede's own words; the tour keeps DESCRIPTION.
+export const HOME_DESCRIPTION = "Free AI tools for audio, images and documents. Every tool runs in your browser, so your files stay on your device. " +
+  "No account needed. Use them right here, or add them to ChatGPT or Claude.";
 // Both sit in the meta tags and the JSON-LD unescaped (tests/home-story.test.mjs checks).
 const homeHead = site => landingHead(site).replaceAll(DESCRIPTION, HOME_DESCRIPTION);
 

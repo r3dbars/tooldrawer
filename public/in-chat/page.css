@@ -188,8 +188,11 @@ html.js .frame .fallback{opacity:var(--in,0)}
 .frame .fallback{position:absolute;inset:0;display:none;place-content:center;gap:12px;text-align:center;padding:24px;color:var(--dim);font-size:15px}
 .frame.failed .fallback,html:not(.js) .frame .fallback{display:grid}
 .frame .fallback a{justify-self:center}
+.frame .fb-pic{align-content:center;gap:10px}
+.frame .fb-pic img{justify-self:center;width:min(340px,100%);height:auto;border-radius:10px;background:repeating-conic-gradient(#2a2b30 0 25%,#1d1e22 0 50%) 0 0/16px 16px}
+.frame .fb-pic span{max-width:34ch;justify-self:center;font-size:14.5px}
 /* the drawer moment: a finder from drawer.js, sized by its content */
-.frame.drawer-frame{height:auto;min-height:var(--fh,360px)}
+.frame.drawer-frame{height:auto;min-height:min(var(--fh,360px),var(--fit,360px))}
 .drawer-frame .drawer-mount{position:relative;min-height:inherit}
 .drawer-frame .drawer-mount > .fallback{position:absolute}
 html.js .drawer-frame .drawer-mount > :not(.fallback){opacity:var(--in,0)}
@@ -238,6 +241,7 @@ canvas.poof{position:absolute;pointer-events:none;z-index:4;max-width:100%}
 .c-in{position:absolute;inset:0;width:100%;height:100%;padding:0;background:transparent;border:0;outline:0;color:var(--text);font:inherit;font-size:16px;letter-spacing:-.015em;caret-color:var(--gold);opacity:0;cursor:text}
 .c-in:disabled{cursor:default;pointer-events:none}
 .composer.own .c-in{opacity:1}
+.c-in::placeholder{color:var(--faint);opacity:1}
 .composer.own .c-txt{visibility:hidden}
 .composer.open:focus-within{border-color:var(--gold-b)}
 .c-send{position:relative;width:36px;height:36px;border-radius:50%;background:#2a2b31;color:#6f6f78;display:grid;place-items:center;flex:none;transition:background-color .2s,color .2s}
@@ -301,6 +305,7 @@ h2 .soft{display:block;color:#85858d}
   .foot-row{display:grid;grid-template-columns:1fr 1fr;gap:0}
   .foot-links{grid-area:1/1/2/3;display:grid;grid-template-columns:1fr 1fr;margin:0}
   .foot-links a{padding:0}
+  /* its own row: with eight links the second column has no empty cell to share */
   .totop{grid-area:2/1/3/3;justify-self:start;z-index:1}
   .peg canvas{aspect-ratio:1.95}
   .foot-links{gap:0}
@@ -350,9 +355,9 @@ h2 .soft{display:block;color:#85858d}
   .nav.open{display:flex;position:absolute;top:64px;left:0;right:0;flex-direction:column;align-items:stretch;padding:8px 16px 14px;background:rgba(8,9,10,.97);border-bottom:1px solid var(--line)}
   .nav.open a{min-height:48px;font-size:16px;padding:0 4px;border-bottom:1px solid var(--line);border-radius:0}
   .top .btn{margin-left:0}
-  .lede{padding-top:28px}
-  h1{font-size:42px;margin-bottom:16px}
-  .lede-copy{font-size:16px;margin-bottom:22px}
+  .lede{padding-top:24px}
+  h1{font-size:42px;margin-bottom:14px}
+  .lede-copy{font-size:16px;margin-bottom:18px}
   /* The panel is the product: on phones the window reaches nearly to the screen edge. */
   .stage{margin:24px -8px 0}
   .winbar{height:34px}
@@ -381,7 +386,7 @@ h2 .soft{display:block;color:#85858d}
   html{scroll-padding-bottom:calc(96px + env(safe-area-inset-bottom))}
   .foot{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
 }
-@media (max-width:480px),(min-width:1021px) and (max-width:1140px){
+@media (max-width:480px),(min-width:1021px){
   .cta{gap:8px}
   .cta .search-btn{width:44px;height:44px;overflow:hidden;white-space:nowrap;font-size:0;gap:0;justify-content:center;border:1px solid var(--line2);border-radius:50%}
   .cta .search-btn::before{flex:none}
@@ -400,7 +405,8 @@ h2 .soft{display:block;color:#85858d}
   .pips{container-type:inline-size}
   @media (max-width:1020px){.pips ol{--pitch:clamp(30px,calc((100cqw - 92px) / 6),44px)}}
 }
-@media (max-width:1020px) and (max-height:520px){.winbar{display:none}}
+/* a short screen keeps the title bar and its pips (the only way to jump between moments), at the phone height */
+@media (max-width:1020px) and (max-height:520px){.winbar{height:34px}}
 @media (forced-colors:active){.pips a::before{background:CanvasText}.pips li.on a::before{background:Highlight}}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
@@ -408,15 +414,14 @@ h2 .soft{display:block;color:#85858d}
 }
 
 #faq{padding-top:clamp(48px,6vw,84px)}
-.tool-shortcuts{display:flex;flex-wrap:wrap;gap:4px 24px;margin-top:40px;border-block:1px solid var(--line2);padding:16px 0}
-.tool-shortcuts a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--mid);font-size:15px}
+/* the hero's featured tools: a tool to start right away, before the chat story */
+.start-h{margin:26px 0 4px;font-size:13.5px;color:var(--dim)}
+.tool-shortcuts{display:flex;flex-wrap:wrap;gap:0 22px;max-width:560px}
+.tool-shortcuts a{display:inline-flex;gap:8px;align-items:center;min-height:44px;color:var(--mid);font-size:15px;transition:color .2s}
 .tool-shortcuts a:hover{color:var(--text);text-decoration:underline}
-
-@media(min-width:620px) and (max-width:1130px){
-  .tool-shortcuts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
-}
-@media(max-width:619px){
+.tool-shortcuts svg{flex:none;color:var(--gold)}
+@media(max-width:640px){
+  .start-h{margin-top:20px}
   .tool-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:12px}
-  .tool-shortcuts a{font-size:14px;line-height:1.3}
-  .tool-shortcuts svg{flex:none}
+  .tool-shortcuts a{font-size:14.5px;line-height:1.3}
 }
