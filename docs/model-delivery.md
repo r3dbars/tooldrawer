@@ -82,7 +82,7 @@ Order for one file, in `download()` in `delivery.js`:
 4. **Original mirror:** `v1/<sha256>.bin`.
 5. **Pinned source:** `https://huggingface.co/<repo>/resolve/<revision>/<file>`. Its bytes go through the same block checks.
 
-The last host is tried once more, after 500 ms, when it answers 5xx or the request fails or times out before its headers. A 404 or bad bytes is not retried. Each attempt has 12 s for its headers, so four attempts stay inside the engine's 60 s stall limit. When every host fails, the error reported is the most severe one (`hash_mismatch`, then `size_mismatch`, then `truncated`, then the latest network or HTTP error). A header timeout reports `timeout`. A caller's signal cancels the transfer without trying another host.
+The last host for the original file is tried once more, after 500 ms, when it answers 5xx or the request fails or times out before its headers. A 404, bad bytes or the compact file is not retried. Each attempt has 12 s for its headers, so four attempts stay inside the engine's 60 s stall limit. When every host fails, the error reported is the most severe one (`hash_mismatch`, then `size_mismatch`, then `truncated`, then the latest network or HTTP error). A header timeout reports `timeout`. A caller's signal cancels the transfer without trying another host.
 
 Hosts switch only before the response reaches the model loader. Once a stream is handed over, a later bad block fails the load rather than switching hosts, so a partial file is never saved. A failed load can be retried cleanly. `stats.mirror_fallback` records that a host switch happened.
 

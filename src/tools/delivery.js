@@ -254,7 +254,8 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
     }
     let stage = "download";
     try {
-      const body = await transfer(compact, [compact.object], reuse, signal);
+      // No retry here: the original file is the compact file's fallback.
+      const body = await transfer(compact, [compact.object], reuse, signal, false);
       let data = new Uint8Array(compact.bytes), used = 0;
       if (body instanceof Uint8Array) data.set(body);
       else {
@@ -303,7 +304,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
 
   // Each host gets 12 s for its headers. Four attempts (gzip, original,
   // source and one retry) stay inside the engine's 60 s stall limit.
-  async function transfer(file, targets, reuse, signal) {
+  async function transfer(file, targets, reuse, signal, retryLast = true) {
     let worst;
     for (let i = 0; i < targets.length; i++) {
       const target = targets[i], last = i === targets.length - 1;
@@ -315,7 +316,7 @@ export function installDelivery(lock, scope, stats, fromCache, decode) {
           if (stopped(signal)) throw stopped(signal);
           if (!worst || severity(error) >= severity(worst)) worst = error;
           // The last host may have failed briefly. Try it once more, then give up.
-          if (!last || !retry || attempt) break;
+          if (!last || !retryLast || !retry || attempt) break;
           await new Promise(resolve => setTimeout(resolve, 500));
           if (stopped(signal)) throw stopped(signal);
         }

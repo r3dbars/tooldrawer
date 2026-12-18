@@ -146,6 +146,8 @@ test("decoded compact bytes are verified and marked for the cache", async () => 
 const failures = {
   "a corrupted part": [{ serve: target => target.includes(hex(packed)) &&
     new Response(Buffer.concat([packed.subarray(0, STRIDE), Buffer.alloc(STRIDE), packed.subarray(2 * STRIDE)])) }, "hash"],
+  // The original file is the fallback, so a busy compact host is not retried.
+  "a busy compact host": [{ serve: target => target.includes(hex(packed)) && new Response("busy", { status: 503 }) }, "download"],
   "a missing object": [{ serve: target => target.includes(hex(packed)) && new Response("missing", { status: 404 }) }, "download"],
   "a truncated object": [{ serve: target => target.includes(hex(packed)) && new Response(packed.subarray(1)) }, "download"],
   "a decoder error": [{ decode: async () => { throw new Error("Unexpected compact model format"); } }, "decode"],
